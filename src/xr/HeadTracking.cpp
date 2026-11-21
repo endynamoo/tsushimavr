@@ -1,4 +1,4 @@
-// Minimal OpenXR head tracking. Creates an instance and a D3D12-bound session,
+﻿// Minimal OpenXR head tracking. Creates an instance and a D3D12-bound session,
 // then samples the HMD orientation every frame without rendering. The camera
 // hook consumes the yaw/pitch values.
 
@@ -28,6 +28,7 @@
 #include "common/Log.h"
 #include "game/BowPhysics.h"
 #include "game/MeleePhysics.h"
+#include "platform/PatternScan.h"
 #include "platform/Probe.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -104,6 +105,7 @@ BladeState g_blade;
 bool g_bowHeld = false;
 float g_bowMaxDraw = 0.0f;
 bool TrainingMode();
+bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
 std::atomic<int> g_trainingBow{0};
 
@@ -972,6 +974,11 @@ bool PanelMode() {
     return false;
 }
 
+bool CutsceneMode() {
+    const float fov = patterns::CurrentFov();
+    return xr::CutsceneDetected() || (fov > 0.01f && fov < 0.75f);
+}
+
 bool TrainingMode() {
     static uint64_t lastCheck = 0;
     static bool mode = false;
@@ -1177,7 +1184,7 @@ void AddArmSegments(const XrView& view, float data[37]) {
     }
 }
 
-void FillBody(const XrView& view, float body[16]) {
+void FillBody(const XrView& view, float body[16], int pass) {
     for (int i = 0; i < 16; ++i) {
         body[i] = -2.0f;
     }
@@ -1220,9 +1227,13 @@ void FillBody(const XrView& view, float body[16]) {
         foot[side][1] = base[1] - u[1] * 0.75f + r[1] * sign * 0.10f;
         foot[side][2] = base[2] - u[2] * 0.75f + r[2] * sign * 0.10f;
     }
-    const float* segments[4][2] = {
-        {pelvis, chest}, {chest, neck}, {hip[0], foot[0]}, {hip[1], foot[1]},
+    const float* upper[4][2] = {
+        {pelvis, chest}, {chest, neck}, {hip[0], knee[0]}, {hip[1], knee[1]},
     };
+    const float* lower[4][2] = {
+        {knee[0], foot[0]}, {knee[1], foot[1]}, {hip[0], hip[1]}, {neck, head},
+    };
+    const float* (*segments)[2] = pass == 0 ? upper : lower;
     for (int i = 0; i < 4; ++i) {
         float start[2]{};
         float end[2]{};
@@ -1289,7 +1300,7 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
 
     AddArmSegments(view, data);
     float body[16]{};
-    FillBody(view, body);
+    FillBody(view, body, 0);
 
     const float targetBottom[3] = {0.0f, -0.35f, -1.2f};
     const float targetTop[3] = {0.0f, 0.35f, -1.2f};
@@ -1408,6 +1419,24 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     }
     lastBuffer = backbuffer;
     lastTick = tick;
+
+    static LARGE_INTEGER frameFrequency{};
+    static LARGE_INTEGER frameLast{};
+    static uint32_t frameCount = 0;
+    if (!frameFrequency.QuadPart) {
+        QueryPerformanceFrequency(&frameFrequency);
+        QueryPerformanceCounter(&frameLast);
+    }
+    ++frameCount;
+    if (frameCount % 60 == 0) {
+        LARGE_INTEGER frameNow{};
+        QueryPerformanceCounter(&frameNow);
+        const double elapsedMs =
+            static_cast<double>(frameNow.QuadPart - frameLast.QuadPart) * 1000.0 /
+            static_cast<double>(frameFrequency.QuadPart);
+        Log("game: present fps=%.2f frame=%.2f ms", 60000.0 / elapsedMs, elapsedMs / 60.0);
+        frameLast = frameNow;
+    }
     g_device = probe::Device();
     g_queue = probe::Queue();
     if (!g_device || !g_queue) {
@@ -1434,7 +1463,7 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
         return;
     }
 
-    const bool stereo = g_stereo.load(std::memory_order_relaxed);
+    const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
     const bool panelMode = PanelMode();
     const int eye = (stereo && !panelMode) ? (g_currentEye.load(std::memory_order_relaxed) & 1)
                                           : 1;
@@ -1823,7 +1852,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                           g_gameCopy[0] && g_blitPso && g_srvHeap;
     const bool haveGame1 = g_gameFrameReady[1].load(std::memory_order_relaxed) &&
                           g_gameCopy[1] && g_blitPso && g_srvHeap;
-    const bool stereo = g_stereo.load(std::memory_order_relaxed);
+    const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
     const bool panel = PanelMode() && g_blitPso && haveGame1;
     const uint32_t renderEyes = 2u;
     for (uint32_t eye = 0; eye < renderEyes && eye < g_swapchainArraySize; ++eye) {
@@ -1873,6 +1902,10 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->SetPipelineState(g_blitPso);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(overlayView, false);
+            g_list->DrawInstanced(3, 1, 0, 0);
+            float lowerBody[16]{};
+            FillBody(overlayView, lowerBody, 1);
+            g_list->SetGraphicsRoot32BitConstants(2, 16, lowerBody, 0);
             g_list->DrawInstanced(3, 1, 0, 0);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
@@ -2153,7 +2186,7 @@ void ThreadMain() {
             {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         if (rendered) {
-            const bool stereo = g_stereo.load(std::memory_order_relaxed);
+            const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
             const bool panelView = PanelMode();
             for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
                 const uint32_t sourceEye = stereo ? eye : 1;
@@ -2197,7 +2230,7 @@ void ThreadMain() {
         quad.size.width = 1.6f;
         quad.size.height = 0.9f;
 
-        const bool stereo = g_stereo.load(std::memory_order_relaxed);
+        const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
         XrCompositionLayerQuad quadLeft{XR_TYPE_COMPOSITION_LAYER_QUAD};
         XrCompositionLayerQuad quadRight{XR_TYPE_COMPOSITION_LAYER_QUAD};
         auto setupQuad = [](XrCompositionLayerQuad& quad, XrEyeVisibility eye,
@@ -2248,7 +2281,7 @@ void ThreadMain() {
             const double elapsedMs =
                 static_cast<double>(now.QuadPart - lastCounter.QuadPart) * 1000.0 /
                 static_cast<double>(frequency.QuadPart);
-            Log("xr: app frame avg=%.2f ms (%.1f fps)", elapsedMs / 90.0,
+            Log("xr: loop frame avg=%.2f ms (%.1f fps)", elapsedMs / 90.0,
                 90000.0 / elapsedMs);
             lastCounter = now;
         }
@@ -2382,3 +2415,5 @@ bool CutsceneDetected() {
 }
 
 }  // namespace tsv::xr
+
+
