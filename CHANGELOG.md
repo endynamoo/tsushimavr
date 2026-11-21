@@ -50,3 +50,9 @@ has releases.
 - **VR input:** OpenXR action set attached to the Oculus Touch profile, driving a
   ViGEm virtual Xbox 360 pad (`input: virtual Xbox 360 pad connected`,
   `xr: controller actions attached`). Mappings in `docs/VR-INPUT.md`.
+- **Controller pose tracking:** grip poses for both hands are sampled each frame
+  (`xr: hand 0 pose=...`, `xr: hand 1 pose=...`) and a debug hand/sword overlay is
+  drawn into the XR image.
+- **Auto-focus:** the mod finds the game window and forces it to the foreground
+  when the XR session runs or controller activity arrives, so Touch input no
+  longer needs a manual desktop click.

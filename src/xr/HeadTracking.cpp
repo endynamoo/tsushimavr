@@ -381,6 +381,7 @@ void PollActions(XrTime time) {
 
 bool CreateBlitPipeline() {
     static const char* kShader = R"(
+cbuffer Overlay : register(b1) { float4 hand; float4 sword; };
 Texture2D<float4> source : register(t0);
 SamplerState linearSampler : register(s0);
 
@@ -398,7 +399,23 @@ VSOut VSMain(uint id : SV_VertexID) {
 }
 
 float4 PSMain(VSOut input) : SV_Target {
-    return source.Sample(linearSampler, input.uv);
+    float4 color = source.Sample(linearSampler, input.uv);
+    float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
+    if (hand.z > 0.5) {
+        if (distance(ndc, hand.xy) < 0.035) {
+            color = float4(0.15, 1.0, 0.35, 1.0);
+        }
+    }
+    if (sword.x > -1.5) {
+        float2 ab = sword.zw - sword.xy;
+        float len2 = max(dot(ab, ab), 1e-6);
+        float t = saturate(dot(ndc - sword.xy, ab) / len2);
+        float d = length(ndc - (sword.xy + ab * t));
+        if (d < 0.012) {
+            color = float4(0.75, 0.9, 1.0, 1.0);
+        }
+    }
+    return color;
 }
 )";
 
@@ -434,11 +451,15 @@ float4 PSMain(VSOut input) : SV_Target {
     range.RegisterSpace = 0;
     range.OffsetInDescriptorsFromTableStart = 0;
 
-    D3D12_ROOT_PARAMETER parameter{};
-    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    parameter.DescriptorTable.NumDescriptorRanges = 1;
-    parameter.DescriptorTable.pDescriptorRanges = &range;
-    parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    D3D12_ROOT_PARAMETER parameter[2]{};
+    parameter[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameter[0].DescriptorTable.NumDescriptorRanges = 1;
+    parameter[0].DescriptorTable.pDescriptorRanges = &range;
+    parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameter[1].Constants.ShaderRegister = 1;
+    parameter[1].Constants.Num32BitValues = 8;
+    parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_STATIC_SAMPLER_DESC sampler{};
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -451,8 +472,8 @@ float4 PSMain(VSOut input) : SV_Target {
     sampler.MaxLOD = D3D12_FLOAT32_MAX;
 
     D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-    rootDesc.NumParameters = 1;
-    rootDesc.pParameters = &parameter;
+    rootDesc.NumParameters = 2;
+    rootDesc.pParameters = parameter;
     rootDesc.NumStaticSamplers = 1;
     rootDesc.pStaticSamplers = &sampler;
     rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
@@ -762,6 +783,69 @@ void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
     g_list->DrawInstanced(3, 1, 0, 0);
     g_list->SetGraphicsRoot32BitConstant(2, 3, 0);
     g_list->DrawInstanced(3, 1, 0, 0);
+}
+
+bool ProjectPoint(const XrView& view, const float point[3], float out[2]) {
+    using namespace DirectX;
+    const XrPosef& pose = view.pose;
+    const XrFovf& fov = view.fov;
+    constexpr float kNear = 0.05f;
+    constexpr float kFar = 100.0f;
+    const XMMATRIX camera =
+        XMMatrixRotationQuaternion(
+            XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
+                        pose.orientation.w)) *
+        XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z);
+    const XMMATRIX viewMatrix = XMMatrixInverse(nullptr, camera);
+    const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
+        kNear * std::tan(fov.angleLeft), kNear * std::tan(fov.angleRight),
+        kNear * std::tan(fov.angleDown), kNear * std::tan(fov.angleUp), kNear, kFar);
+    const XMVECTOR clip = XMVector4Transform(
+        XMVectorSet(point[0], point[1], point[2], 1.0f), viewMatrix * projection);
+    const float w = XMVectorGetW(clip);
+    if (w <= 0.0001f) {
+        return false;
+    }
+    out[0] = XMVectorGetX(clip) / w;
+    out[1] = XMVectorGetY(clip) / w;
+    return true;
+}
+
+void SetOverlayConstants(const XrView& view) {
+    float data[8] = {0.0f, 0.0f, 0.0f, 0.0f, -2.0f, -2.0f, -2.0f, -2.0f};
+
+    float position[3]{};
+    float orientation[4]{};
+    if (xr::HandPose(0, position, orientation)) {
+        float ndc[2]{};
+        if (ProjectPoint(view, position, ndc)) {
+            data[0] = ndc[0];
+            data[1] = ndc[1];
+            data[2] = 1.0f;
+        }
+    }
+
+    if (!xr::HandPose(1, position, orientation)) {
+        g_list->SetGraphicsRoot32BitConstants(1, 8, data, 0);
+        return;
+    }
+    using namespace DirectX;
+    const XMVECTOR rotation = XMVectorSet(orientation[0], orientation[1], orientation[2],
+                                          orientation[3]);
+    const XMVECTOR forward =
+        XMVector3Rotate(XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), rotation);
+    const float tip[3] = {position[0] + XMVectorGetX(forward) * 0.8f,
+                          position[1] + XMVectorGetY(forward) * 0.8f,
+                          position[2] + XMVectorGetZ(forward) * 0.8f};
+    float startNdc[2]{};
+    float tipNdc[2]{};
+    if (ProjectPoint(view, position, startNdc) && ProjectPoint(view, tip, tipNdc)) {
+        data[4] = startNdc[0];
+        data[5] = startNdc[1];
+        data[6] = tipNdc[0];
+        data[7] = tipNdc[1];
+    }
+    g_list->SetGraphicsRoot32BitConstants(1, 8, data, 0);
 }
 
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
@@ -1209,6 +1293,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(g_blitPso);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            SetOverlayConstants(views[eye]);
             g_list->DrawInstanced(3, 1, 0, 0);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
