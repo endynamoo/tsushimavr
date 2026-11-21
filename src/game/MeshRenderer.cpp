@@ -22,6 +22,7 @@ struct Vertex {
     float normal[3];
 };
 
+std::vector<Vertex> g_vertices;
 ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pso = nullptr;
 ID3D12Resource* g_vertexBuffer = nullptr;
@@ -33,7 +34,6 @@ bool g_ready = false;
 bool CompileShaders(ID3DBlob** vs, ID3DBlob** ps) {
     static const char* shader = R"(
 cbuffer Mesh : register(b0) {
-    float4x4 mvp;
     float4 tint;
 };
 struct VSIn {
@@ -46,7 +46,7 @@ struct VSOut {
 };
 VSOut VSMain(VSIn input) {
     VSOut output;
-    output.position = mul(float4(input.position, 1.0), mvp);
+    output.position = float4(input.position, 1.0);
     output.normal = input.normal;
     return output;
 }
@@ -150,6 +150,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring&
         return false;
     }
     g_vertexCount = static_cast<uint32_t>(vertices.size());
+    g_vertices = vertices;
     g_firstVertex = DirectX::XMFLOAT3{vertices[0].position[0], vertices[0].position[1],
                                       vertices[0].position[2]};
 
@@ -185,7 +186,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring&
     D3D12_ROOT_PARAMETER parameter{};
     parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter.Constants.ShaderRegister = 0;
-    parameter.Constants.Num32BitValues = 20;
+    parameter.Constants.Num32BitValues = 4;
     parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     D3D12_ROOT_SIGNATURE_DESC rootDesc{};
     rootDesc.NumParameters = 1;
@@ -277,30 +278,62 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
     const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
         std::tan(tanLeft), std::tan(tanRight), std::tan(tanDown), std::tan(tanUp), 0.05f, 200.0f);
 
-    // Body debug transform: maps directly to NDC while pose/anchoring is tuned.
-    const XMMATRIX model = XMMatrixScaling(0.01f, 0.01f, 0.01f) *
-                           XMMatrixTranslation(0.0f, 0.0f, 0.5f);
-    const XMMATRIX mvp = XMMatrixTranspose(model);
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        Log("mesh: body camera-space=(0,-0.70,-3.0), verts=%u", g_vertexCount);
+    // Body is fixed in room space once the first valid head pose arrives.
+    static bool haveBody = false;
+    static XMVECTOR bodyOrigin{};
+    static XMMATRIX bodyRotation = XMMatrixIdentity();
+    if (!haveBody) {
+        const XMVECTOR forward = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), orientation);
+        const XMVECTOR up = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), orientation);
+        bodyOrigin = camera + forward * 1.25f - up * 0.85f;
+        bodyRotation = rotation;
+        haveBody = true;
+        Log("mesh: body anchored at (%.2f,%.2f,%.2f)", XMVectorGetX(bodyOrigin),
+            XMVectorGetY(bodyOrigin), XMVectorGetZ(bodyOrigin));
     }
 
-    float data[20]{};
-    XMStoreFloat4x4(reinterpret_cast<XMFLOAT4X4*>(data), mvp);
-    data[16] = 0.9f;
-    data[17] = 0.2f;
-    data[18] = 0.2f;
-    data[19] = 1.0f;
+    const XMVECTOR forward = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), orientation);
+    const XMVECTOR up = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), orientation);
+    const XMVECTOR right = XMVector3Rotate(XMVectorSet(1, 0, 0, 0), orientation);
+    const float tanX = std::max(std::fabs(tanLeft), std::fabs(tanRight));
+    const float tanY = std::max(std::fabs(tanDown), std::fabs(tanUp));
 
+    void* mapped = nullptr;
+    if (SUCCEEDED(g_vertexBuffer->Map(0, nullptr, &mapped)) && mapped) {
+        Vertex* out = static_cast<Vertex*>(mapped);
+        for (size_t i = 0; i < g_vertices.size(); ++i) {
+            const Vertex& source = g_vertices[i];
+            const XMVECTOR local = XMVectorSet(source.position[0] * 0.01f,
+                                               source.position[1] * 0.01f,
+                                               source.position[2] * 0.01f, 0.0f);
+            const XMVECTOR world = bodyOrigin + XMVector3TransformCoord(local, bodyRotation);
+            const XMVECTOR rel = world - camera;
+            const float depth = XMVectorGetX(XMVector3Dot(rel, forward));
+            out[i] = source;
+            out[i].normal[0] = source.normal[0];
+            out[i].normal[1] = source.normal[1];
+            out[i].normal[2] = source.normal[2];
+            if (depth > 0.05f) {
+                out[i].position[0] = XMVectorGetX(XMVector3Dot(rel, right)) / (depth * tanX);
+                out[i].position[1] = XMVectorGetX(XMVector3Dot(rel, up)) / (depth * tanY);
+                out[i].position[2] = 0.5f;
+            } else {
+                out[i].position[0] = 2.0f;
+                out[i].position[1] = 2.0f;
+                out[i].position[2] = 0.5f;
+            }
+        }
+        g_vertexBuffer->Unmap(0, nullptr);
+    }
+
+    float data[4] = {0.9f, 0.2f, 0.2f, 1.0f};
     D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height),
                             0.0f, 1.0f};
     D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
     list->SetGraphicsRootSignature(g_root);
-    list->SetGraphicsRoot32BitConstants(0, 20, data, 0);
+    list->SetGraphicsRoot32BitConstants(0, 4, data, 0);
     list->IASetVertexBuffers(0, 1, &g_vertexView);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->SetPipelineState(g_pso);
