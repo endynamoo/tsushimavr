@@ -203,6 +203,32 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 }
 
 void OnPostProcess(SafetyHookContext& ctx) {
+    static uint64_t lastCallerLog = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCallerLog >= 2000) {
+        lastCallerLog = now;
+        const uintptr_t caller = static_cast<uintptr_t>(ctx.rbx);
+        __try {
+            const uint64_t f80 = *reinterpret_cast<const uint64_t*>(caller + 0x80);
+            const uint64_t f98 = *reinterpret_cast<const uint64_t*>(caller + 0x98);
+            const uint64_t fa8 = *reinterpret_cast<const uint64_t*>(caller + 0xA8);
+            const uint64_t fb0 = *reinterpret_cast<const uint64_t*>(caller + 0xB0);
+            const uint64_t f168 = *reinterpret_cast<const uint64_t*>(caller + 0x168);
+            Log("camera: caller rbx=%p f80=%p f98=%p fa8=%p fb0=%p f168=%p",
+                reinterpret_cast<void*>(caller), reinterpret_cast<void*>(f80),
+                reinterpret_cast<void*>(f98), reinterpret_cast<void*>(fa8),
+                reinterpret_cast<void*>(fb0), reinterpret_cast<void*>(f168));
+            for (uint64_t pointer : {f80, f98, fa8, fb0, f168}) {
+                if (pointer < 0x10000) {
+                    continue;
+                }
+                const float* v = reinterpret_cast<const float*>(pointer);
+                Log("camera:   ptr %p = (%.2f,%.2f,%.2f,%.2f)", reinterpret_cast<void*>(pointer),
+                    v[0], v[1], v[2], v[3]);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
     const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
     const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
     if (boom == 0.0f && eyeHeight == 0.0f) {
@@ -213,10 +239,10 @@ void OnPostProcess(SafetyHookContext& ctx) {
     if (!ReadMatrix(camera, matrix) || !CameraLike(matrix)) {
         return;
     }
+    const float yaw = g_yaw.load(std::memory_order_relaxed);
     matrix[3] += matrix[2] * boom + matrix[1] * eyeHeight;
     matrix[7] += matrix[6] * boom + matrix[5] * eyeHeight;
     matrix[11] += matrix[10] * boom + matrix[9] * eyeHeight;
-    const float yaw = g_yaw.load(std::memory_order_relaxed);
     if (yaw != 0.0f) {
         ApplyYaw(matrix, yaw);
     }
@@ -638,5 +664,10 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
+
+
+
+
 
 
