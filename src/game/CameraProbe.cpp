@@ -1,4 +1,4 @@
-// Camera probe: intercept the transform-batch builder that writes the camera
+﻿// Camera probe: intercept the transform-batch builder that writes the camera
 // palette. The builder entry is module+0xEDEEF0 and its destination base is
 // rcx+0x80; the camera entry is at base+0x240. A return hook at
 // module+0xB2E1BC applies a live yaw offset to a chosen base.
@@ -85,6 +85,18 @@ std::atomic<int> g_loggedCount{0};
 bool ReadMatrix(uintptr_t address, float out[16]) {
     __try {
         std::memcpy(out, reinterpret_cast<const void*>(address), 64);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool ReadBytes(uintptr_t address, void* out, size_t size) {
+    if (!address || !out || !size) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -187,6 +199,26 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 
 void OnBuilderEntry(SafetyHookContext& ctx) {
     t_base = static_cast<uintptr_t>(ctx.rcx) + 0x80;
+    static uint64_t lastProbe = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastProbe >= 1000) {
+        lastProbe = now;
+        const uintptr_t src = static_cast<uintptr_t>(ctx.rbx);
+        uint32_t count = 0;
+        uintptr_t buffer = 0;
+        if (src > 0x10000) {
+            ReadBytes(src + 0xF8, &count, sizeof(count));
+            ReadBytes(src + 0xA8, &buffer, sizeof(buffer));
+        }
+        Log("camera: builder rcx=%p rbx=%p rdx=%p count=%u buffer=%p",
+            reinterpret_cast<void*>(ctx.rcx), reinterpret_cast<void*>(ctx.rbx),
+            reinterpret_cast<void*>(ctx.rdx), count, reinterpret_cast<void*>(buffer));
+        float first[16]{};
+        if (src > 0x10000 && ReadMatrix(src, first)) {
+            Log("camera: source[0] t=(%.2f,%.2f,%.2f) m=[%.2f %.2f %.2f]",
+                first[12], first[13], first[14], first[0], first[1], first[2]);
+        }
+    }
 }
 
 void OnBuilderReturn(SafetyHookContext& ctx) {
