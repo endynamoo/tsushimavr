@@ -85,6 +85,8 @@ std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
 std::atomic<bool> g_letterbox{false};
+float g_headCenter[3] = {0.0f, 0.0f, 0.0f};
+bool g_headCentered = false;
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
@@ -1273,7 +1275,7 @@ bool CreateSwapchain() {
     createInfo.width = g_swapchainWidth;
     createInfo.height = g_swapchainHeight;
     createInfo.faceCount = 1;
-    g_swapchainArraySize = g_stereo.load(std::memory_order_relaxed) ? 2u : 1u;
+    g_swapchainArraySize = 2;
     createInfo.arraySize = g_swapchainArraySize;
     createInfo.mipCount = 1;
     if (!Check(xrCreateSwapchain(g_session, &createInfo, &g_swapchain), "xrCreateSwapchain")) {
@@ -1390,6 +1392,28 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
         if (letterbox != g_letterbox.load(std::memory_order_relaxed)) {
             g_letterbox.store(letterbox, std::memory_order_relaxed);
             Log("xr: letterbox %s", letterbox ? "ON" : "OFF");
+        }
+    }
+
+    if (left && right) {
+        uint32_t maxDiff = 0;
+        for (uint32_t y = 0; y < height; y += 32) {
+            const uint8_t* l = left + static_cast<size_t>(y) * width * 4;
+            const uint8_t* r = right + static_cast<size_t>(y) * width * 4;
+            for (uint32_t x = 0; x < width; x += 32) {
+                const uint32_t d = std::abs(l[x * 4] - r[x * 4]) +
+                                   std::abs(l[x * 4 + 1] - r[x * 4 + 1]) +
+                                   std::abs(l[x * 4 + 2] - r[x * 4 + 2]);
+                if (d > maxDiff) {
+                    maxDiff = d;
+                }
+            }
+        }
+        static uint64_t lastDiffLog = 0;
+        const uint64_t now = GetTickCount64();
+        if (now - lastDiffLog >= 1000) {
+            lastDiffLog = now;
+            Log("xr: eye diff max=%u", maxDiff);
         }
     }
 
@@ -1533,7 +1557,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                           g_gameCopy[1] && g_blitPso && g_srvHeap;
     const bool stereo = g_stereo.load(std::memory_order_relaxed);
     const bool panel = PanelMode() && g_blitPso && haveGame1;
-    const uint32_t renderEyes = stereo ? 2u : 1u;
+    const uint32_t renderEyes = 2u;
     for (uint32_t eye = 0; eye < renderEyes && eye < g_swapchainArraySize; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += (imageIndex * g_swapchainArraySize + eye) * g_rtvSize;
@@ -1563,7 +1587,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(g_blitPso);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            SetOverlayConstants(views[eye], false);
+            SetOverlayConstants(views[stereo ? eye : 1], false);
             g_list->DrawInstanced(3, 1, 0, 0);
             g_list->RSSetViewports(1, &viewport);
             continue;
@@ -1573,13 +1597,14 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         if (haveGame) {
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
             srv.ptr += static_cast<UINT64>(stereo ? eye : 1) * g_srvSize;
+            const XrView& overlayView = views[stereo ? eye : 1];
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(g_blitPso);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            SetOverlayConstants(views[eye], false);
+            SetOverlayConstants(overlayView, false);
             g_list->DrawInstanced(3, 1, 0, 0);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
@@ -1837,6 +1862,12 @@ void ThreadMain() {
             g_headPosition[0].store(views[0].pose.position.x, std::memory_order_relaxed);
             g_headPosition[1].store(views[0].pose.position.y, std::memory_order_relaxed);
             g_headPosition[2].store(views[0].pose.position.z, std::memory_order_relaxed);
+            if (!g_headCentered) {
+                g_headCenter[0] = views[0].pose.position.x;
+                g_headCenter[1] = views[0].pose.position.y;
+                g_headCenter[2] = views[0].pose.position.z;
+                g_headCentered = true;
+            }
             g_headOrientation[0].store(views[0].pose.orientation.x, std::memory_order_relaxed);
             g_headOrientation[1].store(views[0].pose.orientation.y, std::memory_order_relaxed);
             g_headOrientation[2].store(views[0].pose.orientation.z, std::memory_order_relaxed);
@@ -1864,7 +1895,7 @@ void ThreadMain() {
                 projectionViews[eye].subImage.imageRect.extent = {
                     static_cast<int32_t>(g_swapchainWidth),
                     static_cast<int32_t>(g_swapchainHeight)};
-                projectionViews[eye].subImage.imageArrayIndex = stereo ? eye : 0;
+                projectionViews[eye].subImage.imageArrayIndex = eye;
             }
             projection.space = g_space;
             projection.viewCount = viewCount > 2 ? 2 : viewCount;
@@ -2005,6 +2036,16 @@ bool HeadPose(float position[3], float orientation[4]) {
     }
     for (int i = 0; i < 4; ++i) {
         orientation[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    }
+    return true;
+}
+
+bool HeadPositionOffset(float offset[3]) {
+    if (!g_headPoseValid.load(std::memory_order_relaxed) || !g_headCentered) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        offset[i] = g_headPosition[i].load(std::memory_order_relaxed) - g_headCenter[i];
     }
     return true;
 }

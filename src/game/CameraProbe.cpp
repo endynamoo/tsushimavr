@@ -236,6 +236,16 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
                 matrix[14]);
         }
     }
+    float headOffset[3]{};
+    if (xr::HeadPositionOffset(headOffset)) {
+        constexpr float kScale = 100.0f;  // metres -> game centimetres
+        const float x = headOffset[0] > 0.5f ? 0.5f : (headOffset[0] < -0.5f ? -0.5f : headOffset[0]);
+        const float y = headOffset[1] > 0.5f ? 0.5f : (headOffset[1] < -0.5f ? -0.5f : headOffset[1]);
+        const float z = headOffset[2] > 0.5f ? 0.5f : (headOffset[2] < -0.5f ? -0.5f : headOffset[2]);
+        matrix[12] += (matrix[0] * x + matrix[1] * y + matrix[2] * z) * kScale;
+        matrix[13] += (matrix[4] * x + matrix[5] * y + matrix[6] * z) * kScale;
+        matrix[14] += (matrix[8] * x + matrix[9] * y + matrix[10] * z) * kScale;
+    }
     const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
     if (boom != 0.0f) {
         // Move toward the third-person look target along the camera's forward
