@@ -217,6 +217,13 @@ void OnBuilderEntry(SafetyHookContext& ctx) {
         if (src > 0x10000 && ReadMatrix(src, first)) {
             Log("camera: source[0] t=(%.2f,%.2f,%.2f) m=[%.2f %.2f %.2f]",
                 first[12], first[13], first[14], first[0], first[1], first[2]);
+            for (int index = 0; index < 12 && index < static_cast<int>(count); ++index) {
+                float m[16]{};
+                if (ReadMatrix(src + index * 0x40, m)) {
+                    Log("camera: source[%d] t=(%.2f,%.2f,%.2f) m=[%.2f %.2f %.2f]",
+                        index, m[12], m[13], m[14], m[0], m[1], m[2]);
+                }
+            }
         }
     }
 }
