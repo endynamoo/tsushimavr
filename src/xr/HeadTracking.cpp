@@ -384,7 +384,9 @@ bool CreateBlitPipeline() {
 cbuffer Overlay : register(b1) {
     float4 hand;
     float4 sword;
-    float4x4 invViewProj;
+    float4 cameraPosition;
+    float4 cameraOrientation;
+    float4 tanFov;
     float panelMode;
 };
 Texture2D<float4> source : register(t0);
@@ -403,20 +405,23 @@ VSOut VSMain(uint id : SV_VertexID) {
     return output;
 }
 
+float3 RotateByQuat(float3 v, float4 q) {
+    float3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
 float4 PSMain(VSOut input) : SV_Target {
     if (panelMode > 0.5) {
         const float4 background = float4(0.02, 0.02, 0.03, 1.0);
         float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-        float4 nearPoint = mul(float4(ndc, 0.0, 1.0), invViewProj);
-        float4 farPoint = mul(float4(ndc, 1.0, 1.0), invViewProj);
-        if (abs(nearPoint.w) < 1e-6 || abs(farPoint.w) < 1e-6) return background;
-        nearPoint /= nearPoint.w;
-        farPoint /= farPoint.w;
-        float3 direction = normalize(farPoint.xyz - nearPoint.xyz);
+        float tanX = lerp(tanFov.x, tanFov.y, (ndc.x + 1.0) * 0.5);
+        float tanY = lerp(tanFov.z, tanFov.w, (ndc.y + 1.0) * 0.5);
+        float3 direction = RotateByQuat(normalize(float3(tanX, tanY, -1.0)),
+                                        cameraOrientation);
         if (abs(direction.z) < 1e-5) return background;
-        float t = (-2.0 - nearPoint.z) / direction.z;
+        float t = (-2.0 - cameraPosition.z) / direction.z;
         if (t <= 0.0) return background;
-        float3 hit = nearPoint.xyz + direction * t;
+        float3 hit = cameraPosition.xyz + direction * t;
         float2 panelUv = float2(hit.x / 1.6 + 0.5, 0.5 - hit.y / 0.9);
         if (panelUv.x < 0.0 || panelUv.x > 1.0 || panelUv.y < 0.0 || panelUv.y > 1.0) {
             return background;
@@ -483,7 +488,7 @@ float4 PSMain(VSOut input) : SV_Target {
     parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 1;
-    parameter[1].Constants.Num32BitValues = 25;
+    parameter[1].Constants.Num32BitValues = 21;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_STATIC_SAMPLER_DESC sampler{};
@@ -848,7 +853,7 @@ bool ProjectPoint(const XrView& view, const float point[3], float out[2]) {
 }
 
 void SetOverlayConstants(const XrView& view, bool panelMode) {
-    float data[25]{};
+    float data[21]{};
     data[4] = -2.0f;
     data[5] = -2.0f;
     data[6] = -2.0f;
@@ -886,22 +891,20 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
     using namespace DirectX;
     const XrPosef& pose = view.pose;
     const XrFovf& fov = view.fov;
-    constexpr float kNear = 0.05f;
-    constexpr float kFar = 100.0f;
-    const XMMATRIX camera =
-        XMMatrixRotationQuaternion(
-            XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
-                        pose.orientation.w)) *
-        XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z);
-    const XMMATRIX viewMatrix = XMMatrixInverse(nullptr, camera);
-    const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
-        kNear * std::tan(fov.angleLeft), kNear * std::tan(fov.angleRight),
-        kNear * std::tan(fov.angleDown), kNear * std::tan(fov.angleUp), kNear, kFar);
-    const XMMATRIX inverseViewProjection = XMMatrixInverse(nullptr, viewMatrix * projection);
-    XMStoreFloat4x4(reinterpret_cast<XMFLOAT4X4*>(data + 8),
-                    XMMatrixTranspose(inverseViewProjection));
-    data[24] = panelMode ? 1.0f : 0.0f;
-    g_list->SetGraphicsRoot32BitConstants(1, 25, data, 0);
+    data[8] = pose.position.x;
+    data[9] = pose.position.y;
+    data[10] = pose.position.z;
+    data[11] = 0.0f;
+    data[12] = pose.orientation.x;
+    data[13] = pose.orientation.y;
+    data[14] = pose.orientation.z;
+    data[15] = pose.orientation.w;
+    data[16] = std::tan(fov.angleLeft);
+    data[17] = std::tan(fov.angleRight);
+    data[18] = std::tan(fov.angleDown);
+    data[19] = std::tan(fov.angleUp);
+    data[20] = panelMode ? 1.0f : 0.0f;
+    g_list->SetGraphicsRoot32BitConstants(1, 21, data, 0);
 }
 
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
