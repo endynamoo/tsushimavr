@@ -200,7 +200,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
     ApplyYaw(matrix, yaw);
-    if (xr::Active()) {
+    if (xr::StereoEnabled()) {
         const int eye = xr::CurrentEye();
         const float sign = eye == 0 ? -1.0f : 1.0f;
         const float halfIpd = xr::StereoHalfIpd();

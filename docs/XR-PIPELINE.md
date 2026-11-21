@@ -51,7 +51,21 @@ Implementation notes:
   back to the red/blue test pattern.
 
 
-## Stereo (AER toe-in) — verified 2026-11-21
+## Mono fallback (right eye)
+
+While stereo is unstable, the mod runs a **mono** path: the XR swapchain has one
+array slice, the game's right-eye frame is copied into it, and both eye views
+sample that same slice. This removes left/right temporal mismatch entirely.
+
+- `xr: swapchain 2688x2880 format=29 images=3`
+- `xr: app frame avg=13.89 ms (72.0 fps)`
+- Browser monitor is the **right eye** and refreshes from
+  `%TEMP%\tsushimavr\xr_preview.bmp` every 45 XR frames.
+
+The AER toe-in path is kept behind `g_stereo` (currently false) until the
+left-eye stale-frame issue is resolved. The world-space menu panel code is
+present but disabled (`PanelMode` returns false) while mono is stabilized.
+
 
 - The game renders one eye per frame, alternating. The camera hook applies a
   per-eye toe-in (`stereo_toe.txt`, degrees) and an IPD translation

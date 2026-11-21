@@ -16,6 +16,47 @@ namespace {
 
 PVIGEM_CLIENT g_client = nullptr;
 PVIGEM_TARGET g_pad = nullptr;
+HWND g_gameWindow = nullptr;
+
+BOOL CALLBACK FindGameWindow(HWND window, LPARAM) {
+    DWORD processId = 0;
+    GetWindowThreadProcessId(window, &processId);
+    if (processId != GetCurrentProcessId() || !IsWindowVisible(window)) {
+        return TRUE;
+    }
+    wchar_t title[256]{};
+    GetWindowTextW(window, title, 256);
+    if (wcsstr(title, L"Ghost of Tsushima") != nullptr ||
+        GetWindow(window, GW_OWNER) == nullptr) {
+        g_gameWindow = window;
+        Log("input: game window found (%ls)", title);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+void EnsureGameFocus() {
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - last < 1000) {
+        return;
+    }
+    last = now;
+    if (!g_gameWindow || !IsWindow(g_gameWindow)) {
+        EnumWindows(&FindGameWindow, 0);
+    }
+    if (g_gameWindow && GetForegroundWindow() != g_gameWindow) {
+        ShowWindow(g_gameWindow, SW_RESTORE);
+        SetWindowPos(g_gameWindow, HWND_TOP, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        BringWindowToTop(g_gameWindow);
+        SwitchToThisWindow(g_gameWindow, TRUE);
+        const BOOL focused = SetForegroundWindow(g_gameWindow);
+        SetFocus(g_gameWindow);
+        Log("input: focus attempt handle=%p ok=%d", static_cast<void*>(g_gameWindow),
+            focused ? 1 : 0);
+    }
+}
 
 short Axis(float value) {
     if (value > 1.0f) value = 1.0f;
@@ -67,6 +108,7 @@ bool Start() {
         return false;
     }
     Log("input: virtual Xbox 360 pad connected");
+    EnsureGameFocus();
     return true;
 }
 
@@ -93,6 +135,16 @@ void Update(const GamepadState& state) {
     if (state.x && !previous.x) Log("input: X pressed");
     if (state.y && !previous.y) Log("input: Y pressed");
     if (state.start && !previous.start) Log("input: START pressed");
+    const bool activity = state.a || state.b || state.x || state.y || state.start ||
+                          std::fabs(state.leftTrigger) > 0.2f ||
+                          std::fabs(state.rightTrigger) > 0.2f ||
+                          std::fabs(state.leftStickX) > 0.2f ||
+                          std::fabs(state.leftStickY) > 0.2f ||
+                          std::fabs(state.rightStickX) > 0.2f ||
+                          std::fabs(state.rightStickY) > 0.2f;
+    if (activity) {
+        EnsureGameFocus();
+    }
     previous = state;
     XUSB_REPORT report{};
     if (state.a) report.wButtons |= XUSB_GAMEPAD_A;

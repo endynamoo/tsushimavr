@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
+#include <DirectXMath.h>
 
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -35,7 +36,7 @@ std::atomic<bool> g_running{false};
 std::atomic<bool> g_active{false};
 std::atomic<float> g_yaw{0.0f};
 std::atomic<float> g_pitch{0.0f};
-std::atomic<bool> g_stereo{true};
+std::atomic<bool> g_stereo{false};
 std::atomic<int> g_currentEye{0};
 std::atomic<float> g_stereoToe{0.35f};
 std::atomic<float> g_stereoHalfIpd{3.2f};
@@ -57,6 +58,7 @@ UINT64 g_fenceValue = 0;
 XrSwapchain g_swapchain = XR_NULL_HANDLE;
 uint32_t g_swapchainWidth = 0;
 uint32_t g_swapchainHeight = 0;
+uint32_t g_swapchainArraySize = 2;
 DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 std::vector<XrSwapchainImageD3D12KHR> g_swapchainImages;
 ID3D12DescriptorHeap* g_rtvHeap = nullptr;
@@ -94,6 +96,16 @@ ID3D12GraphicsCommandList* g_copyList = nullptr;
 ID3D12Fence* g_copyFence = nullptr;
 HANDLE g_copyEvent = nullptr;
 uint64_t g_copyFenceValue = 0;
+
+ID3D12RootSignature* g_panelRoot = nullptr;
+ID3D12PipelineState* g_panelPso = nullptr;
+ID3D12Resource* g_panelVertexBuffer = nullptr;
+ID3D12Resource* g_panelIndexBuffer = nullptr;
+ID3D12Resource* g_panelConstantBuffer = nullptr;
+D3D12_VERTEX_BUFFER_VIEW g_panelVertexView{};
+D3D12_INDEX_BUFFER_VIEW g_panelIndexView{};
+void* g_panelConstantMapped = nullptr;
+std::wstring g_exeDir;
 
 const char* ResultName(XrResult result) {
     switch (result) {
@@ -449,6 +461,254 @@ float4 PSMain(VSOut input) : SV_Target {
     return true;
 }
 
+bool CreatePanelPipeline() {
+    static const char* kShader = R"(
+cbuffer Panel : register(b0) { float4x4 mvp; };
+cbuffer PanelOffset : register(b1) { uint baseVertex; };
+Texture2D<float4> source : register(t0);
+SamplerState linearSampler : register(s0);
+
+struct VSOut {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+VSOut VSMain(uint id : SV_VertexID) {
+    static const float2 positions[6] = {
+        {-0.5, 0.5}, {0.5, 0.5}, {-0.5, -0.5},
+        {0.5, 0.5}, {0.5, -0.5}, {-0.5, -0.5}
+    };
+    static const float2 uvs[6] = {
+        {0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0},
+        {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}
+    };
+    float2 uv = uvs[id + baseVertex];
+    float3 panel = float3(positions[id + baseVertex].x * 1.6,
+                          positions[id + baseVertex].y * 0.9, 0.0);
+    VSOut output;
+    output.position = mul(float4(panel, 1.0), mvp);
+    output.uv = uv;
+    return output;
+}
+
+float4 PSMain(VSOut input) : SV_Target {
+    return source.Sample(linearSampler, input.uv);
+}
+)";
+
+    ID3DBlob* vs = nullptr;
+    ID3DBlob* ps = nullptr;
+    ID3DBlob* error = nullptr;
+    HRESULT hr = D3DCompile(kShader, std::strlen(kShader), "panel", nullptr, nullptr,
+                            "VSMain", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &error);
+    if (FAILED(hr)) {
+        Log("xr: panel VS compile failed: %s",
+            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
+        if (error) error->Release();
+        return false;
+    }
+    hr = D3DCompile(kShader, std::strlen(kShader), "panel", nullptr, nullptr, "PSMain",
+                    "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &error);
+    if (FAILED(hr)) {
+        Log("xr: panel PS compile failed: %s",
+            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
+        if (error) error->Release();
+        vs->Release();
+        return false;
+    }
+    if (error) {
+        error->Release();
+        error = nullptr;
+    }
+
+    D3D12_DESCRIPTOR_RANGE range{};
+    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    range.NumDescriptors = 1;
+    range.BaseShaderRegister = 0;
+    range.OffsetInDescriptorsFromTableStart = 0;
+
+    D3D12_ROOT_PARAMETER parameters[3]{};
+    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    parameters[0].Descriptor.ShaderRegister = 0;
+    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[1].DescriptorTable.NumDescriptorRanges = 1;
+    parameters[1].DescriptorTable.pDescriptorRanges = &range;
+    parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameters[2].Constants.ShaderRegister = 1;
+    parameters[2].Constants.Num32BitValues = 1;
+    parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+
+    D3D12_STATIC_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.ShaderRegister = 0;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.NumParameters = 3;
+    rootDesc.pParameters = parameters;
+    rootDesc.NumStaticSamplers = 1;
+    rootDesc.pStaticSamplers = &sampler;
+    ID3DBlob* signature = nullptr;
+    ID3DBlob* rootError = nullptr;
+    hr = D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature,
+                                     &rootError);
+    if (FAILED(hr)) {
+        Log("xr: panel root signature failed: %s",
+            rootError ? static_cast<const char*>(rootError->GetBufferPointer()) : "?");
+        if (rootError) rootError->Release();
+        vs->Release();
+        ps->Release();
+        return false;
+    }
+    if (FAILED(g_device->CreateRootSignature(0, signature->GetBufferPointer(),
+                                             signature->GetBufferSize(),
+                                             IID_PPV_ARGS(&g_panelRoot)))) {
+        signature->Release();
+        vs->Release();
+        ps->Release();
+        return false;
+    }
+    signature->Release();
+
+    D3D12_INPUT_ELEMENT_DESC layout[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12,
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = g_panelRoot;
+    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+    pso.InputLayout = {nullptr, 0};
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = g_swapchainFormat;
+    pso.SampleDesc = {1, 0};
+    hr = g_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_panelPso));
+    vs->Release();
+    ps->Release();
+    if (FAILED(hr)) {
+        Log("xr: panel PSO failed (0x%08X)", static_cast<unsigned>(hr));
+        return false;
+    }
+
+    struct PanelVertex {
+        float position[3];
+        float uv[2];
+    };
+    const PanelVertex vertices[4] = {
+        {{-0.5f, -0.5f, 0.0f}, {0.0f, 1.0f}},
+        {{0.5f, -0.5f, 0.0f}, {1.0f, 1.0f}},
+        {{0.5f, 0.5f, 0.0f}, {1.0f, 0.0f}},
+        {{-0.5f, 0.5f, 0.0f}, {0.0f, 0.0f}},
+    };
+    const uint16_t indices[6] = {0, 1, 2, 0, 2, 3};
+
+    const auto createUpload = [](UINT64 size, ID3D12Resource** resource) {
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = size;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_UNKNOWN;
+        desc.SampleDesc = {1, 0};
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+        return g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                 IID_PPV_ARGS(resource));
+    };
+
+    if (FAILED(createUpload(sizeof(vertices), &g_panelVertexBuffer)) ||
+        FAILED(createUpload(sizeof(indices), &g_panelIndexBuffer)) ||
+        FAILED(createUpload(64, &g_panelConstantBuffer))) {
+        Log("xr: panel buffers failed");
+        return false;
+    }
+    void* mapped = nullptr;
+    if (FAILED(g_panelVertexBuffer->Map(0, nullptr, &mapped))) {
+        return false;
+    }
+    std::memcpy(mapped, vertices, sizeof(vertices));
+    g_panelVertexBuffer->Unmap(0, nullptr);
+    if (FAILED(g_panelIndexBuffer->Map(0, nullptr, &mapped))) {
+        return false;
+    }
+    std::memcpy(mapped, indices, sizeof(indices));
+    g_panelIndexBuffer->Unmap(0, nullptr);
+    if (FAILED(g_panelConstantBuffer->Map(0, nullptr, &g_panelConstantMapped))) {
+        return false;
+    }
+
+    g_panelVertexView.BufferLocation = g_panelVertexBuffer->GetGPUVirtualAddress();
+    g_panelVertexView.SizeInBytes = sizeof(vertices);
+    g_panelVertexView.StrideInBytes = sizeof(PanelVertex);
+    g_panelIndexView.BufferLocation = g_panelIndexBuffer->GetGPUVirtualAddress();
+    g_panelIndexView.SizeInBytes = sizeof(indices);
+    g_panelIndexView.Format = DXGI_FORMAT_R16_UINT;
+    Log("xr: panel pipeline ready (world-space menu)");
+    return true;
+}
+
+bool PanelMode() {
+    // World-space menu panel is disabled until its quad submission is fixed.
+    // Stable mono from the right eye is the priority.
+    return false;
+}
+
+void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
+                 D3D12_GPU_DESCRIPTOR_HANDLE srv) {
+    constexpr float kNear = 0.05f;
+    constexpr float kFar = 100.0f;
+    using namespace DirectX;
+    const XrPosef& pose = view.pose;
+    const XrFovf& fov = view.fov;
+    const XMMATRIX world = XMMatrixScaling(1.6f, 0.9f, 1.0f) *
+                           XMMatrixTranslation(0.0f, 0.0f, -2.0f);
+    const XMMATRIX camera =
+        XMMatrixRotationQuaternion(
+            XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
+                        pose.orientation.w)) *
+        XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z);
+    const XMMATRIX viewMatrix = XMMatrixInverse(nullptr, camera);
+    const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
+        kNear * std::tan(fov.angleLeft), kNear * std::tan(fov.angleRight),
+        kNear * std::tan(fov.angleDown), kNear * std::tan(fov.angleUp), kNear, kFar);
+    const XMMATRIX mvp = world * viewMatrix * projection;
+    XMStoreFloat4x4(static_cast<XMFLOAT4X4*>(g_panelConstantMapped),
+                    XMMatrixTranspose(mvp));
+
+    g_list->SetGraphicsRootSignature(g_panelRoot);
+    g_list->SetPipelineState(g_panelPso);
+    g_list->SetGraphicsRootConstantBufferView(
+        0, g_panelConstantBuffer->GetGPUVirtualAddress());
+    ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
+    g_list->SetDescriptorHeaps(1, heaps);
+    g_list->SetGraphicsRootDescriptorTable(1, srv);
+    g_list->IASetVertexBuffers(0, 0, nullptr);
+    g_list->IASetIndexBuffer(nullptr);
+    g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    g_list->SetGraphicsRoot32BitConstant(2, 0, 0);
+    g_list->DrawInstanced(3, 1, 0, 0);
+    g_list->SetGraphicsRoot32BitConstant(2, 3, 0);
+    g_list->DrawInstanced(3, 1, 0, 0);
+}
+
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
     if (g_gameCopy[0] && g_gameCopy[1] && g_gameWidth == width && g_gameHeight == height &&
         g_gameFormat == format) {
@@ -545,7 +805,10 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
         return;
     }
 
-    const int eye = g_currentEye.load(std::memory_order_relaxed) & 1;
+    const bool stereo = g_stereo.load(std::memory_order_relaxed);
+    const bool panelMode = PanelMode();
+    const int eye = (stereo && !panelMode) ? (g_currentEye.load(std::memory_order_relaxed) & 1)
+                                          : 1;
 
     g_copyAllocator->Reset();
     g_copyList->Reset(g_copyAllocator, nullptr);
@@ -590,9 +853,11 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     if ((g_copyFenceValue % 60) == 0 || g_copyFenceValue <= 12) {
         Log("xr: captured eye=%d copy=%p value=%llu (next eye=%d)", eye,
             static_cast<void*>(g_gameCopy[eye]),
-            static_cast<unsigned long long>(g_copyFenceValue), eye ^ 1);
+            static_cast<unsigned long long>(g_copyFenceValue), panelMode ? 0 : (eye ^ 1));
     }
-    g_currentEye.store(eye ^ 1, std::memory_order_relaxed);
+    if (!panelMode && stereo) {
+        g_currentEye.store(eye ^ 1, std::memory_order_relaxed);
+    }
 }
 
 bool CreateSwapchain() {
@@ -639,6 +904,7 @@ bool CreateSwapchain() {
     }
     g_swapchainFormat = static_cast<DXGI_FORMAT>(chosen);
     CreateBlitPipeline();
+    CreatePanelPipeline();
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     createInfo.usageFlags =
@@ -648,7 +914,8 @@ bool CreateSwapchain() {
     createInfo.width = g_swapchainWidth;
     createInfo.height = g_swapchainHeight;
     createInfo.faceCount = 1;
-    createInfo.arraySize = 2;
+    g_swapchainArraySize = g_stereo.load(std::memory_order_relaxed) ? 2u : 1u;
+    createInfo.arraySize = g_swapchainArraySize;
     createInfo.mipCount = 1;
     if (!Check(xrCreateSwapchain(g_session, &createInfo, &g_swapchain), "xrCreateSwapchain")) {
         return false;
@@ -694,7 +961,7 @@ bool CreateSwapchain() {
 
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
     for (uint32_t image = 0; image < imageCount; ++image) {
-        for (uint32_t eye = 0; eye < 2; ++eye) {
+        for (uint32_t eye = 0; eye < g_swapchainArraySize; ++eye) {
             D3D12_RENDER_TARGET_VIEW_DESC desc{};
             desc.Format = g_swapchainFormat;
             desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
@@ -810,7 +1077,7 @@ void CapturePreview(ID3D12Resource* texture) {
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     g_list->ResourceBarrier(1, &barrier);
 
-    for (int eye = 0; eye < 2; ++eye) {
+    for (int eye = 0; eye < static_cast<int>(g_swapchainArraySize); ++eye) {
         if (!g_readback[eye]) {
             continue;
         }
@@ -871,14 +1138,16 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                           g_gameCopy[0] && g_blitPso && g_srvHeap;
     const bool haveGame1 = g_gameFrameReady[1].load(std::memory_order_relaxed) &&
                           g_gameCopy[1] && g_blitPso && g_srvHeap;
-    for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
+    const bool stereo = g_stereo.load(std::memory_order_relaxed);
+    const uint32_t renderEyes = stereo ? 2u : 1u;
+    for (uint32_t eye = 0; eye < renderEyes && eye < g_swapchainArraySize; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
-        rtv.ptr += (imageIndex * 2 + eye) * g_rtvSize;
+        rtv.ptr += (imageIndex * g_swapchainArraySize + eye) * g_rtvSize;
         g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-        const bool haveGame = eye == 0 ? haveGame0 : haveGame1;
+        const bool haveGame = stereo ? (eye == 0 ? haveGame0 : haveGame1) : haveGame1;
         if (haveGame) {
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
-            srv.ptr += static_cast<UINT64>(eye) * g_srvSize;
+            srv.ptr += static_cast<UINT64>(stereo ? eye : 1) * g_srvSize;
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
@@ -897,7 +1166,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
     g_list->ResourceBarrier(1, &barrier);
 
-    const bool capture = g_readback[0] && ((g_frameCounter++ % 15) == 0);
+    const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
     if (capture) {
         CapturePreview(g_swapchainImages[imageIndex].texture);
     }
@@ -1159,7 +1428,8 @@ void ThreadMain() {
                 projectionViews[eye].subImage.imageRect.extent = {
                     static_cast<int32_t>(g_swapchainWidth),
                     static_cast<int32_t>(g_swapchainHeight)};
-                projectionViews[eye].subImage.imageArrayIndex = eye;
+                projectionViews[eye].subImage.imageArrayIndex =
+                    g_stereo.load(std::memory_order_relaxed) ? eye : 0;
             }
             projection.space = g_space;
             projection.viewCount = viewCount > 2 ? 2 : viewCount;
@@ -1174,6 +1444,25 @@ void ThreadMain() {
         endInfo.layerCount = rendered ? 1 : 0;
         endInfo.layers = rendered ? layers : nullptr;
         xrEndFrame(g_session, &endInfo);
+
+        static LARGE_INTEGER frequency{};
+        static LARGE_INTEGER lastCounter{};
+        static uint32_t frameCount = 0;
+        if (!frequency.QuadPart) {
+            QueryPerformanceFrequency(&frequency);
+            QueryPerformanceCounter(&lastCounter);
+        }
+        ++frameCount;
+        if (frameCount % 90 == 0) {
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            const double elapsedMs =
+                static_cast<double>(now.QuadPart - lastCounter.QuadPart) * 1000.0 /
+                static_cast<double>(frequency.QuadPart);
+            Log("xr: app frame avg=%.2f ms (%.1f fps)", elapsedMs / 90.0,
+                90000.0 / elapsedMs);
+            lastCounter = now;
+        }
     }
 
     g_active.store(false, std::memory_order_relaxed);
@@ -1197,6 +1486,14 @@ void ThreadMain() {
 void Start() {
     if (g_running.exchange(true)) {
         return;
+    }
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH)) {
+        g_exeDir = exePath;
+        const size_t slash = g_exeDir.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            g_exeDir.resize(slash + 1);
+        }
     }
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
