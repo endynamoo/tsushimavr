@@ -1152,7 +1152,7 @@ bool Start() {
     patterns::ScanAndHook();
     scan::Start(g_dir);
     guard::Start(g_dir);
-    focus::Start();
+    // focus::Start();  // disabled: focus/pause suppression did not hold in game
     camera::Start(g_dir);
     melee::SelfTest();
     bow::SelfTest();
