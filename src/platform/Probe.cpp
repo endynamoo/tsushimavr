@@ -29,6 +29,7 @@
 #include "common/Ini.h"
 #include "common/Log.h"
 #include "game/CameraProbe.h"
+#include "game/MeleePhysics.h"
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
 #include "platform/PatternScan.h"
@@ -1150,6 +1151,7 @@ bool Start() {
     scan::Start(g_dir);
     guard::Start(g_dir);
     camera::Start(g_dir);
+    melee::SelfTest();
     xr::Start();
     Log("probe: armed (frame stats every %d presents)", g_cfg.statsEveryPresents);
     return true;

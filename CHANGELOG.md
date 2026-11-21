@@ -60,6 +60,9 @@ has releases.
   `cutscene_hold.txt` exists or the cutscene-FOV hook reports a narrow cinematic
   FOV. Manual toggle verified (`camera: cutscene hold ON/OFF`); FOV hook installed
   at `module+0xA33211`.
+- **Collision scaffolding:** deterministic blade-vs-capsule sweep self-test runs
+  at startup (`melee: selftest hit=1 ... miss=1`); not yet wired to controllers or
+  game damage.
 - **Floating intro/menu panel:** with no camera target, the game image is drawn
   into a centered sub-viewport with a dark surround and head-parallax offset; the
   right-eye monitor shows the menu as a floating window instead of fullscreen.
