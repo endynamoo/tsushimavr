@@ -18,6 +18,7 @@ add_library(tsushimavr SHARED
     src/game/CameraProbe.cpp
     src/game/MeleePhysics.cpp
     src/game/BowPhysics.cpp
+    src/game/MeshRenderer.cpp
     src/xr/HeadTracking.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp

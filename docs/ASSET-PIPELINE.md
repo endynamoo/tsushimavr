@@ -91,12 +91,27 @@ The head file contains headgear/hair submeshes as well as the head, which is why
 is 32k verts and extends to y=0.
 
 
-## Next
+## In-game static body renderer — verified
 
-1. Re-run the import with the toolkit UI properties registered so materials and
-   textures apply.
-2. Export the body mesh as GLB/OBJ for the VR body proxy (or inject the edited
-   mesh back into the game with MeshHooker).
-3. Replace the line body with the real Jin mesh in first-person, and keep
-   `hero_full.blend` for cutscenes.
+`src/game/MeshRenderer.cpp` loads `jin_body.obj` beside the game exe and draws it
+in the XR image with its own root signature/PSO and flat-shaded triangles.
+
+Current evidence:
+
+```
+mesh: Jin body loaded (13331 triangles)
+mesh: first draw world=(0.05,-0.02,-0.97)
+```
+After adding the arm meshes the OBJ contains:
+
+```
+OBJ: meshes 66
+OBJ: exported 14902 verts 24108 faces
+```
+
+The right-eye monitor shows Jin's actual headless body with **both arms**, torso,
+legs and hands. It is currently drawn in NDC debug space (T-pose), so it follows
+the view rather than the world; the next step is to apply the armature/world
+transform and VRIK pose.
+
 

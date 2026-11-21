@@ -28,6 +28,7 @@
 #include "common/Log.h"
 #include "game/BowPhysics.h"
 #include "game/MeleePhysics.h"
+#include "game/MeshRenderer.h"
 #include "platform/PatternScan.h"
 #include "platform/Probe.h"
 #include "xr/ViGEmGamepad.h"
@@ -1497,6 +1498,10 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     if (!g_device || !g_queue) {
         return;
     }
+    static bool meshInitialized = false;
+    if (!meshInitialized && g_swapchainFormat != DXGI_FORMAT_UNKNOWN) {
+        meshInitialized = mesh::Initialize(g_device, g_swapchainFormat, g_exeDir);
+    }
     if (!g_copyQueue) {
         D3D12_COMMAND_QUEUE_DESC queueDesc{};
         queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -1966,6 +1971,14 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             FillBody(overlayView, equipmentBody, 2);
             g_list->SetGraphicsRoot32BitConstants(2, 16, equipmentBody, 0);
             g_list->DrawInstanced(3, 1, 0, 0);
+            const XrPosef& meshPose = overlayView.pose;
+            const float meshPosition[3] = {meshPose.position.x, meshPose.position.y,
+                                           meshPose.position.z};
+            const float meshOrientation[4] = {meshPose.orientation.x, meshPose.orientation.y,
+                                              meshPose.orientation.z, meshPose.orientation.w};
+            mesh::Draw(g_list, meshPosition, meshOrientation, std::tan(overlayView.fov.angleLeft),
+                       std::tan(overlayView.fov.angleRight), std::tan(overlayView.fov.angleDown),
+                       std::tan(overlayView.fov.angleUp), g_swapchainWidth, g_swapchainHeight);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
             const float right[4] = {0.05f, 0.05f, 0.25f, 1.0f};
