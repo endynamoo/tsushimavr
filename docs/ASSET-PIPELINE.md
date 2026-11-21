@@ -45,22 +45,31 @@ C:\Apps\_tools\got_meshes\meshes\game.sprig.texmeshman
 
 ## Blender import — verified
 
-Blender 4.5.3 extracted to `C:\Apps\blender-4.5.3-windows-x64`.
-
-Headless import (toolkit called directly, textures skipped because the UI
-properties were not registered):
+Add-on enabled in Blender's user addons path; headless import now registers
+`scene.ghost_tool` (no more material errors):
 
 ```
-HERO_IMPORT: hero_body_torso.xmesh => SUCCESS: Imported 5
-HERO_IMPORT: hero_body_chest.xmesh => SUCCESS: Imported 5
-HERO_IMPORT: hero_body_legs.xmesh => SUCCESS: Imported 5
-HERO_IMPORT: hero_body_lowerbody.xmesh => SUCCESS: Imported 5
-HERO_IMPORT: hero_body_hands.xmesh => SUCCESS: Imported 5
-HERO_IMPORT: hero_head.xmesh => SUCCESS: Imported 30
-HERO_IMPORT: saved C:\Apps\_tools\hero_full.blend
-HERO_IMPORT: hidden head objects [... 31 objects ...]
-HERO_IMPORT: saved C:\Apps\_tools\hero_firstperson.blend
+HERO_TEX: addon enabled True
+HERO_TEX: hero_body_torso.xmesh => SUCCESS: Imported 5
+...
+HERO_TEX: hero_head.xmesh => SUCCESS: Imported 30
+HERO_TEX: saved C:\Apps\_tools\hero_textured.blend
+HERO_TEX: exported C:\Apps\_tools\hero_runtime.glb
 ```
+
+Runtime exports:
+
+```
+hero_runtime.glb                    4.3 MB
+hero_runtime_firstperson.glb        4.3 MB (head collection hidden)
+hero_firstperson_oriented.glb       4.3 MB (axis reorientation applied)
+```
+
+Blend files: `hero_textured.blend`, `hero_textured_firstperson.blend`,
+`hero_firstperson_oriented.blend` (~20.4 MB each).
+Materials present: 1, images: 1 (requires extracted `.sps` texture root for full
+textures).
+
 
 Output files are 20.4 MB each. The first-person variant hides the entire
 `hero_head` collection, including `GhostArmature.005` and its 30 head meshes.
