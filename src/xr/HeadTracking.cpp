@@ -1256,13 +1256,39 @@ void FillBody(const XrView& view, float body[16], int pass) {
         foot[side][1] = base[1] - u[1] * 0.75f + r[1] * sign * 0.10f;
         foot[side][2] = base[2] - u[2] * 0.75f + r[2] * sign * 0.10f;
     }
+    const float katanaStart[3] = {hip[0][0] - f[0] * 0.10f + u[0] * 0.05f,
+                                  hip[0][1] - f[1] * 0.10f + u[1] * 0.05f,
+                                  hip[0][2] - f[2] * 0.10f + u[2] * 0.05f};
+    const float katanaEnd[3] = {hip[0][0] - f[0] * 0.90f - u[0] * 0.25f,
+                                hip[0][1] - f[1] * 0.90f - u[1] * 0.25f,
+                                hip[0][2] - f[2] * 0.90f - u[2] * 0.25f};
+    const float bowStart[3] = {chest[0] - r[0] * 0.18f - f[0] * 0.05f,
+                               chest[1] - r[1] * 0.18f - f[1] * 0.05f,
+                               chest[2] - r[2] * 0.18f - f[2] * 0.05f};
+    const float bowMid[3] = {chest[0] - r[0] * 0.30f - f[0] * 0.25f,
+                             chest[1] - r[1] * 0.30f - f[1] * 0.25f,
+                             chest[2] - r[2] * 0.30f - f[2] * 0.25f};
+    const float bowEnd[3] = {chest[0] - r[0] * 0.18f - f[0] * 0.45f,
+                             chest[1] - r[1] * 0.18f - f[1] * 0.45f,
+                             chest[2] - r[2] * 0.18f - f[2] * 0.45f};
+    const float quiverStart[3] = {chest[0] + r[0] * 0.15f - f[0] * 0.10f,
+                                  chest[1] + r[1] * 0.15f - f[1] * 0.10f,
+                                  chest[2] + r[2] * 0.15f - f[2] * 0.10f};
+    const float quiverEnd[3] = {pelvis[0] + r[0] * 0.22f + f[0] * 0.05f,
+                                pelvis[1] + r[1] * 0.22f + f[1] * 0.05f,
+                                pelvis[2] + r[2] * 0.22f + f[2] * 0.05f};
+
     const float* upper[4][2] = {
         {pelvis, chest}, {chest, neck}, {hip[0], knee[0]}, {hip[1], knee[1]},
     };
     const float* lower[4][2] = {
         {knee[0], foot[0]}, {knee[1], foot[1]}, {hip[0], hip[1]}, {neck, head},
     };
-    const float* (*segments)[2] = pass == 0 ? upper : lower;
+    const float* equipment[4][2] = {
+        {katanaStart, katanaEnd}, {bowStart, bowMid}, {bowMid, bowEnd},
+        {quiverStart, quiverEnd},
+    };
+    const float* (*segments)[2] = pass == 0 ? upper : (pass == 1 ? lower : equipment);
     for (int i = 0; i < 4; ++i) {
         float start[2]{};
         float end[2]{};
@@ -1935,6 +1961,10 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             float lowerBody[16]{};
             FillBody(overlayView, lowerBody, 1);
             g_list->SetGraphicsRoot32BitConstants(2, 16, lowerBody, 0);
+            g_list->DrawInstanced(3, 1, 0, 0);
+            float equipmentBody[16]{};
+            FillBody(overlayView, equipmentBody, 2);
+            g_list->SetGraphicsRoot32BitConstants(2, 16, equipmentBody, 0);
             g_list->DrawInstanced(3, 1, 0, 0);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
