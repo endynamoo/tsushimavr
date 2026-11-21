@@ -30,8 +30,16 @@ patterns: cutscene_fov hit at 00007FF70FF03211 (module+0xA33211)
 patterns: cutscene_fov mid hook installed at 00007FF70FF03211
 ```
 
-## Pending
+## Verified automatic hold (2026-11-21)
 
-The narrow-FOV threshold has not yet been sampled against a real in-engine
-cutscene on this save; the hook is silent in menus. Once a cutscene sample is
-captured, the threshold will be tuned or replaced by the letterbox flag.
+Starting New Game on build `v1053.9.0623.1807` produced:
+
+```
+camera: cutscene hold (fov=0.563 rad, manual=0, letterbox=0)
+camera: cutscene hold (fov=0.694 rad, manual=0, letterbox=0)
+```
+
+FOV hook samples matched (`32.27°`, `39.76°`), so the narrow-FOV rule suspends
+HMD writes during the intro. Letterbox stayed 0 in this intro; the rule remains as
+a second automatic trigger for letterboxed cinematics.
+

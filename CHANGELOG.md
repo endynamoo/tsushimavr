@@ -56,10 +56,9 @@ has releases.
 - **Auto-focus:** the mod finds the game window and forces it to the foreground
   when the XR session runs or controller activity arrives, so Touch input no
   longer needs a manual desktop click.
-- **Cutscene suspend:** the camera hook stops all HMD writes while
-  `cutscene_hold.txt` exists or the cutscene-FOV hook reports a narrow cinematic
-  FOV. Manual toggle verified (`camera: cutscene hold ON/OFF`); FOV hook installed
-  at `module+0xA33211`.
+- **Cutscene suspend:** automatic. New Game intro captured
+  `camera: cutscene hold (fov=0.563…0.694 rad, manual=0, letterbox=0)` and HMD
+  writes stopped. `cutscene_hold.txt` remains a manual test toggle.
 - **Collision scaffolding:** swept blade-vs-capsule and bow draw/launch self-tests
   pass at startup. With controllers tracked, a real right-hand swing above
   1.2 m/s logs `melee: hit` and pulses the controller; a right-trigger draw and
