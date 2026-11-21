@@ -28,6 +28,7 @@
 
 #include "common/Ini.h"
 #include "common/Log.h"
+#include "game/CameraProbe.h"
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
 #include "platform/PatternScan.h"
@@ -1114,11 +1115,13 @@ bool Start() {
     patterns::ScanAndHook();
     scan::Start(g_dir);
     guard::Start(g_dir);
+    camera::Start();
     Log("probe: armed (frame stats every %d presents)", g_cfg.statsEveryPresents);
     return true;
 }
 
 void Shutdown() {
+    camera::Stop();
     guard::Stop();
     scan::Stop();
     if (g_deviceExportHooked) {

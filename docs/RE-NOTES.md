@@ -170,5 +170,41 @@ Next: disassemble the deeper frames (`+0x576FCA`, `+0x5771A3`, `+0xEED5D6`,
 `+0xEEDB8F`) to identify the camera update that feeds this batch, then hook the
 call site or the builder and intercept the camera palette entry.
 
+## Builder return hook — result (session 3)
+
+Hooked `module+0xB2E1BC` (the return site after the builder call). It fires
+~2400 times per second; `ctx.rax` stays constant at a zero-filled object
+(`0x37B4452E480`), and `[rax+0x240]` is all zeros. **`rax` at the return site is
+not the palette base**, so this return hook cannot address the camera entry.
+
+The builder prologue explains the destination:
+
+```
++0xEDEEF0  mov rax, rsp
++0xEDEEF3  sub rsp, 0xD8
+...
++0xEDEEF0+0x43  lea rax, [rcx + 0x80]
+```
+
+Destination base = `rcx + 0x80`. At the VEH hit, `rax = 0x4E6C62A3080`, so the
+builder entry had `rcx = 0x4E6C62A3000`. The camera matrix is at
+`rcx + 0x80 + 0x240`.
+
+### Next experiment
+
+Hook the builder **entry** at `module+0xEDEEF0`:
+
+1. Save `base = rcx + 0x80` in a thread-local.
+2. Test `[base+0x240]` for a camera-like matrix (orthonormal basis, non-zero).
+3. At the call-site return (`+0xB2E1BC`), if the thread-local base is camera-like,
+   apply the HMD delta to `[base+0x240]` and log `base`.
+4. Filter out the other ~2400 calls per second: only the camera palette candidate
+   gets the write.
+
+If the entry matrix is uninitialized before the builder, mark the base by its
+`rcx` range/shape instead (the palette buffer is a large committed block) and
+verify with a one-shot guard.
+
+
 
 

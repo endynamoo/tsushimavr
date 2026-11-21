@@ -15,6 +15,7 @@ add_library(tsushimavr SHARED
     src/loader/AsiMain.cpp
     src/common/Log.cpp
     src/common/Ini.cpp
+    src/game/CameraProbe.cpp
     src/platform/Probe.cpp
     src/platform/MemoryScan.cpp
     src/platform/PageGuard.cpp
