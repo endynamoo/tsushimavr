@@ -60,9 +60,13 @@ has releases.
   `cutscene_hold.txt` exists or the cutscene-FOV hook reports a narrow cinematic
   FOV. Manual toggle verified (`camera: cutscene hold ON/OFF`); FOV hook installed
   at `module+0xA33211`.
-- **Collision scaffolding:** deterministic blade-vs-capsule sweep self-test runs
-  at startup (`melee: selftest hit=1 ... miss=1`); not yet wired to controllers or
-  game damage.
+- **Collision scaffolding:** swept blade-vs-capsule and bow draw/launch self-tests
+  pass at startup. With controllers tracked, a real right-hand swing above
+  1.2 m/s logs `melee: hit` and pulses the controller; a right-trigger draw and
+  release logs `bow: release draw=... speed=...`.
+- **Training scenario:** create `training_mode.txt` next to the game exe. The
+  overlay shows a magenta sword target and a 3-pip status strip (sword hit, bow
+  release, both hands tracked) plus a one-line instruction in the log.
 - **VRIK arms verified:** both grip poses valid; overlay reports `vr: overlay hand=(... on=1)` and cyan arm segments render in the right-eye monitor (shoulder→elbow→hand plus green hand dot). Shoulder width/height still need visual tuning.
 - **Virtual screen fills the quad:** with the quad layer active the game image fills the 1.6×0.9 m screen (no inset sub-viewport).
 

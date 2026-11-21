@@ -67,6 +67,40 @@ float SegmentDistance(const Vec3& a0, const Vec3& a1, const Vec3& b0, const Vec3
 
 }  // namespace
 
+SweepHit SweepBlade(const float prevA[3], const float prevB[3], const float curA[3],
+                    const float curB[3], const float targetA[3], const float targetB[3],
+                    float targetRadius, float seconds) {
+    const Vec3 fromA{prevA[0], prevA[1], prevA[2]};
+    const Vec3 fromB{prevB[0], prevB[1], prevB[2]};
+    const Vec3 endA{curA[0], curA[1], curA[2]};
+    const Vec3 endB{curB[0], curB[1], curB[2]};
+    const Vec3 capsuleA{targetA[0], targetA[1], targetA[2]};
+    const Vec3 capsuleB{targetB[0], targetB[1], targetB[2]};
+
+    SweepHit result{};
+    result.distance = 1e9f;
+    constexpr int kSteps = 8;
+    for (int i = 0; i <= kSteps; ++i) {
+        const float t = static_cast<float>(i) / kSteps;
+        const Vec3 bladeA = fromA + (endA - fromA) * t;
+        const Vec3 bladeB = fromB + (endB - fromB) * t;
+        Vec3 point{};
+        const float distance =
+            SegmentDistance(bladeA, bladeB, capsuleA, capsuleB, &point);
+        if (distance < result.distance) {
+            result.distance = distance;
+            result.point[0] = point.x;
+            result.point[1] = point.y;
+            result.point[2] = point.z;
+        }
+    }
+    result.hit = result.distance <= 0.015f + targetRadius;
+    const Vec3 midFrom = (fromA + fromB) * 0.5f;
+    const Vec3 midTo = (endA + endB) * 0.5f;
+    result.speed = seconds > 1e-5f ? Length(midTo - midFrom) / seconds : 0.0f;
+    return result;
+}
+
 bool SelfTest() {
     const Vec3 bladeStart{-0.60f, -0.10f, -1.10f};
     const Vec3 bladeEnd{0.60f, -0.10f, -1.10f};

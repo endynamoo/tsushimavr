@@ -26,6 +26,8 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/BowPhysics.h"
+#include "game/MeleePhysics.h"
 #include "platform/Probe.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -91,6 +93,47 @@ bool g_headCentered = false;
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
+
+struct BladeState {
+    bool valid = false;
+    float previousA[3] = {};
+    float previousB[3] = {};
+    XrTime previousTime = 0;
+};
+BladeState g_blade;
+bool g_bowHeld = false;
+float g_bowMaxDraw = 0.0f;
+bool TrainingMode();
+std::atomic<int> g_trainingMelee{0};
+std::atomic<int> g_trainingBow{0};
+
+void PulseHand(int hand, float amplitude, uint64_t durationNs) {
+    if (g_hapticAction == XR_NULL_HANDLE || g_session == XR_NULL_HANDLE) {
+        return;
+    }
+    XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+    vibration.duration = durationNs;
+    vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
+    vibration.amplitude = amplitude;
+    XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
+    info.action = g_hapticAction;
+    info.subactionPath = g_handPaths[hand];
+    xrApplyHapticFeedback(g_session, &info,
+                          reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
+}
+
+void RotateVector(const float q[4], const float v[3], float out[3]) {
+    const float x = q[0];
+    const float y = q[1];
+    const float z = q[2];
+    const float w = q[3];
+    const float tx = 2.0f * (y * v[2] - z * v[1]);
+    const float ty = 2.0f * (z * v[0] - x * v[2]);
+    const float tz = 2.0f * (x * v[1] - y * v[0]);
+    out[0] = v[0] + w * tx + (y * tz - z * ty);
+    out[1] = v[1] + w * ty + (z * tx - x * tz);
+    out[2] = v[2] + w * tz + (x * ty - y * tx);
+}
 
 ID3D12RootSignature* g_rootSignature = nullptr;
 ID3D12PipelineState* g_blitPso = nullptr;
@@ -390,8 +433,71 @@ void PollActions(XrTime time) {
         }
     }
 
-    static uint64_t lastWake = 0;
-    const uint64_t nowWake = GetTickCount64();
+    float handPosition[3]{};
+    float handOrientation[4]{};
+    if (HandPose(1, handPosition, handOrientation)) {
+        const float forwardLocal[3] = {0.0f, 0.0f, -1.0f};
+        float forward[3]{};
+        RotateVector(handOrientation, forwardLocal, forward);
+        float tip[3] = {handPosition[0] + forward[0] * 0.8f,
+                        handPosition[1] + forward[1] * 0.8f,
+                        handPosition[2] + forward[2] * 0.8f};
+        if (g_blade.valid && time > g_blade.previousTime) {
+            const float seconds = static_cast<float>(time - g_blade.previousTime) / 1.0e9f;
+            const float targetBottom[3] = {0.0f, -0.35f, -1.2f};
+            const float targetTop[3] = {0.0f, 0.35f, -1.2f};
+            const melee::SweepHit hit = melee::SweepBlade(
+                g_blade.previousA, g_blade.previousB, handPosition, tip, targetBottom,
+                targetTop, 0.10f, seconds);
+            if (hit.hit && hit.speed >= 1.2f) {
+                Log("melee: hit speed=%.2f m/s distance=%.3f point=(%.2f,%.2f,%.2f)",
+                    hit.speed, hit.distance, hit.point[0], hit.point[1], hit.point[2]);
+                PulseHand(1, 0.6f, 40000000);
+                if (TrainingMode()) {
+                    const int count = g_trainingMelee.fetch_add(1) + 1;
+                    Log("training: melee hits=%d", count);
+                }
+            }
+        }
+        std::memcpy(g_blade.previousA, handPosition, sizeof(g_blade.previousA));
+        std::memcpy(g_blade.previousB, tip, sizeof(g_blade.previousB));
+        g_blade.previousTime = time;
+        g_blade.valid = true;
+    } else {
+        g_blade.valid = false;
+    }
+
+    const float rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
+    if (rightTrigger > 0.5f && HandPose(0, handPosition, handOrientation) &&
+        HandPose(1, handPosition, handOrientation)) {
+        float bowPosition[3]{};
+        float bowOrientation[4]{};
+        float stringPosition[3]{};
+        float stringOrientation[4]{};
+        if (HandPose(0, bowPosition, bowOrientation) &&
+            HandPose(1, stringPosition, stringOrientation)) {
+            const float dx = stringPosition[0] - bowPosition[0];
+            const float dy = stringPosition[1] - bowPosition[1];
+            const float dz = stringPosition[2] - bowPosition[2];
+            const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float draw = std::max(0.0f, std::min(1.0f, (distance - 0.2f) / 0.4f));
+            g_bowMaxDraw = std::max(g_bowMaxDraw, draw);
+            g_bowHeld = true;
+        }
+    } else if (g_bowHeld) {
+        if (g_bowMaxDraw > 0.15f) {
+            const float speed = bow::LaunchSpeed(g_bowMaxDraw);
+            Log("bow: release draw=%.2f speed=%.2f m/s", g_bowMaxDraw, speed);
+            if (TrainingMode()) {
+                const int count = g_trainingBow.fetch_add(1) + 1;
+                Log("training: bow releases=%d", count);
+            }
+        }
+        g_bowHeld = false;
+        g_bowMaxDraw = 0.0f;
+    }
+
+    static uint64_t lastWake = 0;    const uint64_t nowWake = GetTickCount64();
     if (nowWake - lastWake >= 2000 &&
         (!g_handPoseValid[0].load(std::memory_order_relaxed) ||
          !g_handPoseValid[1].load(std::memory_order_relaxed))) {
@@ -417,6 +523,8 @@ cbuffer Overlay : register(b1) {
     float4 hand;
     float4 sword;
     float4 arms[4];
+    float4 target;
+    float4 training;
     float4 cameraPosition;
     float4 cameraOrientation;
     float4 tanFov;
@@ -473,6 +581,26 @@ float4 PSMain(VSOut input) : SV_Target {
             if (d < 0.009) {
                 color = float4(0.2, 0.8, 1.0, 1.0);
             }
+        }
+    }
+    if (training.x > 0.5) {
+        for (int i = 0; i < 3; ++i) {
+            float2 origin = float2(0.02 + i * 0.035, 0.02);
+            if (input.uv.x > origin.x && input.uv.x < origin.x + 0.03 &&
+                input.uv.y > origin.y && input.uv.y < origin.y + 0.03) {
+                float value = i == 0 ? training.y : (i == 1 ? training.z : training.w);
+                color = value > 0.5 ? float4(0.2, 1.0, 0.3, 1.0)
+                                    : float4(0.15, 0.15, 0.18, 1.0);
+            }
+        }
+    }
+    if (target.x > -1.5) {
+        float2 ab = target.zw - target.xy;
+        float len2 = max(dot(ab, ab), 1e-6);
+        float t = saturate(dot(ndc - target.xy, ab) / len2);
+        float d = length(ndc - (target.xy + ab * t));
+        if (d < 0.012) {
+            color = float4(1.0, 0.2, 0.6, 1.0);
         }
     }
     if (hand.z > 0.5) {
@@ -532,7 +660,7 @@ float4 PSMain(VSOut input) : SV_Target {
     parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 1;
-    parameter[1].Constants.Num32BitValues = 37;
+    parameter[1].Constants.Num32BitValues = 45;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_STATIC_SAMPLER_DESC sampler{};
@@ -825,6 +953,27 @@ bool PanelMode() {
     return false;
 }
 
+bool TrainingMode() {
+    static uint64_t lastCheck = 0;
+    static bool mode = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        const std::wstring path = g_exeDir + L"training_mode.txt";
+        const bool next = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (next != mode) {
+            mode = next;
+            if (mode) {
+                Log("training: ON - swing right controller across the magenta target; "
+                    "hold right trigger, pull hands apart, release for the bow");
+            } else {
+                Log("training: OFF");
+            }
+        }
+    }
+    return mode;
+}
+
 void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
                  D3D12_GPU_DESCRIPTOR_HANDLE srv) {
     constexpr float kNear = 0.05f;
@@ -1010,7 +1159,7 @@ void AddArmSegments(const XrView& view, float data[37]) {
 }
 
 void SetOverlayConstants(const XrView& view, bool panelMode) {
-    float data[37]{};
+    float data[45]{};
     data[4] = -2.0f;
     data[5] = -2.0f;
     data[6] = -2.0f;
@@ -1021,6 +1170,14 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
         data[10 + i * 4] = -2.0f;
         data[11 + i * 4] = -2.0f;
     }
+    data[24] = -2.0f;
+    data[25] = -2.0f;
+    data[26] = -2.0f;
+    data[27] = -2.0f;
+    data[28] = 0.0f;
+    data[29] = 0.0f;
+    data[30] = 0.0f;
+    data[31] = 0.0f;
 
     float position[3]{};
     float orientation[4]{};
@@ -1053,22 +1210,41 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
 
     AddArmSegments(view, data);
 
+    const float targetBottom[3] = {0.0f, -0.35f, -1.2f};
+    const float targetTop[3] = {0.0f, 0.35f, -1.2f};
+    float targetStart[2]{};
+    float targetEnd[2]{};
+    if (ProjectPoint(view, targetBottom, targetStart) && ProjectPoint(view, targetTop, targetEnd)) {
+        data[24] = targetStart[0];
+        data[25] = targetStart[1];
+        data[26] = targetEnd[0];
+        data[27] = targetEnd[1];
+    }
+
+    data[28] = TrainingMode() ? 1.0f : 0.0f;
+    data[29] = static_cast<float>(g_trainingMelee.load(std::memory_order_relaxed));
+    data[30] = static_cast<float>(g_trainingBow.load(std::memory_order_relaxed));
+    data[31] = (g_handPoseValid[0].load(std::memory_order_relaxed) &&
+                g_handPoseValid[1].load(std::memory_order_relaxed))
+                   ? 1.0f
+                   : 0.0f;
+
     using namespace DirectX;
     const XrPosef& pose = view.pose;
     const XrFovf& fov = view.fov;
-    data[24] = pose.position.x;
-    data[25] = pose.position.y;
-    data[26] = pose.position.z;
-    data[27] = 0.0f;
-    data[28] = pose.orientation.x;
-    data[29] = pose.orientation.y;
-    data[30] = pose.orientation.z;
-    data[31] = pose.orientation.w;
-    data[32] = std::tan(fov.angleLeft);
-    data[33] = std::tan(fov.angleRight);
-    data[34] = std::tan(fov.angleDown);
-    data[35] = std::tan(fov.angleUp);
-    data[36] = panelMode ? 1.0f : 0.0f;
+    data[32] = pose.position.x;
+    data[33] = pose.position.y;
+    data[34] = pose.position.z;
+    data[35] = 0.0f;
+    data[36] = pose.orientation.x;
+    data[37] = pose.orientation.y;
+    data[38] = pose.orientation.z;
+    data[39] = pose.orientation.w;
+    data[40] = std::tan(fov.angleLeft);
+    data[41] = std::tan(fov.angleRight);
+    data[42] = std::tan(fov.angleDown);
+    data[43] = std::tan(fov.angleUp);
+    data[44] = panelMode ? 1.0f : 0.0f;
     static uint64_t lastOverlayLog = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastOverlayLog >= 1000) {
@@ -1077,7 +1253,7 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
             data[0], data[1], data[2], data[8], data[9], data[10], data[11],
             panelMode ? 1 : 0);
     }
-    g_list->SetGraphicsRoot32BitConstants(1, 37, data, 0);
+    g_list->SetGraphicsRoot32BitConstants(1, 45, data, 0);
 }
 
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
