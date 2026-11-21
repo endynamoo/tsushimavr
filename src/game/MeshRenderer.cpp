@@ -284,7 +284,7 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
     static bool logged = false;
     if (!logged) {
         logged = true;
-        Log("mesh: body NDC debug transform, verts=%u", g_vertexCount);
+        Log("mesh: body camera-space=(0,-0.70,-3.0), verts=%u", g_vertexCount);
     }
 
     float data[20]{};

@@ -115,3 +115,13 @@ the view rather than the world; the next step is to apply the armature/world
 transform and VRIK pose.
 
 
+
+## A-pose runtime body
+
+The arm parts were rotated -72 deg (left) / +72 deg (right) around shoulder pivots and the hands were rotated per side, then exported:
+
+```nAPOSE: moved arm objects 30
+APOSE: exported jin_body_apose.obj
+```n
+The in-game renderer now shows Jin's real headless body with arms down and hands attached. Runtime OBJ copied to `assets/jin_body.obj`; game deployment copies it beside the exe. Blender scripts are in `tools/blender/`.
+
