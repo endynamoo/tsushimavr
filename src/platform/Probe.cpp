@@ -106,7 +106,7 @@ void RefreshViewPatch() {
         return;
     }
     lastCheck = now;
-    std::ifstream file("view_patch.txt");
+    std::ifstream file(g_dir + L"view_patch.txt");
     ViewPatch next{};
     if (file) {
         std::string text;
@@ -527,6 +527,11 @@ void ScanUploadsForCamera() {
     std::lock_guard lock(g_uploadMutex);
     for (const auto& [base, buffer] : g_uploads) {
         if (!buffer.cpu || buffer.size < 64) {
+            continue;
+        }
+        MEMORY_BASIC_INFORMATION info{};
+        if (!VirtualQuery(buffer.cpu, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+            (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
             continue;
         }
         const size_t limit = static_cast<size_t>(std::min<uint64_t>(buffer.size, 1 << 20));
