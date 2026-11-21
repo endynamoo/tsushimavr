@@ -1197,14 +1197,14 @@ void FillBody(const XrView& view, float body[16]) {
     const float u[3] = {XMVectorGetX(up), XMVectorGetY(up), XMVectorGetZ(up)};
     const float f[3] = {XMVectorGetX(forward), XMVectorGetY(forward), XMVectorGetZ(forward)};
 
-    const float pelvis[3] = {head[0] - u[0] * 0.55f + f[0] * 0.04f,
-                             head[1] - u[1] * 0.55f + f[1] * 0.04f,
-                             head[2] - u[2] * 0.55f + f[2] * 0.04f};
-    const float chest[3] = {head[0] - u[0] * 0.18f + f[0] * 0.03f,
-                            head[1] - u[1] * 0.18f + f[1] * 0.03f,
-                            head[2] - u[2] * 0.18f + f[2] * 0.03f};
-    const float neck[3] = {head[0] - u[0] * 0.10f, head[1] - u[1] * 0.10f,
-                           head[2] - u[2] * 0.10f};
+    const float base[3] = {head[0] + f[0] * 0.90f, head[1] + f[1] * 0.90f,
+                           head[2] + f[2] * 0.90f};
+    const float pelvis[3] = {base[0] - u[0] * 0.45f, base[1] - u[1] * 0.45f,
+                             base[2] - u[2] * 0.45f};
+    const float chest[3] = {base[0] - u[0] * 0.22f, base[1] - u[1] * 0.22f,
+                            base[2] - u[2] * 0.22f};
+    const float neck[3] = {base[0] - u[0] * 0.05f, base[1] - u[1] * 0.05f,
+                           base[2] - u[2] * 0.05f};
     float hip[2][3]{};
     float foot[2][3]{};
     float knee[2][3]{};
@@ -1213,12 +1213,12 @@ void FillBody(const XrView& view, float body[16]) {
         hip[side][0] = pelvis[0] + r[0] * sign * 0.10f;
         hip[side][1] = pelvis[1] + r[1] * sign * 0.10f;
         hip[side][2] = pelvis[2] + r[2] * sign * 0.10f;
-        knee[side][0] = hip[side][0] - u[0] * 0.33f + f[0] * 0.03f;
-        knee[side][1] = hip[side][1] - u[1] * 0.33f + f[1] * 0.03f;
-        knee[side][2] = hip[side][2] - u[2] * 0.33f + f[2] * 0.03f;
-        foot[side][0] = hip[side][0] - u[0] * 0.72f + f[0] * 0.06f;
-        foot[side][1] = hip[side][1] - u[1] * 0.72f + f[1] * 0.06f;
-        foot[side][2] = hip[side][2] - u[2] * 0.72f + f[2] * 0.06f;
+        knee[side][0] = hip[side][0] - u[0] * 0.30f;
+        knee[side][1] = hip[side][1] - u[1] * 0.30f;
+        knee[side][2] = hip[side][2] - u[2] * 0.30f;
+        foot[side][0] = base[0] - u[0] * 0.75f + r[0] * sign * 0.10f;
+        foot[side][1] = base[1] - u[1] * 0.75f + r[1] * sign * 0.10f;
+        foot[side][2] = base[2] - u[2] * 0.75f + r[2] * sign * 0.10f;
     }
     const float* segments[4][2] = {
         {pelvis, chest}, {chest, neck}, {hip[0], foot[0]}, {hip[1], foot[1]},
