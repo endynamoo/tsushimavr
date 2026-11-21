@@ -25,6 +25,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
 
@@ -203,6 +204,8 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 }
 
 void OnPostProcess(SafetyHookContext& ctx) {
+    // Publish the transform object so hw.trigger can be armed with rbx=caller.
+    sites::PublishCameraCaller(static_cast<uintptr_t>(ctx.rbx));
     static uint64_t lastCallerLog = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastCallerLog >= 2000) {

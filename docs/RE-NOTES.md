@@ -234,6 +234,30 @@ Open issue: the target base alternates between two buffers; the next hook
 revision must apply the pose to both (or select dynamically) so every frame is
 consistent.
 
+## Next: hardware watch on the look-at target (2026-11-21, session 4)
+
+Yaw/pitch written onto the palette camera at `module+0xB2E309` are ignored, and
+writing `[rbx+0x98]+0xC0` crashed the game, so the view direction is produced
+upstream from a look-at target. The page guard cannot see reads, so the probe
+now has a hardware watch: `hw.trigger` arms DR0-DR3 on up to four data
+addresses, resolves `rbx`/pointer expressions with `VirtualQuery`, and logs the
+first unique RIPs with registers. Format, limits and the live procedure are in
+[HW-WATCH.md](HW-WATCH.md); `tools/hw_watch_example.trigger` is ready to copy.
+
+Candidate watch set for the next run:
+
+```
+rbx=caller            # object logged as "camera: caller rbx=..." every 2 s
+[rbx+0x98]:8          # head of the camera-like matrix buffer
+[rbx+0x98]+0xC0:8     # the entry that crashed when written
+[rbx+0x20]:8          # candidate look-at target pointer A
+[rbx+0x26]:8          # candidate look-at target pointer B
+```
+
+The hits for the last three slots name the code that consumes the target; hook
+that code (or the field's writer) instead of the palette.
+
+
 
 
 

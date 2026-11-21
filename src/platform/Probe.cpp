@@ -11,7 +11,9 @@
 #include <share.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -52,6 +54,8 @@ struct Config {
     int maxSnapshotsPerSec = 4000;
     int snapshotBytes = 256;
     int statsEveryPresents = 300;
+    int sweepIntervalMs = 500;
+    int cameraLogsPerSec = 4;
 } g_cfg;
 
 std::wstring g_dir;
@@ -86,6 +90,155 @@ struct UploadBuffer {
 
 std::mutex g_uploadMutex;
 std::map<uint64_t, UploadBuffer> g_uploads;
+
+// ---------------------------------------------------------------- buffers
+
+// Every buffer resource the device creates, keyed by its GPU VA range. A CBV
+// BufferLocation is classified through this table, which also records whether
+// the memory is CPU-visible. DEFAULT-heap memory is never mapped or read.
+struct TrackedBuffer {
+    uint64_t base = 0;
+    uint64_t size = 0;
+    uint8_t* cpu = nullptr;
+    uint32_t heapType = 0;
+    uint32_t announced = 0;
+};
+
+constexpr uint32_t kMaxTrackedBuffers = 16384;
+
+std::mutex g_bufferMutex;
+TrackedBuffer g_buffers[kMaxTrackedBuffers];
+uint32_t g_bufferCount = 0;
+std::atomic<uint32_t> g_bufferOverflow{0};
+
+// Returns true only when [address, address+size) is committed, readable, and
+// free of guard pages. VirtualQuery never faults, so this is safe to call on a
+// random GPU VA or a stale CPU pointer.
+bool IsReadableRange(const void* address, size_t size) {
+    if (!address || size == 0) {
+        return false;
+    }
+    uintptr_t cursor = reinterpret_cast<uintptr_t>(address);
+    const uintptr_t end = cursor + size;
+    if (end < cursor) {
+        return false;
+    }
+    while (cursor < end) {
+        MEMORY_BASIC_INFORMATION info{};
+        if (VirtualQuery(reinterpret_cast<void*>(cursor), &info, sizeof(info)) !=
+            sizeof(info)) {
+            return false;
+        }
+        if (info.State != MEM_COMMIT ||
+            (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
+            return false;
+        }
+        const uintptr_t regionEnd =
+            reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
+        if (regionEnd <= cursor) {
+            return false;
+        }
+        cursor = regionEnd;
+    }
+    return true;
+}
+
+void RegisterBufferResource(ID3D12Resource* resource, const D3D12_RESOURCE_DESC* desc,
+                            const D3D12_HEAP_PROPERTIES* knownHeap) {
+    if (!resource || !desc || desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
+        return;
+    }
+    D3D12_HEAP_PROPERTIES heapProps{};
+    if (knownHeap) {
+        heapProps = *knownHeap;
+    } else if (FAILED(resource->GetHeapProperties(&heapProps, nullptr))) {
+        return;
+    }
+    const uint64_t base = resource->GetGPUVirtualAddress();
+    if (!base || !desc->Width) {
+        return;
+    }
+
+    TrackedBuffer entry{};
+    entry.base = base;
+    entry.size = desc->Width;
+    entry.heapType = static_cast<uint32_t>(heapProps.Type);
+    if (heapProps.Type == D3D12_HEAP_TYPE_UPLOAD ||
+        heapProps.Type == D3D12_HEAP_TYPE_READBACK) {
+        // Persistently CPU-visible (the probe never Unmaps it). READBACK data is
+        // only meaningful after the game copies into it; reading it is harmless.
+        void* cpu = nullptr;
+        const D3D12_RANGE readRange{0, 0};
+        if (SUCCEEDED(resource->Map(0, &readRange, &cpu)) && cpu) {
+            entry.cpu = static_cast<uint8_t*>(cpu);
+        }
+    }
+    // DEFAULT heaps keep cpu == nullptr: no Map, no GPU-VA dereference.
+
+    std::lock_guard lock(g_bufferMutex);
+    uint32_t index = 0;
+    while (index < g_bufferCount && g_buffers[index].base < entry.base) {
+        ++index;
+    }
+    if (index < g_bufferCount && g_buffers[index].base == entry.base) {
+        entry.announced = g_buffers[index].announced;
+        g_buffers[index] = entry;
+        return;
+    }
+    if (g_bufferCount >= kMaxTrackedBuffers) {
+        g_bufferOverflow.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    std::memmove(&g_buffers[index + 1], &g_buffers[index],
+                 (g_bufferCount - index) * sizeof(TrackedBuffer));
+    g_buffers[index] = entry;
+    ++g_bufferCount;
+}
+
+bool FindBuffer(uint64_t va, TrackedBuffer* out) {
+    std::lock_guard lock(g_bufferMutex);
+    uint32_t lo = 0;
+    uint32_t hi = g_bufferCount;
+    while (lo < hi) {
+        const uint32_t mid = (lo + hi) / 2;
+        if (g_buffers[mid].base <= va) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo == 0) {
+        return false;
+    }
+    const TrackedBuffer& buffer = g_buffers[lo - 1];
+    if (va < buffer.base || va >= buffer.base + buffer.size) {
+        return false;
+    }
+    *out = buffer;
+    return true;
+}
+
+// True the first time a DEFAULT-heap buffer is reported (and false after).
+bool MarkBufferAnnounced(uint64_t base) {
+    std::lock_guard lock(g_bufferMutex);
+    uint32_t index = 0;
+    while (index < g_bufferCount && g_buffers[index].base < base) {
+        ++index;
+    }
+    if (index >= g_bufferCount || g_buffers[index].base != base) {
+        return false;
+    }
+    if (g_buffers[index].announced) {
+        return false;
+    }
+    g_buffers[index].announced = 1;
+    return true;
+}
+
+uint32_t TrackedBufferCount() {
+    std::lock_guard lock(g_bufferMutex);
+    return g_bufferCount;
+}
 
 struct ViewPatch {
     uint64_t va = 0;
@@ -294,16 +447,21 @@ struct CbvDescriptor {
 };
 
 struct TrackedHeap {
-    ID3D12DescriptorHeap* heap = nullptr;
+    ID3D12DescriptorHeap* heapBorrowed = nullptr;  // logged only, never dereferenced
     D3D12_CPU_DESCRIPTOR_HANDLE cpuStart{};
     D3D12_GPU_DESCRIPTOR_HANDLE gpuStart{};
     uint32_t increment = 0;
     uint32_t count = 0;
+    D3D12_DESCRIPTOR_HEAP_TYPE type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    D3D12_DESCRIPTOR_HEAP_FLAGS flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 };
 
 std::mutex g_descMutex;
 std::unordered_map<size_t, CbvDescriptor> g_cbvDescriptors;
-std::vector<TrackedHeap> g_heaps;
+std::vector<TrackedHeap> g_heaps;  // sorted by gpuStart.ptr
+std::atomic<uint64_t> g_tableUnknownVa{0};
+std::atomic<uint64_t> g_defaultCbvHits{0};
+std::atomic<uint64_t> g_cameraReports{0};
 
 // Root CBVs are deferred until ExecuteCommandLists: some engines bind the slot
 // first and fill the upload buffer later in the frame, so reading at bind time
@@ -393,14 +551,23 @@ void RegisterUpload(ID3D12Resource* resource, const D3D12_RESOURCE_DESC* desc) {
     if (!base || !desc->Width) {
         return;
     }
-    void* cpu = nullptr;
-    const D3D12_RANGE readRange{0, 0};
-    if (FAILED(resource->Map(0, &readRange, &cpu)) || !cpu) {
-        return;
+    // RegisterBufferResource already mapped the resource; reuse that pointer so
+    // the probe never issues a second Map for the same allocation.
+    const uint8_t* cpu = nullptr;
+    TrackedBuffer tracked{};
+    if (FindBuffer(base, &tracked) && tracked.cpu) {
+        cpu = tracked.cpu;
+    } else {
+        void* mapped = nullptr;
+        const D3D12_RANGE readRange{0, 0};
+        if (FAILED(resource->Map(0, &readRange, &mapped)) || !mapped) {
+            return;
+        }
+        cpu = static_cast<const uint8_t*>(mapped);
     }
     std::lock_guard lock(g_uploadMutex);
     if (g_uploads.size() < 200000) {
-        g_uploads[base] = UploadBuffer{base, desc->Width, static_cast<const uint8_t*>(cpu)};
+        g_uploads[base] = UploadBuffer{base, desc->Width, cpu};
     }
 }
 
@@ -439,56 +606,224 @@ void WriteSnapshot(uint64_t key, const void* data, size_t size) {
     ++g_snapshots;
 }
 
-void ScanCbvForCamera(D3D12_GPU_VIRTUAL_ADDRESS va, const uint8_t* data, size_t size) {
-    camera::Snapshot snapshot{};
-    if (!camera::GetSnapshot(&snapshot)) {
-        return;
+// ---------------------------------------------------------------- camera oracle
+
+enum class BasisSource { kRoot32, kRootCbv, kTable, kUpload };
+
+const char* SourceName(BasisSource source) {
+    switch (source) {
+        case BasisSource::kRoot32:
+            return "root32";
+        case BasisSource::kRootCbv:
+            return "root";
+        case BasisSource::kTable:
+            return "table";
+        case BasisSource::kUpload:
+            return "upload";
     }
-    for (size_t offset = 0; offset + 64 <= size; offset += 4) {
+    return "?";
+}
+
+struct BasisMatch {
+    size_t offset = 0;
+    float position[3]{};
+    float dots[6]{};
+};
+
+// A view matrix is either row-major (rows hold right/up/forward) or
+// column-major (columns do); accept whichever orientation matches the palette.
+bool FindCameraBasis(const uint8_t* data, size_t size, size_t step,
+                     const camera::Snapshot& snapshot, BasisMatch* out) {
+    if (!data || size < 64 || step < 4) {
+        return false;
+    }
+    const float sx = snapshot.right[0], sy = snapshot.right[1], sz = snapshot.right[2];
+    const float tx = snapshot.up[0], ty = snapshot.up[1], tz = snapshot.up[2];
+    const float wx = snapshot.forward[0], wy = snapshot.forward[1], wz = snapshot.forward[2];
+    for (size_t offset = 0; offset + 64 <= size; offset += step) {
         const float* m = reinterpret_cast<const float*>(data + offset);
-        const float rx = m[0], ry = m[1], rz = m[2];
-        const float ux = m[4], uy = m[5], uz = m[6];
-        const float fx = m[8], fy = m[9], fz = m[10];
-        const float rl = std::sqrt(rx * rx + ry * ry + rz * rz);
-        const float ul = std::sqrt(ux * ux + uy * uy + uz * uz);
-        const float fl = std::sqrt(fx * fx + fy * fy + fz * fz);
+        const float rl2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+        const float ul2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
+        const float fl2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
+        // Squared-length reject first: most 16-byte windows are not a basis at
+        // all, and the full test costs three sqrt calls.
+        if (rl2 < 0.8f || rl2 > 1.25f || ul2 < 0.8f || ul2 > 1.25f || fl2 < 0.8f ||
+            fl2 > 1.25f) {
+            continue;
+        }
+        const float rl = std::sqrt(rl2);
+        const float ul = std::sqrt(ul2);
+        const float fl = std::sqrt(fl2);
         if (std::fabs(rl - 1.0f) > 0.05f || std::fabs(ul - 1.0f) > 0.05f ||
             std::fabs(fl - 1.0f) > 0.05f) {
             continue;
         }
-        const float x = m[12], y = m[13], z = m[14];
-        const float sx = snapshot.right[0], sy = snapshot.right[1], sz = snapshot.right[2];
-        const float tx = snapshot.up[0], ty = snapshot.up[1], tz = snapshot.up[2];
-        const float wx = snapshot.forward[0], wy = snapshot.forward[1], wz = snapshot.forward[2];
-        const float rr = std::fabs(rx * sx + ry * sy + rz * sz);
-        const float uu = std::fabs(ux * tx + uy * ty + uz * tz);
-        const float ff = std::fabs(fx * wx + fy * wy + fz * wz);
+        const float rr = std::fabs(m[0] * sx + m[1] * sy + m[2] * sz);
+        const float uu = std::fabs(m[4] * tx + m[5] * ty + m[6] * tz);
+        const float ff = std::fabs(m[8] * wx + m[9] * wy + m[10] * wz);
         const float cr = std::fabs(m[0] * sx + m[4] * sy + m[8] * sz);
         const float cu = std::fabs(m[1] * tx + m[5] * ty + m[9] * tz);
         const float cf = std::fabs(m[2] * wx + m[6] * wy + m[10] * wz);
         if ((rr > 0.95f && uu > 0.95f && ff > 0.95f) ||
             (cr > 0.95f && cu > 0.95f && cf > 0.95f)) {
-            static std::atomic<uint32_t> logged{0};
-            if (logged.fetch_add(1) < 64) {
-                Log("cbv: camera basis va=%p offset=0x%zX t=(%.2f,%.2f,%.2f) "
-                    "dots=%.2f/%.2f/%.2f col=%.2f/%.2f/%.2f",
-                    reinterpret_cast<void*>(va), offset, x, y, z, rr, uu, ff, cr, cu, cf);
-            }
+            out->offset = offset;
+            out->position[0] = m[12];
+            out->position[1] = m[13];
+            out->position[2] = m[14];
+            out->dots[0] = rr;
+            out->dots[1] = uu;
+            out->dots[2] = ff;
+            out->dots[3] = cr;
+            out->dots[4] = cu;
+            out->dots[5] = cf;
+            return true;
         }
+    }
+    return false;
+}
+
+// At most cameraLogsPerSec match lines, and each distinct location at most once
+// every 2 s. Both are fixed-size and allocation-free.
+std::atomic<uint64_t> g_cameraLogWindowTick{0};
+std::atomic<uint32_t> g_cameraLogsInWindow{0};
+
+bool CameraLogAllowed() {
+    if (g_cfg.cameraLogsPerSec <= 0) {
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    uint64_t window = g_cameraLogWindowTick.load(std::memory_order_relaxed);
+    if (now - window >= 1000) {
+        if (g_cameraLogWindowTick.compare_exchange_strong(window, now)) {
+            g_cameraLogsInWindow.store(0, std::memory_order_relaxed);
+        }
+    }
+    return g_cameraLogsInWindow.fetch_add(1, std::memory_order_relaxed) <
+           static_cast<uint32_t>(g_cfg.cameraLogsPerSec);
+}
+
+struct CameraLogSlot {
+    uint64_t key = 0;
+    uint64_t tick = 0;
+};
+
+constexpr uint32_t kCameraLogSlots = 64;
+CameraLogSlot g_cameraLogSlots[kCameraLogSlots];
+std::mutex g_cameraLogSlotMutex;
+
+bool CameraLogFresh(uint64_t key) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_cameraLogSlotMutex);
+    CameraLogSlot* oldest = &g_cameraLogSlots[0];
+    for (CameraLogSlot& slot : g_cameraLogSlots) {
+        if (slot.key == key && slot.tick != 0 && now - slot.tick < 2000) {
+            return false;
+        }
+        if (slot.tick < oldest->tick) {
+            oldest = &slot;
+        }
+    }
+    oldest->key = key;
+    oldest->tick = now;
+    return true;
+}
+
+void ReportCameraBasis(BasisSource source, uint64_t table, size_t descriptor,
+                       D3D12_GPU_VIRTUAL_ADDRESS va, const BasisMatch& match) {
+    const uint64_t key = (va ^ (static_cast<uint64_t>(match.offset) << 1) ^
+                          (static_cast<uint64_t>(descriptor) * 0x9E3779B97F4A7C15ull) ^
+                          (table >> 4)) |
+                         1;
+    if (!CameraLogFresh(key) || !CameraLogAllowed()) {
+        return;
+    }
+    ++g_cameraReports;
+    Log("cbv: camera basis table=0x%llX desc=0x%zX va=%p offset=0x%zX "
+        "dots=%.2f/%.2f/%.2f col=%.2f/%.2f/%.2f t=(%.2f,%.2f,%.2f) src=%s",
+        static_cast<unsigned long long>(table), descriptor, reinterpret_cast<void*>(va),
+        match.offset, match.dots[0], match.dots[1], match.dots[2], match.dots[3],
+        match.dots[4], match.dots[5], match.position[0], match.position[1],
+        match.position[2], SourceName(source));
+}
+
+// Per-buffer gate for the read/hash path: one look per 50 ms is plenty for a
+// debug oracle and bounds the cost of ring buffers rebound every frame.
+struct ScanWindowSlot {
+    uint64_t key = 0;
+    uint64_t tick = 0;
+};
+
+constexpr uint32_t kScanWindowSlots = 1024;
+ScanWindowSlot g_scanWindows[kScanWindowSlots];
+std::mutex g_scanWindowMutex;
+
+bool ScanWindowOpen(uint64_t key) {
+    if (!key) {
+        return true;
+    }
+    const uint64_t now = GetTickCount64();
+    const uint32_t slot =
+        static_cast<uint32_t>((key * 0x9E3779B97F4A7C15ull) >> 54) & (kScanWindowSlots - 1);
+    std::lock_guard lock(g_scanWindowMutex);
+    ScanWindowSlot& window = g_scanWindows[slot];
+    if (window.key == key && now - window.tick < 50) {
+        return false;
+    }
+    window.key = key;
+    window.tick = now;
+    return true;
+}
+
+void ScanCbvForCamera(BasisSource source, uint64_t table, size_t descriptor,
+                      D3D12_GPU_VIRTUAL_ADDRESS va, const uint8_t* data, size_t size) {
+    if (!data || size < 64) {
+        return;
+    }
+    camera::Snapshot snapshot{};
+    if (!camera::GetSnapshot(&snapshot)) {
+        return;
+    }
+    BasisMatch match{};
+    if (FindCameraBasis(data, size, 4, snapshot, &match)) {
+        ReportCameraBasis(source, table, descriptor, va, match);
     }
 }
 
-void SnapshotCbv(D3D12_GPU_VIRTUAL_ADDRESS va) {
+// A CBV that resolves to a DEFAULT-heap buffer. Its contents cannot be read
+// without a command-list copy (which the probe refuses to record), so report
+// it once and leave the resource untouched.
+void NoteUnreadableCbv(D3D12_GPU_VIRTUAL_ADDRESS va, uint64_t table, size_t descriptor) {
+    TrackedBuffer buffer{};
+    if (!FindBuffer(va, &buffer) || buffer.cpu) {
+        return;
+    }
+    ++g_defaultCbvHits;
+    if (!CameraLogAllowed() || !MarkBufferAnnounced(buffer.base)) {
+        return;
+    }
+    Log("cbv: default-heap table=0x%llX desc=0x%zX va=%p size=%llu heap=%u "
+        "(not cpu-visible; no Map or read attempted)",
+        static_cast<unsigned long long>(table), descriptor, reinterpret_cast<void*>(va),
+        static_cast<unsigned long long>(buffer.size), buffer.heapType);
+}
+
+
+void SnapshotCbv(D3D12_GPU_VIRTUAL_ADDRESS va, BasisSource source, uint64_t table,
+                 size_t descriptor) {
     if (!g_cfg.dumpCbvs || !va) {
         return;
     }
     const UploadBuffer* buffer = FindUpload(va);
     if (!buffer || !buffer->cpu) {
+        NoteUnreadableCbv(va, table, descriptor);
         ++g_cbvUnknown;
         return;
     }
 
     const uint64_t offset = va - buffer->base;
+    if (offset >= buffer->size) {
+        return;
+    }
     const size_t available = static_cast<size_t>(buffer->size - offset);
     size_t size = static_cast<size_t>(g_cfg.snapshotBytes);
     if (size > available) {
@@ -499,7 +834,11 @@ void SnapshotCbv(D3D12_GPU_VIRTUAL_ADDRESS va) {
     }
 
     const uint8_t* data = buffer->cpu + offset;
-    ScanCbvForCamera(va, data, size);
+    if (!IsReadableRange(data, size)) {
+        return;
+    }
+    ScanCbvForCamera(source, table, descriptor, va, data, size);
+
     const uint32_t hash = Fnv1a(data, size);
     {
         std::lock_guard lock(g_hashMutex);
@@ -515,63 +854,86 @@ void SnapshotCbv(D3D12_GPU_VIRTUAL_ADDRESS va) {
     WriteSnapshot(va, data, size);
 }
 
-void ScanUploadsForCamera() {
+// Fallback sweep for mapped UPLOAD buffers that are never bound as a root CBV
+// or reached through a descriptor table. Cheap by construction: a rotating
+// batch of 128 small buffers, <=64 KB each, at most every sweepIntervalMs.
+struct SweepCandidate {
+    uint64_t base = 0;
+    uint64_t size = 0;
+    const uint8_t* cpu = nullptr;
+};
+
+constexpr uint32_t kSweepBatch = 128;
+
+std::atomic<uint32_t> g_sweepCursor{0};
+std::atomic<uint64_t> g_lastSweepTick{0};
+
+void SweepUploadsForCamera() {
+    if (!g_cfg.dumpCbvs || g_cfg.sweepIntervalMs <= 0) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_lastSweepTick.load(std::memory_order_relaxed);
+    if (now - last < static_cast<uint64_t>(g_cfg.sweepIntervalMs)) {
+        return;
+    }
+    if (!g_lastSweepTick.compare_exchange_strong(last, now)) {
+        return;
+    }
     camera::Snapshot snapshot{};
     if (!camera::GetSnapshot(&snapshot)) {
         return;
     }
-    const float sx = snapshot.right[0], sy = snapshot.right[1], sz = snapshot.right[2];
-    const float tx = snapshot.up[0], ty = snapshot.up[1], tz = snapshot.up[2];
-    const float wx = snapshot.forward[0], wy = snapshot.forward[1], wz = snapshot.forward[2];
-    static std::atomic<uint32_t> logged{0};
-    std::lock_guard lock(g_uploadMutex);
-    for (const auto& [base, buffer] : g_uploads) {
-        if (!buffer.cpu || buffer.size < 64) {
-            continue;
+
+    SweepCandidate batch[kSweepBatch];
+    uint32_t count = 0;
+    // UPLOAD memory is write-combined, so reads are slow. 256 KB per pass keeps
+    // the worst-case cost around a millisecond every sweepIntervalMs.
+    size_t budget = 256u << 10;
+    {
+        std::lock_guard lock(g_uploadMutex);
+        const uint32_t total = static_cast<uint32_t>(g_uploads.size());
+        if (!total) {
+            return;
         }
-        MEMORY_BASIC_INFORMATION info{};
-        if (!VirtualQuery(buffer.cpu, &info, sizeof(info)) || info.State != MEM_COMMIT ||
-            (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
-            continue;
-        }
-        const uintptr_t start = reinterpret_cast<uintptr_t>(buffer.cpu);
-        const uintptr_t end = start + static_cast<size_t>(std::min<uint64_t>(buffer.size, 1 << 20));
-        uintptr_t cursor = start;
-        while (cursor + 64 <= end) {
-            MEMORY_BASIC_INFORMATION region{};
-            if (!VirtualQuery(reinterpret_cast<void*>(cursor), &region, sizeof(region))) {
-                break;
-            }
-            const uintptr_t regionEnd =
-                reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
-            const uintptr_t scanEnd = std::min<uintptr_t>(end, regionEnd);
-            if (region.State != MEM_COMMIT ||
-                (region.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
-                cursor = scanEnd;
-                continue;
-            }
-            for (uintptr_t p = cursor; p + 64 <= scanEnd; p += 16) {
-                const float* m = reinterpret_cast<const float*>(p);
-                const float rl = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
-                const float ul = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
-                const float fl = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
-                if (std::fabs(rl - 1.0f) > 0.02f || std::fabs(ul - 1.0f) > 0.02f ||
-                    std::fabs(fl - 1.0f) > 0.02f) {
-                    continue;
-                }
-                const float rr = std::fabs(m[0] * sx + m[1] * sy + m[2] * sz);
-                const float uu = std::fabs(m[4] * tx + m[5] * ty + m[6] * tz);
-                const float ff = std::fabs(m[8] * wx + m[9] * wy + m[10] * wz);
-                if (rr > 0.90f && uu > 0.90f && ff > 0.90f) {
-                    if (logged.fetch_add(1) < 64) {
-                        Log("upload: camera basis va=%p off=0x%zX t=(%.2f,%.2f,%.2f) "
-                            "dots=%.2f/%.2f/%.2f",
-                            reinterpret_cast<void*>(base + (p - start)), p - start, m[12],
-                            m[13], m[14], rr, uu, ff);
-                    }
+        const uint32_t start = g_sweepCursor.load(std::memory_order_relaxed) % total;
+        auto it = g_uploads.begin();
+        std::advance(it, start);
+        uint32_t visited = 0;
+        while (visited < total && count < kSweepBatch && budget > 0) {
+            const UploadBuffer& buffer = it->second;
+            if (buffer.cpu && buffer.size >= 64) {
+                const size_t bytes = static_cast<size_t>(std::min<uint64_t>(buffer.size, 64u << 10));
+                if (bytes <= budget) {
+                    batch[count].base = buffer.base;
+                    batch[count].size = buffer.size;
+                    batch[count].cpu = buffer.cpu;
+                    ++count;
+                    budget -= bytes;
                 }
             }
-            cursor = scanEnd;
+            ++it;
+            if (it == g_uploads.end()) {
+                it = g_uploads.begin();
+            }
+            ++visited;
+        }
+        g_sweepCursor.store((start + visited) % total, std::memory_order_relaxed);
+    }
+
+    for (uint32_t i = 0; i < count; ++i) {
+        const SweepCandidate& candidate = batch[i];
+        if (!ScanWindowOpen(candidate.base)) {
+            continue;
+        }
+        const size_t size =
+            static_cast<size_t>(std::min<uint64_t>(candidate.size, 64u << 10));
+        if (!IsReadableRange(candidate.cpu, size)) {
+            continue;
+        }
+        BasisMatch match{};
+        if (FindCameraBasis(candidate.cpu, size, 16, snapshot, &match)) {
+            ReportCameraBasis(BasisSource::kUpload, 0, 0, candidate.base, match);
         }
     }
 }
@@ -596,10 +958,12 @@ void LogStats() {
         descriptorCount = g_cbvDescriptors.size();
         heapCount = g_heaps.size();
     }
+    const uint32_t bufferCount = TrackedBufferCount();
 
     Log("stats: frame=%llu presents=%llu fps=%.1f ecl=%llu queues=%u devices=%u swapchains=%u "
         "cbvCalls=%llu root32=%llu tables=%llu tableCbv=%llu tableHeaps=%llu tableNoHeap=%llu "
-        "tableDesc=%llu rtCalls=%llu cbvUnknown=%llu "
+        "tableDesc=%llu tableUnknownVa=%llu defaultCbv=%llu cameraHits=%llu "
+        "buffers=%u bufferOverflow=%u rtCalls=%llu cbvUnknown=%llu "
         "cbvRecords=%llu uploads=%zu listVtables=%u cbvDesc=%zu heaps=%zu",
         static_cast<unsigned long long>(g_frame.load()),
         static_cast<unsigned long long>(presents), fps,
@@ -612,6 +976,10 @@ void LogStats() {
         static_cast<unsigned long long>(g_tableHeapHits.load()),
         static_cast<unsigned long long>(g_tableNoHeap.load()),
         static_cast<unsigned long long>(g_tableDescriptors.load()),
+        static_cast<unsigned long long>(g_tableUnknownVa.load()),
+        static_cast<unsigned long long>(g_defaultCbvHits.load()),
+        static_cast<unsigned long long>(g_cameraReports.load()),
+        bufferCount, g_bufferOverflow.load(),
         static_cast<unsigned long long>(g_rtCalls.load()),
         static_cast<unsigned long long>(g_cbvUnknown.load()),
         static_cast<unsigned long long>(g_snapshots.load()), uploadCount,
@@ -722,9 +1090,12 @@ void STDMETHODCALLTYPE HookExecuteCommandLists(ID3D12CommandQueue* self, UINT co
             }
         }
         for (uint64_t va : pending) {
-            SnapshotCbv(va);
+            if (ScanWindowOpen(va)) {
+                SnapshotCbv(va, BasisSource::kRootCbv, 0, 0);
+            }
         }
     }
+    SweepUploadsForCamera();
     ApplyViewPatch();
     g_executeCommandLists(self, count, lists);
 }
@@ -765,7 +1136,8 @@ void STDMETHODCALLTYPE HookSetGraphicsRoot32(ID3D12GraphicsCommandList* self, UI
     const uint64_t key = 0x8000000000000000ull | (static_cast<uint64_t>(root) << 32) |
                          static_cast<uint64_t>(destOffset);
     const uint32_t hash = Fnv1a(static_cast<const uint8_t*>(data), bytes);
-    ScanCbvForCamera(key, static_cast<const uint8_t*>(data), bytes);
+    ScanCbvForCamera(BasisSource::kRoot32, 0, 0, key, static_cast<const uint8_t*>(data),
+                     bytes);
     {
         std::lock_guard lock(g_hashMutex);
         auto it = g_lastHash.find(key);
@@ -777,6 +1149,183 @@ void STDMETHODCALLTYPE HookSetGraphicsRoot32(ID3D12GraphicsCommandList* self, UI
     WriteSnapshot(key, data, bytes);
 }
 
+// ---------------------------------------------------------------- descriptor tables
+
+struct TableProbeEntry {
+    uint64_t handle = 0;
+    uint64_t tick = 0;      // when the descriptors were resolved
+    uint64_t bindTick = 0;  // when this table last passed the bind throttle
+    uint64_t va[4] = {};
+    uint64_t descriptor[4] = {};
+    uint32_t size[4] = {};
+    uint32_t count = 0;
+};
+
+constexpr uint32_t kTableProbeEntries = 2048;
+constexpr uint64_t kTableProbeTtlMs = 100;
+constexpr uint64_t kTableBindIntervalMs = 50;
+TableProbeEntry g_tableProbes[kTableProbeEntries];
+std::mutex g_tableProbeMutex;
+
+bool FindTrackedHeap(uint64_t gpu, TrackedHeap* out) {
+    std::lock_guard lock(g_descMutex);
+    size_t lo = 0;
+    size_t hi = g_heaps.size();
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (g_heaps[mid].gpuStart.ptr <= gpu) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo == 0) {
+        return false;
+    }
+    const TrackedHeap& heap = g_heaps[lo - 1];
+    if (!heap.increment || !heap.count) {
+        return false;
+    }
+    if (gpu < heap.gpuStart.ptr ||
+        gpu >= heap.gpuStart.ptr + static_cast<uint64_t>(heap.count) * heap.increment) {
+        return false;
+    }
+    *out = heap;
+    return true;
+}
+
+// Resolve up to four descriptors starting at the table handle. Descriptor
+// contents are re-read at most every kTableProbeTtlMs; the CB contents are read
+// fresh on every bind.
+bool ResolveTableCbvs(D3D12_GPU_DESCRIPTOR_HANDLE base, TableProbeEntry* out) {
+    TrackedHeap heap{};
+    if (!FindTrackedHeap(base.ptr, &heap)) {
+        ++g_tableNoHeap;
+        if (g_tableNoHeap.load(std::memory_order_relaxed) <= 6) {
+            Log("table: gpu=0x%llX matches no tracked heap",
+                static_cast<unsigned long long>(base.ptr));
+        }
+        return false;
+    }
+    ++g_tableHeapHits;
+    const uint64_t index = (base.ptr - heap.gpuStart.ptr) / heap.increment;
+    constexpr uint32_t kScan = 4;
+    out->count = 0;
+    // A CBV descriptor is { u64 BufferLocation; u32 SizeInBytes; u32 pad }.
+    // Read the descriptors themselves: engines usually build shader-visible
+    // tables by copying, so the CreateConstantBufferView address map misses them.
+    for (uint32_t i = 0; i < kScan && index + i < heap.count && out->count < kScan; ++i) {
+        const uintptr_t cpu =
+            heap.cpuStart.ptr + static_cast<uintptr_t>(index + i) * heap.increment;
+        uint64_t va = 0;
+        uint32_t size = 0;
+        ++g_tableDescriptors;
+        if (IsReadableRange(reinterpret_cast<const void*>(cpu), 24)) {
+            std::memcpy(&va, reinterpret_cast<const void*>(cpu), sizeof(va));
+            std::memcpy(&size, reinterpret_cast<const void*>(cpu + 8), sizeof(size));
+        }
+        if (!va || (va % 16) != 0 || size == 0 || size > 65536 || (size % 16) != 0) {
+            // Fallback for heaps whose CPU memory was not directly readable or
+            // whose descriptor was created through CreateConstantBufferView.
+            std::lock_guard lock(g_descMutex);
+            const auto it = g_cbvDescriptors.find(static_cast<size_t>(cpu));
+            if (it == g_cbvDescriptors.end()) {
+                continue;
+            }
+            va = it->second.va;
+            size = it->second.size;
+            if (!va || size == 0 || size > 65536) {
+                continue;
+            }
+        }
+        out->va[out->count] = va;
+        out->size[out->count] = size;
+        out->descriptor[out->count] = static_cast<uint64_t>(cpu);
+        ++out->count;
+    }
+    return true;
+}
+
+void ProbeDescriptorTable(D3D12_GPU_DESCRIPTOR_HANDLE base) {
+    if (!g_cfg.dumpCbvs) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    const uint32_t slot =
+        static_cast<uint32_t>((base.ptr * 0x9E3779B97F4A7C15ull) >> 53) &
+        (kTableProbeEntries - 1);
+    TableProbeEntry entry{};
+    bool needResolve = true;
+    {
+        std::lock_guard lock(g_tableProbeMutex);
+        TableProbeEntry& cached = g_tableProbes[slot];
+        if (cached.handle == base.ptr) {
+            // One look per table per kTableBindIntervalMs: this reads the CB
+            // contents 20 times a second per table, which is plenty for the
+            // oracle, and keeps the per-bind cost to one mutex + compare.
+            if (now - cached.bindTick < kTableBindIntervalMs) {
+                return;
+            }
+            cached.bindTick = now;
+            if (now - cached.tick < kTableProbeTtlMs) {
+                entry = cached;
+                needResolve = false;
+            }
+        }
+    }
+    if (needResolve) {
+        TableProbeEntry resolved{};
+        resolved.handle = base.ptr;
+        resolved.tick = now;
+        resolved.bindTick = now;
+        ResolveTableCbvs(base, &resolved);  // leaves count == 0 when unresolved
+        {
+            std::lock_guard lock(g_tableProbeMutex);
+            g_tableProbes[slot] = resolved;
+        }
+        entry = resolved;
+    }
+
+    for (uint32_t i = 0; i < entry.count; ++i) {
+        const uint64_t va = entry.va[i];
+        const size_t descriptor = static_cast<size_t>(entry.descriptor[i]);
+        TrackedBuffer buffer{};
+        if (!FindBuffer(va, &buffer)) {
+            // Not a buffer this device created after the hooks were installed.
+            const uint64_t misses = g_tableUnknownVa.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (misses <= 6) {
+                Log("table: cbv va=%p size=%u not in resource map",
+                    reinterpret_cast<void*>(va), entry.size[i]);
+            }
+            continue;
+        }
+        ++g_tableCbvHits;
+        if (!buffer.cpu) {
+            NoteUnreadableCbv(va, base.ptr, descriptor);
+            continue;
+        }
+        const uint64_t offset = va - buffer.base;
+        size_t available =
+            static_cast<size_t>(std::min<uint64_t>(buffer.size - offset, entry.size[i]));
+        if (available > 256) {
+            available = 256;
+        }
+        if (available < 16) {
+            continue;
+        }
+        const uint8_t* data = buffer.cpu + offset;
+        if (!IsReadableRange(data, available)) {
+            continue;
+        }
+        if (FindUpload(va)) {
+            SnapshotCbv(va, BasisSource::kTable, base.ptr, descriptor);
+        } else {
+            // READBACK-backed CBV: no binary snapshot, but the bytes are readable.
+            ScanCbvForCamera(BasisSource::kTable, base.ptr, descriptor, va, data, available);
+        }
+    }
+}
+
 void STDMETHODCALLTYPE HookSetGraphicsRootDescriptorTable(
     ID3D12GraphicsCommandList* self, UINT root, D3D12_GPU_DESCRIPTOR_HANDLE base) {
     ++g_tableCalls;
@@ -786,56 +1335,10 @@ void STDMETHODCALLTYPE HookSetGraphicsRootDescriptorTable(
     if (call) {
         call(self, root, base);
     }
-    if (!g_cfg.dumpCbvs || !base.ptr) {
+    if (!base.ptr) {
         return;
     }
-
-    bool matched = false;
-    std::lock_guard lock(g_descMutex);
-    for (const TrackedHeap& heap : g_heaps) {
-        if (!heap.increment || !heap.count) {
-            continue;
-        }
-        const uint64_t start = heap.gpuStart.ptr;
-        const uint64_t end = start + static_cast<uint64_t>(heap.count) * heap.increment;
-        if (base.ptr < start || base.ptr >= end) {
-            continue;
-        }
-        matched = true;
-        ++g_tableHeapHits;
-        const uint64_t index = (base.ptr - start) / heap.increment;
-        const size_t cpu = heap.cpuStart.ptr + static_cast<size_t>(index) * heap.increment;
-
-        // A CBV descriptor is { u64 BufferLocation; u32 SizeInBytes; u32 pad }.
-        // Read the descriptors directly: engines usually build shader-visible
-        // tables by copying, so a CreateConstantBufferView address map misses them.
-        const UINT scan = 16;
-        for (UINT i = 0; i < scan && index + i < heap.count; ++i) {
-            const uint8_t* descriptor =
-                reinterpret_cast<const uint8_t*>(cpu + static_cast<size_t>(i) * heap.increment);
-            uint64_t va = 0;
-            uint32_t size = 0;
-            std::memcpy(&va, descriptor, sizeof(va));
-            std::memcpy(&size, descriptor + sizeof(va), sizeof(size));
-            ++g_tableDescriptors;
-            if (!va || size == 0 || size > 65536 || (size % 16) != 0) {
-                continue;
-            }
-            if (!FindUpload(va)) {
-                continue;
-            }
-            ++g_tableCbvHits;
-            SnapshotCbv(va);
-        }
-        break;
-    }
-    if (!matched) {
-        ++g_tableNoHeap;
-        if (g_tableNoHeap.load() <= 6) {
-            Log("table: gpu=0x%llX matches no tracked heap (%zu heaps)",
-                static_cast<unsigned long long>(base.ptr), g_heaps.size());
-        }
-    }
+    ProbeDescriptorTable(base);
 }
 
 void STDMETHODCALLTYPE HookOMSetRenderTargets(ID3D12GraphicsCommandList* self, UINT count,
@@ -857,13 +1360,35 @@ HRESULT STDMETHODCALLTYPE HookCreateDescriptorHeap(ID3D12Device* self,
         ID3D12DescriptorHeap* heap = nullptr;
         if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&heap))) && heap) {
             TrackedHeap tracked{};
+            // Borrowed: kept for diagnostics only and never dereferenced after
+            // this call, so no AddRef (heaps can number in the hundreds).
+            tracked.heapBorrowed = heap;
             tracked.cpuStart = heap->GetCPUDescriptorHandleForHeapStart();
             tracked.gpuStart = heap->GetGPUDescriptorHandleForHeapStart();
             tracked.increment = self->GetDescriptorHandleIncrementSize(desc->Type);
             tracked.count = desc->NumDescriptors;
-            if (tracked.gpuStart.ptr && tracked.cpuStart.ptr && tracked.increment) {
+            tracked.type = desc->Type;
+            tracked.flags = desc->Flags;
+            // Only shader-visible CBV/SRV/UAV heaps can back a root descriptor
+            // table; skipping RTV/DSV/sampler heaps avoids reading their
+            // payload as a CBV.
+            if (tracked.gpuStart.ptr && tracked.cpuStart.ptr && tracked.increment &&
+                tracked.type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
                 std::lock_guard lock(g_descMutex);
-                g_heaps.push_back(tracked);
+                const auto pos = std::lower_bound(
+                    g_heaps.begin(), g_heaps.end(), tracked.gpuStart.ptr,
+                    [](const TrackedHeap& entry, uint64_t gpu) {
+                        return entry.gpuStart.ptr < gpu;
+                    });
+                g_heaps.insert(pos, tracked);
+                if (g_heaps.size() <= 8) {
+                    Log("heap: type=%d flags=0x%X count=%u inc=%u gpu=0x%llX cpu=0x%zX heap=%p",
+                        static_cast<int>(tracked.type), static_cast<unsigned>(tracked.flags),
+                        tracked.count, tracked.increment,
+                        static_cast<unsigned long long>(tracked.gpuStart.ptr),
+                        static_cast<size_t>(tracked.cpuStart.ptr),
+                        static_cast<void*>(tracked.heapBorrowed));
+                }
             }
             heap->Release();
         }
@@ -981,8 +1506,14 @@ HRESULT STDMETHODCALLTYPE HookCreateCommittedResource(
     const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state,
     const D3D12_CLEAR_VALUE* clear, REFIID riid, void** out) {
     const HRESULT hr = g_createCommittedResource(self, heap, flags, desc, state, clear, riid, out);
-    if (SUCCEEDED(hr) && out && *out && heap && heap->Type == D3D12_HEAP_TYPE_UPLOAD) {
-        RegisterUpload(static_cast<ID3D12Resource*>(*out), desc);
+    if (SUCCEEDED(hr) && out && *out) {
+        auto* resource = static_cast<ID3D12Resource*>(*out);
+        // Track every buffer (all heap types) so descriptor CBVs resolve; only
+        // the upload map is used by the view patch.
+        RegisterBufferResource(resource, desc, heap);
+        if (heap && heap->Type == D3D12_HEAP_TYPE_UPLOAD) {
+            RegisterUpload(resource, desc);
+        }
     }
     return hr;
 }
@@ -996,7 +1527,9 @@ HRESULT STDMETHODCALLTYPE HookCreatePlacedResource(ID3D12Device* self, ID3D12Hea
     const HRESULT hr =
         g_createPlacedResource(self, heapObject, heapOffset, desc, state, clear, riid, out);
     if (SUCCEEDED(hr) && out && *out) {
-        RegisterUpload(static_cast<ID3D12Resource*>(*out), desc);
+        auto* resource = static_cast<ID3D12Resource*>(*out);
+        RegisterBufferResource(resource, desc, nullptr);
+        RegisterUpload(resource, desc);
     }
     return hr;
 }
@@ -1280,6 +1813,10 @@ void LoadConfig() {
         g_cfg.snapshotBytes = ini.GetInt("Probe", "SnapshotBytes", g_cfg.snapshotBytes);
         g_cfg.statsEveryPresents =
             ini.GetInt("Probe", "StatsEveryPresents", g_cfg.statsEveryPresents);
+        g_cfg.sweepIntervalMs =
+            ini.GetInt("Probe", "SweepIntervalMs", g_cfg.sweepIntervalMs);
+        g_cfg.cameraLogsPerSec =
+            ini.GetInt("Probe", "CameraLogsPerSec", g_cfg.cameraLogsPerSec);
         Log("ini: loaded %ls", g_iniPath.c_str());
     } else {
         Log("ini: not found, defaults");
@@ -1289,6 +1826,15 @@ void LoadConfig() {
     }
     if (g_cfg.snapshotBytes > 256) {
         g_cfg.snapshotBytes = 256;
+    }
+    if (g_cfg.sweepIntervalMs < 0) {
+        g_cfg.sweepIntervalMs = 0;
+    }
+    if (g_cfg.cameraLogsPerSec < 1) {
+        g_cfg.cameraLogsPerSec = 1;
+    }
+    if (g_cfg.cameraLogsPerSec > 32) {
+        g_cfg.cameraLogsPerSec = 32;
     }
 }
 

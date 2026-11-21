@@ -71,6 +71,28 @@ has releases.
   shows real left/right parallax (`xr: eye diff max=582–723`).
 - **VRIK body visible:** green torso and leg segments render in both eyes
   alongside the cyan arms and magenta training target.
+- **Hardware watch (`hw.trigger`):** up to four DR0-DR3 data breakpoints armed
+  from a file next to the DLL, on every thread including threads created later.
+  Expressions resolve pointer chains (`rbx=caller`, `[rbx+0x98]+0xC0`) with
+  `VirtualQuery` validation, so the camera caller's look-at buffer and pointer
+  fields can be watched without hand-copying heap addresses. The probe logs the
+  RIP, module offset, thread and full register set at the first unique access
+  sites, plus a five-second hit summary per slot; `hw.stop` disarms. Nothing is
+  written. `tools/hw_watch.py` writes the camera look-at watch set (or a custom
+  one) next to the DLL; see `docs/HW-WATCH.md`.
 
 - **Virtual screen fills the quad:** with the quad layer active the game image fills the 1.6×0.9 m screen (no inset sub-viewport).
+
+### Changed
+
+- **Final-render camera oracle, wider net:** the probe now records each
+  descriptor heap's pointer, GPU handle base, descriptor size and heap type at
+  creation, resolves root descriptor tables to their CBV descriptors, reads the
+  resource GPU VA and scans 256 bytes for the camera palette basis. Mapped
+  UPLOAD/READBACK buffers are read directly; DEFAULT-heap CBVs are reported once
+  and never mapped or dereferenced. Matches log as
+  `cbv: camera basis table=... desc=... va=... offset=... dots=...` at most four
+  times a second (`CameraLogsPerSec=4`). A rotating sweep over mapped UPLOAD
+  buffers (`SweepIntervalMs=500`) covers constant buffers that are never bound
+  as a root CBV.
 
