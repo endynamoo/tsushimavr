@@ -57,6 +57,25 @@ std::atomic<float> g_headAnchorBoom{0.0f};
 std::atomic<bool> g_firstPerson{false};
 std::atomic<float> g_eyeHeight{0.0f};
 std::atomic<uint64_t> g_lastStatusLog{0};
+std::atomic<uint32_t> g_snapshotSeq{0};
+Snapshot g_snapshot{};
+
+void PublishSnapshot(const float matrix[16]) {
+    g_snapshotSeq.fetch_add(1, std::memory_order_acq_rel);
+    for (int i = 0; i < 3; ++i) {
+        g_snapshot.right[i] = matrix[i];
+        g_snapshot.up[i] = matrix[4 + i];
+        g_snapshot.forward[i] = matrix[8 + i];
+        g_snapshot.position[i] = matrix[12 + i];
+    }
+    g_snapshot.valid = true;
+    g_snapshotSeq.fetch_add(1, std::memory_order_acq_rel);
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        Log("camera: snapshot pos=(%.2f,%.2f,%.2f)", matrix[12], matrix[13], matrix[14]);
+    }
+}
 
 // Unique camera-like bases logged for choosing a target.
 constexpr int kMaxLogged = 128;
@@ -278,6 +297,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         matrix[14] += matrix[6] * eyeHeight;
     }
     if (WriteMatrix(camera, matrix)) {
+        PublishSnapshot(matrix);
         const uint64_t now = GetTickCount64();
         if (now - g_lastWriteLog.load(std::memory_order_relaxed) >= 1000) {
             g_lastWriteLog.store(now, std::memory_order_relaxed);
@@ -459,6 +479,19 @@ void Stop() {
     }
     g_returnHook = {};
     g_entryHook = {};
+}
+
+bool GetSnapshot(Snapshot* out) {
+    if (!out) {
+        return false;
+    }
+    const uint32_t first = g_snapshotSeq.load(std::memory_order_acquire);
+    if (first & 1u) {
+        return false;
+    }
+    *out = g_snapshot;
+    const uint32_t second = g_snapshotSeq.load(std::memory_order_acquire);
+    return first == second && out->valid;
 }
 
 }  // namespace tsv::camera
