@@ -872,25 +872,31 @@ bool ProjectPoint(const XrView& view, const float point[3], float out[2]) {
     using namespace DirectX;
     const XrPosef& pose = view.pose;
     const XrFovf& fov = view.fov;
-    constexpr float kNear = 0.05f;
-    constexpr float kFar = 100.0f;
-    const XMMATRIX camera =
-        XMMatrixRotationQuaternion(
-            XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
-                        pose.orientation.w)) *
-        XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z);
-    const XMMATRIX viewMatrix = XMMatrixInverse(nullptr, camera);
-    const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
-        kNear * std::tan(fov.angleLeft), kNear * std::tan(fov.angleRight),
-        kNear * std::tan(fov.angleDown), kNear * std::tan(fov.angleUp), kNear, kFar);
-    const XMVECTOR clip = XMVector4Transform(
-        XMVectorSet(point[0], point[1], point[2], 1.0f), viewMatrix * projection);
-    const float w = XMVectorGetW(clip);
-    if (w <= 0.0001f) {
+    const XMVECTOR orientation =
+        XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
+                    pose.orientation.w);
+    const XMVECTOR right =
+        XMVector3Rotate(XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), orientation);
+    const XMVECTOR up =
+        XMVector3Rotate(XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), orientation);
+    const XMVECTOR forward =
+        XMVector3Rotate(XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), orientation);
+    const XMVECTOR delta = XMVectorSet(point[0] - pose.position.x,
+                                       point[1] - pose.position.y,
+                                       point[2] - pose.position.z, 0.0f);
+    const float depth = XMVectorGetX(XMVector3Dot(delta, forward));
+    if (depth < 0.05f) {
         return false;
     }
-    out[0] = XMVectorGetX(clip) / w;
-    out[1] = XMVectorGetY(clip) / w;
+    const float tanX = std::max(std::fabs(std::tan(fov.angleLeft)),
+                                std::fabs(std::tan(fov.angleRight)));
+    const float tanY = std::max(std::fabs(std::tan(fov.angleDown)),
+                                std::fabs(std::tan(fov.angleUp)));
+    if (tanX < 1e-4f || tanY < 1e-4f) {
+        return false;
+    }
+    out[0] = XMVectorGetX(XMVector3Dot(delta, right)) / (depth * tanX);
+    out[1] = XMVectorGetX(XMVector3Dot(delta, up)) / (depth * tanY);
     return true;
 }
 
