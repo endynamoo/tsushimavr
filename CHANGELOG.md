@@ -30,3 +30,7 @@ has releases.
 - One-shot 25° write moves the camera rig; a held 10° read-modify-write is
   corrected before rendering. The address is rig state, not the render view
   matrix — the page-guard probe is the next step.
+- Page guard caught the camera-matrix writer: `module+0xEDF068` inside a
+  transform batch builder (`module+0xEDEEF0`), called from `module+0xB2E1B7`.
+  Full call stack and registers are in `docs/RE-NOTES.md`; the camera entry is
+  at `rax+0x240` in the palette.

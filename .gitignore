@@ -25,3 +25,7 @@ externals/asi/*.zip
 # OS
 Thumbs.db
 desktop.ini
+
+# Scan dumps and captures
+captures/
+scan*.txt

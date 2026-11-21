@@ -134,4 +134,41 @@ chosen camera address and logs the first faulting RIP plus access type
 (read/write). That identifies the code that consumes or writes the rig state;
 then follow it to the derived view matrix and the camera update.
 
+## Page-guard hit — camera matrix writer (2026-11-21, session 2)
+
+Second launch, found the camera pair with the external matrix scan
+(`tools/matrix_scan.py`): candidate `0x4E6C62A32C0` (small translation
+~`(25, -1.7, 157)`) rotates with the mouse. Armed the page guard on it.
+
+```
+guard: write rip=00007FF7103AF068 (module+0xEDF068) fault=... thread=17992
+guard: rax=000004E6C62A3080 rbx=00000021360FF560 rcx=000004E68E06C9D0
+       rdx=000004E68E067570 rsi=000004E6C629C000 rdi=0x290 rbp=0x290
+       r8=0x34 r9=0x7710 r13=0x160
+stack: +0xEDF068 <- +0xB2E1BC <- +0xB2D9C9 <- +0xB2DD74
+       <- +0x576FCA <- +0x5771A3 <- +0xEED5D6 <- +0xEEDB8F
+```
+
+Disassembly at the return address `module+0xB2E1BC` shows the call immediately
+before it:
+
+```
++0xB2E1AA  mov rdx, [rbx+0x168]
++0xB2E1B1  mov r8d, ebp
++0xB2E1B4  mov rcx, rsi
++0xB2E1B7  call 0x7FF7103AEEF0      ; module+0xEDEEF0
++0xB2E1BC  ...
+```
+
+`module+0xEDEEF0` is a **matrix/transform batch builder**: it writes 4×4 matrices
+to `[rax-0x80]`, `[rax]`, `[rax-0x40]`, `[rax+0x40]`, … and the guarded camera
+matrix is one palette entry (`rax=0x4E6C62A3080`, camera matrix at `rax+0x240`).
+`rbx` is the source object: matrices at `[rbx+0]..[rbx+0x30]`, a count at
+`[rbx+0xF8]`, and a buffer pointer at `[rbx+0xA8]`.
+
+Next: disassemble the deeper frames (`+0x576FCA`, `+0x5771A3`, `+0xEED5D6`,
+`+0xEEDB8F`) to identify the camera update that feeds this batch, then hook the
+call site or the builder and intercept the camera palette entry.
+
+
 
