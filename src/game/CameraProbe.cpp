@@ -38,6 +38,7 @@ constexpr uintptr_t kCameraOffset = 0x240;
 SafetyHookMid g_entryHook;
 SafetyHookMid g_returnHook;
 SafetyHookMid g_renderHook;
+SafetyHookMid g_postHook;
 std::atomic<bool> g_installed{false};
 
 thread_local uintptr_t t_base = 0;
@@ -198,6 +199,31 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
     g_logged[slot] = base;
     Log("camera: candidate base=%p camera=%p t=(%.2f,%.2f,%.2f)", reinterpret_cast<void*>(base),
         reinterpret_cast<void*>(base + kCameraOffset), m[12], m[13], m[14]);
+}
+
+void OnPostProcess(SafetyHookContext& ctx) {
+    const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
+    const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+    if (boom == 0.0f && eyeHeight == 0.0f) {
+        return;
+    }
+    const uintptr_t camera = static_cast<uintptr_t>(ctx.rsi) + 0x2C0;
+    float matrix[16]{};
+    if (!ReadMatrix(camera, matrix) || !CameraLike(matrix)) {
+        return;
+    }
+    matrix[3] += matrix[2] * boom + matrix[1] * eyeHeight;
+    matrix[7] += matrix[6] * boom + matrix[5] * eyeHeight;
+    matrix[11] += matrix[10] * boom + matrix[9] * eyeHeight;
+    if (WriteMatrix(camera, matrix)) {
+        static uint64_t lastLog = 0;
+        const uint64_t now = GetTickCount64();
+        if (now - lastLog >= 1000) {
+            lastLog = now;
+            Log("camera: post-process boom=%.1f eye=%.1f at %p", boom, eyeHeight,
+                reinterpret_cast<void*>(camera));
+        }
+    }
 }
 
 void OnRenderCamera(SafetyHookContext& ctx) {
@@ -552,7 +578,8 @@ void Start(const std::wstring& moduleDir) {
     g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
     g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
     g_renderHook = safetyhook::create_mid(base + 0xAB3C3E, &OnRenderCamera);
-    if (!g_entryHook || !g_returnHook || !g_renderHook) {
+    g_postHook = safetyhook::create_mid(base + 0xB2E309, &OnPostProcess);
+    if (!g_entryHook || !g_returnHook || !g_renderHook || !g_postHook) {
         Log("camera: hook installation FAILED (entry=%d return=%d)", bool(g_entryHook),
             bool(g_returnHook));
         return;
@@ -578,6 +605,7 @@ void Stop() {
     g_returnHook = {};
     g_entryHook = {};
     g_renderHook = {};
+    g_postHook = {};
 }
 
 bool GetSnapshot(Snapshot* out) {
