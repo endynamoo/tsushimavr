@@ -66,6 +66,21 @@ Output files are 20.4 MB each. The first-person variant hides the entire
 `hero_head` collection, including `GhostArmature.005` and its 30 head meshes.
 
 Script: `C:\Apps\_tools\build_hero.py`.
+Preview render: `C:\Apps\_tools\hero_preview.png` (workbench, 768×768).
+
+Per-part bounds (world units; the source mesh is T-pose, Y-down, Z-lateral):
+
+```
+hero_body_torso    1594 verts  x[-13.8,16.8]  y[-151.0,-93.3]  z[-20.1,20.3]
+hero_body_lowerbody 2157 verts x[-11.2,16.5]  y[-104.3,-43.8]  z[-19.8,19.7]
+hero_body_legs      841 verts  x[-7.5,8.0]     y[-47.2,-18.5]   z[-23.7,23.3]
+hero_body_hands    3078 verts  x[-7.2,4.7]     y[-150.9,-142.4] z[-83.3,83.2]  (T-pose arms)
+hero_head          32528 verts x[-39.6,16.1]   y[-181.0,0.0]    z[-13.9,13.9]
+```
+
+The head file contains headgear/hair submeshes as well as the head, which is why it
+is 32k verts and extends to y=0.
+
 
 ## Next
 
