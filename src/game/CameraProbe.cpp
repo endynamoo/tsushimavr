@@ -202,6 +202,14 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 
 void OnRenderCamera(SafetyHookContext& ctx) {
     const uintptr_t address = static_cast<uintptr_t>(ctx.rax);
+    static uintptr_t lastAddress = 0;
+    static uint64_t lastTick = 0;
+    const uint64_t tick = GetTickCount64();
+    if (address == lastAddress && tick == lastTick) {
+        return;
+    }
+    lastAddress = address;
+    lastTick = tick;
     float matrix[16]{};
     if (!ReadMatrix(address, matrix) || !CameraLike(matrix)) {
         return;
