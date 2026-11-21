@@ -1023,7 +1023,10 @@ bool FirstPersonMode() {
         const bool gameplay =
             GetFileAttributesW((g_exeDir + L"camera_target.txt").c_str()) !=
             INVALID_FILE_ATTRIBUTES;
-        mode = g_projectionMode.load(std::memory_order_relaxed) && gameplay;
+        const bool forced = g_projectionMode.load(std::memory_order_relaxed) ||
+                            GetFileAttributesW((g_exeDir + L"projection_on.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+        mode = forced && gameplay;
     }
     return mode;
 }
