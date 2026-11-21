@@ -29,3 +29,7 @@ desktop.ini
 # Scan dumps and captures
 captures/
 scan*.txt
+
+# Python caches
+__pycache__/
+*.pyc
