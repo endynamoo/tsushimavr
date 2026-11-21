@@ -771,8 +771,7 @@ float4 PSMain(VSOut input) : SV_Target {
 }
 
 bool PanelMode() {
-    // Disabled until the menu-panel texture path is verified; fullscreen mono is
-    // the stable fallback. Set the body to the target-file check to re-enable.
+    // Panel rendering is not stable yet; keep the fullscreen mono fallback.
     return false;
 }
 
@@ -1338,6 +1337,22 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += (imageIndex * g_swapchainArraySize + eye) * g_rtvSize;
         if (panel) {
+            const float background[4] = {0.02f, 0.02f, 0.03f, 1.0f};
+            g_list->ClearRenderTargetView(rtv, background, 0, nullptr);
+            const float yaw = xr::HeadYawDegrees();
+            const float pitch = xr::HeadPitchDegrees();
+            const float panelWidth = g_swapchainWidth * 0.62f;
+            const float panelHeight = g_swapchainHeight * 0.62f;
+            float left = (g_swapchainWidth - panelWidth) * 0.5f + yaw * 18.0f;
+            float top = (g_swapchainHeight - panelHeight) * 0.5f - pitch * 18.0f;
+            left = left < 0.0f ? 0.0f : (left > g_swapchainWidth - panelWidth
+                                              ? g_swapchainWidth - panelWidth
+                                              : left);
+            top = top < 0.0f ? 0.0f : (top > g_swapchainHeight - panelHeight
+                                            ? g_swapchainHeight - panelHeight
+                                            : top);
+            D3D12_VIEWPORT panelViewport{left, top, panelWidth, panelHeight, 0.0f, 1.0f};
+            g_list->RSSetViewports(1, &panelViewport);
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
             srv.ptr += static_cast<UINT64>(1) * g_srvSize;
             g_list->SetGraphicsRootSignature(g_rootSignature);
@@ -1346,8 +1361,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(g_blitPso);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            SetOverlayConstants(views[eye], true);
+            SetOverlayConstants(views[eye], false);
             g_list->DrawInstanced(3, 1, 0, 0);
+            g_list->RSSetViewports(1, &viewport);
             continue;
         }
         g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
