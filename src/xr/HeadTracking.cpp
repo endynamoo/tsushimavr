@@ -2197,14 +2197,40 @@ void ThreadMain() {
         quad.size.width = 1.6f;
         quad.size.height = 0.9f;
 
-        const bool useQuadLayer = !g_stereo.load(std::memory_order_relaxed);
-        const XrCompositionLayerBaseHeader* layers[1] = {
-            useQuadLayer ? reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad)
-                         : reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
+        const bool stereo = g_stereo.load(std::memory_order_relaxed);
+        XrCompositionLayerQuad quadLeft{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        XrCompositionLayerQuad quadRight{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        auto setupQuad = [](XrCompositionLayerQuad& quad, XrEyeVisibility eye,
+                            uint32_t index) {
+            quad.space = g_space;
+            quad.eyeVisibility = eye;
+            quad.subImage.swapchain = g_swapchain;
+            quad.subImage.imageRect.offset = {0, 0};
+            quad.subImage.imageRect.extent = {static_cast<int32_t>(g_swapchainWidth),
+                                              static_cast<int32_t>(g_swapchainHeight)};
+            quad.subImage.imageArrayIndex = index;
+            quad.pose.orientation.x = 0.0f;
+            quad.pose.orientation.y = 0.0f;
+            quad.pose.orientation.z = 0.0f;
+            quad.pose.orientation.w = 1.0f;
+            quad.pose.position.x = 0.0f;
+            quad.pose.position.y = 0.0f;
+            quad.pose.position.z = -2.0f;
+            quad.size.width = 1.6f;
+            quad.size.height = 0.9f;
+        };
+        setupQuad(quadLeft, stereo ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_BOTH, 0);
+        if (stereo) {
+            setupQuad(quadRight, XR_EYE_VISIBILITY_RIGHT, 1);
+        }
+
+        const XrCompositionLayerBaseHeader* layers[2] = {
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLeft),
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadRight)};
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        endInfo.layerCount = rendered ? 1 : 0;
+        endInfo.layerCount = rendered ? (stereo ? 2u : 1u) : 0u;
         endInfo.layers = rendered ? layers : nullptr;
         xrEndFrame(g_session, &endInfo);
 

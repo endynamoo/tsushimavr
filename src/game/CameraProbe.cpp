@@ -181,6 +181,20 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
 
+    const float fov = patterns::CurrentFov();
+    const bool narrowFov = fov > 0.01f && fov < 0.75f;
+    if (g_cutsceneHold.load(std::memory_order_relaxed) || narrowFov ||
+        xr::CutsceneDetected()) {
+        const uint64_t now = GetTickCount64();
+        if (now - g_lastCutsceneLog.load(std::memory_order_relaxed) >= 1000) {
+            g_lastCutsceneLog.store(now, std::memory_order_relaxed);
+            Log("camera: cutscene hold (fov=%.3f rad, manual=%d, letterbox=%d)", fov,
+                g_cutsceneHold.load(std::memory_order_relaxed) ? 1 : 0,
+                xr::CutsceneDetected() ? 1 : 0);
+        }
+        return;
+    }
+
     const int targetCount = g_targetCount.load(std::memory_order_relaxed);
     bool targeted = false;
     for (int i = 0; i < targetCount; ++i) {
@@ -196,20 +210,6 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
 
-    const float fov = patterns::CurrentFov();
-    const bool narrowFov = fov > 0.01f && fov < 0.75f;
-    if (g_cutsceneHold.load(std::memory_order_relaxed) || narrowFov ||
-        xr::CutsceneDetected()) {
-        const uint64_t now = GetTickCount64();
-        if (now - g_lastCutsceneLog.load(std::memory_order_relaxed) >= 1000) {
-            g_lastCutsceneLog.store(now, std::memory_order_relaxed);
-            Log("camera: cutscene hold (fov=%.3f rad, manual=%d, letterbox=%d)", fov,
-                g_cutsceneHold.load(std::memory_order_relaxed) ? 1 : 0,
-                xr::CutsceneDetected() ? 1 : 0);
-        }
-        return;
-    }
-
     if (!xr::StereoEnabled()) {
         // Mono virtual-screen mode: the XR quad layer owns the screen pose, so
         // the game camera must not also follow the HMD.
@@ -217,13 +217,12 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     }
 
     float yaw = g_yaw.load(std::memory_order_relaxed);
-    if (yaw == 0.0f && xr::Active()) {
+    if (yaw == 0.0f && xr::Active() && !xr::StereoEnabled()) {
         yaw = xr::HeadYawDegrees();
     }
-    if (yaw == 0.0f) {
-        return;
+    if (yaw != 0.0f) {
+        ApplyYaw(matrix, yaw);
     }
-    ApplyYaw(matrix, yaw);
     if (xr::StereoEnabled()) {
         const int eye = xr::CurrentEye();        const float sign = eye == 0 ? -1.0f : 1.0f;
         const float halfIpd = xr::StereoHalfIpd();
