@@ -765,6 +765,7 @@ void STDMETHODCALLTYPE HookSetGraphicsRoot32(ID3D12GraphicsCommandList* self, UI
     const uint64_t key = 0x8000000000000000ull | (static_cast<uint64_t>(root) << 32) |
                          static_cast<uint64_t>(destOffset);
     const uint32_t hash = Fnv1a(static_cast<const uint8_t*>(data), bytes);
+    ScanCbvForCamera(key, static_cast<const uint8_t*>(data), bytes);
     {
         std::lock_guard lock(g_hashMutex);
         auto it = g_lastHash.find(key);
@@ -1368,4 +1369,5 @@ void SetPresentCallback(PresentCallback callback) {
 }
 
 }  // namespace tsv::probe
+
 
