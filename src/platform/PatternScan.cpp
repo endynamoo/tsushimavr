@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <atomic>
 
 #include <safetyhook.hpp>
 
@@ -155,8 +156,11 @@ void LogMemorySample(const char* label, uintptr_t address, size_t size) {
 }
 
 SafetyHookMid g_fovHook;
+std::atomic<float> g_currentFov{0.0f};
 
 void OnFov(SafetyHookContext& ctx) {
+    const float fovRadians = ctx.xmm6.f32[0];
+    g_currentFov.store(fovRadians, std::memory_order_relaxed);
     static uint64_t lastLog = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastLog < 1000) {
@@ -164,7 +168,6 @@ void OnFov(SafetyHookContext& ctx) {
     }
     lastLog = now;
 
-    const float fovRadians = ctx.xmm6.f32[0];
     Log("fov: radians=%.6f degrees=%.2f rip=%p rcx=%p rdx=%p r8=%p r9=%p rsi=%p rdi=%p",
         fovRadians, fovRadians * (180.0f / 3.14159265358979f),
         reinterpret_cast<void*>(ctx.rip), reinterpret_cast<void*>(ctx.rcx),
@@ -216,6 +219,14 @@ void ScanAndHook() {
             }
         }
     }
+}
+
+}  // namespace tsv::patterns
+
+namespace tsv::patterns {
+
+float CurrentFov() {
+    return g_currentFov.load(std::memory_order_relaxed);
 }
 
 }  // namespace tsv::patterns

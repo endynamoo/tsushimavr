@@ -25,6 +25,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::camera {
@@ -50,6 +51,8 @@ std::wstring g_dir;
 std::atomic<uint64_t> g_calls{0};
 std::atomic<uint64_t> g_lastWriteLog{0};
 std::atomic<uint64_t> g_lastStereoLog{0};
+std::atomic<bool> g_cutsceneHold{false};
+std::atomic<uint64_t> g_lastCutsceneLog{0};
 std::atomic<uint64_t> g_lastStatusLog{0};
 
 // Unique camera-like bases logged for choosing a target.
@@ -192,6 +195,18 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
 
+    const float fov = patterns::CurrentFov();
+    const bool narrowFov = fov > 0.01f && fov < 0.55f;
+    if (g_cutsceneHold.load(std::memory_order_relaxed) || narrowFov) {
+        const uint64_t now = GetTickCount64();
+        if (now - g_lastCutsceneLog.load(std::memory_order_relaxed) >= 1000) {
+            g_lastCutsceneLog.store(now, std::memory_order_relaxed);
+            Log("camera: cutscene hold (fov=%.3f rad, manual=%d)", fov,
+                g_cutsceneHold.load(std::memory_order_relaxed) ? 1 : 0);
+        }
+        return;
+    }
+
     float yaw = g_yaw.load(std::memory_order_relaxed);
     if (yaw == 0.0f && xr::Active()) {
         yaw = xr::HeadYawDegrees();
@@ -280,11 +295,18 @@ void ControlThread() {
     const std::wstring resetPath = g_dir + L"camera_reset.txt";
     const std::wstring toePath = g_dir + L"stereo_toe.txt";
     const std::wstring ipdPath = g_dir + L"stereo_ipd.txt";
+    const std::wstring cutscenePath = g_dir + L"cutscene_hold.txt";
     while (g_controlRunning.load(std::memory_order_relaxed)) {
         if (GetFileAttributesW(resetPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
             g_loggedCount.store(0, std::memory_order_relaxed);
             DeleteFileW(resetPath.c_str());
             Log("camera: reset candidate list");
+        }
+        const bool hold =
+            GetFileAttributesW(cutscenePath.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (hold != g_cutsceneHold.load(std::memory_order_relaxed)) {
+            g_cutsceneHold.store(hold, std::memory_order_relaxed);
+            Log("camera: cutscene hold %s", hold ? "ON" : "OFF");
         }
         const float toe = ReadFloatFile(toePath);
         const float ipd = ReadFloatFile(ipdPath);

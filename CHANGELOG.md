@@ -56,3 +56,7 @@ has releases.
 - **Auto-focus:** the mod finds the game window and forces it to the foreground
   when the XR session runs or controller activity arrives, so Touch input no
   longer needs a manual desktop click.
+- **Cutscene suspend:** the camera hook stops all HMD writes while
+  `cutscene_hold.txt` exists or the cutscene-FOV hook reports a narrow cinematic
+  FOV. Manual toggle verified (`camera: cutscene hold ON/OFF`); FOV hook installed
+  at `module+0xA33211`.

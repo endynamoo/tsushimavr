@@ -1,12 +1,12 @@
 #pragma once
 
-#include <windows.h>
-
 namespace tsv::patterns {
 
-// Scans the main module for the GoTFix signatures and logs every hit.
-// If the cutscene-FOV signature matches, installs a mid hook that logs the
-// camera FOV and the pointers around it (camera object hunt).
+// Installs GoTFix-derived sig scans and the cutscene-FOV mid hook.
 void ScanAndHook();
+
+// Latest FOV written by the cutscene-FOV hook, in radians. Zero until the hook
+// fires.
+float CurrentFov();
 
 }  // namespace tsv::patterns
