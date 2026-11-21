@@ -8,6 +8,7 @@
 #include <ViGEm/Common.h>
 
 #include <cmath>
+#include <atomic>
 #include <string>
 
 #include "common/Log.h"
@@ -19,6 +20,7 @@ PVIGEM_CLIENT g_client = nullptr;
 PVIGEM_TARGET g_pad = nullptr;
 HWND g_gameWindow = nullptr;
 long g_gameWindowArea = 0;
+std::atomic<bool> g_attackPulse{false};
 
 BOOL CALLBACK FindGameWindow(HWND window, LPARAM) {
     DWORD processId = 0;
@@ -170,38 +172,43 @@ void Update(const GamepadState& state) {
     if (!g_client || !g_pad) {
         return;
     }
+    GamepadState effective = state;
+    if (g_attackPulse.exchange(false, std::memory_order_relaxed)) {
+        effective.x = true;
+    }
     static GamepadState previous{};
-    if (state.a && !previous.a) Log("input: A pressed");
-    if (state.b && !previous.b) Log("input: B pressed");
-    if (state.x && !previous.x) Log("input: X pressed");
-    if (state.y && !previous.y) Log("input: Y pressed");
-    if (state.start && !previous.start) Log("input: START pressed");
-    const bool activity = state.a || state.b || state.x || state.y || state.start ||
-                          std::fabs(state.leftTrigger) > 0.2f ||
-                          std::fabs(state.rightTrigger) > 0.2f ||
-                          std::fabs(state.leftStickX) > 0.2f ||
-                          std::fabs(state.leftStickY) > 0.2f ||
-                          std::fabs(state.rightStickX) > 0.2f ||
-                          std::fabs(state.rightStickY) > 0.2f;
+    if (effective.a && !previous.a) Log("input: A pressed");
+    if (effective.b && !previous.b) Log("input: B pressed");
+    if (effective.x && !previous.x) Log("input: X pressed");
+    if (effective.y && !previous.y) Log("input: Y pressed");
+    if (effective.start && !previous.start) Log("input: START pressed");
+    const bool activity = effective.a || effective.b || effective.x || effective.y ||
+                          effective.start ||
+                          std::fabs(effective.leftTrigger) > 0.2f ||
+                          std::fabs(effective.rightTrigger) > 0.2f ||
+                          std::fabs(effective.leftStickX) > 0.2f ||
+                          std::fabs(effective.leftStickY) > 0.2f ||
+                          std::fabs(effective.rightStickX) > 0.2f ||
+                          std::fabs(effective.rightStickY) > 0.2f;
     if (activity) {
         EnsureGameFocus();
     }
-    previous = state;
+    previous = effective;
     XUSB_REPORT report{};
-    if (state.a) report.wButtons |= XUSB_GAMEPAD_A;
-    if (state.b) report.wButtons |= XUSB_GAMEPAD_B;
-    if (state.x) report.wButtons |= XUSB_GAMEPAD_X;
-    if (state.y) report.wButtons |= XUSB_GAMEPAD_Y;
-    if (state.start) report.wButtons |= XUSB_GAMEPAD_START;
-    if (state.back) report.wButtons |= XUSB_GAMEPAD_BACK;
-    if (state.leftShoulder) report.wButtons |= XUSB_GAMEPAD_LEFT_SHOULDER;
-    if (state.rightShoulder) report.wButtons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
-    report.bLeftTrigger = Trigger(state.leftTrigger);
-    report.bRightTrigger = Trigger(state.rightTrigger);
-    report.sThumbLX = Axis(state.leftStickX);
-    report.sThumbLY = Axis(state.leftStickY);
-    report.sThumbRX = Axis(state.rightStickX);
-    report.sThumbRY = Axis(state.rightStickY);
+    if (effective.a) report.wButtons |= XUSB_GAMEPAD_A;
+    if (effective.b) report.wButtons |= XUSB_GAMEPAD_B;
+    if (effective.x) report.wButtons |= XUSB_GAMEPAD_X;
+    if (effective.y) report.wButtons |= XUSB_GAMEPAD_Y;
+    if (effective.start) report.wButtons |= XUSB_GAMEPAD_START;
+    if (effective.back) report.wButtons |= XUSB_GAMEPAD_BACK;
+    if (effective.leftShoulder) report.wButtons |= XUSB_GAMEPAD_LEFT_SHOULDER;
+    if (effective.rightShoulder) report.wButtons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
+    report.bLeftTrigger = Trigger(effective.leftTrigger);
+    report.bRightTrigger = Trigger(effective.rightTrigger);
+    report.sThumbLX = Axis(effective.leftStickX);
+    report.sThumbLY = Axis(effective.leftStickY);
+    report.sThumbRX = Axis(effective.rightStickX);
+    report.sThumbRY = Axis(effective.rightStickY);
     const VIGEM_ERROR error = vigem_target_x360_update(g_client, g_pad, report);
     static bool warned = false;
     if (!VIGEM_SUCCESS(error) && !warned) {
@@ -212,6 +219,10 @@ void Update(const GamepadState& state) {
 
 void FocusGame() {
     EnsureGameFocus();
+}
+
+void PulseAttack() {
+    g_attackPulse.store(true, std::memory_order_relaxed);
 }
 
 }  // namespace tsv::input

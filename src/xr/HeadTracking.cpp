@@ -453,6 +453,7 @@ void PollActions(XrTime time) {
                 Log("melee: hit speed=%.2f m/s distance=%.3f point=(%.2f,%.2f,%.2f)",
                     hit.speed, hit.distance, hit.point[0], hit.point[1], hit.point[2]);
                 PulseHand(1, 0.6f, 40000000);
+                input::PulseAttack();
                 if (TrainingMode()) {
                     const int count = g_trainingMelee.fetch_add(1) + 1;
                     Log("training: melee hits=%d", count);
