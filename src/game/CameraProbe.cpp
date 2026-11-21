@@ -40,6 +40,8 @@ SafetyHookMid g_returnHook;
 std::atomic<bool> g_installed{false};
 
 thread_local uintptr_t t_base = 0;
+thread_local uintptr_t t_source = 0;
+thread_local uint32_t t_count = 0;
 
 std::atomic<uintptr_t> g_targets[8]{};
 std::atomic<int> g_targetCount{0};
@@ -199,6 +201,8 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 
 void OnBuilderEntry(SafetyHookContext& ctx) {
     t_base = static_cast<uintptr_t>(ctx.rcx) + 0x80;
+    t_source = static_cast<uintptr_t>(ctx.rdx);
+    t_count = static_cast<uint32_t>(ctx.r8);
     static uint64_t lastProbe = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastProbe >= 1000) {
@@ -237,7 +241,26 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     float matrix[16]{};
     const bool readable = ReadMatrix(camera, matrix);
     const bool cameraLike = readable && CameraLike(matrix);
-
+    static uint64_t lastSourceSearch = 0;
+    const uint64_t nowSearch = GetTickCount64();
+    if (cameraLike && t_source && t_count && nowSearch - lastSourceSearch >= 2000) {
+        lastSourceSearch = nowSearch;
+        for (uint32_t index = 0; index < t_count && index < 512; ++index) {
+            float candidate[16]{};
+            if (!ReadMatrix(t_source + index * 0x40, candidate)) {
+                continue;
+            }
+            const float dx = candidate[12] - matrix[12];
+            const float dy = candidate[13] - matrix[13];
+            const float dz = candidate[14] - matrix[14];
+            if (std::fabs(dx) < 5.0f && std::fabs(dy) < 5.0f && std::fabs(dz) < 5.0f) {
+                Log("camera: source match index=%u address=%p t=(%.2f,%.2f,%.2f)", index,
+                    reinterpret_cast<void*>(t_source + index * 0x40), candidate[12],
+                    candidate[13], candidate[14]);
+                break;
+            }
+        }
+    }
     const uint64_t now = GetTickCount64();
     if (now - g_lastStatusLog.load(std::memory_order_relaxed) >= 1000) {
         g_lastStatusLog.store(now, std::memory_order_relaxed);
