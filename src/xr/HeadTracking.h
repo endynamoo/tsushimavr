@@ -11,4 +11,14 @@ bool Active();
 float HeadYawDegrees();
 float HeadPitchDegrees();
 
+// AER stereoscopy: the game renders one eye per frame, alternating. The camera
+// hook offsets the camera by CurrentEye(), and the Present callback copies the
+// frame into that eye's texture.
+bool StereoEnabled();
+int CurrentEye();
+float StereoToeDegrees();
+float StereoHalfIpd();
+void SetStereoToe(float degrees);
+void SetStereoHalfIpd(float centimetres);
+
 }  // namespace tsv::xr

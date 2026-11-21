@@ -43,3 +43,7 @@ has releases.
 - **Mono game image in the headset:** the Present hook copies the game backbuffer
   and a fullscreen-triangle blit submits it to both eyes; the browser mirror now
   shows the game's menu rather than a test pattern.
+- **AER stereo verified:** the game renders alternating eyes with a per-eye
+  camera toe-in; the side-by-side capture shows 2,897 differing samples (max
+  delta 276) on a 30,240-sample grid. Live tuning via `stereo_toe.txt` and
+  `stereo_ipd.txt`.

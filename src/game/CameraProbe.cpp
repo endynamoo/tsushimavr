@@ -49,6 +49,7 @@ std::wstring g_dir;
 
 std::atomic<uint64_t> g_calls{0};
 std::atomic<uint64_t> g_lastWriteLog{0};
+std::atomic<uint64_t> g_lastStereoLog{0};
 std::atomic<uint64_t> g_lastStatusLog{0};
 
 // Unique camera-like bases logged for choosing a target.
@@ -199,6 +200,25 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
     ApplyYaw(matrix, yaw);
+    if (xr::Active()) {
+        const int eye = xr::CurrentEye();
+        const float sign = eye == 0 ? -1.0f : 1.0f;
+        const float halfIpd = xr::StereoHalfIpd();
+        matrix[12] += matrix[0] * sign * halfIpd;
+        matrix[13] += matrix[1] * sign * halfIpd;
+        matrix[14] += matrix[2] * sign * halfIpd;
+        // Toe-in: separate camera orientations for the two eyes. The rig uses the
+        // palette orientation even when it recomputes the position, so this is the
+        // reliable per-eye camera delta.
+        const float toe = xr::StereoToeDegrees();
+        ApplyYaw(matrix, eye == 0 ? -toe : toe);
+        const uint64_t now = GetTickCount64();
+        if (now - g_lastStereoLog.load(std::memory_order_relaxed) >= 1000) {
+            g_lastStereoLog.store(now, std::memory_order_relaxed);
+            Log("camera: stereo eye=%d t=(%.2f,%.2f,%.2f)", eye, matrix[12], matrix[13],
+                matrix[14]);
+        }
+    }
     if (WriteMatrix(camera, matrix)) {
         const uint64_t now = GetTickCount64();
         if (now - g_lastWriteLog.load(std::memory_order_relaxed) >= 1000) {
@@ -219,7 +239,7 @@ uintptr_t ReadHexFile(const std::wstring& path) {
     if (text.empty()) {
         return 0;
     }
-    return static_cast<uintptr_t>(std::strtoull(text.c_str(), nullptr, 0));
+    return static_cast<uintptr_t>(std::strtoull(text.c_str(), nullptr, 16));
 }
 
 int ReadHexList(const std::wstring& path, uintptr_t out[8]) {
@@ -236,7 +256,7 @@ int ReadHexList(const std::wstring& path, uintptr_t out[8]) {
         }
         const char* text = line.c_str() + start;
         char* end = nullptr;
-        const unsigned long long value = std::strtoull(text, &end, 0);
+        const unsigned long long value = std::strtoull(text, &end, 16);
         if (end != text && value) {
             out[count++] = static_cast<uintptr_t>(value);
         }
@@ -258,11 +278,29 @@ void ControlThread() {
     const std::wstring targetPath = g_dir + L"camera_target.txt";
     const std::wstring yawPath = g_dir + L"camera_yaw.txt";
     const std::wstring resetPath = g_dir + L"camera_reset.txt";
+    const std::wstring toePath = g_dir + L"stereo_toe.txt";
+    const std::wstring ipdPath = g_dir + L"stereo_ipd.txt";
     while (g_controlRunning.load(std::memory_order_relaxed)) {
         if (GetFileAttributesW(resetPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
             g_loggedCount.store(0, std::memory_order_relaxed);
             DeleteFileW(resetPath.c_str());
             Log("camera: reset candidate list");
+        }
+        const float toe = ReadFloatFile(toePath);
+        const float ipd = ReadFloatFile(ipdPath);
+        if (toe != 0.0f) {
+            const float previous = xr::StereoToeDegrees();
+            if (previous != toe) {
+                xr::SetStereoToe(toe);
+                Log("camera: stereo toe=%.3f deg", toe);
+            }
+        }
+        if (ipd != 0.0f) {
+            const float previous = xr::StereoHalfIpd();
+            if (previous != ipd) {
+                xr::SetStereoHalfIpd(ipd);
+                Log("camera: stereo half-ipd=%.2f cm", ipd);
+            }
         }
         const uintptr_t target = ReadHexFile(targetPath);
         const float yaw = ReadFloatFile(yawPath);

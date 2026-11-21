@@ -34,6 +34,10 @@ std::atomic<bool> g_running{false};
 std::atomic<bool> g_active{false};
 std::atomic<float> g_yaw{0.0f};
 std::atomic<float> g_pitch{0.0f};
+std::atomic<bool> g_stereo{true};
+std::atomic<int> g_currentEye{0};
+std::atomic<float> g_stereoToe{0.35f};
+std::atomic<float> g_stereoHalfIpd{3.2f};
 std::thread g_thread;
 
 XrInstance g_instance = XR_NULL_HANDLE;
@@ -56,19 +60,20 @@ DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 std::vector<XrSwapchainImageD3D12KHR> g_swapchainImages;
 ID3D12DescriptorHeap* g_rtvHeap = nullptr;
 uint32_t g_rtvSize = 0;
-ID3D12Resource* g_readback = nullptr;
+ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
 
 ID3D12RootSignature* g_rootSignature = nullptr;
 ID3D12PipelineState* g_blitPso = nullptr;
 ID3D12DescriptorHeap* g_srvHeap = nullptr;
-ID3D12Resource* g_gameCopy = nullptr;
+UINT g_srvSize = 0;
+ID3D12Resource* g_gameCopy[2] = {nullptr, nullptr};
+bool g_gameCopyIsSrv[2] = {false, false};
 uint32_t g_gameWidth = 0;
 uint32_t g_gameHeight = 0;
 DXGI_FORMAT g_gameFormat = DXGI_FORMAT_UNKNOWN;
-bool g_gameCopyIsSrv = false;
-std::atomic<bool> g_gameFrameReady{false};
+std::atomic<bool> g_gameFrameReady[2] = {false, false};
 
 ID3D12CommandQueue* g_copyQueue = nullptr;
 ID3D12CommandAllocator* g_copyAllocator = nullptr;
@@ -275,24 +280,29 @@ float4 PSMain(VSOut input) : SV_Target {
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heapDesc.NumDescriptors = 1;
+    heapDesc.NumDescriptors = 2;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_srvHeap)))) {
         Log("xr: SRV heap creation failed");
         return false;
     }
+    g_srvSize = g_device->GetDescriptorHandleIncrementSize(
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     Log("xr: blit pipeline ready (RTV format=%d)", static_cast<int>(g_swapchainFormat));
     return true;
 }
 
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
-    if (g_gameCopy && g_gameWidth == width && g_gameHeight == height && g_gameFormat == format) {
+    if (g_gameCopy[0] && g_gameCopy[1] && g_gameWidth == width && g_gameHeight == height &&
+        g_gameFormat == format) {
         return true;
     }
-    if (g_gameCopy) {
-        g_gameCopy->Release();
-        g_gameCopy = nullptr;
-        g_gameFrameReady.store(false, std::memory_order_relaxed);
+    for (int eye = 0; eye < 2; ++eye) {
+        if (g_gameCopy[eye]) {
+            g_gameCopy[eye]->Release();
+            g_gameCopy[eye] = nullptr;
+        }
+        g_gameFrameReady[eye].store(false, std::memory_order_relaxed);
     }
 
     D3D12_RESOURCE_DESC desc{};
@@ -308,30 +318,33 @@ bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     heap.CreationNodeMask = 1;
     heap.VisibleNodeMask = 1;
-    if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                 D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                 IID_PPV_ARGS(&g_gameCopy)))) {
-        Log("xr: game copy texture creation failed (%ux%u format=%d)", width, height,
-            static_cast<int>(format));
-        g_gameCopy = nullptr;
-        return false;
-    }
 
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
     srv.Format = format;
     srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv.Texture2D.MipLevels = 1;
-    if (g_srvHeap) {
-        g_device->CreateShaderResourceView(
-            g_gameCopy, &srv, g_srvHeap->GetCPUDescriptorHandleForHeapStart());
+
+    for (int eye = 0; eye < 2; ++eye) {
+        if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                     D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                     IID_PPV_ARGS(&g_gameCopy[eye])))) {
+            Log("xr: game copy texture creation failed eye=%d (%ux%u format=%d)", eye, width,
+                height, static_cast<int>(format));
+            return false;
+        }
+        if (g_srvHeap) {
+            D3D12_CPU_DESCRIPTOR_HANDLE handle = g_srvHeap->GetCPUDescriptorHandleForHeapStart();
+            handle.ptr += static_cast<SIZE_T>(eye) * g_srvSize;
+            g_device->CreateShaderResourceView(g_gameCopy[eye], &srv, handle);
+        }
+        g_gameCopyIsSrv[eye] = false;
     }
 
     g_gameWidth = width;
     g_gameHeight = height;
     g_gameFormat = format;
-    g_gameCopyIsSrv = false;
-    Log("xr: game copy %ux%u format=%d", width, height, static_cast<int>(format));
+    Log("xr: game copies %ux%u format=%d (2 eyes)", width, height, static_cast<int>(format));
     return true;
 }
 
@@ -339,6 +352,16 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     if (!backbuffer || !width || !height) {
         return;
     }
+    // DXGI can route Present through both hooked slots for the same frame. Skip
+    // the duplicate so the eye toggle advances once per rendered frame.
+    static ID3D12Resource* lastBuffer = nullptr;
+    static uint64_t lastTick = 0;
+    const uint64_t tick = GetTickCount64();
+    if (backbuffer == lastBuffer && tick - lastTick < 4) {
+        return;
+    }
+    lastBuffer = backbuffer;
+    lastTick = tick;
     g_device = probe::Device();
     g_queue = probe::Queue();
     if (!g_device || !g_queue) {
@@ -365,6 +388,8 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
         return;
     }
 
+    const int eye = g_currentEye.load(std::memory_order_relaxed) & 1;
+
     g_copyAllocator->Reset();
     g_copyList->Reset(g_copyAllocator, nullptr);
 
@@ -377,16 +402,16 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     g_copyList->ResourceBarrier(1, &barrier);
 
-    barrier.Transition.pResource = g_gameCopy;
+    barrier.Transition.pResource = g_gameCopy[eye];
     barrier.Transition.StateBefore =
-        g_gameCopyIsSrv ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-                        : D3D12_RESOURCE_STATE_COMMON;
+        g_gameCopyIsSrv[eye] ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+                             : D3D12_RESOURCE_STATE_COMMON;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
     g_copyList->ResourceBarrier(1, &barrier);
 
-    g_copyList->CopyResource(g_gameCopy, backbuffer);
+    g_copyList->CopyResource(g_gameCopy[eye], backbuffer);
 
-    barrier.Transition.pResource = g_gameCopy;
+    barrier.Transition.pResource = g_gameCopy[eye];
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     g_copyList->ResourceBarrier(1, &barrier);
@@ -403,8 +428,14 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     g_copyQueue->Signal(g_copyFence, g_copyFenceValue);
     g_copyFence->SetEventOnCompletion(g_copyFenceValue, g_copyEvent);
     WaitForSingleObject(g_copyEvent, 200);
-    g_gameCopyIsSrv = true;
-    g_gameFrameReady.store(true, std::memory_order_relaxed);
+    g_gameCopyIsSrv[eye] = true;
+    g_gameFrameReady[eye].store(true, std::memory_order_relaxed);
+    if ((g_copyFenceValue % 60) == 0 || g_copyFenceValue <= 12) {
+        Log("xr: captured eye=%d copy=%p value=%llu (next eye=%d)", eye,
+            static_cast<void*>(g_gameCopy[eye]),
+            static_cast<unsigned long long>(g_copyFenceValue), eye ^ 1);
+    }
+    g_currentEye.store(eye ^ 1, std::memory_order_relaxed);
 }
 
 bool CreateSwapchain() {
@@ -536,16 +567,19 @@ bool CreateSwapchain() {
     readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
     readbackHeap.CreationNodeMask = 1;
     readbackHeap.VisibleNodeMask = 1;
-    if (FAILED(g_device->CreateCommittedResource(
-            &readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
-            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_readback)))) {
-        Log("xr: readback buffer creation failed (browser preview disabled)");
-        g_readback = nullptr;
+    for (int eye = 0; eye < 2; ++eye) {
+        if (FAILED(g_device->CreateCommittedResource(
+                &readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_readback[eye])))) {
+            Log("xr: readback buffer %d creation failed (browser preview disabled)", eye);
+            g_readback[eye] = nullptr;
+        }
     }
     return true;
 }
 
-void WritePreviewBmp(const uint8_t* rgba, uint32_t width, uint32_t height) {
+void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
+                     uint32_t height) {
     wchar_t temp[MAX_PATH]{};
     if (!GetTempPathW(MAX_PATH, temp)) {
         return;
@@ -557,7 +591,8 @@ void WritePreviewBmp(const uint8_t* rgba, uint32_t width, uint32_t height) {
     constexpr uint32_t kScale = 8;
     const uint32_t outWidth = width / kScale;
     const uint32_t outHeight = height / kScale;
-    const uint32_t rowBytes = outWidth * 3;
+    const uint32_t combinedWidth = outWidth * 2;
+    const uint32_t rowBytes = combinedWidth * 3;
     const uint32_t padding = (4 - (rowBytes % 4)) % 4;
     const uint32_t stride = rowBytes + padding;
     const uint32_t imageSize = stride * outHeight;
@@ -571,7 +606,7 @@ void WritePreviewBmp(const uint8_t* rgba, uint32_t width, uint32_t height) {
     std::memcpy(header + 10, &offset, 4);
     const uint32_t dibSize = 40;
     std::memcpy(header + 14, &dibSize, 4);
-    const int32_t signedWidth = static_cast<int32_t>(outWidth);
+    const int32_t signedWidth = static_cast<int32_t>(combinedWidth);
     std::memcpy(header + 18, &signedWidth, 4);
     const int32_t signedHeight = static_cast<int32_t>(outHeight);
     std::memcpy(header + 22, &signedHeight, 4);
@@ -588,42 +623,54 @@ void WritePreviewBmp(const uint8_t* rgba, uint32_t width, uint32_t height) {
     file.write(reinterpret_cast<const char*>(header), sizeof(header));
     std::vector<uint8_t> row(stride, 0);
     for (int y = static_cast<int>(outHeight) - 1; y >= 0; --y) {
-        const uint8_t* source = rgba + static_cast<size_t>(y * kScale) * width * 4;
+        const size_t sourceRow = static_cast<size_t>(y * kScale);
         for (uint32_t x = 0; x < outWidth; ++x) {
-            const uint8_t* pixel = source + static_cast<size_t>(x * kScale) * 4;
-            row[x * 3 + 0] = pixel[2];
-            row[x * 3 + 1] = pixel[1];
-            row[x * 3 + 2] = pixel[0];
+            const size_t index = (sourceRow * width + static_cast<size_t>(x * kScale)) * 4;
+            const uint8_t* l = left + index;
+            row[x * 3 + 0] = l[2];
+            row[x * 3 + 1] = l[1];
+            row[x * 3 + 2] = l[0];
+            if (right) {
+                const uint8_t* r = right + index;
+                row[(outWidth + x) * 3 + 0] = r[2];
+                row[(outWidth + x) * 3 + 1] = r[1];
+                row[(outWidth + x) * 3 + 2] = r[0];
+            }
         }
         file.write(reinterpret_cast<const char*>(row.data()), stride);
     }
 }
 
 void CapturePreview(ID3D12Resource* texture) {
-    if (!g_readback) {
+    if (!g_readback[0]) {
         return;
     }
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = texture;
-    barrier.Transition.Subresource = 0;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     g_list->ResourceBarrier(1, &barrier);
 
-    D3D12_TEXTURE_COPY_LOCATION source{};
-    source.pResource = texture;
-    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    source.SubresourceIndex = 0;
-    D3D12_TEXTURE_COPY_LOCATION destination{};
-    destination.pResource = g_readback;
-    destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    destination.PlacedFootprint.Footprint.Format = g_swapchainFormat;
-    destination.PlacedFootprint.Footprint.Width = g_swapchainWidth;
-    destination.PlacedFootprint.Footprint.Height = g_swapchainHeight;
-    destination.PlacedFootprint.Footprint.Depth = 1;
-    destination.PlacedFootprint.Footprint.RowPitch = g_swapchainWidth * 4;
-    g_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    for (int eye = 0; eye < 2; ++eye) {
+        if (!g_readback[eye]) {
+            continue;
+        }
+        D3D12_TEXTURE_COPY_LOCATION source{};
+        source.pResource = texture;
+        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        source.SubresourceIndex = eye;
+        D3D12_TEXTURE_COPY_LOCATION destination{};
+        destination.pResource = g_readback[eye];
+        destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        destination.PlacedFootprint.Footprint.Format = g_swapchainFormat;
+        destination.PlacedFootprint.Footprint.Width = g_swapchainWidth;
+        destination.PlacedFootprint.Footprint.Height = g_swapchainHeight;
+        destination.PlacedFootprint.Footprint.Depth = 1;
+        destination.PlacedFootprint.Footprint.RowPitch = g_swapchainWidth * 4;
+        g_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    }
 
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
@@ -663,18 +710,22 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_list->RSSetViewports(1, &viewport);
     g_list->RSSetScissorRects(1, &scissor);
 
-    const bool haveGame = g_gameFrameReady.load(std::memory_order_relaxed) && g_gameCopy &&
-                          g_blitPso && g_srvHeap;
+    const bool haveGame0 = g_gameFrameReady[0].load(std::memory_order_relaxed) &&
+                          g_gameCopy[0] && g_blitPso && g_srvHeap;
+    const bool haveGame1 = g_gameFrameReady[1].load(std::memory_order_relaxed) &&
+                          g_gameCopy[1] && g_blitPso && g_srvHeap;
     for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += (imageIndex * 2 + eye) * g_rtvSize;
         g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        const bool haveGame = eye == 0 ? haveGame0 : haveGame1;
         if (haveGame) {
+            D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
+            srv.ptr += static_cast<UINT64>(eye) * g_srvSize;
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
-            g_list->SetGraphicsRootDescriptorTable(
-                0, g_srvHeap->GetGPUDescriptorHandleForHeapStart());
+            g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(g_blitPso);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             g_list->DrawInstanced(3, 1, 0, 0);
@@ -689,7 +740,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
     g_list->ResourceBarrier(1, &barrier);
 
-    const bool capture = g_readback && ((g_frameCounter++ % 15) == 0);
+    const bool capture = g_readback[0] && ((g_frameCounter++ % 15) == 0);
     if (capture) {
         CapturePreview(g_swapchainImages[imageIndex].texture);
     }
@@ -703,11 +754,19 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     WaitForSingleObject(g_fenceEvent, 1000);
 
     if (capture) {
-        void* data = nullptr;
-        if (SUCCEEDED(g_readback->Map(0, nullptr, &data)) && data) {
-            WritePreviewBmp(static_cast<const uint8_t*>(data), g_swapchainWidth,
-                            g_swapchainHeight);
-            g_readback->Unmap(0, nullptr);
+        void* left = nullptr;
+        void* right = nullptr;
+        if (SUCCEEDED(g_readback[0]->Map(0, nullptr, &left)) && left) {
+            if (g_readback[1] && SUCCEEDED(g_readback[1]->Map(0, nullptr, &right)) && right) {
+                WritePreviewBmp(static_cast<const uint8_t*>(left),
+                                static_cast<const uint8_t*>(right), g_swapchainWidth,
+                                g_swapchainHeight);
+                g_readback[1]->Unmap(0, nullptr);
+            } else {
+                WritePreviewBmp(static_cast<const uint8_t*>(left), nullptr,
+                                g_swapchainWidth, g_swapchainHeight);
+            }
+            g_readback[0]->Unmap(0, nullptr);
         }
     }
 
@@ -1004,6 +1063,30 @@ float HeadYawDegrees() {
 
 float HeadPitchDegrees() {
     return g_pitch.load(std::memory_order_relaxed);
+}
+
+bool StereoEnabled() {
+    return g_stereo.load(std::memory_order_relaxed) && g_active.load(std::memory_order_relaxed);
+}
+
+int CurrentEye() {
+    return g_currentEye.load(std::memory_order_relaxed) & 1;
+}
+
+float StereoToeDegrees() {
+    return g_stereoToe.load(std::memory_order_relaxed);
+}
+
+float StereoHalfIpd() {
+    return g_stereoHalfIpd.load(std::memory_order_relaxed);
+}
+
+void SetStereoToe(float degrees) {
+    g_stereoToe.store(degrees, std::memory_order_relaxed);
+}
+
+void SetStereoHalfIpd(float centimetres) {
+    g_stereoHalfIpd.store(centimetres, std::memory_order_relaxed);
 }
 
 }  // namespace tsv::xr

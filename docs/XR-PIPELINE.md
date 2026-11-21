@@ -51,14 +51,37 @@ Implementation notes:
   back to the red/blue test pattern.
 
 
-## Next
+## Stereo (AER toe-in) — verified 2026-11-21
 
-1. **Mono game image in the headset.** Blit the game's backbuffer into the XR
-   swapchain each frame (fullscreen triangle + SRGB sampling), duplicating it to
-   both eyes. This also puts menus in the headset.
-2. **Stereo.** Render the game twice per frame (left/right camera) and submit
-   both eyes; start with AER if the engine cannot be asked for a second view.
-3. **Pose ownership.** Replace the yaw-only offset with a full quaternion
-   (yaw/pitch/roll), and freeze/restore the game pose after rendering.
-4. **Menus and cutscenes.** Detect the state, switch to the mono blit, and stop
-   applying the HMD pose while the game owns the camera.
+- The game renders one eye per frame, alternating. The camera hook applies a
+  per-eye toe-in (`stereo_toe.txt`, degrees) and an IPD translation
+  (`stereo_ipd.txt`, cm); the Present callback copies the frame into that eye's
+  texture.
+- The XR blit samples eye 0 and eye 1 from separate game copies, and the browser
+  mirror writes them side by side.
+- Duplicate Present calls were the blocker: DXGI routed Present through both
+  hooked slots, so both eyes received the same frame. A backbuffer/time guard in
+  `OnGameFrame` now advances the eye once per rendered frame.
+
+Evidence from a live gameplay capture:
+
+```
+xr: captured eye=0 copy=... value=1 (next eye=1)
+xr: captured eye=1 copy=... value=2 (next eye=0)
+...
+preview: 30240 samples, different(>2)=2897, max delta=276, mean=1.289
+```
+
+The non-zero left/right difference is the parallax; in the headset the two
+images are presented per eye and fused into depth.
+
+Tuning (live, no rebuild, 500 ms polling):
+
+- `stereo_toe.txt` — toe-in degrees per eye (0 is ignored; try 0.2–0.5).
+- `stereo_ipd.txt` — half-IPD in cm (default 3.2).
+
+Known limitation: GoT's camera rig recomputes the camera position from its own
+source, so the IPD translation in the palette is not the effective separation;
+toe-in provides the working per-eye disparity. Finding the position source is
+the next step for true IPD.
+
