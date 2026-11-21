@@ -820,15 +820,9 @@ float4 PSMain(VSOut input) : SV_Target {
 }
 
 bool PanelMode() {
-    static uint64_t lastCheck = 0;
-    static bool panel = true;
-    const uint64_t now = GetTickCount64();
-    if (now - lastCheck >= 1000) {
-        lastCheck = now;
-        const std::wstring target = g_exeDir + L"camera_target.txt";
-        panel = GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES;
-    }
-    return panel;
+    // The virtual screen is now an OpenXR quad layer; the game image must fill
+    // the whole swapchain so the quad has no inset borders.
+    return false;
 }
 
 void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,

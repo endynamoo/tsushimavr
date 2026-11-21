@@ -63,6 +63,6 @@ has releases.
 - **Collision scaffolding:** deterministic blade-vs-capsule sweep self-test runs
   at startup (`melee: selftest hit=1 ... miss=1`); not yet wired to controllers or
   game damage.
-- **Floating intro/menu panel:** with no camera target, the game image is drawn
-  into a centered sub-viewport with a dark surround and head-parallax offset; the
-  right-eye monitor shows the menu as a floating window instead of fullscreen.
+- **VRIK arms verified:** both grip poses valid; overlay reports `vr: overlay hand=(... on=1)` and cyan arm segments render in the right-eye monitor (shoulder→elbow→hand plus green hand dot). Shoulder width/height still need visual tuning.
+- **Virtual screen fills the quad:** with the quad layer active the game image fills the 1.6×0.9 m screen (no inset sub-viewport).
+
