@@ -2258,6 +2258,10 @@ void Start() {
             g_exeDir.resize(slash + 1);
         }
     }
+    if (GetFileAttributesW((g_exeDir + L"stereo_on.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        g_stereo.store(true, std::memory_order_relaxed);
+        Log("xr: stereo mode ON");
+    }
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
     g_thread = std::thread(ThreadMain);

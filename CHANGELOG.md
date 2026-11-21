@@ -67,10 +67,11 @@ has releases.
 - **Training scenario:** create `training_mode.txt` next to the game exe. The
   overlay shows a magenta sword target and a 3-pip status strip (sword hit, bow
   release, both hands tracked) plus a one-line instruction in the log.
-- **VRIK body calibration:** torso (pelvis→chest→neck) and both legs are drawn
-  as green segments 0.9 m in front of the head pose; visible in the right-eye
-  monitor alongside the cyan arms. Hip width/leg length still need tuning against
-  the game character.
+- **Stereo toggle:** `stereo_on.txt` next to the game exe enables AER stereo with
+  per-eye toe-in; remove it for the stable mono quad screen. Stereoscopic preview
+  shows real left/right parallax (`xr: eye diff max=582–723`).
+- **VRIK body visible:** green torso and leg segments render in both eyes
+  alongside the cyan arms and magenta training target.
 
 - **Virtual screen fills the quad:** with the quad layer active the game image fills the 1.6×0.9 m screen (no inset sub-viewport).
 
