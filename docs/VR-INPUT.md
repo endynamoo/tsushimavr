@@ -19,12 +19,19 @@ The action set is attached to `/interaction_profiles/oculus/touch_controller`.
 Menu navigation and gameplay therefore use the same pad the game already
 supports.
 
-## Startup evidence
+## Verified
 
 ```
 input: virtual Xbox 360 pad connected
 xr: controller actions attached
+input: A pressed
+input: B pressed
+input: A pressed
 ```
+
+Pressing the right Touch A/B while the game was focused advanced the in-game
+menu (the capture moved from the main menu into a submenu page). The virtual pad
+and the OpenXR action path are therefore both live.
 
 `ViGEmClient` (MIT) is vendored under `externals/ViGEmClient`; the static library
 is linked into the ASI. `src/xr/ViGEmGamepad.cpp` owns the pad and logs each
