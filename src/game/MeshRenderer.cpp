@@ -283,13 +283,20 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
     static XMVECTOR bodyOrigin{};
     static XMMATRIX bodyRotation = XMMatrixIdentity();
     if (!haveBody) {
-        const XMVECTOR forward = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), orientation);
-        const XMVECTOR up = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), orientation);
-        bodyOrigin = camera + forward * 1.25f - up * 0.85f;
-        bodyRotation = rotation;
+        const float qw = cameraOrientation[3];
+        const float qx = cameraOrientation[0];
+        const float qy = cameraOrientation[1];
+        const float qz = cameraOrientation[2];
+        const float yaw = std::atan2(2.0f * (qw * qy + qx * qz),
+                                     1.0f - 2.0f * (qy * qy + qz * qz));
+        const XMMATRIX yawRotation = XMMatrixRotationY(yaw);
+        const XMVECTOR forward = XMVector3TransformCoord(XMVectorSet(0, 0, -1, 0), yawRotation);
+        const XMVECTOR up = XMVectorSet(0, 1, 0, 0);
+        bodyOrigin = camera + forward * 1.2f - up * 0.9f;
+        bodyRotation = yawRotation;
         haveBody = true;
-        Log("mesh: body anchored at (%.2f,%.2f,%.2f)", XMVectorGetX(bodyOrigin),
-            XMVectorGetY(bodyOrigin), XMVectorGetZ(bodyOrigin));
+        Log("mesh: body anchored at (%.2f,%.2f,%.2f) yaw=%.2f", XMVectorGetX(bodyOrigin),
+            XMVectorGetY(bodyOrigin), XMVectorGetZ(bodyOrigin), yaw);
     }
 
     const XMVECTOR forward = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), orientation);
@@ -301,26 +308,41 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
     void* mapped = nullptr;
     if (SUCCEEDED(g_vertexBuffer->Map(0, nullptr, &mapped)) && mapped) {
         Vertex* out = static_cast<Vertex*>(mapped);
-        for (size_t i = 0; i < g_vertices.size(); ++i) {
-            const Vertex& source = g_vertices[i];
-            const XMVECTOR local = XMVectorSet(source.position[0] * 0.01f,
-                                               source.position[1] * 0.01f,
-                                               source.position[2] * 0.01f, 0.0f);
-            const XMVECTOR world = bodyOrigin + XMVector3TransformCoord(local, bodyRotation);
-            const XMVECTOR rel = world - camera;
-            const float depth = XMVectorGetX(XMVector3Dot(rel, forward));
-            out[i] = source;
-            out[i].normal[0] = source.normal[0];
-            out[i].normal[1] = source.normal[1];
-            out[i].normal[2] = source.normal[2];
-            if (depth > 0.05f) {
-                out[i].position[0] = XMVectorGetX(XMVector3Dot(rel, right)) / (depth * tanX);
-                out[i].position[1] = XMVectorGetX(XMVector3Dot(rel, up)) / (depth * tanY);
-                out[i].position[2] = 0.5f;
-            } else {
-                out[i].position[0] = 2.0f;
-                out[i].position[1] = 2.0f;
-                out[i].position[2] = 0.5f;
+        for (size_t base = 0; base + 2 < g_vertices.size(); base += 3) {
+            float depths[3] = {};
+            XMVECTOR rels[3];
+            bool visible = true;
+            float ndc[3][2] = {};
+            for (size_t k = 0; k < 3; ++k) {
+                const Vertex& source = g_vertices[base + k];
+                const XMVECTOR local = XMVectorSet(source.position[0] * 0.01f,
+                                                   source.position[1] * 0.01f,
+                                                   source.position[2] * 0.01f, 0.0f);
+                const XMVECTOR world = bodyOrigin + XMVector3TransformCoord(local, bodyRotation);
+                rels[k] = world - camera;
+                depths[k] = XMVectorGetX(XMVector3Dot(rels[k], forward));
+                if (depths[k] <= 0.10f) {
+                    visible = false;
+                } else {
+                    ndc[k][0] = XMVectorGetX(XMVector3Dot(rels[k], right)) / (depths[k] * tanX);
+                    ndc[k][1] = XMVectorGetX(XMVector3Dot(rels[k], up)) / (depths[k] * tanY);
+                    if (std::fabs(ndc[k][0]) > 2.5f || std::fabs(ndc[k][1]) > 2.5f) {
+                        visible = false;
+                    }
+                }
+            }
+            for (size_t k = 0; k < 3; ++k) {
+                const Vertex& source = g_vertices[base + k];
+                out[base + k] = source;
+                if (visible) {
+                    out[base + k].position[0] = ndc[k][0];
+                    out[base + k].position[1] = ndc[k][1];
+                    out[base + k].position[2] = 0.5f;
+                } else {
+                    out[base + k].position[0] = 2.0f;
+                    out[base + k].position[1] = 2.0f;
+                    out[base + k].position[2] = 0.5f;
+                }
             }
         }
         g_vertexBuffer->Unmap(0, nullptr);

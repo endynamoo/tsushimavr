@@ -63,7 +63,7 @@ XrSwapchain g_swapchain = XR_NULL_HANDLE;
 uint32_t g_swapchainWidth = 0;
 uint32_t g_swapchainHeight = 0;
 uint32_t g_swapchainArraySize = 2;
-DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_UNKNOWN;
 std::vector<XrSwapchainImageD3D12KHR> g_swapchainImages;
 ID3D12DescriptorHeap* g_rtvHeap = nullptr;
 uint32_t g_rtvSize = 0;
@@ -1004,9 +1004,38 @@ bool PanelMode() {
     return false;
 }
 
+bool FirstPersonMode() {
+    static uint64_t lastCheck = 0;
+    static bool mode = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        const bool enabled =
+            GetFileAttributesW((g_exeDir + L"first_person.txt").c_str()) !=
+            INVALID_FILE_ATTRIBUTES;
+        const bool gameplay =
+            GetFileAttributesW((g_exeDir + L"camera_target.txt").c_str()) !=
+            INVALID_FILE_ATTRIBUTES;
+        mode = enabled && gameplay;
+    }
+    return mode;
+}
+
 bool CutsceneMode() {
     const float fov = patterns::CurrentFov();
     return xr::CutsceneDetected() || (fov > 0.01f && fov < 0.75f);
+}
+
+bool DebugOverlay() {
+    static uint64_t lastCheck = 0;
+    static bool mode = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        mode = GetFileAttributesW((g_exeDir + L"debug_overlay.txt").c_str()) !=
+               INVALID_FILE_ATTRIBUTES;
+    }
+    return mode;
 }
 
 bool TrainingMode() {
@@ -1324,6 +1353,12 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
     data[29] = 0.0f;
     data[30] = 0.0f;
     data[31] = 0.0f;
+    if (!DebugOverlay()) {
+        g_list->SetGraphicsRoot32BitConstants(1, 45, data, 0);
+        float zeroBody[16]{};
+        g_list->SetGraphicsRoot32BitConstants(2, 16, zeroBody, 0);
+        return;
+    }
 
     float position[3]{};
     float orientation[4]{};
@@ -1918,6 +1953,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     for (uint32_t eye = 0; eye < renderEyes && eye < g_swapchainArraySize; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += (imageIndex * g_swapchainArraySize + eye) * g_rtvSize;
+        const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        g_list->ClearRenderTargetView(rtv, clearColor, 0, nullptr);
         if (panel) {
             const float background[4] = {0.02f, 0.02f, 0.03f, 1.0f};
             g_list->ClearRenderTargetView(rtv, background, 0, nullptr);
@@ -1963,6 +2000,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(overlayView, false);
             g_list->DrawInstanced(3, 1, 0, 0);
+            if (DebugOverlay()) {
             float lowerBody[16]{};
             FillBody(overlayView, lowerBody, 1);
             g_list->SetGraphicsRoot32BitConstants(2, 16, lowerBody, 0);
@@ -1971,6 +2009,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             FillBody(overlayView, equipmentBody, 2);
             g_list->SetGraphicsRoot32BitConstants(2, 16, equipmentBody, 0);
             g_list->DrawInstanced(3, 1, 0, 0);
+            }
+            if (DebugOverlay()) {
             const XrPosef& meshPose = overlayView.pose;
             const float meshPosition[3] = {meshPose.position.x, meshPose.position.y,
                                            meshPose.position.z};
@@ -1979,6 +2019,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             mesh::Draw(g_list, meshPosition, meshOrientation, std::tan(overlayView.fov.angleLeft),
                        std::tan(overlayView.fov.angleRight), std::tan(overlayView.fov.angleDown),
                        std::tan(overlayView.fov.angleUp), g_swapchainWidth, g_swapchainHeight);
+            }
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
             const float right[4] = {0.05f, 0.05f, 0.25f, 1.0f};
@@ -2277,7 +2318,7 @@ void ThreadMain() {
                 projectionViews[eye].subImage.imageRect.extent = {
                     static_cast<int32_t>(g_swapchainWidth),
                     static_cast<int32_t>(g_swapchainHeight)};
-                projectionViews[eye].subImage.imageArrayIndex = eye;
+                projectionViews[eye].subImage.imageArrayIndex = sourceEye;
             }
             projection.space = g_space;
             projection.viewCount = viewCount > 2 ? 2 : viewCount;
@@ -2324,7 +2365,8 @@ void ThreadMain() {
             quad.size.width = 1.6f;
             quad.size.height = 0.9f;
         };
-        setupQuad(quadLeft, stereo ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_BOTH, 0);
+        setupQuad(quadLeft, stereo ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_BOTH,
+                  stereo ? 0 : 1);
         if (stereo) {
             setupQuad(quadRight, XR_EYE_VISIBILITY_RIGHT, 1);
         }
@@ -2332,11 +2374,14 @@ void ThreadMain() {
         const XrCompositionLayerBaseHeader* layers[2] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLeft),
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadRight)};
+        const bool firstPerson = FirstPersonMode();
+        const XrCompositionLayerBaseHeader* firstPersonLayer =
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        endInfo.layerCount = rendered ? (stereo ? 2u : 1u) : 0u;
-        endInfo.layers = rendered ? layers : nullptr;
+        endInfo.layerCount = rendered ? (firstPerson ? 1u : (stereo ? 2u : 1u)) : 0u;
+        endInfo.layers = rendered ? (firstPerson ? &firstPersonLayer : layers) : nullptr;
         xrEndFrame(g_session, &endInfo);
 
         static LARGE_INTEGER frequency{};
