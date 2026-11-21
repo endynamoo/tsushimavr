@@ -771,8 +771,15 @@ float4 PSMain(VSOut input) : SV_Target {
 }
 
 bool PanelMode() {
-    // Panel rendering is not stable yet; keep the fullscreen mono fallback.
-    return false;
+    static uint64_t lastCheck = 0;
+    static bool panel = true;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        const std::wstring target = g_exeDir + L"camera_target.txt";
+        panel = GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES;
+    }
+    return panel;
 }
 
 void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
@@ -1339,6 +1346,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         if (panel) {
             const float background[4] = {0.02f, 0.02f, 0.03f, 1.0f};
             g_list->ClearRenderTargetView(rtv, background, 0, nullptr);
+            g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
             const float yaw = xr::HeadYawDegrees();
             const float pitch = xr::HeadPitchDegrees();
             const float panelWidth = g_swapchainWidth * 0.62f;

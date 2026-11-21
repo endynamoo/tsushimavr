@@ -51,7 +51,18 @@ Implementation notes:
   back to the red/blue test pattern.
 
 
-## Mono fallback (right eye)
+## Floating menu panel
+
+When no `camera_target.txt` exists (intro/main menu), the XR layer renders the
+game image into a **centered sub-viewport** with a dark surround, and shifts the
+viewport opposite head yaw/pitch so it behaves like a nearby world-fixed screen.
+The panel is visible in the headset and in the right-eye browser monitor.
+
+This is the stable panel path. A true per-pixel world-space raycast was also
+implemented but sampled the wrong region; it remains disabled behind the viewport
+path. The panel uses the same right-eye game copy and blit pipeline as the
+fullscreen view.
+
 
 While stereo is unstable, the mod runs a **mono** path: the XR swapchain has one
 array slice, the game's right-eye frame is copied into it, and both eye views
