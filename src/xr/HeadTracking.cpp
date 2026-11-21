@@ -381,7 +381,12 @@ void PollActions(XrTime time) {
 
 bool CreateBlitPipeline() {
     static const char* kShader = R"(
-cbuffer Overlay : register(b1) { float4 hand; float4 sword; };
+cbuffer Overlay : register(b1) {
+    float4 hand;
+    float4 sword;
+    float4x4 invViewProj;
+    float panelMode;
+};
 Texture2D<float4> source : register(t0);
 SamplerState linearSampler : register(s0);
 
@@ -399,6 +404,26 @@ VSOut VSMain(uint id : SV_VertexID) {
 }
 
 float4 PSMain(VSOut input) : SV_Target {
+    if (panelMode > 0.5) {
+        const float4 background = float4(0.02, 0.02, 0.03, 1.0);
+        float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
+        float4 nearPoint = mul(float4(ndc, 0.0, 1.0), invViewProj);
+        float4 farPoint = mul(float4(ndc, 1.0, 1.0), invViewProj);
+        if (abs(nearPoint.w) < 1e-6 || abs(farPoint.w) < 1e-6) return background;
+        nearPoint /= nearPoint.w;
+        farPoint /= farPoint.w;
+        float3 direction = normalize(farPoint.xyz - nearPoint.xyz);
+        if (abs(direction.z) < 1e-5) return background;
+        float t = (-2.0 - nearPoint.z) / direction.z;
+        if (t <= 0.0) return background;
+        float3 hit = nearPoint.xyz + direction * t;
+        float2 panelUv = float2(hit.x / 1.6 + 0.5, 0.5 - hit.y / 0.9);
+        if (panelUv.x < 0.0 || panelUv.x > 1.0 || panelUv.y < 0.0 || panelUv.y > 1.0) {
+            return background;
+        }
+        return source.Sample(linearSampler, panelUv);
+    }
+
     float4 color = source.Sample(linearSampler, input.uv);
     float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
     if (hand.z > 0.5) {
@@ -458,7 +483,7 @@ float4 PSMain(VSOut input) : SV_Target {
     parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 1;
-    parameter[1].Constants.Num32BitValues = 8;
+    parameter[1].Constants.Num32BitValues = 25;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_STATIC_SAMPLER_DESC sampler{};
@@ -539,8 +564,7 @@ float4 PSMain(VSOut input) : SV_Target {
 
 bool CreatePanelPipeline() {
     static const char* kShader = R"(
-cbuffer Panel : register(b0) { float4x4 mvp; };
-cbuffer PanelOffset : register(b1) { uint baseVertex; };
+cbuffer PanelRay : register(b1) { float4x4 invViewProj; };
 Texture2D<float4> source : register(t0);
 SamplerState linearSampler : register(s0);
 
@@ -550,25 +574,31 @@ struct VSOut {
 };
 
 VSOut VSMain(uint id : SV_VertexID) {
-    static const float2 positions[6] = {
-        {-0.5, 0.5}, {0.5, 0.5}, {-0.5, -0.5},
-        {0.5, 0.5}, {0.5, -0.5}, {-0.5, -0.5}
-    };
-    static const float2 uvs[6] = {
-        {0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0},
-        {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}
-    };
-    float2 uv = uvs[id + baseVertex];
-    float3 panel = float3(positions[id + baseVertex].x * 1.6,
-                          positions[id + baseVertex].y * 0.9, 0.0);
+    float2 uv = float2((id << 1) & 2, id & 2);
     VSOut output;
-    output.position = mul(float4(panel, 1.0), mvp);
+    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
     output.uv = uv;
     return output;
 }
 
 float4 PSMain(VSOut input) : SV_Target {
-    return source.Sample(linearSampler, input.uv);
+    const float4 background = float4(0.02, 0.02, 0.03, 1.0);
+    float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
+    float4 nearPoint = mul(float4(ndc, 0.0, 1.0), invViewProj);
+    float4 farPoint = mul(float4(ndc, 1.0, 1.0), invViewProj);
+    if (abs(nearPoint.w) < 1e-6 || abs(farPoint.w) < 1e-6) return background;
+    nearPoint /= nearPoint.w;
+    farPoint /= farPoint.w;
+    float3 direction = normalize(farPoint.xyz - nearPoint.xyz);
+    if (abs(direction.z) < 1e-5) return background;
+    float t = (-2.0 - nearPoint.z) / direction.z;
+    if (t <= 0.0) return background;
+    float3 hit = nearPoint.xyz + direction * t;
+    float2 panelUv = float2(hit.x / 1.6 + 0.5, 0.5 - hit.y / 0.9);
+    if (panelUv.x < 0.0 || panelUv.x > 1.0 || panelUv.y < 0.0 || panelUv.y > 1.0) {
+        return background;
+    }
+    return source.Sample(linearSampler, panelUv);
 }
 )";
 
@@ -741,8 +771,8 @@ float4 PSMain(VSOut input) : SV_Target {
 }
 
 bool PanelMode() {
-    // World-space menu panel is disabled until its quad submission is fixed.
-    // Stable mono from the right eye is the priority.
+    // Disabled until the menu-panel texture path is verified; fullscreen mono is
+    // the stable fallback. Set the body to the target-file check to re-enable.
     return false;
 }
 
@@ -811,8 +841,12 @@ bool ProjectPoint(const XrView& view, const float point[3], float out[2]) {
     return true;
 }
 
-void SetOverlayConstants(const XrView& view) {
-    float data[8] = {0.0f, 0.0f, 0.0f, 0.0f, -2.0f, -2.0f, -2.0f, -2.0f};
+void SetOverlayConstants(const XrView& view, bool panelMode) {
+    float data[25]{};
+    data[4] = -2.0f;
+    data[5] = -2.0f;
+    data[6] = -2.0f;
+    data[7] = -2.0f;
 
     float position[3]{};
     float orientation[4]{};
@@ -824,28 +858,44 @@ void SetOverlayConstants(const XrView& view) {
             data[2] = 1.0f;
         }
     }
+    if (xr::HandPose(1, position, orientation)) {
+        using namespace DirectX;
+        const XMVECTOR rotation = XMVectorSet(orientation[0], orientation[1], orientation[2],
+                                              orientation[3]);
+        const XMVECTOR forward =
+            XMVector3Rotate(XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), rotation);
+        const float tip[3] = {position[0] + XMVectorGetX(forward) * 0.8f,
+                              position[1] + XMVectorGetY(forward) * 0.8f,
+                              position[2] + XMVectorGetZ(forward) * 0.8f};
+        float startNdc[2]{};
+        float tipNdc[2]{};
+        if (ProjectPoint(view, position, startNdc) && ProjectPoint(view, tip, tipNdc)) {
+            data[4] = startNdc[0];
+            data[5] = startNdc[1];
+            data[6] = tipNdc[0];
+            data[7] = tipNdc[1];
+        }
+    }
 
-    if (!xr::HandPose(1, position, orientation)) {
-        g_list->SetGraphicsRoot32BitConstants(1, 8, data, 0);
-        return;
-    }
     using namespace DirectX;
-    const XMVECTOR rotation = XMVectorSet(orientation[0], orientation[1], orientation[2],
-                                          orientation[3]);
-    const XMVECTOR forward =
-        XMVector3Rotate(XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), rotation);
-    const float tip[3] = {position[0] + XMVectorGetX(forward) * 0.8f,
-                          position[1] + XMVectorGetY(forward) * 0.8f,
-                          position[2] + XMVectorGetZ(forward) * 0.8f};
-    float startNdc[2]{};
-    float tipNdc[2]{};
-    if (ProjectPoint(view, position, startNdc) && ProjectPoint(view, tip, tipNdc)) {
-        data[4] = startNdc[0];
-        data[5] = startNdc[1];
-        data[6] = tipNdc[0];
-        data[7] = tipNdc[1];
-    }
-    g_list->SetGraphicsRoot32BitConstants(1, 8, data, 0);
+    const XrPosef& pose = view.pose;
+    const XrFovf& fov = view.fov;
+    constexpr float kNear = 0.05f;
+    constexpr float kFar = 100.0f;
+    const XMMATRIX camera =
+        XMMatrixRotationQuaternion(
+            XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
+                        pose.orientation.w)) *
+        XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z);
+    const XMMATRIX viewMatrix = XMMatrixInverse(nullptr, camera);
+    const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
+        kNear * std::tan(fov.angleLeft), kNear * std::tan(fov.angleRight),
+        kNear * std::tan(fov.angleDown), kNear * std::tan(fov.angleUp), kNear, kFar);
+    const XMMATRIX inverseViewProjection = XMMatrixInverse(nullptr, viewMatrix * projection);
+    XMStoreFloat4x4(reinterpret_cast<XMFLOAT4X4*>(data + 8),
+                    XMMatrixTranspose(inverseViewProjection));
+    data[24] = panelMode ? 1.0f : 0.0f;
+    g_list->SetGraphicsRoot32BitConstants(1, 25, data, 0);
 }
 
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
@@ -1150,6 +1200,7 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     const std::wstring dir = std::wstring(temp) + L"tsushimavr";
     CreateDirectoryW(dir.c_str(), nullptr);
     const std::wstring path = dir + L"\\xr_preview.bmp";
+    const std::wstring tempPath = dir + L"\\xr_preview.tmp";
 
     constexpr uint32_t kScale = 8;
     const uint32_t outWidth = width / kScale;
@@ -1179,7 +1230,7 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     std::memcpy(header + 28, &bpp, 2);
     std::memcpy(header + 34, &imageSize, 4);
 
-    std::ofstream file(path, std::ios::binary);
+    std::ofstream file(tempPath, std::ios::binary);
     if (!file) {
         return;
     }
@@ -1202,6 +1253,9 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
         }
         file.write(reinterpret_cast<const char*>(row.data()), stride);
     }
+    file.close();
+    MoveFileExW(tempPath.c_str(), path.c_str(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
 void CapturePreview(ID3D12Resource* texture) {
@@ -1278,10 +1332,24 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     const bool haveGame1 = g_gameFrameReady[1].load(std::memory_order_relaxed) &&
                           g_gameCopy[1] && g_blitPso && g_srvHeap;
     const bool stereo = g_stereo.load(std::memory_order_relaxed);
+    const bool panel = PanelMode() && g_blitPso && haveGame1;
     const uint32_t renderEyes = stereo ? 2u : 1u;
     for (uint32_t eye = 0; eye < renderEyes && eye < g_swapchainArraySize; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += (imageIndex * g_swapchainArraySize + eye) * g_rtvSize;
+        if (panel) {
+            D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
+            srv.ptr += static_cast<UINT64>(1) * g_srvSize;
+            g_list->SetGraphicsRootSignature(g_rootSignature);
+            ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
+            g_list->SetDescriptorHeaps(1, heaps);
+            g_list->SetGraphicsRootDescriptorTable(0, srv);
+            g_list->SetPipelineState(g_blitPso);
+            g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            SetOverlayConstants(views[eye], true);
+            g_list->DrawInstanced(3, 1, 0, 0);
+            continue;
+        }
         g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
         const bool haveGame = stereo ? (eye == 0 ? haveGame0 : haveGame1) : haveGame1;
         if (haveGame) {
@@ -1293,7 +1361,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(g_blitPso);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            SetOverlayConstants(views[eye]);
+            SetOverlayConstants(views[eye], false);
             g_list->DrawInstanced(3, 1, 0, 0);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
