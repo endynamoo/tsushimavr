@@ -1892,9 +1892,18 @@ void ThreadMain() {
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         if (rendered) {
             const bool stereo = g_stereo.load(std::memory_order_relaxed);
+            const bool panelView = PanelMode();
             for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
                 const uint32_t sourceEye = stereo ? eye : 1;
-                projectionViews[eye].pose = views[sourceEye].pose;
+                if (!stereo && !panelView) {
+                    // Fullscreen gameplay: the game camera is already driven by
+                    // the HMD yaw. Submit an identity view pose so the compositor
+                    // does not apply the head rotation a second time.
+                    projectionViews[eye].pose = {{0.0f, 0.0f, 0.0f, 1.0f},
+                                                 {0.0f, 0.0f, 0.0f}};
+                } else {
+                    projectionViews[eye].pose = views[sourceEye].pose;
+                }
                 projectionViews[eye].fov = views[sourceEye].fov;
                 projectionViews[eye].subImage.swapchain = g_swapchain;
                 projectionViews[eye].subImage.imageRect.offset = {0, 0};
@@ -1908,8 +1917,28 @@ void ThreadMain() {
             projection.views = projectionViews;
         }
 
+        XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        quad.space = g_space;
+        quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        quad.subImage.swapchain = g_swapchain;
+        quad.subImage.imageRect.offset = {0, 0};
+        quad.subImage.imageRect.extent = {static_cast<int32_t>(g_swapchainWidth),
+                                          static_cast<int32_t>(g_swapchainHeight)};
+        quad.subImage.imageArrayIndex = 0;
+        quad.pose.orientation.x = 0.0f;
+        quad.pose.orientation.y = 0.0f;
+        quad.pose.orientation.z = 0.0f;
+        quad.pose.orientation.w = 1.0f;
+        quad.pose.position.x = 0.0f;
+        quad.pose.position.y = 0.0f;
+        quad.pose.position.z = -2.0f;
+        quad.size.width = 1.6f;
+        quad.size.height = 0.9f;
+
+        const bool useQuadLayer = !g_stereo.load(std::memory_order_relaxed);
         const XrCompositionLayerBaseHeader* layers[1] = {
-            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
+            useQuadLayer ? reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad)
+                         : reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;

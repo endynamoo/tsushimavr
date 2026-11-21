@@ -210,6 +210,12 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
 
+    if (!xr::StereoEnabled()) {
+        // Mono virtual-screen mode: the XR quad layer owns the screen pose, so
+        // the game camera must not also follow the HMD.
+        return;
+    }
+
     float yaw = g_yaw.load(std::memory_order_relaxed);
     if (yaw == 0.0f && xr::Active()) {
         yaw = xr::HeadYawDegrees();
