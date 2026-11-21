@@ -15,6 +15,8 @@
 #include <fstream>
 #include <string>
 #include <thread>
+#include <vector>
+#include <tlhelp32.h>
 
 #include "common/Log.h"
 
@@ -34,6 +36,9 @@ std::atomic<uint64_t> g_hits{0};
 void* g_veh = nullptr;
 uintptr_t g_selfBase = 0;
 uintptr_t g_selfEnd = 0;
+std::atomic<bool> g_hwActive{false};
+std::atomic<uintptr_t> g_hwAddress{0};
+std::vector<uintptr_t> g_hwRips;
 
 uintptr_t PageOf(uintptr_t address) {
     return address & ~static_cast<uintptr_t>(0xFFF);
@@ -64,17 +69,46 @@ LONG CALLBACK VehHandler(EXCEPTION_POINTERS* info) {
     if (!info || !info->ExceptionRecord || !info->ContextRecord) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    if (info->ExceptionRecord->ExceptionCode == STATUS_SINGLE_STEP &&
-        g_rearm.load(std::memory_order_relaxed)) {
-        const uintptr_t page = g_page.load(std::memory_order_relaxed);
-        const DWORD old = g_oldProtect.load(std::memory_order_relaxed);
-        if (page) {
-            DWORD ignored = 0;
-            VirtualProtect(reinterpret_cast<void*>(page), 0x1000,
-                           PAGE_READWRITE | PAGE_GUARD, &ignored);
+    if (info->ExceptionRecord->ExceptionCode == STATUS_SINGLE_STEP) {
+        if (g_rearm.load(std::memory_order_relaxed)) {
+            const uintptr_t page = g_page.load(std::memory_order_relaxed);
+            const DWORD old = g_oldProtect.load(std::memory_order_relaxed);
+            if (page) {
+                DWORD ignored = 0;
+                VirtualProtect(reinterpret_cast<void*>(page), 0x1000,
+                               PAGE_READWRITE | PAGE_GUARD, &ignored);
+            }
+            g_rearm.store(false, std::memory_order_relaxed);
+            info->ContextRecord->EFlags &= ~0x100;
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        g_rearm.store(false, std::memory_order_relaxed);
-        info->ContextRecord->EFlags &= ~0x100;
+        if (!g_hwActive.load(std::memory_order_relaxed)) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        const uintptr_t hwRip = static_cast<uintptr_t>(info->ContextRecord->Rip);
+        if (!(g_selfBase && hwRip >= g_selfBase && hwRip < g_selfEnd)) {
+            const uintptr_t base = MainModuleBase();
+            bool seen = false;
+            for (uintptr_t previous : g_hwRips) {
+                if (previous == hwRip) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen && g_hwRips.size() < 64) {
+                g_hwRips.push_back(hwRip);
+                if (base && hwRip >= base && hwRip < base + MainModuleSize()) {
+                    Log("hw: access rip=%p (module+0x%llX) thread=%lu",
+                        reinterpret_cast<void*>(hwRip),
+                        static_cast<unsigned long long>(hwRip - base),
+                        GetCurrentThreadId());
+                } else {
+                    Log("hw: access rip=%p thread=%lu", reinterpret_cast<void*>(hwRip),
+                        GetCurrentThreadId());
+                }
+            }
+        }
+        info->ContextRecord->Dr6 = 0;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     if (info->ExceptionRecord->ExceptionCode != STATUS_GUARD_PAGE_VIOLATION) {
@@ -212,11 +246,101 @@ void Arm(uintptr_t address) {
         reinterpret_cast<void*>(page), reinterpret_cast<void*>(address), old);
 }
 
+void SetThreadHardware(DWORD threadId, uintptr_t address, bool enable) {
+    HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT,
+                              FALSE, threadId);
+    if (!thread) {
+        return;
+    }
+    SuspendThread(thread);
+    CONTEXT context{};
+    context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    if (GetThreadContext(thread, &context)) {
+        if (enable) {
+            context.Dr0 = address;
+            context.Dr1 = address + 8;
+            context.Dr2 = address + 16;
+            context.Dr3 = address + 24;
+            context.Dr6 = 0;
+            context.Dr7 = 0xFFFF000F;
+        } else {
+            context.Dr0 = 0;
+            context.Dr1 = 0;
+            context.Dr2 = 0;
+            context.Dr3 = 0;
+            context.Dr6 = 0;
+            context.Dr7 = 0;
+        }
+        SetThreadContext(thread, &context);
+    }
+    ResumeThread(thread);
+    CloseHandle(thread);
+}
+
+void ArmHardware(uintptr_t address) {
+    if (g_hwActive.exchange(true)) {
+        Log("hw: already armed");
+        return;
+    }
+    g_hwAddress.store(address, std::memory_order_relaxed);
+    g_hwRips.clear();
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        Log("hw: thread snapshot failed");
+        return;
+    }
+    THREADENTRY32 entry{};
+    entry.dwSize = sizeof(entry);
+    const DWORD processId = GetCurrentProcessId();
+    int count = 0;
+    if (Thread32First(snapshot, &entry)) {
+        do {
+            if (entry.th32OwnerProcessID == processId) {
+                SetThreadHardware(entry.th32ThreadID, address, true);
+                ++count;
+            }
+            entry.dwSize = sizeof(entry);
+        } while (Thread32Next(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    Log("hw: armed at %p on %d threads", reinterpret_cast<void*>(address), count);
+}
+
+void DisarmHardware() {
+    if (!g_hwActive.exchange(false)) {
+        return;
+    }
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot != INVALID_HANDLE_VALUE) {
+        THREADENTRY32 entry{};
+        entry.dwSize = sizeof(entry);
+        const DWORD processId = GetCurrentProcessId();
+        if (Thread32First(snapshot, &entry)) {
+            do {
+                if (entry.th32OwnerProcessID == processId) {
+                    SetThreadHardware(entry.th32ThreadID, 0, false);
+                }
+                entry.dwSize = sizeof(entry);
+            } while (Thread32Next(snapshot, &entry));
+        }
+        CloseHandle(snapshot);
+    }
+    Log("hw: disarmed");
+}
+
 void ThreadMain() {
     const std::wstring trigger = g_dir + L"guard.trigger";
+    const std::wstring hardwareTrigger = g_dir + L"hw.trigger";
     while (g_running.load(std::memory_order_relaxed)) {
         for (int i = 0; i < 10 && g_running.load(std::memory_order_relaxed); ++i) {
             Sleep(100);
+        }
+        if (GetFileAttributesW(hardwareTrigger.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            uintptr_t address = 0;
+            if (ReadTrigger(hardwareTrigger, address)) {
+                ArmHardware(address);
+            }
+            DeleteFileW(hardwareTrigger.c_str());
         }
         if (GetFileAttributesW(trigger.c_str()) == INVALID_FILE_ATTRIBUTES) {
             continue;
