@@ -84,6 +84,7 @@ std::atomic<bool> g_handPoseValid[2] = {false, false};
 std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
+std::atomic<bool> g_letterbox{false};
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
@@ -1351,6 +1352,36 @@ bool CreateSwapchain() {
 
 void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
                      uint32_t height) {
+    // Letterbox detection: a cinematic has near-black bands across the top and
+    // bottom of the game image. Check the full-resolution source before scaling.
+    if (left) {
+        const uint32_t topEnd = height / 12;
+        const uint32_t bottomStart = height - height / 12;
+        auto darkRow = [&](uint32_t y) {
+            uint32_t dark = 0;
+            const uint8_t* row = left + static_cast<size_t>(y) * width * 4;
+            for (uint32_t x = 0; x < width; x += 4) {
+                if (row[x * 4] < 12 && row[x * 4 + 1] < 12 && row[x * 4 + 2] < 12) {
+                    ++dark;
+                }
+            }
+            return dark * 4 >= width * 3;
+        };
+        uint32_t topDark = 0;
+        uint32_t bottomDark = 0;
+        for (uint32_t y = 0; y < topEnd; ++y) {
+            if (darkRow(y)) ++topDark;
+        }
+        for (uint32_t y = bottomStart; y < height; ++y) {
+            if (darkRow(y)) ++bottomDark;
+        }
+        const bool letterbox = topDark > topEnd / 2 && bottomDark > (height - bottomStart) / 2;
+        if (letterbox != g_letterbox.load(std::memory_order_relaxed)) {
+            g_letterbox.store(letterbox, std::memory_order_relaxed);
+            Log("xr: letterbox %s", letterbox ? "ON" : "OFF");
+        }
+    }
+
     wchar_t temp[MAX_PATH]{};
     if (!GetTempPathW(MAX_PATH, temp)) {
         return;
@@ -1970,6 +2001,10 @@ bool HeadPose(float position[3], float orientation[4]) {
         orientation[i] = g_headOrientation[i].load(std::memory_order_relaxed);
     }
     return true;
+}
+
+bool CutsceneDetected() {
+    return g_letterbox.load(std::memory_order_relaxed);
 }
 
 }  // namespace tsv::xr

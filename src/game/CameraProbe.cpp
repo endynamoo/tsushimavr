@@ -197,12 +197,14 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
 
     const float fov = patterns::CurrentFov();
     const bool narrowFov = fov > 0.01f && fov < 0.55f;
-    if (g_cutsceneHold.load(std::memory_order_relaxed) || narrowFov) {
+    if (g_cutsceneHold.load(std::memory_order_relaxed) || narrowFov ||
+        xr::CutsceneDetected()) {
         const uint64_t now = GetTickCount64();
         if (now - g_lastCutsceneLog.load(std::memory_order_relaxed) >= 1000) {
             g_lastCutsceneLog.store(now, std::memory_order_relaxed);
-            Log("camera: cutscene hold (fov=%.3f rad, manual=%d)", fov,
-                g_cutsceneHold.load(std::memory_order_relaxed) ? 1 : 0);
+            Log("camera: cutscene hold (fov=%.3f rad, manual=%d, letterbox=%d)", fov,
+                g_cutsceneHold.load(std::memory_order_relaxed) ? 1 : 0,
+                xr::CutsceneDetected() ? 1 : 0);
         }
         return;
     }
