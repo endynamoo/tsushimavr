@@ -277,21 +277,14 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
     const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
         std::tan(tanLeft), std::tan(tanRight), std::tan(tanDown), std::tan(tanUp), 0.05f, 200.0f);
 
-    // Body origin: 0.9 m in front, 0.8 m down, scaled from centimetres.
-    const XMVECTOR local = XMVectorSet(0.0f, -0.55f, -1.0f, 1.0f);
-    const XMVECTOR world = XMVector3TransformCoord(local, rotation) + camera;
+    // Body debug transform: maps directly to NDC while pose/anchoring is tuned.
     const XMMATRIX model = XMMatrixScaling(0.01f, 0.01f, 0.01f) *
                            XMMatrixTranslation(0.0f, 0.0f, 0.5f);
     const XMMATRIX mvp = XMMatrixTranspose(model);
     static bool logged = false;
     if (!logged) {
         logged = true;
-        const XMVECTOR clip = XMVector4Transform(
-            XMVectorSet(g_firstVertex.x, g_firstVertex.y, g_firstVertex.z, 1.0f), mvp);
-        const float w = XMVectorGetW(clip);
-        Log("mesh: first draw world=(%.2f,%.2f,%.2f) ndc=(%.2f,%.2f,%.2f) w=%.2f",
-            XMVectorGetX(world), XMVectorGetY(world), XMVectorGetZ(world),
-            XMVectorGetX(clip), XMVectorGetY(clip), XMVectorGetZ(clip), w);
+        Log("mesh: body NDC debug transform, verts=%u", g_vertexCount);
     }
 
     float data[20]{};
