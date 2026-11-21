@@ -37,3 +37,6 @@ has releases.
 - **Camera control verified:** the builder entry/return hook applies a live yaw
   offset to the camera palette matrix; 10° visibly rotated the whole view and 0°
   restored it. Two alternating camera bases observed; both must be driven next.
+- **OpenXR live:** D3D12-bound session, 2688×2880 stereo swapchain, HMD
+  orientation sampling, composition layer (test pattern) and a browser mirror of
+  eye 0 (`%TEMP%\tsushimavr\xr_preview.bmp`). The headset is no longer black.

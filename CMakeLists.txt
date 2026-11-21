@@ -16,6 +16,7 @@ add_library(tsushimavr SHARED
     src/common/Log.cpp
     src/common/Ini.cpp
     src/game/CameraProbe.cpp
+    src/xr/HeadTracking.cpp
     src/platform/Probe.cpp
     src/platform/MemoryScan.cpp
     src/platform/PageGuard.cpp
@@ -48,6 +49,22 @@ target_link_libraries(tsushimavr PRIVATE
     d3d12
     dxgi
 )
+
+# OpenXR loader (Apache-2.0) for head tracking.
+include(FetchContent)
+set(BUILD_API_LAYERS OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_ALL_EXTENSIONS OFF CACHE BOOL "" FORCE)
+set(BUILD_LOADER ON CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    openxr
+    GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
+    GIT_TAG release-1.0.34
+)
+FetchContent_MakeAvailable(openxr)
+target_include_directories(tsushimavr PRIVATE ${openxr_SOURCE_DIR}/include)
+target_link_libraries(tsushimavr PRIVATE openxr_loader)
 
 set_target_properties(tsushimavr PROPERTIES
     PREFIX ""

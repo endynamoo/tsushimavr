@@ -25,6 +25,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::camera {
 namespace {
@@ -39,7 +40,8 @@ std::atomic<bool> g_installed{false};
 
 thread_local uintptr_t t_base = 0;
 
-std::atomic<uintptr_t> g_targetBase{0};
+std::atomic<uintptr_t> g_targets[8]{};
+std::atomic<int> g_targetCount{0};
 std::atomic<float> g_yaw{0.0f};
 std::atomic<bool> g_controlRunning{false};
 std::thread g_controlThread;
@@ -174,16 +176,25 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
 
-    const uintptr_t target = g_targetBase.load(std::memory_order_relaxed);
-    if (!target) {
-        LogCameraBase(base, matrix);
-        return;
+    const int targetCount = g_targetCount.load(std::memory_order_relaxed);
+    bool targeted = false;
+    for (int i = 0; i < targetCount; ++i) {
+        if (g_targets[i].load(std::memory_order_relaxed) == base) {
+            targeted = true;
+            break;
+        }
     }
-    if (base != target) {
+    if (!targeted) {
+        if (targetCount == 0) {
+            LogCameraBase(base, matrix);
+        }
         return;
     }
 
-    const float yaw = g_yaw.load(std::memory_order_relaxed);
+    float yaw = g_yaw.load(std::memory_order_relaxed);
+    if (yaw == 0.0f && xr::Active()) {
+        yaw = xr::HeadYawDegrees();
+    }
     if (yaw == 0.0f) {
         return;
     }
@@ -211,6 +222,28 @@ uintptr_t ReadHexFile(const std::wstring& path) {
     return static_cast<uintptr_t>(std::strtoull(text.c_str(), nullptr, 0));
 }
 
+int ReadHexList(const std::wstring& path, uintptr_t out[8]) {
+    std::ifstream file(path);
+    if (!file) {
+        return 0;
+    }
+    int count = 0;
+    std::string line;
+    while (std::getline(file, line) && count < 8) {
+        const auto start = line.find_first_not_of(" \t\r\n");
+        if (start == std::string::npos || line[start] == '#') {
+            continue;
+        }
+        const char* text = line.c_str() + start;
+        char* end = nullptr;
+        const unsigned long long value = std::strtoull(text, &end, 0);
+        if (end != text && value) {
+            out[count++] = static_cast<uintptr_t>(value);
+        }
+    }
+    return count;
+}
+
 float ReadFloatFile(const std::wstring& path) {
     std::ifstream file(path);
     if (!file) {
@@ -233,11 +266,31 @@ void ControlThread() {
         }
         const uintptr_t target = ReadHexFile(targetPath);
         const float yaw = ReadFloatFile(yawPath);
-        const uintptr_t previous = g_targetBase.exchange(target);
-        const float previousYaw = g_yaw.exchange(yaw);
-        if (target != previous || yaw != previousYaw) {
-            Log("camera: control target=%p yaw=%.2f", reinterpret_cast<void*>(target), yaw);
+        uintptr_t targets[8]{};
+        const int targetCount = ReadHexList(targetPath, targets);
+        static uintptr_t previousTargets[8]{};
+        static int previousCount = -1;
+        bool changed = targetCount != previousCount;
+        for (int i = 0; i < targetCount; ++i) {
+            g_targets[i].store(targets[i], std::memory_order_relaxed);
+            if (targets[i] != previousTargets[i]) {
+                changed = true;
+            }
         }
+        for (int i = targetCount; i < 8; ++i) {
+            g_targets[i].store(0, std::memory_order_relaxed);
+        }
+        g_targetCount.store(targetCount, std::memory_order_relaxed);
+        for (int i = 0; i < targetCount; ++i) {
+            previousTargets[i] = targets[i];
+        }
+        previousCount = targetCount;
+        const float previousYaw = g_yaw.exchange(yaw);
+        if (changed || yaw != previousYaw) {
+            Log("camera: control targets=%d first=%p yaw=%.2f", targetCount,
+                reinterpret_cast<void*>(targetCount ? targets[0] : 0), yaw);
+        }
+        (void)target;
         for (int i = 0; i < 5 && g_controlRunning.load(std::memory_order_relaxed); ++i) {
             Sleep(100);
         }

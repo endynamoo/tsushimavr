@@ -1,0 +1,711 @@
+// Minimal OpenXR head tracking. Creates an instance and a D3D12-bound session,
+// then samples the HMD orientation every frame without rendering. The camera
+// hook consumes the yaw/pitch values.
+
+#define XR_USE_PLATFORM_D3D12
+#define XR_USE_GRAPHICS_API_D3D12
+
+#include "xr/HeadTracking.h"
+
+#include <windows.h>
+#include <d3d12.h>
+
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "common/Log.h"
+#include "platform/Probe.h"
+
+namespace tsv::xr {
+namespace {
+
+std::atomic<bool> g_running{false};
+std::atomic<bool> g_active{false};
+std::atomic<float> g_yaw{0.0f};
+std::atomic<float> g_pitch{0.0f};
+std::thread g_thread;
+
+XrInstance g_instance = XR_NULL_HANDLE;
+XrSession g_session = XR_NULL_HANDLE;
+XrSpace g_space = XR_NULL_HANDLE;
+XrSystemId g_system = XR_NULL_SYSTEM_ID;
+
+ID3D12Device* g_device = nullptr;
+ID3D12CommandQueue* g_queue = nullptr;
+ID3D12CommandAllocator* g_allocator = nullptr;
+ID3D12GraphicsCommandList* g_list = nullptr;
+ID3D12Fence* g_fence = nullptr;
+HANDLE g_fenceEvent = nullptr;
+UINT64 g_fenceValue = 0;
+
+XrSwapchain g_swapchain = XR_NULL_HANDLE;
+uint32_t g_swapchainWidth = 0;
+uint32_t g_swapchainHeight = 0;
+DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+std::vector<XrSwapchainImageD3D12KHR> g_swapchainImages;
+ID3D12DescriptorHeap* g_rtvHeap = nullptr;
+uint32_t g_rtvSize = 0;
+ID3D12Resource* g_readback = nullptr;
+uint64_t g_readbackSize = 0;
+uint32_t g_frameCounter = 0;
+
+const char* ResultName(XrResult result) {
+    switch (result) {
+        case XR_SUCCESS:
+            return "XR_SUCCESS";
+        case XR_ERROR_RUNTIME_FAILURE:
+            return "XR_ERROR_RUNTIME_FAILURE";
+        case XR_ERROR_INITIALIZATION_FAILED:
+            return "XR_ERROR_INITIALIZATION_FAILED";
+        case XR_ERROR_INSTANCE_LOST:
+            return "XR_ERROR_INSTANCE_LOST";
+        case XR_ERROR_SESSION_LOST:
+            return "XR_ERROR_SESSION_LOST";
+        case XR_ERROR_SESSION_NOT_RUNNING:
+            return "XR_ERROR_SESSION_NOT_RUNNING";
+        case XR_ERROR_SYSTEM_INVALID:
+            return "XR_ERROR_SYSTEM_INVALID";
+        case XR_ERROR_GRAPHICS_DEVICE_INVALID:
+            return "XR_ERROR_GRAPHICS_DEVICE_INVALID";
+        case XR_ERROR_EXTENSION_NOT_PRESENT:
+            return "XR_ERROR_EXTENSION_NOT_PRESENT";
+        default:
+            return "XR_ERROR_OTHER";
+    }
+}
+
+bool Check(XrResult result, const char* what) {
+    if (XR_SUCCEEDED(result)) {
+        return true;
+    }
+    Log("xr: %s failed: %s (%d)", what, ResultName(result), static_cast<int>(result));
+    return false;
+}
+
+bool HasExtension(const char* name) {
+    uint32_t count = 0;
+    if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr))) {
+        return false;
+    }
+    if (!count) {
+        return false;
+    }
+    XrExtensionProperties* props = new XrExtensionProperties[count];
+    for (uint32_t i = 0; i < count; ++i) {
+        props[i] = {XR_TYPE_EXTENSION_PROPERTIES};
+    }
+    uint32_t written = 0;
+    const XrResult result =
+        xrEnumerateInstanceExtensionProperties(nullptr, count, &written, props);
+    bool found = false;
+    if (XR_SUCCEEDED(result)) {
+        for (uint32_t i = 0; i < written; ++i) {
+            if (std::strcmp(props[i].extensionName, name) == 0) {
+                found = true;
+                break;
+            }
+        }
+    }
+    delete[] props;
+    return found;
+}
+
+bool WaitForDevice(ID3D12Device** device, ID3D12CommandQueue** queue) {
+    for (int i = 0; i < 200; ++i) {
+        *device = probe::Device();
+        *queue = probe::Queue();
+        if (*device && *queue) {
+            return true;
+        }
+        Sleep(100);
+    }
+    return false;
+}
+
+bool CreateSwapchain() {
+    uint32_t viewCount = 0;
+    if (!Check(xrEnumerateViewConfigurationViews(g_instance, g_system,
+                                                 XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+                                                 0, &viewCount, nullptr),
+               "xrEnumerateViewConfigurationViews")) {
+        return false;
+    }
+    if (!viewCount) {
+        Log("xr: no view configuration views");
+        return false;
+    }
+    std::vector<XrViewConfigurationView> configs(viewCount,
+                                                 {XR_TYPE_VIEW_CONFIGURATION_VIEW});
+    if (!Check(xrEnumerateViewConfigurationViews(g_instance, g_system,
+                                                 XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+                                                 viewCount, &viewCount, configs.data()),
+               "xrEnumerateViewConfigurationViews(2)")) {
+        return false;
+    }
+    g_swapchainWidth = configs[0].recommendedImageRectWidth;
+    g_swapchainHeight = configs[0].recommendedImageRectHeight;
+
+    uint32_t formatCount = 0;
+    if (!Check(xrEnumerateSwapchainFormats(g_session, 0, &formatCount, nullptr),
+               "xrEnumerateSwapchainFormats")) {
+        return false;
+    }
+    std::vector<int64_t> formats(formatCount);
+    if (!Check(xrEnumerateSwapchainFormats(g_session, formatCount, &formatCount, formats.data()),
+               "xrEnumerateSwapchainFormats(2)")) {
+        return false;
+    }
+    int64_t chosen = formats.empty() ? static_cast<int64_t>(DXGI_FORMAT_R8G8B8A8_UNORM)
+                                     : formats[0];
+    for (const int64_t format : formats) {
+        if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+            format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+            chosen = format;
+            break;
+        }
+    }
+    g_swapchainFormat = static_cast<DXGI_FORMAT>(chosen);
+
+    XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    createInfo.usageFlags =
+        XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT;
+    createInfo.format = chosen;
+    createInfo.sampleCount = 1;
+    createInfo.width = g_swapchainWidth;
+    createInfo.height = g_swapchainHeight;
+    createInfo.faceCount = 1;
+    createInfo.arraySize = 2;
+    createInfo.mipCount = 1;
+    if (!Check(xrCreateSwapchain(g_session, &createInfo, &g_swapchain), "xrCreateSwapchain")) {
+        return false;
+    }
+
+    uint32_t imageCount = 0;
+    if (!Check(xrEnumerateSwapchainImages(g_swapchain, 0, &imageCount, nullptr),
+               "xrEnumerateSwapchainImages")) {
+        return false;
+    }
+    g_swapchainImages.assign(imageCount, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    if (!Check(xrEnumerateSwapchainImages(
+                   g_swapchain, imageCount, &imageCount,
+                   reinterpret_cast<XrSwapchainImageBaseHeader*>(g_swapchainImages.data())),
+               "xrEnumerateSwapchainImages(2)")) {
+        return false;
+    }
+
+    g_allocator = nullptr;
+    g_list = nullptr;
+    g_fence = nullptr;
+    g_fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_fenceEvent ||
+        FAILED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                               IID_PPV_ARGS(&g_allocator))) ||
+        FAILED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_allocator,
+                                           nullptr, IID_PPV_ARGS(&g_list))) ||
+        FAILED(g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence)))) {
+        Log("xr: D3D12 command objects failed");
+        return false;
+    }
+    g_list->Close();
+
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heapDesc.NumDescriptors = static_cast<UINT>(imageCount * 2);
+    heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+    if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_rtvHeap)))) {
+        Log("xr: RTV heap creation failed");
+        return false;
+    }
+    g_rtvSize = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+    for (uint32_t image = 0; image < imageCount; ++image) {
+        for (uint32_t eye = 0; eye < 2; ++eye) {
+            D3D12_RENDER_TARGET_VIEW_DESC desc{};
+            desc.Format = g_swapchainFormat;
+            desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+            desc.Texture2DArray.MipSlice = 0;
+            desc.Texture2DArray.FirstArraySlice = eye;
+            desc.Texture2DArray.ArraySize = 1;
+            desc.Texture2DArray.PlaneSlice = 0;
+            g_device->CreateRenderTargetView(g_swapchainImages[image].texture, &desc, rtv);
+            rtv.ptr += g_rtvSize;
+        }
+    }
+
+    Log("xr: swapchain %ux%u format=%d images=%u", g_swapchainWidth, g_swapchainHeight,
+        static_cast<int>(g_swapchainFormat), imageCount);
+
+    g_readbackSize = static_cast<uint64_t>(g_swapchainWidth) * g_swapchainHeight * 4;
+    D3D12_RESOURCE_DESC bufferDesc{};
+    bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bufferDesc.Width = g_readbackSize;
+    bufferDesc.Height = 1;
+    bufferDesc.DepthOrArraySize = 1;
+    bufferDesc.MipLevels = 1;
+    bufferDesc.Format = DXGI_FORMAT_UNKNOWN;
+    bufferDesc.SampleDesc = {1, 0};
+    bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    D3D12_HEAP_PROPERTIES readbackHeap{};
+    readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
+    readbackHeap.CreationNodeMask = 1;
+    readbackHeap.VisibleNodeMask = 1;
+    if (FAILED(g_device->CreateCommittedResource(
+            &readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_readback)))) {
+        Log("xr: readback buffer creation failed (browser preview disabled)");
+        g_readback = nullptr;
+    }
+    return true;
+}
+
+void WritePreviewBmp(const uint8_t* rgba, uint32_t width, uint32_t height) {
+    wchar_t temp[MAX_PATH]{};
+    if (!GetTempPathW(MAX_PATH, temp)) {
+        return;
+    }
+    const std::wstring dir = std::wstring(temp) + L"tsushimavr";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring path = dir + L"\\xr_preview.bmp";
+
+    constexpr uint32_t kScale = 8;
+    const uint32_t outWidth = width / kScale;
+    const uint32_t outHeight = height / kScale;
+    const uint32_t rowBytes = outWidth * 3;
+    const uint32_t padding = (4 - (rowBytes % 4)) % 4;
+    const uint32_t stride = rowBytes + padding;
+    const uint32_t imageSize = stride * outHeight;
+
+    uint8_t header[54]{};
+    header[0] = 'B';
+    header[1] = 'M';
+    const uint32_t fileSize = 54 + imageSize;
+    std::memcpy(header + 2, &fileSize, 4);
+    const uint32_t offset = 54;
+    std::memcpy(header + 10, &offset, 4);
+    const uint32_t dibSize = 40;
+    std::memcpy(header + 14, &dibSize, 4);
+    const int32_t signedWidth = static_cast<int32_t>(outWidth);
+    std::memcpy(header + 18, &signedWidth, 4);
+    const int32_t signedHeight = static_cast<int32_t>(outHeight);
+    std::memcpy(header + 22, &signedHeight, 4);
+    const uint16_t planes = 1;
+    std::memcpy(header + 26, &planes, 2);
+    const uint16_t bpp = 24;
+    std::memcpy(header + 28, &bpp, 2);
+    std::memcpy(header + 34, &imageSize, 4);
+
+    std::ofstream file(path, std::ios::binary);
+    if (!file) {
+        return;
+    }
+    file.write(reinterpret_cast<const char*>(header), sizeof(header));
+    std::vector<uint8_t> row(stride, 0);
+    for (int y = static_cast<int>(outHeight) - 1; y >= 0; --y) {
+        const uint8_t* source = rgba + static_cast<size_t>(y * kScale) * width * 4;
+        for (uint32_t x = 0; x < outWidth; ++x) {
+            const uint8_t* pixel = source + static_cast<size_t>(x * kScale) * 4;
+            row[x * 3 + 0] = pixel[2];
+            row[x * 3 + 1] = pixel[1];
+            row[x * 3 + 2] = pixel[0];
+        }
+        file.write(reinterpret_cast<const char*>(row.data()), stride);
+    }
+}
+
+void CapturePreview(ID3D12Resource* texture) {
+    if (!g_readback) {
+        return;
+    }
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = texture;
+    barrier.Transition.Subresource = 0;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    g_list->ResourceBarrier(1, &barrier);
+
+    D3D12_TEXTURE_COPY_LOCATION source{};
+    source.pResource = texture;
+    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    source.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION destination{};
+    destination.pResource = g_readback;
+    destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    destination.PlacedFootprint.Footprint.Format = g_swapchainFormat;
+    destination.PlacedFootprint.Footprint.Width = g_swapchainWidth;
+    destination.PlacedFootprint.Footprint.Height = g_swapchainHeight;
+    destination.PlacedFootprint.Footprint.Depth = 1;
+    destination.PlacedFootprint.Footprint.RowPitch = g_swapchainWidth * 4;
+    g_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+    g_list->ResourceBarrier(1, &barrier);
+}
+
+bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
+    if (g_swapchain == XR_NULL_HANDLE || !g_list) {
+        return false;
+    }
+    uint32_t imageIndex = 0;
+    XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    if (XR_FAILED(xrAcquireSwapchainImage(g_swapchain, &acquire, &imageIndex))) {
+        return false;
+    }
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout = XR_INFINITE_DURATION;
+    if (XR_FAILED(xrWaitSwapchainImage(g_swapchain, &wait))) {
+        return false;
+    }
+
+    g_allocator->Reset();
+    g_list->Reset(g_allocator, nullptr);
+
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = g_swapchainImages[imageIndex].texture;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    g_list->ResourceBarrier(1, &barrier);
+
+    for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+        rtv.ptr += (imageIndex * 2 + eye) * g_rtvSize;
+        g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
+        const float right[4] = {0.05f, 0.05f, 0.25f, 1.0f};
+        g_list->ClearRenderTargetView(rtv, eye == 0 ? left : right, 0, nullptr);
+    }
+
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+    g_list->ResourceBarrier(1, &barrier);
+
+    const bool capture = g_readback && ((g_frameCounter++ % 15) == 0);
+    if (capture) {
+        CapturePreview(g_swapchainImages[imageIndex].texture);
+    }
+    g_list->Close();
+
+    ID3D12CommandList* lists[] = {g_list};
+    g_queue->ExecuteCommandLists(1, lists);
+    ++g_fenceValue;
+    g_queue->Signal(g_fence, g_fenceValue);
+    g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
+    WaitForSingleObject(g_fenceEvent, 1000);
+
+    if (capture) {
+        void* data = nullptr;
+        if (SUCCEEDED(g_readback->Map(0, nullptr, &data)) && data) {
+            WritePreviewBmp(static_cast<const uint8_t*>(data), g_swapchainWidth,
+                            g_swapchainHeight);
+            g_readback->Unmap(0, nullptr);
+        }
+    }
+
+    XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    xrReleaseSwapchainImage(g_swapchain, &release);
+    return true;
+}
+
+void UpdateOrientation(const XrQuaternionf& q) {
+    // Yaw around Y, pitch around X, from a unit quaternion (w, x, y, z).
+    const float w = q.w;
+    const float x = q.x;
+    const float y = q.y;
+    const float z = q.z;
+    const float yaw = std::atan2(2.0f * (w * y + x * z), 1.0f - 2.0f * (y * y + z * z));
+    const float sinPitch = 2.0f * (w * x - y * z);
+    const float pitch = std::asin(sinPitch < -1.0f ? -1.0f : (sinPitch > 1.0f ? 1.0f : sinPitch));
+    static bool centered = false;
+    static float centerYaw = 0.0f;
+    static float centerPitch = 0.0f;
+    if (!centered) {
+        centerYaw = yaw;
+        centerPitch = pitch;
+        centered = true;
+        Log("xr: recentered at yaw=%.2f pitch=%.2f deg", yaw * 57.2957795f,
+            pitch * 57.2957795f);
+    }
+    float deltaYaw = yaw - centerYaw;
+    while (deltaYaw > 3.14159265f) {
+        deltaYaw -= 6.28318531f;
+    }
+    while (deltaYaw < -3.14159265f) {
+        deltaYaw += 6.28318531f;
+    }
+    g_yaw.store(-deltaYaw * 57.2957795f, std::memory_order_relaxed);
+    g_pitch.store((pitch - centerPitch) * 57.2957795f, std::memory_order_relaxed);
+}
+
+bool CreateSession() {
+    uint32_t extensionCount = 0;
+    xrEnumerateInstanceExtensionProperties(nullptr, 0, &extensionCount, nullptr);
+    XrExtensionProperties* extensions = new XrExtensionProperties[extensionCount];
+    for (uint32_t i = 0; i < extensionCount; ++i) {
+        extensions[i] = {XR_TYPE_EXTENSION_PROPERTIES};
+    }
+    uint32_t written = 0;
+    xrEnumerateInstanceExtensionProperties(nullptr, extensionCount, &written, extensions);
+    bool d3d12 = false;
+    for (uint32_t i = 0; i < written; ++i) {
+        if (std::strcmp(extensions[i].extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) {
+            d3d12 = true;
+        }
+    }
+    delete[] extensions;
+    if (!d3d12) {
+        Log("xr: runtime does not expose %s", XR_KHR_D3D12_ENABLE_EXTENSION_NAME);
+        return false;
+    }
+
+    const char* enabled[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
+    createInfo.enabledExtensionCount = 1;
+    createInfo.enabledExtensionNames = enabled;
+    std::snprintf(createInfo.applicationInfo.applicationName,
+                  XR_MAX_APPLICATION_NAME_SIZE, "TsushimaVR");
+    createInfo.applicationInfo.applicationVersion = 1;
+    std::snprintf(createInfo.applicationInfo.engineName, XR_MAX_ENGINE_NAME_SIZE,
+                  "TsushimaVR");
+    createInfo.applicationInfo.engineVersion = 1;
+    createInfo.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+    if (!Check(xrCreateInstance(&createInfo, &g_instance), "xrCreateInstance")) {
+        return false;
+    }
+
+    XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
+    systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    if (!Check(xrGetSystem(g_instance, &systemInfo, &g_system), "xrGetSystem")) {
+        return false;
+    }
+
+    ID3D12Device* device = nullptr;
+    ID3D12CommandQueue* queue = nullptr;
+    if (!WaitForDevice(&device, &queue)) {
+        Log("xr: no game D3D12 device/queue observed; head tracking unavailable");
+        return false;
+    }
+
+    PFN_xrGetD3D12GraphicsRequirementsKHR getRequirements = nullptr;
+    if (!Check(xrGetInstanceProcAddr(g_instance, "xrGetD3D12GraphicsRequirementsKHR",
+                                     reinterpret_cast<PFN_xrVoidFunction*>(&getRequirements)),
+               "xrGetInstanceProcAddr(xrGetD3D12GraphicsRequirementsKHR)")) {
+        return false;
+    }
+    XrGraphicsRequirementsD3D12KHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
+    if (!Check(getRequirements(g_instance, g_system, &requirements),
+               "xrGetD3D12GraphicsRequirementsKHR")) {
+        return false;
+    }
+    Log("xr: adapter LUID %08X%08X, min feature level 0x%X",
+        static_cast<unsigned>(requirements.adapterLuid.HighPart),
+        requirements.adapterLuid.LowPart, static_cast<unsigned>(requirements.minFeatureLevel));
+
+    XrGraphicsBindingD3D12KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D12_KHR};
+    binding.device = device;
+    binding.queue = queue;
+
+    XrSessionCreateInfo sessionInfo{XR_TYPE_SESSION_CREATE_INFO};
+    sessionInfo.next = &binding;
+    sessionInfo.systemId = g_system;
+    if (!Check(xrCreateSession(g_instance, &sessionInfo, &g_session), "xrCreateSession")) {
+        return false;
+    }
+
+    XrReferenceSpaceCreateInfo spaceInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    spaceInfo.poseInReferenceSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+    if (!Check(xrCreateReferenceSpace(g_session, &spaceInfo, &g_space),
+               "xrCreateReferenceSpace")) {
+        return false;
+    }
+
+    g_device = device;
+    g_queue = queue;
+    if (!CreateSwapchain()) {
+        Log("xr: swapchain unavailable; headset will show black");
+    }
+    return true;
+}
+
+void PumpEvents(bool& running, bool& beginSession) {
+    XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+    while (xrPollEvent(g_instance, &event) == XR_SUCCESS) {
+        if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+            const auto* changed = reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
+            switch (changed->state) {
+                case XR_SESSION_STATE_READY:
+                    beginSession = true;
+                    break;
+                case XR_SESSION_STATE_STOPPING:
+                    xrEndSession(g_session);
+                    running = false;
+                    break;
+                case XR_SESSION_STATE_EXITING:
+                case XR_SESSION_STATE_LOSS_PENDING:
+                    running = false;
+                    break;
+                default:
+                    break;
+            }
+        }
+        event = {XR_TYPE_EVENT_DATA_BUFFER};
+    }
+}
+
+void ThreadMain() {
+    if (!CreateSession()) {
+        Log("xr: session unavailable; file-driven yaw remains active");
+        return;
+    }
+
+    bool running = true;
+    bool beginSession = false;
+    bool sessionActive = false;
+    while (g_running.load(std::memory_order_relaxed) && running) {
+        PumpEvents(running, beginSession);
+        if (beginSession && !sessionActive) {
+            beginSession = false;
+            XrSessionBeginInfo beginInfo{XR_TYPE_SESSION_BEGIN_INFO};
+            beginInfo.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+            if (Check(xrBeginSession(g_session, &beginInfo), "xrBeginSession")) {
+                sessionActive = true;
+                g_active.store(true, std::memory_order_relaxed);
+                Log("xr: session running, sampling HMD orientation");
+            }
+        }
+
+        if (!sessionActive) {
+            Sleep(10);
+            continue;
+        }
+
+        XrFrameWaitInfo waitInfo{XR_TYPE_FRAME_WAIT_INFO};
+        XrFrameState frameState{XR_TYPE_FRAME_STATE};
+        if (XR_FAILED(xrWaitFrame(g_session, &waitInfo, &frameState))) {
+            Sleep(10);
+            continue;
+        }
+        XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
+        if (XR_FAILED(xrBeginFrame(g_session, &beginInfo))) {
+            Sleep(10);
+            continue;
+        }
+
+        XrViewLocateInfo locateInfo{XR_TYPE_VIEW_LOCATE_INFO};
+        locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+        locateInfo.displayTime = frameState.predictedDisplayTime;
+        locateInfo.space = g_space;
+        XrViewState viewState{XR_TYPE_VIEW_STATE};
+        XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+        uint32_t viewCount = 0;
+        const XrResult locate = xrLocateViews(g_session, &locateInfo, &viewState, 2,
+                                              &viewCount, views);
+        if (XR_SUCCEEDED(locate) && viewCount > 0 &&
+            (viewState.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
+            XrQuaternionf q = views[0].pose.orientation;
+            const float length = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+            if (length > 1.0e-5f) {
+                q.w /= length;
+                q.x /= length;
+                q.y /= length;
+                q.z /= length;
+                UpdateOrientation(q);
+            }
+        }
+
+        bool rendered = false;
+        if (g_swapchain != XR_NULL_HANDLE && XR_SUCCEEDED(locate) && viewCount > 0) {
+            rendered = RenderTestPattern(views, viewCount);
+        }
+
+        XrCompositionLayerProjectionView projectionViews[2] = {
+            {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+            {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        if (rendered) {
+            for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
+                projectionViews[eye].pose = views[eye].pose;
+                projectionViews[eye].fov = views[eye].fov;
+                projectionViews[eye].subImage.swapchain = g_swapchain;
+                projectionViews[eye].subImage.imageRect.offset = {0, 0};
+                projectionViews[eye].subImage.imageRect.extent = {
+                    static_cast<int32_t>(g_swapchainWidth),
+                    static_cast<int32_t>(g_swapchainHeight)};
+                projectionViews[eye].subImage.imageArrayIndex = eye;
+            }
+            projection.space = g_space;
+            projection.viewCount = viewCount > 2 ? 2 : viewCount;
+            projection.views = projectionViews;
+        }
+
+        const XrCompositionLayerBaseHeader* layers[1] = {
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
+        XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
+        endInfo.displayTime = frameState.predictedDisplayTime;
+        endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        endInfo.layerCount = rendered ? 1 : 0;
+        endInfo.layers = rendered ? layers : nullptr;
+        xrEndFrame(g_session, &endInfo);
+    }
+
+    g_active.store(false, std::memory_order_relaxed);
+    if (g_space != XR_NULL_HANDLE) {
+        xrDestroySpace(g_space);
+        g_space = XR_NULL_HANDLE;
+    }
+    if (g_session != XR_NULL_HANDLE) {
+        xrDestroySession(g_session);
+        g_session = XR_NULL_HANDLE;
+    }
+    if (g_instance != XR_NULL_HANDLE) {
+        xrDestroyInstance(g_instance);
+        g_instance = XR_NULL_HANDLE;
+    }
+    Log("xr: session stopped");
+}
+
+}  // namespace
+
+void Start() {
+    if (g_running.exchange(true)) {
+        return;
+    }
+    g_thread = std::thread(ThreadMain);
+}
+
+void Stop() {
+    if (!g_running.exchange(false)) {
+        return;
+    }
+    if (g_thread.joinable()) {
+        g_thread.join();
+    }
+}
+
+bool Active() {
+    return g_active.load(std::memory_order_relaxed);
+}
+
+float HeadYawDegrees() {
+    return g_yaw.load(std::memory_order_relaxed);
+}
+
+float HeadPitchDegrees() {
+    return g_pitch.load(std::memory_order_relaxed);
+}
+
+}  // namespace tsv::xr

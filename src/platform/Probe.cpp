@@ -33,6 +33,7 @@
 #include "platform/PageGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::probe {
 namespace {
@@ -67,6 +68,8 @@ std::atomic<uint32_t> g_queueCount{0};
 std::atomic<uint32_t> g_swapchainCount{0};
 std::atomic<uint64_t> g_lastPresentTick{0};
 std::atomic<uint64_t> g_presentsAtLastStats{0};
+std::atomic<ID3D12Device*> g_gameDevice{nullptr};
+std::atomic<ID3D12CommandQueue*> g_gameQueue{nullptr};
 
 // ---------------------------------------------------------------- upload map
 
@@ -704,6 +707,7 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandQueue(ID3D12Device* self,
     const HRESULT hr = g_createCommandQueue(self, desc, riid, out);
     if (SUCCEEDED(hr) && out && *out) {
         ++g_queueCount;
+        g_gameDevice.store(self, std::memory_order_relaxed);
         if (desc) {
             Log("queue: created type=%d priority=%d flags=0x%X", desc->Type, desc->Priority,
                 desc->Flags);
@@ -719,6 +723,7 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandQueue(ID3D12Device* self,
                     g_queueVtablePatched = true;
                     Log("queue: ExecuteCommandLists hooked (slot 10)");
                 }
+                g_gameQueue.store(queue, std::memory_order_relaxed);
                 queue->Release();
             }
         }
@@ -874,6 +879,7 @@ HRESULT WINAPI HookD3D12CreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL minimu
             Log("device: D3D12CreateDevice succeeded (level=0x%X)", minimumLevel);
             LogAdapter(device);
             InstallDeviceVtable(device);
+            g_gameDevice.store(device, std::memory_order_relaxed);
             device->Release();
         }
     }
@@ -1116,11 +1122,13 @@ bool Start() {
     scan::Start(g_dir);
     guard::Start(g_dir);
     camera::Start(g_dir);
+    xr::Start();
     Log("probe: armed (frame stats every %d presents)", g_cfg.statsEveryPresents);
     return true;
 }
 
 void Shutdown() {
+    xr::Stop();
     camera::Stop();
     guard::Stop();
     scan::Stop();
@@ -1131,6 +1139,18 @@ void Shutdown() {
     CloseCbvFile();
     Log("probe: shutdown");
     LogFlush();
+}
+
+}  // namespace tsv::probe
+
+namespace tsv::probe {
+
+ID3D12Device* Device() {
+    return g_gameDevice.load(std::memory_order_relaxed);
+}
+
+ID3D12CommandQueue* Queue() {
+    return g_gameQueue.load(std::memory_order_relaxed);
 }
 
 }  // namespace tsv::probe
