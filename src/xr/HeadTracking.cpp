@@ -918,8 +918,18 @@ void AddArmSegments(const XrView& view, float data[37]) {
     for (int hand = 0; hand < 2; ++hand) {
         float handPosition[3]{};
         float handOrientation[4]{};
+        bool simulated = false;
         if (!xr::HandPose(hand, handPosition, handOrientation)) {
-            continue;
+            // Debug fallback: place the hands in front of the head so the arm
+            // renderer/IK can be verified while the controllers are asleep.
+            const float side = hand == 0 ? -1.0f : 1.0f;
+            handPosition[0] = head[0] + forwardV[0] * 0.55f + rightV[0] * side * 0.22f -
+                              upV[0] * 0.05f;
+            handPosition[1] = head[1] + forwardV[1] * 0.55f + rightV[1] * side * 0.22f -
+                              upV[1] * 0.05f;
+            handPosition[2] = head[2] + forwardV[2] * 0.55f + rightV[2] * side * 0.22f -
+                              upV[2] * 0.05f;
+            simulated = true;
         }
         const float side = hand == 0 ? -1.0f : 1.0f;
         float shoulder[3] = {
@@ -983,6 +993,7 @@ void AddArmSegments(const XrView& view, float data[37]) {
         data[base + 5] = elbowNdc[1];
         data[base + 6] = handNdc[0];
         data[base + 7] = handNdc[1];
+        (void)simulated;
     }
 }
 
@@ -1843,16 +1854,17 @@ void ThreadMain() {
             {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         if (rendered) {
+            const bool stereo = g_stereo.load(std::memory_order_relaxed);
             for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
-                projectionViews[eye].pose = views[eye].pose;
-                projectionViews[eye].fov = views[eye].fov;
+                const uint32_t sourceEye = stereo ? eye : 1;
+                projectionViews[eye].pose = views[sourceEye].pose;
+                projectionViews[eye].fov = views[sourceEye].fov;
                 projectionViews[eye].subImage.swapchain = g_swapchain;
                 projectionViews[eye].subImage.imageRect.offset = {0, 0};
                 projectionViews[eye].subImage.imageRect.extent = {
                     static_cast<int32_t>(g_swapchainWidth),
                     static_cast<int32_t>(g_swapchainHeight)};
-                projectionViews[eye].subImage.imageArrayIndex =
-                    g_stereo.load(std::memory_order_relaxed) ? eye : 0;
+                projectionViews[eye].subImage.imageArrayIndex = stereo ? eye : 0;
             }
             projection.space = g_space;
             projection.viewCount = viewCount > 2 ? 2 : viewCount;
