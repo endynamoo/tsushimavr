@@ -109,3 +109,29 @@ Found with the memory scan + an external write test (`tools/poke_matrix.py`).
 4. Repeat with the FOV mid hook (`module+0xA33211`) forced by a cutscene or photo
    mode to tie the FOV scalar to the same camera object.
 
+### Held-offset result (same session)
+
+`tools/hold_matrix.py 0x203C90E81A0 --yaw 10 --seconds 1.5` (read-modify-write
+every 4 ms) produced **no visible change** in during/after screenshots, while the
+earlier one-shot **absolute** 25° write moved the whole view and persisted. The
+rig had been recovered to a normal third-person view with mouse look before the
+hold test.
+
+Interpretation: this address is **rig/target state**, not the final render view
+matrix. A small per-frame offset is corrected by the rig before rendering; a
+large absolute write corrupts the target and moves the camera. The renderer's
+view matrix is derived elsewhere (likely the DEFAULT-heap constants the probe
+could not read).
+
+The pointer scan for the exact address found zero pointers; scanning the
+containing allocation produced only arena self-references, so the object is
+addressed as `base + offset` or through a custom allocator.
+
+### Next: page guard
+
+Build a page-guard/VEH probe that arms `PAGE_GUARD` on the 4 KB page containing a
+chosen camera address and logs the first faulting RIP plus access type
+(read/write). That identifies the code that consumes or writes the rig state;
+then follow it to the derived view matrix and the camera update.
+
+

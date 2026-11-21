@@ -24,6 +24,9 @@ has releases.
 - **Camera found:** a live 4×4 camera transform in heap memory responds to writes
   (25° yaw whips the view into Jin's shoulder). Address is session-specific;
   pointer-chain and restore-after-render experiments are next.
-- Tools: `poke_matrix.py` (temporary matrix write/restore), `pointer_scan.py`
-  (find pointers to a heap address), `find_camera_by_player.py`,
+- Tools: `poke_matrix.py` (temporary matrix write/restore), `hold_matrix.py`
+  (per-frame read-modify-write), `pointer_scan.py`, `find_camera_by_player.py`,
   `analyze_scans.py`, `dump_mem.py`.
+- One-shot 25° write moves the camera rig; a held 10° read-modify-write is
+  corrected before rendering. The address is rig state, not the render view
+  matrix — the page-guard probe is the next step.
