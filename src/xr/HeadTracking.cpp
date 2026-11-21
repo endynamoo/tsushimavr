@@ -108,6 +108,29 @@ bool TrainingMode();
 bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
 std::atomic<int> g_trainingBow{0};
+bool g_trainingArmsDone = false;
+bool g_trainingSwordDone = false;
+bool g_trainingBowDone = false;
+bool g_trainingCutsceneDone = false;
+bool g_trainingComplete = false;
+
+void UpdateTrainingChecklist() {
+    if (!TrainingMode() || g_trainingComplete) {
+        return;
+    }
+    if (g_handPoseValid[0].load(std::memory_order_relaxed) &&
+        g_handPoseValid[1].load(std::memory_order_relaxed)) {
+        g_trainingArmsDone = true;
+    }
+    if (CutsceneMode()) {
+        g_trainingCutsceneDone = true;
+    }
+    if (g_trainingArmsDone && g_trainingSwordDone && g_trainingBowDone &&
+        g_trainingCutsceneDone) {
+        g_trainingComplete = true;
+        Log("training: complete arms=1 sword=1 bow=1 cutscene=1");
+    }
+}
 
 void PulseHand(int hand, float amplitude, uint64_t durationNs) {
     if (g_hapticAction == XR_NULL_HANDLE || g_session == XR_NULL_HANDLE) {
@@ -458,7 +481,9 @@ void PollActions(XrTime time) {
                 input::PulseAttack();
                 if (TrainingMode()) {
                     const int count = g_trainingMelee.fetch_add(1) + 1;
+                    g_trainingSwordDone = true;
                     Log("training: melee hits=%d", count);
+                    UpdateTrainingChecklist();
                 }
             }
         }
@@ -493,12 +518,16 @@ void PollActions(XrTime time) {
             Log("bow: release draw=%.2f speed=%.2f m/s", g_bowMaxDraw, speed);
             if (TrainingMode()) {
                 const int count = g_trainingBow.fetch_add(1) + 1;
+                g_trainingBowDone = true;
                 Log("training: bow releases=%d", count);
+                UpdateTrainingChecklist();
             }
         }
         g_bowHeld = false;
         g_bowMaxDraw = 0.0f;
     }
+
+    UpdateTrainingChecklist();
 
     static uint64_t lastWake = 0;    const uint64_t nowWake = GetTickCount64();
     if (nowWake - lastWake >= 2000 &&
