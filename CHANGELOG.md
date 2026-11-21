@@ -47,3 +47,6 @@ has releases.
   camera toe-in; the side-by-side capture shows 2,897 differing samples (max
   delta 276) on a 30,240-sample grid. Live tuning via `stereo_toe.txt` and
   `stereo_ipd.txt`.
+- **VR input:** OpenXR action set attached to the Oculus Touch profile, driving a
+  ViGEm virtual Xbox 360 pad (`input: virtual Xbox 360 pad connected`,
+  `xr: controller actions attached`). Mappings in `docs/VR-INPUT.md`.

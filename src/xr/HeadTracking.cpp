@@ -26,6 +26,7 @@
 
 #include "common/Log.h"
 #include "platform/Probe.h"
+#include "xr/ViGEmGamepad.h"
 
 namespace tsv::xr {
 namespace {
@@ -60,6 +61,18 @@ DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 std::vector<XrSwapchainImageD3D12KHR> g_swapchainImages;
 ID3D12DescriptorHeap* g_rtvHeap = nullptr;
 uint32_t g_rtvSize = 0;
+
+XrActionSet g_actionSet = XR_NULL_HANDLE;
+XrAction g_aAction = XR_NULL_HANDLE;
+XrAction g_bAction = XR_NULL_HANDLE;
+XrAction g_xAction = XR_NULL_HANDLE;
+XrAction g_yAction = XR_NULL_HANDLE;
+XrAction g_menuAction = XR_NULL_HANDLE;
+XrAction g_triggerAction = XR_NULL_HANDLE;
+XrAction g_gripAction = XR_NULL_HANDLE;
+XrAction g_stickAction = XR_NULL_HANDLE;
+XrPath g_handPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
+bool g_actionsReady = false;
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
@@ -153,6 +166,150 @@ bool WaitForDevice(ID3D12Device** device, ID3D12CommandQueue** queue) {
         Sleep(100);
     }
     return false;
+}
+
+XrPath Path(const char* text) {
+    XrPath path = XR_NULL_PATH;
+    if (g_instance != XR_NULL_HANDLE) {
+        xrStringToPath(g_instance, text, &path);
+    }
+    return path;
+}
+
+bool CreateActions() {
+    g_handPaths[0] = Path("/user/hand/left");
+    g_handPaths[1] = Path("/user/hand/right");
+
+    XrActionSetCreateInfo setInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
+    std::snprintf(setInfo.actionSetName, XR_MAX_ACTION_SET_NAME_SIZE, "gameplay");
+    std::snprintf(setInfo.localizedActionSetName, XR_MAX_LOCALIZED_ACTION_SET_NAME_SIZE,
+                  "Gameplay");
+    setInfo.priority = 0;
+    if (!Check(xrCreateActionSet(g_instance, &setInfo, &g_actionSet), "xrCreateActionSet")) {
+        return false;
+    }
+
+    const auto createAction = [](XrActionType type, const char* name, const char* localized,
+                                 XrAction* out) {
+        XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
+        info.actionType = type;
+        std::snprintf(info.actionName, XR_MAX_ACTION_NAME_SIZE, "%s", name);
+        std::snprintf(info.localizedActionName, XR_MAX_LOCALIZED_ACTION_NAME_SIZE, "%s",
+                      localized);
+        info.countSubactionPaths = 2;
+        info.subactionPaths = g_handPaths;
+        return Check(xrCreateAction(g_actionSet, &info, out), name);
+    };
+
+    if (!createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "a", "A", &g_aAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "b", "B", &g_bAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "x", "X", &g_xAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "y", "Y", &g_yAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu", &g_menuAction) ||
+        !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", &g_triggerAction) ||
+        !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip", &g_gripAction) ||
+        !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction)) {
+        return false;
+    }
+
+    const XrActionSuggestedBinding bindings[] = {
+        {g_aAction, Path("/user/hand/right/input/a/click")},
+        {g_bAction, Path("/user/hand/right/input/b/click")},
+        {g_xAction, Path("/user/hand/left/input/x/click")},
+        {g_yAction, Path("/user/hand/left/input/y/click")},
+        {g_menuAction, Path("/user/hand/left/input/thumbstick/click")},
+        {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
+        {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
+        {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
+        {g_gripAction, Path("/user/hand/right/input/squeeze/value")},
+        {g_stickAction, Path("/user/hand/left/input/thumbstick")},
+        {g_stickAction, Path("/user/hand/right/input/thumbstick")},
+    };
+    XrInteractionProfileSuggestedBinding suggested{
+        XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+    suggested.interactionProfile = Path("/interaction_profiles/oculus/touch_controller");
+    suggested.suggestedBindings = bindings;
+    suggested.countSuggestedBindings =
+        static_cast<uint32_t>(sizeof(bindings) / sizeof(bindings[0]));
+    if (!Check(xrSuggestInteractionProfileBindings(g_instance, &suggested),
+               "xrSuggestInteractionProfileBindings")) {
+        return false;
+    }
+
+    XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+    attach.countActionSets = 1;
+    attach.actionSets = &g_actionSet;
+    if (!Check(xrAttachSessionActionSets(g_session, &attach),
+               "xrAttachSessionActionSets")) {
+        return false;
+    }
+    g_actionsReady = true;
+    Log("xr: controller actions attached");
+    return true;
+}
+
+bool BoolState(XrAction action, XrPath hand) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = action;
+    info.subactionPath = hand;
+    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+    if (XR_FAILED(xrGetActionStateBoolean(g_session, &info, &state))) {
+        return false;
+    }
+    return state.isActive && state.currentState;
+}
+
+float FloatState(XrAction action, XrPath hand) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = action;
+    info.subactionPath = hand;
+    XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
+    if (XR_FAILED(xrGetActionStateFloat(g_session, &info, &state))) {
+        return 0.0f;
+    }
+    return state.isActive ? state.currentState : 0.0f;
+}
+
+XrVector2f VectorState(XrAction action, XrPath hand) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = action;
+    info.subactionPath = hand;
+    XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};
+    if (XR_FAILED(xrGetActionStateVector2f(g_session, &info, &state)) || !state.isActive) {
+        return {0.0f, 0.0f};
+    }
+    return state.currentState;
+}
+
+void PollActions() {
+    if (!g_actionsReady) {
+        return;
+    }
+    XrActiveActionSet active{g_actionSet, XR_NULL_PATH};
+    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+    sync.countActiveActionSets = 1;
+    sync.activeActionSets = &active;
+    if (XR_FAILED(xrSyncActions(g_session, &sync))) {
+        return;
+    }
+
+    input::GamepadState pad{};
+    pad.a = BoolState(g_aAction, g_handPaths[1]);
+    pad.b = BoolState(g_bAction, g_handPaths[1]);
+    pad.x = BoolState(g_xAction, g_handPaths[1]);
+    pad.y = BoolState(g_yAction, g_handPaths[1]);
+    pad.start = BoolState(g_menuAction, g_handPaths[0]);
+    pad.leftTrigger = FloatState(g_triggerAction, g_handPaths[0]);
+    pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
+    pad.leftShoulder = FloatState(g_gripAction, g_handPaths[0]) > 0.5f;
+    pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
+    const XrVector2f left = VectorState(g_stickAction, g_handPaths[0]);
+    const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
+    pad.leftStickX = left.x;
+    pad.leftStickY = left.y;
+    pad.rightStickX = right.x;
+    pad.rightStickY = right.y;
+    input::Update(pad);
 }
 
 bool CreateBlitPipeline() {
@@ -890,6 +1047,7 @@ bool CreateSession() {
 
     g_device = device;
     g_queue = queue;
+    CreateActions();
     if (!CreateSwapchain()) {
         Log("xr: swapchain unavailable; headset will show black");
     }
@@ -959,6 +1117,7 @@ void ThreadMain() {
             Sleep(10);
             continue;
         }
+        PollActions();
 
         XrViewLocateInfo locateInfo{XR_TYPE_VIEW_LOCATE_INFO};
         locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1039,6 +1198,7 @@ void Start() {
     if (g_running.exchange(true)) {
         return;
     }
+    input::Start();
     probe::SetPresentCallback(&OnGameFrame);
     g_thread = std::thread(ThreadMain);
 }
@@ -1051,6 +1211,7 @@ void Stop() {
     if (g_thread.joinable()) {
         g_thread.join();
     }
+    input::Stop();
 }
 
 bool Active() {

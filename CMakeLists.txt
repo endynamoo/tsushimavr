@@ -17,6 +17,7 @@ add_library(tsushimavr SHARED
     src/common/Ini.cpp
     src/game/CameraProbe.cpp
     src/xr/HeadTracking.cpp
+    src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
     src/platform/MemoryScan.cpp
     src/platform/PageGuard.cpp
@@ -28,6 +29,7 @@ add_library(tsushimavr SHARED
 target_include_directories(tsushimavr PRIVATE
     src
     externals/safetyhook
+    externals/ViGEmClient/include
 )
 
 target_compile_definitions(tsushimavr PRIVATE
@@ -49,7 +51,11 @@ target_link_libraries(tsushimavr PRIVATE
     d3d12
     d3dcompiler
     dxgi
+    setupapi
 )
+
+add_subdirectory(externals/ViGEmClient)
+target_link_libraries(tsushimavr PRIVATE ViGEmClient)
 
 # OpenXR loader (Apache-2.0) for head tracking.
 include(FetchContent)
