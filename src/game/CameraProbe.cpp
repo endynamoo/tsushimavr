@@ -48,6 +48,7 @@ thread_local uint32_t t_count = 0;
 std::atomic<uintptr_t> g_targets[8]{};
 std::atomic<int> g_targetCount{0};
 std::atomic<float> g_yaw{0.0f};
+std::atomic<float> g_pitch{0.0f};
 std::atomic<bool> g_controlRunning{false};
 std::thread g_controlThread;
 std::wstring g_dir;
@@ -219,6 +220,10 @@ void OnPostProcess(SafetyHookContext& ctx) {
     if (yaw != 0.0f) {
         ApplyYaw(matrix, yaw);
     }
+    const float pitch = g_pitch.load(std::memory_order_relaxed);
+    if (pitch != 0.0f) {
+        ApplyPitch(matrix, pitch);
+    }
     if (WriteMatrix(camera, matrix)) {
         static uint64_t lastLog = 0;
         const uint64_t now = GetTickCount64();
@@ -385,6 +390,10 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     if (yaw != 0.0f) {
         ApplyYaw(matrix, yaw);
     }
+    const float pitch = g_pitch.load(std::memory_order_relaxed);
+    if (pitch != 0.0f) {
+        ApplyPitch(matrix, pitch);
+    }
     if (firstPerson) {
         ApplyPitch(matrix, xr::HeadPitchDegrees());
     }
@@ -482,6 +491,7 @@ float ReadFloatFile(const std::wstring& path) {
 void ControlThread() {
     const std::wstring targetPath = g_dir + L"camera_target.txt";
     const std::wstring yawPath = g_dir + L"camera_yaw.txt";
+    const std::wstring pitchPath = g_dir + L"camera_pitch.txt";
     const std::wstring resetPath = g_dir + L"camera_reset.txt";
     const std::wstring toePath = g_dir + L"stereo_toe.txt";
     const std::wstring ipdPath = g_dir + L"stereo_ipd.txt";
@@ -535,6 +545,8 @@ void ControlThread() {
         }
         const uintptr_t target = ReadHexFile(targetPath);
         const float yaw = ReadFloatFile(yawPath);
+        const float pitch = ReadFloatFile(pitchPath);
+        g_pitch.store(pitch, std::memory_order_relaxed);
         uintptr_t targets[8]{};
         const int targetCount = ReadHexList(targetPath, targets);
         static uintptr_t previousTargets[8]{};
@@ -626,4 +638,5 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
 
