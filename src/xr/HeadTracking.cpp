@@ -81,6 +81,7 @@ XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<float> g_handPosition[2][3] = {};
 std::atomic<float> g_handOrientation[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
+bool g_handPoseEver[2] = {false, false};
 std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
@@ -369,6 +370,7 @@ void PollActions(XrTime time) {
         if (!valid) {
             continue;
         }
+        g_handPoseEver[hand] = true;
         for (int i = 0; i < 3; ++i) {
             g_handPosition[hand][i].store(
                 i == 0 ? location.pose.position.x
@@ -886,6 +888,14 @@ bool ProjectPoint(const XrView& view, const float point[3], float out[2]) {
                                        point[2] - pose.position.z, 0.0f);
     const float depth = XMVectorGetX(XMVector3Dot(delta, forward));
     if (depth < 0.05f) {
+        static uint64_t lastLog = 0;
+        const uint64_t now = GetTickCount64();
+        if (now - lastLog >= 1000) {
+            lastLog = now;
+            Log("vr: project reject depth=%.3f point=(%.2f,%.2f,%.2f) view=(%.2f,%.2f,%.2f)",
+                depth, point[0], point[1], point[2], pose.position.x, pose.position.y,
+                pose.position.z);
+        }
         return false;
     }
     const float tanX = std::max(std::fabs(std::tan(fov.angleLeft)),
@@ -2049,7 +2059,7 @@ void SetStereoHalfIpd(float centimetres) {
 }
 
 bool HandPose(int hand, float position[3], float orientation[4]) {
-    if (hand < 0 || hand > 1 || !g_handPoseValid[hand].load(std::memory_order_relaxed)) {
+    if (hand < 0 || hand > 1 || !g_handPoseEver[hand]) {
         return false;
     }
     position[0] = g_handPosition[hand][0].load(std::memory_order_relaxed);
