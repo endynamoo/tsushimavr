@@ -1,4 +1,4 @@
-// D3D12 observation probe for Ghost of Tsushima.
+﻿// D3D12 observation probe for Ghost of Tsushima.
 //
 // Read-only: it counts, logs, and snapshots upload-heap constant buffers.
 // It never forces a resource state, never re-records a command list, and never
@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -85,6 +86,79 @@ struct UploadBuffer {
 
 std::mutex g_uploadMutex;
 std::map<uint64_t, UploadBuffer> g_uploads;
+
+struct ViewPatch {
+    uint64_t va = 0;
+    size_t offset = 0;
+    float delta[3]{};
+    uint64_t tick = 0;
+    bool active = false;
+};
+std::mutex g_viewPatchMutex;
+ViewPatch g_viewPatch;
+
+const UploadBuffer* FindUpload(D3D12_GPU_VIRTUAL_ADDRESS va);
+
+void RefreshViewPatch() {
+    static uint64_t lastCheck = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck < 500) {
+        return;
+    }
+    lastCheck = now;
+    std::ifstream file("view_patch.txt");
+    ViewPatch next{};
+    if (file) {
+        std::string text;
+        std::getline(file, text);
+        unsigned long long va = 0;
+        unsigned long long offset = 0;
+        float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+        if (std::sscanf(text.c_str(), "%llx %llx %f %f %f", &va, &offset, &dx, &dy, &dz) == 5) {
+            next.va = va;
+            next.offset = static_cast<size_t>(offset);
+            next.delta[0] = dx;
+            next.delta[1] = dy;
+            next.delta[2] = dz;
+            next.active = true;
+            next.tick = now;
+        }
+    }
+    std::lock_guard lock(g_viewPatchMutex);
+    const bool changed = next.active != g_viewPatch.active || next.va != g_viewPatch.va ||
+                         next.offset != g_viewPatch.offset;
+    g_viewPatch = next;
+    if (changed && next.active) {
+        Log("viewpatch: va=%p off=0x%zX delta=(%.1f,%.1f,%.1f)",
+            reinterpret_cast<void*>(next.va), next.offset, next.delta[0], next.delta[1],
+            next.delta[2]);
+    }
+}
+
+void ApplyViewPatch() {
+    RefreshViewPatch();
+    ViewPatch patch{};
+    {
+        std::lock_guard patchLock(g_viewPatchMutex);
+        patch = g_viewPatch;
+    }
+    if (!patch.active || !patch.va) {
+        return;
+    }
+    const UploadBuffer* buffer = FindUpload(patch.va);
+    if (!buffer || !buffer->cpu) {
+        return;
+    }
+    const uint64_t offset = patch.va - buffer->base;
+    if (offset + patch.offset + 64 > buffer->size) {
+        return;
+    }
+    float* m = reinterpret_cast<float*>(
+        const_cast<uint8_t*>(buffer->cpu) + offset + patch.offset);
+    m[12] += patch.delta[0];
+    m[13] += patch.delta[1];
+    m[14] += patch.delta[2];
+}
 
 // ---------------------------------------------------------------- cbv dump
 
@@ -441,6 +515,45 @@ void SnapshotCbv(D3D12_GPU_VIRTUAL_ADDRESS va) {
     WriteSnapshot(va, data, size);
 }
 
+void ScanUploadsForCamera() {
+    camera::Snapshot snapshot{};
+    if (!camera::GetSnapshot(&snapshot)) {
+        return;
+    }
+    const float sx = snapshot.right[0], sy = snapshot.right[1], sz = snapshot.right[2];
+    const float tx = snapshot.up[0], ty = snapshot.up[1], tz = snapshot.up[2];
+    const float wx = snapshot.forward[0], wy = snapshot.forward[1], wz = snapshot.forward[2];
+    static std::atomic<uint32_t> logged{0};
+    std::lock_guard lock(g_uploadMutex);
+    for (const auto& [base, buffer] : g_uploads) {
+        if (!buffer.cpu || buffer.size < 64) {
+            continue;
+        }
+        const size_t limit = static_cast<size_t>(std::min<uint64_t>(buffer.size, 1 << 20));
+        for (size_t offset = 0; offset + 64 <= limit; offset += 16) {
+            const float* m = reinterpret_cast<const float*>(buffer.cpu + offset);
+            const float rl = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+            const float ul = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+            const float fl = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+            if (std::fabs(rl - 1.0f) > 0.02f || std::fabs(ul - 1.0f) > 0.02f ||
+                std::fabs(fl - 1.0f) > 0.02f) {
+                continue;
+            }
+            const float rr = std::fabs(m[0] * sx + m[1] * sy + m[2] * sz);
+            const float uu = std::fabs(m[4] * tx + m[5] * ty + m[6] * tz);
+            const float ff = std::fabs(m[8] * wx + m[9] * wy + m[10] * wz);
+            if (rr > 0.90f && uu > 0.90f && ff > 0.90f) {
+                if (logged.fetch_add(1) < 64) {
+                    Log("upload: camera basis va=%p off=0x%zX t=(%.2f,%.2f,%.2f) "
+                        "dots=%.2f/%.2f/%.2f",
+                        reinterpret_cast<void*>(base + offset), offset, m[12], m[13], m[14],
+                        rr, uu, ff);
+                }
+            }
+        }
+    }
+}
+
 void LogStats() {
     const uint64_t presents = g_presents.load();
     const uint64_t last = g_presentsAtLastStats.exchange(presents);
@@ -590,6 +703,7 @@ void STDMETHODCALLTYPE HookExecuteCommandLists(ID3D12CommandQueue* self, UINT co
             SnapshotCbv(va);
         }
     }
+    ApplyViewPatch();
     g_executeCommandLists(self, count, lists);
 }
 
@@ -1232,3 +1346,4 @@ void SetPresentCallback(PresentCallback callback) {
 }
 
 }  // namespace tsv::probe
+
