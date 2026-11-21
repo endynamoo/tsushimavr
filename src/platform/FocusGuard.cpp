@@ -14,9 +14,21 @@ namespace tsv::focus {
 namespace {
 
 HWND g_gameWindow = nullptr;
+WNDPROC g_originalProc = nullptr;
 std::optional<safetyhook::InlineHook> g_getForeground;
 std::optional<safetyhook::InlineHook> g_getActive;
 std::optional<safetyhook::InlineHook> g_getFocus;
+
+LRESULT CALLBACK HookWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_KILLFOCUS || message == WM_ACTIVATEAPP ||
+        (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE)) {
+        return 0;
+    }
+    if (g_originalProc) {
+        return CallWindowProcW(g_originalProc, window, message, wparam, lparam);
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
 
 BOOL CALLBACK FindWindowProc(HWND window, LPARAM param) {
     DWORD processId = 0;
@@ -65,6 +77,15 @@ HWND WINAPI HookGetFocus() {
 }  // namespace
 
 void Start() {
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+    PROCESS_POWER_THROTTLING_STATE throttling{};
+    throttling.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    throttling.StateMask = 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &throttling,
+                          sizeof(throttling));
+    Log("focus: priority and power throttling set");
+
     EnumWindows(&FindWindowProc, reinterpret_cast<LPARAM>(&g_gameWindow));
     if (!g_gameWindow) {
         Log("focus: game window not found yet; hooks installing, will retry");
@@ -99,6 +120,9 @@ void Tick() {
     EnumWindows(&FindWindowProc, reinterpret_cast<LPARAM>(&g_gameWindow));
     if (g_gameWindow) {
         Log("focus: game window found %p", reinterpret_cast<void*>(g_gameWindow));
+        g_originalProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
+            g_gameWindow, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HookWindowProc)));
+        Log("focus: window proc hooked=%d", g_originalProc ? 1 : 0);
     }
 }
 
