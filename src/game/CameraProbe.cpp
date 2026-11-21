@@ -215,6 +215,10 @@ void OnPostProcess(SafetyHookContext& ctx) {
     matrix[3] += matrix[2] * boom + matrix[1] * eyeHeight;
     matrix[7] += matrix[6] * boom + matrix[5] * eyeHeight;
     matrix[11] += matrix[10] * boom + matrix[9] * eyeHeight;
+    const float yaw = g_yaw.load(std::memory_order_relaxed);
+    if (yaw != 0.0f) {
+        ApplyYaw(matrix, yaw);
+    }
     if (WriteMatrix(camera, matrix)) {
         static uint64_t lastLog = 0;
         const uint64_t now = GetTickCount64();
