@@ -54,6 +54,8 @@ std::atomic<uint64_t> g_lastStereoLog{0};
 std::atomic<bool> g_cutsceneHold{false};
 std::atomic<uint64_t> g_lastCutsceneLog{0};
 std::atomic<float> g_headAnchorBoom{0.0f};
+std::atomic<bool> g_firstPerson{false};
+std::atomic<float> g_eyeHeight{0.0f};
 std::atomic<uint64_t> g_lastStatusLog{0};
 
 // Unique camera-like bases logged for choosing a target.
@@ -125,6 +127,18 @@ void ApplyYaw(float m[16], float degrees) {
         const float y = m[i * 4 + 1];
         m[i * 4] = c * x - s * y;
         m[i * 4 + 1] = s * x + c * y;
+    }
+}
+
+void ApplyPitch(float m[16], float degrees) {
+    const float angle = degrees * 3.14159265358979f / 180.0f;
+    const float c = std::cos(angle);
+    const float s = std::sin(angle);
+    for (int i = 0; i < 3; ++i) {
+        const float up = m[4 + i];
+        const float forward = m[8 + i];
+        m[4 + i] = up * c + forward * s;
+        m[8 + i] = forward * c - up * s;
     }
 }
 
@@ -210,18 +224,22 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         return;
     }
 
-    if (!xr::StereoEnabled()) {
+    if (!xr::StereoEnabled() && !g_firstPerson.load(std::memory_order_relaxed)) {
         // Mono virtual-screen mode: the XR quad layer owns the screen pose, so
         // the game camera must not also follow the HMD.
         return;
     }
 
     float yaw = g_yaw.load(std::memory_order_relaxed);
-    if (yaw == 0.0f && xr::Active() && !xr::StereoEnabled()) {
+    const bool firstPerson = g_firstPerson.load(std::memory_order_relaxed);
+    if (yaw == 0.0f && xr::Active() && (!xr::StereoEnabled() || firstPerson)) {
         yaw = xr::HeadYawDegrees();
     }
     if (yaw != 0.0f) {
         ApplyYaw(matrix, yaw);
+    }
+    if (firstPerson) {
+        ApplyPitch(matrix, xr::HeadPitchDegrees());
     }
     if (xr::StereoEnabled()) {
         const int eye = xr::CurrentEye();        const float sign = eye == 0 ? -1.0f : 1.0f;
@@ -252,6 +270,12 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         matrix[12] += matrix[2] * boom;
         matrix[13] += matrix[6] * boom;
         matrix[14] += matrix[10] * boom;
+    }
+    const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+    if (firstPerson && eyeHeight != 0.0f) {
+        matrix[12] += matrix[4] * eyeHeight;
+        matrix[13] += matrix[5] * eyeHeight;
+        matrix[14] += matrix[6] * eyeHeight;
     }
     if (WriteMatrix(camera, matrix)) {
         const uint64_t now = GetTickCount64();
@@ -316,6 +340,8 @@ void ControlThread() {
     const std::wstring ipdPath = g_dir + L"stereo_ipd.txt";
     const std::wstring cutscenePath = g_dir + L"cutscene_hold.txt";
     const std::wstring boomPath = g_dir + L"camera_boom.txt";
+    const std::wstring firstPersonPath = g_dir + L"first_person.txt";
+    const std::wstring eyeHeightPath = g_dir + L"camera_eye.txt";
     while (g_controlRunning.load(std::memory_order_relaxed)) {
         if (GetFileAttributesW(resetPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
             g_loggedCount.store(0, std::memory_order_relaxed);
@@ -334,6 +360,17 @@ void ControlThread() {
         if (boom != g_headAnchorBoom.load(std::memory_order_relaxed)) {
             g_headAnchorBoom.store(boom, std::memory_order_relaxed);
             Log("camera: head anchor boom=%.2f cm", boom);
+        }
+        const bool firstPerson =
+            GetFileAttributesW(firstPersonPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (firstPerson != g_firstPerson.load(std::memory_order_relaxed)) {
+            g_firstPerson.store(firstPerson, std::memory_order_relaxed);
+            Log("camera: first-person %s", firstPerson ? "ON" : "OFF");
+        }
+        const float eyeHeight = ReadFloatFile(eyeHeightPath);
+        if (eyeHeight != g_eyeHeight.load(std::memory_order_relaxed)) {
+            g_eyeHeight.store(eyeHeight, std::memory_order_relaxed);
+            Log("camera: eye height=%.2f cm", eyeHeight);
         }
         if (toe != 0.0f) {
             const float previous = xr::StereoToeDegrees();
