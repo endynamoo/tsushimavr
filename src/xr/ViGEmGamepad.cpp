@@ -8,6 +8,7 @@
 #include <ViGEm/Common.h>
 
 #include <cmath>
+#include <string>
 
 #include "common/Log.h"
 
@@ -47,6 +48,20 @@ void EnsureGameFocus() {
         return;
     }
     last = now;
+
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH)) {
+        std::wstring path = exePath;
+        const size_t slash = path.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            path.resize(slash + 1);
+        }
+        path += L"focus_game.txt";
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            return;
+        }
+    }
+
     if (!g_gameWindow || !IsWindow(g_gameWindow)) {
         g_gameWindow = nullptr;
         g_gameWindowArea = 0;

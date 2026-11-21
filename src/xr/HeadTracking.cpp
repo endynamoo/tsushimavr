@@ -1802,12 +1802,6 @@ void ThreadMain() {
             continue;
         }
         PollActions(frameState.predictedDisplayTime);
-        static uint64_t lastFocus = 0;
-        const uint64_t now = GetTickCount64();
-        if (now - lastFocus >= 2000) {
-            lastFocus = now;
-            input::FocusGame();
-        }
 
         XrViewLocateInfo locateInfo{XR_TYPE_VIEW_LOCATE_INFO};
         locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;

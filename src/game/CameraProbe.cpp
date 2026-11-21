@@ -53,6 +53,7 @@ std::atomic<uint64_t> g_lastWriteLog{0};
 std::atomic<uint64_t> g_lastStereoLog{0};
 std::atomic<bool> g_cutsceneHold{false};
 std::atomic<uint64_t> g_lastCutsceneLog{0};
+std::atomic<float> g_headAnchorBoom{0.0f};
 std::atomic<uint64_t> g_lastStatusLog{0};
 
 // Unique camera-like bases logged for choosing a target.
@@ -196,7 +197,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     }
 
     const float fov = patterns::CurrentFov();
-    const bool narrowFov = fov > 0.01f && fov < 0.55f;
+    const bool narrowFov = fov > 0.01f && fov < 0.75f;
     if (g_cutsceneHold.load(std::memory_order_relaxed) || narrowFov ||
         xr::CutsceneDetected()) {
         const uint64_t now = GetTickCount64();
@@ -218,8 +219,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     }
     ApplyYaw(matrix, yaw);
     if (xr::StereoEnabled()) {
-        const int eye = xr::CurrentEye();
-        const float sign = eye == 0 ? -1.0f : 1.0f;
+        const int eye = xr::CurrentEye();        const float sign = eye == 0 ? -1.0f : 1.0f;
         const float halfIpd = xr::StereoHalfIpd();
         matrix[12] += matrix[0] * sign * halfIpd;
         matrix[13] += matrix[1] * sign * halfIpd;
@@ -235,6 +235,14 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
             Log("camera: stereo eye=%d t=(%.2f,%.2f,%.2f)", eye, matrix[12], matrix[13],
                 matrix[14]);
         }
+    }
+    const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
+    if (boom != 0.0f) {
+        // Move toward the third-person look target along the camera's forward
+        // axis; positive values push the camera into Jin's head region.
+        matrix[12] += matrix[2] * boom;
+        matrix[13] += matrix[6] * boom;
+        matrix[14] += matrix[10] * boom;
     }
     if (WriteMatrix(camera, matrix)) {
         const uint64_t now = GetTickCount64();
@@ -298,6 +306,7 @@ void ControlThread() {
     const std::wstring toePath = g_dir + L"stereo_toe.txt";
     const std::wstring ipdPath = g_dir + L"stereo_ipd.txt";
     const std::wstring cutscenePath = g_dir + L"cutscene_hold.txt";
+    const std::wstring boomPath = g_dir + L"camera_boom.txt";
     while (g_controlRunning.load(std::memory_order_relaxed)) {
         if (GetFileAttributesW(resetPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
             g_loggedCount.store(0, std::memory_order_relaxed);
@@ -312,6 +321,11 @@ void ControlThread() {
         }
         const float toe = ReadFloatFile(toePath);
         const float ipd = ReadFloatFile(ipdPath);
+        const float boom = ReadFloatFile(boomPath);
+        if (boom != g_headAnchorBoom.load(std::memory_order_relaxed)) {
+            g_headAnchorBoom.store(boom, std::memory_order_relaxed);
+            Log("camera: head anchor boom=%.2f cm", boom);
+        }
         if (toe != 0.0f) {
             const float previous = xr::StereoToeDegrees();
             if (previous != toe) {
