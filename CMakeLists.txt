@@ -47,6 +47,7 @@ target_compile_options(tsushimavr PRIVATE
 
 target_link_libraries(tsushimavr PRIVATE
     d3d12
+    d3dcompiler
     dxgi
 )
 

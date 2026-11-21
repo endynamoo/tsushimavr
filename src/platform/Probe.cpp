@@ -70,6 +70,7 @@ std::atomic<uint64_t> g_lastPresentTick{0};
 std::atomic<uint64_t> g_presentsAtLastStats{0};
 std::atomic<ID3D12Device*> g_gameDevice{nullptr};
 std::atomic<ID3D12CommandQueue*> g_gameQueue{nullptr};
+std::atomic<probe::PresentCallback> g_presentCallback{nullptr};
 
 // ---------------------------------------------------------------- upload map
 
@@ -893,6 +894,16 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flag
         (g_presents.load(std::memory_order_relaxed) % g_cfg.statsEveryPresents) == 0) {
         LogStats();
     }
+    const probe::PresentCallback callback = g_presentCallback.load(std::memory_order_relaxed);
+    if (callback) {
+        ID3D12Resource* buffer = nullptr;
+        if (SUCCEEDED(self->GetBuffer(0, IID_PPV_ARGS(&buffer))) && buffer) {
+            const D3D12_RESOURCE_DESC desc = buffer->GetDesc();
+            callback(buffer, static_cast<uint32_t>(desc.Width),
+                     static_cast<uint32_t>(desc.Height), static_cast<int>(desc.Format));
+            buffer->Release();
+        }
+    }
     return g_present(self, sync, flags);
 }
 
@@ -903,6 +914,16 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
     if (g_cfg.statsEveryPresents > 0 &&
         (g_presents.load(std::memory_order_relaxed) % g_cfg.statsEveryPresents) == 0) {
         LogStats();
+    }
+    const probe::PresentCallback callback = g_presentCallback.load(std::memory_order_relaxed);
+    if (callback) {
+        ID3D12Resource* buffer = nullptr;
+        if (SUCCEEDED(self->GetBuffer(0, IID_PPV_ARGS(&buffer))) && buffer) {
+            const D3D12_RESOURCE_DESC desc = buffer->GetDesc();
+            callback(buffer, static_cast<uint32_t>(desc.Width),
+                     static_cast<uint32_t>(desc.Height), static_cast<int>(desc.Format));
+            buffer->Release();
+        }
     }
     return g_present1(self, sync, flags, params);
 }
@@ -1151,6 +1172,10 @@ ID3D12Device* Device() {
 
 ID3D12CommandQueue* Queue() {
     return g_gameQueue.load(std::memory_order_relaxed);
+}
+
+void SetPresentCallback(PresentCallback callback) {
+    g_presentCallback.store(callback, std::memory_order_relaxed);
 }
 
 }  // namespace tsv::probe

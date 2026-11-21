@@ -25,6 +25,32 @@ receives a test pattern; the browser mirror shows eye 0.
   rotated with the headset.
 - Browser preview displays the red eye (live).
 
+## Mono game image (2026-11-21)
+
+The Present hook now hands the game backbuffer to the XR module, which copies it
+to a private texture and blits it into both eyes with a fullscreen triangle.
+
+```
+xr: blit pipeline ready (RTV format=29)
+xr: game copy 2500x1411 format=28
+```
+
+The browser mirror (`xr_preview.bmp`) shows the **game's main menu** in eye 0,
+and the same image is submitted to both eyes. Menus are therefore visible in the
+headset; the remaining menu work is input/selection.
+
+Implementation notes:
+
+- The copy runs on its own queue at Present, with barriers
+  `PRESENT -> COPY_SOURCE -> PRESENT` on the backbuffer and
+  `COMMON/PIXEL_SHADER_RESOURCE -> COPY_DEST -> PIXEL_SHADER_RESOURCE` on the
+  private texture.
+- The blit is a runtime-compiled HLSL fullscreen triangle sampling the private
+  texture with a static linear/clamp sampler.
+- The XR layer uses the blit when a game frame is available; otherwise it falls
+  back to the red/blue test pattern.
+
+
 ## Next
 
 1. **Mono game image in the headset.** Blit the game's backbuffer into the XR

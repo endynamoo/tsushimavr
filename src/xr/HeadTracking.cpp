@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <d3d12.h>
+#include <d3dcompiler.h>
 
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -58,6 +59,23 @@ uint32_t g_rtvSize = 0;
 ID3D12Resource* g_readback = nullptr;
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
+
+ID3D12RootSignature* g_rootSignature = nullptr;
+ID3D12PipelineState* g_blitPso = nullptr;
+ID3D12DescriptorHeap* g_srvHeap = nullptr;
+ID3D12Resource* g_gameCopy = nullptr;
+uint32_t g_gameWidth = 0;
+uint32_t g_gameHeight = 0;
+DXGI_FORMAT g_gameFormat = DXGI_FORMAT_UNKNOWN;
+bool g_gameCopyIsSrv = false;
+std::atomic<bool> g_gameFrameReady{false};
+
+ID3D12CommandQueue* g_copyQueue = nullptr;
+ID3D12CommandAllocator* g_copyAllocator = nullptr;
+ID3D12GraphicsCommandList* g_copyList = nullptr;
+ID3D12Fence* g_copyFence = nullptr;
+HANDLE g_copyEvent = nullptr;
+uint64_t g_copyFenceValue = 0;
 
 const char* ResultName(XrResult result) {
     switch (result) {
@@ -132,6 +150,263 @@ bool WaitForDevice(ID3D12Device** device, ID3D12CommandQueue** queue) {
     return false;
 }
 
+bool CreateBlitPipeline() {
+    static const char* kShader = R"(
+Texture2D<float4> source : register(t0);
+SamplerState linearSampler : register(s0);
+
+struct VSOut {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+VSOut VSMain(uint id : SV_VertexID) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    VSOut output;
+    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    output.uv = uv;
+    return output;
+}
+
+float4 PSMain(VSOut input) : SV_Target {
+    return source.Sample(linearSampler, input.uv);
+}
+)";
+
+    ID3DBlob* vs = nullptr;
+    ID3DBlob* ps = nullptr;
+    ID3DBlob* error = nullptr;
+    HRESULT hr = D3DCompile(kShader, std::strlen(kShader), "xr_blit", nullptr, nullptr,
+                            "VSMain", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &error);
+    if (FAILED(hr)) {
+        Log("xr: VS compile failed: %s", error ? static_cast<const char*>(error->GetBufferPointer())
+                                               : "?");
+        if (error) error->Release();
+        return false;
+    }
+    hr = D3DCompile(kShader, std::strlen(kShader), "xr_blit", nullptr, nullptr, "PSMain",
+                    "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &error);
+    if (FAILED(hr)) {
+        Log("xr: PS compile failed: %s", error ? static_cast<const char*>(error->GetBufferPointer())
+                                               : "?");
+        if (error) error->Release();
+        vs->Release();
+        return false;
+    }
+    if (error) {
+        error->Release();
+        error = nullptr;
+    }
+
+    D3D12_DESCRIPTOR_RANGE range{};
+    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    range.NumDescriptors = 1;
+    range.BaseShaderRegister = 0;
+    range.RegisterSpace = 0;
+    range.OffsetInDescriptorsFromTableStart = 0;
+
+    D3D12_ROOT_PARAMETER parameter{};
+    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameter.DescriptorTable.NumDescriptorRanges = 1;
+    parameter.DescriptorTable.pDescriptorRanges = &range;
+    parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+    D3D12_STATIC_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.ShaderRegister = 0;
+    sampler.RegisterSpace = 0;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.NumParameters = 1;
+    rootDesc.pParameters = &parameter;
+    rootDesc.NumStaticSamplers = 1;
+    rootDesc.pStaticSamplers = &sampler;
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+    ID3DBlob* signature = nullptr;
+    ID3DBlob* rootError = nullptr;
+    hr = D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature,
+                                     &rootError);
+    if (FAILED(hr)) {
+        Log("xr: root signature serialize failed: %s",
+            rootError ? static_cast<const char*>(rootError->GetBufferPointer()) : "?");
+        if (rootError) rootError->Release();
+        vs->Release();
+        ps->Release();
+        return false;
+    }
+    if (FAILED(g_device->CreateRootSignature(0, signature->GetBufferPointer(),
+                                             signature->GetBufferSize(),
+                                             IID_PPV_ARGS(&g_rootSignature)))) {
+        Log("xr: root signature creation failed");
+        signature->Release();
+        vs->Release();
+        ps->Release();
+        return false;
+    }
+    signature->Release();
+
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = g_rootSignature;
+    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = g_swapchainFormat;
+    pso.SampleDesc = {1, 0};
+    pso.NodeMask = 0;
+    hr = g_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_blitPso));
+    vs->Release();
+    ps->Release();
+    if (FAILED(hr)) {
+        Log("xr: blit PSO creation failed (0x%08X)", static_cast<unsigned>(hr));
+        return false;
+    }
+
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    heapDesc.NumDescriptors = 1;
+    heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_srvHeap)))) {
+        Log("xr: SRV heap creation failed");
+        return false;
+    }
+    Log("xr: blit pipeline ready (RTV format=%d)", static_cast<int>(g_swapchainFormat));
+    return true;
+}
+
+bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
+    if (g_gameCopy && g_gameWidth == width && g_gameHeight == height && g_gameFormat == format) {
+        return true;
+    }
+    if (g_gameCopy) {
+        g_gameCopy->Release();
+        g_gameCopy = nullptr;
+        g_gameFrameReady.store(false, std::memory_order_relaxed);
+    }
+
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = format;
+    desc.SampleDesc = {1, 0};
+    desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    heap.CreationNodeMask = 1;
+    heap.VisibleNodeMask = 1;
+    if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                 D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                 IID_PPV_ARGS(&g_gameCopy)))) {
+        Log("xr: game copy texture creation failed (%ux%u format=%d)", width, height,
+            static_cast<int>(format));
+        g_gameCopy = nullptr;
+        return false;
+    }
+
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = format;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Texture2D.MipLevels = 1;
+    if (g_srvHeap) {
+        g_device->CreateShaderResourceView(
+            g_gameCopy, &srv, g_srvHeap->GetCPUDescriptorHandleForHeapStart());
+    }
+
+    g_gameWidth = width;
+    g_gameHeight = height;
+    g_gameFormat = format;
+    g_gameCopyIsSrv = false;
+    Log("xr: game copy %ux%u format=%d", width, height, static_cast<int>(format));
+    return true;
+}
+
+void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int format) {
+    if (!backbuffer || !width || !height) {
+        return;
+    }
+    g_device = probe::Device();
+    g_queue = probe::Queue();
+    if (!g_device || !g_queue) {
+        return;
+    }
+    if (!g_copyQueue) {
+        D3D12_COMMAND_QUEUE_DESC queueDesc{};
+        queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        if (FAILED(g_device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&g_copyQueue))) ||
+            FAILED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                    IID_PPV_ARGS(&g_copyAllocator))) ||
+            FAILED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                               g_copyAllocator, nullptr,
+                                               IID_PPV_ARGS(&g_copyList))) ||
+            FAILED(g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                         IID_PPV_ARGS(&g_copyFence)))) {
+            Log("xr: copy queue creation failed");
+            return;
+        }
+        g_copyList->Close();
+        g_copyEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    }
+    if (!EnsureGameCopy(width, height, static_cast<DXGI_FORMAT>(format))) {
+        return;
+    }
+
+    g_copyAllocator->Reset();
+    g_copyList->Reset(g_copyAllocator, nullptr);
+
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+
+    barrier.Transition.pResource = backbuffer;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    g_copyList->ResourceBarrier(1, &barrier);
+
+    barrier.Transition.pResource = g_gameCopy;
+    barrier.Transition.StateBefore =
+        g_gameCopyIsSrv ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+                        : D3D12_RESOURCE_STATE_COMMON;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+    g_copyList->ResourceBarrier(1, &barrier);
+
+    g_copyList->CopyResource(g_gameCopy, backbuffer);
+
+    barrier.Transition.pResource = g_gameCopy;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    g_copyList->ResourceBarrier(1, &barrier);
+
+    barrier.Transition.pResource = backbuffer;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+    g_copyList->ResourceBarrier(1, &barrier);
+
+    g_copyList->Close();
+    ID3D12CommandList* lists[] = {g_copyList};
+    g_copyQueue->ExecuteCommandLists(1, lists);
+    ++g_copyFenceValue;
+    g_copyQueue->Signal(g_copyFence, g_copyFenceValue);
+    g_copyFence->SetEventOnCompletion(g_copyFenceValue, g_copyEvent);
+    WaitForSingleObject(g_copyEvent, 200);
+    g_gameCopyIsSrv = true;
+    g_gameFrameReady.store(true, std::memory_order_relaxed);
+}
+
 bool CreateSwapchain() {
     uint32_t viewCount = 0;
     if (!Check(xrEnumerateViewConfigurationViews(g_instance, g_system,
@@ -175,6 +450,7 @@ bool CreateSwapchain() {
         }
     }
     g_swapchainFormat = static_cast<DXGI_FORMAT>(chosen);
+    CreateBlitPipeline();
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     createInfo.usageFlags =
@@ -380,13 +656,33 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
     g_list->ResourceBarrier(1, &barrier);
 
+    D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(g_swapchainWidth),
+                            static_cast<float>(g_swapchainHeight), 0.0f, 1.0f};
+    D3D12_RECT scissor{0, 0, static_cast<LONG>(g_swapchainWidth),
+                       static_cast<LONG>(g_swapchainHeight)};
+    g_list->RSSetViewports(1, &viewport);
+    g_list->RSSetScissorRects(1, &scissor);
+
+    const bool haveGame = g_gameFrameReady.load(std::memory_order_relaxed) && g_gameCopy &&
+                          g_blitPso && g_srvHeap;
     for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += (imageIndex * 2 + eye) * g_rtvSize;
         g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-        const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
-        const float right[4] = {0.05f, 0.05f, 0.25f, 1.0f};
-        g_list->ClearRenderTargetView(rtv, eye == 0 ? left : right, 0, nullptr);
+        if (haveGame) {
+            g_list->SetGraphicsRootSignature(g_rootSignature);
+            ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
+            g_list->SetDescriptorHeaps(1, heaps);
+            g_list->SetGraphicsRootDescriptorTable(
+                0, g_srvHeap->GetGPUDescriptorHandleForHeapStart());
+            g_list->SetPipelineState(g_blitPso);
+            g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            g_list->DrawInstanced(3, 1, 0, 0);
+        } else {
+            const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
+            const float right[4] = {0.05f, 0.05f, 0.25f, 1.0f};
+            g_list->ClearRenderTargetView(rtv, eye == 0 ? left : right, 0, nullptr);
+        }
     }
 
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -684,6 +980,7 @@ void Start() {
     if (g_running.exchange(true)) {
         return;
     }
+    probe::SetPresentCallback(&OnGameFrame);
     g_thread = std::thread(ThreadMain);
 }
 
@@ -691,6 +988,7 @@ void Stop() {
     if (!g_running.exchange(false)) {
         return;
     }
+    probe::SetPresentCallback(nullptr);
     if (g_thread.joinable()) {
         g_thread.join();
     }

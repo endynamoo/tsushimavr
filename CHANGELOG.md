@@ -40,3 +40,6 @@ has releases.
 - **OpenXR live:** D3D12-bound session, 2688×2880 stereo swapchain, HMD
   orientation sampling, composition layer (test pattern) and a browser mirror of
   eye 0 (`%TEMP%\tsushimavr\xr_preview.bmp`). The headset is no longer black.
+- **Mono game image in the headset:** the Present hook copies the game backbuffer
+  and a fullscreen-triangle blit submits it to both eyes; the browser mirror now
+  shows the game's menu rather than a test pattern.
