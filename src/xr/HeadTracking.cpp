@@ -74,6 +74,7 @@ XrAction g_triggerAction = XR_NULL_HANDLE;
 XrAction g_gripAction = XR_NULL_HANDLE;
 XrAction g_stickAction = XR_NULL_HANDLE;
 XrAction g_poseAction = XR_NULL_HANDLE;
+XrAction g_hapticAction = XR_NULL_HANDLE;
 XrPath g_handPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
 bool g_actionsReady = false;
 XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
@@ -229,7 +230,8 @@ bool CreateActions() {
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", &g_triggerAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip", &g_gripAction) ||
         !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction) ||
-        !createAction(XR_ACTION_TYPE_POSE_INPUT, "handpose", "Hand Pose", &g_poseAction)) {
+        !createAction(XR_ACTION_TYPE_POSE_INPUT, "handpose", "Hand Pose", &g_poseAction) ||
+        !createAction(XR_ACTION_TYPE_VIBRATION_OUTPUT, "haptic", "Haptic", &g_hapticAction)) {
         return false;
     }
 
@@ -247,6 +249,8 @@ bool CreateActions() {
         {g_stickAction, Path("/user/hand/right/input/thumbstick")},
         {g_poseAction, Path("/user/hand/left/input/grip/pose")},
         {g_poseAction, Path("/user/hand/right/input/grip/pose")},
+        {g_hapticAction, Path("/user/hand/left/output/haptic")},
+        {g_hapticAction, Path("/user/hand/right/output/haptic")},
     };
     XrInteractionProfileSuggestedBinding suggested{
         XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
@@ -378,6 +382,26 @@ void PollActions(XrTime time) {
                 location.pose.position.z, location.pose.orientation.x,
                 location.pose.orientation.y, location.pose.orientation.z,
                 location.pose.orientation.w);
+        }
+    }
+
+    static uint64_t lastWake = 0;
+    const uint64_t nowWake = GetTickCount64();
+    if (nowWake - lastWake >= 2000 &&
+        (!g_handPoseValid[0].load(std::memory_order_relaxed) ||
+         !g_handPoseValid[1].load(std::memory_order_relaxed))) {
+        lastWake = nowWake;
+        XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+        vibration.duration = 50000000;
+        vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
+        vibration.amplitude = 0.4f;
+        for (int hand = 0; hand < 2; ++hand) {
+            XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
+            info.action = g_hapticAction;
+            info.subactionPath = g_handPaths[hand];
+            const XrResult result = xrApplyHapticFeedback(
+                g_session, &info, reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
+            Log("xr: haptic wake hand=%d result=%d", hand, static_cast<int>(result));
         }
     }
 }
@@ -868,11 +892,10 @@ bool ProjectPoint(const XrView& view, const float point[3], float out[2]) {
 }
 
 void AddArmSegments(const XrView& view, float data[37]) {
-    float headPosition[3]{};
-    float headOrientation[4]{};
-    if (!xr::HeadPose(headPosition, headOrientation)) {
-        return;
-    }
+    const float headPosition[3] = {view.pose.position.x, view.pose.position.y,
+                                   view.pose.position.z};
+    const float headOrientation[4] = {view.pose.orientation.x, view.pose.orientation.y,
+                                      view.pose.orientation.z, view.pose.orientation.w};
     using namespace DirectX;
     const XMVECTOR headRotation =
         XMVectorSet(headOrientation[0], headOrientation[1], headOrientation[2],
@@ -881,9 +904,13 @@ void AddArmSegments(const XrView& view, float data[37]) {
         XMVector3Rotate(XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), headRotation);
     const XMVECTOR up =
         XMVector3Rotate(XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), headRotation);
+    const XMVECTOR forward =
+        XMVector3Rotate(XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), headRotation);
     const float head[3] = {headPosition[0], headPosition[1], headPosition[2]};
     const float rightV[3] = {XMVectorGetX(right), XMVectorGetY(right), XMVectorGetZ(right)};
     const float upV[3] = {XMVectorGetX(up), XMVectorGetY(up), XMVectorGetZ(up)};
+    const float forwardV[3] = {XMVectorGetX(forward), XMVectorGetY(forward),
+                               XMVectorGetZ(forward)};
 
     constexpr float kUpper = 0.28f;
     constexpr float kForearm = 0.26f;
@@ -895,9 +922,9 @@ void AddArmSegments(const XrView& view, float data[37]) {
         }
         const float side = hand == 0 ? -1.0f : 1.0f;
         float shoulder[3] = {
-            head[0] + rightV[0] * side * 0.18f - upV[0] * 0.15f,
-            head[1] + rightV[1] * side * 0.18f - upV[1] * 0.15f,
-            head[2] + rightV[2] * side * 0.18f - upV[2] * 0.15f};
+            head[0] + rightV[0] * side * 0.18f - upV[0] * 0.15f + forwardV[0] * 0.12f,
+            head[1] + rightV[1] * side * 0.18f - upV[1] * 0.15f + forwardV[1] * 0.12f,
+            head[2] + rightV[2] * side * 0.18f - upV[2] * 0.15f + forwardV[2] * 0.12f};
 
         float delta[3] = {handPosition[0] - shoulder[0], handPosition[1] - shoulder[1],
                           handPosition[2] - shoulder[2]};
