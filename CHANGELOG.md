@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+Keep a Changelog, and the project aims to follow Semantic Versioning once it
+has releases.
+
+## [Unreleased]
+
+### Added
+
+- Initial repository: roadmap, architecture, combat design, research, risks and
+  build notes for a VR-first conversion of Ghost of Tsushima: Director's Cut.
+- D3D12 probe (`tsushimavr.asi`): device, queue and swapchain discovery; module
+  and game-build logging; root constant-buffer and descriptor-table snapshots
+  to a binary dump for offline camera hunting.
+- `tools/analyze_cbv.py`: finds matrix-like blocks in the constant-buffer dump.
+- Memory matrix scanner: `scan.trigger` produces `scan_<tick>.txt` with
+  orthonormal 4×4 candidates; `tools/diff_scans.py` diffs two scans to locate
+  the camera view matrix.
+- Verified on game build `v1053.9.0623.1807` (Steam): probe loads, hooks D3D12,
+  observes 7 queues, 2 devices and a 1600×900 flip swapchain.
+- All seven GoTFix signature patterns still match the 2026 build; the cutscene-FOV
+  mid hook (`module+0xA33211`) is installed.
+- **Camera found:** a live 4×4 camera transform in heap memory responds to writes
+  (25° yaw whips the view into Jin's shoulder). Address is session-specific;
+  pointer-chain and restore-after-render experiments are next.
+- Tools: `poke_matrix.py` (temporary matrix write/restore), `pointer_scan.py`
+  (find pointers to a heap address), `find_camera_by_player.py`,
+  `analyze_scans.py`, `dump_mem.py`.

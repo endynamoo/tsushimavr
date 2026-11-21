@@ -1,0 +1,114 @@
+# Tsushima VR
+
+A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC) — not a camera
+hack bolted onto a flat game, but a rework built around tracked hands, a real body,
+physical steel, and a physical bow.
+
+> **Status: pre-alpha / day 0.** Nothing is playable yet. This repository holds the
+> plan, the architecture, and the injection skeleton. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Vision
+
+- **Stereo + 6DoF first.** True per-eye rendering, head tracking, world scale, OpenXR
+  (VDXR / SteamVR / Quest Link), depth submission, comfort options.
+- **You are Jin.** First-person camera at the eyes, a visible full-body avatar driven
+  by VRIK (head + hands + optional trackers), hand collision, physical holsters.
+- **The blade is the interface.** Swings are tracked, not button-mashed. Blocks,
+  parries, deflections and blade interceptions are resolved by real blade-vs-blade
+  contact, then handed to the game's own combat reactions.
+- **The bow is a bow.** Nock, draw length → power, anchor, release, ballistics.
+- **VR-first game design.** Stances become styles with distinct physical mechanics and
+  perks; encounters are re-tuned for roomscale duels; HUD becomes diegetic where possible.
+- **Modern VR features.** Asymmetric per-eye projection, fixed foveated rendering,
+  reprojection, OSR/AFW reconstruction, haptics, calibration, seated/standing modes.
+
+## Non-goals
+
+- No game assets are shipped. You must own Ghost of Tsushima: Director's Cut.
+- No multiplayer, no anti-cheat circumvention (the game has none), no piracy support.
+- No paid distribution. Free mod, MIT source.
+
+## Requirements (target)
+
+| | |
+|---|---|
+| Game | Ghost of Tsushima: Director's Cut (Steam/Epic), build pinned in [docs/BUILDS.md](docs/BUILDS.md) |
+| OS | Windows 10 21H2+ / Windows 11, x64 |
+| Runtime | OpenXR (Virtual Desktop VDXR, SteamVR, Quest Link) |
+| GPU | D3D12, 8 GB+ VRAM (dev box: RX 9070 XT 16 GB) |
+| Headset | Any OpenXR HMD with 6DoF; Index/Touch/Vive controller profiles |
+
+## Build
+
+```powershell
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config Release
+```
+
+Output: `build/bin/Release/tsushimavr.asi` (plus a `tsushimavr.ini` next to it).
+Install for development: Ultimate ASI Loader as `d3d12.dll` in the game folder, then
+`tsushimavr.asi` beside it. The final distribution will use our own proxy DLL
+(see [ADR-0001](docs/ARCHITECTURE.md#adr-0001--loader-strategy)).
+
+## Repository layout
+
+```
+src/common/     logging, ini, sigscan, small utilities (no engine knowledge)
+src/core/       mod lifecycle, config, version/build guards
+src/loader/     ASI entry point (later: d3d12 proxy + export forwarders)
+src/platform/   D3D12 hooks, command recording, resource tracking
+src/xr/         OpenXR session, actions, swapchains, frame loop, haptics
+src/render/     stereo paths (AER/OSR, replay, second view), eye targets, UI layer
+src/game/       Ghost of Tsushima bindings: camera, player, skeleton, combat, input
+src/body/       VRIK, calibration, hand collision, holsters
+src/combat/     swing classifier, blade physics, arbiter, telegraphs, styles
+docs/           roadmap, architecture, combat design, research, risks, RE notes
+tools/          dev scripts (probe, dump, capture helpers)
+res/            default ini
+```
+
+## Roadmap at a glance
+
+| Gate | Meaning | Status |
+|---|---|---|
+| **G0** | Probe DLL loads, camera found and overridable in flat mode | ⬜ |
+| **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | ⬜ |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | ⬜ |
+| **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ |
+| **G4** | Bow + ghost tools physically controlled | ⬜ |
+| **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |
+
+Full detail, estimates and kill criteria: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Documentation
+
+- [Roadmap](docs/ROADMAP.md) — phases, gates, effort, fallbacks
+- [Architecture](docs/ARCHITECTURE.md) — how the pieces fit, reuse map, ADRs
+- [Combat design](docs/COMBAT-DESIGN.md) — physical sword/bow model, styles, enemies
+- [Research](docs/RESEARCH.md) — game facts, reference projects, licenses, techniques
+- [Risks](docs/RISKS.md) — risk register with triggers and mitigations
+- [RE notes](docs/RE-NOTES.md) — signatures, offsets, structures (per game build)
+- [Builds](docs/BUILDS.md) — pinned game builds and compatibility
+
+## Crediting and licenses
+
+Our code is MIT (see [LICENSE](LICENSE)). We adapt MIT-licensed work from:
+
+- [dariulone/cyberpunk-vr-port](https://github.com/dariulone/cyberpunk-vr-port) — OpenXR
+  runtime, OSR reconstruction, haptics, HUD quad, VRIK patterns (MIT).
+- [Syncher-source/wrpuppets-fbt-ik](https://github.com/Syncher-source/wrpuppets-fbt-ik) —
+  engine-independent full-body IK (MIT).
+- [Lyall/GoTFix](https://github.com/Lyall/GoTFix) — Ghost of Tsushima signatures and
+  pattern-scan methodology (MIT).
+- [cursey/safetyhook](https://github.com/cursey/safetyhook) — hooking (BSL-1.0).
+- [Khronos OpenXR-SDK-Source](https://github.com/KhronosGroup/OpenXR-SDK-Source) (Apache-2.0).
+
+GPL projects (OFXR-Bridge, 3Dmigoto, VRto3D) are **reference only** — no code is copied.
+See [docs/RESEARCH.md](docs/RESEARCH.md) for the full license matrix.
+
+Ghost of Tsushima is a trademark of Sony Interactive Entertainment. This is an
+unofficial, non-commercial community mod, not affiliated with Sucker Punch, Nixxes,
+Sony or PlayStation.
+
+<!-- CHANGELOG:BEGIN -->
+<!-- CHANGELOG:END -->

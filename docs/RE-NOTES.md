@@ -1,0 +1,111 @@
+# RE notes
+
+Everything here is tied to the build in [BUILDS.md](BUILDS.md). Signatures are
+findings, not yet production hooks.
+
+## Probe (tsushimavr.asi) — what it observes
+
+- `D3D12CreateDevice` export hook (safetyhook inline), then vtable hooks per
+  interface table.
+- Device: `CreateCommandQueue` (slot 8), `CreateCommandList` (12),
+  `CreateDescriptorHeap` (14), `CreateConstantBufferView` (17),
+  `CreateCommittedResource` (27), `CreatePlacedResource` (29).
+- Queue: `ExecuteCommandLists` (10).
+- Command list (per vtable): `SetGraphicsRoot32BitConstants` (36),
+  `SetGraphicsRootConstantBufferView` (38),
+  `SetGraphicsRootDescriptorTable` (32), `OMSetRenderTargets` (46).
+- Factory: `CreateSwapChain` (10), `CreateSwapChainForHwnd` (15),
+  `CreateSwapChainForComposition` (24). Swapchain: `Present` (8), `Present1` (22).
+
+### Measured at the main menu (1600×900, 160 fps)
+
+```
+devices=2 queues=7 swapchains=1 listVtables=3
+root CBVs: 12 distinct VAs, all inside tracked UPLOAD buffers (cbvUnknown=0)
+root32:    two key groups only (root 0 offset 0, root 1 offset 0)
+tables:    ~66k calls, every GPU handle matched a tracked heap
+descriptor scan: ~1.05M descriptors read, 0 CBV-like (VA in upload map)
+```
+
+Reading descriptor memory directly (`{u64 BufferLocation; u32 SizeInBytes}`)
+found no camera-like descriptor either, so the camera is most likely in a
+DEFAULT-heap buffer (structured buffer / constant buffer copied per frame),
+not in an upload heap.
+
+### Root CBV contents
+
+The 12 root CBVs hold small flag blocks (`1,1,0,0`, `0,0,0,1`, …), not matrices.
+They are per-frame/utility constants.
+
+## GoTFix signatures (commit 55ebc6a, 2024-05-21)
+
+These are for the 2024 build; validate against `v1053.9.0623.1807` before use.
+
+| Feature | Pattern |
+|---|---|
+| Resolution | `89 ?? ?? ?? ?? ?? C1 ?? 03 89 ?? ?? ?? ?? ?? 41 ?? ?? C1 ?? 03` |
+| Letterbox flags | `83 ?? ?? ?? ?? ?? 00 7C ?? 48 ?? ?? 48 ?? ?? FF 90 ?? ?? ?? ?? 84 ??` (+0x9; `rdi+0x75A/0x75B`) |
+| Cutscene FOV | `0F 28 ?? E8 ?? ?? ?? ?? F6 ?? ?? ?? ?? ?? 01` (`xmm6`, radians) |
+| Aspect limit | `89 ?? ?? 84 ?? 74 ?? 84 ?? 74 ?? 48 ?? ?? ?? 48 ?? ?? ?? E8 ?? ?? ?? ??` |
+| FOV slider limit | `74 ?? F3 0F ?? ?? ?? ?? ?? ?? 0F ?? ?? ?? 88 ?? ?? ?? ?? ?? 0F ?? ?? ??` (+0x2; `xmm0`) |
+| Movie name | `F7 ?? ?? ?? ?? ?? 48 ?? ?? ?? 48 ?? ?? ?? 01 00 00 00` (`rsi+0x48` → char* +4) |
+| Movie player | `0F ?? ?? 0F ?? ?? ?? 0F ?? ?? 73 ?? 0F ?? ?? 89 ?? ?? F3 0F ?? ?? F3 0F ?? ??` |
+
+Next step is to scan for these in the current executable and, if the FOV
+pattern still hits, log the registers at that instruction (camera `this` pointer
+is likely in `rcx`/`rdx`).
+
+## Memory scan (camera hunt)
+
+The probe watches `scan.trigger` in the game folder. Creating the file makes a
+background thread scan all writable committed memory for 4×4 matrices with an
+orthonormal 3×3 basis and an affine last row/column; results go to
+`scan_<tick>.txt` as `address|module|m0..m15`.
+
+Protocol:
+
+1. Stand still in gameplay → create `scan.trigger` → `scan_A.txt`.
+2. Turn ~90° with the camera, stand still → `scan.trigger` → `scan_B.txt`.
+3. `python tools/diff_scans.py scan_A.txt scan_B.txt` — the camera view matrix
+   is the address whose basis rotates ~90° while its translation barely moves.
+
+## Open targets
+
+- Camera view/projection storage (DEFAULT heap or game object).
+- Camera write function (post-update hook point).
+- Player transform and skeleton pose buffer.
+- Input path and the game's block/parry entry point.
+- Cutscene/menu state flags (GoTFix's letterbox fields are a start).
+- Pass census: which command lists contain the view-dependent scene passes.
+
+## Camera transform — CONFIRMED (2026-11-21)
+
+Found with the memory scan + an external write test (`tools/poke_matrix.py`).
+
+- Candidate address in the first gameplay session: `0x203C90E81A0` (heap; changes
+  every launch, so a stable pointer chain is required).
+- Writing a +25° yaw into its 3×3 basis (translation row `m12..m14`, orthonormal
+  basis) rotated the **whole view** into Jin's shoulder and up at the sky; a +10°
+  poke on the neighbouring paired matrix (`0x203C90E7EA0`) changed it further.
+  This is live camera state, not a prop.
+- Restoring the original 64 bytes did **not** reset the camera: the rig integrated
+  the written orientation. Recovery requires a save reload/restart — do not poke
+  without expecting to reload.
+- The object sits in a cluster of 4×4 transforms with translations ~
+  `(6360, -675210, 780)` (cm-scale world). Neighbouring matrices are likely the
+  camera rig / paired view matrices; the exact live one still has to be separated
+  from its siblings.
+- Working theory: write an HMD delta onto the game's camera transform **after** its
+  update, and subtract the same delta from the state the game reads back, so the rig
+  does not integrate the VR pose.
+
+### Next probes
+
+1. Pointer scan for the matrix address → stable pointer chain (module + offsets).
+2. Identify the update function that writes the matrix (hardware breakpoint or
+   static xrefs once a stable object base exists).
+3. Test a per-frame write from the probe (held offset, not a one-shot poke) and
+   verify no rig drift.
+4. Repeat with the FOV mid hook (`module+0xA33211`) forced by a cutscene or photo
+   mode to tie the FOV scalar to the same camera object.
+
