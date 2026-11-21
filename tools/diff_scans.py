@@ -44,16 +44,37 @@ def translation(m: list[float]) -> tuple[float, float, float]:
 
 
 def rotation_delta(a: list[float], b: list[float]) -> float:
-    # Angle of R_a^T R_b using the trace of the 3x3 product.
+    # Angle of R_a^T R_b using the trace of the 3x3 product. Normalize the basis
+    # first: scaled matrices (normal matrices, UI) otherwise produce false angles.
+    def normalized(m: list[float]) -> list[float]:
+        rows = [m[0:3], m[4:7], m[8:11]]
+        out = []
+        for row in rows:
+            n = math.sqrt(sum(v * v for v in row)) or 1.0
+            out.extend(v / n for v in row)
+        return out
+
+    na = normalized(a)
+    nb = normalized(b)
+
     def r(m: list[float], i: int, j: int) -> float:
-        return m[i * 4 + j]
+        return m[i * 3 + j]
 
     trace = 0.0
     for i in range(3):
         for k in range(3):
-            trace += r(a, k, i) * r(b, k, i)
+            trace += r(na, k, i) * r(nb, k, i)
     cos_angle = max(-1.0, min(1.0, (trace - 1.0) * 0.5))
     return math.degrees(math.acos(cos_angle))
+
+
+def unit_basis(m: list[float], tolerance: float = 0.01) -> bool:
+    rows = [m[0:3], m[4:7], m[8:11]]
+    for row in rows:
+        n = math.sqrt(sum(v * v for v in row))
+        if abs(n - 1.0) > tolerance:
+            return False
+    return True
 
 
 def main() -> int:
@@ -73,6 +94,8 @@ def main() -> int:
     for address in a.keys() & b.keys():
         module_a, ma = a[address]
         _module_b, mb = b[address]
+        if not unit_basis(ma) or not unit_basis(mb):
+            continue
         rotation = rotation_delta(ma, mb)
         if rotation < args.min_rotation:
             continue

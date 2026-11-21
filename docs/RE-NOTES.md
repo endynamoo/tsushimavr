@@ -205,6 +205,36 @@ If the entry matrix is uninitialized before the builder, mark the base by its
 `rcx` range/shape instead (the palette buffer is a large committed block) and
 verify with a one-shot guard.
 
+## Camera control VERIFIED (2026-11-21, session 3)
+
+The entry/return hook works. Live status in gameplay:
+
+```
+camera: status calls=98960 base=000002CDBC220080 readable=1 like=1
+camera: status calls=99096 base=000002CDBC28C080 readable=1 like=1
+```
+
+Two camera-like bases alternate (double-buffered). Writing `camera_yaw.txt=10`
+and targeting `0x2CDBC28C080` produced:
+
+```
+camera: applied yaw=10.00 to base=000002CDBC28C080 camera=000002CDBC28C2C0
+```
+
+Screenshots during/after show the whole view rotated (Jin moved left in frame)
+and restored at yaw 0. This is usable camera injection for head tracking.
+
+Live controls (next to the DLL):
+
+- `camera_target.txt` — hex base address to modify.
+- `camera_yaw.txt` — degrees; 0 disables.
+- `camera_reset.txt` — clears the candidate list.
+
+Open issue: the target base alternates between two buffers; the next hook
+revision must apply the pose to both (or select dynamically) so every frame is
+consistent.
+
+
 
 
 

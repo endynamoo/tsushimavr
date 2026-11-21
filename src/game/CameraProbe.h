@@ -1,12 +1,13 @@
 #pragma once
 
+#include <string>
+
 namespace tsv::camera {
 
-// Hooks the return site of the transform-batch builder that writes the camera
-// palette (module+0xB2E1BC on build v1053.9.0623.1807). Logs the destination
-// base and, when configured, applies a yaw offset to the camera matrix at
-// base+0x240.
-void Start();
+// Hooks the transform-batch builder that writes the camera palette
+// (module+0xEDEEF0 entry, module+0xB2E1BC return on build v1053.9.0623.1807).
+// Logs candidate palette bases and applies a live yaw offset to a chosen base.
+void Start(const std::wstring& moduleDir);
 void Stop();
 
 }  // namespace tsv::camera

@@ -1115,7 +1115,7 @@ bool Start() {
     patterns::ScanAndHook();
     scan::Start(g_dir);
     guard::Start(g_dir);
-    camera::Start();
+    camera::Start(g_dir);
     Log("probe: armed (frame stats every %d presents)", g_cfg.statsEveryPresents);
     return true;
 }

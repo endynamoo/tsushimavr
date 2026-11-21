@@ -34,3 +34,6 @@ has releases.
   transform batch builder (`module+0xEDEEF0`), called from `module+0xB2E1B7`.
   Full call stack and registers are in `docs/RE-NOTES.md`; the camera entry is
   at `rax+0x240` in the palette.
+- **Camera control verified:** the builder entry/return hook applies a live yaw
+  offset to the camera palette matrix; 10° visibly rotated the whole view and 0°
+  restored it. Two alternating camera bases observed; both must be driven next.

@@ -1,6 +1,13 @@
-// Camera probe: intercept the transform-batch builder return and inspect or
-// modify the camera palette entry. Build-specific offsets are checked against
-// the main module before the hook is installed.
+// Camera probe: intercept the transform-batch builder that writes the camera
+// palette. The builder entry is module+0xEDEEF0 and its destination base is
+// rcx+0x80; the camera entry is at base+0x240. A return hook at
+// module+0xB2E1BC applies a live yaw offset to a chosen base.
+//
+// Live controls (polled every 500 ms, next to the DLL):
+//   camera_target.txt  one hex base address (the palette base to modify)
+//   camera_yaw.txt     one float, degrees (0 disables the write)
+// With no target, the hook only logs unique camera-like palette bases so the
+// right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
 
@@ -9,7 +16,11 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <string>
+#include <thread>
 
 #include <safetyhook.hpp>
 
@@ -18,15 +29,30 @@
 namespace tsv::camera {
 namespace {
 
-// Build v1053.9.0623.1807: return site after the builder call.
-constexpr uintptr_t kBuilderReturn = 0xB2E1BC;
-// Observed destination base + camera entry offset.
+constexpr uintptr_t kBuilderEntry = 0xEDEEF0;   // rcx = destination - 0x80
+constexpr uintptr_t kBuilderReturn = 0xB2E1BC;  // after the builder call
 constexpr uintptr_t kCameraOffset = 0x240;
 
-SafetyHookMid g_hook;
+SafetyHookMid g_entryHook;
+SafetyHookMid g_returnHook;
 std::atomic<bool> g_installed{false};
+
+thread_local uintptr_t t_base = 0;
+
+std::atomic<uintptr_t> g_targetBase{0};
+std::atomic<float> g_yaw{0.0f};
+std::atomic<bool> g_controlRunning{false};
+std::thread g_controlThread;
+std::wstring g_dir;
+
 std::atomic<uint64_t> g_calls{0};
-std::atomic<uint64_t> g_lastLog{0};
+std::atomic<uint64_t> g_lastWriteLog{0};
+std::atomic<uint64_t> g_lastStatusLog{0};
+
+// Unique camera-like bases logged for choosing a target.
+constexpr int kMaxLogged = 128;
+uintptr_t g_logged[kMaxLogged]{};
+std::atomic<int> g_loggedCount{0};
 
 bool ReadMatrix(uintptr_t address, float out[16]) {
     __try {
@@ -46,69 +72,218 @@ bool WriteMatrix(uintptr_t address, const float values[16]) {
     }
 }
 
-void ApplyYaw(float values[16], float degrees) {
+bool CameraLike(const float m[16]) {
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(m[i]) || std::fabs(m[i]) > 1.0e7f) {
+            return false;
+        }
+    }
+    // Affine: bottom row 0,0,0,1 (row-major) or bottom column 0,0,0,1.
+    const bool rowAffine = std::fabs(m[12]) < 0.01f && std::fabs(m[13]) < 0.01f &&
+                           std::fabs(m[14]) < 0.01f && std::fabs(m[15] - 1.0f) < 0.01f;
+    const bool colAffine = std::fabs(m[3]) < 0.01f && std::fabs(m[7]) < 0.01f &&
+                           std::fabs(m[11]) < 0.01f && std::fabs(m[15] - 1.0f) < 0.01f;
+    if (!rowAffine && !colAffine) {
+        return false;
+    }
+    const auto len = [](float x, float y, float z) {
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    const float n0 = len(m[0], m[1], m[2]);
+    const float n1 = len(m[4], m[5], m[6]);
+    const float n2 = len(m[8], m[9], m[10]);
+    if (std::fabs(n0 - 1.0f) > 0.1f || std::fabs(n1 - 1.0f) > 0.1f ||
+        std::fabs(n2 - 1.0f) > 0.1f) {
+        return false;
+    }
+    const auto dot = [](float ax, float ay, float az, float bx, float by, float bz) {
+        return ax * bx + ay * by + az * bz;
+    };
+    if (std::fabs(dot(m[0], m[1], m[2], m[4], m[5], m[6])) > 0.1f ||
+        std::fabs(dot(m[0], m[1], m[2], m[8], m[9], m[10])) > 0.1f ||
+        std::fabs(dot(m[4], m[5], m[6], m[8], m[9], m[10])) > 0.1f) {
+        return false;
+    }
+    const float sum = std::fabs(m[0]) + std::fabs(m[1]) + std::fabs(m[2]) +
+                      std::fabs(m[4]) + std::fabs(m[5]) + std::fabs(m[6]);
+    return sum > 0.05f;
+}
+
+void ApplyYaw(float m[16], float degrees) {
     const float angle = degrees * 3.14159265358979f / 180.0f;
     const float c = std::cos(angle);
     const float s = std::sin(angle);
     for (int i = 0; i < 3; ++i) {
-        const float x = values[i * 4];
-        const float y = values[i * 4 + 1];
-        values[i * 4] = c * x - s * y;
-        values[i * 4 + 1] = s * x + c * y;
+        const float x = m[i * 4];
+        const float y = m[i * 4 + 1];
+        m[i * 4] = c * x - s * y;
+        m[i * 4 + 1] = s * x + c * y;
     }
+}
+
+bool AlreadyLogged(uintptr_t base) {
+    const int count = g_loggedCount.load(std::memory_order_relaxed);
+    for (int i = 0; i < count; ++i) {
+        if (g_logged[i] == base) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void LogCameraBase(uintptr_t base, const float m[16]) {
+    if (AlreadyLogged(base)) {
+        return;
+    }
+    const int slot = g_loggedCount.fetch_add(1);
+    if (slot >= kMaxLogged) {
+        g_loggedCount.store(kMaxLogged);
+        return;
+    }
+    g_logged[slot] = base;
+    Log("camera: candidate base=%p camera=%p t=(%.2f,%.2f,%.2f)", reinterpret_cast<void*>(base),
+        reinterpret_cast<void*>(base + kCameraOffset), m[12], m[13], m[14]);
+}
+
+void OnBuilderEntry(SafetyHookContext& ctx) {
+    t_base = static_cast<uintptr_t>(ctx.rcx) + 0x80;
 }
 
 void OnBuilderReturn(SafetyHookContext& ctx) {
     ++g_calls;
-    const uintptr_t base = static_cast<uintptr_t>(ctx.rax);
+    const uintptr_t base = t_base;
     if (!base) {
         return;
     }
     const uintptr_t camera = base + kCameraOffset;
+    float matrix[16]{};
+    const bool readable = ReadMatrix(camera, matrix);
+    const bool cameraLike = readable && CameraLike(matrix);
 
     const uint64_t now = GetTickCount64();
-    if (now - g_lastLog.load(std::memory_order_relaxed) >= 1000) {
-        g_lastLog.store(now, std::memory_order_relaxed);
-        float matrix[16]{};
-        if (ReadMatrix(camera, matrix)) {
-            Log("camera: base=%p camera=%p calls=%llu m=[%.4f %.4f %.4f %.4f | "
-                "%.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f]",
-                reinterpret_cast<void*>(base), reinterpret_cast<void*>(camera),
-                static_cast<unsigned long long>(g_calls.load()),
-                matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6],
-                matrix[7], matrix[8], matrix[9], matrix[10], matrix[11], matrix[12],
-                matrix[13], matrix[14], matrix[15]);
+    if (now - g_lastStatusLog.load(std::memory_order_relaxed) >= 1000) {
+        g_lastStatusLog.store(now, std::memory_order_relaxed);
+        Log("camera: status calls=%llu base=%p readable=%d like=%d "
+            "m=[%.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f]",
+            static_cast<unsigned long long>(g_calls.load()), reinterpret_cast<void*>(base),
+            readable ? 1 : 0, cameraLike ? 1 : 0, matrix[0], matrix[1], matrix[2], matrix[3],
+            matrix[4], matrix[5], matrix[6], matrix[7]);
+    }
+
+    if (!cameraLike) {
+        return;
+    }
+
+    const uintptr_t target = g_targetBase.load(std::memory_order_relaxed);
+    if (!target) {
+        LogCameraBase(base, matrix);
+        return;
+    }
+    if (base != target) {
+        return;
+    }
+
+    const float yaw = g_yaw.load(std::memory_order_relaxed);
+    if (yaw == 0.0f) {
+        return;
+    }
+    ApplyYaw(matrix, yaw);
+    if (WriteMatrix(camera, matrix)) {
+        const uint64_t now = GetTickCount64();
+        if (now - g_lastWriteLog.load(std::memory_order_relaxed) >= 1000) {
+            g_lastWriteLog.store(now, std::memory_order_relaxed);
+            Log("camera: applied yaw=%.2f to base=%p camera=%p", yaw,
+                reinterpret_cast<void*>(base), reinterpret_cast<void*>(camera));
+        }
+    }
+}
+
+uintptr_t ReadHexFile(const std::wstring& path) {
+    std::ifstream file(path);
+    if (!file) {
+        return 0;
+    }
+    std::string text;
+    std::getline(file, text);
+    if (text.empty()) {
+        return 0;
+    }
+    return static_cast<uintptr_t>(std::strtoull(text.c_str(), nullptr, 0));
+}
+
+float ReadFloatFile(const std::wstring& path) {
+    std::ifstream file(path);
+    if (!file) {
+        return 0.0f;
+    }
+    float value = 0.0f;
+    file >> value;
+    return value;
+}
+
+void ControlThread() {
+    const std::wstring targetPath = g_dir + L"camera_target.txt";
+    const std::wstring yawPath = g_dir + L"camera_yaw.txt";
+    const std::wstring resetPath = g_dir + L"camera_reset.txt";
+    while (g_controlRunning.load(std::memory_order_relaxed)) {
+        if (GetFileAttributesW(resetPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            g_loggedCount.store(0, std::memory_order_relaxed);
+            DeleteFileW(resetPath.c_str());
+            Log("camera: reset candidate list");
+        }
+        const uintptr_t target = ReadHexFile(targetPath);
+        const float yaw = ReadFloatFile(yawPath);
+        const uintptr_t previous = g_targetBase.exchange(target);
+        const float previousYaw = g_yaw.exchange(yaw);
+        if (target != previous || yaw != previousYaw) {
+            Log("camera: control target=%p yaw=%.2f", reinterpret_cast<void*>(target), yaw);
+        }
+        for (int i = 0; i < 5 && g_controlRunning.load(std::memory_order_relaxed); ++i) {
+            Sleep(100);
         }
     }
 }
 
 }  // namespace
 
-void Start() {
+void Start(const std::wstring& moduleDir) {
     if (g_installed.load()) {
         return;
     }
+    g_dir = moduleDir;
     HMODULE module = GetModuleHandleW(nullptr);
     if (!module) {
         return;
     }
     auto* base = reinterpret_cast<uint8_t*>(module);
-    auto* target = base + kBuilderReturn;
-    g_hook = safetyhook::create_mid(target, &OnBuilderReturn);
-    if (g_hook) {
-        g_installed.store(true);
-        Log("camera: builder-return hook installed at %p (module+0x%llX)", target,
-            static_cast<unsigned long long>(kBuilderReturn));
-    } else {
-        Log("camera: builder-return hook FAILED at %p", target);
+
+    g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
+    g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
+    if (!g_entryHook || !g_returnHook) {
+        Log("camera: hook installation FAILED (entry=%d return=%d)", bool(g_entryHook),
+            bool(g_returnHook));
+        return;
     }
+
+    g_controlRunning.store(true);
+    g_controlThread = std::thread(ControlThread);
+    g_installed.store(true);
+    Log("camera: hooks at module+0x%llX / +0x%llX; controls camera_target.txt / "
+        "camera_yaw.txt in %ls",
+        static_cast<unsigned long long>(kBuilderEntry),
+        static_cast<unsigned long long>(kBuilderReturn), moduleDir.c_str());
 }
 
 void Stop() {
     if (!g_installed.exchange(false)) {
         return;
     }
-    g_hook = {};
+    g_controlRunning.store(false);
+    if (g_controlThread.joinable()) {
+        g_controlThread.join();
+    }
+    g_returnHook = {};
+    g_entryHook = {};
 }
 
 }  // namespace tsv::camera
