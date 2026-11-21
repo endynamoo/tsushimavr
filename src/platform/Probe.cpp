@@ -577,7 +577,6 @@ void ScanUploadsForCamera() {
 }
 
 void LogStats() {
-    ScanUploadsForCamera();
     const uint64_t presents = g_presents.load();
     const uint64_t last = g_presentsAtLastStats.exchange(presents);
     const uint64_t now = GetTickCount64();
