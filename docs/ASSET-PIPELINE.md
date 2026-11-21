@@ -34,9 +34,14 @@ Unpacking done! | 2371 of 2371 Files Exported
 - `game.sprig.texmeshman` (108 MB texture mesh database)
 - 2202 `.xpps` files
 
-The Blender toolkit expects `hero.xpps` next to the `.xmesh`. That file was not in
-`misc_g` or `misc_i`; `gapack_misc_c` extraction is in progress. Once located, copy
-`hero.xpps` and `game.sprig.texmeshman` next to the chosen `hero_body_*.xmesh`.
+**`hero.xpps` was located in `gapack_misc_h.psarc`** (23.8 MB) and copied next to
+the hero meshes with `game.sprig.texmeshman`:
+
+```
+C:\Apps\_tools\got_meshes\meshes\hero.xpps
+C:\Apps\_tools\got_meshes\meshes\game.sprig.texmeshman
+```
+
 
 ## Next
 
