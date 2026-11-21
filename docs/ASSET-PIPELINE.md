@@ -43,11 +43,36 @@ C:\Apps\_tools\got_meshes\meshes\game.sprig.texmeshman
 ```
 
 
+## Blender import — verified
+
+Blender 4.5.3 extracted to `C:\Apps\blender-4.5.3-windows-x64`.
+
+Headless import (toolkit called directly, textures skipped because the UI
+properties were not registered):
+
+```
+HERO_IMPORT: hero_body_torso.xmesh => SUCCESS: Imported 5
+HERO_IMPORT: hero_body_chest.xmesh => SUCCESS: Imported 5
+HERO_IMPORT: hero_body_legs.xmesh => SUCCESS: Imported 5
+HERO_IMPORT: hero_body_lowerbody.xmesh => SUCCESS: Imported 5
+HERO_IMPORT: hero_body_hands.xmesh => SUCCESS: Imported 5
+HERO_IMPORT: hero_head.xmesh => SUCCESS: Imported 30
+HERO_IMPORT: saved C:\Apps\_tools\hero_full.blend
+HERO_IMPORT: hidden head objects [... 31 objects ...]
+HERO_IMPORT: saved C:\Apps\_tools\hero_firstperson.blend
+```
+
+Output files are 20.4 MB each. The first-person variant hides the entire
+`hero_head` collection, including `GhostArmature.005` and its 30 head meshes.
+
+Script: `C:\Apps\_tools\build_hero.py`.
+
 ## Next
 
-1. Unzip Blender and enable `got_toolkit` as an add-on.
-2. Copy `hero.xpps` + `game.sprig.texmeshman` beside the hero mesh.
-3. Import `hero_body_torso.xmesh` (and head/legs/arms) headless, save a `.blend`.
-4. Remove/hide the head submesh for first-person; keep a separate full-head model
-   for cutscenes.
-5. Export/inject the edited mesh, or use the imported mesh for the VR body proxy.
+1. Re-run the import with the toolkit UI properties registered so materials and
+   textures apply.
+2. Export the body mesh as GLB/OBJ for the VR body proxy (or inject the edited
+   mesh back into the game with MeshHooker).
+3. Replace the line body with the real Jin mesh in first-person, and keep
+   `hero_full.blend` for cutscenes.
+
