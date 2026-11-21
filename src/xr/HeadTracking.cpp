@@ -89,6 +89,7 @@ bool g_handPoseEver[2] = {false, false};
 std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
+std::atomic<bool> g_projectionMode{false};
 std::atomic<bool> g_letterbox{false};
 float g_headCenter[3] = {0.0f, 0.0f, 0.0f};
 bool g_headCentered = false;
@@ -419,6 +420,15 @@ void PollActions(XrTime time) {
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;
     input::Update(pad);
+
+    static bool previousBothGrips = false;
+    const bool bothGrips = pad.leftShoulder && pad.rightShoulder;
+    if (bothGrips && !previousBothGrips) {
+        const bool next = !g_projectionMode.load(std::memory_order_relaxed);
+        g_projectionMode.store(next, std::memory_order_relaxed);
+        Log("xr: projection mode %s", next ? "ON" : "OFF");
+    }
+    previousBothGrips = bothGrips;
 
     static uint64_t lastPoseLog = 0;
     const uint64_t now = GetTickCount64();
@@ -1010,13 +1020,10 @@ bool FirstPersonMode() {
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
-        const bool enabled =
-            GetFileAttributesW((g_exeDir + L"first_person.txt").c_str()) !=
-            INVALID_FILE_ATTRIBUTES;
         const bool gameplay =
             GetFileAttributesW((g_exeDir + L"camera_target.txt").c_str()) !=
             INVALID_FILE_ATTRIBUTES;
-        mode = enabled && gameplay;
+        mode = g_projectionMode.load(std::memory_order_relaxed) && gameplay;
     }
     return mode;
 }
