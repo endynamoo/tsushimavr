@@ -80,6 +80,9 @@ XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<float> g_handPosition[2][3] = {};
 std::atomic<float> g_handOrientation[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
+std::atomic<float> g_headPosition[3] = {};
+std::atomic<float> g_headOrientation[4] = {};
+std::atomic<bool> g_headPoseValid{false};
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
@@ -384,6 +387,7 @@ bool CreateBlitPipeline() {
 cbuffer Overlay : register(b1) {
     float4 hand;
     float4 sword;
+    float4 arms[4];
     float4 cameraPosition;
     float4 cameraOrientation;
     float4 tanFov;
@@ -431,6 +435,17 @@ float4 PSMain(VSOut input) : SV_Target {
 
     float4 color = source.Sample(linearSampler, input.uv);
     float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
+    for (int arm = 0; arm < 4; ++arm) {
+        if (arms[arm].x > -1.5) {
+            float2 ab = arms[arm].zw - arms[arm].xy;
+            float len2 = max(dot(ab, ab), 1e-6);
+            float t = saturate(dot(ndc - arms[arm].xy, ab) / len2);
+            float d = length(ndc - (arms[arm].xy + ab * t));
+            if (d < 0.009) {
+                color = float4(0.2, 0.8, 1.0, 1.0);
+            }
+        }
+    }
     if (hand.z > 0.5) {
         if (distance(ndc, hand.xy) < 0.035) {
             color = float4(0.15, 1.0, 0.35, 1.0);
@@ -488,7 +503,7 @@ float4 PSMain(VSOut input) : SV_Target {
     parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 1;
-    parameter[1].Constants.Num32BitValues = 21;
+    parameter[1].Constants.Num32BitValues = 37;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_STATIC_SAMPLER_DESC sampler{};
@@ -852,12 +867,109 @@ bool ProjectPoint(const XrView& view, const float point[3], float out[2]) {
     return true;
 }
 
+void AddArmSegments(const XrView& view, float data[37]) {
+    float headPosition[3]{};
+    float headOrientation[4]{};
+    if (!xr::HeadPose(headPosition, headOrientation)) {
+        return;
+    }
+    using namespace DirectX;
+    const XMVECTOR headRotation =
+        XMVectorSet(headOrientation[0], headOrientation[1], headOrientation[2],
+                    headOrientation[3]);
+    const XMVECTOR right =
+        XMVector3Rotate(XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), headRotation);
+    const XMVECTOR up =
+        XMVector3Rotate(XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), headRotation);
+    const float head[3] = {headPosition[0], headPosition[1], headPosition[2]};
+    const float rightV[3] = {XMVectorGetX(right), XMVectorGetY(right), XMVectorGetZ(right)};
+    const float upV[3] = {XMVectorGetX(up), XMVectorGetY(up), XMVectorGetZ(up)};
+
+    constexpr float kUpper = 0.28f;
+    constexpr float kForearm = 0.26f;
+    for (int hand = 0; hand < 2; ++hand) {
+        float handPosition[3]{};
+        float handOrientation[4]{};
+        if (!xr::HandPose(hand, handPosition, handOrientation)) {
+            continue;
+        }
+        const float side = hand == 0 ? -1.0f : 1.0f;
+        float shoulder[3] = {
+            head[0] + rightV[0] * side * 0.18f - upV[0] * 0.15f,
+            head[1] + rightV[1] * side * 0.18f - upV[1] * 0.15f,
+            head[2] + rightV[2] * side * 0.18f - upV[2] * 0.15f};
+
+        float delta[3] = {handPosition[0] - shoulder[0], handPosition[1] - shoulder[1],
+                          handPosition[2] - shoulder[2]};
+        float distance = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] +
+                                   delta[2] * delta[2]);
+        const float minReach = 0.12f;
+        const float maxReach = kUpper + kForearm - 0.01f;
+        if (distance < minReach) {
+            distance = minReach;
+        } else if (distance > maxReach) {
+            distance = maxReach;
+        }
+        const float inv = 1.0f / distance;
+        const float dir[3] = {delta[0] * inv, delta[1] * inv, delta[2] * inv};
+        const float along =
+            (kUpper * kUpper - kForearm * kForearm + distance * distance) /
+            (2.0f * distance);
+        const float bend =
+            std::sqrt(std::max(0.0f, kUpper * kUpper - along * along));
+        float pole[3] = {upV[0] - dir[0] * (upV[0] * dir[0] + upV[1] * dir[1] +
+                                            upV[2] * dir[2]),
+                         upV[1] - dir[1] * (upV[0] * dir[0] + upV[1] * dir[1] +
+                                            upV[2] * dir[2]),
+                         upV[2] - dir[2] * (upV[0] * dir[0] + upV[1] * dir[1] +
+                                            upV[2] * dir[2])};
+        float poleLength =
+            std::sqrt(pole[0] * pole[0] + pole[1] * pole[1] + pole[2] * pole[2]);
+        if (poleLength < 0.001f) {
+            pole[0] = 0.0f;
+            pole[1] = -1.0f;
+            pole[2] = 0.0f;
+            poleLength = 1.0f;
+        }
+        pole[0] /= poleLength;
+        pole[1] /= poleLength;
+        pole[2] /= poleLength;
+        const float elbow[3] = {shoulder[0] + dir[0] * along - pole[0] * bend,
+                               shoulder[1] + dir[1] * along - pole[1] * bend,
+                               shoulder[2] + dir[2] * along - pole[2] * bend};
+
+        float shoulderNdc[2]{};
+        float elbowNdc[2]{};
+        float handNdc[2]{};
+        if (!ProjectPoint(view, shoulder, shoulderNdc) ||
+            !ProjectPoint(view, elbow, elbowNdc) ||
+            !ProjectPoint(view, handPosition, handNdc)) {
+            continue;
+        }
+        const int base = 8 + hand * 8;
+        data[base + 0] = shoulderNdc[0];
+        data[base + 1] = shoulderNdc[1];
+        data[base + 2] = elbowNdc[0];
+        data[base + 3] = elbowNdc[1];
+        data[base + 4] = elbowNdc[0];
+        data[base + 5] = elbowNdc[1];
+        data[base + 6] = handNdc[0];
+        data[base + 7] = handNdc[1];
+    }
+}
+
 void SetOverlayConstants(const XrView& view, bool panelMode) {
-    float data[21]{};
+    float data[37]{};
     data[4] = -2.0f;
     data[5] = -2.0f;
     data[6] = -2.0f;
     data[7] = -2.0f;
+    for (int i = 0; i < 4; ++i) {
+        data[8 + i * 4] = -2.0f;
+        data[9 + i * 4] = -2.0f;
+        data[10 + i * 4] = -2.0f;
+        data[11 + i * 4] = -2.0f;
+    }
 
     float position[3]{};
     float orientation[4]{};
@@ -888,23 +1000,33 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
         }
     }
 
+    AddArmSegments(view, data);
+
     using namespace DirectX;
     const XrPosef& pose = view.pose;
     const XrFovf& fov = view.fov;
-    data[8] = pose.position.x;
-    data[9] = pose.position.y;
-    data[10] = pose.position.z;
-    data[11] = 0.0f;
-    data[12] = pose.orientation.x;
-    data[13] = pose.orientation.y;
-    data[14] = pose.orientation.z;
-    data[15] = pose.orientation.w;
-    data[16] = std::tan(fov.angleLeft);
-    data[17] = std::tan(fov.angleRight);
-    data[18] = std::tan(fov.angleDown);
-    data[19] = std::tan(fov.angleUp);
-    data[20] = panelMode ? 1.0f : 0.0f;
-    g_list->SetGraphicsRoot32BitConstants(1, 21, data, 0);
+    data[24] = pose.position.x;
+    data[25] = pose.position.y;
+    data[26] = pose.position.z;
+    data[27] = 0.0f;
+    data[28] = pose.orientation.x;
+    data[29] = pose.orientation.y;
+    data[30] = pose.orientation.z;
+    data[31] = pose.orientation.w;
+    data[32] = std::tan(fov.angleLeft);
+    data[33] = std::tan(fov.angleRight);
+    data[34] = std::tan(fov.angleDown);
+    data[35] = std::tan(fov.angleUp);
+    data[36] = panelMode ? 1.0f : 0.0f;
+    static uint64_t lastOverlayLog = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastOverlayLog >= 1000) {
+        lastOverlayLog = now;
+        Log("vr: overlay hand=(%.2f,%.2f,on=%.0f) arm0=(%.2f,%.2f)->(%.2f,%.2f) panel=%d",
+            data[0], data[1], data[2], data[8], data[9], data[10], data[11],
+            panelMode ? 1 : 0);
+    }
+    g_list->SetGraphicsRoot32BitConstants(1, 37, data, 0);
 }
 
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
@@ -1649,6 +1771,14 @@ void ThreadMain() {
                 q.z /= length;
                 UpdateOrientation(q);
             }
+            g_headPosition[0].store(views[0].pose.position.x, std::memory_order_relaxed);
+            g_headPosition[1].store(views[0].pose.position.y, std::memory_order_relaxed);
+            g_headPosition[2].store(views[0].pose.position.z, std::memory_order_relaxed);
+            g_headOrientation[0].store(views[0].pose.orientation.x, std::memory_order_relaxed);
+            g_headOrientation[1].store(views[0].pose.orientation.y, std::memory_order_relaxed);
+            g_headOrientation[2].store(views[0].pose.orientation.z, std::memory_order_relaxed);
+            g_headOrientation[3].store(views[0].pose.orientation.w, std::memory_order_relaxed);
+            g_headPoseValid.store(true, std::memory_order_relaxed);
         }
 
         bool rendered = false;
@@ -1799,6 +1929,19 @@ bool HandPose(int hand, float position[3], float orientation[4]) {
     orientation[1] = g_handOrientation[hand][1].load(std::memory_order_relaxed);
     orientation[2] = g_handOrientation[hand][2].load(std::memory_order_relaxed);
     orientation[3] = g_handOrientation[hand][3].load(std::memory_order_relaxed);
+    return true;
+}
+
+bool HeadPose(float position[3], float orientation[4]) {
+    if (!g_headPoseValid.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        position[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    }
+    for (int i = 0; i < 4; ++i) {
+        orientation[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    }
     return true;
 }
 
