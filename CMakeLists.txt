@@ -17,6 +17,7 @@ add_library(tsushimavr SHARED
     src/common/Ini.cpp
     src/platform/Probe.cpp
     src/platform/MemoryScan.cpp
+    src/platform/PageGuard.cpp
     src/platform/PatternScan.cpp
     externals/safetyhook/safetyhook.cpp
     externals/safetyhook/Zydis.c

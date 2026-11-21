@@ -29,6 +29,7 @@
 #include "common/Ini.h"
 #include "common/Log.h"
 #include "platform/MemoryScan.h"
+#include "platform/PageGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
 
@@ -1112,11 +1113,13 @@ bool Start() {
     DumpModules();
     patterns::ScanAndHook();
     scan::Start(g_dir);
+    guard::Start(g_dir);
     Log("probe: armed (frame stats every %d presents)", g_cfg.statsEveryPresents);
     return true;
 }
 
 void Shutdown() {
+    guard::Stop();
     scan::Stop();
     if (g_deviceExportHooked) {
         g_createDeviceHook = {};
