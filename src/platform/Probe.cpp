@@ -534,32 +534,50 @@ void ScanUploadsForCamera() {
             (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
             continue;
         }
-        const size_t limit = static_cast<size_t>(std::min<uint64_t>(buffer.size, 1 << 20));
-        for (size_t offset = 0; offset + 64 <= limit; offset += 16) {
-            const float* m = reinterpret_cast<const float*>(buffer.cpu + offset);
-            const float rl = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
-            const float ul = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
-            const float fl = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
-            if (std::fabs(rl - 1.0f) > 0.02f || std::fabs(ul - 1.0f) > 0.02f ||
-                std::fabs(fl - 1.0f) > 0.02f) {
+        const uintptr_t start = reinterpret_cast<uintptr_t>(buffer.cpu);
+        const uintptr_t end = start + static_cast<size_t>(std::min<uint64_t>(buffer.size, 1 << 20));
+        uintptr_t cursor = start;
+        while (cursor + 64 <= end) {
+            MEMORY_BASIC_INFORMATION region{};
+            if (!VirtualQuery(reinterpret_cast<void*>(cursor), &region, sizeof(region))) {
+                break;
+            }
+            const uintptr_t regionEnd =
+                reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
+            const uintptr_t scanEnd = std::min<uintptr_t>(end, regionEnd);
+            if (region.State != MEM_COMMIT ||
+                (region.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
+                cursor = scanEnd;
                 continue;
             }
-            const float rr = std::fabs(m[0] * sx + m[1] * sy + m[2] * sz);
-            const float uu = std::fabs(m[4] * tx + m[5] * ty + m[6] * tz);
-            const float ff = std::fabs(m[8] * wx + m[9] * wy + m[10] * wz);
-            if (rr > 0.90f && uu > 0.90f && ff > 0.90f) {
-                if (logged.fetch_add(1) < 64) {
-                    Log("upload: camera basis va=%p off=0x%zX t=(%.2f,%.2f,%.2f) "
-                        "dots=%.2f/%.2f/%.2f",
-                        reinterpret_cast<void*>(base + offset), offset, m[12], m[13], m[14],
-                        rr, uu, ff);
+            for (uintptr_t p = cursor; p + 64 <= scanEnd; p += 16) {
+                const float* m = reinterpret_cast<const float*>(p);
+                const float rl = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+                const float ul = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+                const float fl = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+                if (std::fabs(rl - 1.0f) > 0.02f || std::fabs(ul - 1.0f) > 0.02f ||
+                    std::fabs(fl - 1.0f) > 0.02f) {
+                    continue;
+                }
+                const float rr = std::fabs(m[0] * sx + m[1] * sy + m[2] * sz);
+                const float uu = std::fabs(m[4] * tx + m[5] * ty + m[6] * tz);
+                const float ff = std::fabs(m[8] * wx + m[9] * wy + m[10] * wz);
+                if (rr > 0.90f && uu > 0.90f && ff > 0.90f) {
+                    if (logged.fetch_add(1) < 64) {
+                        Log("upload: camera basis va=%p off=0x%zX t=(%.2f,%.2f,%.2f) "
+                            "dots=%.2f/%.2f/%.2f",
+                            reinterpret_cast<void*>(base + (p - start)), p - start, m[12],
+                            m[13], m[14], rr, uu, ff);
+                    }
                 }
             }
+            cursor = scanEnd;
         }
     }
 }
 
 void LogStats() {
+    ScanUploadsForCamera();
     const uint64_t presents = g_presents.load();
     const uint64_t last = g_presentsAtLastStats.exchange(presents);
     const uint64_t now = GetTickCount64();

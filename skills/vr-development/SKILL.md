@@ -33,6 +33,34 @@ The OpenXR injection pattern is engine-agnostic: the same probe → camera → c
    entry `+0x240`.
 6. Read-modify-write the camera **after** the game's update, then let rendering consume it.
 
+### Ghidra targeted decompile (use before in-game probing)
+
+Ghidra is faster than guessing at game structs if you keep it targeted:
+
+- Ghidra 12.2 needs **JDK 25+**; set `JAVA_HOME` before `analyzeHeadless`.
+- Do **not** run full auto-analysis on a 25–30 MB game exe: it OOMs and spends minutes
+  decoding unrelated code. Import with `-noanalysis`.
+- Map a module offset to its real function with the PE exception directory (`.pdata`,
+  `RUNTIME_FUNCTION` table), not by guessing from a page-guard RIP. `pefile` gives
+  `BeginAddress..EndAddress`; decompile at `BeginAddress`.
+- Scripts live in `tools/ghidra/`: `DumpAt.java` decompiles one offset, `DumpCallers.java`
+  prints the containing function and its callers. Run:
+  `analyzeHeadless <proj> <name> -process <exe> -noanalysis -scriptPath tools/ghidra -postScript DumpCallers.java 0xB2E1BC 0xEDF068 0xAB3C3E`
+- Mid-function addresses decompile as register soup; always walk to the containing
+  function and its callers first.
+- GoT function map from `.pdata`: `0xEDEEF0` builder entry (tiny wrapper), parent
+  `0xEDEF12..0xEDF1FD`; `0xB2E09D..0xB2E1D8` is the caller that does
+  `call 0xEDEEF0`; `0xAB38A0..0xAB3E3C` contains the palette read at `0xAB3C3E`.
+- Record offsets and the exe hash together; every game patch shifts them.
+
+### Camera matrix layout gotcha
+
+The GoT palette is a **column-vector camera-to-world** matrix: columns are
+right/up/forward and **translation is column 3** — `m[3], m[7], m[11]` (and `m[15]`).
+Writing `m[12..14]` looks right in logs (it is the fourth *row*) but does nothing to the
+camera; yaw on the basis works while boom/eye offsets appear ignored. Confirm with a
+page guard and a visible full-scene shift before building on a matrix.
+
 ### Pose application rules
 
 - **Never double-apply the HMD pose.** If the game camera is driven by HMD yaw/position,

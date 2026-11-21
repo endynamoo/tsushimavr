@@ -219,13 +219,13 @@ void OnRenderCamera(SafetyHookContext& ctx) {
     if (boom == 0.0f && eyeHeight == 0.0f) {
         return;
     }
-    matrix[12] += matrix[2] * boom;
-    matrix[13] += matrix[6] * boom;
-    matrix[14] += matrix[10] * boom;
+    matrix[3] += matrix[2] * boom;
+    matrix[7] += matrix[6] * boom;
+    matrix[11] += matrix[10] * boom;
     if (eyeHeight != 0.0f) {
-        matrix[12] += matrix[4] * eyeHeight;
-        matrix[13] += matrix[5] * eyeHeight;
-        matrix[14] += matrix[6] * eyeHeight;
+        matrix[3] += matrix[1] * eyeHeight;
+        matrix[7] += matrix[5] * eyeHeight;
+        matrix[11] += matrix[9] * eyeHeight;
     }
     WriteMatrix(address, matrix);
     static uint64_t lastLog = 0;
@@ -361,9 +361,9 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     if (xr::StereoEnabled()) {
         const int eye = xr::CurrentEye();        const float sign = eye == 0 ? -1.0f : 1.0f;
         const float halfIpd = xr::StereoHalfIpd();
-        matrix[12] += matrix[0] * sign * halfIpd;
-        matrix[13] += matrix[1] * sign * halfIpd;
-        matrix[14] += matrix[2] * sign * halfIpd;
+        matrix[3] += matrix[0] * sign * halfIpd;
+        matrix[7] += matrix[1] * sign * halfIpd;
+        matrix[11] += matrix[2] * sign * halfIpd;
         // Toe-in: separate camera orientations for the two eyes. The rig uses the
         // palette orientation even when it recomputes the position, so this is the
         // reliable per-eye camera delta.
@@ -384,15 +384,15 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     if (boom != 0.0f) {
         // Move toward the third-person look target along the camera's forward
         // axis; positive values push the camera into Jin's head region.
-        matrix[12] += matrix[2] * boom;
-        matrix[13] += matrix[6] * boom;
-        matrix[14] += matrix[10] * boom;
+        matrix[3] += matrix[2] * boom;
+        matrix[7] += matrix[6] * boom;
+        matrix[11] += matrix[10] * boom;
     }
     const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
     if (firstPerson && eyeHeight != 0.0f) {
-        matrix[12] += matrix[4] * eyeHeight;
-        matrix[13] += matrix[5] * eyeHeight;
-        matrix[14] += matrix[6] * eyeHeight;
+        matrix[3] += matrix[1] * eyeHeight;
+        matrix[7] += matrix[5] * eyeHeight;
+        matrix[11] += matrix[9] * eyeHeight;
     }
     if (WriteMatrix(camera, matrix)) {
         const uint64_t now = GetTickCount64();
@@ -594,3 +594,4 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
