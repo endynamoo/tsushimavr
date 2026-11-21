@@ -531,6 +531,9 @@ cbuffer Overlay : register(b1) {
     float4 tanFov;
     float panelMode;
 };
+cbuffer Body : register(b2) {
+    float4 body[4];
+};
 Texture2D<float4> source : register(t0);
 SamplerState linearSampler : register(s0);
 
@@ -595,6 +598,17 @@ float4 PSMain(VSOut input) : SV_Target {
             }
         }
     }
+    for (int limb = 0; limb < 4; ++limb) {
+        if (body[limb].x > -1.5) {
+            float2 ab = body[limb].zw - body[limb].xy;
+            float len2 = max(dot(ab, ab), 1e-6);
+            float t = saturate(dot(ndc - body[limb].xy, ab) / len2);
+            float d = length(ndc - (body[limb].xy + ab * t));
+            if (d < 0.009) {
+                color = float4(0.4, 1.0, 0.5, 1.0);
+            }
+        }
+    }
     if (target.x > -1.5) {
         float2 ab = target.zw - target.xy;
         float len2 = max(dot(ab, ab), 1e-6);
@@ -654,7 +668,7 @@ float4 PSMain(VSOut input) : SV_Target {
     range.RegisterSpace = 0;
     range.OffsetInDescriptorsFromTableStart = 0;
 
-    D3D12_ROOT_PARAMETER parameter[2]{};
+    D3D12_ROOT_PARAMETER parameter[3]{};
     parameter[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameter[0].DescriptorTable.NumDescriptorRanges = 1;
     parameter[0].DescriptorTable.pDescriptorRanges = &range;
@@ -663,6 +677,10 @@ float4 PSMain(VSOut input) : SV_Target {
     parameter[1].Constants.ShaderRegister = 1;
     parameter[1].Constants.Num32BitValues = 45;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameter[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameter[2].Constants.ShaderRegister = 2;
+    parameter[2].Constants.Num32BitValues = 16;
+    parameter[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_STATIC_SAMPLER_DESC sampler{};
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -675,7 +693,7 @@ float4 PSMain(VSOut input) : SV_Target {
     sampler.MaxLOD = D3D12_FLOAT32_MAX;
 
     D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-    rootDesc.NumParameters = 2;
+    rootDesc.NumParameters = 3;
     rootDesc.pParameters = parameter;
     rootDesc.NumStaticSamplers = 1;
     rootDesc.pStaticSamplers = &sampler;
@@ -1159,6 +1177,66 @@ void AddArmSegments(const XrView& view, float data[37]) {
     }
 }
 
+void FillBody(const XrView& view, float body[16]) {
+    for (int i = 0; i < 16; ++i) {
+        body[i] = -2.0f;
+    }
+    using namespace DirectX;
+    const XrPosef& pose = view.pose;
+    const XMVECTOR rotation =
+        XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
+                    pose.orientation.w);
+    const XMVECTOR right =
+        XMVector3Rotate(XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), rotation);
+    const XMVECTOR up =
+        XMVector3Rotate(XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), rotation);
+    const XMVECTOR forward =
+        XMVector3Rotate(XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), rotation);
+    const float head[3] = {pose.position.x, pose.position.y, pose.position.z};
+    const float r[3] = {XMVectorGetX(right), XMVectorGetY(right), XMVectorGetZ(right)};
+    const float u[3] = {XMVectorGetX(up), XMVectorGetY(up), XMVectorGetZ(up)};
+    const float f[3] = {XMVectorGetX(forward), XMVectorGetY(forward), XMVectorGetZ(forward)};
+
+    const float pelvis[3] = {head[0] - u[0] * 0.55f + f[0] * 0.04f,
+                             head[1] - u[1] * 0.55f + f[1] * 0.04f,
+                             head[2] - u[2] * 0.55f + f[2] * 0.04f};
+    const float chest[3] = {head[0] - u[0] * 0.18f + f[0] * 0.03f,
+                            head[1] - u[1] * 0.18f + f[1] * 0.03f,
+                            head[2] - u[2] * 0.18f + f[2] * 0.03f};
+    const float neck[3] = {head[0] - u[0] * 0.10f, head[1] - u[1] * 0.10f,
+                           head[2] - u[2] * 0.10f};
+    float hip[2][3]{};
+    float foot[2][3]{};
+    float knee[2][3]{};
+    for (int side = 0; side < 2; ++side) {
+        const float sign = side == 0 ? -1.0f : 1.0f;
+        hip[side][0] = pelvis[0] + r[0] * sign * 0.10f;
+        hip[side][1] = pelvis[1] + r[1] * sign * 0.10f;
+        hip[side][2] = pelvis[2] + r[2] * sign * 0.10f;
+        knee[side][0] = hip[side][0] - u[0] * 0.33f + f[0] * 0.03f;
+        knee[side][1] = hip[side][1] - u[1] * 0.33f + f[1] * 0.03f;
+        knee[side][2] = hip[side][2] - u[2] * 0.33f + f[2] * 0.03f;
+        foot[side][0] = hip[side][0] - u[0] * 0.72f + f[0] * 0.06f;
+        foot[side][1] = hip[side][1] - u[1] * 0.72f + f[1] * 0.06f;
+        foot[side][2] = hip[side][2] - u[2] * 0.72f + f[2] * 0.06f;
+    }
+    const float* segments[4][2] = {
+        {pelvis, chest}, {chest, neck}, {hip[0], foot[0]}, {hip[1], foot[1]},
+    };
+    for (int i = 0; i < 4; ++i) {
+        float start[2]{};
+        float end[2]{};
+        if (!ProjectPoint(view, segments[i][0], start) ||
+            !ProjectPoint(view, segments[i][1], end)) {
+            continue;
+        }
+        body[i * 4 + 0] = start[0];
+        body[i * 4 + 1] = start[1];
+        body[i * 4 + 2] = end[0];
+        body[i * 4 + 3] = end[1];
+    }
+}
+
 void SetOverlayConstants(const XrView& view, bool panelMode) {
     float data[45]{};
     data[4] = -2.0f;
@@ -1210,6 +1288,8 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
     }
 
     AddArmSegments(view, data);
+    float body[16]{};
+    FillBody(view, body);
 
     const float targetBottom[3] = {0.0f, -0.35f, -1.2f};
     const float targetTop[3] = {0.0f, 0.35f, -1.2f};
@@ -1255,6 +1335,7 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
             panelMode ? 1 : 0);
     }
     g_list->SetGraphicsRoot32BitConstants(1, 45, data, 0);
+    g_list->SetGraphicsRoot32BitConstants(2, 16, body, 0);
 }
 
 bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
