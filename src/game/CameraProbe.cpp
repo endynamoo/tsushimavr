@@ -311,7 +311,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
     if (!cameraLike) {
         return;
     }
-
+    PublishSnapshot(matrix);
     const float fov = patterns::CurrentFov();
     const bool narrowFov = fov > 0.01f && fov < 0.75f;
     if (g_cutsceneHold.load(std::memory_order_relaxed) || narrowFov ||
@@ -395,7 +395,6 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         matrix[14] += matrix[6] * eyeHeight;
     }
     if (WriteMatrix(camera, matrix)) {
-        PublishSnapshot(matrix);
         const uint64_t now = GetTickCount64();
         if (now - g_lastWriteLog.load(std::memory_order_relaxed) >= 1000) {
             g_lastWriteLog.store(now, std::memory_order_relaxed);

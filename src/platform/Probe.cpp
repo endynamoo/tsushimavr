@@ -365,6 +365,45 @@ void WriteSnapshot(uint64_t key, const void* data, size_t size) {
     ++g_snapshots;
 }
 
+void ScanCbvForCamera(D3D12_GPU_VIRTUAL_ADDRESS va, const uint8_t* data, size_t size) {
+    camera::Snapshot snapshot{};
+    if (!camera::GetSnapshot(&snapshot)) {
+        return;
+    }
+    for (size_t offset = 0; offset + 64 <= size; offset += 4) {
+        const float* m = reinterpret_cast<const float*>(data + offset);
+        const float rx = m[0], ry = m[1], rz = m[2];
+        const float ux = m[4], uy = m[5], uz = m[6];
+        const float fx = m[8], fy = m[9], fz = m[10];
+        const float rl = std::sqrt(rx * rx + ry * ry + rz * rz);
+        const float ul = std::sqrt(ux * ux + uy * uy + uz * uz);
+        const float fl = std::sqrt(fx * fx + fy * fy + fz * fz);
+        if (std::fabs(rl - 1.0f) > 0.05f || std::fabs(ul - 1.0f) > 0.05f ||
+            std::fabs(fl - 1.0f) > 0.05f) {
+            continue;
+        }
+        const float x = m[12], y = m[13], z = m[14];
+        const float sx = snapshot.right[0], sy = snapshot.right[1], sz = snapshot.right[2];
+        const float tx = snapshot.up[0], ty = snapshot.up[1], tz = snapshot.up[2];
+        const float wx = snapshot.forward[0], wy = snapshot.forward[1], wz = snapshot.forward[2];
+        const float rr = std::fabs(rx * sx + ry * sy + rz * sz);
+        const float uu = std::fabs(ux * tx + uy * ty + uz * tz);
+        const float ff = std::fabs(fx * wx + fy * wy + fz * wz);
+        const float cr = std::fabs(m[0] * sx + m[4] * sy + m[8] * sz);
+        const float cu = std::fabs(m[1] * tx + m[5] * ty + m[9] * tz);
+        const float cf = std::fabs(m[2] * wx + m[6] * wy + m[10] * wz);
+        if ((rr > 0.95f && uu > 0.95f && ff > 0.95f) ||
+            (cr > 0.95f && cu > 0.95f && cf > 0.95f)) {
+            static std::atomic<uint32_t> logged{0};
+            if (logged.fetch_add(1) < 64) {
+                Log("cbv: camera basis va=%p offset=0x%zX t=(%.2f,%.2f,%.2f) "
+                    "dots=%.2f/%.2f/%.2f col=%.2f/%.2f/%.2f",
+                    reinterpret_cast<void*>(va), offset, x, y, z, rr, uu, ff, cr, cu, cf);
+            }
+        }
+    }
+}
+
 void SnapshotCbv(D3D12_GPU_VIRTUAL_ADDRESS va) {
     if (!g_cfg.dumpCbvs || !va) {
         return;
@@ -386,6 +425,7 @@ void SnapshotCbv(D3D12_GPU_VIRTUAL_ADDRESS va) {
     }
 
     const uint8_t* data = buffer->cpu + offset;
+    ScanCbvForCamera(va, data, size);
     const uint32_t hash = Fnv1a(data, size);
     {
         std::lock_guard lock(g_hashMutex);
