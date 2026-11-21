@@ -22,5 +22,6 @@ struct GamepadState {
 bool Start();
 void Stop();
 void Update(const GamepadState& state);
+void FocusGame();
 
 }  // namespace tsv::input

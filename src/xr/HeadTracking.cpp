@@ -73,8 +73,13 @@ XrAction g_menuAction = XR_NULL_HANDLE;
 XrAction g_triggerAction = XR_NULL_HANDLE;
 XrAction g_gripAction = XR_NULL_HANDLE;
 XrAction g_stickAction = XR_NULL_HANDLE;
+XrAction g_poseAction = XR_NULL_HANDLE;
 XrPath g_handPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
 bool g_actionsReady = false;
+XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+std::atomic<float> g_handPosition[2][3] = {};
+std::atomic<float> g_handOrientation[2][4] = {};
+std::atomic<bool> g_handPoseValid[2] = {false, false};
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
@@ -220,7 +225,8 @@ bool CreateActions() {
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu", &g_menuAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", &g_triggerAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip", &g_gripAction) ||
-        !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction)) {
+        !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction) ||
+        !createAction(XR_ACTION_TYPE_POSE_INPUT, "handpose", "Hand Pose", &g_poseAction)) {
         return false;
     }
 
@@ -236,6 +242,8 @@ bool CreateActions() {
         {g_gripAction, Path("/user/hand/right/input/squeeze/value")},
         {g_stickAction, Path("/user/hand/left/input/thumbstick")},
         {g_stickAction, Path("/user/hand/right/input/thumbstick")},
+        {g_poseAction, Path("/user/hand/left/input/grip/pose")},
+        {g_poseAction, Path("/user/hand/right/input/grip/pose")},
     };
     XrInteractionProfileSuggestedBinding suggested{
         XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
@@ -257,6 +265,15 @@ bool CreateActions() {
     }
     g_actionsReady = true;
     Log("xr: controller actions attached");
+    for (int hand = 0; hand < 2; ++hand) {
+        XrActionSpaceCreateInfo info{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        info.action = g_poseAction;
+        info.subactionPath = g_handPaths[hand];
+        info.poseInActionSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+        if (XR_FAILED(xrCreateActionSpace(g_session, &info, &g_handSpace[hand]))) {
+            Log("xr: hand space %d creation failed", hand);
+        }
+    }
     return true;
 }
 
@@ -293,7 +310,7 @@ XrVector2f VectorState(XrAction action, XrPath hand) {
     return state.currentState;
 }
 
-void PollActions() {
+void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
     }
@@ -322,6 +339,44 @@ void PollActions() {
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;
     input::Update(pad);
+
+    static uint64_t lastPoseLog = 0;
+    const uint64_t now = GetTickCount64();
+    const bool logPose = now - lastPoseLog >= 1000;
+    if (logPose) {
+        lastPoseLog = now;
+    }
+    for (int hand = 0; hand < 2; ++hand) {
+        if (g_handSpace[hand] == XR_NULL_HANDLE) {
+            continue;
+        }
+        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+        const XrResult result = xrLocateSpace(g_handSpace[hand], g_space, time, &location);
+        const bool valid = XR_SUCCEEDED(result) &&
+                           (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+                           (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
+        g_handPoseValid[hand].store(valid, std::memory_order_relaxed);
+        if (!valid) {
+            continue;
+        }
+        for (int i = 0; i < 3; ++i) {
+            g_handPosition[hand][i].store(
+                i == 0 ? location.pose.position.x
+                       : (i == 1 ? location.pose.position.y : location.pose.position.z),
+                std::memory_order_relaxed);
+        }
+        g_handOrientation[hand][0].store(location.pose.orientation.x, std::memory_order_relaxed);
+        g_handOrientation[hand][1].store(location.pose.orientation.y, std::memory_order_relaxed);
+        g_handOrientation[hand][2].store(location.pose.orientation.z, std::memory_order_relaxed);
+        g_handOrientation[hand][3].store(location.pose.orientation.w, std::memory_order_relaxed);
+        if (logPose) {
+            Log("xr: hand %d pose=(%.3f,%.3f,%.3f) q=(%.3f,%.3f,%.3f,%.3f)", hand,
+                location.pose.position.x, location.pose.position.y,
+                location.pose.position.z, location.pose.orientation.x,
+                location.pose.orientation.y, location.pose.orientation.z,
+                location.pose.orientation.w);
+        }
+    }
 }
 
 bool CreateBlitPipeline() {
@@ -1386,7 +1441,13 @@ void ThreadMain() {
             Sleep(10);
             continue;
         }
-        PollActions();
+        PollActions(frameState.predictedDisplayTime);
+        static uint64_t lastFocus = 0;
+        const uint64_t now = GetTickCount64();
+        if (now - lastFocus >= 2000) {
+            lastFocus = now;
+            input::FocusGame();
+        }
 
         XrViewLocateInfo locateInfo{XR_TYPE_VIEW_LOCATE_INFO};
         locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1545,6 +1606,20 @@ void SetStereoToe(float degrees) {
 
 void SetStereoHalfIpd(float centimetres) {
     g_stereoHalfIpd.store(centimetres, std::memory_order_relaxed);
+}
+
+bool HandPose(int hand, float position[3], float orientation[4]) {
+    if (hand < 0 || hand > 1 || !g_handPoseValid[hand].load(std::memory_order_relaxed)) {
+        return false;
+    }
+    position[0] = g_handPosition[hand][0].load(std::memory_order_relaxed);
+    position[1] = g_handPosition[hand][1].load(std::memory_order_relaxed);
+    position[2] = g_handPosition[hand][2].load(std::memory_order_relaxed);
+    orientation[0] = g_handOrientation[hand][0].load(std::memory_order_relaxed);
+    orientation[1] = g_handOrientation[hand][1].load(std::memory_order_relaxed);
+    orientation[2] = g_handOrientation[hand][2].load(std::memory_order_relaxed);
+    orientation[3] = g_handOrientation[hand][3].load(std::memory_order_relaxed);
+    return true;
 }
 
 }  // namespace tsv::xr

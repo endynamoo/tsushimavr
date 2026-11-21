@@ -17,6 +17,7 @@ namespace {
 PVIGEM_CLIENT g_client = nullptr;
 PVIGEM_TARGET g_pad = nullptr;
 HWND g_gameWindow = nullptr;
+long g_gameWindowArea = 0;
 
 BOOL CALLBACK FindGameWindow(HWND window, LPARAM) {
     DWORD processId = 0;
@@ -26,11 +27,15 @@ BOOL CALLBACK FindGameWindow(HWND window, LPARAM) {
     }
     wchar_t title[256]{};
     GetWindowTextW(window, title, 256);
-    if (wcsstr(title, L"Ghost of Tsushima") != nullptr ||
-        GetWindow(window, GW_OWNER) == nullptr) {
+    RECT rect{};
+    GetWindowRect(window, &rect);
+    const long area = (rect.right - rect.left) * (rect.bottom - rect.top);
+    const bool named = wcsstr(title, L"Ghost of Tsushima") != nullptr;
+    if (named || area > g_gameWindowArea) {
         g_gameWindow = window;
-        Log("input: game window found (%ls)", title);
-        return FALSE;
+        g_gameWindowArea = area;
+        Log("input: game window candidate handle=%p area=%ld title=%ls",
+            static_cast<void*>(window), area, title);
     }
     return TRUE;
 }
@@ -43,19 +48,40 @@ void EnsureGameFocus() {
     }
     last = now;
     if (!g_gameWindow || !IsWindow(g_gameWindow)) {
+        g_gameWindow = nullptr;
+        g_gameWindowArea = 0;
         EnumWindows(&FindGameWindow, 0);
     }
-    if (g_gameWindow && GetForegroundWindow() != g_gameWindow) {
-        ShowWindow(g_gameWindow, SW_RESTORE);
-        SetWindowPos(g_gameWindow, HWND_TOP, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-        BringWindowToTop(g_gameWindow);
-        SwitchToThisWindow(g_gameWindow, TRUE);
-        const BOOL focused = SetForegroundWindow(g_gameWindow);
-        SetFocus(g_gameWindow);
-        Log("input: focus attempt handle=%p ok=%d", static_cast<void*>(g_gameWindow),
-            focused ? 1 : 0);
+    if (!g_gameWindow) {
+        Log("input: no game window found for focus");
+        return;
     }
+    if (GetForegroundWindow() == g_gameWindow) {
+        return;
+    }
+
+    const HWND foreground = GetForegroundWindow();
+    DWORD foregroundProcess = 0;
+    const DWORD foregroundThread =
+        foreground ? GetWindowThreadProcessId(foreground, &foregroundProcess) : 0;
+    const DWORD currentThread = GetCurrentThreadId();
+    const bool attached =
+        foregroundThread && foregroundThread != currentThread &&
+        AttachThreadInput(currentThread, foregroundThread, TRUE);
+
+    ShowWindow(g_gameWindow, SW_RESTORE);
+    BringWindowToTop(g_gameWindow);
+    SetWindowPos(g_gameWindow, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    SwitchToThisWindow(g_gameWindow, TRUE);
+    const BOOL focused = SetForegroundWindow(g_gameWindow);
+    SetFocus(g_gameWindow);
+
+    if (attached) {
+        AttachThreadInput(currentThread, foregroundThread, FALSE);
+    }
+    Log("input: focus attempt handle=%p ok=%d", static_cast<void*>(g_gameWindow),
+        focused ? 1 : 0);
 }
 
 short Axis(float value) {
@@ -167,6 +193,10 @@ void Update(const GamepadState& state) {
         warned = true;
         Log("input: vigem update failed (0x%08X)", static_cast<unsigned>(error));
     }
+}
+
+void FocusGame() {
+    EnsureGameFocus();
 }
 
 }  // namespace tsv::input

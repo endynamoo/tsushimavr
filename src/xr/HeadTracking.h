@@ -10,6 +10,7 @@ void Stop();
 bool Active();
 float HeadYawDegrees();
 float HeadPitchDegrees();
+bool HandPose(int hand, float position[3], float orientation[4]);
 
 // AER stereoscopy: the game renders one eye per frame, alternating. The camera
 // hook offsets the camera by CurrentEye(), and the Present callback copies the
