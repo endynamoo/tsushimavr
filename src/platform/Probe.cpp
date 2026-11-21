@@ -33,6 +33,7 @@
 #include "game/BowPhysics.h"
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
+#include "platform/FocusGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
 #include "xr/HeadTracking.h"
@@ -1151,6 +1152,7 @@ bool Start() {
     patterns::ScanAndHook();
     scan::Start(g_dir);
     guard::Start(g_dir);
+    focus::Start();
     camera::Start(g_dir);
     melee::SelfTest();
     bow::SelfTest();

@@ -203,11 +203,10 @@ void OnBuilderEntry(SafetyHookContext& ctx) {
     const uint64_t now = GetTickCount64();
     if (now - lastProbe >= 1000) {
         lastProbe = now;
-        const uintptr_t src = static_cast<uintptr_t>(ctx.rbx);
-        uint32_t count = 0;
+        const uintptr_t src = static_cast<uintptr_t>(ctx.rdx);
+        const uint32_t count = static_cast<uint32_t>(ctx.r8);
         uintptr_t buffer = 0;
         if (src > 0x10000) {
-            ReadBytes(src + 0xF8, &count, sizeof(count));
             ReadBytes(src + 0xA8, &buffer, sizeof(buffer));
         }
         Log("camera: builder rcx=%p rbx=%p rdx=%p count=%u buffer=%p",

@@ -30,6 +30,7 @@
 #include "game/MeleePhysics.h"
 #include "game/MeshRenderer.h"
 #include "platform/PatternScan.h"
+#include "platform/FocusGuard.h"
 #include "platform/Probe.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -1507,6 +1508,7 @@ bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
 }
 
 void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int format) {
+    focus::Tick();
     if (!backbuffer || !width || !height) {
         return;
     }
