@@ -26,10 +26,14 @@ std::thread g_thread;
 std::wstring g_dir;
 
 std::atomic<bool> g_armed{false};
+std::atomic<bool> g_rearm{false};
+std::atomic<bool> g_seenWrite{false};
 std::atomic<uintptr_t> g_page{0};
 std::atomic<DWORD> g_oldProtect{0};
 std::atomic<uint64_t> g_hits{0};
 void* g_veh = nullptr;
+uintptr_t g_selfBase = 0;
+uintptr_t g_selfEnd = 0;
 
 uintptr_t PageOf(uintptr_t address) {
     return address & ~static_cast<uintptr_t>(0xFFF);
@@ -60,6 +64,19 @@ LONG CALLBACK VehHandler(EXCEPTION_POINTERS* info) {
     if (!info || !info->ExceptionRecord || !info->ContextRecord) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    if (info->ExceptionRecord->ExceptionCode == STATUS_SINGLE_STEP &&
+        g_rearm.load(std::memory_order_relaxed)) {
+        const uintptr_t page = g_page.load(std::memory_order_relaxed);
+        const DWORD old = g_oldProtect.load(std::memory_order_relaxed);
+        if (page) {
+            DWORD ignored = 0;
+            VirtualProtect(reinterpret_cast<void*>(page), 0x1000,
+                           PAGE_READWRITE | PAGE_GUARD, &ignored);
+        }
+        g_rearm.store(false, std::memory_order_relaxed);
+        info->ContextRecord->EFlags &= ~0x100;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if (info->ExceptionRecord->ExceptionCode != STATUS_GUARD_PAGE_VIOLATION) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -68,6 +85,15 @@ LONG CALLBACK VehHandler(EXCEPTION_POINTERS* info) {
     }
 
     const uintptr_t rip = static_cast<uintptr_t>(info->ContextRecord->Rip);
+    if (g_selfBase && rip >= g_selfBase && rip < g_selfEnd) {
+        const uintptr_t page = g_page.load(std::memory_order_relaxed);
+        if (page) {
+            DWORD ignored = 0;
+            VirtualProtect(reinterpret_cast<void*>(page), 0x1000,
+                           PAGE_READWRITE | PAGE_GUARD, &ignored);
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     const ULONG_PTR access = info->ExceptionRecord->ExceptionInformation[0];
     const uintptr_t fault = static_cast<uintptr_t>(
         info->ExceptionRecord->ExceptionInformation[1]);
@@ -120,6 +146,20 @@ LONG CALLBACK VehHandler(EXCEPTION_POINTERS* info) {
         }
     }
 
+    // After the first write, single-step and re-arm so the next access (the
+    // renderer read) is captured instead of being lost behind the write.
+    if (access == 1 && !g_seenWrite.exchange(true, std::memory_order_relaxed)) {
+        const uintptr_t page = g_page.load(std::memory_order_relaxed);
+        const DWORD old = g_oldProtect.load(std::memory_order_relaxed);
+        if (page) {
+            DWORD ignored = 0;
+            VirtualProtect(reinterpret_cast<void*>(page), 0x1000, old, &ignored);
+        }
+        g_rearm.store(true, std::memory_order_relaxed);
+        info->ContextRecord->EFlags |= 0x100;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+
     // Disarm: remove the guard so the faulting instruction can proceed.
     const uintptr_t page = g_page.load(std::memory_order_relaxed);
     const DWORD old = g_oldProtect.load(std::memory_order_relaxed);
@@ -156,6 +196,7 @@ void Arm(uintptr_t address) {
         Log("guard: already armed; ignoring new address");
         return;
     }
+    g_seenWrite.store(false, std::memory_order_relaxed);
     const uintptr_t page = PageOf(address);
     DWORD old = 0;
     if (!VirtualProtect(reinterpret_cast<void*>(page), 0x1000,
@@ -193,6 +234,14 @@ void ThreadMain() {
 void Start(const std::wstring& moduleDir) {
     if (g_running.exchange(true)) {
         return;
+    }
+    HMODULE self = GetModuleHandleW(L"tsushimavr.asi");
+    if (self) {
+        g_selfBase = reinterpret_cast<uintptr_t>(self);
+        auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(self);
+        auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(reinterpret_cast<uint8_t*>(self) +
+                                                       dos->e_lfanew);
+        g_selfEnd = g_selfBase + nt->OptionalHeader.SizeOfImage;
     }
     g_dir = moduleDir;
     g_veh = AddVectoredExceptionHandler(1, &VehHandler);
