@@ -82,6 +82,7 @@ std::atomic<float> g_poseX{0.0f};
 std::atomic<float> g_poseY{0.0f};
 std::atomic<float> g_poseZ{0.0f};
 std::atomic<bool> g_poseValid{false};
+std::atomic<uintptr_t> g_lastView{0};  // View object from the pose-copy hook
 
 void PublishSnapshot(const float matrix[16]) {
     g_snapshotSeq.fetch_add(1, std::memory_order_acq_rel);
@@ -280,6 +281,9 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 void OnPoseCopy(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     const uintptr_t pose = static_cast<uintptr_t>(ctx.rdx);
+    if (view) {
+        g_lastView.store(view, std::memory_order_relaxed);
+    }
     static uint64_t lastRigLog = 0;
     if (GetTickCount64() - lastRigLog >= 2000) {
         lastRigLog = GetTickCount64();
@@ -566,6 +570,648 @@ void ProbeSkeletonBones(uintptr_t object, uint64_t now) {
                 std::sqrt(dx * dx + dy * dy + dz * dz));
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Live rig scan: find Jin's skeleton without the camera component's rig
+// pointer, which is null in normal gameplay. Scene nodes are polymorphic, so an
+// object starts with a pointer into the main module image (its vtable). Once a
+// second, walk a bounded, rotating window of committed private memory, treat
+// every module-image pointer as an object start, follow object+0x278 to the
+// palette, validate 0x40-stride bone matrices (w ~= 1, finite translation) and
+// compare the nearest bone translation with the last camera pose position (the
+// first-person head). The window rotates so a large heap is covered over
+// several passes without a per-frame spike; nothing is ever written.
+
+constexpr uintptr_t kRigPaletteOffset = 0x278;
+constexpr size_t kRigPaletteStride = 0x40;
+constexpr uint32_t kRigMaxBones = 1024;  // covers the 656-joint hero palette
+constexpr uint32_t kRigMinBones = 8;
+constexpr float kRigHeadRadiusCm = 250.0f;
+constexpr size_t kRigChunkBytes = 16 * 1024;
+constexpr uint64_t kRigBytesPerPass = 256ull * 1024 * 1024;
+constexpr uint64_t kRigMsPerPass = 250;
+constexpr uint64_t kRigRegionCap = 2000000;
+constexpr uint64_t kRigObjectCap = 1000000;
+constexpr int kRigHitsPerPass = 8;
+constexpr int kRigLoggedCandidates = 48;
+constexpr uintptr_t kRigHighStart = 0x10000000000ull;  // heap arena above 1 TB
+
+std::atomic<bool> g_rigScanRunning{false};
+std::thread g_rigScanThread;
+uintptr_t g_mainImageBase = 0;
+uintptr_t g_mainImageEnd = 0;
+uintptr_t g_rigCursor = 0;
+uintptr_t g_rigLoggedPalette[kRigLoggedCandidates]{};
+int g_rigLoggedCount = 0;
+
+struct RigPaletteInfo {
+    uint32_t bones;
+    uint32_t nearestIndex;
+    float nearestDistance;
+    float nearestPosition[3];
+    float header[4];
+    uint32_t countOffset;
+    uint32_t countValue;
+    bool columnLayout;
+};
+
+struct RigHit {
+    uintptr_t object;    // scene node whose field was followed
+    uintptr_t rig;       // object that owns the palette (== object for bone nodes)
+    uintptr_t palette;
+    int32_t boneIndex;   // scene node's palette bone index at +0xF0
+    int32_t boneFlag;    // byte at +0xF4 (nonzero = palette-attached)
+    bool viaNode;        // true when object+0x38 -> rig -> +0x278 was the route
+    RigPaletteInfo info;
+};
+
+struct RigScanStats {
+    uint64_t regions;
+    uint64_t bytes;
+    uint64_t modulePointers;
+    uint64_t palettePointers;
+    uint64_t palettes;
+    uint64_t hits;
+    uint64_t faults;
+    bool limited;
+    bool wrapped;
+};
+
+bool ReadableProtect(DWORD protect) {
+    if ((protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
+        return false;
+    }
+    const DWORD readable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
+                           PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                           PAGE_EXECUTE_WRITECOPY;
+    return (protect & readable) != 0;
+}
+
+bool IsCommittedReadable(uintptr_t address) {
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQuery(reinterpret_cast<void*>(address), &info, sizeof(info)) != sizeof(info)) {
+        return false;
+    }
+    return info.State == MEM_COMMIT && ReadableProtect(info.Protect);
+}
+
+// Copies one chunk without needing unwinding; false means the page changed
+// under us and the chunk should be skipped.
+bool CopyChunk(uintptr_t address, void* out, size_t size) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A palette bone is a 4x4 with w ~= 1 and a finite translation. Scale and
+// shear are allowed (animation blends can scale), so only finiteness, the w
+// term and a non-degenerate basis are checked. Bone i lives at
+// palette + (i + 1) * 0x40, translation at +0x30 (m[12..14]) for the row layout.
+bool BoneMatrixPlausible(const float m[16]) {
+    for (int i = 0; i < 15; ++i) {
+        if (!std::isfinite(m[i]) || std::fabs(m[i]) > 1.0e6f) {
+            return false;
+        }
+    }
+    if (!std::isfinite(m[15]) || std::fabs(m[15] - 1.0f) > 0.01f) {
+        return false;
+    }
+    return (std::fabs(m[0]) + std::fabs(m[5]) + std::fabs(m[10])) > 0.01f;
+}
+
+bool ValidateRigPalette(uintptr_t palette, float headX, float headY, float headZ,
+                        RigPaletteInfo* out) {
+    if (!out || !palette || (palette & 0x7) != 0) {
+        return false;
+    }
+    // Cheapest discriminator first: a real palette's first bone is a plausible
+    // matrix, while most object fields that happen to be pointers are not.
+    float first[16]{};
+    if (!ReadMatrix(palette + kRigPaletteStride, first) || !BoneMatrixPlausible(first)) {
+        return false;
+    }
+    if (!IsCommittedReadable(palette)) {
+        return false;
+    }
+    const size_t needed = kRigPaletteStride * (kRigMinBones + 1);
+    if (ReadableExtent(palette, needed) < needed) {
+        return false;
+    }
+    // The bone palette is row-major (translation at +0x30); fall back to the
+    // column layout only when the first entry has no row translation at all.
+    const bool column = (std::fabs(first[3]) + std::fabs(first[7]) + std::fabs(first[11])) >
+                        (std::fabs(first[12]) + std::fabs(first[13]) + std::fabs(first[14]));
+
+    uint32_t bones = 0;
+    uint32_t nearestIndex = 0;
+    float nearestDistance = 1.0e30f;
+    float nearestPosition[3]{};
+    for (uint32_t index = 0; index < kRigMaxBones; ++index) {
+        float m[16]{};
+        if (!ReadMatrix(palette + static_cast<uintptr_t>(index + 1) * kRigPaletteStride, m)) {
+            break;
+        }
+        if (!BoneMatrixPlausible(m)) {
+            break;
+        }
+        const float x = column ? m[3] : m[12];
+        const float y = column ? m[7] : m[13];
+        const float z = column ? m[11] : m[14];
+        const float dx = x - headX;
+        const float dy = y - headY;
+        const float dz = z - headZ;
+        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearestIndex = index;
+            nearestPosition[0] = x;
+            nearestPosition[1] = y;
+            nearestPosition[2] = z;
+        }
+        ++bones;
+    }
+    if (bones < kRigMinBones) {
+        return false;
+    }
+    out->bones = bones;
+    static uintptr_t mappedPalette = 0;
+    if (palette != mappedPalette && nearestDistance < 50.0f) {
+        mappedPalette = palette;
+        for (uint32_t index = 0; index < bones; ++index) {
+            float m[16]{};
+            if (!ReadMatrix(palette + static_cast<uintptr_t>(index + 1) * kRigPaletteStride, m)) {
+                break;
+            }
+            const float x = column ? m[3] : m[12];
+            const float y = column ? m[7] : m[13];
+            const float z = column ? m[11] : m[14];
+            Log("rigmap: bone=%u pos=(%.2f,%.2f,%.2f)", index, x, y, z);
+        }
+        Log("rigmap: palette=%p bones=%u nearest=%u", reinterpret_cast<void*>(palette), bones,
+            nearestIndex);
+    }
+    out->nearestIndex = nearestIndex;
+    out->nearestDistance = nearestDistance;
+    out->nearestPosition[0] = nearestPosition[0];
+    out->nearestPosition[1] = nearestPosition[1];
+    out->nearestPosition[2] = nearestPosition[2];
+    out->columnLayout = column;
+    out->countOffset = 0;
+    out->countValue = 0;
+    out->header[0] = 0.0f;
+    out->header[1] = 0.0f;
+    out->header[2] = 0.0f;
+    out->header[3] = 0.0f;
+    ReadBytes(palette, out->header, sizeof(out->header));
+    return true;
+}
+
+// Optional: a bone count is often stored next to the palette pointer. Report
+// the first field in the rig object whose low dword matches the validated count
+// (or the usual count +/- 1 for a terminator/neutral bone), if any.
+void FindRigCountField(uintptr_t object, RigPaletteInfo* info) {
+    for (uintptr_t offset = 0x200; offset <= 0x340; offset += 8) {
+        if (offset == kRigPaletteOffset) {
+            continue;
+        }
+        uint64_t value = 0;
+        if (!ReadQword(object + offset, &value)) {
+            continue;
+        }
+        const uint32_t low = static_cast<uint32_t>(value);
+        if (low == info->bones || low == info->bones - 1 || low == info->bones + 1) {
+            info->countOffset = static_cast<uint32_t>(offset);
+            info->countValue = low;
+            return;
+        }
+    }
+}
+
+int32_t ReadS32(uintptr_t address) {
+    int32_t value = 0;
+    ReadBytes(address, &value, sizeof(value));
+    return value;
+}
+
+uint8_t ReadU8(uintptr_t address) {
+    uint8_t value = 0;
+    ReadBytes(address, &value, sizeof(value));
+    return value;
+}
+
+bool RigPaletteLogged(uintptr_t palette) {
+    for (int i = 0; i < g_rigLoggedCount; ++i) {
+        if (g_rigLoggedPalette[i] == palette) {
+            return true;
+        }
+    }
+    if (g_rigLoggedCount >= kRigLoggedCandidates) {
+        return true;
+    }
+    g_rigLoggedPalette[g_rigLoggedCount] = palette;
+    ++g_rigLoggedCount;
+    return false;
+}
+
+void LogRigCandidate(const RigHit& hit) {
+    const RigPaletteInfo& info = hit.info;
+    if (hit.viaNode) {
+        if (info.countOffset) {
+            Log("rigscan: candidate node=%p rig=%p palette=%p boneIndex=%d flag=%d "
+                "bones=%u nearest=%u d=%.1fcm pos=(%.2f,%.2f,%.2f) layout=%s "
+                "count=+0x%X:%u hdr=(%.1f,%.1f,%.1f,%.1f)",
+                reinterpret_cast<void*>(hit.object), reinterpret_cast<void*>(hit.rig),
+                reinterpret_cast<void*>(hit.palette), hit.boneIndex, hit.boneFlag,
+                static_cast<unsigned>(info.bones), static_cast<unsigned>(info.nearestIndex),
+                info.nearestDistance, info.nearestPosition[0], info.nearestPosition[1],
+                info.nearestPosition[2], info.columnLayout ? "column" : "row",
+                static_cast<unsigned>(info.countOffset),
+                static_cast<unsigned>(info.countValue), info.header[0], info.header[1],
+                info.header[2], info.header[3]);
+        } else {
+            Log("rigscan: candidate node=%p rig=%p palette=%p boneIndex=%d flag=%d "
+                "bones=%u nearest=%u d=%.1fcm pos=(%.2f,%.2f,%.2f) layout=%s "
+                "count=? hdr=(%.1f,%.1f,%.1f,%.1f)",
+                reinterpret_cast<void*>(hit.object), reinterpret_cast<void*>(hit.rig),
+                reinterpret_cast<void*>(hit.palette), hit.boneIndex, hit.boneFlag,
+                static_cast<unsigned>(info.bones), static_cast<unsigned>(info.nearestIndex),
+                info.nearestDistance, info.nearestPosition[0], info.nearestPosition[1],
+                info.nearestPosition[2], info.columnLayout ? "column" : "row",
+                info.header[0], info.header[1], info.header[2], info.header[3]);
+        }
+        return;
+    }
+    if (info.countOffset) {
+        Log("rigscan: candidate rig=%p palette=%p boneIndex=%d flag=%d bones=%u "
+            "nearest=%u d=%.1fcm pos=(%.2f,%.2f,%.2f) layout=%s count=+0x%X:%u "
+            "hdr=(%.1f,%.1f,%.1f,%.1f)",
+            reinterpret_cast<void*>(hit.rig), reinterpret_cast<void*>(hit.palette),
+            hit.boneIndex, hit.boneFlag, static_cast<unsigned>(info.bones),
+            static_cast<unsigned>(info.nearestIndex), info.nearestDistance,
+            info.nearestPosition[0], info.nearestPosition[1], info.nearestPosition[2],
+            info.columnLayout ? "column" : "row",
+            static_cast<unsigned>(info.countOffset), static_cast<unsigned>(info.countValue),
+            info.header[0], info.header[1], info.header[2], info.header[3]);
+    } else {
+        Log("rigscan: candidate rig=%p palette=%p boneIndex=%d flag=%d bones=%u "
+            "nearest=%u d=%.1fcm pos=(%.2f,%.2f,%.2f) layout=%s count=? "
+            "hdr=(%.1f,%.1f,%.1f,%.1f)",
+            reinterpret_cast<void*>(hit.rig), reinterpret_cast<void*>(hit.palette),
+            hit.boneIndex, hit.boneFlag, static_cast<unsigned>(info.bones),
+            static_cast<unsigned>(info.nearestIndex), info.nearestDistance,
+            info.nearestPosition[0], info.nearestPosition[1], info.nearestPosition[2],
+            info.columnLayout ? "column" : "row", info.header[0], info.header[1],
+            info.header[2], info.header[3]);
+    }
+}
+
+void LogRigHit(const RigHit& hit) {
+    const RigPaletteInfo& info = hit.info;
+    if (hit.viaNode) {
+        if (info.countOffset) {
+            Log("rigscan: hit node=%p rig=%p palette=%p bone=%u pos=(%.2f,%.2f,%.2f) "
+                "d=%.1fcm bones=%u count=+0x%X:%u",
+                reinterpret_cast<void*>(hit.object), reinterpret_cast<void*>(hit.rig),
+                reinterpret_cast<void*>(hit.palette),
+                static_cast<unsigned>(info.nearestIndex), info.nearestPosition[0],
+                info.nearestPosition[1], info.nearestPosition[2], info.nearestDistance,
+                static_cast<unsigned>(info.bones), static_cast<unsigned>(info.countOffset),
+                static_cast<unsigned>(info.countValue));
+        } else {
+            Log("rigscan: hit node=%p rig=%p palette=%p bone=%u pos=(%.2f,%.2f,%.2f) "
+                "d=%.1fcm bones=%u count=?",
+                reinterpret_cast<void*>(hit.object), reinterpret_cast<void*>(hit.rig),
+                reinterpret_cast<void*>(hit.palette),
+                static_cast<unsigned>(info.nearestIndex), info.nearestPosition[0],
+                info.nearestPosition[1], info.nearestPosition[2], info.nearestDistance,
+                static_cast<unsigned>(info.bones));
+        }
+        return;
+    }
+    if (info.countOffset) {
+        Log("rigscan: hit rig=%p palette=%p bone=%u pos=(%.2f,%.2f,%.2f) d=%.1fcm "
+            "bones=%u count=+0x%X:%u",
+            reinterpret_cast<void*>(hit.rig), reinterpret_cast<void*>(hit.palette),
+            static_cast<unsigned>(info.nearestIndex), info.nearestPosition[0],
+            info.nearestPosition[1], info.nearestPosition[2], info.nearestDistance,
+            static_cast<unsigned>(info.bones), static_cast<unsigned>(info.countOffset),
+            static_cast<unsigned>(info.countValue));
+    } else {
+        Log("rigscan: hit rig=%p palette=%p bone=%u pos=(%.2f,%.2f,%.2f) d=%.1fcm "
+            "bones=%u count=?",
+            reinterpret_cast<void*>(hit.rig), reinterpret_cast<void*>(hit.palette),
+            static_cast<unsigned>(info.nearestIndex), info.nearestPosition[0],
+            info.nearestPosition[1], info.nearestPosition[2], info.nearestDistance,
+            static_cast<unsigned>(info.bones));
+    }
+}
+
+bool PlausiblePointer(uint64_t value) {
+    const uintptr_t pointer = static_cast<uintptr_t>(value);
+    return pointer >= 0x10000 && pointer < 0x7FFFFFFEFFFFull && (pointer & 0x7) == 0;
+}
+
+// Validates one palette and records it. Returns true when the palette passed,
+// so the caller can skip the slower node+0x38 route for the same object.
+bool TryRigCandidate(uintptr_t object, uintptr_t rig, bool viaNode, uintptr_t palette,
+                     float headX, float headY, float headZ, RigScanStats* stats,
+                     RigHit* hits, int* hitCount) {
+    RigPaletteInfo info{};
+    if (!ValidateRigPalette(palette, headX, headY, headZ, &info)) {
+        return false;
+    }
+    ++stats->palettes;
+    RigHit hit{};
+    hit.object = object;
+    hit.rig = rig;
+    hit.palette = palette;
+    hit.boneIndex = ReadS32(object + 0xF0);
+    hit.boneFlag = ReadU8(object + 0xF4);
+    hit.viaNode = viaNode;
+    hit.info = info;
+    FindRigCountField(rig, &hit.info);
+    if (!hit.info.countOffset && rig != object) {
+        FindRigCountField(object, &hit.info);
+    }
+    if (!RigPaletteLogged(palette)) {
+        LogRigCandidate(hit);
+    }
+    if (hit.info.nearestDistance <= kRigHeadRadiusCm) {
+        bool seen = false;
+        for (int i = 0; i < *hitCount; ++i) {
+            if (hits[i].palette == palette) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            ++stats->hits;
+            if (*hitCount < kRigHitsPerPass) {
+                hits[*hitCount] = hit;
+                ++*hitCount;
+            } else {
+                // Keep the closest palettes: replace the farthest one.
+                int farthest = 0;
+                for (int i = 1; i < *hitCount; ++i) {
+                    if (hits[i].info.nearestDistance >
+                        hits[farthest].info.nearestDistance) {
+                        farthest = i;
+                    }
+                }
+                if (hit.info.nearestDistance < hits[farthest].info.nearestDistance) {
+                    hits[farthest] = hit;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// Test one known scene structure for both palette routes.
+void ProbeKnownRigObject(uintptr_t object, float headX, float headY, float headZ,
+                         RigScanStats* stats, RigHit* hits, int* hitCount) {
+    if (!object) {
+        return;
+    }
+    uint64_t field = 0;
+    if (ReadQword(object + kRigPaletteOffset, &field) && PlausiblePointer(field)) {
+        ++stats->palettePointers;
+        if (TryRigCandidate(object, object, false, static_cast<uintptr_t>(field), headX,
+                            headY, headZ, stats, hits, hitCount)) {
+            return;
+        }
+    }
+    if (!ReadQword(object + 0x38, &field) || !PlausiblePointer(field)) {
+        return;
+    }
+    const uintptr_t rig = static_cast<uintptr_t>(field);
+    uint64_t paletteRaw = 0;
+    if (!ReadQword(rig + kRigPaletteOffset, &paletteRaw) ||
+        !PlausiblePointer(paletteRaw)) {
+        return;
+    }
+    ++stats->palettePointers;
+    TryRigCandidate(object, rig, true, static_cast<uintptr_t>(paletteRaw), headX, headY,
+                    headZ, stats, hits, hitCount);
+}
+
+// The View object is known from the pose-copy hook. Walking its pointer fields
+// is cheap and can reach the player node directly, before the heap sweep has
+// covered the region that contains it. Nothing is written.
+void ProbeKnownSceneObjects(float headX, float headY, float headZ, RigScanStats* stats,
+                            RigHit* hits, int* hitCount) {
+    const uintptr_t view = g_lastView.load(std::memory_order_relaxed);
+    if (!view) {
+        return;
+    }
+    uint64_t cameraRaw = 0;
+    const uintptr_t camera =
+        ReadQword(view + 0x730, &cameraRaw) ? static_cast<uintptr_t>(cameraRaw) : 0;
+    const uintptr_t bases[2] = {view, camera};
+    for (uintptr_t base : bases) {
+        if (!base || !IsCommittedReadable(base)) {
+            continue;
+        }
+        ProbeKnownRigObject(base, headX, headY, headZ, stats, hits, hitCount);
+        for (uintptr_t offset = 0; offset < 0x800; offset += 8) {
+            uint64_t value = 0;
+            if (!ReadQword(base + offset, &value) || !PlausiblePointer(value)) {
+                continue;
+            }
+            ProbeKnownRigObject(static_cast<uintptr_t>(value), headX, headY, headZ, stats,
+                                hits, hitCount);
+        }
+    }
+}
+
+void ScanRigChunk(uintptr_t base, const uint8_t* data, size_t size, float headX,
+                  float headY, float headZ, RigScanStats* stats, RigHit* hits,
+                  int* hitCount) {
+    for (size_t offset = 0; offset + 8 <= size; offset += 8) {
+        uint64_t raw = 0;
+        std::memcpy(&raw, data + offset, 8);
+        if (raw < g_mainImageBase || raw >= g_mainImageEnd) {
+            continue;
+        }
+        ++stats->modulePointers;
+        if (stats->modulePointers > kRigObjectCap) {
+            stats->limited = true;
+            return;
+        }
+        const uintptr_t object = base + offset;
+
+        // Bone nodes store the palette directly at +0x278 (Ghidra 0x93AE40:
+        // entry = (bone + 1) * 0x40 + *(node + 0x278)).
+        uint64_t field = 0;
+        if (ReadQword(object + kRigPaletteOffset, &field) && PlausiblePointer(field)) {
+            ++stats->palettePointers;
+            if (TryRigCandidate(object, object, false,
+                                static_cast<uintptr_t>(field), headX, headY, headZ, stats,
+                                hits, hitCount)) {
+                continue;
+            }
+        }
+
+        // Attached nodes point at a shared rig at +0x38 whose +0x278 is the
+        // palette (Ghidra 0x93AEF0). This is the camera/bone-attachment route.
+        if (!ReadQword(object + 0x38, &field) || !PlausiblePointer(field)) {
+            continue;
+        }
+        const uintptr_t rig = static_cast<uintptr_t>(field);
+        uint64_t paletteRaw = 0;
+        if (!ReadQword(rig + kRigPaletteOffset, &paletteRaw) ||
+            !PlausiblePointer(paletteRaw)) {
+            continue;
+        }
+        ++stats->palettePointers;
+        TryRigCandidate(object, rig, true, static_cast<uintptr_t>(paletteRaw), headX,
+                        headY, headZ, stats, hits, hitCount);
+    }
+}
+
+RigScanStats ScanRigWindow(float headX, float headY, float headZ) {
+    RigScanStats stats{};
+    SYSTEM_INFO system{};
+    GetSystemInfo(&system);
+    const uintptr_t minimum =
+        reinterpret_cast<uintptr_t>(system.lpMinimumApplicationAddress);
+    const uintptr_t maximum =
+        reinterpret_cast<uintptr_t>(system.lpMaximumApplicationAddress);
+
+    uintptr_t cursor = g_rigCursor;
+    if (cursor < minimum || cursor >= maximum) {
+        cursor = kRigHighStart;
+        if (cursor < minimum || cursor >= maximum) {
+            cursor = minimum;
+        }
+    }
+    uintptr_t address = cursor;
+    const uint64_t started = GetTickCount64();
+    const uint64_t deadline = started + kRigMsPerPass;
+    uint8_t buffer[kRigChunkBytes];
+    RigHit hits[kRigHitsPerPass]{};
+    int hitCount = 0;
+
+    ProbeKnownSceneObjects(headX, headY, headZ, &stats, hits, &hitCount);
+
+    while (address < maximum) {
+        if (stats.bytes >= kRigBytesPerPass || stats.regions >= kRigRegionCap ||
+            stats.modulePointers >= kRigObjectCap || GetTickCount64() >= deadline) {
+            stats.limited = true;
+            break;
+        }
+        MEMORY_BASIC_INFORMATION region{};
+        if (VirtualQuery(reinterpret_cast<void*>(address), &region, sizeof(region)) !=
+            sizeof(region)) {
+            address += system.dwPageSize;
+            continue;
+        }
+        const uintptr_t regionBase = reinterpret_cast<uintptr_t>(region.BaseAddress);
+        const uintptr_t regionEnd = regionBase + region.RegionSize;
+        if (regionEnd <= address) {
+            address += system.dwPageSize;
+            continue;
+        }
+        const bool scan = region.State == MEM_COMMIT && region.Type == MEM_PRIVATE &&
+                          ReadableProtect(region.Protect);
+        if (!scan) {
+            address = regionEnd;
+            continue;
+        }
+        uintptr_t at = address > regionBase ? address : regionBase;
+        ++stats.regions;
+        while (at < regionEnd) {
+            if (stats.bytes >= kRigBytesPerPass || GetTickCount64() >= deadline) {
+                stats.limited = true;
+                break;
+            }
+            size_t want = regionEnd - at;
+            if (want > kRigChunkBytes) {
+                want = kRigChunkBytes;
+            }
+            const uint64_t remaining = kRigBytesPerPass - stats.bytes;
+            if (want > remaining) {
+                want = static_cast<size_t>(remaining);
+            }
+            if (!CopyChunk(at, buffer, want)) {
+                ++stats.faults;
+            } else {
+                ScanRigChunk(at, buffer, want, headX, headY, headZ, &stats, hits, &hitCount);
+            }
+            at += want;
+            stats.bytes += want;
+            if (stats.modulePointers >= kRigObjectCap) {
+                stats.limited = true;
+                break;
+            }
+        }
+        address = at;
+        if (stats.limited) {
+            break;
+        }
+    }
+
+    if (address >= maximum) {
+        g_rigCursor = minimum;
+        stats.wrapped = true;
+    } else {
+        g_rigCursor = address;
+    }
+
+    // Closest palette first: Jin's head rig should lead the log.
+    for (int a = 1; a < hitCount; ++a) {
+        const RigHit key = hits[a];
+        int b = a - 1;
+        while (b >= 0 && hits[b].info.nearestDistance > key.info.nearestDistance) {
+            hits[b + 1] = hits[b];
+            --b;
+        }
+        hits[b + 1] = key;
+    }
+    for (int i = 0; i < hitCount; ++i) {
+        LogRigHit(hits[i]);
+    }
+    const uint64_t elapsed = GetTickCount64() - started;
+    Log("rigscan: pass regions=%llu bytes=%lluMB modulePtrs=%llu palettePtrs=%llu "
+        "palettes=%llu hits=%llu faults=%llu cursor=%p wrapped=%d limited=%d "
+        "head=(%.2f,%.2f,%.2f) %llums",
+        static_cast<unsigned long long>(stats.regions),
+        static_cast<unsigned long long>(stats.bytes / (1024 * 1024)),
+        static_cast<unsigned long long>(stats.modulePointers),
+        static_cast<unsigned long long>(stats.palettePointers),
+        static_cast<unsigned long long>(stats.palettes),
+        static_cast<unsigned long long>(stats.hits),
+        static_cast<unsigned long long>(stats.faults),
+        reinterpret_cast<void*>(g_rigCursor), stats.wrapped ? 1 : 0, stats.limited ? 1 : 0,
+        headX, headY, headZ, static_cast<unsigned long long>(elapsed));
+    return stats;
+}
+
+void RigScanThread() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    Log("rigscan: watching 1/s (budget=%llu MB and %llu ms per pass, module=%p..%p)",
+        static_cast<unsigned long long>(kRigBytesPerPass / (1024 * 1024)),
+        static_cast<unsigned long long>(kRigMsPerPass),
+        reinterpret_cast<void*>(g_mainImageBase), reinterpret_cast<void*>(g_mainImageEnd));
+    uint64_t lastPass = 0;
+    while (g_rigScanRunning.load(std::memory_order_relaxed)) {
+        const uint64_t now = GetTickCount64();
+        if (g_poseValid.load(std::memory_order_relaxed) && now - lastPass >= 1000) {
+            lastPass = now;
+            const float headX = g_poseX.load(std::memory_order_relaxed);
+            const float headY = g_poseY.load(std::memory_order_relaxed);
+            const float headZ = g_poseZ.load(std::memory_order_relaxed);
+            ScanRigWindow(headX, headY, headZ);
+        }
+        for (int i = 0; i < 10 && g_rigScanRunning.load(std::memory_order_relaxed); ++i) {
+            Sleep(100);
+        }
+    }
+    Log("rigscan: stopped");
 }
 
 void OnPostProcess(SafetyHookContext& ctx) {
@@ -990,6 +1636,21 @@ void Start(const std::wstring& moduleDir) {
     }
     auto* base = reinterpret_cast<uint8_t*>(module);
 
+    // Main module image range: scene-node vtables point into it, which is the
+    // cheap object filter the rig scan uses.
+    g_mainImageBase = reinterpret_cast<uintptr_t>(module);
+    g_mainImageEnd = 0;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic == IMAGE_DOS_SIGNATURE) {
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+        if (nt->Signature == IMAGE_NT_SIGNATURE) {
+            g_mainImageEnd = g_mainImageBase + nt->OptionalHeader.SizeOfImage;
+        }
+    }
+    if (g_mainImageEnd <= g_mainImageBase) {
+        g_mainImageEnd = g_mainImageBase + 0x2000000;  // fallback: 32 MB image
+    }
+
     g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
     g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
     g_renderHook = safetyhook::create_mid(base + 0xAB3C3E, &OnRenderCamera);
@@ -1003,6 +1664,9 @@ void Start(const std::wstring& moduleDir) {
 
     g_controlRunning.store(true);
     g_controlThread = std::thread(ControlThread);
+    g_rigCursor = 0;
+    g_rigScanRunning.store(true);
+    g_rigScanThread = std::thread(RigScanThread);
     g_installed.store(true);
     Log("camera: hooks at module+0x%llX / +0x%llX; controls camera_target.txt / "
         "camera_yaw.txt in %ls",
@@ -1017,6 +1681,10 @@ void Stop() {
     g_controlRunning.store(false);
     if (g_controlThread.joinable()) {
         g_controlThread.join();
+    }
+    g_rigScanRunning.store(false);
+    if (g_rigScanThread.joinable()) {
+        g_rigScanThread.join();
     }
     g_returnHook = {};
     g_entryHook = {};
@@ -1039,6 +1707,7 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
 
 
 

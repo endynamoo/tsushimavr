@@ -91,6 +91,12 @@ by composing the hierarchy before relying on it. The existing probe in
 valid if the record is world-space. For identification, compose the hierarchy
 first (or use the builder's world-matrix array) — see §12.
 
+Latest probe note (commit `e9b3ed9`): the raw TRS scan finds no records near the
+head, and the camera component's rig pointer is null (`View+0x730` → `Cam+0x38`
+is null). Both are consistent with parent-local records and a camera that is not
+bone-attached. Do not conclude the skeleton is absent; compose the hierarchy or
+use the world-matrix batch.
+
 ### 1.3 Extracted rig
 
 `C:\Apps\_tools\hero_runtime_firstperson.glb` contains:
@@ -329,6 +335,26 @@ Frame rules:
 - If the game is in a cutscene, menu, photo mode, finisher, climb, death, or
   horse/swim state, fade the whole body IK to 0 (`weight` 0 = no writes).
 
+Main entry point (the details are in §6–§8):
+
+```cpp
+bool UpdateBodyIK(Frame& f) {
+    if (!f.gates || f.weight <= 0.0f) return false;
+    ComposeWorld(f, map.root, map.chest);
+    ApplySpine(f);                        // §7.1
+    for (int side = 0; side < 2; ++side) {
+        ArmResult a;
+        if (SolveArm(f, side, a)) {       // §6.7
+            f.targets.push_back({map.arm[side].upper, a.S, a.qUpper, 1.0f});
+            f.targets.push_back({map.arm[side].forearm, a.E, a.qFore, 1.0f});
+            f.targets.push_back({map.arm[side].hand, a.T, a.qHand, 1.0f});
+        }
+    }
+    ApplyHead(f);                         // §7.2
+    return !f.targets.empty();
+}
+```
+
 ---
 
 ## 5. Controller pose → game world → skeleton
@@ -381,6 +407,15 @@ Mat4 RootFrame(const Mat4& hipsWorld) {
     return Mat4::RotZ(yaw).WithTranslation(p);
 }
 ```
+
+`hipsWorld` must be the **world-space** hips transform. If the 656 TRS array is
+character-local, compose the character/root transform first. The camera
+component's null rig (latest probe) means the camera is not a source for this;
+use the skeleton root or the game's player object.
+
+Prefer the character root / player transform for `RootFrame`; the animated hips
+are a fallback. Low-pass the yaw and reject > 30°/frame changes, otherwise a
+pelvis twist during an attack drags the stage and the hands with it.
 
 Why the root and not the camera: the game camera yaw follows the HMD. If the
 stage were anchored to the camera, a physical head turn would rotate the hands
@@ -458,6 +493,19 @@ q_local = normalize(inverse(q_parent_world_new) * q_world_desired);
 For writer B, only the quaternion is written; the local translation is left as
 the game's bone length. For writer A, positions are written as world matrices
 (see §8).
+
+### 5.5 Calibration order
+
+Do these once per profile, in order; each one validates the previous:
+
+1. **Units:** arm lengths 29.18/24.08 cm; hips-to-head ≈ 65 cm. If not, the
+   game is not in cm or the bone map is wrong.
+2. **Indices:** §12 proof; head near the camera, arm chains match.
+3. **Sides:** left controller to left ear; swap the `Arm` table if crossed.
+4. **Stage:** neutral stance, arms down; compute `T_root_stage`.
+5. **Grip:** neutral grip; compute `wrist_offset_local` and `grip_to_hand`.
+6. **Eye/head:** log `p_eye - p_head` and the forward error; expect 6–14 cm and
+   < 5°.
 
 ---
 
@@ -854,6 +902,9 @@ void OnBuilderEntry(SafetyHookContext& ctx) {
 - `LooksLikeHeroBatch`: the matrix at the candidate head index is within 20 cm
   of the camera, both arm chains have the measured 29.18/24.08 cm lengths, and
   the count is 656. Log once with the source pointer and index map.
+- Write the shadow in the batch's native memory layout (row- or column-major).
+  The pass-through test (no IK) must be byte-identical; never mix a column-major
+  `Mat4` with a row-major batch.
 - The shadow is per-thread, reused, and never freed during the session. The
   builder only reads it for the duration of the call; no restore is needed.
 - For the spine and neck chain, also update the matrix translation to the new
@@ -1160,6 +1211,9 @@ produce false positives. Fix the procedure:
 - If only the TRS array is available: compose the hierarchy using the GLB parent
   table (the hypothesis) and compute world positions. If the hypothesis is wrong,
   the composed head will not be near the camera; that itself is a signal.
+- The current probe's raw TRS scan finds no bones near the head. That is expected
+  for parent-local records and is not evidence that the skeleton is absent.
+  Compose first; only then judge proximity.
 
 ### 12.2 Expected signatures
 
@@ -1239,7 +1293,10 @@ Build a graph matching between the game's 656 nodes and the GLB template:
 1. **The 656 TRS array may be a scene transform batch, not only bones.** The
    camera is at palette entry 9 (`0x240 / 0x40`), which is not a bone-like index.
    Verify that the 656 records correspond 1:1 to the GLB joints before writing.
-   The count match is strong evidence, not proof.
+   The count match is strong evidence, not proof. The latest probe also shows the
+   camera component is not bone-attached (`View+0x730` → `Cam+0x38` null), so the
+   camera rig is not a route to the skeleton; use the body root/hips and the
+   world-matrix batch.
 2. **The builder's `rdx` is a 0x40 world-matrix array, while the TRS source is
    0x30.** They are different representations. Decide whether the render-only
    matrix shadow or the gameplay-visible TRS write is the product requirement.
