@@ -204,14 +204,39 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
         reinterpret_cast<void*>(base + kCameraOffset), m[12], m[13], m[14]);
 }
 
-void OnViewSubmit(SafetyHookContext& ctx) {
+void OnPoseCopy(SafetyHookContext& ctx) {
+    static uint64_t lastCopyLog = 0;
+    const uint64_t copyNow = GetTickCount64();
+    if (copyNow - lastCopyLog < 1000) {
+        return;
+    }
+    lastCopyLog = copyNow;
+    const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
+    const uintptr_t pose = static_cast<uintptr_t>(ctx.rdx);
+    float values[16]{};
+    if (ReadMatrix(pose, values)) {
+        const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
+        const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+        if (boom != 0.0f || eyeHeight != 0.0f) {
+            values[12] += values[8] * boom + values[4] * eyeHeight;
+            values[13] += values[9] * boom + values[5] * eyeHeight;
+            values[14] += values[10] * boom + values[6] * eyeHeight;
+            WriteMatrix(pose, values);
+        }
+        Log("camera: pose copy view=%p pose=%p p=(%.2f,%.2f,%.2f) f=(%.2f,%.2f,%.2f)",
+            reinterpret_cast<void*>(view), reinterpret_cast<void*>(pose), values[12], values[13],
+            values[14], values[8], values[9], values[10]);
+    }
+}
+
+void OnPoseUpdate(SafetyHookContext& ctx) {
     static uint64_t lastLog = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastLog < 1000) {
         return;
     }
     lastLog = now;
-    const uintptr_t camera = static_cast<uintptr_t>(ctx.rdi);
+    const uintptr_t camera = static_cast<uintptr_t>(ctx.rcx) - 0x290;
     uintptr_t view = 0;
     __try {
         view = *reinterpret_cast<const uintptr_t*>(camera + 0x2A0);
@@ -658,8 +683,8 @@ void Start(const std::wstring& moduleDir) {
     g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
     g_renderHook = safetyhook::create_mid(base + 0xAB3C3E, &OnRenderCamera);
     g_postHook = safetyhook::create_mid(base + 0xB2E309, &OnPostProcess);
-    // g_viewHook = safetyhook::create_mid(base + 0xA3474F, &OnViewSubmit);
-    if (!g_entryHook || !g_returnHook || !g_renderHook || !g_postHook) {
+    g_viewHook = safetyhook::create_mid(base + 0x806E50, &OnPoseCopy);
+    if (!g_entryHook || !g_returnHook || !g_renderHook || !g_postHook || !g_viewHook) {
         Log("camera: hook installation FAILED (entry=%d return=%d)", bool(g_entryHook),
             bool(g_returnHook));
         return;
@@ -703,6 +728,9 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
+
+
 
 
 
