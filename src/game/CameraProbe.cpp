@@ -40,6 +40,7 @@ SafetyHookMid g_entryHook;
 SafetyHookMid g_returnHook;
 SafetyHookMid g_renderHook;
 SafetyHookMid g_postHook;
+SafetyHookMid g_viewHook;
 std::atomic<bool> g_installed{false};
 
 thread_local uintptr_t t_base = 0;
@@ -201,6 +202,40 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
     g_logged[slot] = base;
     Log("camera: candidate base=%p camera=%p t=(%.2f,%.2f,%.2f)", reinterpret_cast<void*>(base),
         reinterpret_cast<void*>(base + kCameraOffset), m[12], m[13], m[14]);
+}
+
+void OnViewSubmit(SafetyHookContext& ctx) {
+    static uint64_t lastLog = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog < 1000) {
+        return;
+    }
+    lastLog = now;
+    const uintptr_t camera = static_cast<uintptr_t>(ctx.rdi);
+    uintptr_t view = 0;
+    __try {
+        view = *reinterpret_cast<const uintptr_t*>(camera + 0x2A0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        view = 0;
+    }
+    float pose[16]{};
+    if (!view || !ReadMatrix(camera + 0x150, pose)) {
+        Log("camera: view submit camera=%p view=%p (unreadable)",
+            reinterpret_cast<void*>(camera), reinterpret_cast<void*>(view));
+        return;
+    }
+    uintptr_t active = 0;
+    __try {
+        active = *reinterpret_cast<const uintptr_t*>(view + 0x730);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        active = 0;
+    }
+    Log("camera: view submit camera=%p view=%p active=%p match=%d", reinterpret_cast<void*>(camera),
+        reinterpret_cast<void*>(view), reinterpret_cast<void*>(active), active == camera);
+    Log("camera: pose[0]=%.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f", pose[0], pose[1],
+        pose[2], pose[3], pose[4], pose[5], pose[6], pose[7]);
+    Log("camera: pose[8]=%.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f", pose[8], pose[9],
+        pose[10], pose[11], pose[12], pose[13], pose[14], pose[15]);
 }
 
 void OnPostProcess(SafetyHookContext& ctx) {
@@ -623,6 +658,7 @@ void Start(const std::wstring& moduleDir) {
     g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
     g_renderHook = safetyhook::create_mid(base + 0xAB3C3E, &OnRenderCamera);
     g_postHook = safetyhook::create_mid(base + 0xB2E309, &OnPostProcess);
+    // g_viewHook = safetyhook::create_mid(base + 0xA3474F, &OnViewSubmit);
     if (!g_entryHook || !g_returnHook || !g_renderHook || !g_postHook) {
         Log("camera: hook installation FAILED (entry=%d return=%d)", bool(g_entryHook),
             bool(g_returnHook));
@@ -650,6 +686,7 @@ void Stop() {
     g_entryHook = {};
     g_renderHook = {};
     g_postHook = {};
+    g_viewHook = {};
 }
 
 bool GetSnapshot(Snapshot* out) {
@@ -666,6 +703,8 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
+
 
 
 
