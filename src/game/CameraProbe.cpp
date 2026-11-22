@@ -51,6 +51,8 @@ std::atomic<uintptr_t> g_targets[8]{};
 std::atomic<int> g_targetCount{0};
 std::atomic<float> g_yaw{0.0f};
 std::atomic<float> g_pitch{0.0f};
+std::atomic<float> g_up{0.0f};
+std::atomic<float> g_upHeight{0.0f};
 std::atomic<bool> g_controlRunning{false};
 std::thread g_controlThread;
 std::wstring g_dir;
@@ -205,27 +207,57 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 }
 
 void OnPoseCopy(SafetyHookContext& ctx) {
-    static uint64_t lastCopyLog = 0;
-    const uint64_t copyNow = GetTickCount64();
-    if (copyNow - lastCopyLog < 1000) {
-        return;
-    }
-    lastCopyLog = copyNow;
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     const uintptr_t pose = static_cast<uintptr_t>(ctx.rdx);
     float values[16]{};
-    if (ReadMatrix(pose, values)) {
-        const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
-        const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
-        if (boom != 0.0f || eyeHeight != 0.0f) {
-            values[12] += values[0] * boom + values[8] * eyeHeight;
-            values[13] += values[1] * boom + values[9] * eyeHeight;
-            values[14] += values[2] * boom + values[10] * eyeHeight;
-            WriteMatrix(pose, values);
-        }
+    if (!ReadMatrix(pose, values)) {
+        return;
+    }
+    const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
+    const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+    const float upOffset = g_up.load(std::memory_order_relaxed);
+    if (boom != 0.0f || eyeHeight != 0.0f) {
+        const float upHeight = g_upHeight.load(std::memory_order_relaxed);
+        values[12] += values[0] * boom + values[4] * eyeHeight + values[8] * upHeight;
+        values[13] += values[1] * boom + values[5] * eyeHeight + values[9] * upHeight;
+        values[14] += values[2] * boom + values[6] * eyeHeight + values[10] * upHeight;
+        WriteMatrix(pose, values);
+    }
+    static uint64_t lastCopyLog = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCopyLog >= 1000) {
+        lastCopyLog = now;
         Log("camera: pose copy view=%p pose=%p p=(%.2f,%.2f,%.2f) f=(%.2f,%.2f,%.2f)",
             reinterpret_cast<void*>(view), reinterpret_cast<void*>(pose), values[12], values[13],
             values[14], values[8], values[9], values[10]);
+    }
+}
+
+void OnViewCopy(SafetyHookContext& ctx) {
+    const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
+    if (!view) {
+        return;
+    }
+    float values[16]{};
+    if (!ReadMatrix(view + 0x100, values)) {
+        return;
+    }
+    const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
+    const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+    const float upOffset = g_up.load(std::memory_order_relaxed);
+    if (boom == 0.0f && eyeHeight == 0.0f) {
+        return;
+    }
+    values[12] += values[0] * boom + values[8] * eyeHeight;
+    values[13] += values[1] * boom + values[9] * eyeHeight;
+    values[14] += values[2] * boom + values[10] * eyeHeight;
+    WriteMatrix(view + 0x100, values);
+    static uint64_t lastViewLog = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastViewLog >= 1000) {
+        lastViewLog = now;
+        Log("camera: view copy view=%p p=(%.2f,%.2f,%.2f)", reinterpret_cast<void*>(view),
+            values[12], values[13], values[14]);
     }
 }
 
@@ -294,6 +326,7 @@ void OnPostProcess(SafetyHookContext& ctx) {
     }
     const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
     const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+    const float upOffset = g_up.load(std::memory_order_relaxed);
     if (boom == 0.0f && eyeHeight == 0.0f) {
         return;
     }
@@ -339,6 +372,7 @@ void OnRenderCamera(SafetyHookContext& ctx) {
     }
     const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
     const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+    const float upOffset = g_up.load(std::memory_order_relaxed);
     if (boom == 0.0f && eyeHeight == 0.0f) {
         return;
     }
@@ -516,6 +550,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
         matrix[14] += matrix[10] * boom;
     }
     const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
+    const float upOffset = g_up.load(std::memory_order_relaxed);
     if (firstPerson && eyeHeight != 0.0f) {
         matrix[12] += matrix[4] * eyeHeight;
         matrix[13] += matrix[5] * eyeHeight;
@@ -580,6 +615,7 @@ void ControlThread() {
     const std::wstring targetPath = g_dir + L"camera_target.txt";
     const std::wstring yawPath = g_dir + L"camera_yaw.txt";
     const std::wstring pitchPath = g_dir + L"camera_pitch.txt";
+    const std::wstring upPath = g_dir + L"camera_up.txt";
     const std::wstring resetPath = g_dir + L"camera_reset.txt";
     const std::wstring toePath = g_dir + L"stereo_toe.txt";
     const std::wstring ipdPath = g_dir + L"stereo_ipd.txt";
@@ -635,6 +671,7 @@ void ControlThread() {
         const float yaw = ReadFloatFile(yawPath);
         const float pitch = ReadFloatFile(pitchPath);
         g_pitch.store(pitch, std::memory_order_relaxed);
+        g_upHeight.store(ReadFloatFile(upPath), std::memory_order_relaxed);
         uintptr_t targets[8]{};
         const int targetCount = ReadHexList(targetPath, targets);
         static uintptr_t previousTargets[8]{};
@@ -728,6 +765,15 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
+
+
+
+
+
+
+
+
 
 
 
