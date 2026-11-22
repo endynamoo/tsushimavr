@@ -218,9 +218,9 @@ void OnPoseCopy(SafetyHookContext& ctx) {
         const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
         const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
         if (boom != 0.0f || eyeHeight != 0.0f) {
-            values[12] += values[8] * boom + values[4] * eyeHeight;
-            values[13] += values[9] * boom + values[5] * eyeHeight;
-            values[14] += values[10] * boom + values[6] * eyeHeight;
+            values[12] += values[0] * boom + values[8] * eyeHeight;
+            values[13] += values[1] * boom + values[9] * eyeHeight;
+            values[14] += values[2] * boom + values[10] * eyeHeight;
             WriteMatrix(pose, values);
         }
         Log("camera: pose copy view=%p pose=%p p=(%.2f,%.2f,%.2f) f=(%.2f,%.2f,%.2f)",
@@ -728,6 +728,7 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
 
 
 
