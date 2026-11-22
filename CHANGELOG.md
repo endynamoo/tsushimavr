@@ -92,6 +92,16 @@ has releases.
   summary. The pointer and count are validated with `VirtualQuery`/limits and
   the array is never written.
 
+- **Bone map verified:** `tools/map_glb_to_palette.py` parses GLB skin 13,
+  matches the live 655-bone palette by the 13.43/29.18/24.08 cm arm signature
+  and left/right symmetry, and writes `docs/BONE-MAP.md` plus
+  `tools/bone_map.json`. The live palette follows the GLB order on the body
+  chain; the arm map is `498 -> 499 -> 505 -> 513` and
+  `545 -> 546 -> 553 -> 561`. Candidate shoulders/wrists that vary are
+  coincident twist bones (499/500, 505/506, 511-514 and mirror counterparts),
+  not a different palette order. The report records confidence, edge-length,
+  symmetry and random-permutation controls.
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each

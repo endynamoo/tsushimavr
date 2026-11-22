@@ -1,0 +1,6070 @@
+{
+ "generated": "2026-11-21T21:38:46",
+ "glb": "C:\\Apps\\_tools\\hero_runtime_firstperson.glb",
+ "skin_index": 13,
+ "joint_count": 656,
+ "palette": {
+  "path": "C:\\Apps\\tsushimavr\\tools\\palette_dump_655.json",
+  "count": 655,
+  "meta": {
+   "path": "C:\\Apps\\tsushimavr\\tools\\palette_dump_655.json",
+   "source": "live ReadProcessMemory of GhostOfTsushima.exe",
+   "captured": "2026-11-21T21:19 local",
+   "pid": 20004,
+   "palette": "0x48F6E850000",
+   "bone_count": 655,
+   "layout": "bone i at palette + (i+1)*0x40; row-major 4x4; translation m[12..14]; game world cm",
+   "notes": "Read-only. Entries 0..654 of the 655-bone hero palette. The GLB joint 655 (neutral_bone) has no palette entry.",
+   "records": 655,
+   "index_min": 0,
+   "index_max": 654
+  }
+ },
+ "arm_map": {
+  "left": {
+   "clavicle": 498,
+   "upper": 499,
+   "forearm": 505,
+   "wrist": 513
+  },
+  "right": {
+   "clavicle": 545,
+   "upper": 546,
+   "forearm": 553,
+   "wrist": 561
+  }
+ },
+ "roles": [
+  {
+   "side": "left",
+   "role": "clavicle",
+   "glb": 498,
+   "live": 498,
+   "parent": 10,
+   "rest": 18.11284823303097,
+   "live_len": 18.112707567045767,
+   "error": 0.00014066598520301454,
+   "class": [
+    498
+   ]
+  },
+  {
+   "side": "left",
+   "role": "upper",
+   "glb": 499,
+   "live": 499,
+   "parent": 498,
+   "rest": 13.429996002065145,
+   "live_len": 13.416275517268728,
+   "error": 0.01372048479641741,
+   "class": [
+    499,
+    500
+   ]
+  },
+  {
+   "side": "left",
+   "role": "forearm",
+   "glb": 505,
+   "live": 505,
+   "parent": 499,
+   "rest": 29.179979156990154,
+   "live_len": 29.182447012417988,
+   "error": 0.0024678554278345644,
+   "class": [
+    505,
+    506
+   ]
+  },
+  {
+   "side": "left",
+   "role": "wrist",
+   "glb": 513,
+   "live": 513,
+   "parent": 505,
+   "rest": 24.080293372075452,
+   "live_len": 24.097649091798978,
+   "error": 0.017355719723525453,
+   "class": [
+    511,
+    512,
+    513,
+    514
+   ]
+  },
+  {
+   "side": "right",
+   "role": "clavicle",
+   "glb": 545,
+   "live": 545,
+   "parent": 10,
+   "rest": 18.118814180691004,
+   "live_len": 18.1066624187236,
+   "error": 0.012151761967402308,
+   "class": [
+    545
+   ]
+  },
+  {
+   "side": "right",
+   "role": "upper",
+   "glb": 546,
+   "live": 546,
+   "parent": 545,
+   "rest": 13.429995966220485,
+   "live_len": 13.447976255789632,
+   "error": 0.01798028956914699,
+   "class": [
+    546,
+    547
+   ]
+  },
+  {
+   "side": "right",
+   "role": "forearm",
+   "glb": 553,
+   "live": 553,
+   "parent": 546,
+   "rest": 29.179991039438917,
+   "live_len": 29.18710437972143,
+   "error": 0.007113340282511871,
+   "class": [
+    553,
+    554
+   ]
+  },
+  {
+   "side": "right",
+   "role": "wrist",
+   "glb": 561,
+   "live": 561,
+   "parent": 553,
+   "rest": 24.080310497866243,
+   "live_len": 24.122742700469747,
+   "error": 0.042432202603503555,
+   "class": [
+    559,
+    560,
+    561,
+    562
+   ]
+  }
+ ],
+ "candidates": {
+  "left": [
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 499,
+    "forearm": 505,
+    "wrist": 513,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.0,
+    "score": 0.003544059947777428
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 499,
+    "forearm": 505,
+    "wrist": 512,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.0015267175572519084,
+    "score": 0.003620395825640027
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 499,
+    "forearm": 505,
+    "wrist": 514,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.0015267175572519084,
+    "score": 0.003620395825640027
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 500,
+    "forearm": 505,
+    "wrist": 513,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.0015267175572519084,
+    "score": 0.003620395825640027
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 499,
+    "forearm": 505,
+    "wrist": 511,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.0030534351145038168,
+    "score": 0.003696731703502619
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 500,
+    "forearm": 505,
+    "wrist": 512,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.0030534351145038168,
+    "score": 0.003696731703502619
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 500,
+    "forearm": 505,
+    "wrist": 514,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.0030534351145038168,
+    "score": 0.003696731703502619
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 500,
+    "forearm": 505,
+    "wrist": 511,
+    "len_clavicle": 13.416275517268728,
+    "len_upper": 29.182447012417988,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.03354405994777743,
+    "elbow_angle": 95.2404808229469,
+    "hand_count": 15,
+    "order_penalty": 0.004580152671755725,
+    "score": 0.003773067581365218
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 504,
+    "forearm": 505,
+    "wrist": 513,
+    "len_clavicle": 12.935344359816886,
+    "len_upper": 29.46687355013829,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.7989017551199193,
+    "elbow_angle": 95.47200123209181,
+    "hand_count": 15,
+    "order_penalty": 0.007633587786259542,
+    "score": 0.7692834345092323
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 504,
+    "forearm": 505,
+    "wrist": 512,
+    "len_clavicle": 12.935344359816886,
+    "len_upper": 29.46687355013829,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.7989017551199193,
+    "elbow_angle": 95.47200123209181,
+    "hand_count": 15,
+    "order_penalty": 0.00916030534351145,
+    "score": 0.7693597703870949
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 504,
+    "forearm": 505,
+    "wrist": 514,
+    "len_clavicle": 12.935344359816886,
+    "len_upper": 29.46687355013829,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.7989017551199193,
+    "elbow_angle": 95.47200123209181,
+    "hand_count": 15,
+    "order_penalty": 0.00916030534351145,
+    "score": 0.7693597703870949
+   },
+   {
+    "side": "left",
+    "clavicle": 498,
+    "upper": 504,
+    "forearm": 505,
+    "wrist": 511,
+    "len_clavicle": 12.935344359816886,
+    "len_upper": 29.46687355013829,
+    "len_forearm": 24.097649091798978,
+    "len_error": 0.7989017551199193,
+    "elbow_angle": 95.47200123209181,
+    "hand_count": 15,
+    "order_penalty": 0.010687022900763359,
+    "score": 0.7694361062649575
+   }
+  ],
+  "right": [
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 546,
+    "forearm": 553,
+    "wrist": 561,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.0,
+    "score": 0.03352583245516241
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 546,
+    "forearm": 553,
+    "wrist": 560,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.0015267175572519084,
+    "score": 0.03360216833302501
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 546,
+    "forearm": 553,
+    "wrist": 562,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.0015267175572519084,
+    "score": 0.03360216833302501
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 547,
+    "forearm": 553,
+    "wrist": 561,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.0015267175572519084,
+    "score": 0.03360216833302501
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 546,
+    "forearm": 553,
+    "wrist": 559,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.0030534351145038168,
+    "score": 0.03367850421088761
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 547,
+    "forearm": 553,
+    "wrist": 560,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.0030534351145038168,
+    "score": 0.03367850421088761
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 547,
+    "forearm": 553,
+    "wrist": 562,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.0030534351145038168,
+    "score": 0.03367850421088761
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 547,
+    "forearm": 553,
+    "wrist": 559,
+    "len_clavicle": 13.447976255789632,
+    "len_upper": 29.18710437972143,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.06752583245516242,
+    "elbow_angle": 109.33437970656148,
+    "hand_count": 17,
+    "order_penalty": 0.004580152671755725,
+    "score": 0.033754840088750196
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 551,
+    "forearm": 553,
+    "wrist": 561,
+    "len_clavicle": 13.142999459467575,
+    "len_upper": 29.630097670920378,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.7795353408378745,
+    "elbow_angle": 109.05041506216227,
+    "hand_count": 17,
+    "order_penalty": 0.007633587786259542,
+    "score": 0.7459170202271874
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 551,
+    "forearm": 553,
+    "wrist": 560,
+    "len_clavicle": 13.142999459467575,
+    "len_upper": 29.630097670920378,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.7795353408378745,
+    "elbow_angle": 109.05041506216227,
+    "hand_count": 17,
+    "order_penalty": 0.00916030534351145,
+    "score": 0.74599335610505
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 551,
+    "forearm": 553,
+    "wrist": 562,
+    "len_clavicle": 13.142999459467575,
+    "len_upper": 29.630097670920378,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.7795353408378745,
+    "elbow_angle": 109.05041506216227,
+    "hand_count": 17,
+    "order_penalty": 0.00916030534351145,
+    "score": 0.74599335610505
+   },
+   {
+    "side": "right",
+    "clavicle": 545,
+    "upper": 551,
+    "forearm": 553,
+    "wrist": 559,
+    "len_clavicle": 13.142999459467575,
+    "len_upper": 29.630097670920378,
+    "len_forearm": 24.122742700469747,
+    "len_error": 0.7795353408378745,
+    "elbow_angle": 109.05041506216227,
+    "hand_count": 17,
+    "order_penalty": 0.010687022900763359,
+    "score": 0.7460696919829126
+   }
+  ]
+ },
+ "identity_edges": {
+  "count": 654,
+  "within_0_1": 418,
+  "within_0_5": 634,
+  "within_1_0": 639,
+  "median": 0.03780838856710256,
+  "p90": 0.336914294809735,
+  "mean": 0.903615001895633,
+  "max": 118.70471424235492,
+  "core_count": 25,
+  "core_mean": 0.03284174216067789,
+  "core_max": 0.4562138269024505,
+  "core_within_0_1": 23,
+  "core_within_0_5": 25
+ },
+ "parent_consistency": null,
+ "null_test": {
+  "trials": 200,
+  "identity": 0.9694189602446484,
+  "random_mean": 0.04594036697247707,
+  "random_max": 0.10550458715596331
+ },
+ "core_edges": [
+  {
+   "parent": 3,
+   "child": 4,
+   "rest": 1.2799990759858608,
+   "live": 1.276772560943624,
+   "error": 0.0032265150422368105,
+   "class": "good"
+  },
+  {
+   "parent": 4,
+   "child": 5,
+   "rest": 5.53999915282282,
+   "live": 5.677976767789066,
+   "error": 0.13797761496624616,
+   "class": "good"
+  },
+  {
+   "parent": 5,
+   "child": 7,
+   "rest": 11.219998144604794,
+   "live": 11.219138911739782,
+   "error": 0.0008592328650127712,
+   "class": "good"
+  },
+  {
+   "parent": 7,
+   "child": 10,
+   "rest": 12.819996594273999,
+   "live": 13.27621042117645,
+   "error": 0.4562138269024505,
+   "class": "good"
+  },
+  {
+   "parent": 10,
+   "child": 12,
+   "rest": 21.769982760424686,
+   "live": 21.77265872938198,
+   "error": 0.0026759689572948275,
+   "class": "good"
+  },
+  {
+   "parent": 12,
+   "child": 13,
+   "rest": 2.579996196286773,
+   "live": 2.5742676980628243,
+   "error": 0.005728498223948719,
+   "class": "good"
+  },
+  {
+   "parent": 13,
+   "child": 14,
+   "rest": 2.4100042064348797,
+   "live": 2.4091732054438793,
+   "error": 0.000831000991000419,
+   "class": "good"
+  },
+  {
+   "parent": 14,
+   "child": 15,
+   "rest": 2.489993351485765,
+   "live": 2.4837547823625203,
+   "error": 0.006238569123244719,
+   "class": "good"
+  },
+  {
+   "parent": 15,
+   "child": 16,
+   "rest": 2.520001277558392,
+   "live": 2.520823586395168,
+   "error": 0.0008223088367760312,
+   "class": "good"
+  },
+  {
+   "parent": 16,
+   "child": 17,
+   "rest": 2.440006550029032,
+   "live": 2.43361745856479,
+   "error": 0.006389091464241936,
+   "class": "good"
+  },
+  {
+   "parent": 17,
+   "child": 18,
+   "rest": 3.9977180074889045,
+   "live": 4.013237625725587,
+   "error": 0.015519618236682575,
+   "class": "good"
+  },
+  {
+   "parent": 10,
+   "child": 498,
+   "rest": 18.11284823303097,
+   "live": 18.112707567045767,
+   "error": 0.00014066598520301454,
+   "class": "good"
+  },
+  {
+   "parent": 498,
+   "child": 499,
+   "rest": 13.429996002065145,
+   "live": 13.416275517268728,
+   "error": 0.01372048479641741,
+   "class": "good"
+  },
+  {
+   "parent": 499,
+   "child": 505,
+   "rest": 29.179979156990154,
+   "live": 29.182447012417988,
+   "error": 0.0024678554278345644,
+   "class": "good"
+  },
+  {
+   "parent": 505,
+   "child": 513,
+   "rest": 24.080293372075452,
+   "live": 24.097649091798978,
+   "error": 0.017355719723525453,
+   "class": "good"
+  },
+  {
+   "parent": 10,
+   "child": 545,
+   "rest": 18.118814180691004,
+   "live": 18.1066624187236,
+   "error": 0.012151761967402308,
+   "class": "good"
+  },
+  {
+   "parent": 545,
+   "child": 546,
+   "rest": 13.429995966220485,
+   "live": 13.447976255789632,
+   "error": 0.01798028956914699,
+   "class": "good"
+  },
+  {
+   "parent": 546,
+   "child": 553,
+   "rest": 29.179991039438917,
+   "live": 29.18710437972143,
+   "error": 0.007113340282511871,
+   "class": "good"
+  },
+  {
+   "parent": 553,
+   "child": 561,
+   "rest": 24.080310497866243,
+   "live": 24.122742700469747,
+   "error": 0.042432202603503555,
+   "class": "good"
+  },
+  {
+   "parent": 3,
+   "child": 595,
+   "rest": 14.959088127751722,
+   "live": 14.935774220646527,
+   "error": 0.02331390710519443,
+   "class": "good"
+  },
+  {
+   "parent": 595,
+   "child": 596,
+   "rest": 40.119989392112366,
+   "live": 40.10620159617662,
+   "error": 0.013787795935748193,
+   "class": "good"
+  },
+  {
+   "parent": 596,
+   "child": 597,
+   "rest": 41.0199918837031,
+   "live": 41.02639758084926,
+   "error": 0.006405697146163902,
+   "class": "good"
+  },
+  {
+   "parent": 3,
+   "child": 616,
+   "rest": 14.965716957122341,
+   "live": 14.96704601551903,
+   "error": 0.0013290583966885094,
+   "class": "good"
+  },
+  {
+   "parent": 616,
+   "child": 617,
+   "rest": 40.11999812282687,
+   "live": 40.11074657940851,
+   "error": 0.00925154341835821,
+   "class": "good"
+  },
+  {
+   "parent": 617,
+   "child": 618,
+   "rest": 41.01999112088706,
+   "live": 41.00288013483695,
+   "error": 0.017110986050113297,
+   "class": "good"
+  }
+ ],
+ "symmetry": {
+  "rows": [
+   {
+    "role": "clavicle",
+    "left_edge": "10->498",
+    "right_edge": "10->545",
+    "left_rest": 18.11284823303097,
+    "right_rest": 18.118814180691004,
+    "rest_diff": 0.005965947660033777,
+    "left_live": 18.112707567045767,
+    "right_live": 18.1066624187236,
+    "live_diff": 0.006045148322165517
+   },
+   {
+    "role": "upper",
+    "left_edge": "498->499",
+    "right_edge": "545->546",
+    "left_rest": 13.429996002065145,
+    "right_rest": 13.429995966220485,
+    "rest_diff": 3.5844660573047804e-08,
+    "left_live": 13.416275517268728,
+    "right_live": 13.447976255789632,
+    "live_diff": 0.031700738520903826
+   },
+   {
+    "role": "forearm",
+    "left_edge": "499->505",
+    "right_edge": "546->553",
+    "left_rest": 29.179979156990154,
+    "right_rest": 29.179991039438917,
+    "rest_diff": 1.188244876360045e-05,
+    "left_live": 29.182447012417988,
+    "right_live": 29.18710437972143,
+    "live_diff": 0.004657367303440907
+   },
+   {
+    "role": "wrist",
+    "left_edge": "505->513",
+    "right_edge": "553->561",
+    "left_rest": 24.080293372075452,
+    "right_rest": 24.080310497866243,
+    "rest_diff": 1.7125790790828432e-05,
+    "left_live": 24.097649091798978,
+    "right_live": 24.122742700469747,
+    "live_diff": 0.02509360867076893
+   }
+  ],
+  "max_rest_diff": 0.005965947660033777,
+  "max_live_diff": 0.031700738520903826,
+  "mean_live_diff": 0.016874215704319795
+ },
+ "pair_symmetry": {
+  "length_error": 0.3553841729611342,
+  "direction_error": 0.01016206072587822,
+  "plane_rms": 0.09673054051545969,
+  "spacing_std": 27.185942705948204,
+  "spacings": [
+   10.76569384150094,
+   37.04646055841652,
+   79.39487617070534,
+   69.68582732241671
+  ]
+ },
+ "confidence": {
+  "arm_role_class": 0.99,
+  "exact_index": {
+   "left.clavicle": 0.99,
+   "left.upper": 0.873,
+   "left.forearm": 0.99,
+   "left.wrist": 0.882,
+   "right.clavicle": 0.99,
+   "right.upper": 0.873,
+   "right.forearm": 0.99,
+   "right.wrist": 0.882
+  },
+  "full_order": 0.97
+ },
+ "mapping": [
+  {
+   "glb": 0,
+   "name": "Bone_0",
+   "live": 0,
+   "role": null,
+   "parent": -1,
+   "rest_len": 0.0
+  },
+  {
+   "glb": 1,
+   "name": "Bone_1",
+   "live": 1,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 2,
+   "name": "Bone_2",
+   "live": 2,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 3,
+   "name": "Bone_3",
+   "live": 3,
+   "role": null,
+   "parent": 0,
+   "rest_len": 100.73429104263674
+  },
+  {
+   "glb": 4,
+   "name": "Bone_4",
+   "live": 4,
+   "role": null,
+   "parent": 3,
+   "rest_len": 1.2799990759858608
+  },
+  {
+   "glb": 5,
+   "name": "Bone_5",
+   "live": 5,
+   "role": null,
+   "parent": 4,
+   "rest_len": 5.53999915282282
+  },
+  {
+   "glb": 6,
+   "name": "Bone_6",
+   "live": 6,
+   "role": null,
+   "parent": 5,
+   "rest_len": 27.4214147681852
+  },
+  {
+   "glb": 7,
+   "name": "Bone_7",
+   "live": 7,
+   "role": null,
+   "parent": 5,
+   "rest_len": 11.219998144604794
+  },
+  {
+   "glb": 8,
+   "name": "Bone_8",
+   "live": 8,
+   "role": null,
+   "parent": 7,
+   "rest_len": 14.156177167411888
+  },
+  {
+   "glb": 9,
+   "name": "Bone_9",
+   "live": 9,
+   "role": null,
+   "parent": 7,
+   "rest_len": 118.66107188722516
+  },
+  {
+   "glb": 10,
+   "name": "Bone_10",
+   "live": 10,
+   "role": null,
+   "parent": 7,
+   "rest_len": 12.819996594273999
+  },
+  {
+   "glb": 11,
+   "name": "Bone_11",
+   "live": 11,
+   "role": null,
+   "parent": 10,
+   "rest_len": 18.868379952048986
+  },
+  {
+   "glb": 12,
+   "name": "Bone_12",
+   "live": 12,
+   "role": null,
+   "parent": 10,
+   "rest_len": 21.769982760424686
+  },
+  {
+   "glb": 13,
+   "name": "Bone_13",
+   "live": 13,
+   "role": null,
+   "parent": 12,
+   "rest_len": 2.579996196286773
+  },
+  {
+   "glb": 14,
+   "name": "Bone_14",
+   "live": 14,
+   "role": null,
+   "parent": 13,
+   "rest_len": 2.4100042064348797
+  },
+  {
+   "glb": 15,
+   "name": "Bone_15",
+   "live": 15,
+   "role": null,
+   "parent": 14,
+   "rest_len": 2.489993351485765
+  },
+  {
+   "glb": 16,
+   "name": "Bone_16",
+   "live": 16,
+   "role": null,
+   "parent": 15,
+   "rest_len": 2.520001277558392
+  },
+  {
+   "glb": 17,
+   "name": "Bone_17",
+   "live": 17,
+   "role": null,
+   "parent": 16,
+   "rest_len": 2.440006550029032
+  },
+  {
+   "glb": 18,
+   "name": "Bone_18",
+   "live": 18,
+   "role": null,
+   "parent": 17,
+   "rest_len": 3.9977180074889045
+  },
+  {
+   "glb": 19,
+   "name": "Bone_19",
+   "live": 19,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.084159640169045
+  },
+  {
+   "glb": 20,
+   "name": "Bone_20",
+   "live": 20,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.209727604303568
+  },
+  {
+   "glb": 21,
+   "name": "Bone_21",
+   "live": 21,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.370821579222223
+  },
+  {
+   "glb": 22,
+   "name": "Bone_22",
+   "live": 22,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.94029653778822
+  },
+  {
+   "glb": 23,
+   "name": "Bone_23",
+   "live": 23,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.397085932992347
+  },
+  {
+   "glb": 24,
+   "name": "Bone_24",
+   "live": 24,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.026922196170966
+  },
+  {
+   "glb": 25,
+   "name": "Bone_25",
+   "live": 25,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.39116076845179
+  },
+  {
+   "glb": 26,
+   "name": "Bone_26",
+   "live": 26,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.2105224333212625
+  },
+  {
+   "glb": 27,
+   "name": "Bone_27",
+   "live": 27,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.624686187838705
+  },
+  {
+   "glb": 28,
+   "name": "Bone_28",
+   "live": 28,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.160542477210453
+  },
+  {
+   "glb": 29,
+   "name": "Bone_29",
+   "live": 29,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.838511035340268
+  },
+  {
+   "glb": 30,
+   "name": "Bone_30",
+   "live": 30,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.229625839564485
+  },
+  {
+   "glb": 31,
+   "name": "Bone_31",
+   "live": 31,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.718635779326277
+  },
+  {
+   "glb": 32,
+   "name": "Bone_32",
+   "live": 32,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.924668884478278
+  },
+  {
+   "glb": 33,
+   "name": "Bone_33",
+   "live": 33,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.884908728370062
+  },
+  {
+   "glb": 34,
+   "name": "Bone_34",
+   "live": 34,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.110350274721112
+  },
+  {
+   "glb": 35,
+   "name": "Bone_35",
+   "live": 35,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.477968937979349
+  },
+  {
+   "glb": 36,
+   "name": "Bone_36",
+   "live": 36,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.156292466845418
+  },
+  {
+   "glb": 37,
+   "name": "Bone_37",
+   "live": 37,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.620252148410608
+  },
+  {
+   "glb": 38,
+   "name": "Bone_38",
+   "live": 38,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.01673238457983
+  },
+  {
+   "glb": 39,
+   "name": "Bone_39",
+   "live": 39,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.03328793735855
+  },
+  {
+   "glb": 40,
+   "name": "Bone_40",
+   "live": 40,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.274610795562721
+  },
+  {
+   "glb": 41,
+   "name": "Bone_41",
+   "live": 41,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.3347993166499865
+  },
+  {
+   "glb": 42,
+   "name": "Bone_42",
+   "live": 42,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.382427057476174
+  },
+  {
+   "glb": 43,
+   "name": "Bone_43",
+   "live": 43,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.9599863967048865
+  },
+  {
+   "glb": 44,
+   "name": "Bone_44",
+   "live": 44,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.54015081729722
+  },
+  {
+   "glb": 45,
+   "name": "Bone_45",
+   "live": 45,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.9512839157507464
+  },
+  {
+   "glb": 46,
+   "name": "Bone_46",
+   "live": 46,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.43278893260907
+  },
+  {
+   "glb": 47,
+   "name": "Bone_47",
+   "live": 47,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.214674693990828
+  },
+  {
+   "glb": 48,
+   "name": "Bone_48",
+   "live": 48,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.961605625696727
+  },
+  {
+   "glb": 49,
+   "name": "Bone_49",
+   "live": 49,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.156686602036366
+  },
+  {
+   "glb": 50,
+   "name": "Bone_50",
+   "live": 50,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.006144709845975
+  },
+  {
+   "glb": 51,
+   "name": "Bone_51",
+   "live": 51,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.423379681798386
+  },
+  {
+   "glb": 52,
+   "name": "Bone_52",
+   "live": 52,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.436883552100692
+  },
+  {
+   "glb": 53,
+   "name": "Bone_53",
+   "live": 53,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.30647792930353
+  },
+  {
+   "glb": 54,
+   "name": "Bone_54",
+   "live": 54,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.121351484424789
+  },
+  {
+   "glb": 55,
+   "name": "Bone_55",
+   "live": 55,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.55095316838984
+  },
+  {
+   "glb": 56,
+   "name": "Bone_56",
+   "live": 56,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.1973964421749885
+  },
+  {
+   "glb": 57,
+   "name": "Bone_57",
+   "live": 57,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.191266311716826
+  },
+  {
+   "glb": 58,
+   "name": "Bone_58",
+   "live": 58,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.583384889694926
+  },
+  {
+   "glb": 59,
+   "name": "Bone_59",
+   "live": 59,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.817719375969139
+  },
+  {
+   "glb": 60,
+   "name": "Bone_60",
+   "live": 60,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.8997488698858245
+  },
+  {
+   "glb": 61,
+   "name": "Bone_61",
+   "live": 61,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.411768771577075
+  },
+  {
+   "glb": 62,
+   "name": "Bone_62",
+   "live": 62,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.2485363908134515
+  },
+  {
+   "glb": 63,
+   "name": "Bone_63",
+   "live": 63,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.388229576063665
+  },
+  {
+   "glb": 64,
+   "name": "Bone_64",
+   "live": 64,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.990061863114294
+  },
+  {
+   "glb": 65,
+   "name": "Bone_65",
+   "live": 65,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.2730614461606695
+  },
+  {
+   "glb": 66,
+   "name": "Bone_66",
+   "live": 66,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.1700213408639195
+  },
+  {
+   "glb": 67,
+   "name": "Bone_67",
+   "live": 67,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.168048884333276
+  },
+  {
+   "glb": 68,
+   "name": "Bone_68",
+   "live": 68,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.639041504655661
+  },
+  {
+   "glb": 69,
+   "name": "Bone_69",
+   "live": 69,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.169961283134955
+  },
+  {
+   "glb": 70,
+   "name": "Bone_70",
+   "live": 70,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.576971702026164
+  },
+  {
+   "glb": 71,
+   "name": "Bone_71",
+   "live": 71,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.830933978481337
+  },
+  {
+   "glb": 72,
+   "name": "Bone_72",
+   "live": 72,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.137120026798909
+  },
+  {
+   "glb": 73,
+   "name": "Bone_73",
+   "live": 73,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.710951696313419
+  },
+  {
+   "glb": 74,
+   "name": "Bone_74",
+   "live": 74,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.1679124633617475
+  },
+  {
+   "glb": 75,
+   "name": "Bone_75",
+   "live": 75,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.460308298633122
+  },
+  {
+   "glb": 76,
+   "name": "Bone_76",
+   "live": 76,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.135485870217056
+  },
+  {
+   "glb": 77,
+   "name": "Bone_77",
+   "live": 77,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.116608368818391
+  },
+  {
+   "glb": 78,
+   "name": "Bone_78",
+   "live": 78,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.040918957442913
+  },
+  {
+   "glb": 79,
+   "name": "Bone_79",
+   "live": 79,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.530856939663882
+  },
+  {
+   "glb": 80,
+   "name": "Bone_80",
+   "live": 80,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.449256367855894
+  },
+  {
+   "glb": 81,
+   "name": "Bone_81",
+   "live": 81,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.666011134434176
+  },
+  {
+   "glb": 82,
+   "name": "Bone_82",
+   "live": 82,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.869081655005635
+  },
+  {
+   "glb": 83,
+   "name": "Bone_83",
+   "live": 83,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.206892780328328
+  },
+  {
+   "glb": 84,
+   "name": "Bone_84",
+   "live": 84,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.884424161865021
+  },
+  {
+   "glb": 85,
+   "name": "Bone_85",
+   "live": 85,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.946972789825475
+  },
+  {
+   "glb": 86,
+   "name": "Bone_86",
+   "live": 86,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.357337718488006
+  },
+  {
+   "glb": 87,
+   "name": "Bone_87",
+   "live": 87,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.710407303521565
+  },
+  {
+   "glb": 88,
+   "name": "Bone_88",
+   "live": 88,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.227085067172366
+  },
+  {
+   "glb": 89,
+   "name": "Bone_89",
+   "live": 89,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.327924264453729
+  },
+  {
+   "glb": 90,
+   "name": "Bone_90",
+   "live": 90,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.090983329151735
+  },
+  {
+   "glb": 91,
+   "name": "Bone_91",
+   "live": 91,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.142622298559045
+  },
+  {
+   "glb": 92,
+   "name": "Bone_92",
+   "live": 92,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.236438749790159
+  },
+  {
+   "glb": 93,
+   "name": "Bone_93",
+   "live": 93,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.495391424682804
+  },
+  {
+   "glb": 94,
+   "name": "Bone_94",
+   "live": 94,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.0692167780258925
+  },
+  {
+   "glb": 95,
+   "name": "Bone_95",
+   "live": 95,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.927637374456752
+  },
+  {
+   "glb": 96,
+   "name": "Bone_96",
+   "live": 96,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.450290656370044
+  },
+  {
+   "glb": 97,
+   "name": "Bone_97",
+   "live": 97,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.420825008784975
+  },
+  {
+   "glb": 98,
+   "name": "Bone_98",
+   "live": 98,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.597173769422012
+  },
+  {
+   "glb": 99,
+   "name": "Bone_99",
+   "live": 99,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.317402344739756
+  },
+  {
+   "glb": 100,
+   "name": "Bone_100",
+   "live": 100,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.300150789101305
+  },
+  {
+   "glb": 101,
+   "name": "Bone_101",
+   "live": 101,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.224256514905765
+  },
+  {
+   "glb": 102,
+   "name": "Bone_102",
+   "live": 102,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.056219928012123
+  },
+  {
+   "glb": 103,
+   "name": "Bone_103",
+   "live": 103,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.343904792735481
+  },
+  {
+   "glb": 104,
+   "name": "Bone_104",
+   "live": 104,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.291600095599685
+  },
+  {
+   "glb": 105,
+   "name": "Bone_105",
+   "live": 105,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.123687972469629
+  },
+  {
+   "glb": 106,
+   "name": "Bone_106",
+   "live": 106,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.362813207110746
+  },
+  {
+   "glb": 107,
+   "name": "Bone_107",
+   "live": 107,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.971912644402792
+  },
+  {
+   "glb": 108,
+   "name": "Bone_108",
+   "live": 108,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.402785766624744
+  },
+  {
+   "glb": 109,
+   "name": "Bone_109",
+   "live": 109,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.3851392700983585
+  },
+  {
+   "glb": 110,
+   "name": "Bone_110",
+   "live": 110,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.5362673923899175
+  },
+  {
+   "glb": 111,
+   "name": "Bone_111",
+   "live": 111,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.798644235022902
+  },
+  {
+   "glb": 112,
+   "name": "Bone_112",
+   "live": 112,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.117670007905188
+  },
+  {
+   "glb": 113,
+   "name": "Bone_113",
+   "live": 113,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.018480374355534
+  },
+  {
+   "glb": 114,
+   "name": "Bone_114",
+   "live": 114,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.650941069534123
+  },
+  {
+   "glb": 115,
+   "name": "Bone_115",
+   "live": 115,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.305994778032648
+  },
+  {
+   "glb": 116,
+   "name": "Bone_116",
+   "live": 116,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.014411045687408
+  },
+  {
+   "glb": 117,
+   "name": "Bone_117",
+   "live": 117,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.3073228650934
+  },
+  {
+   "glb": 118,
+   "name": "Bone_118",
+   "live": 118,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.193452554324308
+  },
+  {
+   "glb": 119,
+   "name": "Bone_119",
+   "live": 119,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.877570574035685
+  },
+  {
+   "glb": 120,
+   "name": "Bone_120",
+   "live": 120,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.157267205722607
+  },
+  {
+   "glb": 121,
+   "name": "Bone_121",
+   "live": 121,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.907396274974379
+  },
+  {
+   "glb": 122,
+   "name": "Bone_122",
+   "live": 122,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.880106442306596
+  },
+  {
+   "glb": 123,
+   "name": "Bone_123",
+   "live": 123,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.92898176192701
+  },
+  {
+   "glb": 124,
+   "name": "Bone_124",
+   "live": 124,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.434964089283532
+  },
+  {
+   "glb": 125,
+   "name": "Bone_125",
+   "live": 125,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.739372385150121
+  },
+  {
+   "glb": 126,
+   "name": "Bone_126",
+   "live": 126,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.474372410970165
+  },
+  {
+   "glb": 127,
+   "name": "Bone_127",
+   "live": 127,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.971408119039443
+  },
+  {
+   "glb": 128,
+   "name": "Bone_128",
+   "live": 128,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.29649379012706
+  },
+  {
+   "glb": 129,
+   "name": "Bone_129",
+   "live": 129,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.65910481557542
+  },
+  {
+   "glb": 130,
+   "name": "Bone_130",
+   "live": 130,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.185230755303277
+  },
+  {
+   "glb": 131,
+   "name": "Bone_131",
+   "live": 131,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.260630887498731
+  },
+  {
+   "glb": 132,
+   "name": "Bone_132",
+   "live": 132,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.847425817493084
+  },
+  {
+   "glb": 133,
+   "name": "Bone_133",
+   "live": 133,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.014333910634769
+  },
+  {
+   "glb": 134,
+   "name": "Bone_134",
+   "live": 134,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.112713337038105
+  },
+  {
+   "glb": 135,
+   "name": "Bone_135",
+   "live": 135,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.3647379298440345
+  },
+  {
+   "glb": 136,
+   "name": "Bone_136",
+   "live": 136,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.846067617031277
+  },
+  {
+   "glb": 137,
+   "name": "Bone_137",
+   "live": 137,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.892809935772205
+  },
+  {
+   "glb": 138,
+   "name": "Bone_138",
+   "live": 138,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.429489739603202
+  },
+  {
+   "glb": 139,
+   "name": "Bone_139",
+   "live": 139,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.347358582198381
+  },
+  {
+   "glb": 140,
+   "name": "Bone_140",
+   "live": 140,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.428505889823033
+  },
+  {
+   "glb": 141,
+   "name": "Bone_141",
+   "live": 141,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.975631022233435
+  },
+  {
+   "glb": 142,
+   "name": "Bone_142",
+   "live": 142,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.264438530370185
+  },
+  {
+   "glb": 143,
+   "name": "Bone_143",
+   "live": 143,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.047183561242701
+  },
+  {
+   "glb": 144,
+   "name": "Bone_144",
+   "live": 144,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.905457729227013
+  },
+  {
+   "glb": 145,
+   "name": "Bone_145",
+   "live": 145,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.878591981024893
+  },
+  {
+   "glb": 146,
+   "name": "Bone_146",
+   "live": 146,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.783072199676315
+  },
+  {
+   "glb": 147,
+   "name": "Bone_147",
+   "live": 147,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.894618153710357
+  },
+  {
+   "glb": 148,
+   "name": "Bone_148",
+   "live": 148,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.425368437927455
+  },
+  {
+   "glb": 149,
+   "name": "Bone_149",
+   "live": 149,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.244874808321789
+  },
+  {
+   "glb": 150,
+   "name": "Bone_150",
+   "live": 150,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.093834700803626
+  },
+  {
+   "glb": 151,
+   "name": "Bone_151",
+   "live": 151,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.549705424303974
+  },
+  {
+   "glb": 152,
+   "name": "Bone_152",
+   "live": 152,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.314791051510507
+  },
+  {
+   "glb": 153,
+   "name": "Bone_153",
+   "live": 153,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.850028174519828
+  },
+  {
+   "glb": 154,
+   "name": "Bone_154",
+   "live": 154,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.103110559592408
+  },
+  {
+   "glb": 155,
+   "name": "Bone_155",
+   "live": 155,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.561061231138714
+  },
+  {
+   "glb": 156,
+   "name": "Bone_156",
+   "live": 156,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.248514875487873
+  },
+  {
+   "glb": 157,
+   "name": "Bone_157",
+   "live": 157,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.498780586636348
+  },
+  {
+   "glb": 158,
+   "name": "Bone_158",
+   "live": 158,
+   "role": null,
+   "parent": 18,
+   "rest_len": 9.610988973374113
+  },
+  {
+   "glb": 159,
+   "name": "Bone_159",
+   "live": 159,
+   "role": null,
+   "parent": 18,
+   "rest_len": 10.447903222792121
+  },
+  {
+   "glb": 160,
+   "name": "Bone_160",
+   "live": 160,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.541118707639843
+  },
+  {
+   "glb": 161,
+   "name": "Bone_161",
+   "live": 161,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.211061921286294
+  },
+  {
+   "glb": 162,
+   "name": "Bone_162",
+   "live": 162,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.495438739765018
+  },
+  {
+   "glb": 163,
+   "name": "Bone_163",
+   "live": 163,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.679364888191077
+  },
+  {
+   "glb": 164,
+   "name": "Bone_164",
+   "live": 164,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.287153752337417
+  },
+  {
+   "glb": 165,
+   "name": "Bone_165",
+   "live": 165,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.551695142964703
+  },
+  {
+   "glb": 166,
+   "name": "Bone_166",
+   "live": 166,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.599358643599309
+  },
+  {
+   "glb": 167,
+   "name": "Bone_167",
+   "live": 167,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.477430345433052
+  },
+  {
+   "glb": 168,
+   "name": "Bone_168",
+   "live": 168,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.499532638384054
+  },
+  {
+   "glb": 169,
+   "name": "Bone_169",
+   "live": 169,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.903879008930302
+  },
+  {
+   "glb": 170,
+   "name": "Bone_170",
+   "live": 170,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.620375265782022
+  },
+  {
+   "glb": 171,
+   "name": "Bone_171",
+   "live": 171,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.7254724621565085
+  },
+  {
+   "glb": 172,
+   "name": "Bone_172",
+   "live": 172,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.60629710157738
+  },
+  {
+   "glb": 173,
+   "name": "Bone_173",
+   "live": 173,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.710865008350334
+  },
+  {
+   "glb": 174,
+   "name": "Bone_174",
+   "live": 174,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.334538721968736
+  },
+  {
+   "glb": 175,
+   "name": "Bone_175",
+   "live": 175,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.525173991489574
+  },
+  {
+   "glb": 176,
+   "name": "Bone_176",
+   "live": 176,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.178317316447826
+  },
+  {
+   "glb": 177,
+   "name": "Bone_177",
+   "live": 177,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.929846220215197
+  },
+  {
+   "glb": 178,
+   "name": "Bone_178",
+   "live": 178,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.774621006658106
+  },
+  {
+   "glb": 179,
+   "name": "Bone_179",
+   "live": 179,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.792606016973576
+  },
+  {
+   "glb": 180,
+   "name": "Bone_180",
+   "live": 180,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.619367870840415
+  },
+  {
+   "glb": 181,
+   "name": "Bone_181",
+   "live": 181,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.8647922240086015
+  },
+  {
+   "glb": 182,
+   "name": "Bone_182",
+   "live": 182,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.495438739765018
+  },
+  {
+   "glb": 183,
+   "name": "Bone_183",
+   "live": 183,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.679364888191077
+  },
+  {
+   "glb": 184,
+   "name": "Bone_184",
+   "live": 184,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.287153752337417
+  },
+  {
+   "glb": 185,
+   "name": "Bone_185",
+   "live": 185,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.551695142964703
+  },
+  {
+   "glb": 186,
+   "name": "Bone_186",
+   "live": 186,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.380897111152969
+  },
+  {
+   "glb": 187,
+   "name": "Bone_187",
+   "live": 187,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.457003463011159
+  },
+  {
+   "glb": 188,
+   "name": "Bone_188",
+   "live": 188,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.033502931699422
+  },
+  {
+   "glb": 189,
+   "name": "Bone_189",
+   "live": 189,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.476047187407228
+  },
+  {
+   "glb": 190,
+   "name": "Bone_190",
+   "live": 190,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.896209173372854
+  },
+  {
+   "glb": 191,
+   "name": "Bone_191",
+   "live": 191,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.139833291285461
+  },
+  {
+   "glb": 192,
+   "name": "Bone_192",
+   "live": 192,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.44972352343784
+  },
+  {
+   "glb": 193,
+   "name": "Bone_193",
+   "live": 193,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.336295134082654
+  },
+  {
+   "glb": 194,
+   "name": "Bone_194",
+   "live": 194,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.823828691430347
+  },
+  {
+   "glb": 195,
+   "name": "Bone_195",
+   "live": 195,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.686841132474046
+  },
+  {
+   "glb": 196,
+   "name": "Bone_196",
+   "live": 196,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.029229480176486
+  },
+  {
+   "glb": 197,
+   "name": "Bone_197",
+   "live": 197,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.735928894429809
+  },
+  {
+   "glb": 198,
+   "name": "Bone_198",
+   "live": 198,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.463543734829501
+  },
+  {
+   "glb": 199,
+   "name": "Bone_199",
+   "live": 199,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.865452926947163
+  },
+  {
+   "glb": 200,
+   "name": "Bone_200",
+   "live": 200,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.841566886157118
+  },
+  {
+   "glb": 201,
+   "name": "Bone_201",
+   "live": 201,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.552153358768055
+  },
+  {
+   "glb": 202,
+   "name": "Bone_202",
+   "live": 202,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.505126361894204
+  },
+  {
+   "glb": 203,
+   "name": "Bone_203",
+   "live": 203,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.718851775363048
+  },
+  {
+   "glb": 204,
+   "name": "Bone_204",
+   "live": 204,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.599358643599309
+  },
+  {
+   "glb": 205,
+   "name": "Bone_205",
+   "live": 205,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.477430345433052
+  },
+  {
+   "glb": 206,
+   "name": "Bone_206",
+   "live": 206,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.499532638384054
+  },
+  {
+   "glb": 207,
+   "name": "Bone_207",
+   "live": 207,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.903879008930302
+  },
+  {
+   "glb": 208,
+   "name": "Bone_208",
+   "live": 208,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.620375265782022
+  },
+  {
+   "glb": 209,
+   "name": "Bone_209",
+   "live": 209,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.7254724621565085
+  },
+  {
+   "glb": 210,
+   "name": "Bone_210",
+   "live": 210,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.60629710157738
+  },
+  {
+   "glb": 211,
+   "name": "Bone_211",
+   "live": 211,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.710865008350334
+  },
+  {
+   "glb": 212,
+   "name": "Bone_212",
+   "live": 212,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.334538721968736
+  },
+  {
+   "glb": 213,
+   "name": "Bone_213",
+   "live": 213,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.555010794246229
+  },
+  {
+   "glb": 214,
+   "name": "Bone_214",
+   "live": 214,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.835595702020477
+  },
+  {
+   "glb": 215,
+   "name": "Bone_215",
+   "live": 215,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.726854540845811
+  },
+  {
+   "glb": 216,
+   "name": "Bone_216",
+   "live": 216,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.539117283467202
+  },
+  {
+   "glb": 217,
+   "name": "Bone_217",
+   "live": 217,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.660189803884182
+  },
+  {
+   "glb": 218,
+   "name": "Bone_218",
+   "live": 218,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.363658933912724
+  },
+  {
+   "glb": 219,
+   "name": "Bone_219",
+   "live": 219,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.46731755224145
+  },
+  {
+   "glb": 220,
+   "name": "Bone_220",
+   "live": 220,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.789180298940948
+  },
+  {
+   "glb": 221,
+   "name": "Bone_221",
+   "live": 221,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.360709195502797
+  },
+  {
+   "glb": 222,
+   "name": "Bone_222",
+   "live": 222,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.738760609586764
+  },
+  {
+   "glb": 223,
+   "name": "Bone_223",
+   "live": 223,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.101230983595074
+  },
+  {
+   "glb": 224,
+   "name": "Bone_224",
+   "live": 224,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.555189307791819
+  },
+  {
+   "glb": 225,
+   "name": "Bone_225",
+   "live": 225,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.539272039261753
+  },
+  {
+   "glb": 226,
+   "name": "Bone_226",
+   "live": 226,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.481367143266661
+  },
+  {
+   "glb": 227,
+   "name": "Bone_227",
+   "live": 227,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.847734415222591
+  },
+  {
+   "glb": 228,
+   "name": "Bone_228",
+   "live": 228,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.7630081592614975
+  },
+  {
+   "glb": 229,
+   "name": "Bone_229",
+   "live": 229,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.925160231607559
+  },
+  {
+   "glb": 230,
+   "name": "Bone_230",
+   "live": 230,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.971797455192859
+  },
+  {
+   "glb": 231,
+   "name": "Bone_231",
+   "live": 231,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.737146168989276
+  },
+  {
+   "glb": 232,
+   "name": "Bone_232",
+   "live": 232,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.760462727489932
+  },
+  {
+   "glb": 233,
+   "name": "Bone_233",
+   "live": 233,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.214235583543457
+  },
+  {
+   "glb": 234,
+   "name": "Bone_234",
+   "live": 234,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.87617847686642
+  },
+  {
+   "glb": 235,
+   "name": "Bone_235",
+   "live": 235,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.419392699428321
+  },
+  {
+   "glb": 236,
+   "name": "Bone_236",
+   "live": 236,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.043447683797481
+  },
+  {
+   "glb": 237,
+   "name": "Bone_237",
+   "live": 237,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.1657122242968
+  },
+  {
+   "glb": 238,
+   "name": "Bone_238",
+   "live": 238,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.07906966164068
+  },
+  {
+   "glb": 239,
+   "name": "Bone_239",
+   "live": 239,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.619110009239441
+  },
+  {
+   "glb": 240,
+   "name": "Bone_240",
+   "live": 240,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.398820561806277
+  },
+  {
+   "glb": 241,
+   "name": "Bone_241",
+   "live": 241,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.416914030944624
+  },
+  {
+   "glb": 242,
+   "name": "Bone_242",
+   "live": 242,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.392585370308962
+  },
+  {
+   "glb": 243,
+   "name": "Bone_243",
+   "live": 243,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.652453023240571
+  },
+  {
+   "glb": 244,
+   "name": "Bone_244",
+   "live": 244,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.5540333800431645
+  },
+  {
+   "glb": 245,
+   "name": "Bone_245",
+   "live": 245,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.400567342311728
+  },
+  {
+   "glb": 246,
+   "name": "Bone_246",
+   "live": 246,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.49063050733896
+  },
+  {
+   "glb": 247,
+   "name": "Bone_247",
+   "live": 247,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.7949491940119575
+  },
+  {
+   "glb": 248,
+   "name": "Bone_248",
+   "live": 248,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.436158828221241
+  },
+  {
+   "glb": 249,
+   "name": "Bone_249",
+   "live": 249,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.346678302098853
+  },
+  {
+   "glb": 250,
+   "name": "Bone_250",
+   "live": 250,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.607043460567206
+  },
+  {
+   "glb": 251,
+   "name": "Bone_251",
+   "live": 251,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.772896142930999
+  },
+  {
+   "glb": 252,
+   "name": "Bone_252",
+   "live": 252,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.387136134782761
+  },
+  {
+   "glb": 253,
+   "name": "Bone_253",
+   "live": 253,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.658897945533389
+  },
+  {
+   "glb": 254,
+   "name": "Bone_254",
+   "live": 254,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.855352890584701
+  },
+  {
+   "glb": 255,
+   "name": "Bone_255",
+   "live": 255,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.635266683363489
+  },
+  {
+   "glb": 256,
+   "name": "Bone_256",
+   "live": 256,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.46287715383952
+  },
+  {
+   "glb": 257,
+   "name": "Bone_257",
+   "live": 257,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.541383697735453
+  },
+  {
+   "glb": 258,
+   "name": "Bone_258",
+   "live": 258,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.37699527841256
+  },
+  {
+   "glb": 259,
+   "name": "Bone_259",
+   "live": 259,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.613525115067092
+  },
+  {
+   "glb": 260,
+   "name": "Bone_260",
+   "live": 260,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.476007999422695
+  },
+  {
+   "glb": 261,
+   "name": "Bone_261",
+   "live": 261,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.41744959634427
+  },
+  {
+   "glb": 262,
+   "name": "Bone_262",
+   "live": 262,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.540740705394104
+  },
+  {
+   "glb": 263,
+   "name": "Bone_263",
+   "live": 263,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.5501646978316295
+  },
+  {
+   "glb": 264,
+   "name": "Bone_264",
+   "live": 264,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.478087966742238
+  },
+  {
+   "glb": 265,
+   "name": "Bone_265",
+   "live": 265,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.426605776031762
+  },
+  {
+   "glb": 266,
+   "name": "Bone_266",
+   "live": 266,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.442342117528717
+  },
+  {
+   "glb": 267,
+   "name": "Bone_267",
+   "live": 267,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.277756658565855
+  },
+  {
+   "glb": 268,
+   "name": "Bone_268",
+   "live": 268,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.400792828986098
+  },
+  {
+   "glb": 269,
+   "name": "Bone_269",
+   "live": 269,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.360365403221842
+  },
+  {
+   "glb": 270,
+   "name": "Bone_270",
+   "live": 270,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.494590817987784
+  },
+  {
+   "glb": 271,
+   "name": "Bone_271",
+   "live": 271,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.111494170405892
+  },
+  {
+   "glb": 272,
+   "name": "Bone_272",
+   "live": 272,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.191459912180363
+  },
+  {
+   "glb": 273,
+   "name": "Bone_273",
+   "live": 273,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.467979077183045
+  },
+  {
+   "glb": 274,
+   "name": "Bone_274",
+   "live": 274,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.418415183491254
+  },
+  {
+   "glb": 275,
+   "name": "Bone_275",
+   "live": 275,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.3446392481364535
+  },
+  {
+   "glb": 276,
+   "name": "Bone_276",
+   "live": 276,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.112582342012992
+  },
+  {
+   "glb": 277,
+   "name": "Bone_277",
+   "live": 277,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.492804621780031
+  },
+  {
+   "glb": 278,
+   "name": "Bone_278",
+   "live": 278,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.239294032687526
+  },
+  {
+   "glb": 279,
+   "name": "Bone_279",
+   "live": 279,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.349681346789941
+  },
+  {
+   "glb": 280,
+   "name": "Bone_280",
+   "live": 280,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.0607441004308
+  },
+  {
+   "glb": 281,
+   "name": "Bone_281",
+   "live": 281,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.104991332281091
+  },
+  {
+   "glb": 282,
+   "name": "Bone_282",
+   "live": 282,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.1409610416124805
+  },
+  {
+   "glb": 283,
+   "name": "Bone_283",
+   "live": 283,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.214075054328775
+  },
+  {
+   "glb": 284,
+   "name": "Bone_284",
+   "live": 284,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.527454108400091
+  },
+  {
+   "glb": 285,
+   "name": "Bone_285",
+   "live": 285,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.478878197421408
+  },
+  {
+   "glb": 286,
+   "name": "Bone_286",
+   "live": 286,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.336389069106871
+  },
+  {
+   "glb": 287,
+   "name": "Bone_287",
+   "live": 287,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.214706460496248
+  },
+  {
+   "glb": 288,
+   "name": "Bone_288",
+   "live": 288,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.175983274538275
+  },
+  {
+   "glb": 289,
+   "name": "Bone_289",
+   "live": 289,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.083075627149835
+  },
+  {
+   "glb": 290,
+   "name": "Bone_290",
+   "live": 290,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.515267440024681
+  },
+  {
+   "glb": 291,
+   "name": "Bone_291",
+   "live": 291,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.295087541472333
+  },
+  {
+   "glb": 292,
+   "name": "Bone_292",
+   "live": 292,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.157156454708802
+  },
+  {
+   "glb": 293,
+   "name": "Bone_293",
+   "live": 293,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.7631887491472105
+  },
+  {
+   "glb": 294,
+   "name": "Bone_294",
+   "live": 294,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.063667698754481
+  },
+  {
+   "glb": 295,
+   "name": "Bone_295",
+   "live": 295,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.6611151045749155
+  },
+  {
+   "glb": 296,
+   "name": "Bone_296",
+   "live": 296,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.575137091582816
+  },
+  {
+   "glb": 297,
+   "name": "Bone_297",
+   "live": 297,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.28747454143328
+  },
+  {
+   "glb": 298,
+   "name": "Bone_298",
+   "live": 298,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.497603824595385
+  },
+  {
+   "glb": 299,
+   "name": "Bone_299",
+   "live": 299,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.834404113315117
+  },
+  {
+   "glb": 300,
+   "name": "Bone_300",
+   "live": 300,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.738573955827415
+  },
+  {
+   "glb": 301,
+   "name": "Bone_301",
+   "live": 301,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.596148081387125
+  },
+  {
+   "glb": 302,
+   "name": "Bone_302",
+   "live": 302,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.443991115762322
+  },
+  {
+   "glb": 303,
+   "name": "Bone_303",
+   "live": 303,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.462900108940099
+  },
+  {
+   "glb": 304,
+   "name": "Bone_304",
+   "live": 304,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.716582776415365
+  },
+  {
+   "glb": 305,
+   "name": "Bone_305",
+   "live": 305,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.323178979666839
+  },
+  {
+   "glb": 306,
+   "name": "Bone_306",
+   "live": 306,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.8184638269220805
+  },
+  {
+   "glb": 307,
+   "name": "Bone_307",
+   "live": 307,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.671649599909541
+  },
+  {
+   "glb": 308,
+   "name": "Bone_308",
+   "live": 308,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.557096578472121
+  },
+  {
+   "glb": 309,
+   "name": "Bone_309",
+   "live": 309,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.558019887037023
+  },
+  {
+   "glb": 310,
+   "name": "Bone_310",
+   "live": 310,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.428036009905227
+  },
+  {
+   "glb": 311,
+   "name": "Bone_311",
+   "live": 311,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.372856372892341
+  },
+  {
+   "glb": 312,
+   "name": "Bone_312",
+   "live": 312,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.477572888526858
+  },
+  {
+   "glb": 313,
+   "name": "Bone_313",
+   "live": 313,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.420620102022112
+  },
+  {
+   "glb": 314,
+   "name": "Bone_314",
+   "live": 314,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.967746076697348
+  },
+  {
+   "glb": 315,
+   "name": "Bone_315",
+   "live": 315,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.808507091838412
+  },
+  {
+   "glb": 316,
+   "name": "Bone_316",
+   "live": 316,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.398568372753525
+  },
+  {
+   "glb": 317,
+   "name": "Bone_317",
+   "live": 317,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.748166466960958
+  },
+  {
+   "glb": 318,
+   "name": "Bone_318",
+   "live": 318,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.041601184905309
+  },
+  {
+   "glb": 319,
+   "name": "Bone_319",
+   "live": 319,
+   "role": null,
+   "parent": 18,
+   "rest_len": 4.92038233633152
+  },
+  {
+   "glb": 320,
+   "name": "Bone_320",
+   "live": 320,
+   "role": null,
+   "parent": 18,
+   "rest_len": 5.044538435462168
+  },
+  {
+   "glb": 321,
+   "name": "Bone_321",
+   "live": 321,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.484915722471719
+  },
+  {
+   "glb": 322,
+   "name": "Bone_322",
+   "live": 322,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.708263859108202
+  },
+  {
+   "glb": 323,
+   "name": "Bone_323",
+   "live": 323,
+   "role": null,
+   "parent": 18,
+   "rest_len": 3.3505923485022664
+  },
+  {
+   "glb": 324,
+   "name": "Bone_324",
+   "live": 324,
+   "role": null,
+   "parent": 18,
+   "rest_len": 4.307965736172498
+  },
+  {
+   "glb": 325,
+   "name": "Bone_325",
+   "live": 325,
+   "role": null,
+   "parent": 18,
+   "rest_len": 5.414547178300948
+  },
+  {
+   "glb": 326,
+   "name": "Bone_326",
+   "live": 326,
+   "role": null,
+   "parent": 18,
+   "rest_len": 5.870679610727765
+  },
+  {
+   "glb": 327,
+   "name": "Bone_327",
+   "live": 327,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.512017094232657
+  },
+  {
+   "glb": 328,
+   "name": "Bone_328",
+   "live": 328,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.980682421993872
+  },
+  {
+   "glb": 329,
+   "name": "Bone_329",
+   "live": 329,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.677324331836581
+  },
+  {
+   "glb": 330,
+   "name": "Bone_330",
+   "live": 330,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.840386923097819
+  },
+  {
+   "glb": 331,
+   "name": "Bone_331",
+   "live": 331,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.728472797289175
+  },
+  {
+   "glb": 332,
+   "name": "Bone_332",
+   "live": 332,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.815481670736799
+  },
+  {
+   "glb": 333,
+   "name": "Bone_333",
+   "live": 333,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.723340211334015
+  },
+  {
+   "glb": 334,
+   "name": "Bone_334",
+   "live": 334,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.369880020212909
+  },
+  {
+   "glb": 335,
+   "name": "Bone_335",
+   "live": 335,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.7973656730874366
+  },
+  {
+   "glb": 336,
+   "name": "Bone_336",
+   "live": 336,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.870728858390595
+  },
+  {
+   "glb": 337,
+   "name": "Bone_337",
+   "live": 337,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.107433798780589
+  },
+  {
+   "glb": 338,
+   "name": "Bone_338",
+   "live": 338,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.65037343452756
+  },
+  {
+   "glb": 339,
+   "name": "Bone_339",
+   "live": 339,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.522302711270154
+  },
+  {
+   "glb": 340,
+   "name": "Bone_340",
+   "live": 340,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.398302794922847
+  },
+  {
+   "glb": 341,
+   "name": "Bone_341",
+   "live": 341,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.720045324202881
+  },
+  {
+   "glb": 342,
+   "name": "Bone_342",
+   "live": 342,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.150564056918737
+  },
+  {
+   "glb": 343,
+   "name": "Bone_343",
+   "live": 343,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.502398991886
+  },
+  {
+   "glb": 344,
+   "name": "Bone_344",
+   "live": 344,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.9095351832181615
+  },
+  {
+   "glb": 345,
+   "name": "Bone_345",
+   "live": 345,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.633941364938933
+  },
+  {
+   "glb": 346,
+   "name": "Bone_346",
+   "live": 346,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.132861827519905
+  },
+  {
+   "glb": 347,
+   "name": "Bone_347",
+   "live": 347,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.167515894129998
+  },
+  {
+   "glb": 348,
+   "name": "Bone_348",
+   "live": 348,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.340795442380568
+  },
+  {
+   "glb": 349,
+   "name": "Bone_349",
+   "live": 349,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.691096442680942
+  },
+  {
+   "glb": 350,
+   "name": "Bone_350",
+   "live": 350,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.778328637840214
+  },
+  {
+   "glb": 351,
+   "name": "Bone_351",
+   "live": 351,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.9675635575315935
+  },
+  {
+   "glb": 352,
+   "name": "Bone_352",
+   "live": 352,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.974114109610552
+  },
+  {
+   "glb": 353,
+   "name": "Bone_353",
+   "live": 353,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.30395544386066
+  },
+  {
+   "glb": 354,
+   "name": "Bone_354",
+   "live": 354,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.740319704677363
+  },
+  {
+   "glb": 355,
+   "name": "Bone_355",
+   "live": 355,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.859970616253806
+  },
+  {
+   "glb": 356,
+   "name": "Bone_356",
+   "live": 356,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.779340938006762
+  },
+  {
+   "glb": 357,
+   "name": "Bone_357",
+   "live": 357,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.889613305939246
+  },
+  {
+   "glb": 358,
+   "name": "Bone_358",
+   "live": 358,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.75358489779023
+  },
+  {
+   "glb": 359,
+   "name": "Bone_359",
+   "live": 359,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.793132189087643
+  },
+  {
+   "glb": 360,
+   "name": "Bone_360",
+   "live": 360,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.929854505087192
+  },
+  {
+   "glb": 361,
+   "name": "Bone_361",
+   "live": 361,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.226649925171628
+  },
+  {
+   "glb": 362,
+   "name": "Bone_362",
+   "live": 362,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.888118741081249
+  },
+  {
+   "glb": 363,
+   "name": "Bone_363",
+   "live": 363,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.7917973538992245
+  },
+  {
+   "glb": 364,
+   "name": "Bone_364",
+   "live": 364,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.002081327442383
+  },
+  {
+   "glb": 365,
+   "name": "Bone_365",
+   "live": 365,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.881312874181342
+  },
+  {
+   "glb": 366,
+   "name": "Bone_366",
+   "live": 366,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.7544035547681816
+  },
+  {
+   "glb": 367,
+   "name": "Bone_367",
+   "live": 367,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.48275585590387
+  },
+  {
+   "glb": 368,
+   "name": "Bone_368",
+   "live": 368,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.850613481838681
+  },
+  {
+   "glb": 369,
+   "name": "Bone_369",
+   "live": 369,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.951023548130746
+  },
+  {
+   "glb": 370,
+   "name": "Bone_370",
+   "live": 370,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.006625531551498
+  },
+  {
+   "glb": 371,
+   "name": "Bone_371",
+   "live": 371,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.023197034826891
+  },
+  {
+   "glb": 372,
+   "name": "Bone_372",
+   "live": 372,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.987522974133347
+  },
+  {
+   "glb": 373,
+   "name": "Bone_373",
+   "live": 373,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.799133112542441
+  },
+  {
+   "glb": 374,
+   "name": "Bone_374",
+   "live": 374,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.22495016080732
+  },
+  {
+   "glb": 375,
+   "name": "Bone_375",
+   "live": 375,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.53258660306548
+  },
+  {
+   "glb": 376,
+   "name": "Bone_376",
+   "live": 376,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.89690048381821
+  },
+  {
+   "glb": 377,
+   "name": "Bone_377",
+   "live": 377,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.003080742869422
+  },
+  {
+   "glb": 378,
+   "name": "Bone_378",
+   "live": 378,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.964652316867141
+  },
+  {
+   "glb": 379,
+   "name": "Bone_379",
+   "live": 379,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.620673942369345
+  },
+  {
+   "glb": 380,
+   "name": "Bone_380",
+   "live": 380,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.600150695265078
+  },
+  {
+   "glb": 381,
+   "name": "Bone_381",
+   "live": 381,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.840185564919635
+  },
+  {
+   "glb": 382,
+   "name": "Bone_382",
+   "live": 382,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.537449326188002
+  },
+  {
+   "glb": 383,
+   "name": "Bone_383",
+   "live": 383,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.614790446983651
+  },
+  {
+   "glb": 384,
+   "name": "Bone_384",
+   "live": 384,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.550885884678712
+  },
+  {
+   "glb": 385,
+   "name": "Bone_385",
+   "live": 385,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.654004177626797
+  },
+  {
+   "glb": 386,
+   "name": "Bone_386",
+   "live": 386,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.125882909255752
+  },
+  {
+   "glb": 387,
+   "name": "Bone_387",
+   "live": 387,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.594711599699249
+  },
+  {
+   "glb": 388,
+   "name": "Bone_388",
+   "live": 388,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.5111986058791365
+  },
+  {
+   "glb": 389,
+   "name": "Bone_389",
+   "live": 389,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.589364844418334
+  },
+  {
+   "glb": 390,
+   "name": "Bone_390",
+   "live": 390,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.604033721934319
+  },
+  {
+   "glb": 391,
+   "name": "Bone_391",
+   "live": 391,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.330122990392034
+  },
+  {
+   "glb": 392,
+   "name": "Bone_392",
+   "live": 392,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.174079847611832
+  },
+  {
+   "glb": 393,
+   "name": "Bone_393",
+   "live": 393,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.52486692561841
+  },
+  {
+   "glb": 394,
+   "name": "Bone_394",
+   "live": 394,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.256301800974029
+  },
+  {
+   "glb": 395,
+   "name": "Bone_395",
+   "live": 395,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.927760767054478
+  },
+  {
+   "glb": 396,
+   "name": "Bone_396",
+   "live": 396,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.430780711868094
+  },
+  {
+   "glb": 397,
+   "name": "Bone_397",
+   "live": 397,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.595530083702283
+  },
+  {
+   "glb": 398,
+   "name": "Bone_398",
+   "live": 398,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.52185823510737
+  },
+  {
+   "glb": 399,
+   "name": "Bone_399",
+   "live": 399,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.517110788178258
+  },
+  {
+   "glb": 400,
+   "name": "Bone_400",
+   "live": 400,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.595737575086755
+  },
+  {
+   "glb": 401,
+   "name": "Bone_401",
+   "live": 401,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.495311534549241
+  },
+  {
+   "glb": 402,
+   "name": "Bone_402",
+   "live": 402,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.801950137706258
+  },
+  {
+   "glb": 403,
+   "name": "Bone_403",
+   "live": 403,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.982841656609526
+  },
+  {
+   "glb": 404,
+   "name": "Bone_404",
+   "live": 404,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.612125701139359
+  },
+  {
+   "glb": 405,
+   "name": "Bone_405",
+   "live": 405,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.269165993424143
+  },
+  {
+   "glb": 406,
+   "name": "Bone_406",
+   "live": 406,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.506920014320406
+  },
+  {
+   "glb": 407,
+   "name": "Bone_407",
+   "live": 407,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.652725380759708
+  },
+  {
+   "glb": 408,
+   "name": "Bone_408",
+   "live": 408,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.4549306919400555
+  },
+  {
+   "glb": 409,
+   "name": "Bone_409",
+   "live": 409,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.469151778452926
+  },
+  {
+   "glb": 410,
+   "name": "Bone_410",
+   "live": 410,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.582913685013468
+  },
+  {
+   "glb": 411,
+   "name": "Bone_411",
+   "live": 411,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.656114896038878
+  },
+  {
+   "glb": 412,
+   "name": "Bone_412",
+   "live": 412,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.663641427435472
+  },
+  {
+   "glb": 413,
+   "name": "Bone_413",
+   "live": 413,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.550168000924123
+  },
+  {
+   "glb": 414,
+   "name": "Bone_414",
+   "live": 414,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.318365046705195
+  },
+  {
+   "glb": 415,
+   "name": "Bone_415",
+   "live": 415,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.907162817293936
+  },
+  {
+   "glb": 416,
+   "name": "Bone_416",
+   "live": 416,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.581512410444665
+  },
+  {
+   "glb": 417,
+   "name": "Bone_417",
+   "live": 417,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.4453667928633225
+  },
+  {
+   "glb": 418,
+   "name": "Bone_418",
+   "live": 418,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.708494051650659
+  },
+  {
+   "glb": 419,
+   "name": "Bone_419",
+   "live": 419,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.559124890237978
+  },
+  {
+   "glb": 420,
+   "name": "Bone_420",
+   "live": 420,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.84985122853269
+  },
+  {
+   "glb": 421,
+   "name": "Bone_421",
+   "live": 421,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.460347188484274
+  },
+  {
+   "glb": 422,
+   "name": "Bone_422",
+   "live": 422,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.7234281748451385
+  },
+  {
+   "glb": 423,
+   "name": "Bone_423",
+   "live": 423,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.14849538101129
+  },
+  {
+   "glb": 424,
+   "name": "Bone_424",
+   "live": 424,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.914095365775112
+  },
+  {
+   "glb": 425,
+   "name": "Bone_425",
+   "live": 425,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.269165993424143
+  },
+  {
+   "glb": 426,
+   "name": "Bone_426",
+   "live": 426,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.506920014320406
+  },
+  {
+   "glb": 427,
+   "name": "Bone_427",
+   "live": 427,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.652725380759708
+  },
+  {
+   "glb": 428,
+   "name": "Bone_428",
+   "live": 428,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.4549306919400555
+  },
+  {
+   "glb": 429,
+   "name": "Bone_429",
+   "live": 429,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.395500063347278
+  },
+  {
+   "glb": 430,
+   "name": "Bone_430",
+   "live": 430,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.28329119471076
+  },
+  {
+   "glb": 431,
+   "name": "Bone_431",
+   "live": 431,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.018356364373208
+  },
+  {
+   "glb": 432,
+   "name": "Bone_432",
+   "live": 432,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.8007688686087455
+  },
+  {
+   "glb": 433,
+   "name": "Bone_433",
+   "live": 433,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.493276848329476
+  },
+  {
+   "glb": 434,
+   "name": "Bone_434",
+   "live": 434,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.887428909870935
+  },
+  {
+   "glb": 435,
+   "name": "Bone_435",
+   "live": 435,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.423912880594619
+  },
+  {
+   "glb": 436,
+   "name": "Bone_436",
+   "live": 436,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.093834628848075
+  },
+  {
+   "glb": 437,
+   "name": "Bone_437",
+   "live": 437,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.316521980171148
+  },
+  {
+   "glb": 438,
+   "name": "Bone_438",
+   "live": 438,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.6892255726201935
+  },
+  {
+   "glb": 439,
+   "name": "Bone_439",
+   "live": 439,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.715495491682772
+  },
+  {
+   "glb": 440,
+   "name": "Bone_440",
+   "live": 440,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.674635411434083
+  },
+  {
+   "glb": 441,
+   "name": "Bone_441",
+   "live": 441,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.049004394966166
+  },
+  {
+   "glb": 442,
+   "name": "Bone_442",
+   "live": 442,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.8330186754113305
+  },
+  {
+   "glb": 443,
+   "name": "Bone_443",
+   "live": 443,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.810544967499996
+  },
+  {
+   "glb": 444,
+   "name": "Bone_444",
+   "live": 444,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.47581274695827
+  },
+  {
+   "glb": 445,
+   "name": "Bone_445",
+   "live": 445,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.530778052586064
+  },
+  {
+   "glb": 446,
+   "name": "Bone_446",
+   "live": 446,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.46336144617235
+  },
+  {
+   "glb": 447,
+   "name": "Bone_447",
+   "live": 447,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.469151778452926
+  },
+  {
+   "glb": 448,
+   "name": "Bone_448",
+   "live": 448,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.582913685013468
+  },
+  {
+   "glb": 449,
+   "name": "Bone_449",
+   "live": 449,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.656114896038878
+  },
+  {
+   "glb": 450,
+   "name": "Bone_450",
+   "live": 450,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.663641427435472
+  },
+  {
+   "glb": 451,
+   "name": "Bone_451",
+   "live": 451,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.550168000924123
+  },
+  {
+   "glb": 452,
+   "name": "Bone_452",
+   "live": 452,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.318365046705195
+  },
+  {
+   "glb": 453,
+   "name": "Bone_453",
+   "live": 453,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.907162817293936
+  },
+  {
+   "glb": 454,
+   "name": "Bone_454",
+   "live": 454,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.581512410444665
+  },
+  {
+   "glb": 455,
+   "name": "Bone_455",
+   "live": 455,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.4453667928633225
+  },
+  {
+   "glb": 456,
+   "name": "Bone_456",
+   "live": 456,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.850447332244094
+  },
+  {
+   "glb": 457,
+   "name": "Bone_457",
+   "live": 457,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.680762992217317
+  },
+  {
+   "glb": 458,
+   "name": "Bone_458",
+   "live": 458,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.51586032526485
+  },
+  {
+   "glb": 459,
+   "name": "Bone_459",
+   "live": 459,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.747219259481599
+  },
+  {
+   "glb": 460,
+   "name": "Bone_460",
+   "live": 460,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.621889173601624
+  },
+  {
+   "glb": 461,
+   "name": "Bone_461",
+   "live": 461,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.32812956006059
+  },
+  {
+   "glb": 462,
+   "name": "Bone_462",
+   "live": 462,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.3635928967587825
+  },
+  {
+   "glb": 463,
+   "name": "Bone_463",
+   "live": 463,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.529983792106491
+  },
+  {
+   "glb": 464,
+   "name": "Bone_464",
+   "live": 464,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.449213558020635
+  },
+  {
+   "glb": 465,
+   "name": "Bone_465",
+   "live": 465,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.836896912202563
+  },
+  {
+   "glb": 466,
+   "name": "Bone_466",
+   "live": 466,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.759340388957965
+  },
+  {
+   "glb": 467,
+   "name": "Bone_467",
+   "live": 467,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.1461509967848516
+  },
+  {
+   "glb": 468,
+   "name": "Bone_468",
+   "live": 468,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.589674644463684
+  },
+  {
+   "glb": 469,
+   "name": "Bone_469",
+   "live": 469,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.543403236084863
+  },
+  {
+   "glb": 470,
+   "name": "Bone_470",
+   "live": 470,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.7308380870959095
+  },
+  {
+   "glb": 471,
+   "name": "Bone_471",
+   "live": 471,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.949071237521483
+  },
+  {
+   "glb": 472,
+   "name": "Bone_472",
+   "live": 472,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.911093777573255
+  },
+  {
+   "glb": 473,
+   "name": "Bone_473",
+   "live": 473,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.4365357067763185
+  },
+  {
+   "glb": 474,
+   "name": "Bone_474",
+   "live": 474,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.412783207720444
+  },
+  {
+   "glb": 475,
+   "name": "Bone_475",
+   "live": 475,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.621029720423376
+  },
+  {
+   "glb": 476,
+   "name": "Bone_476",
+   "live": 476,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.385777094706878
+  },
+  {
+   "glb": 477,
+   "name": "Bone_477",
+   "live": 477,
+   "role": null,
+   "parent": 18,
+   "rest_len": 6.770825207211957
+  },
+  {
+   "glb": 478,
+   "name": "Bone_478",
+   "live": 478,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.739667153349148
+  },
+  {
+   "glb": 479,
+   "name": "Bone_479",
+   "live": 479,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.249888679280879
+  },
+  {
+   "glb": 480,
+   "name": "Bone_480",
+   "live": 480,
+   "role": null,
+   "parent": 18,
+   "rest_len": 7.868237097448799
+  },
+  {
+   "glb": 481,
+   "name": "Bone_481",
+   "live": 481,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.137941346769576
+  },
+  {
+   "glb": 482,
+   "name": "Bone_482",
+   "live": 482,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.021062941629868
+  },
+  {
+   "glb": 483,
+   "name": "Bone_483",
+   "live": 483,
+   "role": null,
+   "parent": 18,
+   "rest_len": 8.062809227796961
+  },
+  {
+   "glb": 484,
+   "name": "Bone_484",
+   "live": 484,
+   "role": null,
+   "parent": 17,
+   "rest_len": 8.646921422924823
+  },
+  {
+   "glb": 485,
+   "name": "Bone_485",
+   "live": 485,
+   "role": null,
+   "parent": 17,
+   "rest_len": 2.7582077313080005
+  },
+  {
+   "glb": 486,
+   "name": "Bone_486",
+   "live": 486,
+   "role": null,
+   "parent": 485,
+   "rest_len": 7.123413925254225
+  },
+  {
+   "glb": 487,
+   "name": "Bone_487",
+   "live": 487,
+   "role": null,
+   "parent": 485,
+   "rest_len": 8.000017437299647
+  },
+  {
+   "glb": 488,
+   "name": "Bone_488",
+   "live": 488,
+   "role": null,
+   "parent": 485,
+   "rest_len": 2.158495893104438
+  },
+  {
+   "glb": 489,
+   "name": "Bone_489",
+   "live": 489,
+   "role": null,
+   "parent": 488,
+   "rest_len": 2.0299993449239144
+  },
+  {
+   "glb": 490,
+   "name": "Bone_490",
+   "live": 490,
+   "role": null,
+   "parent": 489,
+   "rest_len": 1.8999986647630283
+  },
+  {
+   "glb": 491,
+   "name": "Bone_491",
+   "live": 491,
+   "role": null,
+   "parent": 490,
+   "rest_len": 1.4799995422426775
+  },
+  {
+   "glb": 492,
+   "name": "Bone_492",
+   "live": 492,
+   "role": null,
+   "parent": 17,
+   "rest_len": 9.923976545800286
+  },
+  {
+   "glb": 493,
+   "name": "Bone_493",
+   "live": 493,
+   "role": null,
+   "parent": 17,
+   "rest_len": 9.700955695627341
+  },
+  {
+   "glb": 494,
+   "name": "Bone_494",
+   "live": 494,
+   "role": null,
+   "parent": 10,
+   "rest_len": 21.769982760424686
+  },
+  {
+   "glb": 495,
+   "name": "Bone_495",
+   "live": 495,
+   "role": null,
+   "parent": 10,
+   "rest_len": 21.769982760424686
+  },
+  {
+   "glb": 496,
+   "name": "Bone_496",
+   "live": 496,
+   "role": null,
+   "parent": 10,
+   "rest_len": 21.769985554168045
+  },
+  {
+   "glb": 497,
+   "name": "Bone_497",
+   "live": 497,
+   "role": null,
+   "parent": 10,
+   "rest_len": 21.769974405249
+  },
+  {
+   "glb": 498,
+   "name": "Bone_498",
+   "live": 498,
+   "role": "left.clavicle",
+   "parent": 10,
+   "rest_len": 18.11284823303097
+  },
+  {
+   "glb": 499,
+   "name": "Bone_499",
+   "live": 499,
+   "role": "left.upper",
+   "parent": 498,
+   "rest_len": 13.429996002065145
+  },
+  {
+   "glb": 500,
+   "name": "Bone_500",
+   "live": 500,
+   "role": null,
+   "parent": 499,
+   "rest_len": 1.8427538934621502e-06
+  },
+  {
+   "glb": 501,
+   "name": "Bone_501",
+   "live": 501,
+   "role": null,
+   "parent": 500,
+   "rest_len": 7.2899961063506
+  },
+  {
+   "glb": 502,
+   "name": "Bone_502",
+   "live": 502,
+   "role": null,
+   "parent": 501,
+   "rest_len": 7.28999421667236
+  },
+  {
+   "glb": 503,
+   "name": "Bone_503",
+   "live": 503,
+   "role": null,
+   "parent": 502,
+   "rest_len": 7.289997996045376
+  },
+  {
+   "glb": 504,
+   "name": "Bone_504",
+   "live": 504,
+   "role": null,
+   "parent": 500,
+   "rest_len": 2.5790536727999855
+  },
+  {
+   "glb": 505,
+   "name": "Bone_505",
+   "live": 505,
+   "role": "left.forearm",
+   "parent": 499,
+   "rest_len": 29.179979156990154
+  },
+  {
+   "glb": 506,
+   "name": "Bone_506",
+   "live": 506,
+   "role": null,
+   "parent": 505,
+   "rest_len": 5.5082796946964894e-06
+  },
+  {
+   "glb": 507,
+   "name": "Bone_507",
+   "live": 507,
+   "role": null,
+   "parent": 506,
+   "rest_len": 9.241997529764118
+  },
+  {
+   "glb": 508,
+   "name": "Bone_508",
+   "live": 508,
+   "role": null,
+   "parent": 505,
+   "rest_len": 6.021240184377198
+  },
+  {
+   "glb": 509,
+   "name": "Bone_509",
+   "live": 509,
+   "role": null,
+   "parent": 508,
+   "rest_len": 6.0199957144322775
+  },
+  {
+   "glb": 510,
+   "name": "Bone_510",
+   "live": 510,
+   "role": null,
+   "parent": 509,
+   "rest_len": 6.019989954587002
+  },
+  {
+   "glb": 511,
+   "name": "Bone_511",
+   "live": 511,
+   "role": null,
+   "parent": 505,
+   "rest_len": 24.080293372075452
+  },
+  {
+   "glb": 512,
+   "name": "Bone_512",
+   "live": 512,
+   "role": null,
+   "parent": 505,
+   "rest_len": 24.0802929624081
+  },
+  {
+   "glb": 513,
+   "name": "Bone_513",
+   "live": 513,
+   "role": "left.wrist",
+   "parent": 505,
+   "rest_len": 24.080293372075452
+  },
+  {
+   "glb": 514,
+   "name": "Bone_514",
+   "live": 514,
+   "role": null,
+   "parent": 513,
+   "rest_len": 4.110464271190727e-06
+  },
+  {
+   "glb": 515,
+   "name": "Bone_515",
+   "live": 515,
+   "role": null,
+   "parent": 514,
+   "rest_len": 49.99997669202963
+  },
+  {
+   "glb": 516,
+   "name": "Bone_516",
+   "live": 516,
+   "role": null,
+   "parent": 513,
+   "rest_len": 3.503751037166207
+  },
+  {
+   "glb": 517,
+   "name": "Bone_517",
+   "live": 517,
+   "role": null,
+   "parent": 516,
+   "rest_len": 7.150004278435944
+  },
+  {
+   "glb": 518,
+   "name": "Bone_518",
+   "live": 518,
+   "role": null,
+   "parent": 517,
+   "rest_len": 3.5199727630293527
+  },
+  {
+   "glb": 519,
+   "name": "Bone_519",
+   "live": 519,
+   "role": null,
+   "parent": 518,
+   "rest_len": 2.0400049286705144
+  },
+  {
+   "glb": 520,
+   "name": "Bone_520",
+   "live": 520,
+   "role": null,
+   "parent": 516,
+   "rest_len": 7.428947015739455
+  },
+  {
+   "glb": 521,
+   "name": "Bone_521",
+   "live": 521,
+   "role": null,
+   "parent": 513,
+   "rest_len": 3.4177996913151927
+  },
+  {
+   "glb": 522,
+   "name": "Bone_522",
+   "live": 522,
+   "role": null,
+   "parent": 521,
+   "rest_len": 6.619983663533456
+  },
+  {
+   "glb": 523,
+   "name": "Bone_523",
+   "live": 523,
+   "role": null,
+   "parent": 522,
+   "rest_len": 4.210005164407094
+  },
+  {
+   "glb": 524,
+   "name": "Bone_524",
+   "live": 524,
+   "role": null,
+   "parent": 523,
+   "rest_len": 2.369987366863704
+  },
+  {
+   "glb": 525,
+   "name": "Bone_525",
+   "live": 525,
+   "role": null,
+   "parent": 513,
+   "rest_len": 2.6481340439560666
+  },
+  {
+   "glb": 526,
+   "name": "Bone_526",
+   "live": 526,
+   "role": null,
+   "parent": 525,
+   "rest_len": 6.350001048016443
+  },
+  {
+   "glb": 527,
+   "name": "Bone_527",
+   "live": 527,
+   "role": null,
+   "parent": 526,
+   "rest_len": 3.0699893157423426
+  },
+  {
+   "glb": 528,
+   "name": "Bone_528",
+   "live": 528,
+   "role": null,
+   "parent": 527,
+   "rest_len": 1.820006702595454
+  },
+  {
+   "glb": 529,
+   "name": "Bone_529",
+   "live": 529,
+   "role": null,
+   "parent": 525,
+   "rest_len": 6.679050721027116
+  },
+  {
+   "glb": 530,
+   "name": "Bone_530",
+   "live": 530,
+   "role": null,
+   "parent": 513,
+   "rest_len": 2.777067202056945
+  },
+  {
+   "glb": 531,
+   "name": "Bone_531",
+   "live": 531,
+   "role": null,
+   "parent": 530,
+   "rest_len": 6.71999073181604
+  },
+  {
+   "glb": 532,
+   "name": "Bone_532",
+   "live": 532,
+   "role": null,
+   "parent": 531,
+   "rest_len": 3.640002439744594
+  },
+  {
+   "glb": 533,
+   "name": "Bone_533",
+   "live": 533,
+   "role": null,
+   "parent": 532,
+   "rest_len": 2.7099909626439613
+  },
+  {
+   "glb": 534,
+   "name": "Bone_534",
+   "live": 534,
+   "role": null,
+   "parent": 513,
+   "rest_len": 3.8755048486673758
+  },
+  {
+   "glb": 535,
+   "name": "Bone_535",
+   "live": 535,
+   "role": null,
+   "parent": 534,
+   "rest_len": 4.1399970989274335
+  },
+  {
+   "glb": 536,
+   "name": "Bone_536",
+   "live": 536,
+   "role": null,
+   "parent": 535,
+   "rest_len": 2.8999927759120463
+  },
+  {
+   "glb": 537,
+   "name": "Bone_537",
+   "live": 537,
+   "role": null,
+   "parent": 513,
+   "rest_len": 7.508942402743471
+  },
+  {
+   "glb": 538,
+   "name": "Bone_538",
+   "live": 538,
+   "role": null,
+   "parent": 498,
+   "rest_len": 16.67962904191737
+  },
+  {
+   "glb": 539,
+   "name": "Bone_539",
+   "live": 539,
+   "role": null,
+   "parent": 498,
+   "rest_len": 20.202391146242135
+  },
+  {
+   "glb": 540,
+   "name": "Bone_540",
+   "live": 540,
+   "role": null,
+   "parent": 498,
+   "rest_len": 16.43435197107665
+  },
+  {
+   "glb": 541,
+   "name": "Bone_541",
+   "live": 541,
+   "role": null,
+   "parent": 498,
+   "rest_len": 16.07891003037927
+  },
+  {
+   "glb": 542,
+   "name": "Bone_542",
+   "live": 542,
+   "role": null,
+   "parent": 498,
+   "rest_len": 16.100140745094496
+  },
+  {
+   "glb": 543,
+   "name": "Bone_543",
+   "live": 543,
+   "role": null,
+   "parent": 10,
+   "rest_len": 16.57635702008031
+  },
+  {
+   "glb": 544,
+   "name": "Bone_544",
+   "live": 544,
+   "role": null,
+   "parent": 10,
+   "rest_len": 17.93100228570868
+  },
+  {
+   "glb": 545,
+   "name": "Bone_545",
+   "live": 545,
+   "role": "right.clavicle",
+   "parent": 10,
+   "rest_len": 18.118814180691004
+  },
+  {
+   "glb": 546,
+   "name": "Bone_546",
+   "live": 546,
+   "role": "right.upper",
+   "parent": 545,
+   "rest_len": 13.429995966220485
+  },
+  {
+   "glb": 547,
+   "name": "Bone_547",
+   "live": 547,
+   "role": null,
+   "parent": 546,
+   "rest_len": 2.2775007376489427e-06
+  },
+  {
+   "glb": 548,
+   "name": "Bone_548",
+   "live": 548,
+   "role": null,
+   "parent": 547,
+   "rest_len": 7.289997957190602
+  },
+  {
+   "glb": 549,
+   "name": "Bone_549",
+   "live": 549,
+   "role": null,
+   "parent": 548,
+   "rest_len": 7.289998907504263
+  },
+  {
+   "glb": 550,
+   "name": "Bone_550",
+   "live": 550,
+   "role": null,
+   "parent": 549,
+   "rest_len": 7.289999852047805
+  },
+  {
+   "glb": 551,
+   "name": "Bone_551",
+   "live": 551,
+   "role": null,
+   "parent": 547,
+   "rest_len": 2.5519483902055473
+  },
+  {
+   "glb": 552,
+   "name": "Bone_552",
+   "live": 552,
+   "role": null,
+   "parent": 547,
+   "rest_len": 9.248543070412063
+  },
+  {
+   "glb": 553,
+   "name": "Bone_553",
+   "live": 553,
+   "role": "right.forearm",
+   "parent": 546,
+   "rest_len": 29.179991039438917
+  },
+  {
+   "glb": 554,
+   "name": "Bone_554",
+   "live": 554,
+   "role": null,
+   "parent": 553,
+   "rest_len": 9.507102142961633e-06
+  },
+  {
+   "glb": 555,
+   "name": "Bone_555",
+   "live": 555,
+   "role": null,
+   "parent": 554,
+   "rest_len": 9.139995797996235
+  },
+  {
+   "glb": 556,
+   "name": "Bone_556",
+   "live": 556,
+   "role": null,
+   "parent": 553,
+   "rest_len": 6.021232509280405
+  },
+  {
+   "glb": 557,
+   "name": "Bone_557",
+   "live": 557,
+   "role": null,
+   "parent": 556,
+   "rest_len": 6.0199981026091764
+  },
+  {
+   "glb": 558,
+   "name": "Bone_558",
+   "live": 558,
+   "role": null,
+   "parent": 557,
+   "rest_len": 6.020002147158159
+  },
+  {
+   "glb": 559,
+   "name": "Bone_559",
+   "live": 559,
+   "role": null,
+   "parent": 553,
+   "rest_len": 24.080310497866243
+  },
+  {
+   "glb": 560,
+   "name": "Bone_560",
+   "live": 560,
+   "role": null,
+   "parent": 553,
+   "rest_len": 24.0802980954292
+  },
+  {
+   "glb": 561,
+   "name": "Bone_561",
+   "live": 561,
+   "role": "right.wrist",
+   "parent": 553,
+   "rest_len": 24.080310497866243
+  },
+  {
+   "glb": 562,
+   "name": "Bone_562",
+   "live": 562,
+   "role": null,
+   "parent": 561,
+   "rest_len": 1.0074516357126135e-05
+  },
+  {
+   "glb": 563,
+   "name": "Bone_563",
+   "live": 563,
+   "role": null,
+   "parent": 562,
+   "rest_len": 49.99996902906154
+  },
+  {
+   "glb": 564,
+   "name": "Bone_564",
+   "live": 564,
+   "role": null,
+   "parent": 561,
+   "rest_len": 3.503753790870924
+  },
+  {
+   "glb": 565,
+   "name": "Bone_565",
+   "live": 565,
+   "role": null,
+   "parent": 564,
+   "rest_len": 7.149994764315703
+  },
+  {
+   "glb": 566,
+   "name": "Bone_566",
+   "live": 566,
+   "role": null,
+   "parent": 565,
+   "rest_len": 3.520000266745636
+  },
+  {
+   "glb": 567,
+   "name": "Bone_567",
+   "live": 567,
+   "role": null,
+   "parent": 566,
+   "rest_len": 2.039997086724215
+  },
+  {
+   "glb": 568,
+   "name": "Bone_568",
+   "live": 568,
+   "role": null,
+   "parent": 564,
+   "rest_len": 7.879523297448381
+  },
+  {
+   "glb": 569,
+   "name": "Bone_569",
+   "live": 569,
+   "role": null,
+   "parent": 561,
+   "rest_len": 3.417784120751932
+  },
+  {
+   "glb": 570,
+   "name": "Bone_570",
+   "live": 570,
+   "role": null,
+   "parent": 569,
+   "rest_len": 6.619989253654102
+  },
+  {
+   "glb": 571,
+   "name": "Bone_571",
+   "live": 571,
+   "role": null,
+   "parent": 570,
+   "rest_len": 4.209999706122314
+  },
+  {
+   "glb": 572,
+   "name": "Bone_572",
+   "live": 572,
+   "role": null,
+   "parent": 571,
+   "rest_len": 2.3699958107165973
+  },
+  {
+   "glb": 573,
+   "name": "Bone_573",
+   "live": 573,
+   "role": null,
+   "parent": 561,
+   "rest_len": 2.648124799961657
+  },
+  {
+   "glb": 574,
+   "name": "Bone_574",
+   "live": 574,
+   "role": null,
+   "parent": 573,
+   "rest_len": 6.349992165192416
+  },
+  {
+   "glb": 575,
+   "name": "Bone_575",
+   "live": 575,
+   "role": null,
+   "parent": 574,
+   "rest_len": 3.069996100762642
+  },
+  {
+   "glb": 576,
+   "name": "Bone_576",
+   "live": 576,
+   "role": null,
+   "parent": 575,
+   "rest_len": 1.8200083424145692
+  },
+  {
+   "glb": 577,
+   "name": "Bone_577",
+   "live": 577,
+   "role": null,
+   "parent": 573,
+   "rest_len": 6.961883848856161
+  },
+  {
+   "glb": 578,
+   "name": "Bone_578",
+   "live": 578,
+   "role": null,
+   "parent": 561,
+   "rest_len": 2.777065217227226
+  },
+  {
+   "glb": 579,
+   "name": "Bone_579",
+   "live": 579,
+   "role": null,
+   "parent": 578,
+   "rest_len": 6.719996434862833
+  },
+  {
+   "glb": 580,
+   "name": "Bone_580",
+   "live": 580,
+   "role": null,
+   "parent": 579,
+   "rest_len": 3.640002089491018
+  },
+  {
+   "glb": 581,
+   "name": "Bone_581",
+   "live": 581,
+   "role": null,
+   "parent": 580,
+   "rest_len": 2.7099940532666063
+  },
+  {
+   "glb": 582,
+   "name": "Bone_582",
+   "live": 582,
+   "role": null,
+   "parent": 561,
+   "rest_len": 3.8755141729762084
+  },
+  {
+   "glb": 583,
+   "name": "Bone_583",
+   "live": 583,
+   "role": null,
+   "parent": 582,
+   "rest_len": 4.139996097134295
+  },
+  {
+   "glb": 584,
+   "name": "Bone_584",
+   "live": 584,
+   "role": null,
+   "parent": 583,
+   "rest_len": 2.8999998562495515
+  },
+  {
+   "glb": 585,
+   "name": "Bone_585",
+   "live": 585,
+   "role": null,
+   "parent": 561,
+   "rest_len": 7.508946253163599
+  },
+  {
+   "glb": 586,
+   "name": "Bone_586",
+   "live": 586,
+   "role": null,
+   "parent": 545,
+   "rest_len": 20.194632831044757
+  },
+  {
+   "glb": 587,
+   "name": "Bone_587",
+   "live": 587,
+   "role": null,
+   "parent": 545,
+   "rest_len": 16.67963032551436
+  },
+  {
+   "glb": 588,
+   "name": "Bone_588",
+   "live": 588,
+   "role": null,
+   "parent": 545,
+   "rest_len": 16.4406340144712
+  },
+  {
+   "glb": 589,
+   "name": "Bone_589",
+   "live": 589,
+   "role": null,
+   "parent": 545,
+   "rest_len": 16.09898350813877
+  },
+  {
+   "glb": 590,
+   "name": "Bone_590",
+   "live": 590,
+   "role": null,
+   "parent": 545,
+   "rest_len": 13.818948512160139
+  },
+  {
+   "glb": 591,
+   "name": "Bone_591",
+   "live": 591,
+   "role": null,
+   "parent": 5,
+   "rest_len": 16.988500734937862
+  },
+  {
+   "glb": 592,
+   "name": "Bone_592",
+   "live": 592,
+   "role": null,
+   "parent": 591,
+   "rest_len": 24.849991194505062
+  },
+  {
+   "glb": 593,
+   "name": "Bone_593",
+   "live": 593,
+   "role": null,
+   "parent": 5,
+   "rest_len": 15.282291694236024
+  },
+  {
+   "glb": 594,
+   "name": "Bone_594",
+   "live": 594,
+   "role": null,
+   "parent": 593,
+   "rest_len": 16.469995173576777
+  },
+  {
+   "glb": 595,
+   "name": "Bone_595",
+   "live": 595,
+   "role": null,
+   "parent": 3,
+   "rest_len": 14.959088127751722
+  },
+  {
+   "glb": 596,
+   "name": "Bone_596",
+   "live": 596,
+   "role": null,
+   "parent": 595,
+   "rest_len": 40.119989392112366
+  },
+  {
+   "glb": 597,
+   "name": "Bone_597",
+   "live": 597,
+   "role": null,
+   "parent": 596,
+   "rest_len": 41.0199918837031
+  },
+  {
+   "glb": 598,
+   "name": "Bone_598",
+   "live": 598,
+   "role": null,
+   "parent": 597,
+   "rest_len": 15.872017491223918
+  },
+  {
+   "glb": 599,
+   "name": "Bone_599",
+   "live": 599,
+   "role": null,
+   "parent": 597,
+   "rest_len": 1.8892984381295273e-06
+  },
+  {
+   "glb": 600,
+   "name": "Bone_600",
+   "live": 600,
+   "role": null,
+   "parent": 599,
+   "rest_len": 49.999985953119705
+  },
+  {
+   "glb": 601,
+   "name": "Bone_601",
+   "live": 601,
+   "role": null,
+   "parent": 596,
+   "rest_len": 41.04001216114038
+  },
+  {
+   "glb": 602,
+   "name": "Bone_602",
+   "live": 602,
+   "role": null,
+   "parent": 596,
+   "rest_len": 41.040012125455405
+  },
+  {
+   "glb": 603,
+   "name": "Bone_603",
+   "live": 603,
+   "role": null,
+   "parent": 596,
+   "rest_len": 41.04001228273523
+  },
+  {
+   "glb": 604,
+   "name": "Bone_604",
+   "live": 604,
+   "role": null,
+   "parent": 596,
+   "rest_len": 41.04001314973399
+  },
+  {
+   "glb": 605,
+   "name": "Bone_605",
+   "live": 605,
+   "role": null,
+   "parent": 596,
+   "rest_len": 1.6370756178466506e-06
+  },
+  {
+   "glb": 606,
+   "name": "Bone_606",
+   "live": 606,
+   "role": null,
+   "parent": 605,
+   "rest_len": 4.719998621074537
+  },
+  {
+   "glb": 607,
+   "name": "Bone_607",
+   "live": 607,
+   "role": null,
+   "parent": 596,
+   "rest_len": 10.24999634102088
+  },
+  {
+   "glb": 608,
+   "name": "Bone_608",
+   "live": 608,
+   "role": null,
+   "parent": 607,
+   "rest_len": 10.249999912893697
+  },
+  {
+   "glb": 609,
+   "name": "Bone_609",
+   "live": 609,
+   "role": null,
+   "parent": 608,
+   "rest_len": 10.250002067220155
+  },
+  {
+   "glb": 610,
+   "name": "Bone_610",
+   "live": 610,
+   "role": null,
+   "parent": 596,
+   "rest_len": 41.01999037743515
+  },
+  {
+   "glb": 611,
+   "name": "Bone_611",
+   "live": 611,
+   "role": null,
+   "parent": 596,
+   "rest_len": 41.01999037743515
+  },
+  {
+   "glb": 612,
+   "name": "Bone_612",
+   "live": 612,
+   "role": null,
+   "parent": 595,
+   "rest_len": 2.1736531333671547e-06
+  },
+  {
+   "glb": 613,
+   "name": "Bone_613",
+   "live": 613,
+   "role": null,
+   "parent": 612,
+   "rest_len": 10.030008550062247
+  },
+  {
+   "glb": 614,
+   "name": "Bone_614",
+   "live": 614,
+   "role": null,
+   "parent": 613,
+   "rest_len": 10.02998916254269
+  },
+  {
+   "glb": 615,
+   "name": "Bone_615",
+   "live": 615,
+   "role": null,
+   "parent": 614,
+   "rest_len": 10.030001488065304
+  },
+  {
+   "glb": 616,
+   "name": "Bone_616",
+   "live": 616,
+   "role": null,
+   "parent": 3,
+   "rest_len": 14.965716957122341
+  },
+  {
+   "glb": 617,
+   "name": "Bone_617",
+   "live": 617,
+   "role": null,
+   "parent": 616,
+   "rest_len": 40.11999812282687
+  },
+  {
+   "glb": 618,
+   "name": "Bone_618",
+   "live": 618,
+   "role": null,
+   "parent": 617,
+   "rest_len": 41.01999112088706
+  },
+  {
+   "glb": 619,
+   "name": "Bone_619",
+   "live": 619,
+   "role": null,
+   "parent": 618,
+   "rest_len": 15.87201236876526
+  },
+  {
+   "glb": 620,
+   "name": "Bone_620",
+   "live": 620,
+   "role": null,
+   "parent": 618,
+   "rest_len": 4.0296952488977e-06
+  },
+  {
+   "glb": 621,
+   "name": "Bone_621",
+   "live": 621,
+   "role": null,
+   "parent": 620,
+   "rest_len": 49.999972008753666
+  },
+  {
+   "glb": 622,
+   "name": "Bone_622",
+   "live": 622,
+   "role": null,
+   "parent": 617,
+   "rest_len": 41.0500231332107
+  },
+  {
+   "glb": 623,
+   "name": "Bone_623",
+   "live": 623,
+   "role": null,
+   "parent": 617,
+   "rest_len": 41.0500217894689
+  },
+  {
+   "glb": 624,
+   "name": "Bone_624",
+   "live": 624,
+   "role": null,
+   "parent": 617,
+   "rest_len": 41.05002404420735
+  },
+  {
+   "glb": 625,
+   "name": "Bone_625",
+   "live": 625,
+   "role": null,
+   "parent": 617,
+   "rest_len": 41.050023361963824
+  },
+  {
+   "glb": 626,
+   "name": "Bone_626",
+   "live": 626,
+   "role": null,
+   "parent": 617,
+   "rest_len": 1.651933128216205e-06
+  },
+  {
+   "glb": 627,
+   "name": "Bone_627",
+   "live": 627,
+   "role": null,
+   "parent": 626,
+   "rest_len": 4.7199990686166045
+  },
+  {
+   "glb": 628,
+   "name": "Bone_628",
+   "live": 628,
+   "role": null,
+   "parent": 617,
+   "rest_len": 10.24999706936846
+  },
+  {
+   "glb": 629,
+   "name": "Bone_629",
+   "live": 629,
+   "role": null,
+   "parent": 628,
+   "rest_len": 10.249997309939278
+  },
+  {
+   "glb": 630,
+   "name": "Bone_630",
+   "live": 630,
+   "role": null,
+   "parent": 629,
+   "rest_len": 10.249993419588337
+  },
+  {
+   "glb": 631,
+   "name": "Bone_631",
+   "live": 631,
+   "role": null,
+   "parent": 617,
+   "rest_len": 41.019991952857076
+  },
+  {
+   "glb": 632,
+   "name": "Bone_632",
+   "live": 632,
+   "role": null,
+   "parent": 617,
+   "rest_len": 41.019991952857076
+  },
+  {
+   "glb": 633,
+   "name": "Bone_633",
+   "live": 633,
+   "role": null,
+   "parent": 616,
+   "rest_len": 5.488616388714273e-07
+  },
+  {
+   "glb": 634,
+   "name": "Bone_634",
+   "live": 634,
+   "role": null,
+   "parent": 633,
+   "rest_len": 10.029997590330732
+  },
+  {
+   "glb": 635,
+   "name": "Bone_635",
+   "live": 635,
+   "role": null,
+   "parent": 634,
+   "rest_len": 10.02999238825408
+  },
+  {
+   "glb": 636,
+   "name": "Bone_636",
+   "live": 636,
+   "role": null,
+   "parent": 635,
+   "rest_len": 10.029993749119065
+  },
+  {
+   "glb": 637,
+   "name": "Bone_637",
+   "live": 637,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 638,
+   "name": "Bone_638",
+   "live": 638,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 639,
+   "name": "Bone_639",
+   "live": 639,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 640,
+   "name": "Bone_640",
+   "live": 640,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 641,
+   "name": "Bone_641",
+   "live": 641,
+   "role": null,
+   "parent": 0,
+   "rest_len": 19.828790371120977
+  },
+  {
+   "glb": 642,
+   "name": "Bone_642",
+   "live": 642,
+   "role": null,
+   "parent": 641,
+   "rest_len": 1.8986466224549467e-06
+  },
+  {
+   "glb": 643,
+   "name": "Bone_643",
+   "live": 643,
+   "role": null,
+   "parent": 642,
+   "rest_len": 15.873914100101146
+  },
+  {
+   "glb": 644,
+   "name": "Bone_644",
+   "live": 644,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 645,
+   "name": "Bone_645",
+   "live": 645,
+   "role": null,
+   "parent": 0,
+   "rest_len": 167.94811080906632
+  },
+  {
+   "glb": 646,
+   "name": "Bone_646",
+   "live": 646,
+   "role": null,
+   "parent": 645,
+   "rest_len": 9.647945348296792
+  },
+  {
+   "glb": 647,
+   "name": "Bone_647",
+   "live": 647,
+   "role": null,
+   "parent": 646,
+   "rest_len": 7.105805068637067e-06
+  },
+  {
+   "glb": 648,
+   "name": "Bone_648",
+   "live": 648,
+   "role": null,
+   "parent": 0,
+   "rest_len": 19.828791474079033
+  },
+  {
+   "glb": 649,
+   "name": "Bone_649",
+   "live": 649,
+   "role": null,
+   "parent": 648,
+   "rest_len": 2.0208998116912914e-06
+  },
+  {
+   "glb": 650,
+   "name": "Bone_650",
+   "live": 650,
+   "role": null,
+   "parent": 649,
+   "rest_len": 15.87391704770108
+  },
+  {
+   "glb": 651,
+   "name": "Bone_651",
+   "live": 651,
+   "role": null,
+   "parent": 0,
+   "rest_len": 2.842170943040395e-14
+  },
+  {
+   "glb": 652,
+   "name": "Bone_652",
+   "live": 652,
+   "role": null,
+   "parent": 0,
+   "rest_len": 167.9480869050565
+  },
+  {
+   "glb": 653,
+   "name": "Bone_653",
+   "live": 653,
+   "role": null,
+   "parent": 652,
+   "rest_len": 9.647955035024637
+  },
+  {
+   "glb": 654,
+   "name": "Bone_654",
+   "live": 654,
+   "role": null,
+   "parent": 653,
+   "rest_len": 5.528941061892283e-06
+  },
+  {
+   "glb": 655,
+   "name": "neutral_bone",
+   "live": null,
+   "role": null,
+   "parent": -1,
+   "rest_len": 0.0
+  }
+ ]
+}

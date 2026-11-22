@@ -573,6 +573,303 @@ void ProbeSkeletonBones(uintptr_t object, uint64_t now) {
 }
 
 // ---------------------------------------------------------------------------
+// Bone hierarchy probe (read-only, opt-in with bone_parent_probe.txt).
+//
+// The palette build job (0xB2E090, called from the transform dispatcher) only
+// converts 0x30-stride TRS records to 0x40 matrices and applies the model
+// matrix, so it never touches a parent index. The two places a parent table
+// could still be reached from that job are:
+//   [job+0xB0]  an int32 array of [job+0xF4] entries copied in from the job's
+//               buffer object ([buffer+0x10]) at the top of 0xB2E090;
+//   [job+0x100] the skeleton instance, whose +0x10 is the 0x30-stride TRS
+//               array, +0x18 an int32 count and +0x28 an int16 count.
+// This probe tests both (plus every pointer in the skeleton's first 0x80
+// bytes) for a parent table: entry 0 a root (-1 or 0), every other entry -1 or
+// an index strictly below its own position. An accepted table is then checked
+// against the palette, because a real parent's translation sits within
+// kBoneParentMaxCm of its child. Nothing is written.
+
+constexpr uintptr_t kJobPalette = 0xA8;    // builder rcx; bone i at +0x80 + i*0x40
+constexpr uintptr_t kJobTable = 0xB0;      // int32 table pointer
+constexpr uintptr_t kJobMatrixCount = 0xF0;
+constexpr uintptr_t kJobTableCount = 0xF4;
+constexpr uintptr_t kJobTrsCount = 0xF8;
+constexpr uintptr_t kJobSkeleton = 0x100;
+constexpr float kBoneParentMaxCm = 80.0f;
+constexpr int kHierarchyCandidates[] = { 18, 22, 70, 123, 293, 356, 417, 490, 505, 553 };
+
+// Defined later with the rig helpers; declared here so the validator can use it.
+bool IsCommittedReadable(uintptr_t address);
+
+struct ParentTable {
+    uintptr_t address = 0;
+    uint32_t count = 0;
+    uint32_t width = 0;
+    int roots = 0;
+    int distinct = 0;
+    int outOfOrder = 0;
+    bool valid = false;
+};
+
+bool ReadParentEntry(uintptr_t address, uint32_t index, uint32_t width, int32_t* out) {
+    if (width == 2) {
+        int16_t value = 0;
+        if (!ReadBytes(address + static_cast<uintptr_t>(index) * 2, &value, sizeof(value))) {
+            return false;
+        }
+        *out = value;
+        return true;
+    }
+    return ReadBytes(address + static_cast<uintptr_t>(index) * 4, out, sizeof(*out));
+}
+
+// strict=true keeps only tables whose parents precede their children, which is
+// what a single-pass palette build needs. strict=false accepts a parent table
+// in any order and only counts the ordering violations, so a non-topological
+// array is still reported instead of being discarded.
+ParentTable ValidateParentTable(uintptr_t address, uint32_t count, uint32_t width,
+                               bool strict = true) {
+    ParentTable table;
+    table.address = address;
+    table.count = count;
+    table.width = width;
+    if (!address || count < 32 || count > 65536 || (width != 2 && width != 4)) {
+        return table;
+    }
+    const size_t bytes = static_cast<size_t>(count) * width;
+    if (!IsCommittedReadable(address) || ReadableExtent(address, bytes) < bytes) {
+        return table;
+    }
+    bool seen[4096]{};
+    for (uint32_t i = 0; i < count; ++i) {
+        int32_t value = 0;
+        if (!ReadParentEntry(address, i, width, &value)) {
+            return table;
+        }
+        if (i == 0) {
+            if (value != -1 && value != 0) {
+                return table;
+            }
+            if (value == -1) {
+                table.roots++;
+            }
+            continue;
+        }
+        if (value == -1) {
+            if (++table.roots > 8) {
+                return table;
+            }
+            continue;
+        }
+        if (value < 0 || value >= static_cast<int32_t>(count)) {
+            return table;
+        }
+        if (value >= static_cast<int32_t>(i)) {
+            table.outOfOrder++;
+            if (strict) {
+                return table;
+            }
+        }
+        if (value < static_cast<int32_t>(sizeof(seen)) && !seen[value]) {
+            seen[value] = true;
+            table.distinct++;
+        }
+    }
+    table.valid = table.roots >= 1 && table.distinct >= 8 &&
+                  table.outOfOrder <= static_cast<int>(count) / 20;
+    return table;
+}
+
+// Scans a bounded block at 8-byte aligned offsets for a parent table of
+// `count` entries. Early rejection keeps this cheap: a random candidate fails
+// on its first few entries.
+ParentTable ScanForParentTable(uintptr_t base, size_t size, uint32_t count) {
+    ParentTable none;
+    if (!base || size < 64) {
+        return none;
+    }
+    const size_t readable = ReadableExtent(base, size);
+    for (size_t offset = 0; offset + static_cast<size_t>(count) * 2 <= readable; offset += 8) {
+        for (uint32_t width : { 2u, 4u }) {
+            if (offset + static_cast<size_t>(count) * width > readable) {
+                continue;
+            }
+            ParentTable table = ValidateParentTable(base + offset, count, width);
+            if (table.valid) {
+                return table;
+            }
+        }
+    }
+    return none;
+}
+
+bool ReadBoneTranslation(uintptr_t palette, uint32_t bone, float out[3]) {
+    const uintptr_t entry =
+        palette + (static_cast<uintptr_t>(bone) + 1) * static_cast<uintptr_t>(0x40);
+    float row[4]{};
+    if (!ReadBytes(entry + 0x30, row, sizeof(row))) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(row[i]) || std::fabs(row[i]) > 1.0e7f) {
+            return false;
+        }
+        out[i] = row[i];
+    }
+    return true;
+}
+
+// Logs parent[i] for the candidate bones plus the palette distance check. This
+// is the validation the other session needs: parent < child holds by
+// construction, so the geometry is the independent test. The job's +0xA8 may be
+// the palette base P or P-0x80 (the builder writes at rcx+0x80 and bone i is at
+// P+(i+1)*0x40), so both biases are reported.
+void LogParentTable(const ParentTable& table, uintptr_t palette) {
+    Log("bonehier: table=%p width=%u count=%u roots=%d distinct=%d outOfOrder=%d palette=%p",
+        reinterpret_cast<void*>(table.address), table.width, table.count, table.roots,
+        table.distinct, table.outOfOrder, reinterpret_cast<void*>(palette));
+    int32_t values[16]{};
+    int shown = 0;
+    for (int i = 0; i < 16 && static_cast<uint32_t>(i) < table.count; ++i) {
+        if (!ReadParentEntry(table.address, i, table.width, &values[i])) {
+            break;
+        }
+        shown++;
+    }
+    if (shown > 0) {
+        Log("bonehier: head=[%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d]", values[0],
+            values[1], values[2], values[3], values[4], values[5], values[6], values[7],
+            values[8], values[9], values[10], values[11], values[12], values[13],
+            values[14], values[15]);
+    }
+    const uintptr_t biases[2] = { 0, 0x80 };
+    for (int candidate : kHierarchyCandidates) {
+        int32_t parent = 0;
+        if (!ReadParentEntry(table.address, static_cast<uint32_t>(candidate), table.width,
+                             &parent)) {
+            continue;
+        }
+        float child[3]{};
+        float parentPos[3]{};
+        if (parent < 0 || !palette ||
+            !ReadBoneTranslation(palette, static_cast<uint32_t>(candidate), child)) {
+            Log("bonehier: bone=%d parent=%d (no palette check)", candidate, parent);
+            continue;
+        }
+        float distances[2] = { -1.0f, -1.0f };
+        for (int i = 0; i < 2; ++i) {
+            if (!ReadBoneTranslation(palette + biases[i], static_cast<uint32_t>(parent),
+                                     parentPos)) {
+                continue;
+            }
+            const float dx = child[0] - parentPos[0];
+            const float dy = child[1] - parentPos[1];
+            const float dz = child[2] - parentPos[2];
+            distances[i] = std::sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        Log("bonehier: bone=%d parent=%d order=%s d0=%.2fcm d80=%.2fcm near=%d", candidate, parent,
+            parent < candidate ? "ok" : "BAD", distances[0], distances[1],
+            (distances[0] >= 0.0f && distances[0] <= kBoneParentMaxCm) ||
+                    (distances[1] >= 0.0f && distances[1] <= kBoneParentMaxCm)
+                ? 1
+                : 0);
+    }
+}
+
+void ProbeBoneHierarchy(uintptr_t job, uint64_t now) {
+    static uint64_t lastProbe = 0;
+    static uintptr_t probedJobs[8]{};
+    static int probedCount = 0;
+    if (!job || probedCount >= 8 || now - lastProbe < 1000) {
+        return;
+    }
+    for (int i = 0; i < probedCount; ++i) {
+        if (probedJobs[i] == job) {
+            return;
+        }
+    }
+    if (GetFileAttributesW((g_dir + L"bone_parent_probe.txt").c_str()) ==
+        INVALID_FILE_ATTRIBUTES) {
+        return;
+    }
+    lastProbe = now;
+    probedJobs[probedCount++] = job;
+
+    uint32_t matrixCount = 0;
+    uint32_t tableCount = 0;
+    uint32_t trsCount = 0;
+    ReadBytes(job + kJobMatrixCount, &matrixCount, sizeof(matrixCount));
+    ReadBytes(job + kJobTableCount, &tableCount, sizeof(tableCount));
+    ReadBytes(job + kJobTrsCount, &trsCount, sizeof(trsCount));
+    uintptr_t palette = 0;
+    uintptr_t table = 0;
+    uintptr_t skeleton = 0;
+    ReadQword(job + kJobPalette, &palette);
+    ReadQword(job + kJobTable, &table);
+    ReadQword(job + kJobSkeleton, &skeleton);
+    Log("bonehier: job=%p matrices=%u tableCount=%u trs=%u palette=%p table=%p skeleton=%p",
+        reinterpret_cast<void*>(job), matrixCount, tableCount, trsCount,
+        reinterpret_cast<void*>(palette), reinterpret_cast<void*>(table),
+        reinterpret_cast<void*>(skeleton));
+    if (!palette || tableCount < 32 || tableCount > 4096) {
+        Log("bonehier: job fields implausible; skipping");
+        return;
+    }
+
+    bool found = false;
+    if (table) {
+        const ParentTable strictTable = ValidateParentTable(table, tableCount, 4, true);
+        Log("bonehier: jobTable strict=%d roots=%d distinct=%d", strictTable.valid ? 1 : 0,
+            strictTable.roots, strictTable.distinct);
+        if (strictTable.valid) {
+            LogParentTable(strictTable, palette);
+            found = true;
+        } else {
+            const ParentTable relaxed = ValidateParentTable(table, tableCount, 4, false);
+            Log("bonehier: jobTable relaxed=%d roots=%d distinct=%d outOfOrder=%d",
+                relaxed.valid ? 1 : 0, relaxed.roots, relaxed.distinct, relaxed.outOfOrder);
+            if (relaxed.valid) {
+                LogParentTable(relaxed, palette);
+                found = true;
+            }
+        }
+    }
+
+    if (skeleton && !found) {
+        uint64_t head[16]{};
+        if (ReadBytes(skeleton, head, sizeof(head))) {
+            Log("bonehier: skeleton+0x00=%p +0x08=%p +0x10=%p +0x18=%p", 
+                reinterpret_cast<void*>(head[0]), reinterpret_cast<void*>(head[1]),
+                reinterpret_cast<void*>(head[2]), reinterpret_cast<void*>(head[3]));
+            Log("bonehier: skeleton+0x20=%p +0x28=%p +0x30=%p +0x38=%p",
+                reinterpret_cast<void*>(head[4]), reinterpret_cast<void*>(head[5]),
+                reinterpret_cast<void*>(head[6]), reinterpret_cast<void*>(head[7]));
+        }
+        // The array is either inline in the skeleton or behind one of its
+        // first pointers; scan both with the job's own count.
+        const uint32_t count = tableCount;
+        ParentTable hit = ScanForParentTable(skeleton, 0x4000, count);
+        if (!hit.valid) {
+            for (int i = 0; i < 8 && !hit.valid; ++i) {
+                if (!head[i] || head[i] < 0x10000) {
+                    continue;
+                }
+                hit = ScanForParentTable(static_cast<uintptr_t>(head[i]), 0x2000, count);
+                if (hit.valid) {
+                    Log("bonehier: table behind skeleton+0x%02X (%p)", i * 8,
+                        reinterpret_cast<void*>(head[i]));
+                }
+            }
+        }
+        if (hit.valid) {
+            LogParentTable(hit, palette);
+            found = true;
+        }
+    }
+    Log("bonehier: result=%s", found ? "table" : "none");
+}
+
+// ---------------------------------------------------------------------------
 // Live rig scan: find Jin's skeleton without the camera component's rig
 // pointer, which is null in normal gameplay. Scene nodes are polymorphic, so an
 // object starts with a pointer into the main module image (its vtable). Once a
@@ -1262,6 +1559,7 @@ void OnPostProcess(SafetyHookContext& ctx) {
     sites::PublishCameraCaller(static_cast<uintptr_t>(ctx.rbx));
     const uint64_t now = GetTickCount64();
     ProbeSkeletonBones(static_cast<uintptr_t>(ctx.rbx), now);
+    ProbeBoneHierarchy(static_cast<uintptr_t>(ctx.rbx), now);
     static uint64_t lastCallerLog = 0;
     if (now - lastCallerLog >= 2000) {
         lastCallerLog = now;
