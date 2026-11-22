@@ -32,6 +32,7 @@
 #include "common/Ini.h"
 #include "common/Log.h"
 #include "game/CameraProbe.h"
+#include "game/ProxyBody.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
 #include "platform/MemoryScan.h"
@@ -1877,6 +1878,7 @@ bool Start() {
     guard::Start(g_dir);
     focus::Start();
     camera::Start(g_dir);
+    proxy::Load(g_dir + L"assets\\proxy_body.bin");
     melee::SelfTest();
     bow::SelfTest();
     xr::Start();
@@ -1915,5 +1917,6 @@ void SetPresentCallback(PresentCallback callback) {
 }
 
 }  // namespace tsv::probe
+
 
 

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+﻿cmake_minimum_required(VERSION 3.25)
 
 project(tsushimavr LANGUAGES C CXX)
 
@@ -16,6 +16,7 @@ add_library(tsushimavr SHARED
     src/common/Log.cpp
     src/common/Ini.cpp
     src/game/CameraProbe.cpp
+    src/game/ProxyBody.cpp
     src/game/MeleePhysics.cpp
     src/game/BowPhysics.cpp
     src/game/MeshRenderer.cpp
@@ -96,3 +97,4 @@ add_custom_command(TARGET tsushimavr POST_BUILD
         "${OUTPUT_DIR}/tsushimavr.ini"
     COMMENT "Copying default tsushimavr.ini"
 )
+
