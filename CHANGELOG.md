@@ -83,6 +83,15 @@ has releases.
 
 - **Virtual screen fills the quad:** with the quad layer active the game image fills the 1.6×0.9 m screen (no inset sub-viewport).
 
+- **Skeleton bone probe:** the camera probe records the last pose position from
+  the pose-copy hook (`module+0x806E50`) and, once a second, scans the transform
+  job's TRS source array (`[rbx+0x168]`, stride 0x30, count at `[rbx+0xF8]`)
+  read-only. Records whose position is within 250 cm of the head log as
+  `bone: index=... pos=(...) quat=(...) scale=(...)`, closest first, followed by
+  the index-adjacent records as parent/child candidates and a one-line scan
+  summary. The pointer and count are validated with `VirtualQuery`/limits and
+  the array is never written.
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each

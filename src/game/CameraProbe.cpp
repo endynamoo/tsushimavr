@@ -3,6 +3,12 @@
 // rcx+0x80; the camera entry is at base+0x240. A return hook at
 // module+0xB2E1BC applies a live yaw offset to a chosen base.
 //
+// The same post-process hook also runs a read-only skeleton probe once a second:
+// it scans the transform job's TRS source array ([rbx+0x168], stride 0x30,
+// count at [rbx+0xF8]) and logs the records whose position is within 250 cm of
+// the last camera pose position (module+0x806E50), i.e. the bones around the
+// first-person head. Nothing is written.
+//
 // Live controls (polled every 500 ms, next to the DLL):
 //   camera_target.txt  one hex base address (the palette base to modify)
 //   camera_yaw.txt     one float, degrees (0 disables the write)
@@ -69,6 +75,14 @@ std::atomic<uint64_t> g_lastStatusLog{0};
 std::atomic<uint32_t> g_snapshotSeq{0};
 Snapshot g_snapshot{};
 
+// Last camera pose position seen at the pose-copy hook (module+0x806E50).
+// In first person this is Jin's head, which is the anchor for the skeleton
+// bone probe below.
+std::atomic<float> g_poseX{0.0f};
+std::atomic<float> g_poseY{0.0f};
+std::atomic<float> g_poseZ{0.0f};
+std::atomic<bool> g_poseValid{false};
+
 void PublishSnapshot(const float matrix[16]) {
     g_snapshotSeq.fetch_add(1, std::memory_order_acq_rel);
     for (int i = 0; i < 3; ++i) {
@@ -115,6 +129,63 @@ bool ReadBytes(uintptr_t address, void* out, size_t size) {
 bool WriteMatrix(uintptr_t address, const float values[16]) {
     __try {
         std::memcpy(reinterpret_cast<void*>(address), values, 64);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool ReadQword(uintptr_t address, uint64_t* out) {
+    if (!address || !out) {
+        return false;
+    }
+    __try {
+        *out = *reinterpret_cast<const uint64_t*>(address);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Number of bytes starting at address that are committed, readable and free of
+// guard pages, capped at limit. VirtualQuery never faults, so this is safe on a
+// stale or session-specific pointer.
+size_t ReadableExtent(uintptr_t address, size_t limit) {
+    if (!address || !limit) {
+        return 0;
+    }
+    size_t extent = 0;
+    uintptr_t cursor = address;
+    while (extent < limit) {
+        MEMORY_BASIC_INFORMATION info{};
+        if (VirtualQuery(reinterpret_cast<void*>(cursor), &info, sizeof(info)) !=
+            sizeof(info)) {
+            break;
+        }
+        if (info.State != MEM_COMMIT ||
+            (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
+            break;
+        }
+        const uintptr_t regionEnd =
+            reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
+        if (regionEnd <= cursor) {
+            break;
+        }
+        const size_t room = static_cast<size_t>(regionEnd - cursor);
+        const size_t want = limit - extent;
+        extent += room < want ? room : want;
+        cursor = regionEnd;
+    }
+    return extent;
+}
+
+// One TRS source record: quat at +0x00, position at +0x10, scale at +0x20.
+bool ReadBoneRecord(uintptr_t address, float quat[4], float position[4],
+                    float scale[4]) {
+    __try {
+        std::memcpy(quat, reinterpret_cast<const void*>(address), 16);
+        std::memcpy(position, reinterpret_cast<const void*>(address + 0x10), 16);
+        std::memcpy(scale, reinterpret_cast<const void*>(address + 0x20), 16);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -223,6 +294,13 @@ void OnPoseCopy(SafetyHookContext& ctx) {
         values[14] += values[2] * boom + values[6] * eyeHeight + values[10] * upHeight;
         WriteMatrix(pose, values);
     }
+    // Publish the final pose position for the skeleton bone probe. In first
+    // person this is the head position, so bones within a couple of metres can
+    // be found by position alone.
+    g_poseX.store(values[12], std::memory_order_relaxed);
+    g_poseY.store(values[13], std::memory_order_relaxed);
+    g_poseZ.store(values[14], std::memory_order_relaxed);
+    g_poseValid.store(true, std::memory_order_relaxed);
     static uint64_t lastCopyLog = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastCopyLog >= 1000) {
@@ -295,11 +373,181 @@ void OnPoseUpdate(SafetyHookContext& ctx) {
         pose[10], pose[11], pose[12], pose[13], pose[14], pose[15]);
 }
 
+constexpr size_t kBoneStride = 0x30;       // quat +0x00, position +0x10, scale +0x20
+constexpr uint32_t kMaxBoneRecords = 65536;
+constexpr float kBoneHeadRadius = 250.0f;  // cm from the first-person head
+constexpr int kMaxBoneHits = 64;
+constexpr int kLoggedBoneHits = 12;
+constexpr int kNearbyBoneHits = 3;
+constexpr int kBoneNeighborSpan = 2;
+
+struct BoneHit {
+    uint32_t index;
+    float distance;
+};
+
+bool FiniteBoneValues(const float values[4], int count) {
+    for (int i = 0; i < count; ++i) {
+        if (!std::isfinite(values[i]) || std::fabs(values[i]) > 1.0e6f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Read-only scan of the transform job's TRS source array ([rbx+0x168], stride
+// 0x30). Logs every record whose position is within kBoneHeadRadius of the last
+// camera pose position, closest first, plus the index-adjacent records of the
+// closest hits as parent/child candidates. S is never written.
+void ProbeSkeletonBones(uintptr_t object, uint64_t now) {
+    static uint64_t lastProbe = 0;
+    if (now - lastProbe < 1000) {
+        return;
+    }
+    lastProbe = now;
+    if (!object) {
+        Log("bone: no transform object at the camera hook yet");
+        return;
+    }
+    uintptr_t source = 0;
+    uint64_t rawCount = 0;
+    if (!ReadQword(object + 0x168, &source) || !ReadQword(object + 0xF8, &rawCount)) {
+        Log("bone: object=%p has no readable S/count", reinterpret_cast<void*>(object));
+        return;
+    }
+    uint64_t count = rawCount;
+    if (count > kMaxBoneRecords) {
+        const uint32_t low = static_cast<uint32_t>(rawCount);
+        Log("bone: count qword=0x%llX implausible; low dword=%u",
+            static_cast<unsigned long long>(rawCount), low);
+        count = low;
+    }
+    if (!source || !count || count > kMaxBoneRecords) {
+        Log("bone: object=%p S=%p count=%llu unusable", reinterpret_cast<void*>(object),
+            reinterpret_cast<void*>(source), static_cast<unsigned long long>(count));
+        return;
+    }
+    const size_t readable = ReadableExtent(source, static_cast<size_t>(count) * kBoneStride);
+    const uint32_t records = static_cast<uint32_t>(readable / kBoneStride);
+    const bool poseValid = g_poseValid.load(std::memory_order_relaxed);
+    const float headX = g_poseX.load(std::memory_order_relaxed);
+    const float headY = g_poseY.load(std::memory_order_relaxed);
+    const float headZ = g_poseZ.load(std::memory_order_relaxed);
+    if (!poseValid || !records) {
+        Log("bone: object=%p S=%p count=%llu readable=%zu records=%u poseValid=%d (no scan)",
+            reinterpret_cast<void*>(object), reinterpret_cast<void*>(source),
+            static_cast<unsigned long long>(count), readable, records, poseValid ? 1 : 0);
+        return;
+    }
+
+    BoneHit hits[kMaxBoneHits]{};
+    int hitCount = 0;
+    int totalHits = 0;
+    uint32_t closestIndex = 0;
+    float closest = 0.0f;
+    bool closestFound = false;
+    for (uint32_t index = 0; index < records; ++index) {
+        float quat[4]{};
+        float position[4]{};
+        float scale[4]{};
+        if (!ReadBoneRecord(source + static_cast<uintptr_t>(index) * kBoneStride, quat,
+                            position, scale)) {
+            continue;
+        }
+        if (!FiniteBoneValues(position, 3) || !FiniteBoneValues(quat, 4) ||
+            !FiniteBoneValues(scale, 3)) {
+            continue;
+        }
+        const float dx = position[0] - headX;
+        const float dy = position[1] - headY;
+        const float dz = position[2] - headZ;
+        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!closestFound || distance < closest) {
+            closest = distance;
+            closestIndex = index;
+            closestFound = true;
+        }
+        if (distance > kBoneHeadRadius) {
+            continue;
+        }
+        ++totalHits;
+        if (hitCount < kMaxBoneHits) {
+            hits[hitCount].index = index;
+            hits[hitCount].distance = distance;
+            ++hitCount;
+        }
+    }
+    // Closest first: the head/neck records should lead the log.
+    for (int a = 1; a < hitCount; ++a) {
+        const BoneHit key = hits[a];
+        int b = a - 1;
+        while (b >= 0 && hits[b].distance > key.distance) {
+            hits[b + 1] = hits[b];
+            --b;
+        }
+        hits[b + 1] = key;
+    }
+    Log("bone: object=%p S=%p count=%llu records=%u head=(%.2f,%.2f,%.2f) "
+        "hits=%d (listed=%d) within=%.0fcm closest=%lld d=%.1fcm",
+        reinterpret_cast<void*>(object), reinterpret_cast<void*>(source),
+        static_cast<unsigned long long>(count), records, headX, headY, headZ, totalHits,
+        hitCount, kBoneHeadRadius,
+        closestFound ? static_cast<long long>(closestIndex) : -1LL, closest);
+
+    const int logged = hitCount < kLoggedBoneHits ? hitCount : kLoggedBoneHits;
+    for (int hit = 0; hit < logged; ++hit) {
+        const uint32_t index = hits[hit].index;
+        float quat[4]{};
+        float position[4]{};
+        float scale[4]{};
+        if (!ReadBoneRecord(source + static_cast<uintptr_t>(index) * kBoneStride, quat,
+                            position, scale)) {
+            continue;
+        }
+        Log("bone: index=%u pos=(%.2f,%.2f,%.2f) quat=(%.3f,%.3f,%.3f,%.3f) "
+            "scale=(%.2f,%.2f,%.2f) d=%.1fcm",
+            index, position[0], position[1], position[2], quat[0], quat[1], quat[2],
+            quat[3], scale[0], scale[1], scale[2], hits[hit].distance);
+    }
+    for (int hit = 0; hit < logged && hit < kNearbyBoneHits; ++hit) {
+        const int center = static_cast<int>(hits[hit].index);
+        for (int delta = -kBoneNeighborSpan; delta <= kBoneNeighborSpan; ++delta) {
+            if (delta == 0) {
+                continue;
+            }
+            const int neighbour = center + delta;
+            if (neighbour < 0 || neighbour >= static_cast<int>(records)) {
+                continue;
+            }
+            float quat[4]{};
+            float position[4]{};
+            float scale[4]{};
+            if (!ReadBoneRecord(source + static_cast<uintptr_t>(neighbour) * kBoneStride,
+                                quat, position, scale)) {
+                continue;
+            }
+            if (!FiniteBoneValues(position, 3) || !FiniteBoneValues(quat, 4) ||
+                !FiniteBoneValues(scale, 3)) {
+                continue;
+            }
+            const float dx = position[0] - headX;
+            const float dy = position[1] - headY;
+            const float dz = position[2] - headZ;
+            Log("bone:   near=%d of=%u pos=(%.2f,%.2f,%.2f) "
+                "quat=(%.3f,%.3f,%.3f,%.3f) scale=(%.2f,%.2f,%.2f) d=%.1fcm",
+                neighbour, hits[hit].index, position[0], position[1], position[2],
+                quat[0], quat[1], quat[2], quat[3], scale[0], scale[1], scale[2],
+                std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+    }
+}
+
 void OnPostProcess(SafetyHookContext& ctx) {
     // Publish the transform object so hw.trigger can be armed with rbx=caller.
     sites::PublishCameraCaller(static_cast<uintptr_t>(ctx.rbx));
-    static uint64_t lastCallerLog = 0;
     const uint64_t now = GetTickCount64();
+    ProbeSkeletonBones(static_cast<uintptr_t>(ctx.rbx), now);
+    static uint64_t lastCallerLog = 0;
     if (now - lastCallerLog >= 2000) {
         lastCallerLog = now;
         const uintptr_t caller = static_cast<uintptr_t>(ctx.rbx);
@@ -348,7 +596,6 @@ void OnPostProcess(SafetyHookContext& ctx) {
     }
     if (WriteMatrix(camera, matrix)) {
         static uint64_t lastLog = 0;
-        const uint64_t now = GetTickCount64();
         if (now - lastLog >= 1000) {
             lastLog = now;
             Log("camera: post-process boom=%.1f eye=%.1f at %p m=[%.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f]", boom, eyeHeight, reinterpret_cast<void*>(camera), matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6], matrix[7], matrix[8], matrix[9], matrix[10], matrix[11], matrix[12], matrix[13], matrix[14], matrix[15]);
@@ -394,7 +641,8 @@ void OnRenderCamera(SafetyHookContext& ctx) {
     }
 }
 
-void OnBuilderEntry(SafetyHookContext& ctx) {    t_base = static_cast<uintptr_t>(ctx.rcx) + 0x80;
+void OnBuilderEntry(SafetyHookContext& ctx) {
+    t_base = static_cast<uintptr_t>(ctx.rcx) + 0x80;
     t_source = static_cast<uintptr_t>(ctx.rdx);
     t_count = static_cast<uint32_t>(ctx.r8);
     static uint64_t lastProbe = 0;
