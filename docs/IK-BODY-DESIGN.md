@@ -32,6 +32,10 @@ Out of scope here: legs/foot planting, finger tracking, weapon physics, and
 holsters. Those are separate documents (`ROADMAP.md` P2.3–P2.5,
 `COMBAT-DESIGN.md`).
 
+"Wired" means: the head/arm indices are proven, the two arm chains measure
+29.18/24.08 cm, a 10 cm controller move produces a 10 cm hand move, and weight 0
+is bit-identical to the game's animation.
+
 ---
 
 ## 1. What is already established
@@ -217,11 +221,11 @@ the opposite. The controller-to-ear test in §11.3 swaps the table if wrong.
 | spine 2 | 5 | 4 | (4.02, 0.01, 107.47) | (−0.10, 0, −5.54) | — |
 | spine 3 | 7 | 5 | (2.73, 0.01, 118.62) | (−1.29, 0, −11.15) | — |
 | chest | 10 | 7 | (−0.25, 0.01, 131.08) | (−2.99, 0, −12.47) | — |
-| neck base | 12 | 10 | (0.25, 0.01, 152.85) | (0.51, 0, −21.76) | 21.77 |
-| neck 2 | 13 | 12 | (0.81, 0.01, 155.37) | (0.56, 0, −2.52) | 2.58 |
-| neck 3 | 14 | 13 | (1.78, 0.01, 157.57) | (0.98, 0, −2.20) | — |
-| neck 4 | 15 | 14 | (2.55, 0.01, 159.94) | (0.77, 0, −2.37) | — |
-| neck 5 | 16 | 15 | (3.08, 0.01, 162.40) | (0.53, 0, −2.46) | — |
+| neck base | 12 | 10 | (0.25, 0.01, 152.85) | (0.51, 0, −21.76) | 2.58 |
+| neck 2 | 13 | 12 | (0.81, 0.01, 155.37) | (0.56, 0, −2.52) | 2.41 |
+| neck 3 | 14 | 13 | (1.78, 0.01, 157.57) | (0.98, 0, −2.20) | 2.49 |
+| neck 4 | 15 | 14 | (2.55, 0.01, 159.94) | (0.77, 0, −2.37) | 2.52 |
+| neck 5 | 16 | 15 | (3.08, 0.01, 162.40) | (0.53, 0, −2.46) | 2.44 |
 | neck top | 17 | 16 | (3.34, 0.01, 164.83) | (0.26, 0, −2.43) | 4.00 |
 | head | 18 | 17 | (7.20, −0.03, 165.87) | (3.86, 0.04, −1.04) | — (465 face children) |
 | L clavicle | 498 | 10 | (2.30, 5.39, 148.19) | (2.56, −5.38, −17.11) | 13.43 |
@@ -265,7 +269,7 @@ struct BoneMap {
     uint16_t neck[7];         // 12..18
     struct Arm { uint16_t clavicle, upper, forearm, hand; } arm[2];
     uint16_t legs[2][3];      // thigh, shin, foot (read-only)
-    uint16_t matrixIndex[656]; // role -> index in the 0x40 world-matrix batch
+    uint16_t matrixIndex[656]; // TRS index -> matrix-batch index
 };
 ```
 
@@ -280,7 +284,7 @@ L1 (upper arm) = 29.18 cm    L2 (forearm) = 24.08 cm
 max wrist reach from shoulder = 53.26 cm
 clavicle length = 13.43 cm
 chest -> neck base = 21.77 cm
-neck base 12 -> head 18 = 14.76 cm straight, 16.04 cm along the chain
+neck base 12 -> head 18 = 14.76 cm straight, 16.44 cm along the chain
 hip height (hips z) = 100.65 cm; head z = 165.87 cm
 ```
 
@@ -348,6 +352,17 @@ Mat4 T_world_eye0  = Mat4::FromFrame(CameraFrame(eyeMatrix0)); // proper frame, 
 Mat4 T_root_stage = inverse(T_world_root0) * T_world_eye0 * inverse(T_stage_hmd0);
 ```
 
+`eyeMatrix0` comes from the pose-copy path (the matrix the first-person
+offsets are applied to), not the palette camera. The palette is the render
+matrix and may be recomputed upstream; the pose path is the eye anchor. The
+final eye pose is the pose-path position plus the palette/HMD orientation: if
+they disagree at calibration, log both and prefer the pose position with the
+palette orientation.
+
+Use `XR_REFERENCE_SPACE_TYPE_STAGE` when the runtime supports it; `LOCAL` also
+works because `T_root_stage` absorbs the origin. Never mix the two spaces
+between calibration and runtime.
+
 Every frame:
 
 ```cpp
@@ -389,6 +404,11 @@ Room-scale policy:
 - Snap turn / stick turn changes `T_world_root` yaw, so the whole stage rotates
   with the character. The hands follow the body. Do not also rotate the
   controllers by the HMD yaw.
+- Physical body turn: if the player turns 90° in the room, the HMD and
+  controllers rotate in stage space but the character root does not. Either map
+  the HMD yaw delta into the character root (if the game supports it) or use
+  snap turn and keep the body aligned. Never rotate the stage from the HMD yaw;
+  that swings the hands around the head.
 - Do not apply room-scale translation to the game camera a second time; the XR
   projection already owns the view pose. One owner of pose.
 
@@ -907,10 +927,10 @@ If the skeleton write point cannot be proven safe, render a proxy:
 - Each frame, read the game's 656 world matrices (palette or builder source),
   build `M_skin[j] = world[j] * inverseBind[j]`, and apply the same arm/head
   overrides to the proxy's copy. Upload 656 matrices to a StructuredBuffer.
-- Extend `MeshRenderer` with a skinned VS (`SV_VertexID` + vertex buffer,
-  `StructuredBuffer<float4x4> bones`) and draw in world space. The existing
-  renderer is NDC/debug-only and flat-shaded; it is not a world-space skinned
-  renderer yet.
+- Add a new `SkinnedBodyRenderer` (or extend `MeshRenderer` behind a flag) with
+  a skinned VS (`SV_VertexID` + vertex buffer, `StructuredBuffer<float4x4>
+  bones`) and draw in world space. The existing renderer is NDC/debug-only and
+  flat-shaded; it is not a world-space skinned renderer yet.
 - Limitation: the proxy has no access to the game's depth buffer, so it will
   draw through world geometry unless a depth copy is added. Use it for photo
   mode/mirror validation first, not as the shipping first-person body.
@@ -1231,9 +1251,10 @@ Build a graph matching between the game's 656 nodes and the GLB template:
    (645/646/647 or 652/653/654) or to a separate prop transform. If the game uses
    a separate prop, posing the hand bone will not move the sword; the prop
    transform must be hooked separately.
-6. **Head visibility/shadows.** Hiding the head by scaling bone 18 affects the
-   shadow and the face. Prefer the camera near plane/head clipping; if scaling is
-   required, test shadows and cutscenes.
+6. **Head visibility/shadows.** Hiding the head in Writer B (the gameplay
+   skeleton) affects the shadow and the face. Writer A's render-only shadow batch
+   can hide it without touching gameplay or shadows. Prefer the camera near
+   plane/head clipping first; if scaling is required, test shadows and cutscenes.
 7. **Camera/palette layout.** The palette is column-vector per the verified
    note, but the legacy `CameraProbe` writes row 4 on a different matrix. Keep
    `LoadCamera()` layout-detecting and assert once.

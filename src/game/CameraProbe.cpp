@@ -280,6 +280,32 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
 void OnPoseCopy(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     const uintptr_t pose = static_cast<uintptr_t>(ctx.rdx);
+    static uint64_t lastRigLog = 0;
+    if (GetTickCount64() - lastRigLog >= 2000) {
+        lastRigLog = GetTickCount64();
+        __try {
+            const uintptr_t cam = *reinterpret_cast<const uintptr_t*>(view + 0x730);
+            const uintptr_t rig = cam ? *reinterpret_cast<const uintptr_t*>(cam + 0x38) : 0;
+            const uintptr_t palette = rig ? *reinterpret_cast<const uintptr_t*>(rig + 0x278) : 0;
+            Log("rig: cam=%p rig=%p palette=%p", reinterpret_cast<void*>(cam),
+                reinterpret_cast<void*>(rig), reinterpret_cast<void*>(palette));
+            if (palette) {
+                for (int index = 0; index < 256; ++index) {
+                    float m[16]{};
+                    const uintptr_t entry = palette + (index + 1) * 0x40;
+                    if (!ReadMatrix(entry, m)) {
+                        break;
+                    }
+                    if (std::fabs(m[15] - 1.0f) > 0.01f) {
+                        break;
+                    }
+                    Log("rig: bone=%d p=(%.2f,%.2f,%.2f)", index, m[12], m[13], m[14]);
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            Log("rig: read failed");
+        }
+    }
     float values[16]{};
     if (!ReadMatrix(pose, values)) {
         return;
@@ -1013,6 +1039,7 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
 
 
 
