@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace tsv::camera {
@@ -9,6 +10,24 @@ struct Snapshot {
     float up[3];
     float forward[3];
     float position[3];
+    uint64_t tickMs;  // GetTickCount64 at the pose-path/builder write
+    bool valid;
+};
+
+// Final eye pose sampled at the pose-copy hook (module+0x806E50) after the
+// first-person offsets are applied. This is the pose path the body anchor uses,
+// not the palette render camera. Translation is row 3 of a row-vector matrix in
+// game centimetres; the basis is the three stored triples (rows). viewSign is
+// dot(cross(up, right), view): +1 means the third triple is view-forward, -1
+// means it is view-backward, so a caller can rebuild the proper frame without
+// guessing. Safe to call from another thread.
+struct EyePose {
+    float right[3];
+    float up[3];
+    float view[3];
+    float position[3];
+    float viewSign;
+    uint64_t tickMs;
     bool valid;
 };
 
@@ -21,5 +40,9 @@ void Stop();
 // Latest camera palette basis/position written by the game. Safe to call from
 // another thread; returns false until the first camera-like write.
 bool GetSnapshot(Snapshot* out);
+
+// Latest final eye pose from the pose path. Returns false until the first pose
+// copy (or while the seqlock write is in progress).
+bool GetEyePose(EyePose* out);
 
 }  // namespace tsv::camera

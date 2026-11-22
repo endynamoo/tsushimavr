@@ -29,6 +29,8 @@
 #include "game/BowPhysics.h"
 #include "game/MeleePhysics.h"
 #include "game/MeshRenderer.h"
+#include "game/ProxyInput.h"
+#include "game/ProxyRenderer.h"
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
@@ -86,10 +88,12 @@ XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<float> g_handPosition[2][3] = {};
 std::atomic<float> g_handOrientation[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
+std::atomic<uint64_t> g_handPoseTick[2] = {0, 0};   // GetTickCount64 at the last valid pose
 bool g_handPoseEver[2] = {false, false};
 std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
+std::atomic<uint64_t> g_headPoseTick{0};           // GetTickCount64 at the last valid view
 std::atomic<bool> g_projectionMode{false};
 std::atomic<bool> g_letterbox{false};
 float g_headCenter[3] = {0.0f, 0.0f, 0.0f};
@@ -447,6 +451,9 @@ void PollActions(XrTime time) {
                            (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
                            (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
         g_handPoseValid[hand].store(valid, std::memory_order_relaxed);
+        if (valid) {
+            g_handPoseTick[hand].store(GetTickCount64(), std::memory_order_relaxed);
+        }
         if (!valid) {
             continue;
         }
@@ -1940,6 +1947,19 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
 
+    // Build the proxy pipeline on the XR render thread so Initialize() and Draw()
+    // share one thread; the game present thread only feeds the swapchain copies.
+    static bool proxyInitialized = false;
+    static uint64_t proxyLastAttempt = 0;
+    if (!proxyInitialized && g_swapchainFormat != DXGI_FORMAT_UNKNOWN &&
+        proxyrender::Enabled(g_exeDir)) {
+        const uint64_t now = GetTickCount64();
+        if (now - proxyLastAttempt >= 5000) {
+            proxyLastAttempt = now;
+            proxyInitialized = proxyrender::Initialize(g_device, g_swapchainFormat, g_exeDir);
+        }
+    }
+
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = g_swapchainImages[imageIndex].texture;
@@ -2031,6 +2051,24 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             mesh::Draw(g_list, meshPosition, meshOrientation, std::tan(overlayView.fov.angleLeft),
                        std::tan(overlayView.fov.angleRight), std::tan(overlayView.fov.angleDown),
                        std::tan(overlayView.fov.angleUp), g_swapchainWidth, g_swapchainHeight);
+            }
+            if (proxyrender::Enabled(g_exeDir)) {
+                const XrPosef& proxyPose = overlayView.pose;
+                const float proxyPosition[3] = {proxyPose.position.x, proxyPose.position.y,
+                                                proxyPose.position.z};
+                const float proxyOrientation[4] = {
+                    proxyPose.orientation.x, proxyPose.orientation.y,
+                    proxyPose.orientation.z, proxyPose.orientation.w};
+                // Body origin (feet) from the pose-path anchor, game cm -> m.
+                // Fall back to the renderer's debug placement until it is valid.
+                float bodyOrigin[3]{};
+                const bool haveAnchor = proxy::BodyOriginMetres(bodyOrigin);
+                proxyrender::Draw(g_list, proxyPosition, proxyOrientation,
+                                  std::tan(overlayView.fov.angleLeft),
+                                  std::tan(overlayView.fov.angleRight),
+                                  std::tan(overlayView.fov.angleDown),
+                                  std::tan(overlayView.fov.angleUp), g_swapchainWidth,
+                                  g_swapchainHeight, haveAnchor ? bodyOrigin : nullptr);
             }
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
@@ -2299,6 +2337,7 @@ void ThreadMain() {
             g_headOrientation[2].store(views[0].pose.orientation.z, std::memory_order_relaxed);
             g_headOrientation[3].store(views[0].pose.orientation.w, std::memory_order_relaxed);
             g_headPoseValid.store(true, std::memory_order_relaxed);
+            g_headPoseTick.store(GetTickCount64(), std::memory_order_relaxed);
         }
 
         bool rendered = false;
@@ -2537,6 +2576,17 @@ bool HeadPositionOffset(float offset[3]) {
         offset[i] = g_headPosition[i].load(std::memory_order_relaxed) - g_headCenter[i];
     }
     return true;
+}
+
+uint64_t HeadPoseTickMs() {
+    return g_headPoseTick.load(std::memory_order_relaxed);
+}
+
+uint64_t HandPoseTickMs(int hand) {
+    if (hand < 0 || hand > 1) {
+        return 0;
+    }
+    return g_handPoseTick[hand].load(std::memory_order_relaxed);
 }
 
 bool CutsceneDetected() {

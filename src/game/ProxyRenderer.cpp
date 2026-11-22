@@ -1,0 +1,486 @@
+// Renders the proxy body's bind-world (rest) mesh on top of the XR eye image.
+// This is a debug/validation path: it reads only the proxy asset, never the
+// game's animation palette, and it owns its root signature, PSO and dynamic
+// vertex buffer so it cannot be broken by the OBJ MeshRenderer.
+
+#include "game/ProxyRenderer.h"
+
+#include <d3dcompiler.h>
+#include <DirectXMath.h>
+#include <windows.h>
+
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "common/Log.h"
+#include "game/ProxyBody.h"
+
+namespace tsv::proxyrender {
+namespace {
+
+struct Vertex {
+    float position[3];
+    float normal[3];
+};
+static_assert(sizeof(Vertex) == 24, "proxy render vertex must be 24 bytes");
+
+ID3D12RootSignature* g_root = nullptr;
+ID3D12PipelineState* g_pso = nullptr;
+ID3D12Resource* g_vertexBuffer = nullptr;
+D3D12_VERTEX_BUFFER_VIEW g_vertexView{};
+
+// Body-space triangle soup (centimetres, rest pose). Rebuilt into world space in
+// the dynamic upload buffer once per eye.
+std::vector<Vertex> g_soup;
+uint32_t g_sourceVertices = 0;
+uint32_t g_triangles = 0;
+bool g_ready = false;
+bool g_firstDraw = false;
+
+// Latched on the first draw so both eyes project the same world-space body.
+// A supplied worldAnchor overrides the position on every call.
+bool g_bodyLatched = false;
+DirectX::XMFLOAT3 g_latchedAnchor{};
+DirectX::XMFLOAT3 g_latchedForward{};
+DirectX::XMFLOAT3 g_latchedLeft{};
+
+constexpr float kMetresPerCm = 0.01f;
+constexpr float kDefaultDistance = 1.5f;
+constexpr float kDefaultEyeDrop = 1.6f;
+
+bool ReadFlagFile(const std::wstring& path) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        return false;
+    }
+    HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        // Present but unreadable: treat presence as ON, like other debug flags.
+        return true;
+    }
+    char text[32]{};
+    DWORD read = 0;
+    ReadFile(handle, text, sizeof(text) - 1, &read, nullptr);
+    CloseHandle(handle);
+
+    size_t index = 0;
+    while (index < read && std::isspace(static_cast<unsigned char>(text[index]))) {
+        ++index;
+    }
+    std::string token;
+    while (index < read && !std::isspace(static_cast<unsigned char>(text[index])) &&
+           token.size() < 16) {
+        token.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(text[index]))));
+        ++index;
+    }
+    if (token == "0" || token == "off" || token == "false" || token == "no") {
+        return false;
+    }
+    return true;
+}
+
+bool CompileShaders(ID3DBlob** vs, ID3DBlob** ps) {
+    static const char* shader = R"(
+cbuffer ProxyFrame : register(b0) {
+    float4x4 viewProj;
+    float4 tint;
+};
+struct VSIn {
+    float3 position : POSITION;
+    float3 normal : NORMAL;
+};
+struct VSOut {
+    float4 position : SV_Position;
+    float3 normal : NORMAL;
+};
+VSOut VSMain(VSIn input) {
+    VSOut output;
+    output.position = mul(float4(input.position, 1.0), viewProj);
+    output.normal = input.normal;
+    return output;
+}
+float4 PSMain(VSOut input) : SV_Target {
+    float3 n = normalize(input.normal);
+    float light = saturate(dot(n, normalize(float3(0.35, 0.8, -0.45))));
+    float3 color = tint.rgb * (0.30 + 0.70 * light);
+    return float4(color, 1.0);
+}
+)";
+    ID3DBlob* error = nullptr;
+    HRESULT hr = D3DCompile(shader, std::strlen(shader), "proxy", nullptr, nullptr, "VSMain",
+                            "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, vs, &error);
+    if (FAILED(hr)) {
+        Log("proxy: VS compile failed: %s",
+            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
+        if (error) error->Release();
+        return false;
+    }
+    hr = D3DCompile(shader, std::strlen(shader), "proxy", nullptr, nullptr, "PSMain", "ps_5_0",
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, ps, &error);
+    if (FAILED(hr)) {
+        Log("proxy: PS compile failed: %s",
+            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
+        if (error) error->Release();
+        (*vs)->Release();
+        *vs = nullptr;
+        return false;
+    }
+    if (error) error->Release();
+    return true;
+}
+
+void LogDeviceMessages(ID3D12Device* device) {
+    ID3D12InfoQueue* info = nullptr;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&info))) || !info) {
+        return;
+    }
+    const UINT64 count = info->GetNumStoredMessages();
+    for (UINT64 i = 0; i < count; ++i) {
+        SIZE_T size = 0;
+        info->GetMessage(i, nullptr, &size);
+        if (size == 0) continue;
+        std::vector<char> buffer(size);
+        auto* message = reinterpret_cast<D3D12_MESSAGE*>(buffer.data());
+        if (SUCCEEDED(info->GetMessage(i, message, &size))) {
+            Log("proxy: debug: %s", message->pDescription);
+        }
+    }
+    info->Release();
+}
+
+}  // namespace
+
+bool Enabled(const std::wstring& exeDir) {
+    static uint64_t lastCheck = 0;
+    static bool known = false;
+    static bool enabled = false;
+
+    const uint64_t now = GetTickCount64();
+    if (known && now - lastCheck < 1000) {
+        return enabled;
+    }
+    lastCheck = now;
+
+    const bool body = ReadFlagFile(exeDir + L"proxy_body.txt");
+    const bool render = ReadFlagFile(exeDir + L"proxy_render.txt");
+    const bool next = body || render;
+
+    if (!known || next != enabled) {
+        const bool was = known;
+        known = true;
+        if (next && !enabled) {
+            g_bodyLatched = false;  // re-anchor the next time the flag is enabled
+        }
+        enabled = next;
+        if (next) {
+            Log("proxy: render ON (%s)", body ? "proxy_body.txt" : "proxy_render.txt");
+        } else if (was) {
+            Log("proxy: render OFF");
+        }
+    }
+    return enabled;
+}
+
+bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring& exeDir) {
+    if (g_ready) {
+        return true;
+    }
+    if (!device || rtvFormat == DXGI_FORMAT_UNKNOWN) {
+        return false;
+    }
+
+    tsv::proxy::Mesh mesh = tsv::proxy::Snapshot();
+    if (mesh.positions.empty() && !exeDir.empty()) {
+        // The probe normally loads the asset at startup; this fallback keeps the
+        // renderer independent if it starts before the probe's load completes.
+        tsv::proxy::Load(exeDir + L"assets\\proxy_body.bin");
+        mesh = tsv::proxy::Snapshot();
+    }
+    if (mesh.positions.empty() || mesh.indices.empty()) {
+        Log("proxy: renderer waiting for proxy_body.bin");
+        return false;
+    }
+
+    const size_t vertexCount = mesh.positions.size() / 3;
+    if (mesh.normals.size() != mesh.positions.size() || vertexCount == 0 ||
+        vertexCount > 1000000 || mesh.indices.size() % 3 != 0) {
+        Log("proxy: renderer rejected mesh (verts=%zu normals=%zu indices=%zu)",
+            vertexCount, mesh.normals.size() / 3, mesh.indices.size());
+        return false;
+    }
+    for (const uint16_t index : mesh.indices) {
+        if (index >= vertexCount) {
+            Log("proxy: renderer rejected index %u >= %zu", index, vertexCount);
+            return false;
+        }
+    }
+
+    std::vector<Vertex> soup(mesh.indices.size());
+    for (size_t i = 0; i < mesh.indices.size(); ++i) {
+        const size_t source = static_cast<size_t>(mesh.indices[i]) * 3;
+        soup[i].position[0] = mesh.positions[source + 0];
+        soup[i].position[1] = mesh.positions[source + 1];
+        soup[i].position[2] = mesh.positions[source + 2];
+        soup[i].normal[0] = mesh.normals[source + 0];
+        soup[i].normal[1] = mesh.normals[source + 1];
+        soup[i].normal[2] = mesh.normals[source + 2];
+    }
+
+    const UINT bufferSize = static_cast<UINT>(soup.size() * sizeof(Vertex));
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = bufferSize;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_UNKNOWN;
+    desc.SampleDesc = {1, 0};
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                 IID_PPV_ARGS(&g_vertexBuffer));
+    if (FAILED(hr)) {
+        Log("proxy: vertex buffer creation failed (0x%08X)", static_cast<unsigned>(hr));
+        Stop();
+        return false;
+    }
+
+    D3D12_ROOT_PARAMETER parameter{};
+    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameter.Constants.ShaderRegister = 0;
+    parameter.Constants.RegisterSpace = 0;
+    parameter.Constants.Num32BitValues = 20;  // row-major view-projection + tint
+    parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.NumParameters = 1;
+    rootDesc.pParameters = &parameter;
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+    ID3DBlob* serialized = nullptr;
+    ID3DBlob* error = nullptr;
+    hr = D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &error);
+    if (FAILED(hr)) {
+        Log("proxy: root signature serialize failed (0x%08X)%s%s", static_cast<unsigned>(hr),
+            error ? ": " : "",
+            error ? static_cast<const char*>(error->GetBufferPointer()) : "");
+        if (error) error->Release();
+        Stop();
+        return false;
+    }
+    hr = device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(),
+                                     IID_PPV_ARGS(&g_root));
+    serialized->Release();
+    if (FAILED(hr)) {
+        Log("proxy: root signature creation failed (0x%08X)", static_cast<unsigned>(hr));
+        Stop();
+        return false;
+    }
+
+    ID3DBlob* vs = nullptr;
+    ID3DBlob* ps = nullptr;
+    if (!CompileShaders(&vs, &ps)) {
+        Stop();
+        return false;
+    }
+
+    D3D12_INPUT_ELEMENT_DESC layout[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12,
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = g_root;
+    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+    pso.InputLayout = {layout, 2};
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.RTVFormats[0] = rtvFormat;
+    pso.NumRenderTargets = 1;
+    pso.SampleDesc = {1, 0};
+    pso.SampleMask = 0xFFFFFFFF;
+    pso.NodeMask = 0;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.FrontCounterClockwise = FALSE;
+    pso.DepthStencilState.DepthEnable = FALSE;
+    pso.DepthStencilState.StencilEnable = FALSE;
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_pso));
+    vs->Release();
+    ps->Release();
+    if (FAILED(hr)) {
+        Log("proxy: PSO creation failed (0x%08X)", static_cast<unsigned>(hr));
+        LogDeviceMessages(device);
+        Stop();
+        return false;
+    }
+
+    g_vertexView.BufferLocation = g_vertexBuffer->GetGPUVirtualAddress();
+    g_vertexView.SizeInBytes = bufferSize;
+    g_vertexView.StrideInBytes = sizeof(Vertex);
+
+    g_soup = std::move(soup);
+    g_sourceVertices = static_cast<uint32_t>(vertexCount);
+    g_triangles = static_cast<uint32_t>(g_soup.size() / 3);
+    g_ready = true;
+    Log("proxy: renderer ready verts=%u tris=%u render_verts=%u", g_sourceVertices, g_triangles,
+        static_cast<uint32_t>(g_soup.size()));
+    return true;
+}
+
+void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
+          const float cameraOrientation[4], float tanLeft, float tanRight, float tanDown,
+          float tanUp, uint32_t width, uint32_t height, const float worldAnchor[3]) {
+    if (!g_ready || !list || width == 0 || height == 0) {
+        return;
+    }
+    using namespace DirectX;
+
+    XMVECTOR orientation = XMVectorSet(cameraOrientation[0], cameraOrientation[1],
+                                       cameraOrientation[2], cameraOrientation[3]);
+    orientation = XMQuaternionNormalize(orientation);
+    const float qx = XMVectorGetX(orientation);
+    const float qy = XMVectorGetY(orientation);
+    const float qz = XMVectorGetZ(orientation);
+    const float qw = XMVectorGetW(orientation);
+
+    // Body rest space is +X forward, +Y left, +Z up, cm. Use the head yaw only:
+    // the body stays upright and faces the viewer instead of pitching with the HMD.
+    const float yaw = std::atan2(2.0f * (qw * qy + qx * qz), 1.0f - 2.0f * (qy * qy + qz * qz));
+    const XMVECTOR up = XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
+    const XMVECTOR yawForward =
+        XMVector3TransformNormal(XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), XMMatrixRotationY(yaw));
+    const XMVECTOR currentForward = XMVectorNegate(yawForward);
+    const XMVECTOR currentLeft = XMVector3Cross(up, currentForward);
+
+    // Latch the default body transform once so both eyes see one world-space
+    // object (stereo parallax). A supplied anchor still overrides the position.
+    if (!g_bodyLatched) {
+        XMVECTOR firstAnchor;
+        if (worldAnchor) {
+            firstAnchor = XMVectorSet(worldAnchor[0], worldAnchor[1], worldAnchor[2], 0.0f);
+        } else {
+            const XMVECTOR eye = XMVectorSet(cameraPosition[0], cameraPosition[1],
+                                             cameraPosition[2], 0.0f);
+            firstAnchor = XMVectorAdd(
+                XMVectorAdd(eye, XMVectorScale(yawForward, kDefaultDistance)),
+                XMVectorScale(up, -kDefaultEyeDrop));
+        }
+        XMStoreFloat3(&g_latchedAnchor, firstAnchor);
+        XMStoreFloat3(&g_latchedForward, currentForward);
+        XMStoreFloat3(&g_latchedLeft, currentLeft);
+        g_bodyLatched = true;
+    }
+
+    const XMVECTOR bodyForward = XMLoadFloat3(&g_latchedForward);
+    const XMVECTOR bodyLeft = XMLoadFloat3(&g_latchedLeft);
+    const XMVECTOR worldUp = XMVector3Cross(bodyForward, bodyLeft);
+    const XMVECTOR anchor = worldAnchor
+                                ? XMVectorSet(worldAnchor[0], worldAnchor[1], worldAnchor[2], 0.0f)
+                                : XMLoadFloat3(&g_latchedAnchor);
+
+    XMFLOAT3 forward{};
+    XMFLOAT3 left{};
+    XMFLOAT3 upValue{};
+    XMStoreFloat3(&forward, bodyForward);
+    XMStoreFloat3(&left, bodyLeft);
+    XMStoreFloat3(&upValue, worldUp);
+    const XMMATRIX bodyBasis = XMMatrixSet(
+        forward.x, forward.y, forward.z, 0.0f,
+        left.x, left.y, left.z, 0.0f,
+        upValue.x, upValue.y, upValue.z, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f);
+
+    const XMMATRIX cameraWorld =
+        XMMatrixRotationQuaternion(orientation) *
+        XMMatrixTranslation(cameraPosition[0], cameraPosition[1], cameraPosition[2]);
+    const XMMATRIX view = XMMatrixInverse(nullptr, cameraWorld);
+    constexpr float kNear = 0.05f;
+    constexpr float kFar = 200.0f;
+    const XMMATRIX projection =
+        XMMatrixPerspectiveOffCenterRH(kNear * tanLeft, kNear * tanRight, kNear * tanDown,
+                                       kNear * tanUp, kNear, kFar);
+    const XMMATRIX viewProj = view * projection;
+
+    void* mapped = nullptr;
+    if (FAILED(g_vertexBuffer->Map(0, nullptr, &mapped)) || !mapped) {
+        return;
+    }
+    Vertex* out = static_cast<Vertex*>(mapped);
+    for (size_t i = 0; i < g_soup.size(); ++i) {
+        const Vertex& source = g_soup[i];
+        const XMVECTOR local = XMVectorSet(source.position[0] * kMetresPerCm,
+                                           source.position[1] * kMetresPerCm,
+                                           source.position[2] * kMetresPerCm, 1.0f);
+        const XMVECTOR world = XMVectorAdd(anchor, XMVector3TransformCoord(local, bodyBasis));
+        const XMVECTOR normal = XMVector3TransformNormal(
+            XMVectorSet(source.normal[0], source.normal[1], source.normal[2], 0.0f), bodyBasis);
+        out[i].position[0] = XMVectorGetX(world);
+        out[i].position[1] = XMVectorGetY(world);
+        out[i].position[2] = XMVectorGetZ(world);
+        out[i].normal[0] = XMVectorGetX(normal);
+        out[i].normal[1] = XMVectorGetY(normal);
+        out[i].normal[2] = XMVectorGetZ(normal);
+    }
+    g_vertexBuffer->Unmap(0, nullptr);
+
+    float constants[20]{};
+    XMFLOAT4X4 packed{};
+    XMStoreFloat4x4(&packed, XMMatrixTranspose(viewProj));
+    std::memcpy(constants, &packed, sizeof(packed));
+    constants[16] = 0.16f;  // teal so it cannot be mistaken for game geometry
+    constants[17] = 0.86f;
+    constants[18] = 0.55f;
+    constants[19] = 1.0f;
+
+    D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height),
+                            0.0f, 1.0f};
+    D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->SetGraphicsRootSignature(g_root);
+    list->SetGraphicsRoot32BitConstants(0, 20, constants, 0);
+    list->IASetVertexBuffers(0, 1, &g_vertexView);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->SetPipelineState(g_pso);
+    list->DrawInstanced(static_cast<UINT>(g_soup.size()), 1, 0, 0);
+
+    if (!g_firstDraw) {
+        g_firstDraw = true;
+        Log("proxy: first draw verts=%u tris=%u anchor=(%.2f,%.2f,%.2f)", g_sourceVertices,
+            g_triangles, XMVectorGetX(anchor), XMVectorGetY(anchor), XMVectorGetZ(anchor));
+    }
+}
+
+void Stop() {
+    if (g_vertexBuffer) {
+        g_vertexBuffer->Release();
+        g_vertexBuffer = nullptr;
+    }
+    if (g_pso) {
+        g_pso->Release();
+        g_pso = nullptr;
+    }
+    if (g_root) {
+        g_root->Release();
+        g_root = nullptr;
+    }
+    g_vertexView = {};
+    g_soup.clear();
+    g_sourceVertices = 0;
+    g_triangles = 0;
+    g_ready = false;
+    g_firstDraw = false;
+    g_bodyLatched = false;
+}
+
+}  // namespace tsv::proxyrender

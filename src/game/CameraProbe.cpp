@@ -31,6 +31,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
@@ -75,6 +76,10 @@ std::atomic<uint64_t> g_lastStatusLog{0};
 std::atomic<uint32_t> g_snapshotSeq{0};
 Snapshot g_snapshot{};
 
+// Seqlock-protected final eye pose from the pose-copy hook.
+std::atomic<uint32_t> g_eyeSeq{0};
+EyePose g_eyePose{};
+
 // Last camera pose position seen at the pose-copy hook (module+0x806E50).
 // In first person this is Jin's head, which is the anchor for the skeleton
 // bone probe below.
@@ -93,6 +98,7 @@ void PublishSnapshot(const float matrix[16]) {
         g_snapshot.position[i] = matrix[12 + i];
     }
     g_snapshot.valid = true;
+    g_snapshot.tickMs = GetTickCount64();
     g_snapshotSeq.fetch_add(1, std::memory_order_acq_rel);
     static bool logged = false;
     if (!logged) {
@@ -100,6 +106,41 @@ void PublishSnapshot(const float matrix[16]) {
         Log("camera: snapshot pos=(%.2f,%.2f,%.2f)", matrix[12], matrix[13], matrix[14]);
     }
 }
+
+// Seqlock publish of the pose-path eye pose. The three basis triples are stored
+// as-is; ProxyInput rebuilds the proper frame and logs viewSign once.
+void PublishEyePose(const float matrix[16], uint64_t tickMs) {
+    const float rx = matrix[0];
+    const float ry = matrix[1];
+    const float rz = matrix[2];
+    const float ux = matrix[4];
+    const float uy = matrix[5];
+    const float uz = matrix[6];
+    const float vx = matrix[8];
+    const float vy = matrix[9];
+    const float vz = matrix[10];
+    const float cx = uy * vz - uz * vy;
+    const float cy = uz * vx - ux * vz;
+    const float cz = ux * vy - uy * vx;
+    g_eyeSeq.fetch_add(1, std::memory_order_acq_rel);
+    g_eyePose.right[0] = rx;
+    g_eyePose.right[1] = ry;
+    g_eyePose.right[2] = rz;
+    g_eyePose.up[0] = ux;
+    g_eyePose.up[1] = uy;
+    g_eyePose.up[2] = uz;
+    g_eyePose.view[0] = vx;
+    g_eyePose.view[1] = vy;
+    g_eyePose.view[2] = vz;
+    g_eyePose.position[0] = matrix[12];
+    g_eyePose.position[1] = matrix[13];
+    g_eyePose.position[2] = matrix[14];
+    g_eyePose.viewSign = cx * vx + cy * vy + cz * vz;
+    g_eyePose.tickMs = tickMs;
+    g_eyePose.valid = true;
+    g_eyeSeq.fetch_add(1, std::memory_order_acq_rel);
+}
+
 
 // Unique camera-like bases logged for choosing a target.
 constexpr int kMaxLogged = 128;
@@ -331,8 +372,12 @@ void OnPoseCopy(SafetyHookContext& ctx) {
     g_poseY.store(values[13], std::memory_order_relaxed);
     g_poseZ.store(values[14], std::memory_order_relaxed);
     g_poseValid.store(true, std::memory_order_relaxed);
-    static uint64_t lastCopyLog = 0;
     const uint64_t now = GetTickCount64();
+    PublishEyePose(values, now);
+    // Latch the proxy input/anchor for this game frame. Read-only: the pose
+    // path is the only source with the final eye pose in game cm.
+    proxy::CaptureFromPosePath();
+    static uint64_t lastCopyLog = 0;
     if (now - lastCopyLog >= 1000) {
         lastCopyLog = now;
         Log("camera: pose copy view=%p pose=%p p=(%.2f,%.2f,%.2f) f=(%.2f,%.2f,%.2f)",
@@ -2045,6 +2090,24 @@ bool GetSnapshot(Snapshot* out) {
     *out = g_snapshot;
     const uint32_t second = g_snapshotSeq.load(std::memory_order_acquire);
     return first == second && out->valid;
+}
+
+bool GetEyePose(EyePose* out) {
+    if (!out) {
+        return false;
+    }
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const uint32_t first = g_eyeSeq.load(std::memory_order_acquire);
+        if (first & 1u) {
+            continue;
+        }
+        *out = g_eyePose;
+        const uint32_t second = g_eyeSeq.load(std::memory_order_acquire);
+        if (first == second) {
+            return out->valid;
+        }
+    }
+    return false;
 }
 
 }  // namespace tsv::camera

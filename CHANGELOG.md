@@ -102,6 +102,35 @@ has releases.
   not a different palette order. The report records confidence, edge-length,
   symmetry and random-permutation controls.
 
+- **Proxy rest-pose renderer:** `src/game/ProxyRenderer.cpp` uploads the proxy
+  asset's bind-world rest mesh (2,392 vertices at LOD2310) into its own root
+  signature, flat-shaded PSO and dynamic vertex buffer, then draws it in world
+  space 1.5 m in front of the eye or at a supplied anchor. It is opt-in via
+  `proxy_body.txt` or `proxy_render.txt` beside the game exe, never reads the game
+  palette, and logs `proxy: renderer ready verts=...` and `proxy: first draw`.
+  `ProxyBody` now keeps a thread-safe CPU snapshot for the renderer.
+
+- **Proxy CPU pose/skinning/IK core:** `src/game/ProxyPose.cpp` composes the
+  656 parent-local rest TRS in topological order, builds row-vector skin
+  matrices (`inverseBind * world`), CPU-skins positions and normals with four
+  weights, and implements the two-bone arm IK (wrist target, pole vector,
+  reach/elbow clamps, frame matching), clamped 30° spine yaw and the clamped
+  HMD neck/head ladder (70° yaw, 50° swing). A deterministic self-test runs at
+  Probe startup and logs `proxypose: selftest`; it validates the built-in rest
+  chain and, when the asset is present, the real LOD2310 skeleton: rest skin
+  0.000160 cm, arm lengths 29.18/24.08 cm, wrist error < 1e-5 cm, untouched
+  lower body 0.000160 cm, no NaN. The same suite builds as
+  `build/bin/proxy_pose_selftest.exe` for an asset-free run.
+
+- **Proxy input/anchor layer:** `src/game/ProxyInput.{h,cpp}` latches the HMD
+  and grip poses once per game frame, converts metres to centimetres once, and
+  anchors the proxy body to the final eye pose from the camera pose path. Hips,
+  spine and chest come from the proxy's rest bones (or the measured GLB
+  fallbacks); a documented HMD-only fallback holds the last camera position when
+  tracking or the camera hook is lost. A 1 Hz `proxyinput: snapshot ...` line
+  and a 34-check math/anchor self-test report the state. Read-only: no game
+  memory is written. See `docs/PROXY-INPUT.md`.
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each

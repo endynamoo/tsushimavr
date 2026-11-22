@@ -17,6 +17,9 @@ add_library(tsushimavr SHARED
     src/common/Ini.cpp
     src/game/CameraProbe.cpp
     src/game/ProxyBody.cpp
+    src/game/ProxyInput.cpp
+    src/game/ProxyPose.cpp
+    src/game/ProxyRenderer.cpp
     src/game/MeleePhysics.cpp
     src/game/BowPhysics.cpp
     src/game/MeshRenderer.cpp
@@ -96,5 +99,35 @@ add_custom_command(TARGET tsushimavr POST_BUILD
         "${CMAKE_SOURCE_DIR}/res/tsushimavr.ini"
         "${OUTPUT_DIR}/tsushimavr.ini"
     COMMENT "Copying default tsushimavr.ini"
+)
+
+# Standalone, deterministic self-test for the CPU pose/skinning/IK core. It
+# links the production ProxyPose + ProxyBody code (no D3D12, no OpenXR) and
+# validates the real LOD2310 asset when it is present. Run:
+#   build\bin\proxy_pose_selftest.exe [path\to\proxy_body.bin]
+add_executable(proxy_pose_selftest
+    tests/proxy_pose_selftest.cpp
+    src/game/ProxyPose.cpp
+    src/game/ProxyBody.cpp
+    src/common/Log.cpp
+)
+target_include_directories(proxy_pose_selftest PRIVATE src)
+target_compile_definitions(proxy_pose_selftest PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    UNICODE
+    _UNICODE
+    TSUSHIMAVR_DEFAULT_PROXY_ASSET="${CMAKE_SOURCE_DIR}/tools/ik_prototype/out/proxy_body_lod2310.bin"
+)
+target_compile_options(proxy_pose_selftest PRIVATE
+    /permissive-
+    /utf-8
+    /W3
+)
+set_target_properties(proxy_pose_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 

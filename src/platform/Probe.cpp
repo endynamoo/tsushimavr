@@ -33,6 +33,7 @@
 #include "common/Log.h"
 #include "game/CameraProbe.h"
 #include "game/ProxyBody.h"
+#include "game/ProxyInput.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
 #include "platform/MemoryScan.h"
@@ -1879,6 +1880,8 @@ bool Start() {
     focus::Start();
     camera::Start(g_dir);
     proxy::Load(g_dir + L"assets\\proxy_body.bin");
+    proxy::PoseSelfTest();
+    proxy::SelfTest();
     melee::SelfTest();
     bow::SelfTest();
     xr::Start();

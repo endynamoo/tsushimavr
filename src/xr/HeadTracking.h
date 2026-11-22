@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace tsv::xr {
 
 // Starts a headless OpenXR session on a background thread and exposes the HMD
@@ -13,6 +15,11 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 bool HeadPose(float position[3], float orientation[4]);
 bool HeadPositionOffset(float offset[3]);
+
+// GetTickCount64() of the last valid sample for staleness gating (50 ms is the
+// proxy body's threshold). Zero means the pose has never been valid.
+uint64_t HeadPoseTickMs();
+uint64_t HandPoseTickMs(int hand);
 bool CutsceneDetected();
 
 // AER stereoscopy: the game renders one eye per frame, alternating. The camera
