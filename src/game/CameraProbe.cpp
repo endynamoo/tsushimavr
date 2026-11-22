@@ -817,6 +817,49 @@ bool RigPaletteLogged(uintptr_t palette) {
     return false;
 }
 
+void LogBoneChains(uintptr_t palette, uint32_t bones, bool column) {
+    static uintptr_t loggedPalette = 0;
+    if (palette == loggedPalette || bones < 32 || bones > 1024) {
+        return;
+    }
+    loggedPalette = palette;
+    struct Bone { float p[3]; };
+    Bone entries[1024]{};
+    for (uint32_t i = 0; i < bones; ++i) {
+        float m[16]{};
+        if (!ReadMatrix(palette + static_cast<uintptr_t>(i + 1) * 0x40, m)) {
+            return;
+        }
+        entries[i].p[0] = column ? m[3] : m[12];
+        entries[i].p[1] = column ? m[7] : m[13];
+        entries[i].p[2] = column ? m[11] : m[14];
+    }
+    auto dist = [](const Bone& a, const Bone& b) {
+        const float x = a.p[0] - b.p[0];
+        const float y = a.p[1] - b.p[1];
+        const float z = a.p[2] - b.p[2];
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    int logged = 0;
+    for (uint32_t a = 0; a < bones && logged < 24; ++a) {
+        for (uint32_t b = 0; b < bones && logged < 24; ++b) {
+            if (a == b) continue;
+            const float ab = dist(entries[a], entries[b]);
+            if (std::fabs(ab - 29.18f) > 3.0f) continue;
+            for (uint32_t c = 0; c < bones && logged < 24; ++c) {
+                if (c == a || c == b) continue;
+                const float bc = dist(entries[b], entries[c]);
+                if (std::fabs(bc - 24.08f) > 3.0f) continue;
+                const float ac = dist(entries[a], entries[c]);
+                if (ac > 55.0f) continue;
+                Log("chain: a=%u b=%u c=%u len=%.2f/%.2f/%.2f pos=(%.1f,%.1f,%.1f)",
+                    a, b, c, ab, bc, ac, entries[a].p[0], entries[a].p[1], entries[a].p[2]);
+                ++logged;
+            }
+        }
+    }
+}
+
 void LogRigCandidate(const RigHit& hit) {
     const RigPaletteInfo& info = hit.info;
     if (hit.viaNode) {
@@ -1707,6 +1750,7 @@ bool GetSnapshot(Snapshot* out) {
 }
 
 }  // namespace tsv::camera
+
 
 
 
