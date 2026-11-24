@@ -1,4 +1,4 @@
-// Renders the proxy body's bind-world (rest) mesh on top of the XR eye image.
+﻿// Renders the proxy body's bind-world (rest) mesh on top of the XR eye image.
 // This is a debug/validation path: it reads only the proxy asset, never the
 // game's animation palette, and it owns its root signature, PSO and dynamic
 // vertex buffer so it cannot be broken by the OBJ MeshRenderer.
@@ -9,6 +9,7 @@
 #include <DirectXMath.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -612,3 +613,4 @@ void Stop() {
 }
 
 }  // namespace tsv::proxyrender
+
