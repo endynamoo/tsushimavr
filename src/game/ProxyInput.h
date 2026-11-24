@@ -123,6 +123,11 @@ bool LatestSnapshot(InputSnapshot* out);
 // (Not absolute game-world coordinates.) Returns false until a valid anchor exists.
 bool BodyOriginMetres(float out[3]);
 
+// Body axes (forward/left/up) in OpenXR stage space from the camera-anchor yaw,
+// so the proxy faces Jin and stays aligned as he turns. Returns false until a
+// valid anchor exists.
+bool BodyBasisStage(float forward[3], float left[3], float up[3]);
+
 // Called by game/CameraProbe.cpp at the end of its pose-copy hook. This is the
 // once-per-game-frame latch point: the hook already has the fresh eye pose.
 void CaptureFromPosePath();

@@ -518,8 +518,15 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
         g_bodyLatched = true;
     }
 
-    const XMVECTOR bodyForward = XMLoadFloat3(&g_latchedForward);
-    const XMVECTOR bodyLeft = XMLoadFloat3(&g_latchedLeft);
+    XMVECTOR bodyForward = XMLoadFloat3(&g_latchedForward);
+    XMVECTOR bodyLeft = XMLoadFloat3(&g_latchedLeft);
+    if (worldAnchor) {
+        float bf[3], bl[3], bu[3];
+        if (tsv::proxy::BodyBasisStage(bf, bl, bu)) {
+            bodyForward = XMVectorSet(bf[0], bf[1], bf[2], 0.0f);
+            bodyLeft = XMVectorSet(bl[0], bl[1], bl[2], 0.0f);
+        }
+    }
     const XMVECTOR worldUp = XMVector3Cross(bodyForward, bodyLeft);
     const XMVECTOR anchor = worldAnchor
                                 ? XMVectorSet(worldAnchor[0], worldAnchor[1], worldAnchor[2], 0.0f)

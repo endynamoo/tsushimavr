@@ -760,6 +760,24 @@ bool BodyOriginMetres(float out[3]) {
     return true;
 }
 
+bool BodyBasisStage(float forward[3], float left[3], float up[3]) {
+    if (!forward || !left || !up) {
+        return false;
+    }
+    InputSnapshot snapshot{};
+    if (!LatestSnapshot(&snapshot) || !snapshot.anchor.valid) {
+        return false;
+    }
+    // Body axes in game cm at yaw θ: forward=(cosθ,sinθ,0), left=(-sinθ,cosθ,0),
+    // up=(0,0,1). Map game->stage (stageX=-gameY, stageY=gameZ, stageZ=-gameX).
+    const float t = snapshot.anchor.targetYawDeg * kDegToRad;
+    const float c = std::cos(t), s = std::sin(t);
+    forward[0] = -s; forward[1] = 0.0f; forward[2] = -c;
+    left[0] = -c;    left[1] = 0.0f;    left[2] = s;
+    up[0] = 0.0f;    up[1] = 1.0f;      up[2] = 0.0f;
+    return true;
+}
+
 void CaptureFromPosePath() {
     InputSnapshot snapshot{};
     Snapshot(&snapshot);
