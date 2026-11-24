@@ -118,8 +118,9 @@ bool Snapshot(InputSnapshot* out);
 // called at the end of the game's pose-copy hook). Returns out->valid.
 bool LatestSnapshot(InputSnapshot* out);
 
-// Body origin (feet) in metres for ProxyRenderer::Draw / world-space consumers.
-// Returns false until a valid anchor exists.
+// Feet offset relative to the eye/HMD in OpenXR LOCAL (stage) metres, for
+// ProxyRenderer::Draw. Add it to the HMD position to place the body at Jin.
+// (Not absolute game-world coordinates.) Returns false until a valid anchor exists.
 bool BodyOriginMetres(float out[3]);
 
 // Called by game/CameraProbe.cpp at the end of its pose-copy hook. This is the

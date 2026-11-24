@@ -742,9 +742,21 @@ bool BodyOriginMetres(float out[3]) {
     if (!LatestSnapshot(&snapshot) || !snapshot.anchor.valid) {
         return false;
     }
-    for (int i = 0; i < 3; ++i) {
-        out[i] = snapshot.anchor.ground[i] / kMetresToCentimetres;
-    }
+    // The renderer works in OpenXR LOCAL (stage) metres where the HMD is near the
+    // origin, NOT absolute game-world coordinates. Return the feet offset relative
+    // to the eye/HMD: offset_game = -rotateZ(bodyYaw) * restHead (cm, Z-up), then
+    // map game axes -> stage axes (game +X -> stage -Z, +Y -> -X, +Z -> +Y).
+    const RestPose rest = RestPoseSnapshot();
+    const float yawRadians = snapshot.anchor.targetYawDeg * kDegToRad;
+    const float zAxis[3] = {0.0f, 0.0f, 1.0f};
+    float qBody[4]{};
+    QuatFromAxisAngle(zAxis, yawRadians, qBody);
+    float rotatedHead[3]{};
+    QuatRotate(qBody, rest.head, rotatedHead);
+    const float gameOffset[3] = {-rotatedHead[0], -rotatedHead[1], -rotatedHead[2]};
+    out[0] = -gameOffset[1] / kMetresToCentimetres;  // stage X = -game Y
+    out[1] = gameOffset[2] / kMetresToCentimetres;   // stage Y =  game Z (up)
+    out[2] = -gameOffset[0] / kMetresToCentimetres;  // stage Z = -game X
     return true;
 }
 

@@ -2059,16 +2059,23 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 const float proxyOrientation[4] = {
                     proxyPose.orientation.x, proxyPose.orientation.y,
                     proxyPose.orientation.z, proxyPose.orientation.w};
-                // Body origin (feet) from the pose-path anchor, game cm -> m.
-                // Fall back to the renderer's debug placement until it is valid.
-                float bodyOrigin[3]{};
-                const bool haveAnchor = proxy::BodyOriginMetres(bodyOrigin);
+                // Feet offset relative to the HMD (stage metres) from the pose-path
+                // anchor; add it to the eye position so the body sits at Jin, not in
+                // absolute game-world coordinates. Fall back to debug placement.
+                float bodyOffset[3]{};
+                const bool haveAnchor = proxy::BodyOriginMetres(bodyOffset);
+                float bodyAnchor[3]{};
+                if (haveAnchor) {
+                    for (int i = 0; i < 3; ++i) {
+                        bodyAnchor[i] = proxyPosition[i] + bodyOffset[i];
+                    }
+                }
                 proxyrender::Draw(g_list, proxyPosition, proxyOrientation,
                                   std::tan(overlayView.fov.angleLeft),
                                   std::tan(overlayView.fov.angleRight),
                                   std::tan(overlayView.fov.angleDown),
                                   std::tan(overlayView.fov.angleUp), g_swapchainWidth,
-                                  g_swapchainHeight, haveAnchor ? bodyOrigin : nullptr);
+                                  g_swapchainHeight, haveAnchor ? bodyAnchor : nullptr);
             }
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
@@ -2146,7 +2153,7 @@ void UpdateOrientation(const XrQuaternionf& q) {
     g_pitch.store((pitch - centerPitch) * 57.2957795f, std::memory_order_relaxed);
 }
 
-bool CreateSession() {
+bool TryCreateSession() {
     uint32_t extensionCount = 0;
     xrEnumerateInstanceExtensionProperties(nullptr, 0, &extensionCount, nullptr);
     XrExtensionProperties* extensions = new XrExtensionProperties[extensionCount];
@@ -2238,6 +2245,25 @@ bool CreateSession() {
     return true;
 }
 
+// One attempt leaves partial handles behind on failure; tear them down so the
+// next retry starts clean (no leaked instances when the headset is absent).
+bool CreateSession() {
+    if (TryCreateSession()) {
+        return true;
+    }
+    if (g_session != XR_NULL_HANDLE) {
+        xrDestroySession(g_session);
+        g_session = XR_NULL_HANDLE;
+    }
+    g_space = XR_NULL_HANDLE;
+    if (g_instance != XR_NULL_HANDLE) {
+        xrDestroyInstance(g_instance);
+        g_instance = XR_NULL_HANDLE;
+    }
+    g_system = XR_NULL_SYSTEM_ID;
+    return false;
+}
+
 void PumpEvents(bool& running, bool& beginSession) {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     while (xrPollEvent(g_instance, &event) == XR_SUCCESS) {
@@ -2264,8 +2290,23 @@ void PumpEvents(bool& running, bool& beginSession) {
 }
 
 void ThreadMain() {
-    if (!CreateSession()) {
-        Log("xr: session unavailable; file-driven yaw remains active");
+    // The headset may connect after the game starts (Virtual Desktop). Retry
+    // instead of giving up, so plugging in mid-session brings VR up without a
+    // game restart.
+    uint32_t attempt = 0;
+    while (g_running.load(std::memory_order_relaxed)) {
+        if (CreateSession()) {
+            break;
+        }
+        ++attempt;
+        if (attempt == 1 || attempt % 12 == 0) {
+            Log("xr: session unavailable; retrying every 5 s (attempt %u)", attempt);
+        }
+        for (int i = 0; i < 50 && g_running.load(std::memory_order_relaxed); ++i) {
+            Sleep(100);
+        }
+    }
+    if (!g_running.load(std::memory_order_relaxed)) {
         return;
     }
 
