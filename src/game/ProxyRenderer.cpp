@@ -18,6 +18,8 @@
 
 #include "common/Log.h"
 #include "game/ProxyBody.h"
+#include "game/ProxyInput.h"
+#include "game/ProxyPose.h"
 
 namespace tsv::proxyrender {
 namespace {
@@ -40,6 +42,19 @@ uint32_t g_sourceVertices = 0;
 uint32_t g_triangles = 0;
 bool g_ready = false;
 bool g_firstDraw = false;
+
+// Articulation: the proxy owns a 656-joint skeleton; each frame the grip/HMD
+// snapshot drives spine/neck/head + two-bone arm IK, then CPU skinning replaces
+// the rest soup with posed vertices. Falls back to rest when inputs are absent.
+tsv::proxypose::Skeleton g_skeleton;
+tsv::proxypose::Pose g_pose;
+std::vector<tsv::proxypose::VertexInput> g_skinVertices;
+std::vector<uint16_t> g_indices;
+std::vector<tsv::proxypose::Vec3> g_posedPositions;
+std::vector<tsv::proxypose::Vec3> g_posedNormals;
+bool g_skeletonReady = false;
+uint64_t g_lastPoseTick = 0;
+bool g_firstArticulated = false;
 
 // Latched on the first draw so both eyes project the same world-space body.
 // A supplied worldAnchor overrides the position on every call.
@@ -331,10 +346,115 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring&
     g_soup = std::move(soup);
     g_sourceVertices = static_cast<uint32_t>(vertexCount);
     g_triangles = static_cast<uint32_t>(g_soup.size() / 3);
+
+    // Build the articulation skeleton + skin vertices from the same asset.
+    g_indices = mesh.indices;
+    g_skinVertices.resize(vertexCount);
+    for (size_t v = 0; v < vertexCount; ++v) {
+        tsv::proxypose::VertexInput& sv = g_skinVertices[v];
+        sv.position = {mesh.positions[v * 3], mesh.positions[v * 3 + 1],
+                       mesh.positions[v * 3 + 2]};
+        sv.normal = {mesh.normals[v * 3], mesh.normals[v * 3 + 1], mesh.normals[v * 3 + 2]};
+        for (int k = 0; k < 4; ++k) {
+            sv.joints[k] = mesh.joints[v * 4 + k];
+            sv.weights[k] = mesh.weights[v * 4 + k];
+        }
+    }
+    const tsv::proxy::BoneSet boneSet = tsv::proxy::BoneSnapshot();
+    if (!boneSet.bones.empty()) {
+        std::vector<tsv::proxypose::BoneInput> bones(boneSet.bones.size());
+        for (size_t b = 0; b < boneSet.bones.size(); ++b) {
+            const tsv::proxy::BoneRecord& rec = boneSet.bones[b];
+            tsv::proxypose::BoneInput& bi = bones[b];
+            bi.parent = rec.parent;
+            bi.restT = {rec.restT[0], rec.restT[1], rec.restT[2]};
+            bi.restQ = {rec.restQ[0], rec.restQ[1], rec.restQ[2], rec.restQ[3]};
+            bi.restS = {rec.restS[0], rec.restS[1], rec.restS[2]};
+            std::memcpy(bi.inverseBind.m, rec.inverseBind, sizeof(bi.inverseBind.m));
+        }
+        std::string error;
+        g_skeletonReady = g_skeleton.Build(bones.data(), static_cast<uint32_t>(bones.size()),
+                                           &error);
+        if (g_skeletonReady) {
+            g_pose.ResetToRest(g_skeleton);
+            g_posedPositions.resize(vertexCount);
+            g_posedNormals.resize(vertexCount);
+            Log("proxy: articulation ready joints=%u", g_skeleton.Count());
+        } else {
+            Log("proxy: articulation skeleton build failed: %s", error.c_str());
+        }
+    }
+
     g_ready = true;
     Log("proxy: renderer ready verts=%u tris=%u render_verts=%u", g_sourceVertices, g_triangles,
         static_cast<uint32_t>(g_soup.size()));
     return true;
+}
+
+// Drive the proxy skeleton from the live grip/HMD snapshot and CPU-skin the mesh
+// into g_soup. Runs once per input frame (both eyes reuse the posed soup). When
+// inputs are absent the body stays at rest. Pure proxy math: no game palette.
+void UpdateSkinnedPose() {
+    if (!g_skeletonReady) {
+        return;
+    }
+    tsv::proxy::InputSnapshot snapshot{};
+    if (!tsv::proxy::LatestSnapshot(&snapshot) || snapshot.tickMs == g_lastPoseTick) {
+        return;
+    }
+    g_lastPoseTick = snapshot.tickMs;
+
+    namespace pp = tsv::proxypose;
+    g_pose.ResetToRest(g_skeleton);
+
+    if (snapshot.hmdValid) {
+        const pp::Quat hmd = {snapshot.hmdBody.orientation[0], snapshot.hmdBody.orientation[1],
+                              snapshot.hmdBody.orientation[2], snapshot.hmdBody.orientation[3]};
+        pp::ApplyHeadRotation(g_skeleton, g_pose, hmd);
+    }
+
+    int solved = 0;
+    for (int hand = 0; hand < 2; ++hand) {
+        if (!snapshot.gripValid[hand]) {
+            continue;
+        }
+        const pp::Vec3 wrist = {snapshot.gripBody[hand].position[0],
+                                snapshot.gripBody[hand].position[1],
+                                snapshot.gripBody[hand].position[2]};
+        // Elbow pole: backward and down, biased outward per side so the arms bend
+        // naturally instead of flipping through the torso.
+        const float sideSign = hand == 0 ? 1.0f : -1.0f;
+        const pp::Vec3 pole = {-1.0f, 0.4f * sideSign, -0.6f};
+        const pp::ArmResult result = pp::SolveArm(g_skeleton, g_pose, hand, wrist, pole);
+        if (result.valid) {
+            ++solved;
+        }
+    }
+
+    g_pose.Compose(g_skeleton);
+    g_pose.BuildSkin(g_skeleton);
+    const pp::SkinStats stats = pp::SkinMesh(g_skeleton, g_pose, g_skinVertices.data(),
+                                             static_cast<uint32_t>(g_skinVertices.size()),
+                                             g_posedPositions.data(), g_posedNormals.data());
+    if (stats.nanCount != 0) {
+        return;  // keep the previous good soup rather than draw garbage
+    }
+    for (size_t i = 0; i < g_indices.size(); ++i) {
+        const uint16_t source = g_indices[i];
+        const pp::Vec3& p = g_posedPositions[source];
+        const pp::Vec3& n = g_posedNormals[source];
+        g_soup[i].position[0] = p.x;
+        g_soup[i].position[1] = p.y;
+        g_soup[i].position[2] = p.z;
+        g_soup[i].normal[0] = n.x;
+        g_soup[i].normal[1] = n.y;
+        g_soup[i].normal[2] = n.z;
+    }
+    if (!g_firstArticulated) {
+        g_firstArticulated = true;
+        Log("proxy: articulated arms=%d maxDisp=%.2fcm nan=%u", solved, stats.maxDisplacementCm,
+            stats.nanCount);
+    }
 }
 
 void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
@@ -343,6 +463,7 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
     if (!g_ready || !list || width == 0 || height == 0) {
         return;
     }
+    UpdateSkinnedPose();
     using namespace DirectX;
 
     XMVECTOR orientation = XMVectorSet(cameraOrientation[0], cameraOrientation[1],
@@ -481,6 +602,13 @@ void Stop() {
     g_ready = false;
     g_firstDraw = false;
     g_bodyLatched = false;
+    g_skeletonReady = false;
+    g_firstArticulated = false;
+    g_lastPoseTick = 0;
+    g_skinVertices.clear();
+    g_indices.clear();
+    g_posedPositions.clear();
+    g_posedNormals.clear();
 }
 
 }  // namespace tsv::proxyrender
