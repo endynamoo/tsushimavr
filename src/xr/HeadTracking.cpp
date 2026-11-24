@@ -93,6 +93,7 @@ bool g_handPoseEver[2] = {false, false};
 std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
+std::atomic<bool> g_sessionFocused{false};
 std::atomic<uint64_t> g_headPoseTick{0};           // GetTickCount64 at the last valid view
 std::atomic<bool> g_projectionMode{false};
 std::atomic<bool> g_letterbox{false};
@@ -1028,15 +1029,28 @@ bool FirstPersonMode() {
     static uint64_t lastCheck = 0;
     static bool mode = false;
     const uint64_t now = GetTickCount64();
-    if (now - lastCheck >= 1000) {
+    if (now - lastCheck >= 500) {
         lastCheck = now;
-        const bool gameplay =
-            GetFileAttributesW((g_exeDir + L"camera_target.txt").c_str()) !=
-            INVALID_FILE_ATTRIBUTES;
         const bool forced = g_projectionMode.load(std::memory_order_relaxed) ||
                             GetFileAttributesW((g_exeDir + L"projection_on.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-        mode = forced && gameplay;
+        if (forced) {
+            mode = true;
+        } else if (!g_sessionFocused.load(std::memory_order_relaxed) || CutsceneMode()) {
+            // Paused (unfocused) or cinematic: fall back to the flat quad.
+            mode = false;
+        } else {
+            // Auto: immersive projection once in gameplay. The main menu uses a
+            // fixed cinematic camera; a player-position anchor means gameplay.
+            tsv::proxy::InputSnapshot snapshot{};
+            bool gameplay = false;
+            if (tsv::proxy::LatestSnapshot(&snapshot) && snapshot.anchor.valid) {
+                const float* h = snapshot.anchor.eye.position;
+                const float dx = h[0] - 5945.8f, dy = h[1] - 3781.3f, dz = h[2] - 17270.8f;
+                gameplay = (dx * dx + dy * dy + dz * dz) > 100.0f * 100.0f;
+            }
+            mode = gameplay;
+        }
     }
     return mode;
 }
@@ -2274,10 +2288,19 @@ void PumpEvents(bool& running, bool& beginSession) {
             switch (changed->state) {
                 case XR_SESSION_STATE_READY:
                     beginSession = true;
+                    g_sessionFocused.store(false, std::memory_order_relaxed);
                     break;
+                case XR_SESSION_STATE_FOCUSED:
+                    g_sessionFocused.store(true, std::memory_order_relaxed);
+                    break;
+                case XR_SESSION_STATE_VISIBLE:
+                case XR_SESSION_STATE_SYNCHRONIZED:
                 case XR_SESSION_STATE_STOPPING:
-                    xrEndSession(g_session);
-                    running = false;
+                    g_sessionFocused.store(false, std::memory_order_relaxed);
+                    if (changed->state == XR_SESSION_STATE_STOPPING) {
+                        xrEndSession(g_session);
+                        running = false;
+                    }
                     break;
                 case XR_SESSION_STATE_EXITING:
                 case XR_SESSION_STATE_LOSS_PENDING:

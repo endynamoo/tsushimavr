@@ -571,6 +571,12 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
                                   raw.gripStageCm[hand][2] - raw.hmdStageCm[2]};
             float bodyDelta[3]{};
             StageDirectionToGame(gripDelta, bodyDelta);
+            const float ot = kBodyYawOffsetDeg * kDegToRad;
+            const float oc = std::cos(ot), os = std::sin(ot);
+            const float rx = bodyDelta[0] * oc - bodyDelta[1] * os;
+            const float ry = bodyDelta[0] * os + bodyDelta[1] * oc;
+            bodyDelta[0] = rx;
+            bodyDelta[1] = ry;
             out->gripBody[hand].position[0] = rest.head[0] + bodyDelta[0];
             out->gripBody[hand].position[1] = rest.head[1] + bodyDelta[1];
             out->gripBody[hand].position[2] = rest.head[2] + bodyDelta[2];
@@ -758,7 +764,7 @@ bool BodyOriginMetres(float out[3]) {
     // to the eye/HMD: offset_game = -rotateZ(bodyYaw) * restHead (cm, Z-up), then
     // map game axes -> stage axes (game +X -> stage -Z, +Y -> -X, +Z -> +Y).
     const RestPose rest = RestPoseSnapshot();
-    const float yawRadians = snapshot.anchor.targetYawDeg * kDegToRad;
+    const float yawRadians = (snapshot.anchor.targetYawDeg + kBodyYawOffsetDeg) * kDegToRad;
     const float zAxis[3] = {0.0f, 0.0f, 1.0f};
     float qBody[4]{};
     QuatFromAxisAngle(zAxis, yawRadians, qBody);
@@ -781,7 +787,7 @@ bool BodyBasisStage(float forward[3], float left[3], float up[3]) {
     }
     // Body axes in game cm at yaw θ: forward=(cosθ,sinθ,0), left=(-sinθ,cosθ,0),
     // up=(0,0,1). Map game->stage (stageX=-gameY, stageY=gameZ, stageZ=-gameX).
-    const float t = snapshot.anchor.targetYawDeg * kDegToRad;
+    const float t = (snapshot.anchor.targetYawDeg + kBodyYawOffsetDeg) * kDegToRad;
     const float c = std::cos(t), s = std::sin(t);
     forward[0] = -s; forward[1] = 0.0f; forward[2] = -c;
     left[0] = -c;    left[1] = 0.0f;    left[2] = s;

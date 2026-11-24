@@ -55,6 +55,11 @@ inline constexpr float kMaxAnchorYawStepDegrees = 30.0f;
 // Camera positions above this are treated as garbage rather than game cm.
 inline constexpr float kMaxAnchorCoordinateCm = 1.0e6f;
 
+// The extracted body mesh's intrinsic facing is 90 deg clockwise from the
+// camera-forward frame; apply this yaw offset to the body basis, the feet
+// offset and the grip->body mapping so the whole body rotates together.
+inline constexpr float kBodyYawOffsetDeg = -90.0f;
+
 // A pose in game/body centimetres. Orientation is (x, y, z, w), active,
 // right-handed, q1 * q2 applies q2 first. HMD and grip orientations keep the
 // OpenXR convention (local +X right, +Y up, -Z forward); the anchor pose's
