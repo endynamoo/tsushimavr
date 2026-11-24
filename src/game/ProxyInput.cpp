@@ -562,9 +562,20 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
             QuatMultiply(out->gripBody[hand].orientation, qGripGame, temporary);
             std::memcpy(out->gripBody[hand].orientation, temporary, sizeof(temporary));
             std::memcpy(out->gripWorld[hand].orientation, qGripGame, sizeof(qGripGame));
-            TransformPoint(stageToWorld, raw.gripStageCm[hand], out->gripWorld[hand].position);
-            TransformPoint(out->stageToBody, raw.gripStageCm[hand],
-                           out->gripBody[hand].position);
+            // Head-relative grip: express the grip-to-HMD offset in body axes
+            // (headset forward -> body forward), independent of absolute camera
+            // yaw, then place it at the rest head. This makes "hand forward" move
+            // the arm forward regardless of which way Jin faces.
+            float gripDelta[3] = {raw.gripStageCm[hand][0] - raw.hmdStageCm[0],
+                                  raw.gripStageCm[hand][1] - raw.hmdStageCm[1],
+                                  raw.gripStageCm[hand][2] - raw.hmdStageCm[2]};
+            float bodyDelta[3]{};
+            StageDirectionToGame(gripDelta, bodyDelta);
+            out->gripBody[hand].position[0] = rest.head[0] + bodyDelta[0];
+            out->gripBody[hand].position[1] = rest.head[1] + bodyDelta[1];
+            out->gripBody[hand].position[2] = rest.head[2] + bodyDelta[2];
+            TransformPoint(out->bodyToWorld, out->gripBody[hand].position,
+                           out->gripWorld[hand].position);
             out->gripBody[hand].valid = true;
             out->gripWorld[hand].valid = true;
         }
