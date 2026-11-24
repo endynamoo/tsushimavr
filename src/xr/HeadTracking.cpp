@@ -535,6 +535,8 @@ void PollActions(XrTime time) {
         if (g_bowMaxDraw > 0.15f) {
             const float speed = bow::LaunchSpeed(g_bowMaxDraw);
             Log("bow: release draw=%.2f speed=%.2f m/s", g_bowMaxDraw, speed);
+            PulseHand(0, 0.4f, 30000000);
+            PulseHand(1, 0.6f, 40000000);
             if (TrainingMode()) {
                 const int count = g_trainingBow.fetch_add(1) + 1;
                 g_trainingBowDone = true;

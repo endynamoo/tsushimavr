@@ -16,6 +16,7 @@ add_library(tsushimavr SHARED
     src/common/Log.cpp
     src/common/Ini.cpp
     src/game/CameraProbe.cpp
+    src/game/EnemyScan.cpp
     src/game/ProxyBody.cpp
     src/game/ProxyInput.cpp
     src/game/ProxyPose.cpp

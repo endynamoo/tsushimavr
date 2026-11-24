@@ -9,8 +9,8 @@ public class ListRange extends GhidraScript {
         long start = Long.decode(args[0]);
         int length = Integer.decode(args[1]);
         Address address = currentProgram.getImageBase().add(start);
-        long end = start + length;
-        while (address.getOffset() < end) {
+        Address stop = currentProgram.getImageBase().add(start + length);
+        while (address.compareTo(stop) < 0) {
             Instruction instruction = getInstructionAt(address);
             if (instruction == null) {
                 disassemble(address);

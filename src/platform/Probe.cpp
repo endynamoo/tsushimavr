@@ -32,6 +32,7 @@
 #include "common/Ini.h"
 #include "common/Log.h"
 #include "game/CameraProbe.h"
+#include "game/EnemyScan.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "game/MeleePhysics.h"
@@ -1879,6 +1880,7 @@ bool Start() {
     guard::Start(g_dir);
     focus::Start();
     camera::Start(g_dir);
+    enemy::Start(g_dir);
     proxy::Load(g_dir + L"assets\\proxy_body.bin");
     proxy::PoseSelfTest();
     proxy::SelfTest();
@@ -1891,6 +1893,7 @@ bool Start() {
 
 void Shutdown() {
     xr::Stop();
+    enemy::Stop();
     camera::Stop();
     guard::Stop();
     scan::Stop();

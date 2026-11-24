@@ -131,6 +131,17 @@ has releases.
   and a 34-check math/anchor self-test report the state. Read-only: no game
   memory is written. See `docs/PROXY-INPUT.md`.
 
+- **Enemy targeting lead + opt-in actor scan:** Ghidra string/xref work pinned
+  the combatant health model on game build `v1053.9.0623.1807`: current health
+  is a float at actor `+0x1974`, max health at `+0x1970`, guard points at
+  `+0x1980`, written by `module+0x69F3D0` / `+0x69F600`; the lethal-damage test
+  (`module+0x850460`) reads the same field. New `enemy_scan.txt` flag triggers
+  one bounded read-only heap pass that finds actor objects near the player via
+  their bone palette, logs pointer/position/health candidates to
+  `enemy_scan_<tick>.txt`, and rechecks them 750 ms later for stable offsets.
+  New `tools/ghidra/XrefStrings.java` finds string code/data xrefs without full
+  analysis. Findings and offsets in `docs/RE-NOTES.md`.
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each

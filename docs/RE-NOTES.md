@@ -257,6 +257,98 @@ rbx=caller            # object logged as "camera: caller rbx=..." every 2 s
 The hits for the last three slots name the code that consumes the target; hook
 that code (or the field's writer) instead of the palette.
 
+## Enemy targeting — health model CONFIRMED statically (2026-11-23)
+
+String census + targeted xrefs (no full analysis; `tools/ghidra/XrefStrings.java`
+scans RIP-relative LEA/MOV/CMP and data pointers, resolves functions via
+`.pdata`). The exe carries ~1750 gameplay keyword strings: component names
+(`CDamageArbiter`, `CCombatManager`, `CHealthMeter`), blackboard keys
+(`TargetList`, `CurrentTarget`, `MeleeTarget`, `ENEMY_ROSTER`) and debug keys.
+
+### The debug dump that gave the layout
+
+`module+0x4E6740` (0x36A bytes) writes a damage-target debug record. Field
+names and sources:
+
+| key | source |
+|---|---|
+| `dmgadjhp` / `dmgadjblkp` | ints at record-B `+0x94` / `+0x98` (XOR-encoded) |
+| `dmgtarget` / `dmgowner` | actor names via handle resolver `module+0x43BAC0` (`return [handle+8]`) |
+| `dmgstepcurhp` | **float at actor `+0x1974`** (type gate below) |
+| `dmgstepcurblkp` | actor `+0x1980` |
+| `fKill` | `module+0x850460` lethal test |
+| `dmgab` | actor `+0x9C8` -> 12-slot target ring (see below) |
+
+### Health fields (build v1053.9.0623.1807)
+
+- **actor `+0x1970` = max health (float), `+0x1974` = current health (float).**
+- `module+0x69F3D0` = SetCurrentHealth: stores the new value, fires event `0x66`
+  with (old, new), and pushes the value into the health-meter component reached
+  via actor `+0xB8` (lookup `module+0x92D820`, meter setter `module+0xB36050`).
+- `module+0x69F600` = SetMaxHealth: stores `+0x1970`, event `0x67`, clamps
+  current health, meter setter `module+0xB36070`.
+- `module+0x850460` = lethal test: damage record `+0x30` -> target actor;
+  damage amount at record `+0x94` is XOR-decoded with the dword at
+  `module+0x139D590`; kill when `0 < hp <= damage`.
+- Actor type comes from **vtable `+0x20`**; combatants return **14..17**.
+  A raw disp scan found 33 accesses to `+0x1974`; the only float store is
+  `+0x69F3D0`, plus one imm32 init in the pawn constructor `+0x689840`.
+- Pawn vtables (type getter `mov eax,14..17; ret` at vtable `+0x20`):
+  `+0x112DBC0` (type 14, ctors `+0x689840` / `+0x68B3E0`), `+0x11728D0`
+  (type 17, ctor `+0x823C80`), `+0x1202ED0` (type 15, ctors `+0x8DEA80` /
+  `+0x8E0B50`). Unverified cluster: `+0x1295C98` / `+0x1295D58` / `+0x1295E18`.
+
+### Targeting ring
+
+From the debug dump: actor `+0x9C8` -> component with a 12-entry ring —
+index at `+0x1668` (mod 12), count at `+0x166C`, entries stride `0x30` with a
+qword at `+0x1688` (`-1` = empty) and an int at `+0x169C` (`0x7FFFFFFF` =
+empty). This is the lock-on/target list the `dmgab` key formats.
+
+### Name tokens (for later blackboard work)
+
+The giant registrar `+0xE7060..+0x32ADE1` writes `{namePtr, 0, hash, -1}`
+descriptors: `HEALTH_METER` -> `+0x18282D0`, `MELEE_TARGET` -> `+0x1851150`,
+`ENEMY_ROSTER` -> `+0x18A3C20` and `+0x18A4060`. No direct code xrefs to the
+descriptors were found (consumed via hash lookup, not by address). Component
+pool registrar is `module+0x4D3950` (`CDamageResult` stride `0x210`,
+`CDamageRec` `0x120`, `CCombatThreat` `0x40`).
+
+### Opt-in probe: enemy_scan.txt
+
+`src/game/EnemyScan.cpp` (namespace `tsv::enemy`, started from `probe::Start`).
+Create `enemy_scan.txt` next to the DLL during gameplay; the file is consumed
+and one bounded pass runs (1536 MB / 4 s / 300 k regions / 4 M object tests,
+16 KB SEH-guarded chunks, `VirtualQuery` before every region, never writes):
+
+1. Anchor = last eye pose (game cm). Sweep the private heap from the 1 TB arena.
+2. Every qword pointing into the main image is an object start; keep it when
+   `+0x1970/+0x1974` hold a plausible (max, current) float pair, or the vtable
+   is a known pawn vtable (fallback: adjacent float-pair guess in the first
+   0x2000 bytes).
+3. Position = bone palette root (`+0x278`, or `+0x38` -> rig `+0x278`), same
+   validation as the rig scan; keep actors within 30 m; `self=1` when a bone is
+   within 60 cm of the head (Jin's own rig).
+4. Log + write `enemy_scan_<tick>.txt`, then re-read every candidate after
+   750 ms and mark `stable` / `changed` / `gone`.
+
+Expected log lines:
+
+```
+enemy: watching enemy_scan.txt in <game dir>
+enemy: scan anchor=(x,y,z) image=...
+enemy: candidate obj=... vt=+0x112DBC0 known pos=(...) d=...cm hp=.../... blk=... hpoff=+0x1974 route=1 self=0 palette=...
+enemy: pass regions=... bytes=...MB objects=... hpHits=... actors=... faults=... limited=... wrapped=... ...ms
+enemy: recheck obj=... hp=...->... max=...->... d=...cm stable|changed|gone
+enemy: wrote <game dir>\enemy_scan_<tick>.txt
+```
+
+Status: static confirmation only — the probe has not been run in-game yet.
+Strongest lead for VR melee aiming: enemy world position from the palette root
+(same structure the rig scan already validates for Jin) plus the `+0x1974`
+health float for hit confirmation. A damage hook is not required: the game
+applies its own damage when the virtual X attack connects.
+
 
 
 

@@ -404,6 +404,7 @@ void UpdateSkinnedPose() {
         return;
     }
     g_lastPoseTick = snapshot.tickMs;
+    const uint64_t diagNow = GetTickCount64();
 
     namespace pp = tsv::proxypose;
     g_pose.ResetToRest(g_skeleton);
@@ -455,6 +456,20 @@ void UpdateSkinnedPose() {
         g_firstArticulated = true;
         Log("proxy: articulated arms=%d maxDisp=%.2fcm nan=%u", solved, stats.maxDisplacementCm,
             stats.nanCount);
+    }
+    static uint64_t lastArmDiag = 0;
+    if (diagNow - lastArmDiag >= 1000) {
+        lastArmDiag = diagNow;
+        if (snapshot.gripValid[1]) {
+            const auto& gb = snapshot.gripBody[1].position;
+            const auto& gw = snapshot.gripWorld[1].position;
+            const pp::Vec3 shoulder = g_pose.Position(pp::kRightUpperArm);
+            const pp::Vec3 hand = g_pose.Position(pp::kRightHand);
+            Log("proxy: armR gripBody=(%.1f,%.1f,%.1f) gripWorld=(%.1f,%.1f,%.1f) "
+                "shoulder=(%.1f,%.1f,%.1f) hand=(%.1f,%.1f,%.1f) yaw=%.1f",
+                gb[0], gb[1], gb[2], gw[0], gw[1], gw[2], shoulder.x, shoulder.y, shoulder.z,
+                hand.x, hand.y, hand.z, snapshot.anchor.targetYawDeg);
+        }
     }
 }
 
