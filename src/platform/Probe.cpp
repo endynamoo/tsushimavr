@@ -605,7 +605,6 @@ void WriteSnapshot(uint64_t key, const void* data, size_t size) {
             }
         }
     }
-    g_lastHash[key] = record.hash;
     ++g_snapshots;
 }
 

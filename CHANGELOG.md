@@ -142,6 +142,19 @@ has releases.
   New `tools/ghidra/XrefStrings.java` finds string code/data xrefs without full
   analysis. Findings and offsets in `docs/RE-NOTES.md`.
 
+- **CyberpunkVRPort parity plan:** `docs/CYBERPUNK-PARITY-PLAN.md` reviews the
+  MIT CyberpunkVRPort source (commit `1337b43`) against TsushimaVR and lays out
+  the structure for a same-caliber mod: a file-cited parity map across
+  rendering, camera, OpenXR, body/FBT, equipment, combat, UI, input, telemetry
+  and packaging; a target module architecture with frame contracts, a data-flow
+  diagram and an authoritative game-state policy; nine milestones (M0 alpha
+  hardening → M1 camera lock/pose ledger → M2 true stereo → M3 native
+  body/equipment → M4 combat hitboxes → M5 training dojo → M6
+  performance/foveation → M7 menus/comfort → M8 release packaging), each with
+  measurable acceptance evidence; stereo, camera-injection, body, latency,
+  foveation and framegen decisions; a risk register; an MIT reuse checklist with
+  attribution obligations; and ten file-level first work items.
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each
