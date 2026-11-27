@@ -401,6 +401,10 @@ struct LatchState {
     // room-scale movement does not drag the world/body with it.
     bool haveHmdOrigin = false;
     float hmdOrigin[3] = {};
+    // Stage registration: the yaw that makes the player's physical forward map
+    // to Jin's camera forward. Without it stage +X is assumed to be Jin forward.
+    bool haveRegistration = false;
+    float registrationYawDeg = 0.0f;
     AnchorSource lastSource = AnchorSource::None;
     uint64_t lastTickMs = 0;
     uint64_t lastEpoch = 0;
@@ -440,6 +444,7 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
     if (state.lastEpoch != epoch) {
         state.haveHmdOrigin = false;
         state.haveHmdAtLoss = false;
+        state.haveRegistration = false;
         Log("proxyinput: xr epoch -> %llu (re-anchor)",
             static_cast<unsigned long long>(epoch));
     }
@@ -598,6 +603,33 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         TransformPoint(out->bodyToWorld, rest.spine, out->anchor.spine);
         TransformPoint(out->bodyToWorld, rest.chest, out->anchor.chest);
 
+        // 4b. Stage registration: align the player's physical forward with the
+        // game camera forward. Without this the stage is assumed to be Jin's
+        // frame, so every grip target lands rotated by the camera heading (the
+        // ~90 degree "arms across the body" error).
+        if (!state.haveRegistration && hmdTracked && source != AnchorSource::HmdOnly) {
+            float hmdForwardStage[3]{};
+            const float localForward[3] = {0.0f, 0.0f, -1.0f};
+            QuatRotate(qHmd, localForward, hmdForwardStage);
+            float hmdForwardGame[3]{};
+            StageDirectionToGame(hmdForwardStage, hmdForwardGame);
+            const float beta = std::atan2(hmdForwardGame[1], hmdForwardGame[0]) * kRadToDeg;
+            const float theta = std::atan2(forward[1], forward[0]) * kRadToDeg;
+            state.registrationYawDeg = WrapDegrees(theta - beta);
+            state.haveRegistration = true;
+            Log("proxyinput: stage registration yaw=%.1f deg (camera=%.1f hmd=%.1f)",
+                state.registrationYawDeg, theta, beta);
+        }
+        float qStage[4]{};
+        if (state.haveRegistration) {
+            float qRegistration[4]{};
+            QuatFromAxisAngle(zAxis, state.registrationYawDeg * kDegToRad, qRegistration);
+            QuatMultiply(qRegistration, qA, qStage);  // apply qA, then the yaw
+            out->registrationYawDeg = state.registrationYawDeg;
+        } else {
+            std::memcpy(qStage, qA, sizeof(qStage));
+        }
+
         // 5. Stage placement: the current HMD maps to the eye anchor (translation
         // only placement, so grips do not inherit head pitch/roll). The
         // registration translation is taken from the HMD pose captured when the
@@ -615,7 +647,7 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
                                            eyePosition[1] - hmdGamePosition[1],
                                            eyePosition[2] - hmdGamePosition[2]};
         float stageToWorld[16]{};
-        MatFromQuatTranslation(qA, stageTranslation, stageToWorld);
+        MatFromQuatTranslation(qStage, stageTranslation, stageToWorld);
         float worldToBody[16]{};
         MatRigidInverse(out->bodyToWorld, worldToBody);
         MatMultiply(stageToWorld, worldToBody, out->stageToBody);
@@ -646,11 +678,11 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
             float qGrip[4]{};
             QuatNormalize(raw.gripOrientation[hand], qGrip);
             float qGripGame[4]{};
-            float conjugateA[4]{};
-            QuatConjugate(qA, conjugateA);
+            float conjugateStage[4]{};
+            QuatConjugate(qStage, conjugateStage);
             float temporary[4]{};
-            QuatMultiply(qA, qGrip, temporary);
-            QuatMultiply(temporary, conjugateA, qGripGame);
+            QuatMultiply(qStage, qGrip, temporary);
+            QuatMultiply(temporary, conjugateStage, qGripGame);
             QuatConjugate(qBody, out->gripBody[hand].orientation);
             QuatMultiply(out->gripBody[hand].orientation, qGripGame, temporary);
             std::memcpy(out->gripBody[hand].orientation, temporary, sizeof(temporary));
@@ -879,6 +911,20 @@ bool BodyBasisStage(float forward[3], float left[3], float up[3]) {
     forward[0] = -s; forward[1] = 0.0f; forward[2] = -c;
     left[0] = -c;    left[1] = 0.0f;    left[2] = s;
     up[0] = 0.0f;    up[1] = 1.0f;      up[2] = 0.0f;
+
+    // Undo the stage registration so the basis matches stageToWorld (which now
+    // includes the registration yaw). Stage +Y is game +Z, so this is a yaw
+    // about stage +Y by -registration.
+    const float reg = -snapshot.registrationYawDeg * kDegToRad;
+    const float rc = std::cos(reg), rs = std::sin(reg);
+    auto rotateStageY = [&](float v[3]) {
+        const float x = v[0];
+        const float z = v[2];
+        v[0] = x * rc + z * rs;
+        v[2] = -x * rs + z * rc;
+    };
+    rotateStageY(forward);
+    rotateStageY(left);
     return true;
 }
 

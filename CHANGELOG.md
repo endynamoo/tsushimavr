@@ -179,6 +179,12 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **Stage registration yaw:** the physical stage is now rotated onto Jin's camera
+  heading (`proxyinput: stage registration yaw=...`). Before this, stage +X was
+  assumed to be Jin's forward, so every grip target landed rotated by the camera
+  heading — the arms-crossed/80 cm-sideways error. The registration is recomputed
+  on XR resume and carried through `stageToBody`, grip orientations and the body
+  basis.
 - **Continuous elbow pole:** the arm solver now keeps per-hand pole state,
   projects the anatomical hint, holds the previous pole through the projection
   singularity, flips to stay on the same branch and rate-limits the change, so

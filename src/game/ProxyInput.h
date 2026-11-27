@@ -114,6 +114,7 @@ struct InputSnapshot {
     float stageToBody[16] = {};  // row-vector cm, v' = v * M
     float bodyToWorld[16] = {};  // row-vector cm, v' = v * M
     float stageToWorld[16] = {}; // row-vector cm, v' = v * M (frozen HMD origin)
+    float registrationYawDeg = 0.0f;  // stage->game yaw that aligns physical and Jin forward
     bool valid = false;          // head anchor and HMD both usable
 };
 
