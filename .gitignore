@@ -30,6 +30,9 @@ desktop.ini
 captures/
 scan*.txt
 
+# Local agent skills (kept out of the public repo)
+skills/**/SKILL.md
+
 # Python caches
 __pycache__/
 *.pyc
