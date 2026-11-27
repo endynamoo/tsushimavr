@@ -55,6 +55,10 @@ std::vector<tsv::proxypose::Vec3> g_posedPositions;
 std::vector<tsv::proxypose::Vec3> g_posedNormals;
 bool g_skeletonReady = false;
 uint32_t g_lastPoseSequence = 0;
+
+// Continuous elbow-pole state per hand (left=0, right=1), in body centimetres.
+tsv::proxypose::Vec3 g_polePrev[2] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+bool g_poleValid[2] = {false, false};
 bool g_firstArticulated = false;
 
 // Latched on the first draw so both eyes project the same world-space body.
@@ -424,26 +428,57 @@ void UpdateSkinnedPose() {
     int solved = 0;
     for (int hand = 0; hand < 2; ++hand) {
         if (!snapshot.gripValid[hand]) {
+            g_poleValid[hand] = false;
             continue;
         }
         const pp::Vec3 wrist = {snapshot.gripBody[hand].position[0],
                                 snapshot.gripBody[hand].position[1],
                                 snapshot.gripBody[hand].position[2]};
-        const pp::Quat handWorld = {snapshot.gripBody[hand].orientation[0],
-                                    snapshot.gripBody[hand].orientation[1],
-                                    snapshot.gripBody[hand].orientation[2],
-                                    snapshot.gripBody[hand].orientation[3]};
-        // Elbow pole: backward and down, biased outward per side so the arms bend
-        // naturally instead of flipping through the torso.
+
+        // Elbow pole with continuity (docs/REVIEW-VRIK.md §4.3): project a stable
+        // anatomical hint, fall back to the previous pole through the projection
+        // singularity, flip to stay on the same side, then rate-limit. This stops
+        // the elbow branch from popping mid-sweep.
         const float sideSign = hand == 0 ? 1.0f : -1.0f;
-        const pp::Vec3 pole = {-1.0f, 0.4f * sideSign, -0.6f};
-        // Grip orientation is an OpenXR grip frame, not a calibrated hand-bone
-        // frame; using it directly produces a permanently clamped, wrong palm
-        // (docs/REVIEW-VRIK.md §2). Keep the hand rest-relative until the
-        // grip->wrist mount is measured.
-        (void)handWorld;
+        const pp::Vec3 shoulder =
+            g_pose.Position(hand == 0 ? pp::kLeftUpperArm : pp::kRightUpperArm);
+        const pp::Vec3 hint = {-0.45f, 0.30f * sideSign, -0.75f};  // -F + 0.30*O - 0.75*U
+        auto dot3 = [](const pp::Vec3& a, const pp::Vec3& b) {
+            return a.x * b.x + a.y * b.y + a.z * b.z;
+        };
+        auto normalize3 = [&](const pp::Vec3& v) {
+            const float length = std::sqrt(dot3(v, v));
+            if (length < 1.0e-6f) {
+                return pp::Vec3{0.0f, 0.0f, 0.0f};
+            }
+            return pp::Vec3{v.x / length, v.y / length, v.z / length};
+        };
+        const pp::Vec3 toTarget = normalize3(
+            {wrist.x - shoulder.x, wrist.y - shoulder.y, wrist.z - shoulder.z});
+        pp::Vec3 perp = {hint.x - toTarget.x * dot3(hint, toTarget),
+                         hint.y - toTarget.y * dot3(hint, toTarget),
+                         hint.z - toTarget.z * dot3(hint, toTarget)};
+        perp = normalize3(perp);
+        if (perp.x == 0.0f && perp.y == 0.0f && perp.z == 0.0f && g_poleValid[hand]) {
+            const pp::Vec3& prev = g_polePrev[hand];
+            perp = normalize3({prev.x - toTarget.x * dot3(prev, toTarget),
+                               prev.y - toTarget.y * dot3(prev, toTarget),
+                               prev.z - toTarget.z * dot3(prev, toTarget)});
+        }
+        if (g_poleValid[hand] && dot3(perp, g_polePrev[hand]) < 0.0f) {
+            perp = {-perp.x, -perp.y, -perp.z};
+        }
+        if (g_poleValid[hand] && snapshot.dt > 0.0f) {
+            const float alpha = 1.0f - std::exp(-snapshot.dt / 0.060f);
+            perp = normalize3({g_polePrev[hand].x + (perp.x - g_polePrev[hand].x) * alpha,
+                               g_polePrev[hand].y + (perp.y - g_polePrev[hand].y) * alpha,
+                               g_polePrev[hand].z + (perp.z - g_polePrev[hand].z) * alpha});
+        }
+        g_polePrev[hand] = perp;
+        g_poleValid[hand] = true;
+
         const pp::ArmResult result =
-            pp::SolveArm(g_skeleton, g_pose, hand, wrist, pole, nullptr);
+            pp::SolveArm(g_skeleton, g_pose, hand, wrist, perp, nullptr);
         if (result.valid) {
             ++solved;
         }
@@ -644,6 +679,8 @@ void Stop() {
     g_skeletonReady = false;
     g_firstArticulated = false;
     g_lastPoseSequence = 0;
+    g_poleValid[0] = false;
+    g_poleValid[1] = false;
     g_skinVertices.clear();
     g_indices.clear();
     g_posedPositions.clear();

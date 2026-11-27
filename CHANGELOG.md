@@ -179,6 +179,10 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **Continuous elbow pole:** the arm solver now keeps per-hand pole state,
+  projects the anatomical hint, holds the previous pole through the projection
+  singularity, flips to stay on the same branch and rate-limits the change, so
+  elbows cannot pop mid-sweep (docs/REVIEW-VRIK.md §4.3).
 - **VRIK baseline pass (docs/REVIEW-VRIK.md):** disabled the uncalibrated HMD
   head rotation (a neutral pose requested a clamped -70° yaw / 50° swing and
   distorted the neck/shoulder silhouette) and the raw grip-orientation hand
