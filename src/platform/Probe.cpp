@@ -31,6 +31,7 @@
 
 #include "common/Ini.h"
 #include "common/Log.h"
+#include "core/GameBuild.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
 #include "game/ProxyBody.h"
@@ -1852,6 +1853,9 @@ bool Start() {
     LogEnvironment();
     Log("probe: starting");
 
+    // Exact-build gate: game-memory hooks are only installed on the pinned exe.
+    const bool buildSupported = build::Check();
+
     HMODULE systemD3D12 = LoadLibraryExW(L"C:\\Windows\\System32\\d3d12.dll", nullptr,
                                         LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!systemD3D12) {
@@ -1874,11 +1878,15 @@ bool Start() {
 
     InstallFactoryVtable();
     DumpModules();
-    patterns::ScanAndHook();
+    if (buildSupported) {
+        patterns::ScanAndHook();
+        guard::Start(g_dir);
+        camera::Start(g_dir);
+    } else {
+        Log("probe: unsupported build — pattern, page-guard and camera hooks skipped");
+    }
     scan::Start(g_dir);
-    guard::Start(g_dir);
-    focus::Start();
-    camera::Start(g_dir);
+    // focus::Start();  // disabled: focus/pause suppression did not hold in game
     enemy::Start(g_dir);
     proxy::Load(g_dir + L"assets\\proxy_body.bin");
     proxy::PoseSelfTest();

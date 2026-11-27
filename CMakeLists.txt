@@ -15,6 +15,7 @@ add_library(tsushimavr SHARED
     src/loader/AsiMain.cpp
     src/common/Log.cpp
     src/common/Ini.cpp
+    src/core/GameBuild.cpp
     src/game/CameraProbe.cpp
     src/game/EnemyScan.cpp
     src/game/ProxyBody.cpp
@@ -57,6 +58,7 @@ target_compile_options(tsushimavr PRIVATE
 )
 
 target_link_libraries(tsushimavr PRIVATE
+    bcrypt
     d3d12
     d3dcompiler
     dxgi

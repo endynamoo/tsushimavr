@@ -162,6 +162,13 @@ has releases.
   safetyhook/Zydis/ViGEmClient/Ultimate ASI Loader, OpenXR-SDK, adapted
   methodology and the no-game-assets policy).
 
+- **Exact-build gate:** new `src/core/GameBuild.{h,cpp}` hashes the running
+  `GhostOfTsushima.exe` (CNG SHA-256) and compares it with the pinned build
+  `v1053.9.0623.1807` (`ED0931B6…`, 29,324,752 bytes). `Probe::Start` logs
+  `build: ... supported=1/0`; on an unsupported exe the pattern, page-guard and
+  camera hooks are skipped and the game continues flat. Verified live:
+  `size=29324752 ... supported=1`.
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each
