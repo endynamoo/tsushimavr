@@ -54,7 +54,7 @@ std::vector<uint16_t> g_indices;
 std::vector<tsv::proxypose::Vec3> g_posedPositions;
 std::vector<tsv::proxypose::Vec3> g_posedNormals;
 bool g_skeletonReady = false;
-uint64_t g_lastPoseTick = 0;
+uint32_t g_lastPoseSequence = 0;
 bool g_firstArticulated = false;
 
 // Latched on the first draw so both eyes project the same world-space body.
@@ -400,20 +400,26 @@ void UpdateSkinnedPose() {
         return;
     }
     tsv::proxy::InputSnapshot snapshot{};
-    if (!tsv::proxy::LatestSnapshot(&snapshot) || snapshot.tickMs == g_lastPoseTick) {
+    if (!tsv::proxy::LatestSnapshot(&snapshot) || snapshot.sequence == g_lastPoseSequence) {
         return;
     }
-    g_lastPoseTick = snapshot.tickMs;
+    g_lastPoseSequence = snapshot.sequence;
     const uint64_t diagNow = GetTickCount64();
 
     namespace pp = tsv::proxypose;
     g_pose.ResetToRest(g_skeleton);
 
+    // Baseline: the HMD head rotation has no neutral calibration yet and a
+    // neutral pose requests a large clamped yaw/swing, which distorts the neck
+    // and shoulder silhouette. Keep the head at rest until the calibration lands
+    // (docs/REVIEW-VRIK.md §5).
+#if 0
     if (snapshot.hmdValid) {
         const pp::Quat hmd = {snapshot.hmdBody.orientation[0], snapshot.hmdBody.orientation[1],
                               snapshot.hmdBody.orientation[2], snapshot.hmdBody.orientation[3]};
         pp::ApplyHeadRotation(g_skeleton, g_pose, hmd);
     }
+#endif
 
     int solved = 0;
     for (int hand = 0; hand < 2; ++hand) {
@@ -431,8 +437,13 @@ void UpdateSkinnedPose() {
         // naturally instead of flipping through the torso.
         const float sideSign = hand == 0 ? 1.0f : -1.0f;
         const pp::Vec3 pole = {-1.0f, 0.4f * sideSign, -0.6f};
+        // Grip orientation is an OpenXR grip frame, not a calibrated hand-bone
+        // frame; using it directly produces a permanently clamped, wrong palm
+        // (docs/REVIEW-VRIK.md §2). Keep the hand rest-relative until the
+        // grip->wrist mount is measured.
+        (void)handWorld;
         const pp::ArmResult result =
-            pp::SolveArm(g_skeleton, g_pose, hand, wrist, pole, &handWorld);
+            pp::SolveArm(g_skeleton, g_pose, hand, wrist, pole, nullptr);
         if (result.valid) {
             ++solved;
         }
@@ -632,7 +643,7 @@ void Stop() {
     g_bodyLatched = false;
     g_skeletonReady = false;
     g_firstArticulated = false;
-    g_lastPoseTick = 0;
+    g_lastPoseSequence = 0;
     g_skinVertices.clear();
     g_indices.clear();
     g_posedPositions.clear();

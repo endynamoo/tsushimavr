@@ -179,12 +179,16 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **VRIK baseline pass (docs/REVIEW-VRIK.md):** disabled the uncalibrated HMD
+  head rotation (a neutral pose requested a clamped -70° yaw / 50° swing and
+  distorted the neck/shoulder silhouette) and the raw grip-orientation hand
+  target (an OpenXR grip frame is not a hand-bone frame; it clamped the palm).
+  Arms now solve from grip positions only, and pose dedupe uses the input
+  sequence instead of milliseconds. Shoulder/grip-mount calibration and
+  twist-helper distribution are the next steps in the review.
 - **Development-build notice:** README opens with a clear "not a user release —
   pre-alpha source for contributors; please wait for a release" banner, and the
   GitHub description/topics say the same.
-- **Hand orientation wired:** `SolveArm` now receives the controller's body-space
-  orientation as the hand target, so the wrist/palm can follow the controller
-  instead of inheriting the forearm rigidly (calibration still pending).
 
 - **Exact-build gate:** new `src/core/GameBuild.{h,cpp}` hashes the running
   `GhostOfTsushima.exe` (CNG SHA-256) and compares it with the pinned build
