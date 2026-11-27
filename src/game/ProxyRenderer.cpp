@@ -63,6 +63,7 @@ uint32_t g_lastPoseSequence = 0;
 tsv::proxypose::Vec3 g_polePrev[2] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 bool g_poleValid[2] = {false, false};
 bool g_firstArticulated = false;
+std::wstring g_exeDir;
 
 // XR session focus counter. A desktop/headset round-trip bumps it and
 // invalidates the tracking origin: all cached pose/pole state must restart.
@@ -184,6 +185,9 @@ void LogDeviceMessages(ID3D12Device* device) {
 
 }  // namespace
 
+uint32_t RetargetShoulderWeights(std::vector<tsv::proxypose::VertexInput>& vertices,
+                                 const tsv::proxypose::Skeleton& skeleton);
+
 bool Enabled(const std::wstring& exeDir) {
     static uint64_t lastCheck = 0;
     static bool known = false;
@@ -222,6 +226,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring&
     if (!device || rtvFormat == DXGI_FORMAT_UNKNOWN) {
         return false;
     }
+    g_exeDir = exeDir;
 
     tsv::proxy::Mesh mesh = tsv::proxy::Snapshot();
     if (mesh.positions.empty() && !exeDir.empty()) {
@@ -392,7 +397,9 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring&
             g_pose.ResetToRest(g_skeleton);
             g_posedPositions.resize(vertexCount);
             g_posedNormals.resize(vertexCount);
-            Log("proxy: articulation ready joints=%u", g_skeleton.Count());
+            const uint32_t retargeted = RetargetShoulderWeights(g_skinVertices, g_skeleton);
+            Log("proxy: articulation ready joints=%u shoulder_retarget=%u",
+                g_skeleton.Count(), retargeted);
         } else {
             Log("proxy: articulation skeleton build failed: %s", error.c_str());
         }
@@ -508,6 +515,18 @@ void UpdateSkinnedPose() {
     if (!g_skeletonReady) {
         return;
     }
+    // Diagnostic: proxy_arms_rest.txt skips the arm IK so the torso/shoulder mesh
+    // can be judged without the upper arm counter-rotating to the hands.
+    static uint64_t lastArmsRestCheck = 0;
+    static bool armsRest = false;
+    {
+        const uint64_t now = GetTickCount64();
+        if (now - lastArmsRestCheck >= 1000) {
+            lastArmsRestCheck = now;
+            armsRest = GetFileAttributesW((g_exeDir + L"proxy_arms_rest.txt").c_str()) !=
+                       INVALID_FILE_ATTRIBUTES;
+        }
+    }
     tsv::proxymount::Update();
 
     // A focus regain (desktop/headset round-trip) invalidates the XR origin and
@@ -575,6 +594,9 @@ void UpdateSkinnedPose() {
     pp::Vec3 wristTarget[2]{};
     bool wristValid[2] = {false, false};
     for (int hand = 0; hand < 2; ++hand) {
+        if (armsRest) {
+            break;
+        }
         if (!snapshot.gripValid[hand]) {
             g_poleValid[hand] = false;
             continue;
@@ -627,9 +649,31 @@ void UpdateSkinnedPose() {
         wristTarget[hand] = wrist;
         wristValid[hand] = true;
 
+        // Torso push-out: as the proxy torso yaws under stationary hands, a wrist
+        // target can sweep through the body and the solver folds the arm inward.
+        // Keep the target outside a simple torso capsule (body cm).
+        {
+            constexpr float kTorsoRadiusCm = 20.0f;
+            constexpr float kTorsoLowCm = 92.0f;
+            constexpr float kTorsoHighCm = 146.0f;
+            if (wrist.z > kTorsoLowCm && wrist.z < kTorsoHighCm) {
+                const float radial = std::sqrt(wrist.x * wrist.x + wrist.y * wrist.y);
+                if (radial > 1.0e-3f && radial < kTorsoRadiusCm) {
+                    const float scale = kTorsoRadiusCm / radial;
+                    wrist.x *= scale;
+                    wrist.y *= scale;
+                } else if (radial <= 1.0e-3f) {
+                    wrist.y = kTorsoRadiusCm;
+                }
+            }
+        }
+
         // Move the shoulder girdle a fraction toward the hand before solving, so
         // the clavicle/chest follow the arm instead of staying at the rest line.
-        ApplyClavicleFollow(g_pose, g_skeleton, hand, wrist);
+        // Disabled: the shoulder-cap weights are retargeted to the clavicle below,
+        // and counter-rotating the clavicle to the hand made the cap follow the
+        // hand instead of the torso.
+        // ApplyClavicleFollow(g_pose, g_skeleton, hand, wrist);
 
         // Elbow pole with continuity (docs/REVIEW-VRIK.md §4.3): project a stable
         // anatomical hint, fall back to the previous pole through the projection
@@ -744,6 +788,91 @@ void UpdateSkinnedPose() {
     }
 }
 
+// Bind the shoulder cap to the clavicle instead of the upper arm. The upper arm
+// counter-rotates to keep the hand on the controller, so cap vertices weighted to
+// it stay visually pinned to the hand while the torso turns. Transfer most of the
+// upper-arm influence for vertices near the clavicle head, then renormalize.
+uint32_t RetargetShoulderWeights(std::vector<tsv::proxypose::VertexInput>& vertices,
+                                 const tsv::proxypose::Skeleton& skeleton) {
+    namespace pp = tsv::proxypose;
+    const pp::Vec3 clavicle[2] = {skeleton.RestPosition(pp::kLeftClavicle),
+                                  skeleton.RestPosition(pp::kRightClavicle)};
+    const uint16_t upper[2][2] = {{static_cast<uint16_t>(pp::kLeftUpperArm),
+                                   static_cast<uint16_t>(pp::kLeftUpperArm + 1)},
+                                  {static_cast<uint16_t>(pp::kRightUpperArm),
+                                   static_cast<uint16_t>(pp::kRightUpperArm + 1)}};
+    const uint16_t clavicleIndex[2] = {static_cast<uint16_t>(pp::kLeftClavicle),
+                                       static_cast<uint16_t>(pp::kRightClavicle)};
+    uint32_t changed = 0;
+    for (pp::VertexInput& vertex : vertices) {
+        bool touched = false;
+        for (int side = 0; side < 2; ++side) {
+            int slot = -1;
+            for (int k = 0; k < 4; ++k) {
+                if ((vertex.joints[k] == upper[side][0] || vertex.joints[k] == upper[side][1]) &&
+                    vertex.weights[k] > 0.0f) {
+                    slot = k;
+                    break;
+                }
+            }
+            if (slot < 0) {
+                continue;
+            }
+            const float dx = vertex.position.x - clavicle[side].x;
+            const float dy = vertex.position.y - clavicle[side].y;
+            const float dz = vertex.position.z - clavicle[side].z;
+            const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            // The upper-arm head sits ~13.4 cm from the clavicle head; the cap
+            // extends past it, so the radius must cover the whole shoulder.
+            constexpr float kCapRadiusCm = 22.0f;
+            if (distance >= kCapRadiusCm) {
+                continue;
+            }
+            const float transfer =
+                vertex.weights[slot] * (1.0f - distance / kCapRadiusCm) * 0.7f;
+            if (transfer <= 0.0f) {
+                continue;
+            }
+            vertex.weights[slot] -= transfer;
+            int target = -1;
+            for (int k = 0; k < 4; ++k) {
+                if (vertex.joints[k] == clavicleIndex[side]) {
+                    target = k;
+                    break;
+                }
+            }
+            if (target < 0) {
+                target = 0;
+                for (int k = 1; k < 4; ++k) {
+                    if (vertex.weights[k] < vertex.weights[target]) {
+                        target = k;
+                    }
+                }
+                vertex.joints[target] = clavicleIndex[side];
+                vertex.weights[target] = 0.0f;
+            }
+            vertex.weights[target] += transfer;
+            touched = true;
+        }
+        if (touched) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) {
+                if (vertex.weights[k] < 0.0f) {
+                    vertex.weights[k] = 0.0f;
+                }
+                sum += vertex.weights[k];
+            }
+            if (sum > 1.0e-5f) {
+                for (int k = 0; k < 4; ++k) {
+                    vertex.weights[k] /= sum;
+                }
+            }
+            ++changed;
+        }
+    }
+    return changed;
+}
+
 void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
           const float cameraOrientation[4], float tanLeft, float tanRight, float tanDown,
           float tanUp, uint32_t width, uint32_t height, const float worldAnchor[3]) {
@@ -814,6 +943,33 @@ void Draw(ID3D12GraphicsCommandList* list, const float cameraPosition[3],
         left.x, left.y, left.z, 0.0f,
         upValue.x, upValue.y, upValue.z, 0.0f,
         0.0f, 0.0f, 0.0f, 1.0f);
+
+    // Diagnostic: prove whether the rendered body basis (and therefore the
+    // shoulder line) actually rotates in stage space.
+    {
+        static uint64_t lastBasisLog = 0;
+        const uint64_t now = GetTickCount64();
+        if (now - lastBasisLog >= 1000) {
+            lastBasisLog = now;
+            const tsv::proxypose::Vec3 shoulderL = g_pose.Position(tsv::proxypose::kLeftUpperArm);
+            const tsv::proxypose::Vec3 shoulderR = g_pose.Position(tsv::proxypose::kRightUpperArm);
+            const XMVECTOR sl = XMVectorAdd(
+                anchor, XMVector3TransformCoord(
+                            XMVectorSet(shoulderL.x * kMetresPerCm, shoulderL.y * kMetresPerCm,
+                                        shoulderL.z * kMetresPerCm, 1.0f),
+                            bodyBasis));
+            const XMVECTOR sr = XMVectorAdd(
+                anchor, XMVector3TransformCoord(
+                            XMVectorSet(shoulderR.x * kMetresPerCm, shoulderR.y * kMetresPerCm,
+                                        shoulderR.z * kMetresPerCm, 1.0f),
+                            bodyBasis));
+            Log("proxy: basis f=(%.3f,%.3f,%.3f) anchor=(%.2f,%.2f,%.2f) "
+                "SL=(%.2f,%.2f,%.2f) SR=(%.2f,%.2f,%.2f)",
+                forward.x, forward.y, forward.z, XMVectorGetX(anchor), XMVectorGetY(anchor),
+                XMVectorGetZ(anchor), XMVectorGetX(sl), XMVectorGetY(sl), XMVectorGetZ(sl),
+                XMVectorGetX(sr), XMVectorGetY(sr), XMVectorGetZ(sr));
+        }
+    }
 
     const XMMATRIX cameraWorld =
         XMMatrixRotationQuaternion(orientation) *

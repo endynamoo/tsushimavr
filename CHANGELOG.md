@@ -179,10 +179,14 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
-- **Clavicle follow:** each clavicle now rotates a clamped 30% of the way toward
-  the wrist target before the arm solve, so the shoulder girdle moves with the arm
-  instead of staying at the rest shoulder line
-  (docs/REVIEW-VRIK.md §6).
+- **Shoulder skin retarget:** 78 shoulder-cap vertices (within 22 cm of the
+  clavicle head, including the upper-arm twist children) now bind to the
+  clavicle instead of the upper arm, so the shoulder line follows the torso
+  rather than the hand when the torso yaws. A torso capsule push-out keeps wrist
+  targets out of the body while it turns.
+- **Clavicle follow (disabled):** each clavicle could rotate a clamped 30% toward
+  the wrist target; disabled after the shoulder reweight because it pulled the
+  shoulder cap toward the hand instead of the torso.
 - **Body follows the player, with a torso dead zone:** the proxy root now follows
   the live HMD/room-scale position (feet offset from the game anchor), so it stays
   under the player when stepping; game locomotion still shifts the offset. Body
