@@ -155,6 +155,13 @@ has releases.
   foveation and framegen decisions; a risk register; an MIT reuse checklist with
   attribution obligations; and ten file-level first work items.
 
+- **Public pre-alpha positioning:** the README now states the real status
+  (pre-alpha, milestone M0) with what works today, what does not, and a
+  "Want to help?" section; adds `CONTRIBUTING.md` (build, test gates, RE-note
+  format, conventions, PR evidence) and `THIRD_PARTY_NOTICES.md` (vendored
+  safetyhook/Zydis/ViGEmClient/Ultimate ASI Loader, OpenXR-SDK, adapted
+  methodology and the no-game-assets policy).
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each

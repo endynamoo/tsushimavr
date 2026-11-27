@@ -4,8 +4,46 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC) — not a ca
 hack bolted onto a flat game, but a rework built around tracked hands, a real body,
 physical steel, and a physical bow.
 
-> **Status: pre-alpha / day 0.** Nothing is playable yet. This repository holds the
-> plan, the architecture, and the injection skeleton. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: pre-alpha (milestone M0 — alpha hardening).** Not ready for players.
+> The injection and VR pipeline work, but this is a development build; expect
+> sharp edges and incomplete features. Progress and the plan to parity live in
+> [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
+
+**Working today (verified on the pinned build):**
+
+- ASI prototype loads, hooks D3D12 and creates an OpenXR session bound to the
+  game's own device and queue.
+- Head-tracked view: world-pinned quad for menus, cutscenes and pause; mono
+  projection layer for gameplay.
+- OpenXR controllers drive the game through a virtual Xbox pad; haptics on sword
+  hits and bow release.
+- Camera control through palette/pose hooks; cutscene hold via FOV + letterbox.
+- CPU-skinned proxy body: 656-joint pose, two-bone arm IK, HMD head rotation.
+- Prototype melee sweep and bow draw/ballistics with training counters.
+
+**Not working yet:**
+
+- True per-eye stereo — the AER prototype is reverted (no toe-in hack ships).
+- First-person Jin body and equipment rendered from the game's own rig.
+- Game-resolved sword/bow damage from real contacts (enemy hitboxes).
+- A playable training scenario, menus/HUD in VR, comfort options.
+- Performance features (foveation, frame generation) and release packaging.
+
+## Want to help?
+
+This is a good moment to join: the architecture is written down, the probe and
+VR pipeline are proven, and the hard problems are well scoped.
+
+- **Reverse engineering:** menu/pause/cutscene state flags, Jin's head/neck bone
+  chain, weapon sockets, enemy hitboxes and the native damage path.
+- **D3D12 rendering:** a real second eye view (or a validated AER+OSR path),
+  depth capture and submission, per-eye upscalers.
+- **Animation/IK:** native pose writing, full-body IK, hand/weapon attachment.
+- **QA:** scripted headset sessions, regression captures, patch-day validation.
+- **Docs:** keeping RE notes and the parity plan current.
+
+Open an issue with what you can test (headset, runtime, GPU, game build) before
+sending a PR. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Vision
 
@@ -52,18 +90,20 @@ Install for development: Ultimate ASI Loader as `d3d12.dll` in the game folder, 
 
 ## Repository layout
 
+Directories marked *(target)* exist in the plan but are not populated yet.
+
 ```
-src/common/     logging, ini, sigscan, small utilities (no engine knowledge)
-src/core/       mod lifecycle, config, version/build guards
+src/common/     logging, ini, small utilities (no engine knowledge)
 src/loader/     ASI entry point (later: d3d12 proxy + export forwarders)
-src/platform/   D3D12 hooks, command recording, resource tracking
+src/platform/   D3D12 hooks, command recording, resource tracking, page guard
 src/xr/         OpenXR session, actions, swapchains, frame loop, haptics
-src/render/     stereo paths (AER/OSR, replay, second view), eye targets, UI layer
-src/game/       Ghost of Tsushima bindings: camera, player, skeleton, combat, input
-src/body/       VRIK, calibration, hand collision, holsters
-src/combat/     swing classifier, blade physics, arbiter, telegraphs, styles
-docs/           roadmap, architecture, combat design, research, risks, RE notes
-tools/          dev scripts (probe, dump, capture helpers)
+src/game/       Ghost of Tsushima bindings: camera, actor scan, proxy body, physics
+src/core/       mod lifecycle, config, version/build guards (target)
+src/render/     stereo paths, eye targets, image-pose ledger, UI layers (target)
+src/body/       native pose writer, VRIK, calibration, holsters (target)
+src/combat/     swing classifier, contact arbiter, native combat bridge (target)
+docs/           architecture, parity plan, RE notes, designs, per-build data
+tools/          dev scripts (probe, dump, scan, Blender, Ghidra helpers)
 res/            default ini
 ```
 
@@ -71,22 +111,28 @@ res/            default ini
 
 | Gate | Meaning | Status |
 |---|---|---|
-| **G0** | Probe DLL loads, camera found and overridable in flat mode | ⬜ |
-| **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | ⬜ |
-| **G2** | Embodiment: body, hands, holsters, crouch, climb | ⬜ |
-| **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ |
-| **G4** | Bow + ghost tools physically controlled | ⬜ |
+| **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
+| **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 mono view + quads; no true stereo |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 proxy body + IK; no native body |
+| **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ prototype sweep only |
+| **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
 | **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |
 
-Full detail, estimates and kill criteria: [docs/ROADMAP.md](docs/ROADMAP.md).
+Milestone-level detail with acceptance evidence:
+[docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
 
 ## Documentation
 
+- [Parity plan](docs/CYBERPUNK-PARITY-PLAN.md) — CyberpunkVRPort comparison,
+  target architecture, milestones, decisions, risks and first work items
 - [Roadmap](docs/ROADMAP.md) — phases, gates, effort, fallbacks
+- [Alpha criteria](docs/ALPHA-CRITERIA.md) / [A2 beta tasks](docs/A2-BETA-TASKS.md)
 - [Architecture](docs/ARCHITECTURE.md) — how the pieces fit, reuse map, ADRs
-- [Combat design](docs/COMBAT-DESIGN.md) — physical sword/bow model, styles, enemies
-- [Research](docs/RESEARCH.md) — game facts, reference projects, licenses, techniques
-- [Risks](docs/RISKS.md) — risk register with triggers and mitigations
+- [XR pipeline](docs/XR-PIPELINE.md) / [VR input](docs/VR-INPUT.md)
+- [Camera injection](docs/CAMERA-INJECTION.md) — matrix conventions and hooks
+- [Combat design](docs/COMBAT-DESIGN.md) — physical sword/bow model, styles
+- [Proxy body plan](docs/PROXY-BODY-PLAN.md) / [IK body design](docs/IK-BODY-DESIGN.md)
+- [Research](docs/RESEARCH.md) — game facts, reference projects, licenses
 - [RE notes](docs/RE-NOTES.md) — signatures, offsets, structures (per game build)
 - [Builds](docs/BUILDS.md) — pinned game builds and compatibility
 

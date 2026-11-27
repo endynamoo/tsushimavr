@@ -1,0 +1,108 @@
+# Contributing to Tsushima VR
+
+Thanks for looking. This is a pre-alpha project: the pipeline runs, but most of
+the interesting work is still ahead. Contributions are welcome from reverse
+engineers, D3D12/OpenXR developers, animation/IK people, and testers with a
+headset.
+
+## Before you start
+
+- Read [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md) — it is the
+  current architecture and milestone plan.
+- Check [docs/RE-NOTES.md](docs/RE-NOTES.md) for what is already known about the
+  pinned game build.
+- Open an issue describing what you want to work on (or comment on an existing
+  one) so two people do not reverse the same offset twice.
+
+## Scope and rules
+
+- **Single-player, offline, campaign only.** No online/Legends support, no
+  anti-cheat or platform-check circumvention, no networking.
+- **No game assets in the repo.** No extracted meshes, textures, audio, archives
+  or saves. Test assets are generated locally from a legally owned install and
+  stay untracked.
+- **No incompatible code.** MIT/BSD/Apache/BSL code may be adapted with
+  attribution. GPL code (OFXR-Bridge, 3Dmigoto, VRto3D) is reference only —
+  reading it for technique is fine, copying it is not.
+- **Opt-in writes.** Anything that writes game memory must be behind an explicit
+  flag or a validated state, with a restore/fail-safe path.
+
+## Build
+
+Requirements: Windows 10/11 x64, Visual Studio 2022+ with the C++/D3D12
+workload, CMake 3.25+, and the game installed.
+
+```powershell
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config Release --parallel
+```
+
+Outputs in `build/bin/`:
+
+- `tsushimavr.asi` — the mod
+- `proxy_pose_selftest.exe` — asset-free math/IK self-test
+
+The CMake configure fetches the OpenXR loader (Apache-2.0) with FetchContent.
+
+## Testing
+
+Every change must keep these green:
+
+```powershell
+.\build\bin\proxy_pose_selftest.exe
+```
+
+and, in-game, the startup log lines:
+
+```
+proxypose: selftest overall=PASS
+proxyinput: self-test PASSED
+melee: selftest hit=1 ... miss=1
+bow: selftest ...
+```
+
+For VR changes, attach to the log (`tsushimavr.log` beside the game exe) and
+include the relevant evidence in the PR: camera anchor, stereo/eye state,
+frame-time line, and what you saw in the headset. Screenshots of the browser
+mirror are useful; state whether the capture was mono or stereo.
+
+Deployment for development: Ultimate ASI Loader as `d3d12.dll` in the game
+folder, `tsushimavr.asi` beside it. Remove both to uninstall.
+
+## Reverse-engineering contributions
+
+Record findings in `docs/RE-NOTES.md` with:
+
+- game build (`v1053.9.0623.1807` today) and module-relative offsets, never
+  absolute addresses;
+- how the offset was found (pattern, page guard, xref, static analysis);
+- what was verified live vs inferred;
+- registers/structures with sizes and conventions (row-vector vs column-vector
+  matters — see `docs/CAMERA-INJECTION.md`);
+- a safe way to re-verify after a game update.
+
+Prefer a pattern + site guard over a bare offset. Every new write needs a
+restore path.
+
+## Code conventions
+
+- C++23 as configured by CMake; no exceptions across the D3D12/OpenXR boundary.
+- Keep engine knowledge in `src/game/`; `src/platform/` publishes events, not
+  policy.
+- One owner per camera/pose value; do not stack offsets in several hooks.
+- Hot paths: no per-frame file I/O, no unbounded scans, no `Log` bursts without
+  rate limiting.
+- Prefer the existing helpers (`common/`, `platform/MemRead`, `ProxyPose`) over
+  new copies. The cleanup review in `docs/CYBERPUNK-PARITY-PLAN.md` lists the
+  known duplication.
+- Comments explain *why* and cite build offsets/measurements, not *what*.
+
+## Pull requests
+
+- One logical change per PR; keep the mono path working.
+- Update `CHANGELOG.md` under `[Unreleased]` in the same commit.
+- Update the relevant doc when behaviour or an offset changes.
+- Include evidence: build output, self-test lines, log excerpts, and (for VR)
+  what the headset showed.
+- By contributing you agree your work is licensed under the project's MIT
+  license (inbound = outbound).

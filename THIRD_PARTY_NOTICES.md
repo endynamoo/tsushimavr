@@ -1,37 +1,71 @@
 # Third-party notices
 
-Tsushima VR is MIT licensed. It adapts or uses the following permissively
-licensed work:
+Tsushima VR is MIT-licensed (see [LICENSE](LICENSE)). It uses, vendors or
+adapts the following third-party work. Full license texts are in the linked
+upstream repositories and, where vendored, beside the source.
 
-## Vendored in this repository
+## Vendored source
 
-- **safetyhook** — Copyright (c) 2024 Curtiss "cursey" (BSL-1.0). Vendored
-  amalgamated `externals/safetyhook`. Used for inline and mid hooks.
-- **Zydis** — Copyright (c) 2014-2026 Florian Bernd, Joel Höner (MIT), vendored
-  as part of safetyhook's amalgamation.
+| Component | Location | License | Copyright |
+|---|---|---|---|
+| safetyhook | `externals/safetyhook` | BSL-1.0 | Copyright (c) 2023 cursey |
+| Zydis (amalgamated in safetyhook) | `externals/safetyhook/Zydis.*` | MIT | Copyright (c) 2014-2023 Florian Bernd, Joel Höner |
+| ViGEmClient | `externals/ViGEmClient` | MIT | Copyright (c) 2018 Benjamin Höglinger-Stelzer |
 
-## Adapted (with attribution in the source files)
+## Vendored binary (development only)
 
-- **Cyberpunk VR Port** — Copyright (c) 2026 dariulone (MIT),
-  https://github.com/dariulone/cyberpunk-vr-port. Reference and, from Phase 1,
-  adapted code for OpenXR session/frame loop, OSR reconstruction, haptics, HUD
-  quad, overlay and frame generation.
-- **wrpuppets-fbt-ik** — Copyright (c) Syncher (MIT),
-  https://github.com/Syncher-source/wrpuppets-fbt-ik. Full-body IK solver.
-- **GoTFix** — Copyright (c) Lyall (MIT), https://github.com/Lyall/GoTFix.
-  Ghost of Tsushima signatures and pattern-scan methodology.
+| Component | Location | License | Copyright |
+|---|---|---|---|
+| Ultimate ASI Loader | `externals/asi/dinput8.dll` | MIT | Copyright (c) 2016 ThirteenAG |
 
-## Used as build/runtime dependencies
+The development install uses Ultimate ASI Loader as the loader proxy. It is not
+part of the mod's source and will be replaced by our own proxy DLL before a
+release.
 
-- **Khronos OpenXR SDK** (Apache-2.0) — planned.
-- **Ultimate ASI Loader** (MIT) — development loader; not distributed in this
-  repository, downloaded by the developer.
+## Fetched at configure time
+
+| Component | How | License |
+|---|---|---|
+| OpenXR-SDK (`openxr_loader`) | CMake `FetchContent` from KhronosGroup/OpenXR-SDK | Apache-2.0 |
+
+## SDK headers
+
+| Component | License |
+|---|---|
+| DirectXMath / DirectX-Headers (Windows SDK) | MIT |
+
+## Adapted techniques and methodology
+
+These projects are MIT-licensed. Patterns, signatures or algorithms adapted
+from them retain the upstream MIT notice; no source is copied from projects
+under incompatible licenses.
+
+| Project | What we use | License | Copyright |
+|---|---|---|---|
+| [Lyall/GoTFix](https://github.com/Lyall/GoTFix) | Ghost of Tsushima pattern signatures, camera-FOV and cutscene/letterbox approach | MIT | Copyright (c) Lyall |
+| [dariulone/cyberpunk-vr-port](https://github.com/dariulone/cyberpunk-vr-port) | Architectural reference and planned adaptation of OpenXR pacing, image-pose ledger, depth, OSR, foveation, VRIK and combat-episode patterns | MIT | Copyright (c) 2026 dariulone |
+| [Syncher-source/wrpuppets-fbt-ik](https://github.com/Syncher-source/wrpuppets-fbt-ik) | Planned full-body IK reference (not yet vendored) | MIT | upstream authors |
+
+When a file is copied or substantially adapted from one of these projects, add
+a provenance header naming the source file and upstream commit, and record the
+adaptation here.
 
 ## Reference only — no code copied
 
-- UEVR (source-available, not OSI), 3Dmigoto and its DX12 forks (GPL-3.0),
-  OFXR-Bridge (GPL-3.0), VRto3D (LGPL-3.0), Luke Ross R.E.A.L. VR and the
-  Titanfall 2 VR mod (closed source).
+GPL-licensed projects are read for technique only and are never linked, copied
+or required at runtime:
 
-Ghost of Tsushima is a trademark of Sony Interactive Entertainment. This
-project is unofficial and non-commercial, and ships no game assets.
+- OFXR-Bridge (GPL-3.0)
+- 3Dmigoto (GPL-3.0)
+- VRto3D (GPL-3.0)
+
+Closed-source tools and binaries (for example Luke Ross's R.E.A.L. VR, PureDark
+AFW, UEVR) are not used or redistributed.
+
+## Game content
+
+Ghost of Tsushima: Director's Cut is © Sony Interactive Entertainment and
+Sucker Punch Productions. This project ships no game assets, archives, saves or
+extracted data. Users must own the game. Ghost of Tsushima is a trademark of
+Sony Interactive Entertainment; this is an unofficial, non-commercial community
+mod, not affiliated with Sucker Punch, Nixxes, Sony or PlayStation.
