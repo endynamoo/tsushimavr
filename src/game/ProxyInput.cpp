@@ -405,6 +405,7 @@ struct LatchState {
     // to Jin's camera forward. Without it stage +X is assumed to be Jin forward.
     bool haveRegistration = false;
     float registrationYawDeg = 0.0f;
+    float registrationEye[3] = {};  // camera anchor at registration (recompute on teleport)
     AnchorSource lastSource = AnchorSource::None;
     uint64_t lastTickMs = 0;
     uint64_t lastEpoch = 0;
@@ -475,6 +476,9 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         }
     }
     out->hmdValid = hmdTracked;
+    if (hmdTracked) {
+        std::memcpy(out->hmdStageCm, raw.hmdStageCm, sizeof(out->hmdStageCm));
+    }
 
     // HMD orientation in game space, then in body space (XR convention).
     float qHmdGame[4]{};
@@ -555,7 +559,9 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         const float backward[3] = {-forward[0], -forward[1], -forward[2]};
         QuatFromBasis(right, up, backward, out->anchor.eye.orientation);
 
-        // 3. Body yaw: low-passed, shortest arc, bounded step.
+        // 3. Body yaw: the torso does not follow every head turn. It holds inside
+        // a dead zone and turns toward the aim only when the head moves beyond it
+        // (shortest arc, bounded step, low-passed).
         float targetYaw = state.yawDeg;
         const bool haveTarget = YawFromForward(forward, &targetYaw);
         float yaw = state.yawDeg;
@@ -566,17 +572,23 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
                 state.haveYaw = true;
             }
         } else if (haveTarget) {
-            float delta = WrapDegrees(targetYaw - state.yawDeg);
-            if (std::fabs(delta) > kMaxAnchorYawStepDegrees) {
-                delta = delta > 0.0f ? kMaxAnchorYawStepDegrees : -kMaxAnchorYawStepDegrees;
-                yawClamped = true;
+            const float delta = WrapDegrees(targetYaw - state.yawDeg);
+            if (std::fabs(delta) > kBodyYawDeadzoneDegrees) {
+                // Move toward the aim, stopping at the dead-zone edge.
+                const float goal = WrapDegrees(
+                    targetYaw - (delta > 0.0f ? kBodyYawDeadzoneDegrees : -kBodyYawDeadzoneDegrees));
+                float step = WrapDegrees(goal - state.yawDeg);
+                if (std::fabs(step) > kMaxAnchorYawStepDegrees) {
+                    step = step > 0.0f ? kMaxAnchorYawStepDegrees : -kMaxAnchorYawStepDegrees;
+                    yawClamped = true;
+                }
+                float alpha = 0.0f;
+                if (dt > 0.0f) {
+                    alpha = 1.0f - std::exp(-dt / kAnchorYawTimeConstantSeconds);
+                    alpha = Clamp(alpha, 0.0f, 1.0f);
+                }
+                yaw = WrapDegrees(state.yawDeg + step * alpha);
             }
-            float alpha = 0.0f;
-            if (dt > 0.0f) {
-                alpha = 1.0f - std::exp(-dt / kAnchorYawTimeConstantSeconds);
-                alpha = Clamp(alpha, 0.0f, 1.0f);
-            }
-            yaw = WrapDegrees(state.yawDeg + delta * alpha);
         }
         state.yawDeg = yaw;
         out->anchor.yawDeg = yaw;
@@ -617,8 +629,18 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
             const float theta = std::atan2(forward[1], forward[0]) * kRadToDeg;
             state.registrationYawDeg = WrapDegrees(theta - beta);
             state.haveRegistration = true;
+            std::memcpy(state.registrationEye, eyePosition, sizeof(state.registrationEye));
             Log("proxyinput: stage registration yaw=%.1f deg (camera=%.1f hmd=%.1f)",
                 state.registrationYawDeg, theta, beta);
+        } else if (state.haveRegistration && source != AnchorSource::HmdOnly) {
+            // A menu/gameplay/save transition teleports the camera; the world
+            // heading changed, so re-register instead of carrying the old yaw.
+            const float dx = eyePosition[0] - state.registrationEye[0];
+            const float dy = eyePosition[1] - state.registrationEye[1];
+            const float dz = eyePosition[2] - state.registrationEye[2];
+            if (dx * dx + dy * dy + dz * dz > 200.0f * 200.0f) {
+                state.haveRegistration = false;
+            }
         }
         float qStage[4]{};
         if (state.haveRegistration) {
@@ -871,27 +893,19 @@ bool BodyOriginStage(float out[3]) {
     if (!LatestSnapshot(&snapshot) || !snapshot.anchor.valid) {
         return false;
     }
-    // Absolute feet position: map the game camera eye into stage space through
-    // the frozen registration, then add the head->feet offset rotated by the body
-    // yaw. Because the registration translation is frozen at calibration, this
-    // does not follow physical room-scale movement; it moves with the game camera.
-    float worldToStage[16]{};
-    MatRigidInverse(snapshot.stageToWorld, worldToStage);
-    float eyeStage[3]{};
-    TransformPoint(worldToStage, snapshot.anchor.eye.position, eyeStage);
-
-    const RestPose rest = RestPoseSnapshot();
-    const float yawRadians = snapshot.anchor.bodyYawDeg * kDegToRad;
-    const float zAxis[3] = {0.0f, 0.0f, 1.0f};
-    float qBody[4]{};
-    QuatFromAxisAngle(zAxis, yawRadians, qBody);
-    float rotatedHead[3]{};
-    QuatRotate(qBody, rest.head, rotatedHead);
-    const float gameOffset[3] = {-rotatedHead[0], -rotatedHead[1], -rotatedHead[2]};
-    const float offsetStage[3] = {-gameOffset[1], gameOffset[2], -gameOffset[0]};
+    // First-person body root: follow the LIVE HMD position (room-scale), with the
+    // feet offset taken from the game anchor (ground - eye). This keeps the body
+    // under the player as they physically move, while game locomotion shifts the
+    // offset through the anchor.
+    const float eyeStageCm[3] = {snapshot.hmdStageCm[0], snapshot.hmdStageCm[1],
+                                 snapshot.hmdStageCm[2]};
+    const float offsetGame[3] = {snapshot.anchor.ground[0] - snapshot.anchor.eye.position[0],
+                                 snapshot.anchor.ground[1] - snapshot.anchor.eye.position[1],
+                                 snapshot.anchor.ground[2] - snapshot.anchor.eye.position[2]};
+    const float offsetStage[3] = {-offsetGame[1], offsetGame[2], -offsetGame[0]};
 
     for (int i = 0; i < 3; ++i) {
-        out[i] = (eyeStage[i] + offsetStage[i]) / kMetresToCentimetres;
+        out[i] = (eyeStageCm[i] + offsetStage[i]) / kMetresToCentimetres;
     }
     return true;
 }

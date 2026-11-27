@@ -179,6 +179,11 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **Body follows the player, with a torso dead zone:** the proxy root now follows
+  the live HMD/room-scale position (feet offset from the game anchor), so it stays
+  under the player when stepping; game locomotion still shifts the offset. Body
+  yaw holds inside a 25° head-yaw dead zone and turns toward the aim beyond it, so
+  glancing does not swing the torso.
 - **Stage registration yaw:** the physical stage is now rotated onto Jin's camera
   heading (`proxyinput: stage registration yaw=...`). Before this, stage +X was
   assumed to be Jin's forward, so every grip target landed rotated by the camera

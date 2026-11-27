@@ -52,6 +52,9 @@ inline constexpr float kStalePoseMs = 50.0f;
 inline constexpr float kAnchorYawTimeConstantSeconds = 0.30f;
 // Reject larger yaw steps per latch (a teleport or a mis-read matrix).
 inline constexpr float kMaxAnchorYawStepDegrees = 30.0f;
+// The torso holds inside this head-yaw dead zone; beyond it the body turns
+// toward the aim. Prevents the body from swinging with every glance.
+inline constexpr float kBodyYawDeadzoneDegrees = 25.0f;
 // Camera positions above this are treated as garbage rather than game cm.
 inline constexpr float kMaxAnchorCoordinateCm = 1.0e6f;
 
@@ -105,6 +108,7 @@ struct InputSnapshot {
     uint32_t sequence = 0;     // increments once per Snapshot()/pose-path latch
     float dt = 0.0f;           // seconds since the previous latch
     bool hmdValid = false;     // HMD pose is present and fresh
+    float hmdStageCm[3] = {};  // live HMD position in stage cm (for body placement)
     Pose hmdBody;              // HMD in proxy body space
     Pose hmdWorld;             // HMD in game space
     Pose gripBody[2];          // controller grips in proxy body space
