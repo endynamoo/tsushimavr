@@ -179,6 +179,10 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **Clavicle follow:** each clavicle now rotates a clamped 30% of the way toward
+  the wrist target before the arm solve, so the shoulder girdle moves with the arm
+  instead of staying at the rest shoulder line
+  (docs/REVIEW-VRIK.md §6).
 - **Body follows the player, with a torso dead zone:** the proxy root now follows
   the live HMD/room-scale position (feet offset from the game anchor), so it stays
   under the player when stepping; game locomotion still shifts the offset. Body

@@ -559,11 +559,60 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         const float backward[3] = {-forward[0], -forward[1], -forward[2]};
         QuatFromBasis(right, up, backward, out->anchor.eye.orientation);
 
+        // 2b. Stage registration and stage->game rotation. It must be known
+        // before the body yaw because the torso follows the physical HMD heading
+        // mapped through the registration, not the game camera's base yaw.
+        const float zAxis[3] = {0.0f, 0.0f, 1.0f};
+        const float localForward[3] = {0.0f, 0.0f, -1.0f};
+        float hmdForwardStage[3]{};
+        if (hmdTracked) {
+            QuatRotate(qHmd, localForward, hmdForwardStage);
+        }
+        if (!state.haveRegistration && hmdTracked && source != AnchorSource::HmdOnly) {
+            float hmdForwardGame[3]{};
+            StageDirectionToGame(hmdForwardStage, hmdForwardGame);
+            const float beta = std::atan2(hmdForwardGame[1], hmdForwardGame[0]) * kRadToDeg;
+            const float theta = std::atan2(forward[1], forward[0]) * kRadToDeg;
+            state.registrationYawDeg = WrapDegrees(theta - beta);
+            state.haveRegistration = true;
+            std::memcpy(state.registrationEye, eyePosition, sizeof(state.registrationEye));
+            Log("proxyinput: stage registration yaw=%.1f deg (camera=%.1f hmd=%.1f)",
+                state.registrationYawDeg, theta, beta);
+        } else if (state.haveRegistration && source != AnchorSource::HmdOnly) {
+            const float dx = eyePosition[0] - state.registrationEye[0];
+            const float dy = eyePosition[1] - state.registrationEye[1];
+            const float dz = eyePosition[2] - state.registrationEye[2];
+            if (dx * dx + dy * dy + dz * dz > 200.0f * 200.0f) {
+                state.haveRegistration = false;
+            }
+        }
+        float qStage[4]{};
+        if (state.haveRegistration) {
+            float qRegistration[4]{};
+            QuatFromAxisAngle(zAxis, state.registrationYawDeg * kDegToRad, qRegistration);
+            QuatMultiply(qRegistration, qA, qStage);  // apply qA, then the yaw
+            out->registrationYawDeg = state.registrationYawDeg;
+        } else {
+            std::memcpy(qStage, qA, sizeof(qStage));
+        }
+
         // 3. Body yaw: the torso does not follow every head turn. It holds inside
         // a dead zone and turns toward the aim only when the head moves beyond it
         // (shortest arc, bounded step, low-passed).
         float targetYaw = state.yawDeg;
-        const bool haveTarget = YawFromForward(forward, &targetYaw);
+        bool haveTarget = false;
+        if (hmdTracked && state.haveRegistration) {
+            // The torso follows the PHYSICAL heading, mapped into game axes by the
+            // stage registration. The game camera's base yaw is not the player's
+            // heading (HMD yaw is injected downstream), which is why using it made
+            // the body ignore in-place turns.
+            float hmdForwardGame[3]{};
+            QuatRotate(qStage, hmdForwardStage, hmdForwardGame);
+            targetYaw = std::atan2(hmdForwardGame[1], hmdForwardGame[0]) * kRadToDeg;
+            haveTarget = true;
+        } else if (YawFromForward(forward, &targetYaw)) {
+            haveTarget = true;
+        }
         float yaw = state.yawDeg;
         bool yawClamped = false;
         if (!state.haveYaw) {
@@ -601,7 +650,6 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         const RestPose rest = RestPoseSnapshot();
         out->anchor.restFromAsset = rest.valid;
         const float yawRadians = out->anchor.bodyYawDeg * kDegToRad;
-        const float zAxis[3] = {0.0f, 0.0f, 1.0f};
         float qBody[4]{};
         QuatFromAxisAngle(zAxis, yawRadians, qBody);
         float rotatedHead[3]{};
@@ -614,43 +662,6 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         TransformPoint(out->bodyToWorld, rest.hips, out->anchor.hips);
         TransformPoint(out->bodyToWorld, rest.spine, out->anchor.spine);
         TransformPoint(out->bodyToWorld, rest.chest, out->anchor.chest);
-
-        // 4b. Stage registration: align the player's physical forward with the
-        // game camera forward. Without this the stage is assumed to be Jin's
-        // frame, so every grip target lands rotated by the camera heading (the
-        // ~90 degree "arms across the body" error).
-        if (!state.haveRegistration && hmdTracked && source != AnchorSource::HmdOnly) {
-            float hmdForwardStage[3]{};
-            const float localForward[3] = {0.0f, 0.0f, -1.0f};
-            QuatRotate(qHmd, localForward, hmdForwardStage);
-            float hmdForwardGame[3]{};
-            StageDirectionToGame(hmdForwardStage, hmdForwardGame);
-            const float beta = std::atan2(hmdForwardGame[1], hmdForwardGame[0]) * kRadToDeg;
-            const float theta = std::atan2(forward[1], forward[0]) * kRadToDeg;
-            state.registrationYawDeg = WrapDegrees(theta - beta);
-            state.haveRegistration = true;
-            std::memcpy(state.registrationEye, eyePosition, sizeof(state.registrationEye));
-            Log("proxyinput: stage registration yaw=%.1f deg (camera=%.1f hmd=%.1f)",
-                state.registrationYawDeg, theta, beta);
-        } else if (state.haveRegistration && source != AnchorSource::HmdOnly) {
-            // A menu/gameplay/save transition teleports the camera; the world
-            // heading changed, so re-register instead of carrying the old yaw.
-            const float dx = eyePosition[0] - state.registrationEye[0];
-            const float dy = eyePosition[1] - state.registrationEye[1];
-            const float dz = eyePosition[2] - state.registrationEye[2];
-            if (dx * dx + dy * dy + dz * dz > 200.0f * 200.0f) {
-                state.haveRegistration = false;
-            }
-        }
-        float qStage[4]{};
-        if (state.haveRegistration) {
-            float qRegistration[4]{};
-            QuatFromAxisAngle(zAxis, state.registrationYawDeg * kDegToRad, qRegistration);
-            QuatMultiply(qRegistration, qA, qStage);  // apply qA, then the yaw
-            out->registrationYawDeg = state.registrationYawDeg;
-        } else {
-            std::memcpy(qStage, qA, sizeof(qStage));
-        }
 
         // 5. Stage placement: the current HMD maps to the eye anchor (translation
         // only placement, so grips do not inherit head pitch/roll). The

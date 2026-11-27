@@ -436,6 +436,64 @@ tsv::proxypose::Vec3 RotateVector(const tsv::proxypose::Quat& q,
             v.z + q.w * tz + (q.x * ty - q.y * tx)};
 }
 
+tsv::proxypose::Quat AxisAngleQuat(const tsv::proxypose::Vec3& axis, float radians) {
+    const float half = radians * 0.5f;
+    const float s = std::sin(half);
+    return {axis.x * s, axis.y * s, axis.z * s, std::cos(half)};
+}
+
+// Shoulder follow: rotate the clavicle a fraction of the way toward the wrist
+// target so the shoulder girdle moves with the arm (docs/REVIEW-VRIK.md §6).
+// Without this the shoulder mesh stays put while the upper arm swings to the
+// hand. Clamped small so it cannot dislocate the girdle.
+void ApplyClavicleFollow(tsv::proxypose::Pose& pose, const tsv::proxypose::Skeleton& skeleton,
+                         int hand, const tsv::proxypose::Vec3& wrist) {
+    const uint32_t clavicle = hand == 0 ? tsv::proxypose::kLeftClavicle
+                                        : tsv::proxypose::kRightClavicle;
+    const uint32_t upper =
+        hand == 0 ? tsv::proxypose::kLeftUpperArm : tsv::proxypose::kRightUpperArm;
+    const auto parent = static_cast<uint32_t>(skeleton.bones[clavicle].parent);
+    if (parent >= skeleton.Count()) {
+        return;
+    }
+    const tsv::proxypose::Vec3 c = pose.Position(clavicle);
+    const tsv::proxypose::Vec3 s = pose.Position(upper);
+    tsv::proxypose::Vec3 cur = {s.x - c.x, s.y - c.y, s.z - c.z};
+    tsv::proxypose::Vec3 want = {wrist.x - c.x, wrist.y - c.y, wrist.z - c.z};
+    const float curLen = std::sqrt(cur.x * cur.x + cur.y * cur.y + cur.z * cur.z);
+    const float wantLen = std::sqrt(want.x * want.x + want.y * want.y + want.z * want.z);
+    if (curLen < 1.0e-4f || wantLen < 1.0e-4f) {
+        return;
+    }
+    cur = {cur.x / curLen, cur.y / curLen, cur.z / curLen};
+    want = {want.x / wantLen, want.y / wantLen, want.z / wantLen};
+    const float dot = cur.x * want.x + cur.y * want.y + cur.z * want.z;
+    if (dot > 0.9995f) {
+        return;
+    }
+    tsv::proxypose::Vec3 axis = {cur.y * want.z - cur.z * want.y,
+                                 cur.z * want.x - cur.x * want.z,
+                                 cur.x * want.y - cur.y * want.x};
+    const float axisLen = std::sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
+    if (axisLen < 1.0e-5f) {
+        return;
+    }
+    axis = {axis.x / axisLen, axis.y / axisLen, axis.z / axisLen};
+    float angle = std::acos(dot < -1.0f ? -1.0f : (dot > 1.0f ? 1.0f : dot)) * 0.30f;
+    const float kMaxFollow = 20.0f * 3.14159265f / 180.0f;
+    if (angle > kMaxFollow) {
+        angle = kMaxFollow;
+    }
+    const tsv::proxypose::Quat delta = AxisAngleQuat(axis, angle);
+    const tsv::proxypose::Quat world = pose.Rotation(clavicle);
+    const tsv::proxypose::Quat parentWorld = pose.Rotation(parent);
+    const tsv::proxypose::Quat newWorld = MultiplyQuat(delta, world);
+    const tsv::proxypose::Quat conjParent = {-parentWorld.x, -parentWorld.y, -parentWorld.z,
+                                             parentWorld.w};
+    pose.localQ[clavicle] = MultiplyQuat(conjParent, newWorld);
+    pose.Compose(skeleton);
+}
+
 void FormatMountText(const tsv::proxymount::HandMount& mount, char* out, size_t size) {
     if (!mount.valid) {
         std::snprintf(out, size, "default");
@@ -568,6 +626,10 @@ void UpdateSkinnedPose() {
         }
         wristTarget[hand] = wrist;
         wristValid[hand] = true;
+
+        // Move the shoulder girdle a fraction toward the hand before solving, so
+        // the clavicle/chest follow the arm instead of staying at the rest line.
+        ApplyClavicleFollow(g_pose, g_skeleton, hand, wrist);
 
         // Elbow pole with continuity (docs/REVIEW-VRIK.md §4.3): project a stable
         // anatomical hint, fall back to the previous pole through the projection
