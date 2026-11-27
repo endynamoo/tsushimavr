@@ -649,9 +649,10 @@ void UpdateSkinnedPose() {
         wristTarget[hand] = wrist;
         wristValid[hand] = true;
 
-        // Torso push-out: as the proxy torso yaws under stationary hands, a wrist
-        // target can sweep through the body and the solver folds the arm inward.
-        // Keep the target outside a simple torso capsule (body cm).
+        // Torso push-out (DISABLED — it made the arm behaviour worse; see
+        // docs/REVIEW-BODY-LAYER.md and the follow-up Kimi review). The real issue
+        // is the torso yaw rotating under stationary hands, not the solver.
+#if 0
         {
             constexpr float kTorsoRadiusCm = 20.0f;
             constexpr float kTorsoLowCm = 92.0f;
@@ -667,6 +668,7 @@ void UpdateSkinnedPose() {
                 }
             }
         }
+#endif
 
         // Move the shoulder girdle a fraction toward the hand before solving, so
         // the clavicle/chest follow the arm instead of staying at the rest line.
