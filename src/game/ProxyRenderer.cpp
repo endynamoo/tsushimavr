@@ -423,11 +423,16 @@ void UpdateSkinnedPose() {
         const pp::Vec3 wrist = {snapshot.gripBody[hand].position[0],
                                 snapshot.gripBody[hand].position[1],
                                 snapshot.gripBody[hand].position[2]};
+        const pp::Quat handWorld = {snapshot.gripBody[hand].orientation[0],
+                                    snapshot.gripBody[hand].orientation[1],
+                                    snapshot.gripBody[hand].orientation[2],
+                                    snapshot.gripBody[hand].orientation[3]};
         // Elbow pole: backward and down, biased outward per side so the arms bend
         // naturally instead of flipping through the torso.
         const float sideSign = hand == 0 ? 1.0f : -1.0f;
         const pp::Vec3 pole = {-1.0f, 0.4f * sideSign, -0.6f};
-        const pp::ArmResult result = pp::SolveArm(g_skeleton, g_pose, hand, wrist, pole);
+        const pp::ArmResult result =
+            pp::SolveArm(g_skeleton, g_pose, hand, wrist, pole, &handWorld);
         if (result.valid) {
             ++solved;
         }

@@ -179,6 +179,9 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **Hand orientation wired:** `SolveArm` now receives the controller's body-space
+  orientation as the hand target, so the wrist/palm can follow the controller
+  instead of inheriting the forearm rigidly (calibration still pending).
 
 - **Exact-build gate:** new `src/core/GameBuild.{h,cpp}` hashes the running
   `GhostOfTsushima.exe` (CNG SHA-256) and compares it with the pinned build
