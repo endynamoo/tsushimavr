@@ -162,6 +162,24 @@ has releases.
   safetyhook/Zydis/ViGEmClient/Ultimate ASI Loader, OpenXR-SDK, adapted
   methodology and the no-game-assets policy).
 
+- **Immersive projection fixed:** VDXR renders an identity-pose projection layer
+  as a virtual screen, which was the "floating rectangle" in gameplay. Mono now
+  submits the right-eye pose with one symmetric union FOV for both views (no
+  identity pose, no per-eye FOV mismatch), so the game reaches the lens edges
+  without doubled vision. Runtime acceptance is logged
+  (`xr: endFrame result=... layers=... projection=...`), and the view dump
+  (`xr: views=2 ... view0/view1 pose+fov`) confirms both eyes are located.
+- **World-anchored proxy body:** the stage registration translation is frozen at
+  the camera anchor (`hmdOrigin`) and `BodyOriginStage` maps the game camera into
+  stage space, so physical room-scale movement no longer drags the body; it moves
+  only with Jin. Verified in headset: the cyan body stays put when stepping
+  sideways.
+- **One body yaw frame:** `anchor.bodyYawDeg` is the single yaw used by the
+  anchor, basis, feet and IK; grips are transformed through `stageToBody`. Live
+  tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
+- **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
+  slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+
 - **Exact-build gate:** new `src/core/GameBuild.{h,cpp}` hashes the running
   `GhostOfTsushima.exe` (CNG SHA-256) and compares it with the pinned build
   `v1053.9.0623.1807` (`ED0931B6…`, 29,324,752 bytes). `Probe::Start` logs

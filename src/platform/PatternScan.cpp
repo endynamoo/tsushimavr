@@ -157,10 +157,12 @@ void LogMemorySample(const char* label, uintptr_t address, size_t size) {
 
 SafetyHookMid g_fovHook;
 std::atomic<float> g_currentFov{0.0f};
+std::atomic<uint64_t> g_currentFovTick{0};
 
 void OnFov(SafetyHookContext& ctx) {
     const float fovRadians = ctx.xmm6.f32[0];
     g_currentFov.store(fovRadians, std::memory_order_relaxed);
+    g_currentFovTick.store(GetTickCount64(), std::memory_order_relaxed);
     static uint64_t lastLog = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastLog < 1000) {
@@ -227,6 +229,10 @@ namespace tsv::patterns {
 
 float CurrentFov() {
     return g_currentFov.load(std::memory_order_relaxed);
+}
+
+unsigned long long CurrentFovTick() {
+    return g_currentFovTick.load(std::memory_order_relaxed);
 }
 
 }  // namespace tsv::patterns

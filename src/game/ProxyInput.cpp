@@ -5,7 +5,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "common/Log.h"
 #include "game/CameraProbe.h"
@@ -37,6 +39,65 @@ bool Finite4(const float v[4]) {
 
 float Length3(const float v[3]) {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+}
+
+// Directory of the game exe, for the live tuning files.
+const std::wstring& ExeDir() {
+    static std::wstring dir;
+    if (dir.empty()) {
+        wchar_t buffer[32768]{};
+        const DWORD length = GetModuleFileNameW(nullptr, buffer, ARRAYSIZE(buffer));
+        if (length > 0 && length < ARRAYSIZE(buffer)) {
+            dir.assign(buffer, length);
+            const size_t slash = dir.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) {
+                dir.resize(slash + 1);
+            }
+        }
+    }
+    return dir;
+}
+
+// Live asset-facing correction from body_yaw.txt (degrees, CCW about game +Z).
+// This is the mesh's rest facing only; stage registration is separate. Cached
+// once a second so tuning is smooth without per-latch file I/O.
+float BodyYawFileDegrees() {
+    static uint64_t lastCheck = 0;
+    static float degrees = 0.0f;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck < 1000) {
+        return degrees;
+    }
+    lastCheck = now;
+
+    const std::wstring path = ExeDir() + L"body_yaw.txt";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        if (degrees != 0.0f) {
+            degrees = 0.0f;
+            Log("proxyinput: body_yaw.txt removed, offset 0");
+        }
+        return degrees;
+    }
+    char buffer[128]{};
+    DWORD read = 0;
+    ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+    CloseHandle(file);
+
+    char* end = nullptr;
+    const float parsed = std::strtof(buffer, &end);
+    if (end == buffer || !std::isfinite(parsed)) {
+        return degrees;
+    }
+    float wrapped = parsed;
+    while (wrapped > 180.0f) wrapped -= 360.0f;
+    while (wrapped < -180.0f) wrapped += 360.0f;
+    if (std::fabs(wrapped - degrees) > 0.01f) {
+        degrees = wrapped;
+        Log("proxyinput: body_yaw.txt = %.1f deg", degrees);
+    }
+    return degrees;
 }
 
 float Dot3(const float a[3], const float b[3]) {
@@ -335,6 +396,12 @@ struct LatchState {
     float cameraEye[3] = {};
     bool haveHmdAtLoss = false;
     float hmdAtLoss[3] = {};
+    // Stage position of the HMD at the moment the stage registration was taken.
+    // The stage->game translation uses THIS, not the live HMD, so physical
+    // room-scale movement does not drag the world/body with it.
+    bool haveHmdOrigin = false;
+    float hmdOrigin[3] = {};
+    AnchorSource lastSource = AnchorSource::None;
     uint64_t lastTickMs = 0;
     uint32_t sequence = 0;
 };
@@ -494,12 +561,14 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         state.yawDeg = yaw;
         out->anchor.yawDeg = yaw;
         out->anchor.targetYawDeg = targetYaw;
+        out->anchor.bodyYawDeg =
+            WrapDegrees(yaw + kBodyYawOffsetDeg + BodyYawFileDegrees());
         out->anchor.yawClamped = yawClamped;
 
         // 4. Rest offsets: hips/spine/chest relative to the head anchor.
         const RestPose rest = RestPoseSnapshot();
         out->anchor.restFromAsset = rest.valid;
-        const float yawRadians = yaw * kDegToRad;
+        const float yawRadians = out->anchor.bodyYawDeg * kDegToRad;
         const float zAxis[3] = {0.0f, 0.0f, 1.0f};
         float qBody[4]{};
         QuatFromAxisAngle(zAxis, yawRadians, qBody);
@@ -515,10 +584,18 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         TransformPoint(out->bodyToWorld, rest.chest, out->anchor.chest);
 
         // 5. Stage placement: the current HMD maps to the eye anchor (translation
-        // only placement, so grips do not inherit head pitch/roll). Then body
-        // space is world space minus the anchor transform.
+        // only placement, so grips do not inherit head pitch/roll). The
+        // registration translation is taken from the HMD pose captured when the
+        // camera anchor was established, NOT the live HMD: physical room-scale
+        // movement must move the head inside the body, not the whole world.
+        if (!state.haveHmdOrigin || state.lastSource != source ||
+            source == AnchorSource::HmdOnly) {
+            std::memcpy(state.hmdOrigin, raw.hmdStageCm, sizeof(state.hmdOrigin));
+            state.haveHmdOrigin = true;
+        }
+        state.lastSource = source;
         float hmdGamePosition[3]{};
-        StageDirectionToGame(raw.hmdStageCm, hmdGamePosition);
+        StageDirectionToGame(state.hmdOrigin, hmdGamePosition);
         const float stageTranslation[3] = {eyePosition[0] - hmdGamePosition[0],
                                            eyePosition[1] - hmdGamePosition[1],
                                            eyePosition[2] - hmdGamePosition[2]};
@@ -527,6 +604,7 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         float worldToBody[16]{};
         MatRigidInverse(out->bodyToWorld, worldToBody);
         MatMultiply(stageToWorld, worldToBody, out->stageToBody);
+        std::memcpy(out->stageToWorld, stageToWorld, sizeof(stageToWorld));
 
         if (hmdTracked) {
             TransformPoint(stageToWorld, raw.hmdStageCm, out->hmdWorld.position);
@@ -562,25 +640,12 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
             QuatMultiply(out->gripBody[hand].orientation, qGripGame, temporary);
             std::memcpy(out->gripBody[hand].orientation, temporary, sizeof(temporary));
             std::memcpy(out->gripWorld[hand].orientation, qGripGame, sizeof(qGripGame));
-            // Head-relative grip: express the grip-to-HMD offset in body axes
-            // (headset forward -> body forward), independent of absolute camera
-            // yaw, then place it at the rest head. This makes "hand forward" move
-            // the arm forward regardless of which way Jin faces.
-            float gripDelta[3] = {raw.gripStageCm[hand][0] - raw.hmdStageCm[0],
-                                  raw.gripStageCm[hand][1] - raw.hmdStageCm[1],
-                                  raw.gripStageCm[hand][2] - raw.hmdStageCm[2]};
-            float bodyDelta[3]{};
-            StageDirectionToGame(gripDelta, bodyDelta);
-            const float ot = kBodyYawOffsetDeg * kDegToRad;
-            const float oc = std::cos(ot), os = std::sin(ot);
-            const float rx = bodyDelta[0] * oc - bodyDelta[1] * os;
-            const float ry = bodyDelta[0] * os + bodyDelta[1] * oc;
-            bodyDelta[0] = rx;
-            bodyDelta[1] = ry;
-            out->gripBody[hand].position[0] = rest.head[0] + bodyDelta[0];
-            out->gripBody[hand].position[1] = rest.head[1] + bodyDelta[1];
-            out->gripBody[hand].position[2] = rest.head[2] + bodyDelta[2];
-            TransformPoint(out->bodyToWorld, out->gripBody[hand].position,
+            // Body-space grip: stageToBody already carries the anchor, the
+            // filtered body yaw and the asset offset, so the hand target shares
+            // the skeleton/torso frame instead of being added in game axes.
+            TransformPoint(out->stageToBody, raw.gripStageCm[hand],
+                           out->gripBody[hand].position);
+            TransformPoint(stageToWorld, raw.gripStageCm[hand],
                            out->gripWorld[hand].position);
             out->gripBody[hand].valid = true;
             out->gripWorld[hand].valid = true;
@@ -751,7 +816,7 @@ bool LatestSnapshot(InputSnapshot* out) {
     return false;
 }
 
-bool BodyOriginMetres(float out[3]) {
+bool BodyOriginStage(float out[3]) {
     if (!out) {
         return false;
     }
@@ -759,21 +824,28 @@ bool BodyOriginMetres(float out[3]) {
     if (!LatestSnapshot(&snapshot) || !snapshot.anchor.valid) {
         return false;
     }
-    // The renderer works in OpenXR LOCAL (stage) metres where the HMD is near the
-    // origin, NOT absolute game-world coordinates. Return the feet offset relative
-    // to the eye/HMD: offset_game = -rotateZ(bodyYaw) * restHead (cm, Z-up), then
-    // map game axes -> stage axes (game +X -> stage -Z, +Y -> -X, +Z -> +Y).
+    // Absolute feet position: map the game camera eye into stage space through
+    // the frozen registration, then add the head->feet offset rotated by the body
+    // yaw. Because the registration translation is frozen at calibration, this
+    // does not follow physical room-scale movement; it moves with the game camera.
+    float worldToStage[16]{};
+    MatRigidInverse(snapshot.stageToWorld, worldToStage);
+    float eyeStage[3]{};
+    TransformPoint(worldToStage, snapshot.anchor.eye.position, eyeStage);
+
     const RestPose rest = RestPoseSnapshot();
-    const float yawRadians = (snapshot.anchor.targetYawDeg + kBodyYawOffsetDeg) * kDegToRad;
+    const float yawRadians = snapshot.anchor.bodyYawDeg * kDegToRad;
     const float zAxis[3] = {0.0f, 0.0f, 1.0f};
     float qBody[4]{};
     QuatFromAxisAngle(zAxis, yawRadians, qBody);
     float rotatedHead[3]{};
     QuatRotate(qBody, rest.head, rotatedHead);
     const float gameOffset[3] = {-rotatedHead[0], -rotatedHead[1], -rotatedHead[2]};
-    out[0] = -gameOffset[1] / kMetresToCentimetres;  // stage X = -game Y
-    out[1] = gameOffset[2] / kMetresToCentimetres;   // stage Y =  game Z (up)
-    out[2] = -gameOffset[0] / kMetresToCentimetres;  // stage Z = -game X
+    const float offsetStage[3] = {-gameOffset[1], gameOffset[2], -gameOffset[0]};
+
+    for (int i = 0; i < 3; ++i) {
+        out[i] = (eyeStage[i] + offsetStage[i]) / kMetresToCentimetres;
+    }
     return true;
 }
 
@@ -787,7 +859,7 @@ bool BodyBasisStage(float forward[3], float left[3], float up[3]) {
     }
     // Body axes in game cm at yaw θ: forward=(cosθ,sinθ,0), left=(-sinθ,cosθ,0),
     // up=(0,0,1). Map game->stage (stageX=-gameY, stageY=gameZ, stageZ=-gameX).
-    const float t = (snapshot.anchor.targetYawDeg + kBodyYawOffsetDeg) * kDegToRad;
+    const float t = snapshot.anchor.bodyYawDeg * kDegToRad;
     const float c = std::cos(t), s = std::sin(t);
     forward[0] = -s; forward[1] = 0.0f; forward[2] = -c;
     left[0] = -c;    left[1] = 0.0f;    left[2] = s;

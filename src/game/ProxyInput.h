@@ -56,9 +56,10 @@ inline constexpr float kMaxAnchorYawStepDegrees = 30.0f;
 inline constexpr float kMaxAnchorCoordinateCm = 1.0e6f;
 
 // The extracted body mesh's intrinsic facing is 90 deg clockwise from the
-// camera-forward frame; apply this yaw offset to the body basis, the feet
-// offset and the grip->body mapping so the whole body rotates together.
-inline constexpr float kBodyYawOffsetDeg = -90.0f;
+// camera-forward frame. Applied ONCE to the body yaw (anchor/bodyToWorld/
+// stageToBody), never per consumer. Set to 0 when the asset is authored facing
+// +X; the mesh and the IK frame must always share one yaw.
+inline constexpr float kBodyYawOffsetDeg = 0.0f;
 
 // A pose in game/body centimetres. Orientation is (x, y, z, w), active,
 // right-handed, q1 * q2 applies q2 first. HMD and grip orientations keep the
@@ -88,6 +89,8 @@ struct Anchor {
     float viewSign = 0.0f;    // +1 eye third triple was forward, -1 backward
     float yawDeg = 0.0f;      // low-passed body yaw about game +Z
     float targetYawDeg = 0.0f;
+    float bodyYawDeg = 0.0f;  // yawDeg + kBodyYawOffsetDeg, the one frame all
+                              // body consumers (anchor, basis, feet, IK) use
     float ground[3] = {};     // proxy body origin (feet) in game cm
     float hips[3] = {};
     float spine[3] = {};
@@ -110,6 +113,7 @@ struct InputSnapshot {
     Anchor anchor;
     float stageToBody[16] = {};  // row-vector cm, v' = v * M
     float bodyToWorld[16] = {};  // row-vector cm, v' = v * M
+    float stageToWorld[16] = {}; // row-vector cm, v' = v * M (frozen HMD origin)
     bool valid = false;          // head anchor and HMD both usable
 };
 
@@ -123,10 +127,12 @@ bool Snapshot(InputSnapshot* out);
 // called at the end of the game's pose-copy hook). Returns out->valid.
 bool LatestSnapshot(InputSnapshot* out);
 
-// Feet offset relative to the eye/HMD in OpenXR LOCAL (stage) metres, for
-// ProxyRenderer::Draw. Add it to the HMD position to place the body at Jin.
-// (Not absolute game-world coordinates.) Returns false until a valid anchor exists.
-bool BodyOriginMetres(float out[3]);
+// Absolute proxy-body feet position in OpenXR stage metres (Y-up), computed
+// from the game camera mapped through the frozen stage registration. Unlike a
+// head-relative offset this does not follow physical room-scale movement; it
+// moves only when the game camera/Jin moves. Returns false until a valid
+// anchor exists.
+bool BodyOriginStage(float out[3]);
 
 // Body axes (forward/left/up) in OpenXR stage space from the camera-anchor yaw,
 // so the proxy faces Jin and stays aligned as he turns. Returns false until a

@@ -1028,28 +1028,48 @@ bool PanelMode() {
 bool FirstPersonMode() {
     static uint64_t lastCheck = 0;
     static bool mode = false;
+    static bool haveLogged = false;
+    static int lastReason = -1;
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 500) {
         lastCheck = now;
         const bool forced = g_projectionMode.load(std::memory_order_relaxed) ||
                             GetFileAttributesW((g_exeDir + L"projection_on.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES ||
+                            GetFileAttributesW((g_exeDir + L"proj_test.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
+        const bool cutscene = CutsceneMode();
+
+        tsv::proxy::InputSnapshot snapshot{};
+        bool gameplay = false;
+        float distance = 0.0f;
+        if (tsv::proxy::LatestSnapshot(&snapshot) && snapshot.anchor.valid) {
+            const float* h = snapshot.anchor.eye.position;
+            const float dx = h[0] - 5945.8f, dy = h[1] - 3781.3f, dz = h[2] - 17270.8f;
+            distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            gameplay = distance > 100.0f;
+        }
+
+        int reason = 0;
         if (forced) {
             mode = true;
-        } else if (!g_sessionFocused.load(std::memory_order_relaxed) || CutsceneMode()) {
-            // Paused (unfocused) or cinematic: fall back to the flat quad.
+            reason = 0;
+        } else if (cutscene) {
             mode = false;
+            reason = 1;
+        } else if (gameplay) {
+            mode = true;
+            reason = 2;
         } else {
-            // Auto: immersive projection once in gameplay. The main menu uses a
-            // fixed cinematic camera; a player-position anchor means gameplay.
-            tsv::proxy::InputSnapshot snapshot{};
-            bool gameplay = false;
-            if (tsv::proxy::LatestSnapshot(&snapshot) && snapshot.anchor.valid) {
-                const float* h = snapshot.anchor.eye.position;
-                const float dx = h[0] - 5945.8f, dy = h[1] - 3781.3f, dz = h[2] - 17270.8f;
-                gameplay = (dx * dx + dy * dy + dz * dz) > 100.0f * 100.0f;
-            }
-            mode = gameplay;
+            mode = false;
+            reason = 3;
+        }
+        if (!haveLogged || reason != lastReason) {
+            haveLogged = true;
+            lastReason = reason;
+            static const char* kReasons[] = {"forced", "cutscene", "gameplay", "menu"};
+            Log("xr: layer %s (%s anchorDist=%.0fcm)", mode ? "projection" : "quad",
+                kReasons[reason], distance);
         }
     }
     return mode;
@@ -1057,11 +1077,42 @@ bool FirstPersonMode() {
 
 bool CutsceneMode() {
     const float fov = patterns::CurrentFov();
-    return xr::CutsceneDetected() || (fov > 0.01f && fov < 0.75f);
+    const uint64_t fovTick = patterns::CurrentFovTick();
+    const bool fovFresh = fovTick != 0 && GetTickCount64() - fovTick <= 1000;
+    return xr::CutsceneDetected() || (fovFresh && fov > 0.01f && fov < 0.75f);
 }
 
-bool DebugOverlay() {
+// Diagnostic: proj_test.txt fills the projection layer with solid per-eye
+// colours and skips the game blit, so "full field" vs "rectangle" is
+// unambiguous in the headset.
+bool ProjectionTest() {
     static uint64_t lastCheck = 0;
+    static bool mode = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        mode = GetFileAttributesW((g_exeDir + L"proj_test.txt").c_str()) !=
+               INVALID_FILE_ATTRIBUTES;
+    }
+    return mode;
+}
+
+// Diagnostic: proj_slice1.txt submits array slice 1 to both eyes with real
+// per-eye poses. If both eyes then show the same image, slice 0 is the problem;
+// if the left stays black, the runtime's left-eye path is at fault.
+bool ProjectionSliceOne() {
+    static uint64_t lastCheck = 0;
+    static bool mode = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        mode = GetFileAttributesW((g_exeDir + L"proj_slice1.txt").c_str()) !=
+               INVALID_FILE_ATTRIBUTES;
+    }
+    return mode;
+}
+
+bool DebugOverlay() {    static uint64_t lastCheck = 0;
     static bool mode = false;
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
@@ -2002,6 +2053,12 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += (imageIndex * g_swapchainArraySize + eye) * g_rtvSize;
         const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        if (ProjectionTest()) {
+            const float testColor[4] = {eye == 0 ? 1.0f : 0.0f, 0.0f,
+                                        eye == 0 ? 0.0f : 1.0f, 1.0f};
+            g_list->ClearRenderTargetView(rtv, testColor, 0, nullptr);
+            continue;
+        }
         g_list->ClearRenderTargetView(rtv, clearColor, 0, nullptr);
         if (panel) {
             const float background[4] = {0.02f, 0.02f, 0.03f, 1.0f};
@@ -2068,24 +2125,21 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                        std::tan(overlayView.fov.angleRight), std::tan(overlayView.fov.angleDown),
                        std::tan(overlayView.fov.angleUp), g_swapchainWidth, g_swapchainHeight);
             }
-            if (proxyrender::Enabled(g_exeDir)) {
+            // The proxy body is first-person content: it is only correct when the
+            // game image is submitted through the projection layer. Inside the
+            // world-pinned quad it would be projected with the headset frustum
+            // onto a narrow virtual screen (the "pancake" look), so skip it there.
+            if (proxyrender::Enabled(g_exeDir) && FirstPersonMode()) {
                 const XrPosef& proxyPose = overlayView.pose;
                 const float proxyPosition[3] = {proxyPose.position.x, proxyPose.position.y,
                                                 proxyPose.position.z};
                 const float proxyOrientation[4] = {
                     proxyPose.orientation.x, proxyPose.orientation.y,
                     proxyPose.orientation.z, proxyPose.orientation.w};
-                // Feet offset relative to the HMD (stage metres) from the pose-path
-                // anchor; add it to the eye position so the body sits at Jin, not in
-                // absolute game-world coordinates. Fall back to debug placement.
-                float bodyOffset[3]{};
-                const bool haveAnchor = proxy::BodyOriginMetres(bodyOffset);
+                // Absolute body feet in stage metres, driven by the game camera
+                // through the frozen registration (not by the live HMD position).
                 float bodyAnchor[3]{};
-                if (haveAnchor) {
-                    for (int i = 0; i < 3; ++i) {
-                        bodyAnchor[i] = proxyPosition[i] + bodyOffset[i];
-                    }
-                }
+                const bool haveAnchor = proxy::BodyOriginStage(bodyAnchor);
                 proxyrender::Draw(g_list, proxyPosition, proxyOrientation,
                                   std::tan(overlayView.fov.angleLeft),
                                   std::tan(overlayView.fov.angleRight),
@@ -2380,6 +2434,22 @@ void ThreadMain() {
                                               &viewCount, views);
         if (XR_SUCCEEDED(locate) && viewCount > 0 &&
             (viewState.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
+            static bool dumpedViews = false;
+            if (!dumpedViews) {
+                dumpedViews = true;
+                Log("xr: views=%u flags=0x%llX", viewCount,
+                    static_cast<unsigned long long>(viewState.viewStateFlags));
+                for (uint32_t v = 0; v < viewCount && v < 2; ++v) {
+                    const XrView& view = views[v];
+                    Log("xr: view%u p=(%.3f,%.3f,%.3f) q=(%.3f,%.3f,%.3f,%.3f) "
+                        "fov=(%.3f,%.3f,%.3f,%.3f)",
+                        v, view.pose.position.x, view.pose.position.y, view.pose.position.z,
+                        view.pose.orientation.x, view.pose.orientation.y,
+                        view.pose.orientation.z, view.pose.orientation.w,
+                        view.fov.angleLeft, view.fov.angleRight, view.fov.angleDown,
+                        view.fov.angleUp);
+                }
+            }
             XrQuaternionf q = views[0].pose.orientation;
             const float length = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
             if (length > 1.0e-5f) {
@@ -2418,18 +2488,35 @@ void ThreadMain() {
         if (rendered) {
             const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
             const bool panelView = PanelMode();
+            const bool projTest = ProjectionTest();
+            const bool sliceOne = ProjectionSliceOne();
             for (uint32_t eye = 0; eye < viewCount && eye < 2; ++eye) {
-                const uint32_t sourceEye = stereo ? eye : 1;
-                if (!stereo && !panelView) {
-                    // Fullscreen gameplay: the game camera is already driven by
-                    // the HMD yaw. Submit an identity view pose so the compositor
-                    // does not apply the head rotation a second time.
-                    projectionViews[eye].pose = {{0.0f, 0.0f, 0.0f, 1.0f},
-                                                 {0.0f, 0.0f, 0.0f}};
+                // Test mode uses real per-eye poses/slices so a full-field red/blue
+                // result proves projection transport, not a mono quirk.
+                const uint32_t sourceEye =
+                    sliceOne ? 1u : ((stereo || projTest) ? eye : 1u);
+                if (!stereo && !panelView && !projTest && !sliceOne) {
+                    // Mono: present the right-eye image with the right-eye pose
+                    // and FOV in BOTH views. Never use an identity pose here —
+                    // VDXR renders an identity-pose projection as a screen.
+                    projectionViews[eye].pose = views[1].pose;
                 } else {
                     projectionViews[eye].pose = views[sourceEye].pose;
                 }
-                projectionViews[eye].fov = views[sourceEye].fov;
+                // Mono: same right-eye pose for both views and one symmetric
+                // union FOV. Per-eye FOVs with a shared image create a horizontal
+                // disparity that grows toward the edge (doubled vision).
+                const bool mono = !stereo && !panelView && !projTest && !sliceOne;
+                if (mono) {
+                    XrFovf unionFov = views[1].fov;
+                    unionFov.angleLeft = std::min(views[0].fov.angleLeft, views[1].fov.angleLeft);
+                    unionFov.angleRight = std::max(views[0].fov.angleRight, views[1].fov.angleRight);
+                    unionFov.angleDown = std::min(views[0].fov.angleDown, views[1].fov.angleDown);
+                    unionFov.angleUp = std::max(views[0].fov.angleUp, views[1].fov.angleUp);
+                    projectionViews[eye].fov = unionFov;
+                } else {
+                    projectionViews[eye].fov = views[sourceEye].fov;
+                }
                 projectionViews[eye].subImage.swapchain = g_swapchain;
                 projectionViews[eye].subImage.imageRect.offset = {0, 0};
                 projectionViews[eye].subImage.imageRect.extent = {
@@ -2499,7 +2586,18 @@ void ThreadMain() {
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount = rendered ? (firstPerson ? 1u : (stereo ? 2u : 1u)) : 0u;
         endInfo.layers = rendered ? (firstPerson ? &firstPersonLayer : layers) : nullptr;
-        xrEndFrame(g_session, &endInfo);
+        const XrResult endResult = xrEndFrame(g_session, &endInfo);
+        static XrResult lastEndResult = XR_SUCCESS;
+        static uint32_t lastEndLayerCount = 0xFFFFFFFFu;
+        static bool lastEndProjection = false;
+        if (endResult != lastEndResult || endInfo.layerCount != lastEndLayerCount ||
+            firstPerson != lastEndProjection) {
+            lastEndResult = endResult;
+            lastEndLayerCount = endInfo.layerCount;
+            lastEndProjection = firstPerson;
+            Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
+                endInfo.layerCount, firstPerson ? 1 : 0);
+        }
 
         static LARGE_INTEGER frequency{};
         static LARGE_INTEGER lastCounter{};
