@@ -674,8 +674,12 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
             state.haveHmdOrigin = true;
         }
         state.lastSource = source;
+        // Live-HMD policy: the LIVE HMD stage pose maps exactly onto the current
+        // eye anchor through the registered rotation qStage. Using the frozen
+        // H0 here (or only the axis permutation) omits the registration pivot and
+        // splits the IK frame from the render frame (docs/REVIEW-VRIK-2.md §1.2).
         float hmdGamePosition[3]{};
-        StageDirectionToGame(state.hmdOrigin, hmdGamePosition);
+        QuatRotate(qStage, raw.hmdStageCm, hmdGamePosition);
         const float stageTranslation[3] = {eyePosition[0] - hmdGamePosition[0],
                                            eyePosition[1] - hmdGamePosition[1],
                                            eyePosition[2] - hmdGamePosition[2]};
@@ -904,19 +908,13 @@ bool BodyOriginStage(float out[3]) {
     if (!LatestSnapshot(&snapshot) || !snapshot.anchor.valid) {
         return false;
     }
-    // First-person body root: follow the LIVE HMD position (room-scale), with the
-    // feet offset taken from the game anchor (ground - eye). This keeps the body
-    // under the player as they physically move, while game locomotion shifts the
-    // offset through the anchor.
-    const float eyeStageCm[3] = {snapshot.hmdStageCm[0], snapshot.hmdStageCm[1],
-                                 snapshot.hmdStageCm[2]};
-    const float offsetGame[3] = {snapshot.anchor.ground[0] - snapshot.anchor.eye.position[0],
-                                 snapshot.anchor.ground[1] - snapshot.anchor.eye.position[1],
-                                 snapshot.anchor.ground[2] - snapshot.anchor.eye.position[2]};
-    const float offsetStage[3] = {-offsetGame[1], offsetGame[2], -offsetGame[0]};
-
+    // Exact render transform: the body origin is the image of body (0,0,0) under
+    // inverse(stageToBody), so the drawn body and the IK targets share one frame
+    // (docs/REVIEW-VRIK-2.md §3, Patch 2).
+    float bodyToStage[16]{};
+    MatRigidInverse(snapshot.stageToBody, bodyToStage);
     for (int i = 0; i < 3; ++i) {
-        out[i] = (eyeStageCm[i] + offsetStage[i]) / kMetresToCentimetres;
+        out[i] = bodyToStage[12 + i] / kMetresToCentimetres;
     }
     return true;
 }
@@ -929,27 +927,19 @@ bool BodyBasisStage(float forward[3], float left[3], float up[3]) {
     if (!LatestSnapshot(&snapshot) || !snapshot.anchor.valid) {
         return false;
     }
-    // Body axes in game cm at yaw θ: forward=(cosθ,sinθ,0), left=(-sinθ,cosθ,0),
-    // up=(0,0,1). Map game->stage (stageX=-gameY, stageY=gameZ, stageZ=-gameX).
-    const float t = snapshot.anchor.bodyYawDeg * kDegToRad;
-    const float c = std::cos(t), s = std::sin(t);
-    forward[0] = -s; forward[1] = 0.0f; forward[2] = -c;
-    left[0] = -c;    left[1] = 0.0f;    left[2] = s;
-    up[0] = 0.0f;    up[1] = 1.0f;      up[2] = 0.0f;
-
-    // Undo the stage registration so the basis matches stageToWorld (which now
-    // includes the registration yaw). Stage +Y is game +Z, so this is a yaw
-    // about stage +Y by -registration.
-    const float reg = -snapshot.registrationYawDeg * kDegToRad;
-    const float rc = std::cos(reg), rs = std::sin(reg);
-    auto rotateStageY = [&](float v[3]) {
-        const float x = v[0];
-        const float z = v[2];
-        v[0] = x * rc + z * rs;
-        v[2] = -x * rs + z * rc;
-    };
-    rotateStageY(forward);
-    rotateStageY(left);
+    // Derive the render basis from the same inverse(stageToBody) the origin uses.
+    // Row 0/1/2 are the images of body +X/+Y/+Z in stage space.
+    float bodyToStage[16]{};
+    MatRigidInverse(snapshot.stageToBody, bodyToStage);
+    forward[0] = bodyToStage[0];
+    forward[1] = bodyToStage[1];
+    forward[2] = bodyToStage[2];
+    left[0] = bodyToStage[4];
+    left[1] = bodyToStage[5];
+    left[2] = bodyToStage[6];
+    up[0] = bodyToStage[8];
+    up[1] = bodyToStage[9];
+    up[2] = bodyToStage[10];
     return true;
 }
 
@@ -1146,6 +1136,12 @@ bool SelfTest() {
     MakeEyePose(180.0f, eyePosition, &flipped);
     flipped.eyeTickMs = flipped.tickMs;
     flipped.hmdTickMs = flipped.tickMs;
+    // Body yaw now follows the physical HMD heading, so the test must turn the
+    // HMD too: 180 degrees about stage +Y maps to 180 degrees of game yaw.
+    flipped.hmdOrientation[0] = 0.0f;
+    flipped.hmdOrientation[1] = 1.0f;
+    flipped.hmdOrientation[2] = 0.0f;
+    flipped.hmdOrientation[3] = 0.0f;
     Latch(flipped, 1.0f / 90.0f, clampState, &clampSnapshot);
     Check(&context, clampSnapshot.anchor.yawClamped, "yaw clamp flag");
     Check(&context,

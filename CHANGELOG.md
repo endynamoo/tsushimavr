@@ -179,11 +179,17 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **Unified body/IK transform (REVIEW-VRIK-2):** stage placement now uses the
+  live HMD rotated by the registered `qStage` and maps it exactly onto the eye
+  anchor; the renderer derives its origin and basis from
+  `inverse(stageToBody)` instead of an independent live-HMD + axis-permutation
+  reconstruction. This removes the yaw-dependent hand displacement (36–51 cm in
+  the reviewer's reproduction) that pushed hands into the torso through a band of
+  theta. The input self-test's clamp case now turns the HMD as well as the eye.
 - **Shoulder skin retarget:** 78 shoulder-cap vertices (within 22 cm of the
   clavicle head, including the upper-arm twist children) now bind to the
   clavicle instead of the upper arm, so the shoulder line follows the torso
-  rather than the hand when the torso yaws. A torso capsule push-out keeps wrist
-  targets out of the body while it turns.
+  rather than the hand when the torso yaws.
 - **Clavicle follow (disabled):** each clavicle could rotate a clamped 30% toward
   the wrist target; disabled after the shoulder reweight because it pulled the
   shoulder cap toward the hand instead of the torso.
