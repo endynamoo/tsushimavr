@@ -1,5 +1,9 @@
 # Tsushima VR
 
+> **Development build — not a user release.** This repository is pre-alpha source
+> for contributors. There is no installable testing build yet; if you are a player
+> who wants to try the mod, please wait and watch the repository for a release.
+
 A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC) — not a camera
 hack bolted onto a flat game, but a rework built around tracked hands, a real body,
 physical steel, and a physical bow.

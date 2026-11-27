@@ -179,6 +179,9 @@ has releases.
   tuning via `body_yaw.txt` (degrees, CCW about game +Z) for the asset facing.
 - **Diagnostics:** red/blue full-field projection test (`proj_test.txt`), shared
   slice test (`proj_slice1.txt`) and per-view pose/FOV dump.
+- **Development-build notice:** README opens with a clear "not a user release —
+  pre-alpha source for contributors; please wait for a release" banner, and the
+  GitHub description/topics say the same.
 - **Hand orientation wired:** `SolveArm` now receives the controller's body-space
   orientation as the hand target, so the wrist/palm can follow the controller
   instead of inheriting the forearm rigidly (calibration still pending).
