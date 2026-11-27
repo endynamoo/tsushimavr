@@ -12,15 +12,18 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "common/Log.h"
+#include "game/HandMount.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyPose.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::proxyrender {
 namespace {
@@ -60,6 +63,11 @@ uint32_t g_lastPoseSequence = 0;
 tsv::proxypose::Vec3 g_polePrev[2] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 bool g_poleValid[2] = {false, false};
 bool g_firstArticulated = false;
+
+// XR session focus counter. A desktop/headset round-trip bumps it and
+// invalidates the tracking origin: all cached pose/pole state must restart.
+uint64_t g_lastSessionEpoch = 0;
+uint64_t g_lastGripRejectLog[2] = {0, 0};
 
 // Latched on the first draw so both eyes project the same world-space body.
 // A supplied worldAnchor overrides the position on every call.
@@ -399,12 +407,71 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring&
 // Drive the proxy skeleton from the live grip/HMD snapshot and CPU-skin the mesh
 // into g_soup. Runs once per input frame (both eyes reuse the posed soup). When
 // inputs are absent the body stays at rest. Pure proxy math: no game palette.
+
+// Small local quaternion helpers: (x, y, z, w), active, q1 * q2 applies q2
+// first. ProxyPose has no public free functions for these.
+tsv::proxypose::Quat MultiplyQuat(const tsv::proxypose::Quat& a,
+                                  const tsv::proxypose::Quat& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+            a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+tsv::proxypose::Quat NormalizeQuat(const tsv::proxypose::Quat& q) {
+    const float length = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!(length > 1.0e-6f) || !std::isfinite(length)) {
+        return {};
+    }
+    return {q.x / length, q.y / length, q.z / length, q.w / length};
+}
+
+tsv::proxypose::Vec3 RotateVector(const tsv::proxypose::Quat& q,
+                                  const tsv::proxypose::Vec3& v) {
+    const float tx = 2.0f * (q.y * v.z - q.z * v.y);
+    const float ty = 2.0f * (q.z * v.x - q.x * v.z);
+    const float tz = 2.0f * (q.x * v.y - q.y * v.x);
+    return {v.x + q.w * tx + (q.y * tz - q.z * ty),
+            v.y + q.w * ty + (q.z * tx - q.x * tz),
+            v.z + q.w * tz + (q.x * ty - q.y * tx)};
+}
+
+void FormatMountText(const tsv::proxymount::HandMount& mount, char* out, size_t size) {
+    if (!mount.valid) {
+        std::snprintf(out, size, "default");
+        return;
+    }
+    std::snprintf(out, size, "(t=%.2f,%.2f,%.2f q=%.3f,%.3f,%.3f,%.3f)", mount.translation[0],
+                  mount.translation[1], mount.translation[2], mount.rotation[0],
+                  mount.rotation[1], mount.rotation[2], mount.rotation[3]);
+}
+
 void UpdateSkinnedPose() {
     if (!g_skeletonReady) {
         return;
     }
+    tsv::proxymount::Update();
+
+    // A focus regain (desktop/headset round-trip) invalidates the XR origin and
+    // every pose derived from it. Reset the skeleton and pole cache, drop the
+    // sequence latch and skip this frame; the next fresh snapshot solves from
+    // rest instead of blending from a stale pose.
+    const uint64_t epoch = tsv::xr::SessionEpoch();
+    if (epoch != g_lastSessionEpoch) {
+        g_lastSessionEpoch = epoch;
+        g_lastPoseSequence = 0;
+        g_poleValid[0] = false;
+        g_poleValid[1] = false;
+        g_pose.ResetToRest(g_skeleton);
+        Log("proxy: xr epoch -> %llu (pose reset)",
+            static_cast<unsigned long long>(epoch));
+        return;
+    }
+    g_lastSessionEpoch = epoch;
+
     tsv::proxy::InputSnapshot snapshot{};
-    if (!tsv::proxy::LatestSnapshot(&snapshot) || snapshot.sequence == g_lastPoseSequence) {
+    if (!tsv::proxy::LatestSnapshot(&snapshot) || !snapshot.valid ||
+        snapshot.sequence == g_lastPoseSequence) {
         return;
     }
     g_lastPoseSequence = snapshot.sequence;
@@ -412,6 +479,26 @@ void UpdateSkinnedPose() {
 
     namespace pp = tsv::proxypose;
     g_pose.ResetToRest(g_skeleton);
+
+    // Hand-mount capture (docs/PROXY-INPUT.md "Mount calibration"). Sampling
+    // uses the rest pose, before any arm solve writes the skeleton.
+    if (tsv::proxymount::CaptureActive()) {
+        const pp::Vec3 restHand[2] = {g_pose.Position(pp::kLeftHand),
+                                      g_pose.Position(pp::kRightHand)};
+        const pp::Quat restHandQ[2] = {g_pose.Rotation(pp::kLeftHand),
+                                       g_pose.Rotation(pp::kRightHand)};
+        for (int hand = 0; hand < 2; ++hand) {
+            if (!snapshot.gripValid[hand]) {
+                continue;
+            }
+            const auto& grip = snapshot.gripBody[hand];
+            const float handPosition[3] = {restHand[hand].x, restHand[hand].y, restHand[hand].z};
+            const float handRotation[4] = {restHandQ[hand].x, restHandQ[hand].y,
+                                           restHandQ[hand].z, restHandQ[hand].w};
+            tsv::proxymount::CaptureFeed(hand, grip.position, grip.orientation, handPosition,
+                                         handRotation);
+        }
+    }
 
     // Baseline: the HMD head rotation has no neutral calibration yet and a
     // neutral pose requests a large clamped yaw/swing, which distorts the neck
@@ -426,14 +513,61 @@ void UpdateSkinnedPose() {
 #endif
 
     int solved = 0;
+    pp::Vec3 rawWrist[2]{};
+    pp::Vec3 wristTarget[2]{};
+    bool wristValid[2] = {false, false};
     for (int hand = 0; hand < 2; ++hand) {
         if (!snapshot.gripValid[hand]) {
             g_poleValid[hand] = false;
             continue;
         }
-        const pp::Vec3 wrist = {snapshot.gripBody[hand].position[0],
-                                snapshot.gripBody[hand].position[1],
-                                snapshot.gripBody[hand].position[2]};
+        rawWrist[hand] = {snapshot.gripBody[hand].position[0],
+                          snapshot.gripBody[hand].position[1],
+                          snapshot.gripBody[hand].position[2]};
+        pp::Vec3 wrist = rawWrist[hand];
+        pp::Quat handWorld{};
+        const pp::Quat* handWorldPtr = nullptr;
+
+        // Measured mount (docs/PROXY-INPUT.md): the wrist target is the raw
+        // grip origin plus the grip-frame offset of the hand-bone head, and the
+        // hand orientation is the grip frame mapped through the measured mount.
+        const tsv::proxymount::HandMount& mount = tsv::proxymount::Current(hand);
+        if (mount.valid) {
+            const pp::Quat gripQ = {snapshot.gripBody[hand].orientation[0],
+                                    snapshot.gripBody[hand].orientation[1],
+                                    snapshot.gripBody[hand].orientation[2],
+                                    snapshot.gripBody[hand].orientation[3]};
+            const pp::Vec3 offset = {mount.translation[0], mount.translation[1],
+                                     mount.translation[2]};
+            const pp::Vec3 rotated = RotateVector(gripQ, offset);
+            wrist.x += rotated.x;
+            wrist.y += rotated.y;
+            wrist.z += rotated.z;
+            const pp::Quat mountQ = {mount.rotation[0], mount.rotation[1], mount.rotation[2],
+                                     mount.rotation[3]};
+            handWorld = NormalizeQuat(MultiplyQuat(gripQ, mountQ));
+            handWorldPtr = &handWorld;
+        }
+
+        // Resume guard: a lost/recentered XR origin can yield one or two wild
+        // grip poses. Reject a wrist target farther than 150 cm from the head
+        // instead of folding the arm inside out.
+        const pp::Vec3 head = g_pose.Position(pp::kHead);
+        const float dx = wrist.x - head.x;
+        const float dy = wrist.y - head.y;
+        const float dz = wrist.z - head.z;
+        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!std::isfinite(distance) || distance > 150.0f) {
+            if (diagNow - g_lastGripRejectLog[hand] >= 1000) {
+                g_lastGripRejectLog[hand] = diagNow;
+                Log("proxy: grip rejected dist=%.1fcm hand=%s", distance,
+                    hand == 0 ? "L" : "R");
+            }
+            g_poleValid[hand] = false;
+            continue;
+        }
+        wristTarget[hand] = wrist;
+        wristValid[hand] = true;
 
         // Elbow pole with continuity (docs/REVIEW-VRIK.md §4.3): project a stable
         // anatomical hint, fall back to the previous pole through the projection
@@ -478,7 +612,7 @@ void UpdateSkinnedPose() {
         g_poleValid[hand] = true;
 
         const pp::ArmResult result =
-            pp::SolveArm(g_skeleton, g_pose, hand, wrist, perp, nullptr);
+            pp::SolveArm(g_skeleton, g_pose, hand, wrist, perp, handWorldPtr);
         if (result.valid) {
             ++solved;
         }
@@ -520,6 +654,30 @@ void UpdateSkinnedPose() {
                 "shoulder=(%.1f,%.1f,%.1f) hand=(%.1f,%.1f,%.1f) yaw=%.1f",
                 gb[0], gb[1], gb[2], gw[0], gw[1], gw[2], shoulder.x, shoulder.y, shoulder.z,
                 hand.x, hand.y, hand.z, snapshot.anchor.targetYawDeg);
+        }
+    }
+
+    // Mount visibility: the loaded offset/rotation and the wrist actually used
+    // versus the raw grip, once a second (docs/PROXY-INPUT.md "Mount calibration").
+    static uint64_t lastMountDiag = 0;
+    if (diagNow - lastMountDiag >= 1000) {
+        lastMountDiag = diagNow;
+        char left[96]{};
+        char right[96]{};
+        FormatMountText(tsv::proxymount::Current(0), left, sizeof(left));
+        FormatMountText(tsv::proxymount::Current(1), right, sizeof(right));
+        Log("proxy: mount L=%s R=%s", left, right);
+        if (wristValid[0] || wristValid[1]) {
+            Log("proxy: mount wrist L raw=(%.1f,%.1f,%.1f) target=(%.1f,%.1f,%.1f) "
+                "R raw=(%.1f,%.1f,%.1f) target=(%.1f,%.1f,%.1f)",
+                rawWrist[0].x, rawWrist[0].y, rawWrist[0].z,
+                wristValid[0] ? wristTarget[0].x : rawWrist[0].x,
+                wristValid[0] ? wristTarget[0].y : rawWrist[0].y,
+                wristValid[0] ? wristTarget[0].z : rawWrist[0].z, rawWrist[1].x,
+                rawWrist[1].y, rawWrist[1].z,
+                wristValid[1] ? wristTarget[1].x : rawWrist[1].x,
+                wristValid[1] ? wristTarget[1].y : rawWrist[1].y,
+                wristValid[1] ? wristTarget[1].z : rawWrist[1].z);
         }
     }
 }

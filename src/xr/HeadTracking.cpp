@@ -94,6 +94,7 @@ std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
 std::atomic<bool> g_sessionFocused{false};
+std::atomic<uint64_t> g_sessionEpoch{0};
 std::atomic<uint64_t> g_headPoseTick{0};           // GetTickCount64 at the last valid view
 std::atomic<bool> g_projectionMode{false};
 std::atomic<bool> g_letterbox{false};
@@ -2346,6 +2347,7 @@ void PumpEvents(bool& running, bool& beginSession) {
                     break;
                 case XR_SESSION_STATE_FOCUSED:
                     g_sessionFocused.store(true, std::memory_order_relaxed);
+                    g_sessionEpoch.fetch_add(1, std::memory_order_relaxed);
                     break;
                 case XR_SESSION_STATE_VISIBLE:
                 case XR_SESSION_STATE_SYNCHRONIZED:
@@ -2753,8 +2755,11 @@ uint64_t HandPoseTickMs(int hand) {
     return g_handPoseTick[hand].load(std::memory_order_relaxed);
 }
 
-bool CutsceneDetected() {
-    return g_letterbox.load(std::memory_order_relaxed);
+uint64_t SessionEpoch() {
+    return g_sessionEpoch.load(std::memory_order_relaxed);
+}
+
+bool CutsceneDetected() {    return g_letterbox.load(std::memory_order_relaxed);
 }
 
 }  // namespace tsv::xr

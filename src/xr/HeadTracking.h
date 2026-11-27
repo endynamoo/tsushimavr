@@ -22,6 +22,11 @@ uint64_t HeadPoseTickMs();
 uint64_t HandPoseTickMs(int hand);
 bool CutsceneDetected();
 
+// Monotonic counter: increments when the XR session gains focus. Consumers
+// (proxy input/pose) reset transient state on a change — recentering or a
+// desktop round-trip invalidates the tracking origin and any cached registration.
+uint64_t SessionEpoch();
+
 // AER stereoscopy: the game renders one eye per frame, alternating. The camera
 // hook offsets the camera by CurrentEye(), and the Present callback copies the
 // frame into that eye's texture.

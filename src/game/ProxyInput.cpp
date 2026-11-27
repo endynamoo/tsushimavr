@@ -403,6 +403,7 @@ struct LatchState {
     float hmdOrigin[3] = {};
     AnchorSource lastSource = AnchorSource::None;
     uint64_t lastTickMs = 0;
+    uint64_t lastEpoch = 0;
     uint32_t sequence = 0;
 };
 
@@ -430,6 +431,20 @@ bool PlausiblePosition(const float position[3]) {
 // The whole per-frame computation. Reads only `raw` and `state`; writes `out`
 // and the low-pass/anchor history in `state`.
 bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out) {
+    // A focus regain (desktop/headset round-trip, recenter) invalidates the XR
+    // tracking origin. Drop the cached stage origin and HMD-at-loss point so the
+    // placement re-registers without snapping the body: yaw and camera body
+    // position are deliberately kept. Fresh() rejects stale poses until the
+    // session publishes new ones.
+    const uint64_t epoch = xr::SessionEpoch();
+    if (state.lastEpoch != epoch) {
+        state.haveHmdOrigin = false;
+        state.haveHmdAtLoss = false;
+        Log("proxyinput: xr epoch -> %llu (re-anchor)",
+            static_cast<unsigned long long>(epoch));
+    }
+    state.lastEpoch = epoch;
+
     *out = InputSnapshot{};
     MatIdentity(out->bodyToWorld);
     MatIdentity(out->stageToBody);

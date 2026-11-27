@@ -201,6 +201,20 @@ has releases.
   camera hooks are skipped and the game continues flat. Verified live:
   `size=29324752 ... supported=1`.
 
+- **Grip -> hand mount calibration:** `src/game/HandMount.{h,cpp}` measures the
+  controller grip -> proxy hand-bone offset and rotation (median translation,
+  hemisphere-aligned mean quaternion) when `hand_mount_capture.txt` appears,
+  validates it (finite, `|translation| <= 15 cm`, quaternion length `> 0.5`) and
+  writes `hand_mount.txt` next to the game exe. `ProxyRenderer` applies the mount
+  to the wrist target and to `SolveArm`'s hand orientation, reloads the file when
+  its timestamp changes and logs the applied target. Protocol and file format are
+  in `docs/PROXY-INPUT.md`.
+- **XR session-resume guard:** a `SessionEpoch()` change re-registers the stage
+  origin without snapping body yaw (`proxyinput: xr epoch -> N (re-anchor)`),
+  resets the proxy pose/elbow-pole cache for one frame, and rejects a grip more
+  than 150 cm from the head (`proxy: grip rejected dist=...cm`), so a
+  desktop/headset round-trip no longer leaves the body mangled.
+
 ### Changed
 
 - **Final-render camera oracle, wider net:** the probe now records each
