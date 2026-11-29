@@ -1,0 +1,275 @@
+// Offline checks for the native arm solver (src/game/NativeArms.h).
+//
+//   build\bin\native_arms_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <vector>
+
+#include "game/NativeArms.h"
+
+using namespace tsv::nativearms;
+
+namespace {
+
+constexpr uint32_t kCount = 655;
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok, float value = 0.0f) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        if (g_failures <= 20) {
+            std::printf("FAIL %s value=%.5f\n", name, value);
+        }
+    }
+}
+
+float Distance(const float* a, const float* b) {
+    const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return std::sqrt(Dot(d, d));
+}
+
+float* At(std::vector<float>& joints, uint32_t joint) {
+    return joints.data() + joint * 16;
+}
+
+// Live values (2026-11-29) in Jin's root frame: position, then local X, Y, Z.
+struct Sample {
+    uint32_t joint;
+    float v[12];
+};
+const Sample kSamples[] = {
+    {499, {10.2f, 14.0f, 143.5f, -0.127f, 0.417f, -0.900f, -0.601f, -0.754f, -0.264f,
+           -0.789f, 0.507f, 0.346f}},
+    {505, {6.5f, 26.2f, 117.3f, 0.432f, -0.018f, -0.902f, -0.600f, -0.752f, -0.273f,
+           -0.673f, 0.659f, -0.336f}},
+    {513, {17.1f, 25.7f, 95.6f, 0.519f, -0.154f, -0.841f, -0.627f, -0.737f, -0.252f,
+           -0.581f, 0.658f, -0.479f}},
+    {546, {-0.2f, -20.7f, 144.3f, 0.251f, 0.344f, 0.905f, 0.367f, -0.899f, 0.240f,
+           0.895f, 0.272f, -0.352f}},
+    {553, {-7.6f, -30.7f, 117.9f, -0.344f, 0.116f, 0.932f, 0.368f, -0.897f, 0.247f,
+           0.864f, 0.427f, 0.266f}},
+    {561, {1.0f, -33.5f, 95.5f, -0.498f, -0.068f, 0.864f, 0.480f, -0.852f, 0.209f,
+           0.722f, 0.519f, 0.457f}},
+};
+
+std::vector<float> MakeSkeleton() {
+    std::vector<float> joints(kCount * 16, 0.0f);
+    for (uint32_t j = 0; j < kCount; ++j) {
+        float* m = At(joints, j);
+        m[0] = m[5] = m[10] = m[15] = 1.0f;
+        m[12] = static_cast<float>(j % 7);
+        m[14] = static_cast<float>(j % 11);
+    }
+    for (const Sample& s : kSamples) {
+        float* m = At(joints, s.joint);
+        for (int i = 0; i < 3; ++i) {
+            m[12 + i] = s.v[i];
+            m[i] = s.v[3 + i];
+            m[4 + i] = s.v[6 + i];
+            m[8 + i] = s.v[9 + i];
+        }
+    }
+    // Helpers and fingers: rigidly offset from the joint whose block they are in.
+    for (const ArmJoints& arm : kArms) {
+        for (uint32_t j = arm.upper + 1; j <= arm.last; ++j) {
+            const uint32_t owner =
+                j >= arm.hand ? arm.hand : (j >= arm.forearm ? arm.forearm : arm.upper);
+            if (j == owner) {
+                continue;
+            }
+            const float* parent = At(joints, owner);
+            float* m = At(joints, j);
+            std::memcpy(m, parent, 16 * sizeof(float));
+            const float k = static_cast<float>(j - owner);
+            for (int i = 0; i < 3; ++i) {
+                m[12 + i] += parent[i] * 0.4f * k + parent[4 + i] * 0.1f * k;
+            }
+        }
+    }
+    return joints;
+}
+
+void CheckRigid(const std::vector<float>& before, const std::vector<float>& after, int side) {
+    const ArmJoints& arm = kArms[side];
+    for (uint32_t j = 0; j < kCount; ++j) {
+        const float* a = before.data() + j * 16;
+        const float* b = after.data() + j * 16;
+        if (j < arm.upper || j > arm.last) {
+            Check("joints outside the arm untouched", std::memcmp(a, b, 64) == 0);
+            continue;
+        }
+        bool finite = true;
+        for (int i = 0; i < 16; ++i) {
+            finite = finite && std::isfinite(b[i]);
+        }
+        Check("finite", finite);
+        for (int r = 0; r < 3; ++r) {
+            Check("axis lengths kept",
+                  std::fabs(Dot(b + r * 4, b + r * 4) - Dot(a + r * 4, a + r * 4)) < 2.0e-3f);
+        }
+        float crossBefore[3], crossAfter[3];
+        Cross(a, a + 4, crossBefore);
+        Cross(b, b + 4, crossAfter);
+        Check("not mirrored", Dot(crossBefore, a + 8) * Dot(crossAfter, b + 8) > 0.0f);
+        const uint32_t owner =
+            j >= arm.hand ? arm.hand : (j >= arm.forearm ? arm.forearm : arm.upper);
+        const float error = Distance(a + 12, before.data() + owner * 16 + 12) -
+                            Distance(b + 12, after.data() + owner * 16 + 12);
+        Check("moves rigidly with its piece", std::fabs(error) < 0.02f, error);
+    }
+}
+
+}  // namespace
+
+int main() {
+    const std::vector<float> rest = MakeSkeleton();
+
+    // The solver's axis assumptions hold for the measured pose on both arms.
+    for (int side = 0; side < 2; ++side) {
+        const ArmJoints& arm = kArms[side];
+        const float* u = rest.data() + arm.upper * 16;
+        const float* f = rest.data() + arm.forearm * 16;
+        const float* h = rest.data() + arm.hand * 16;
+        float du[3], df[3], hinge[3];
+        for (int i = 0; i < 3; ++i) {
+            du[i] = f[12 + i] - u[12 + i];
+            df[i] = h[12 + i] - f[12 + i];
+        }
+        Cross(du, df, hinge);
+        Normalize(du);
+        Normalize(hinge);
+        const float sign = side == 0 ? 1.0f : -1.0f;
+        Check("bone axis", sign * Dot(du, u) > 0.99f, Dot(du, u));
+        Check("hinge axis", Dot(hinge, u + 4) > 0.99f, Dot(hinge, u + 4));
+    }
+
+    // Reachable and unreachable targets all around both shoulders.
+    for (int side = 0; side < 2; ++side) {
+        const ArmJoints& arm = kArms[side];
+        const float out = side == 0 ? 1.0f : -1.0f;
+        const float pole[3] = {-0.45f, 0.30f * out, -0.75f};
+        const float* shoulder = rest.data() + arm.upper * 16 + 12;
+        for (const float radius : {2.0f, 20.0f, 35.0f, 50.0f, 80.0f}) {
+            for (int yaw = 0; yaw < 12; ++yaw) {
+                for (int pitch = -2; pitch <= 2; ++pitch) {
+                    const float a = static_cast<float>(yaw) * 0.5236f;
+                    const float p = static_cast<float>(pitch) * 0.7f;
+                    const float dir[3] = {std::cos(p) * std::cos(a), std::cos(p) * std::sin(a),
+                                          std::sin(p)};
+                    HandTarget target{};
+                    for (int i = 0; i < 3; ++i) {
+                        target.wrist[i] = shoulder[i] + dir[i] * radius;
+                    }
+                    target.fingers[0] = 0.6f;
+                    target.fingers[2] = 0.8f;
+                    target.thumb[1] = 1.0f;
+                    std::vector<float> posed = rest;
+                    Check("solves", PoseArm(posed.data(), kCount, side, target, pole));
+                    CheckRigid(rest, posed, side);
+                    const float* u = At(posed, arm.upper);
+                    const float* f = At(posed, arm.forearm);
+                    const float* h = At(posed, arm.hand);
+                    Check("shoulder fixed", Distance(u + 12, shoulder) < 1.0e-3f);
+                    Check("upper length",
+                          std::fabs(Distance(u + 12, f + 12) -
+                                    Distance(shoulder, rest.data() + arm.forearm * 16 + 12)) <
+                              0.02f);
+                    Check("forearm length",
+                          std::fabs(Distance(f + 12, h + 12) -
+                                    Distance(rest.data() + arm.forearm * 16 + 12,
+                                             rest.data() + arm.hand * 16 + 12)) < 0.02f);
+                    if (radius >= 20.0f && radius <= 50.0f) {
+                        Check("wrist on target", Distance(h + 12, target.wrist) < 0.05f,
+                              Distance(h + 12, target.wrist));
+                    }
+                    // Fingers and thumb follow the controller on both hands.
+                    Check("fingers aligned", out * Dot(h, target.fingers) > 0.998f,
+                          out * Dot(h, target.fingers));
+                    Check("thumb aligned", -out * Dot(h + 8, target.thumb) > 0.998f,
+                          -out * Dot(h + 8, target.thumb));
+                    // The joints' own axes still describe the solved arm.
+                    float du[3], df[3], hinge[3];
+                    for (int i = 0; i < 3; ++i) {
+                        du[i] = f[12 + i] - u[12 + i];
+                        df[i] = h[12 + i] - f[12 + i];
+                    }
+                    Cross(du, df, hinge);
+                    Normalize(du);
+                    Check("bone axis kept", out * Dot(du, u) > 0.99f, out * Dot(du, u));
+                    if (Normalize(hinge)) {
+                        Check("elbow bends the right way", Dot(hinge, u + 4) > 0.99f,
+                              Dot(hinge, u + 4));
+                    }
+                }
+            }
+        }
+    }
+
+    // Asking for the current hand pose, with the elbow where it is, changes nothing.
+    for (int side = 0; side < 2; ++side) {
+        const ArmJoints& arm = kArms[side];
+        const float sign = side == 0 ? 1.0f : -1.0f;
+        HandTarget same{};
+        float pole[3];
+        for (int i = 0; i < 3; ++i) {
+            const float* h = rest.data() + arm.hand * 16;
+            same.wrist[i] = h[12 + i];
+            same.fingers[i] = sign * h[i];
+            same.thumb[i] = -sign * h[8 + i];
+            pole[i] = rest[arm.forearm * 16 + 12 + i] - rest[arm.upper * 16 + 12 + i];
+        }
+        std::vector<float> posed = rest;
+        Check("identity solves", PoseArm(posed.data(), kCount, side, same, pole));
+        float worst = 0.0f;
+        for (uint32_t j = arm.upper; j <= arm.last; ++j) {
+            worst = std::fmax(worst, Distance(At(posed, j) + 12, rest.data() + j * 16 + 12));
+        }
+        Check("identity keeps the pose", worst < 0.5f, worst);
+    }
+
+    // Grip frames. Thumb up, fingers forward: -Z is up, +X is right, so +Y is back.
+    // Game axes: forward +X, left +Y, up +Z.
+    const float position[3] = {0.0f, 0.0f, 0.0f};
+    const float gripX[3] = {0.0f, -1.0f, 0.0f};
+    const float gripZ[3] = {0.0f, 0.0f, -1.0f};
+    float gripY[3];
+    Cross(gripZ, gripX, gripY);
+    for (int side = 0; side < 2; ++side) {
+        const HandTarget t = TargetFromGrip(side, position, gripX, gripY, gripZ, 7.0f, 3.0f);
+        Check("fingers forward", t.fingers[0] > 0.999f, t.fingers[0]);
+        Check("thumb up", t.thumb[2] > 0.999f, t.thumb[2]);
+        Check("wrist behind the grip", std::fabs(t.wrist[0] + 7.0f) < 1.0e-4f, t.wrist[0]);
+        // Palms face each other, so each wrist sits on the outer side.
+        const float outer = side == 0 ? 3.0f : -3.0f;
+        Check("wrist on the back of the hand", std::fabs(t.wrist[1] - outer) < 1.0e-4f,
+              t.wrist[1]);
+    }
+
+    // Bad input changes nothing.
+    {
+        std::vector<float> broken = rest;
+        At(broken, 505)[12] += 30.0f;
+        const std::vector<float> copy = broken;
+        HandTarget target{};
+        target.wrist[0] = 30.0f;
+        target.wrist[2] = 120.0f;
+        target.fingers[0] = target.thumb[2] = 1.0f;
+        const float pole[3] = {0.0f, 0.0f, -1.0f};
+        Check("wrong bone length refused", !PoseArm(broken.data(), kCount, 0, target, pole));
+        Check("refusal changes nothing", broken == copy);
+        std::vector<float> fine = rest;
+        target.wrist[0] = NAN;
+        Check("NaN refused", !PoseArm(fine.data(), kCount, 0, target, pole));
+        Check("short skeleton refused", !PoseArm(fine.data(), 500, 0, target, pole));
+        Check("NaN changes nothing", fine == rest);
+    }
+
+    std::printf("nativearms: self-test %s checks=%d failures=%d\n",
+                g_failures ? "FAILED" : "PASSED", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}

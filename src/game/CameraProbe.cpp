@@ -35,6 +35,7 @@
 #include "common/Log.h"
 #include "platform/Probe.h"
 #include "render/PoseTrace.h"
+#include "game/NativeArms.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
@@ -55,7 +56,7 @@ SafetyHookMid g_postHook;
 SafetyHookMid g_viewHook;    // View::SetPose
 SafetyHookMid g_fovSetHook;  // View::SetFov
 SafetyHookMid g_projectionHook;  // View projection rebuild
-SafetyHookMid g_skeletonHook;    // finished world-space skeletons
+SafetyHookMid g_modelPoseHook;   // model-space skeletons, before world conversion
 
 // Main module image range (set in Start).
 uintptr_t g_mainImageBase = 0;
@@ -351,13 +352,16 @@ constexpr uint32_t kHeadJoint = 18;
 // Parent of the head. Joints 484-493 also hang from it, 3-9 cm from the head, and
 // are collapsed with it. The neck joint itself stays; the arms branch off joint 10.
 constexpr uint32_t kNeckJoint = 17;
-// Skeleton job (rbx): local TRS at +0x168 -> model matrices in a temporary buffer
-// -> world matrices written to [rbx+0x98] (count at +0xF8). At module+0xB2E309 that
-// output is complete. Edits there last one pose: the next job rebuilds everything.
-// WARNING: nothing shows that the renderer draws from this output. On 2026-11-29
-// Jin's head joint stayed collapsed in all 670 memory samples, yet headset
-// captures seconds earlier showed his whole face and helmet. Check edits on screen.
-constexpr uint32_t kSkeletonDone = 0xB2E309;
+// Skeleton job (rbx): local TRS at +0x168 -> model-space matrices in a temporary
+// buffer (rsi), complete at +0xB2E1BC -> world matrices in [rbx+0x98] (count at
+// +0xF8), complete at +0xB2E309. Model space is Jin's root frame; the job's world
+// matrix is [rbx]..[rbx+0x30].
+//
+// Edit the MODEL-SPACE buffer. Checked on screen on 2026-11-29 in third person, by
+// raising every joint 1 m: at +0xB2E1BC Jin floats (466 edits), while at +0xB2E309
+// nothing changes on screen (427 edits). The world matrices are a gameplay copy
+// made from the edited ones. Edits last one pose; pose_test.txt repeats the check.
+constexpr uint32_t kModelPoseDone = 0xB2E1BC;
 constexpr uint32_t kJobOutput = 0x98;
 constexpr uint32_t kJobCount = 0xF8;
 constexpr uint32_t kGameplayReturn = 0x673FC1;
@@ -395,6 +399,29 @@ std::atomic<float> g_eyeUp{8.0f};
 std::atomic<bool> g_fillView{true};
 std::atomic<bool> g_hideHead{true};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
+std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
+std::atomic<float> g_palmLength{7.0f};  // grip to wrist along the hand, cm
+std::atomic<float> g_palmDepth{3.0f};   // grip to wrist toward the back of the hand, cm
+
+// What the skeleton hook needs to put Jin's hands on the controllers. Positions are
+// kept relative to Jin's root, like the model-space pose the hook edits,
+// so the hands do not trail a frame behind while he moves (the game adds the root). Updated by every
+// camera update. The controllers are sampled in the skeleton hook instead (see
+// SampleHands).
+struct HandFrame {
+    uint64_t tick = 0;
+    float eyeFromRoot[3] = {};
+    float turn = 0.0f;     // XR space to game space, radians about +Z
+    float heading = 0.0f;  // the player's facing, for the elbow direction
+    float recenter[3] = {};
+    bool valid[2] = {false, false};
+    float position[2][3] = {};
+    float orientation[2][4] = {};
+};
+std::mutex g_handMutex;
+HandFrame g_handFrame;
+std::atomic<int64_t> g_cameraQpc{0};
+std::atomic<int> g_cameraEye{-1};  // eye of the last camera update, -1 = mono
 // Jin's recent palettes (the game may alternate buffers). Written by OnSetPose,
 // read by the animation worker threads.
 std::atomic<uintptr_t> g_heroPalettes[4]{};
@@ -403,7 +430,6 @@ std::atomic<uint32_t> g_heroPaletteNext{0};
 std::vector<uint32_t> g_headJoints;
 std::atomic<bool> g_headJointsReady{false};
 std::atomic<uint64_t> g_headHidden{0};
-std::atomic<float> g_headWorld[3]{};
 std::atomic<uint64_t> g_cameraCount{0};
 
 // Recent camera states keyed by the number of frames presented when they were
@@ -484,8 +510,8 @@ void PrepareHeadJoints() {
     g_headJointsReady.store(true, std::memory_order_release);
 }
 
-// Collapses the head joints onto the head position in this skeleton copy. It does
-// NOT hide the head on screen (see kSkeletonDone). The position stays readable.
+// Collapses the head joints onto the head position, so their triangles become
+// degenerate. The head position itself stays readable for the camera anchor.
 bool CollapseHead(uintptr_t joints, uint32_t count) {
     __try {
         const float* head = reinterpret_cast<const float*>(joints + kHeadJoint * 0x40);
@@ -510,87 +536,196 @@ bool CollapseHead(uintptr_t joints, uint32_t count) {
     }
 }
 
-// Logs each separate skeleton found near Jin's head once (headgear, hair, cloth).
-void LogSkeletonNearHead(uintptr_t job, uintptr_t output, uint32_t count) {
-    float first[3]{};
-    if (!ReadFloats(output + 0x30, first, 3)) {
-        return;
-    }
-    float squared = 0.0f;
-    for (int i = 0; i < 3; ++i) {
-        const float d = first[i] - g_headWorld[i].load(std::memory_order_relaxed);
-        squared += d * d;
-    }
-    if (!(squared < 60.0f * 60.0f)) {
-        return;
-    }
-    static std::mutex mutex;
-    static uintptr_t seen[32]{};
-    static int total = 0;
-    std::lock_guard lock(mutex);
-    for (int i = 0; i < total; ++i) {
-        if (seen[i] == output) {
-            return;
+
+// On-screen check of the edit point: pose_test.txt containing 1 raises every joint
+// of Jin's skeleton by 1 m, with any camera. The counters prove that the edit ran;
+// only a picture proves that it is drawn.
+constexpr float kPoseTestRaiseCm = 100.0f;
+std::atomic<int> g_poseTest{0};
+std::atomic<uint64_t> g_poseTestEdits{0};
+std::atomic<uint64_t> g_poseTestFailures{0};
+
+constexpr uint32_t kHeroJoints = 655;
+
+// True for the world-matrix buffer of Jin's own skeleton job.
+bool IsHeroOutput(uintptr_t output) {
+    for (const auto& known : g_heroPalettes) {
+        const uintptr_t palette = known.load(std::memory_order_acquire);
+        if (palette && output == palette + 0x40) {
+            return true;
         }
     }
-    if (total < 32) {
-        seen[total++] = output;
-        Log("camlock: skeleton near head: job=%p output=%p joints=%u distance=%.1f cm",
-            reinterpret_cast<void*>(job), reinterpret_cast<void*>(output), count,
-            std::sqrt(squared));
+    return false;
+}
+
+bool RaiseJoints(uintptr_t matrices, uint32_t count) {
+    __try {
+        float* m = reinterpret_cast<float*>(matrices);
+        const float before = m[14];
+        for (uint32_t joint = 0; joint < count; ++joint) {
+            m[joint * 16 + 14] += kPoseTestRaiseCm;
+        }
+        return std::fabs(m[14] - before - kPoseTestRaiseCm) < 0.5f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
-void OnSkeletonDone(SafetyHookContext& ctx) {
-    if (!g_headJointsReady.load(std::memory_order_acquire) ||
-        !g_hideHead.load(std::memory_order_relaxed) ||
-        !g_lockedView.load(std::memory_order_relaxed) ||
-        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
+
+bool PoseArmSafely(float* joints, uint32_t count, int side,
+                   const nativearms::HandTarget& target, const float pole[3],
+                   float wrist[3]) {
+    __try {
+        if (!nativearms::PoseArm(joints, count, side, target, pole)) {
+            return false;
+        }
+        const float* hand = joints + nativearms::kArms[side].hand * 16;
+        for (int i = 0; i < 3; ++i) {
+            wrist[i] = hand[12 + i];
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game builds Jin's skeleton just BEFORE the camera update of the same frame
+// (measured 2026-11-29: about one frame after the previous camera update). So when
+// the last update was the left eye, this skeleton belongs to the right eye's image
+// and must reuse the left one's sample; otherwise it starts a new image or pair.
+HandFrame SampleHands() {
+    static HandFrame held;  // guarded by g_handMutex
+    std::lock_guard lock(g_handMutex);
+    const uint64_t now = GetTickCount64();
+    const bool rightEye = g_cameraEye.load(std::memory_order_relaxed) == 0;
+    if (rightEye && held.tick && now - held.tick <= 50) {
+        return held;
+    }
+    held = g_handFrame;
+    for (int side = 0; side < 2; ++side) {
+        const uint64_t tick = xr::HandPoseTickMs(side);
+        held.valid[side] = tick != 0 && now - tick <= 100 &&
+                           xr::HandPose(side, held.position[side], held.orientation[side]);
+    }
+    return held;
+}
+
+void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
+    float world[16]{};  // Jin's root: rows forward, left, up, position
+    const HandFrame frame = SampleHands();
+    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
         return;
     }
+    for (int row = 0; row < 3; ++row) {
+        const float* axis = world + row * 4;
+        if (!(std::fabs(nativearms::Dot(axis, axis) - 1.0f) < 0.02f)) {
+            return;  // not the rigid root matrix this conversion needs
+        }
+    }
+    // Directions from game space to Jin's root frame.
+    const auto toModel = [&world](const float v[3], float out[3]) {
+        for (int row = 0; row < 3; ++row) {
+            out[row] = nativearms::Dot(v, world + row * 4);
+        }
+    };
+    const float c = std::cos(frame.heading);
+    const float sn = std::sin(frame.heading);
+    int posed[2] = {0, 0};
+    float error[2] = {0.0f, 0.0f};
+    for (int side = 0; side < 2; ++side) {
+        if (!frame.valid[side]) {
+            continue;
+        }
+        float stage[3], game[3], turned[3], grip[3];
+        for (int i = 0; i < 3; ++i) {
+            stage[i] = frame.position[side][i] - frame.recenter[i];
+        }
+        cameramath::StageToGame(stage, game);
+        cameramath::Yaw(frame.turn, game, turned);
+        for (int i = 0; i < 3; ++i) {
+            turned[i] = frame.eyeFromRoot[i] + turned[i] * 100.0f;  // from Jin's root
+        }
+        toModel(turned, grip);
+        float axes[3][3];
+        for (int axis = 0; axis < 3; ++axis) {
+            float unit[3] = {0.0f, 0.0f, 0.0f};
+            unit[axis] = 1.0f;
+            cameramath::Rotate(frame.orientation[side], unit, stage);
+            cameramath::StageToGame(stage, game);
+            cameramath::Yaw(frame.turn, game, turned);
+            toModel(turned, axes[axis]);
+        }
+        const nativearms::HandTarget target = nativearms::TargetFromGrip(
+            side, grip, axes[0], axes[1], axes[2],
+            g_palmLength.load(std::memory_order_relaxed),
+            g_palmDepth.load(std::memory_order_relaxed));
+        // Elbows point down, a little back and outward. Forward is (c, sn), left is
+        // (-sn, c).
+        const float out = side == 0 ? 0.30f : -0.30f;
+        const float poleWorld[3] = {-0.45f * c - out * sn, -0.45f * sn + out * c, -0.75f};
+        float pole[3];
+        toModel(poleWorld, pole);
+        float wrist[3]{};
+        if (PoseArmSafely(reinterpret_cast<float*>(joints), count, side, target, pole, wrist)) {
+            posed[side] = 1;
+            const float d[3] = {wrist[0] - target.wrist[0], wrist[1] - target.wrist[1],
+                                wrist[2] - target.wrist[2]};
+            error[side] = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        }
+    }
+
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t last = lastLog.load(std::memory_order_relaxed);
+    if (now - last >= 1000 && lastLog.compare_exchange_strong(last, now)) {
+        LARGE_INTEGER time{};
+        LARGE_INTEGER frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const double sinceCamera =
+            static_cast<double>(time.QuadPart - g_cameraQpc.load(std::memory_order_relaxed)) *
+            1000.0 / static_cast<double>(frequency.QuadPart);
+        Log("arms: tracked=%d/%d posed=%d/%d wrist error=%.1f/%.1f cm, %.2f ms after the "
+            "camera update for eye %d",
+            frame.valid[0] ? 1 : 0, frame.valid[1] ? 1 : 0, posed[0], posed[1], error[0],
+            error[1], sinceCamera, g_cameraEye.load(std::memory_order_relaxed));
+    }
+}
+
+
+void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
+    const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
     uintptr_t output = 0;
     uintptr_t countField = 0;
-    if (!ReadPointer(job + kJobOutput, &output) || !output ||
+    if (!joints || !ReadPointer(job + kJobOutput, &output) || !IsHeroOutput(output) ||
         !ReadPointer(job + kJobCount, &countField)) {
         return;
     }
+    // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
     const uint32_t count = static_cast<uint32_t>(countField);
-    if (count == 0 || count > 1024) {
+    if (count != kHeroJoints) {
         return;
     }
-    bool isHero = false;
-    for (const auto& known : g_heroPalettes) {
-        const uintptr_t palette = known.load(std::memory_order_acquire);
-        isHero = isHero || (palette && (output == palette || output == palette + 0x40));
-    }
-    if (!isHero) {
-        LogSkeletonNearHead(job, output, count);
-        return;
-    }
-    if (count <= kHeadJoint + 1) {
-        return;
-    }
-    for (const auto& known : g_heroPalettes) {
-        const uintptr_t palette = known.load(std::memory_order_acquire);
-        if (!palette) {
-            continue;
+    if (g_poseTest.load(std::memory_order_relaxed)) {
+        if (RaiseJoints(joints, count)) {
+            g_poseTestEdits.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            g_poseTestFailures.fetch_add(1, std::memory_order_relaxed);
         }
-        // Joint i is palette entry i + 1. The job may write either the whole
-        // palette or the part that starts at joint 0.
-        uint32_t first = 0;
-        if (output == palette) {
-            first = 1;
-        } else if (output != palette + 0x40) {
-            continue;
-        }
-        if (CollapseHead(output + first * 0x40, count - first) &&
-            g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
-            Log("camlock: collapsed jin's head joints in memory, not proof that the head is "
-                "hidden (output=palette+0x%X joints=%u)",
-                static_cast<uint32_t>(output - palette), count);
-        }
-        return;
+    }
+    if (!g_lockedView.load(std::memory_order_relaxed) ||
+        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
+        return;  // only in first-person VR
+    }
+    if (g_jinArms.load(std::memory_order_relaxed)) {
+        PoseJinArms(job, joints, count);
+    }
+    if (g_headJointsReady.load(std::memory_order_acquire) &&
+        g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
+        g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
+        Log("camlock: collapsing jin's head joints in the model-space pose (check on "
+            "screen)");
     }
 }
 
@@ -717,6 +852,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     float tangents[2]{};
     float viewAspect = 0.0f;
     bool onHero = false;
+    float heroRoot[3]{};
     cameramath::HeadSample head;
     if (xr::ImmersiveWanted() && !g_cutsceneHold.load(std::memory_order_relaxed) &&
         xr::LatestHead(&head) && ReadFloats(view + 0x680, tangents, 2) &&
@@ -734,7 +870,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             onHero = ReadHero(view, liveRoot, root, headBone);
             if (onHero) {
                 for (int i = 0; i < 3; ++i) {
-                    g_headWorld[i].store(headBone[i], std::memory_order_relaxed);
+                    heroRoot[i] = liveRoot[i];
                 }
                 static LARGE_INTEGER frequency{};
                 if (!frequency.QuadPart) {
@@ -809,6 +945,22 @@ void OnSetPose(SafetyHookContext& ctx) {
             nextEye = 0;
             std::memcpy(t_pose, centre, sizeof(t_pose));
         }
+        if (onHero) {
+            HandFrame frame;
+            frame.tick = now;
+            frame.turn = facing - origin.yaw;
+            frame.heading = facing;
+            for (int i = 0; i < 3; ++i) {
+                frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
+                frame.recenter[i] = origin.position[i];
+            }
+            std::lock_guard lock(g_handMutex);
+            g_handFrame = frame;
+        }
+        LARGE_INTEGER cameraTime{};
+        QueryPerformanceCounter(&cameraTime);
+        g_cameraQpc.store(cameraTime.QuadPart, std::memory_order_relaxed);
+        g_cameraEye.store(rendered.pair ? rendered.eye : -1, std::memory_order_relaxed);
         g_gazeMinusCamera.store(
             cameramath::WrapRadians(cameramath::Heading(t_pose, t_pose + 8) - heading),
             std::memory_order_relaxed);
@@ -2513,6 +2665,39 @@ void ControlThread() {
         if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {
             xr::RequestRecenter();
         }
+        // pose_test.txt containing 1 runs the on-screen check above.
+        {
+            const int requested = static_cast<int>(ReadFloatFile(g_dir + L"pose_test.txt"));
+            const int mode = requested == 1 ? 1 : 0;
+            const int previous = g_poseTest.exchange(mode);
+            if (previous != mode) {
+                Log("posetest: mode %d -> %d, edits=%llu failed=%llu", previous, mode,
+                    static_cast<unsigned long long>(g_poseTestEdits.exchange(0)),
+                    static_cast<unsigned long long>(g_poseTestFailures.exchange(0)));
+            }
+        }
+        // no_jin_arms.txt gives the arms back to the game's animation.
+        const bool arms = GetFileAttributesW((g_dir + L"no_jin_arms.txt").c_str()) ==
+                          INVALID_FILE_ATTRIBUTES;
+        if (g_jinArms.exchange(arms) != arms) {
+            Log("arms: %s", arms ? "follow the controllers" : "follow the game");
+        }
+        // hand_offset.txt: "<length> <depth>" in cm from the grip to Jin's wrist.
+        {
+            float length = 7.0f;
+            float depth = 3.0f;
+            std::ifstream file(g_dir + L"hand_offset.txt");
+            float a = 0.0f, b = 0.0f;
+            if (file >> a >> b && std::fabs(a) <= 30.0f && std::fabs(b) <= 30.0f) {
+                length = a;
+                depth = b;
+            }
+            const float oldLength = g_palmLength.exchange(length);
+            const float oldDepth = g_palmDepth.exchange(depth);
+            if (oldLength != length || oldDepth != depth) {
+                Log("arms: hand offset length=%.1f depth=%.1f cm", length, depth);
+            }
+        }
         // stereo_on.txt turns on matched-pair stereo, live.
         const bool pairs = GetFileAttributesW((g_dir + L"stereo_on.txt").c_str()) !=
                            INVALID_FILE_ATTRIBUTES;
@@ -2520,7 +2705,7 @@ void ControlThread() {
             Log("camlock: stereo %s (half eye distance %.1f mm)", pairs ? "ON" : "OFF",
                 xr::HalfIpdMetres() * 1000.0f);
         }
-        // show_head.txt turns off the head-joint edit (it does not hide the head).
+        // show_head.txt turns off the head-joint edit.
         const bool hide = GetFileAttributesW((g_dir + L"show_head.txt").c_str()) ==
                           INVALID_FILE_ATTRIBUTES;
         if (g_hideHead.exchange(hide) != hide) {
@@ -2617,10 +2802,14 @@ void Start(const std::wstring& moduleDir) {
     }
     Log("camlock: View::SetPose +0x%X and View::SetFov +0x%X hooked", kSetPose, kSetFov);
 
-    // Experimental and optional: the camera does not depend on it.
-    g_skeletonHook = safetyhook::create_mid(base + kSkeletonDone, &OnSkeletonDone);
-    if (!g_skeletonHook) {
-        Log("camera: skeleton hook FAILED");
+    // Optional: the camera does not depend on it.
+    // Same instruction as the legacy builder-return hook, so never install both.
+    if (GetFileAttributesW((g_dir + L"legacy_camera_hooks.txt").c_str()) ==
+        INVALID_FILE_ATTRIBUTES) {
+        g_modelPoseHook = safetyhook::create_mid(base + kModelPoseDone, &OnModelPoseDone);
+        if (!g_modelPoseHook) {
+            Log("camera: model-space pose hook FAILED; jin's arms and head are unedited");
+        }
     }
 
     // The palette hooks predate the camera lock. Their entries are per-object
@@ -2665,7 +2854,7 @@ void Stop() {
     g_viewHook = {};
     g_fovSetHook = {};
     g_projectionHook = {};
-    g_skeletonHook = {};
+    g_modelPoseHook = {};
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {
