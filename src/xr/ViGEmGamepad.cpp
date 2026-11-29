@@ -182,7 +182,13 @@ void Update(const GamepadState& state) {
     if (effective.x && !previous.x) Log("input: X pressed");
     if (effective.y && !previous.y) Log("input: Y pressed");
     if (effective.start && !previous.start) Log("input: START pressed");
-    const bool activity = effective.a || effective.b || effective.x || effective.y ||
+    if (effective.leftThumb && !previous.leftThumb) Log("input: L3 pressed");
+    if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
+    if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");
+    if (effective.dpadLeft && !previous.dpadLeft) Log("input: D-pad left pressed");
+    if (effective.dpadRight && !previous.dpadRight) Log("input: D-pad right pressed");
+    const bool activity = effective.dpadUp || effective.dpadDown || effective.dpadLeft ||
+                          effective.dpadRight || effective.leftThumb || effective.a || effective.b || effective.x || effective.y ||
                           effective.start ||
                           std::fabs(effective.leftTrigger) > 0.2f ||
                           std::fabs(effective.rightTrigger) > 0.2f ||
@@ -203,7 +209,12 @@ void Update(const GamepadState& state) {
     if (effective.back) report.wButtons |= XUSB_GAMEPAD_BACK;
     if (effective.leftShoulder) report.wButtons |= XUSB_GAMEPAD_LEFT_SHOULDER;
     if (effective.rightShoulder) report.wButtons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
+    if (effective.leftThumb) report.wButtons |= XUSB_GAMEPAD_LEFT_THUMB;
     if (effective.rightThumb) report.wButtons |= XUSB_GAMEPAD_RIGHT_THUMB;
+    if (effective.dpadUp) report.wButtons |= XUSB_GAMEPAD_DPAD_UP;
+    if (effective.dpadDown) report.wButtons |= XUSB_GAMEPAD_DPAD_DOWN;
+    if (effective.dpadLeft) report.wButtons |= XUSB_GAMEPAD_DPAD_LEFT;
+    if (effective.dpadRight) report.wButtons |= XUSB_GAMEPAD_DPAD_RIGHT;
     report.bLeftTrigger = Trigger(effective.leftTrigger);
     report.bRightTrigger = Trigger(effective.rightTrigger);
     report.sThumbLX = Axis(effective.leftStickX);

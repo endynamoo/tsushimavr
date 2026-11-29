@@ -35,6 +35,12 @@ uint64_t RecenterCount();
 // so the game camera's easing still counts as part of that turn.
 bool PlayerTurning();
 
+// True while the player pushes the left stick, and for a second after B (dodge).
+bool PlayerMoving();
+
+// True for 1.5 s after B (dodge, and roll when pressed twice).
+bool PlayerDodged();
+
 // Half the headset's current eye distance in metres; 0 before the first frame.
 float HalfIpdMetres();
 

@@ -163,13 +163,20 @@ int main() {
     // Only the player's own turns rotate the view, including across +-180 degrees.
     {
         ViewHeading view;
-        Near("heading adopts the game", view.Update(1.0f, false), 1.0f);
-        Near("auto-follow ignored", view.Update(1.6f, false), 1.0f);
-        Near("stick turn applied", view.Update(1.8f, true), 1.2f);
-        Near("auto-follow ignored again", view.Update(0.3f, false), 1.2f);
+        Near("heading starts at Jin's front", view.Update(1.0f, false, 1.0f), 1.0f);
+        Near("auto-follow ignored", view.Update(1.6f, false, 1.0f), 1.0f);
+        Near("Jin turning does not turn the view", view.Update(1.6f, false, -2.0f), 1.0f);
+        Near("stick turn applied", view.Update(1.8f, true, -2.0f), 1.2f);
+        Near("auto-follow ignored again", view.Update(0.3f, false, -2.0f), 1.2f);
+        // The 15:44:30 recenter: the game camera was 155 degrees away from Jin.
         view.Reset();
-        Near("reset adopts the game", view.Update(3.1f, false), 3.1f);
-        const float wrapped = view.Update(-3.1f, true);
+        const float camera = -148.2f / 57.2957795f, jin = 6.8f / 57.2957795f;
+        Near("reset faces Jin's way, not the camera's", view.Update(camera, false, jin), jin);
+        Near("no jump after the reset", view.Update(camera, false, jin), jin);
+        Near("stick turn after the reset", view.Update(camera + 0.3f, true, jin), jin + 0.3f);
+        view.Reset();
+        Near("reset near the seam", view.Update(3.1f, false, 3.1f), 3.1f);
+        const float wrapped = view.Update(-3.1f, true, 0.0f);
         Near("turn across the seam", WrapRadians(wrapped - 3.1f), 2.0f * kPi - 6.2f);
     }
 

@@ -1,0 +1,275 @@
+// Offline checks for keeping Jin upright (src/game/NativePosture.h).
+//
+//   build\bin\native_posture_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "game/NativePosture.h"
+
+using namespace tsv::nativeposture;
+namespace legs = tsv::nativelegs;
+namespace spine = tsv::nativespine;
+namespace turning = tsv::nativeturn;
+
+namespace {
+
+constexpr uint32_t kCount = 655;
+constexpr float kDeg = 0.0174532925f;
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok, float value = 0.0f) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        if (g_failures <= 20) {
+            std::printf("FAIL %s value=%.5f\n", name, value);
+        }
+    }
+}
+
+float* At(std::vector<float>& joints, uint32_t joint) {
+    return joints.data() + joint * 16 + 12;
+}
+
+// A body whose spine leans so that the head is `ahead` cm in front of the hips.
+std::vector<float> MakeSkeleton(float ahead) {
+    std::vector<float> joints(kCount * 16, 0.0f);
+    for (uint32_t j = 0; j < kCount; ++j) {
+        float* m = joints.data() + j * 16;
+        m[0] = m[5] = m[10] = m[15] = 1.0f;
+        m[14] = 90.0f;
+    }
+    const float lean = std::asin(ahead / 68.0f);
+    const auto put = [&](uint32_t joint, float along) {
+        float* p = At(joints, joint);
+        p[0] = std::sin(lean) * along;
+        p[1] = 0.0f;
+        p[2] = 90.0f + std::cos(lean) * along;
+    };
+    for (uint32_t j = 13; j <= 590; ++j) {  // the head, arms and the rest
+        put(j, 55.0f);
+    }
+    put(legs::kHips, 0.0f);
+    put(4, 2.0f);
+    put(5, 12.0f);
+    put(7, 24.0f);
+    put(10, 36.0f);
+    put(spine::kNeckBase, 50.0f);
+    put(kHead, 68.0f);
+    for (int side = 0; side < 2; ++side) {
+        const legs::LegJoints& leg = legs::kLegs[side];
+        const float y = side == 0 ? 9.0f : -9.0f;
+        for (uint32_t j = leg.hip; j <= leg.last; ++j) {
+            At(joints, j)[0] = 0.0f;
+            At(joints, j)[1] = y;
+            At(joints, j)[2] = 60.0f;
+        }
+        const float reach = 76.0f;
+        const float down = (legs::kThighCm * legs::kThighCm - legs::kShinCm * legs::kShinCm +
+                            reach * reach) / (2.0f * reach);
+        const float out = std::sqrt(legs::kThighCm * legs::kThighCm - down * down);
+        const float p[4][3] = {{0.0f, y, 85.0f}, {out, y, 85.0f - down},
+                               {0.0f, y, 85.0f - reach}, {14.0f, y, 3.0f}};
+        const uint32_t chain[4] = {leg.hip, leg.knee, leg.ankle, leg.toe};
+        for (int i = 0; i < 4; ++i) {
+            std::memcpy(At(joints, chain[i]), p[i], sizeof(p[i]));
+        }
+    }
+    return joints;
+}
+
+float Apart(const float* a, const float* b) {
+    return std::hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+}  // namespace
+
+int main() {
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+
+    // The camera's head and the drawn head must agree, for every lean and body turn.
+    for (const float ahead : {7.5f, 14.0f, 28.0f, 43.0f}) {
+        for (int degrees = -180; degrees <= 180; degrees += 30) {
+            const float turn = static_cast<float>(degrees) * kDeg;
+            std::vector<float> joints = MakeSkeleton(ahead);
+            float upright[3], camera[3];
+            UprightHead(At(joints, legs::kHips), At(joints, kHead), 1.0f, upright);
+            turning::TurnedPoint(At(joints, legs::kHips), upright, turn, camera);
+
+            const std::vector<float> before = joints;
+            Check("turn", turning::TurnBody(joints.data(), kCount, turn, up));
+            Check("straighten", Straighten(joints.data(), kCount, turn, 1.0f, up));
+            const float* head = At(joints, kHead);
+            const float* hips = At(joints, legs::kHips);
+            const float left = Apart(head, camera);
+            Check("drawn head is near the camera's", left < 3.0f, left);
+            Check("and at its height", std::fabs(head[2] - camera[2]) < 2.0f,
+                  head[2] - camera[2]);
+            Check("upright", std::fabs(Apart(head, hips) - kHeadAhead) < 3.0f,
+                  Apart(head, hips));
+            Check("hips do not move", Apart(hips, before.data() + legs::kHips * 16 + 12) < 1e-3f);
+            if (ahead == 7.5f && degrees == 0) {
+                Check("standing is left alone", Apart(head, before.data() + kHead * 16 + 12) < 0.1f);
+            }
+
+            // Auto-centre takes up what is left, exactly.
+            const float shift[2] = {camera[0] - head[0], camera[1] - head[1]};
+            Centre(joints.data(), kCount, shift, 0.0f, turn, up);
+            Check("centred", Apart(At(joints, kHead), camera) < 0.02f,
+                  Apart(At(joints, kHead), camera));
+        }
+    }
+
+    // The camera's head stays put in the world as the game turns and leans him.
+    for (int degrees = 0; degrees <= 180; degrees += 5) {
+        const float root = static_cast<float>(degrees) * kDeg;
+        const float hips[3] = {0.0f, 0.0f, 90.0f};
+        const float head[3] = {14.0f + static_cast<float>(degrees) * 0.16f, 2.0f, 150.0f};
+        float upright[3], at[3];
+        UprightHead(hips, head, 1.0f, upright);
+        turning::TurnedPoint(hips, upright, -root, at);  // the drawn body faces 0
+        const float x = std::cos(root) * at[0] - std::sin(root) * at[1];
+        const float y = std::sin(root) * at[0] + std::cos(root) * at[1];
+        Check("camera does not move when he reverses",
+              std::fabs(x - kHeadAhead) < 1e-3f && std::fabs(y) < 1e-3f, x);
+    }
+    {
+        const float hips[3] = {0.0f, 0.0f, 90.0f};
+        const float head[3] = {28.0f, 0.0f, 152.0f};
+        float out[3];
+        UprightHead(hips, head, 0.0f, out);
+        Check("no weight is the game's head", std::memcmp(out, head, sizeof(out)) == 0);
+        float last = head[2];
+        for (int i = 1; i <= 20; ++i) {
+            UprightHead(hips, head, static_cast<float>(i) / 20.0f, out);
+            Check("rises as it straightens", out[2] >= last - 1e-4f, out[2]);
+            last = out[2];
+        }
+        const float lying[3] = {60.0f, 0.0f, 80.0f};
+        UprightHead(hips, lying, 1.0f, out);
+        Check("lying down is left alone", std::memcmp(out, lying, sizeof(out)) == 0);
+        const float bad[3] = {NAN, 0.0f, 150.0f};
+        UprightHead(hips, bad, 1.0f, out);
+        Check("NaN is passed on, for the caller's check", !std::isfinite(out[0]));
+    }
+
+    // Auto-centre: planted feet stay, moving feet go with the body, and it is limited.
+    for (const float planted : {0.0f, 0.5f, 1.0f}) {
+        std::vector<float> joints = MakeSkeleton(7.5f);
+        const std::vector<float> before = joints;
+        const float shift[2] = {6.0f, -4.0f};
+        Centre(joints.data(), kCount, shift, planted, 0.0f, up);
+        Check("body moved", std::fabs(At(joints, kHead)[0] - before[kHead * 16 + 12] - 6.0f) < 1e-3f);
+        for (int side = 0; side < 2; ++side) {
+            const legs::LegJoints& leg = legs::kLegs[side];
+            const float* ankle = At(joints, leg.ankle);
+            const float* old = before.data() + leg.ankle * 16 + 12;
+            Check("feet move by the unplanted part",
+                  std::fabs(ankle[0] - old[0] - 6.0f * (1.0f - planted)) < 0.05f &&
+                      std::fabs(ankle[1] - old[1] + 4.0f * (1.0f - planted)) < 0.05f,
+                  ankle[0] - old[0]);
+            Check("feet keep their height", std::fabs(ankle[2] - old[2]) < 0.05f);
+            const float* knee = At(joints, leg.knee);
+            const float shin = std::sqrt(Apart(knee, ankle) * Apart(knee, ankle) +
+                                         (knee[2] - ankle[2]) * (knee[2] - ankle[2]));
+            Check("shin length kept", std::fabs(shin - legs::kShinCm) < 0.05f, shin);
+        }
+    }
+    {
+        std::vector<float> joints = MakeSkeleton(7.5f);
+        const std::vector<float> before = joints;
+        const float far[2] = {90.0f, 0.0f}, huge[2] = {900.0f, 0.0f}, bad[2] = {NAN, 0.0f};
+        Check("huge shift refused", Centre(joints.data(), kCount, huge, 0.0f, 0.0f, up) == 0.0f);
+        Check("NaN shift refused", Centre(joints.data(), kCount, bad, 0.0f, 0.0f, up) == 0.0f);
+        Check("short skeleton refused", Centre(joints.data(), 600, far, 0.0f, 0.0f, up) == 0.0f);
+        Check("NaN straighten refused", !Straighten(joints.data(), kCount, NAN, 1.0f, up));
+        Check("no straighten changes nothing",
+              Straighten(joints.data(), kCount, 0.0f, 0.0f, up) && joints == before);
+        Check("shift is limited",
+              std::fabs(Centre(joints.data(), kCount, far, 0.0f, 0.0f, up) - kMaxCentre) < 1e-3f);
+    }
+
+    // Squaring: whatever turn the stance gives the chest, the shoulders end up square
+    // with the drawn body, and the hips and legs are not touched.
+    for (int stance = -80; stance <= 80; stance += 8) {
+        for (int degrees = -180; degrees <= 180; degrees += 45) {
+            for (const float amount : {0.0f, 0.5f, 1.0f}) {
+                const float turn = static_cast<float>(degrees) * kDeg;
+                const float off = static_cast<float>(stance) * kDeg;
+                std::vector<float> joints = MakeSkeleton(7.5f);
+                // Chest axes: +X up the spine, +Y to his right, +Z forward.
+                float* m = joints.data() + spine::kChest * 16;
+                const float c = std::cos(turn + off), s = std::sin(turn + off);
+                const float axes[12] = {0, 0, 1, 0, s, -c, 0, 0, c, s, 0, 0};
+                std::memcpy(m, axes, sizeof(axes));
+                const std::vector<float> before = joints;
+                float found = 0.0f;
+                Check("square accepted",
+                      SquareChest(joints.data(), kCount, turn, amount, up, &found));
+                if (amount == 0.0f) {
+                    Check("no weight changes nothing", joints == before);
+                    continue;
+                }
+                Check("finds the stance", std::fabs(found - off) < 1e-3f, found);
+                spine::Torso torso;
+                Check("chest readable", spine::ReadTorso(joints.data(), kCount, &torso));
+                const float left = std::remainder(
+                    std::atan2(torso.forward[1], torso.forward[0]) - turn, 6.28318531f);
+                const float fixable = std::fmax(-kMaxSquare, std::fmin(kMaxSquare, off));
+                Check("chest is square, as far as the spine goes",
+                      std::fabs(left - (off - fixable * amount)) < 2e-3f, left);
+                Check("hips and legs untouched",
+                      std::memcmp(joints.data(), before.data(), 4 * 64) == 0 &&
+                          std::memcmp(joints.data() + 595 * 16, before.data() + 595 * 16,
+                                      42 * 64) == 0);
+            }
+        }
+    }
+    {
+        std::vector<float> joints = MakeSkeleton(7.5f);
+        float* m = joints.data() + spine::kChest * 16;
+        const float backward[12] = {0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0};
+        std::memcpy(m, backward, sizeof(backward));
+        const std::vector<float> before = joints;
+        Check("a chest facing backward is left alone",
+              !SquareChest(joints.data(), kCount, 0.0f, 1.0f, up) && joints == before);
+        const float side[12] = {0, 1, 0, 0, 0, 0, -1, 0, -1, 0, 0, 0};
+        std::memcpy(m, side, sizeof(side));
+        const std::vector<float> lying = joints;
+        Check("lying on his side is left alone",
+              !SquareChest(joints.data(), kCount, 0.0f, 1.0f, up) && joints == lying);
+        Check("NaN refused", !SquareChest(joints.data(), kCount, NAN, 1.0f, up));
+        Check("short skeleton refused", !SquareChest(joints.data(), 600, 0.0f, 1.0f, up));
+    }
+
+    // The weight eases in and out, and riding ends it at once.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        UprightWeight weight;
+        float value = 0.0f, largest = 0.0f;
+        const auto run = [&](float seconds, bool wanted) {
+            for (int i = 0; i < static_cast<int>(seconds * fps); ++i) {
+                const float next = weight.Update(wanted, false, dt);
+                largest = std::fmax(largest, std::fabs(next - value));
+                value = next;
+            }
+        };
+        run(1.0f, true);
+        Check("eases in", value > 0.98f, value);
+        run(1.0f, false);
+        Check("eases out", value < 0.02f, value);
+        Check("never jumps", largest < 0.12f, largest);
+        run(1.0f, true);
+        Check("riding ends it", weight.Update(true, true, dt) == 0.0f);
+        Check("a gap starts full", weight.Update(true, false, 2.0f) == 1.0f);
+        Check("or off", weight.Update(false, false, 2.0f) == 0.0f);
+    }
+
+    std::printf("nativeposture: self-test %s checks=%d failures=%d\n",
+                g_failures ? "FAILED" : "PASSED", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}

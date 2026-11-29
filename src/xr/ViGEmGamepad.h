@@ -11,7 +11,12 @@ struct GamepadState {
     bool back = false;
     bool leftShoulder = false;
     bool rightShoulder = false;
+    bool leftThumb = false;
     bool rightThumb = false;
+    bool dpadUp = false;
+    bool dpadDown = false;
+    bool dpadLeft = false;
+    bool dpadRight = false;
     float leftTrigger = 0.0f;
     float rightTrigger = 0.0f;
     float leftStickX = 0.0f;

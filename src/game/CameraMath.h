@@ -87,15 +87,17 @@ inline float WrapRadians(float angle) {
 
 // Heading of the player's virtual forward. The game camera also turns by itself
 // (follow, turn animations, lock-on); only a turn the player asked for with the
-// stick may rotate the player. Reset() adopts the game heading (spawn, teleport).
+// stick may rotate the player. Because of that, the game camera's heading drifts away
+// from the player's, so after Reset() (recenter, teleport, menu) the view adopts
+// `front`, the way Jin faces. Turns are still measured on the game camera.
 class ViewHeading {
 public:
     void Reset() { valid_ = false; }
 
-    float Update(float gameHeading, bool playerTurning) {
+    float Update(float gameHeading, bool playerTurning, float front) {
         if (!valid_) {
             valid_ = true;
-            heading_ = gameHeading;
+            heading_ = front;
         } else if (playerTurning) {
             heading_ = WrapRadians(heading_ + WrapRadians(gameHeading - previous_));
         }

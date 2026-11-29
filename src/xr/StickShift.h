@@ -1,0 +1,85 @@
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+
+// The right stick click does three jobs. Pure logic, tested offline in
+// tests/stick_shift_selftest.cpp.
+//
+//   tap                          R3 (sent on release)
+//   hold 0.8 s                   recenter
+//   hold, then push left stick   D-pad, for as long as the stick is pushed
+//
+// Touch controllers have no D-pad, and the game needs one.
+namespace tsv::xr {
+
+enum class Dpad { None, Up, Down, Left, Right };
+
+class StickShift {
+public:
+    struct Output {
+        bool r3 = false;
+        bool recenter = false;   // true for one update
+        bool blockMove = false;  // the left stick must not move Jin
+        Dpad dpad = Dpad::None;
+    };
+
+    Output Update(bool click, float x, float y, uint64_t nowMs) {
+        Output out;
+        const float size = std::hypot(x, y);
+        const bool centred = !(size > kCentre);
+        if (click && !clicked_) {
+            start_ = nowMs;
+            armed_ = false;
+            shifted_ = false;
+            recentered_ = false;
+        }
+        if (click) {
+            // Only a push that starts after the click counts, so a tap while
+            // walking cannot become a D-pad press.
+            armed_ = armed_ || centred;
+            if (direction_ != Dpad::None && size < kRelease) {
+                direction_ = Dpad::None;
+            }
+            if (armed_ && !recentered_ && direction_ == Dpad::None && size > kPress) {
+                direction_ = std::fabs(x) > std::fabs(y) ? (x > 0.0f ? Dpad::Right : Dpad::Left)
+                                                         : (y > 0.0f ? Dpad::Up : Dpad::Down);
+                shifted_ = true;
+            }
+            if (!shifted_ && !recentered_ && nowMs - start_ >= kHoldMs) {
+                recentered_ = true;
+                out.recenter = true;
+            }
+            block_ = (armed_ && !recentered_ && !centred) || (block_ && !centred);
+        } else {
+            if (clicked_ && !shifted_ && !recentered_) {
+                r3Until_ = nowMs + kTapMs;
+            }
+            direction_ = Dpad::None;
+            block_ = block_ && !centred;  // no step after letting go
+        }
+        clicked_ = click;
+        out.r3 = nowMs < r3Until_;
+        out.dpad = direction_;
+        out.blockMove = block_;
+        return out;
+    }
+
+private:
+    static constexpr float kCentre = 0.25f;
+    static constexpr float kPress = 0.6f;
+    static constexpr float kRelease = 0.4f;
+    static constexpr uint64_t kHoldMs = 800;
+    static constexpr uint64_t kTapMs = 100;  // long enough for the game to see it
+
+    bool clicked_ = false;
+    bool armed_ = false;
+    bool shifted_ = false;
+    bool recentered_ = false;
+    bool block_ = false;
+    Dpad direction_ = Dpad::None;
+    uint64_t start_ = 0;
+    uint64_t r3Until_ = 0;
+};
+
+}  // namespace tsv::xr

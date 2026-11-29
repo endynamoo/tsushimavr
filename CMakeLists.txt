@@ -46,9 +46,10 @@ target_include_directories(tsushimavr PRIVATE
     externals/ViGEmClient/include
 )
 
+# NOMINMAX is empty, not 1, to match the #define in safetyhook.cpp (C4005).
 target_compile_definitions(tsushimavr PRIVATE
     WIN32_LEAN_AND_MEAN
-    NOMINMAX
+    NOMINMAX=
     _CRT_SECURE_NO_WARNINGS
     UNICODE
     _UNICODE
@@ -60,6 +61,10 @@ target_compile_options(tsushimavr PRIVATE
     /W3
     /MP
 )
+
+# ViGEm/Client.h is not UTF-8, but its non-ASCII bytes are all in comments. Only
+# this file includes it, so the warning stays on everywhere else.
+set_source_files_properties(src/xr/ViGEmGamepad.cpp PROPERTIES COMPILE_OPTIONS "/wd4828")
 
 target_link_libraries(tsushimavr PRIVATE
     bcrypt
@@ -84,7 +89,11 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
     GIT_TAG release-1.0.34
 )
+# OpenXR looks for Python with a module CMake has removed (CMP0148). Python is only
+# needed to regenerate files that this release already includes, so skip the search.
+set(CMAKE_DISABLE_FIND_PACKAGE_PythonInterp TRUE)
 FetchContent_MakeAvailable(openxr)
+unset(CMAKE_DISABLE_FIND_PACKAGE_PythonInterp)
 target_include_directories(tsushimavr PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(tsushimavr PRIVATE openxr_loader)
 
@@ -194,6 +203,72 @@ add_executable(native_spine_selftest tests/native_spine_selftest.cpp)
 target_include_directories(native_spine_selftest PRIVATE src)
 target_compile_options(native_spine_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_spine_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the crouching (header only). Run:
+#   build\bin\native_legs_selftest.exe
+add_executable(native_legs_selftest tests/native_legs_selftest.cpp)
+target_include_directories(native_legs_selftest PRIVATE src)
+target_compile_options(native_legs_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_legs_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for drawing Jin in one place for both eyes (header only). Run:
+#   build\bin\native_hold_selftest.exe
+add_executable(native_hold_selftest tests/native_hold_selftest.cpp)
+target_include_directories(native_hold_selftest PRIVATE src)
+target_compile_options(native_hold_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_hold_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the climbing signal (header only). Run:
+#   build\bin\native_climb_selftest.exe
+add_executable(native_climb_selftest tests/native_climb_selftest.cpp)
+target_include_directories(native_climb_selftest PRIVATE src)
+target_compile_options(native_climb_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_climb_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for keeping Jin upright (header only). Run:
+#   build\bin\native_posture_selftest.exe
+add_executable(native_posture_selftest tests/native_posture_selftest.cpp)
+target_include_directories(native_posture_selftest PRIVATE src)
+target_compile_options(native_posture_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_posture_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for turning Jin's body (header only). Run:
+#   build\bin\native_turn_selftest.exe
+add_executable(native_turn_selftest tests/native_turn_selftest.cpp)
+target_include_directories(native_turn_selftest PRIVATE src)
+target_compile_options(native_turn_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_turn_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the stick click and D-pad (header only). Run:
+#   build\bin\stick_shift_selftest.exe
+add_executable(stick_shift_selftest tests/stick_shift_selftest.cpp)
+target_include_directories(stick_shift_selftest PRIVATE src)
+target_compile_options(stick_shift_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(stick_shift_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

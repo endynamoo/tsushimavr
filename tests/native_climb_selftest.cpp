@@ -1,0 +1,163 @@
+// Offline checks for the climbing signal (src/game/NativeClimb.h).
+//
+//   build\bin\native_climb_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+
+#include "game/NativeClimb.h"
+
+using namespace tsv::nativeclimb;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok, float value = 0.0f) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s value=%.5f\n", name, value);
+    }
+}
+
+}  // namespace
+
+int main() {
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        ClimbGate gate;
+        float control = 1.0f, largest = 0.0f;
+        const auto run = [&](float seconds, bool airborne, float reach) {
+            for (int i = 0; i < static_cast<int>(seconds * fps + 0.5f); ++i) {
+                gate.Update(airborne, reach, false, dt);
+                largest = std::fmax(largest, std::fabs(gate.control() - control));
+                control = gate.control();
+            }
+        };
+
+        // The logged jumps, including the 11 seconds of jumping on the spot.
+        run(1.0f, false, -50.0f);
+        for (const float reach : {-19.0f, -4.0f, -18.0f, -9.0f, -24.0f}) {
+            run(1.1f, true, reach);
+            Check("a jump is not a climb", !gate.climbing() && control == 1.0f, control);
+            run(0.1f, false, -50.0f);
+        }
+        // Reaching up on the ground (a gesture, a bow shot) is not a climb either.
+        run(2.0f, false, 40.0f);
+        Check("reaching up on the ground is not", !gate.climbing() && control == 1.0f);
+
+        // The climb at 17:05:28: a jump, the grab, then the pull-up with low hands.
+        run(0.3f, true, -50.0f);
+        Check("not yet", !gate.climbing());
+        run(0.3f, true, 30.0f);
+        Check("the grab is a climb", gate.climbing());
+        run(0.2f, true, 27.0f);
+        Check("the game has his body", control < 0.02f, control);
+        run(0.9f, true, -50.0f);
+        Check("still climbing as he pulls up", gate.climbing() && control == 0.0f, control);
+
+        // A moment on the ground between holds does not end it; landing does.
+        run(0.3f, false, -40.0f);
+        Check("a short touch does not end it", gate.climbing());
+        run(0.4f, true, -20.0f);
+        run(0.3f, false, -40.0f);
+        Check("touches do not add up", gate.climbing());
+        run(0.3f, false, -40.0f);
+        Check("landing ends it", !gate.climbing());
+        run(1.5f, false, -40.0f);
+        Check("the player has his body again", control == 1.0f, control);
+        Check("control never jumps", largest < 0.3f, largest);
+
+        // Riding, gaps and bad readings.
+        run(0.5f, true, 30.0f);
+        gate.Update(true, 30.0f, true, dt);
+        Check("riding ends it", !gate.climbing() && gate.control() == 1.0f);
+        run(0.5f, true, 30.0f);
+        gate.Update(true, -50.0f, false, 2.0f);
+        Check("a gap starts again", !gate.climbing() && gate.control() == 1.0f);
+        gate.Update(true, NAN, false, dt);
+        Check("NaN is not a climb", !gate.climbing() && gate.control() == 1.0f);
+        gate.Update(true, 30.0f, false, 0.0f);
+        gate.Update(true, 30.0f, false, NAN);
+        Check("bad time changes nothing", !gate.climbing() && gate.control() == 1.0f);
+    }
+
+    // Rolls: a dodge, speed and low hips together, and nothing less.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        RollGate gate;
+        float largest = 0.0f, control = 1.0f;
+        const auto run = [&](float seconds, bool dodged, float hips, float speed) {
+            for (int i = 0; i < static_cast<int>(seconds * fps + 0.5f); ++i) {
+                gate.Update(dodged, hips, speed, false, dt);
+                largest = std::fmax(largest, std::fabs(gate.control() - control));
+                control = gate.control();
+            }
+        };
+        run(1.0f, true, 91.0f, 420.0f);
+        Check("a quick dodge keeps the hands", !gate.rolling() && control == 1.0f);
+        run(1.0f, true, 71.0f, 400.0f);
+        Check("so does dodging while crouched", !gate.rolling() && control == 1.0f);
+        run(1.0f, false, 43.0f, 311.0f);
+        Check("a hard landing is not a roll", !gate.rolling() && control == 1.0f);
+        run(1.0f, true, 52.0f, 30.0f);
+        Check("nor is kneeling after B", !gate.rolling() && control == 1.0f);
+
+        run(0.1f, true, 80.0f, 600.0f);
+        run(0.3f, true, 34.0f, 716.0f);
+        Check("a roll is", gate.rolling() && control < 0.01f, control);
+        run(0.2f, false, 24.0f, 120.0f);
+        Check("until he is up, even slowing down", gate.rolling() && control == 0.0f);
+        run(0.1f, false, 80.0f, 417.0f);
+        Check("getting up ends it", !gate.rolling());
+        run(1.2f, false, 91.0f, 417.0f);
+        Check("the hands come back", control == 1.0f, control);
+
+        run(0.3f, true, 30.0f, 700.0f);
+        run(1.6f, false, 30.0f, 0.0f);
+        Check("it cannot get stuck", !gate.rolling());
+        run(1.2f, false, 30.0f, 0.0f);
+        Check("even if he stays low", control == 1.0f, control);
+        Check("roll control never jumps", largest < 0.35f, largest);
+
+        run(0.3f, true, 30.0f, 700.0f);
+        gate.Update(true, 30.0f, 700.0f, true, dt);
+        Check("riding or climbing ends it", !gate.rolling() && gate.control() == 1.0f);
+        run(0.3f, true, 30.0f, 700.0f);
+        gate.Update(true, 30.0f, 700.0f, false, 2.0f);
+        Check("so does a gap", !gate.rolling() && gate.control() == 1.0f);
+        gate.Update(true, NAN, 700.0f, false, dt);
+        gate.Update(true, 30.0f, NAN, false, dt);
+        Check("bad readings do not start it", !gate.rolling() && gate.control() == 1.0f);
+        control = 1.0f;
+        run(0.1f, true, 30.0f, 700.0f);
+        gate.Update(true, NAN, 700.0f, false, dt);
+        Check("a bad reading ends it", !gate.rolling());
+
+        // Straight from a roll into a climb: the arms must not come back in between.
+        RollGate rolled;
+        ClimbGate climbed;
+        float last = 1.0f, jump = 0.0f;
+        for (int i = 0; i < static_cast<int>(1.5f * fps); ++i) {
+            const float t = static_cast<float>(i) * dt;
+            const bool hold = t >= 0.4f;  // he grabs a hold in mid-roll
+            climbed.Update(hold, hold ? 30.0f : -50.0f, false, dt);
+            rolled.Update(t < 0.4f, t < 0.45f ? 30.0f : 90.0f, 700.0f, false, dt);
+            const float now = std::fmin(climbed.control(), rolled.control());
+            jump = std::fmax(jump, std::fabs(now - last));
+            if (t > 0.35f) {
+                Check("the game keeps his arms from roll to climb", now < 0.5f, now);
+            }
+            last = now;
+        }
+        Check("from roll to climb without a jump", jump < 0.35f, jump);
+        Check("and the climb ends up with them", last == 0.0f && climbed.climbing(), last);
+    }
+
+    std::printf("nativeclimb: self-test %s checks=%d failures=%d\n",
+                g_failures ? "FAILED" : "PASSED", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}
