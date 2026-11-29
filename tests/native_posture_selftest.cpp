@@ -97,7 +97,7 @@ int main() {
             const float turn = static_cast<float>(degrees) * kDeg;
             std::vector<float> joints = MakeSkeleton(ahead);
             float upright[3], camera[3];
-            UprightHead(At(joints, legs::kHips), At(joints, kHead), 1.0f, upright);
+            UprightHead(At(joints, legs::kHips), At(joints, kHead), 1.0f, up, upright);
             turning::TurnedPoint(At(joints, legs::kHips), upright, turn, camera);
 
             const std::vector<float> before = joints;
@@ -130,7 +130,7 @@ int main() {
         const float hips[3] = {0.0f, 0.0f, 90.0f};
         const float head[3] = {14.0f + static_cast<float>(degrees) * 0.16f, 2.0f, 150.0f};
         float upright[3], at[3];
-        UprightHead(hips, head, 1.0f, upright);
+        UprightHead(hips, head, 1.0f, up, upright);
         turning::TurnedPoint(hips, upright, -root, at);  // the drawn body faces 0
         const float x = std::cos(root) * at[0] - std::sin(root) * at[1];
         const float y = std::sin(root) * at[0] + std::cos(root) * at[1];
@@ -141,19 +141,19 @@ int main() {
         const float hips[3] = {0.0f, 0.0f, 90.0f};
         const float head[3] = {28.0f, 0.0f, 152.0f};
         float out[3];
-        UprightHead(hips, head, 0.0f, out);
+        UprightHead(hips, head, 0.0f, up, out);
         Check("no weight is the game's head", std::memcmp(out, head, sizeof(out)) == 0);
         float last = head[2];
         for (int i = 1; i <= 20; ++i) {
-            UprightHead(hips, head, static_cast<float>(i) / 20.0f, out);
+            UprightHead(hips, head, static_cast<float>(i) / 20.0f, up, out);
             Check("rises as it straightens", out[2] >= last - 1e-4f, out[2]);
             last = out[2];
         }
         const float lying[3] = {60.0f, 0.0f, 80.0f};
-        UprightHead(hips, lying, 1.0f, out);
+        UprightHead(hips, lying, 1.0f, up, out);
         Check("lying down is left alone", std::memcmp(out, lying, sizeof(out)) == 0);
         const float bad[3] = {NAN, 0.0f, 150.0f};
-        UprightHead(hips, bad, 1.0f, out);
+        UprightHead(hips, bad, 1.0f, up, out);
         Check("NaN is passed on, for the caller's check", !std::isfinite(out[0]));
     }
 
@@ -191,6 +191,135 @@ int main() {
               Straighten(joints.data(), kCount, 0.0f, 0.0f, up) && joints == before);
         Check("shift is limited",
               std::fabs(Centre(joints.data(), kCount, far, 0.0f, 0.0f, up) - kMaxCentre) < 1e-3f);
+    }
+
+    // The saddle: the spine alone straightens him and closes the gap. The hips, legs
+    // and everything else outside the spine must not move at all.
+    const auto onlySpineMoved = [](const std::vector<float>& a, const std::vector<float>& b) {
+        return std::memcmp(a.data(), b.data(), 4 * 64) == 0 &&
+               std::memcmp(a.data() + 595 * 16, b.data() + 595 * 16, (kCount - 595) * 64) == 0;
+    };
+    for (const float ahead : {0.0f, 7.5f, 20.0f, 28.0f, 43.0f}) {
+        for (int degrees = -180; degrees < 180; degrees += 30) {
+            for (const float size : {0.0f, 2.0f, 8.0f, 15.0f, 40.0f}) {
+                std::vector<float> joints = MakeSkeleton(ahead);
+                const std::vector<float> before = joints;
+                Check("saddle straighten", Straighten(joints.data(), kCount, 0.0f, 1.0f, up));
+                const float angle = static_cast<float>(degrees) * kDeg;
+                const float shift[3] = {std::cos(angle) * size, std::sin(angle) * size, 0.0f};
+                const float from[2] = {At(joints, kHead)[0], At(joints, kHead)[1]};
+                Check("saddle centre", SeatCentre(joints.data(), kCount, shift, up));
+                const float scale = size > kMaxSeatCentre ? kMaxSeatCentre / size : 1.0f;
+                const float goal[2] = {from[0] + shift[0] * scale, from[1] + shift[1] * scale};
+                Check("head reaches the eye, up to the limit",
+                      Apart(At(joints, kHead), goal) < 0.5f, Apart(At(joints, kHead), goal));
+                Check("hips, legs and gear stay in the saddle", onlySpineMoved(before, joints));
+                const float* hips = At(joints, legs::kHips);
+                const float* neck = At(joints, spine::kNeckBase);
+                const float length = std::sqrt(Apart(neck, hips) * Apart(neck, hips) +
+                                               (neck[2] - hips[2]) * (neck[2] - hips[2]));
+                Check("his back does not stretch", length < 50.5f, length);
+            }
+        }
+    }
+    {
+        std::vector<float> joints = MakeSkeleton(7.5f);
+        const std::vector<float> before = joints;
+        const float bad[3] = {NAN, 0.0f, 0.0f}, huge[3] = {900.0f, 0.0f, 0.0f},
+                    some[3] = {5.0f, 0.0f, 0.0f};
+        Check("NaN gap refused", !SeatCentre(joints.data(), kCount, bad, up));
+        Check("huge gap refused", !SeatCentre(joints.data(), kCount, huge, up));
+        Check("short skeleton refused", !SeatCentre(joints.data(), 600, some, up));
+        At(joints, kHead)[2] = 95.0f;  // bent right over, as when getting on
+        const std::vector<float> over = joints;
+        Check("bent right over is left alone",
+              !SeatCentre(joints.data(), kCount, some, up) && joints == over);
+        Check("refusals change nothing else", onlySpineMoved(before, joints));
+    }
+
+    // A tilted root, as on the horse. Seen from the world, the same body must get the
+    // same result as with a level root.
+    for (const float pitch : {-33.0f, -10.0f, 0.0f, 10.0f, 33.0f}) {
+        for (const float roll : {-20.0f, 0.0f, 20.0f}) {
+            // Rows forward, left and up: rolled, pitched, and turned to face 2 radians.
+            const float p = pitch * kDeg, r = roll * kDeg, h = 2.0f;
+            const float f[3] = {std::cos(p) * std::cos(h), std::cos(p) * std::sin(h),
+                                std::sin(p)};
+            const float side[3] = {-std::sin(h), std::cos(h), 0.0f};
+            float top[3];
+            tsv::nativearms::Cross(f, side, top);
+            float world[16] = {0.0f};
+            for (int i = 0; i < 3; ++i) {
+                world[i] = f[i];
+                world[4 + i] = side[i] * std::cos(r) + top[i] * std::sin(r);
+                world[8 + i] = -side[i] * std::sin(r) + top[i] * std::cos(r);
+            }
+            world[12] = -20000.0f;
+            world[13] = -674000.0f;
+            world[14] = 4900.0f;
+            world[15] = 1.0f;
+            const float tiltedUp[3] = {world[2], world[6], world[10]};
+            const auto toWorld = [&](const float* v, float* w) {
+                for (int i = 0; i < 3; ++i) {
+                    w[i] = v[0] * world[i] + v[1] * world[4 + i] + v[2] * world[8 + i];
+                }
+            };
+            const auto toRoot = [&](const float* w, float* v) {
+                for (int row = 0; row < 3; ++row) {
+                    v[row] = tsv::nativearms::Dot(w, world + row * 4);
+                }
+            };
+            // A body that is level in the world, put into the tilted root's frame.
+            std::vector<float> joints = MakeSkeleton(28.0f);
+            for (uint32_t j = 0; j < kCount; ++j) {
+                for (int row = 0; row < 4; ++row) {
+                    const float v[3] = {joints[j * 16 + row * 4], joints[j * 16 + row * 4 + 1],
+                                        joints[j * 16 + row * 4 + 2]};
+                    const float w[3] = {v[0] * std::cos(h) - v[1] * std::sin(h),
+                                        v[0] * std::sin(h) + v[1] * std::cos(h), v[2]};
+                    toRoot(w, joints.data() + j * 16 + row * 4);
+                }
+            }
+            const std::vector<float> before = joints;
+
+            // The exact mistake: an eye straight above, or on, the head leaves no gap.
+            float eye[3], gap[3];
+            toWorld(At(joints, kHead), eye);
+            for (const float above : {0.0f, 8.0f, 100.0f}) {
+                const float at[3] = {eye[0], eye[1], eye[2] + above};
+                HeadGap(at, world, At(joints, kHead), gap);
+                Check("no false gap under tilt",
+                      std::sqrt(tsv::nativearms::Dot(gap, gap)) < 0.02f, gap[0]);
+            }
+            const float off[3] = {eye[0] + 6.0f, eye[1] - 8.0f, eye[2] + 30.0f};
+            HeadGap(off, world, At(joints, kHead), gap);
+            Check("a real gap keeps its size",
+                  std::fabs(std::sqrt(tsv::nativearms::Dot(gap, gap)) - 10.0f) < 0.02f);
+            Check("and is level", std::fabs(tsv::nativearms::Dot(gap, tiltedUp)) < 0.02f);
+
+            // The camera's head and the drawn head agree, 7.5 cm ahead of the hips.
+            float camera[3];
+            UprightHead(At(joints, legs::kHips), At(joints, kHead), 1.0f, tiltedUp, camera);
+            Check("tilted straighten", Straighten(joints.data(), kCount, 0.0f, 1.0f, tiltedUp));
+            float drawn[3], wanted[3], hips[3];
+            toWorld(At(joints, kHead), drawn);
+            toWorld(camera, wanted);
+            toWorld(At(joints, legs::kHips), hips);
+            Check("drawn head is near the camera's under tilt", Apart(drawn, wanted) < 3.0f,
+                  Apart(drawn, wanted));
+            Check("and at its height", std::fabs(drawn[2] - wanted[2]) < 2.0f,
+                  drawn[2] - wanted[2]);
+            Check("upright in the world", std::fabs(Apart(drawn, hips) - kHeadAhead) < 1.0f,
+                  Apart(drawn, hips));
+
+            // Then the saddle closes what is left, and only the spine has moved.
+            HeadGap(wanted, world, At(joints, kHead), gap);
+            Check("tilted saddle centre",
+                  SeatCentre(joints.data(), kCount, gap, tiltedUp));
+            toWorld(At(joints, kHead), drawn);
+            Check("head under the camera", Apart(drawn, wanted) < 0.3f, Apart(drawn, wanted));
+            Check("hips and legs stay put under tilt", onlySpineMoved(before, joints));
+        }
     }
 
     // Squaring: whatever turn the stance gives the chest, the shoulders end up square

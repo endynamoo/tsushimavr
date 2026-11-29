@@ -366,6 +366,9 @@ constexpr uint32_t kPawnMount = 0xAE8;
 constexpr uint32_t kPawnAirborne = 0xA80;
 // 1 on a thatched roof, 0 elsewhere. Compared live on 2026-11-29 (see NativeClimb.h).
 constexpr uint32_t kPawnThatch = 0x6C0;
+// The horse is laid out like Jin: root at +0x150, palette at +0x278 (recorded live on
+// 2026-11-29, one horse, 123 matrices near him). Any other mount is left alone.
+constexpr uint32_t kHorseVtable = 0x125E700;
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
 // The skull and hair follow joint 17, not joint 18. Checked on screen on 2026-11-29
@@ -436,6 +439,7 @@ std::atomic<float> g_bodyTestDrop{0.0f};
 std::atomic<bool> g_legFollow{true};    // no_leg_follow.txt turns it off
 std::atomic<bool> g_bodyTurnOn{true};   // no_body_turn.txt turns it off
 std::atomic<bool> g_pairHold{true};     // no_pair_hold.txt turns it off
+std::atomic<bool> g_horseHold{true};    // no_horse_hold.txt turns it off
 std::atomic<bool> g_walkTurn{true};     // no_walk_turn.txt turns it off
 // How far the drawn body is turned from Jin's root, radians. The camera adds it so
 // that recentering faces the way the drawn body does.
@@ -444,6 +448,7 @@ std::atomic<float> g_bodyTurn{0.0f};
 // the turn, it does not jump when the game turns his root.
 std::atomic<float> g_drawnHeading{0.0f};
 std::atomic<bool> g_uprightOn{true};    // no_upright.txt turns it off
+std::atomic<bool> g_seatOn{true};       // no_riding_upright.txt turns it off
 std::atomic<bool> g_squareOn{true};     // no_square.txt turns it off
 std::atomic<bool> g_reachBuffer{true};  // no_reach_buffer.txt turns it off
 std::atomic<bool> g_climbRelease{true};  // no_climb_release.txt turns it off
@@ -471,6 +476,7 @@ struct HandFrame {
     float lean[3] = {};    // movement of the player's neck, game space, cm
     float gaze = 0.0f;     // heading of the player's head
     float facing = 0.0f;   // heading of the player's straight ahead
+    float root[3] = {};    // Jin's root as the camera saw it (only logged)
     float recenter[3] = {};
     bool valid[2] = {false, false};
     float position[2][3] = {};
@@ -484,6 +490,9 @@ std::atomic<int> g_cameraEye{-1};  // eye of the last camera update, -1 = mono
 // read by the animation worker threads.
 std::atomic<uintptr_t> g_heroPalettes[4]{};
 std::atomic<uint32_t> g_heroPaletteNext{0};
+// The palettes of the horse he is riding. Cleared when he is not riding one.
+std::atomic<uintptr_t> g_horsePalettes[4]{};
+std::atomic<uint32_t> g_horsePaletteNext{0};
 std::atomic<uintptr_t> g_heroPawn{0};  // set only after its vtable was checked
 // The skull joint and everything below it. Immutable once g_headJointsReady is set.
 std::vector<uint32_t> g_headJoints;
@@ -622,6 +631,16 @@ std::atomic<uint64_t> g_poseTestFailures{0};
 constexpr uint32_t kHeroJoints = 655;
 
 // True for the world-matrix buffer of Jin's own skeleton job.
+bool IsHorseOutput(uintptr_t output) {
+    for (const auto& known : g_horsePalettes) {
+        const uintptr_t palette = known.load(std::memory_order_acquire);
+        if (palette && output == palette + 0x40) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool IsHeroOutput(uintptr_t output) {
     for (const auto& known : g_heroPalettes) {
         const uintptr_t palette = known.load(std::memory_order_acquire);
@@ -946,15 +965,30 @@ void LogAirborne(const float* joints, uint32_t count, const float world[16]) {
         left[0], left[1], left[2], right[0], right[1], right[2], head[2], hips[2], world[14]);
 }
 
-// Reads the drawn head and returns how far it was moved, or -1 if it could not be read.
-float CentreSafely(float* joints, uint32_t count, const float eye[2], float amount,
-                   float planted, float turn, const float up[3], float gap[2]) {
+// Reads the drawn head and closes its gap to the eye: with the spine in the saddle, and
+// with the whole body on foot. Returns how far it was moved, or -1 if it could not be
+// read. `left` is the gap measured afterwards, not worked out.
+float CentreSafely(float* joints, uint32_t count, const float eye[3],
+                   const float world[16], float amount, float planted, float turn,
+                   bool saddle, const float up[3], float gap[3], float* left) {
     __try {
         const float* head = joints + nativeposture::kHead * 16 + 12;
-        gap[0] = eye[0] - head[0];
-        gap[1] = eye[1] - head[1];
-        const float shift[2] = {gap[0] * amount, gap[1] * amount};
-        return nativeposture::Centre(joints, count, shift, planted, turn, up);
+        float moved[3] = {head[0], head[1], head[2]};
+        nativeposture::HeadGap(eye, world, head, gap);
+        const float shift[3] = {gap[0] * amount, gap[1] * amount, gap[2] * amount};
+        if (saddle) {
+            nativeposture::SeatCentre(joints, count, shift, up);
+        } else {
+            nativeposture::Centre(joints, count, shift, planted, turn, up);
+        }
+        float after[3];
+        nativeposture::HeadGap(eye, world, head, after);
+        *left = std::sqrt(nativearms::Dot(after, after));
+        for (int i = 0; i < 3; ++i) {
+            moved[i] = head[i] - moved[i];
+        }
+        nativeposture::Level(moved, up);
+        return std::sqrt(nativearms::Dot(moved, moved));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1.0f;
     }
@@ -971,19 +1005,28 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     // The resting eye, without the player's lean, in his root frame. The eye offset
     // from the head joint (eye_offset.txt) is taken off again.
     const float forward = g_eyeForward.load(std::memory_order_relaxed);
-    const float flat[3] = {frame.eyeFromRoot[0] - std::cos(frame.facing) * forward,
-                           frame.eyeFromRoot[1] - std::sin(frame.facing) * forward, 0.0f};
-    const float eye[2] = {nativearms::Dot(flat, world), nativearms::Dot(flat, world + 4)};
-    float gap[2]{};
-    const float moved = CentreSafely(joints, count, eye, stance.upright, stance.weight,
-                                     stance.turn, up, gap);
+    const float eye[3] = {frame.eyeFromRoot[0] - std::cos(frame.facing) * forward,
+                          frame.eyeFromRoot[1] - std::sin(frame.facing) * forward,
+                          frame.eyeFromRoot[2]};
+    float gap[3]{};
+    float left = 0.0f;
+    const bool saddle = stance.riding == 1;
+    const float moved = CentreSafely(joints, count, eye, world, stance.upright, stance.weight,
+                                     stance.turn, saddle, up, gap, &left);
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
     uint64_t logged = lastLog.load(std::memory_order_relaxed);
     if (now - logged >= 1000 && lastLog.compare_exchange_strong(logged, now)) {
-        const float size = std::hypot(gap[0], gap[1]);
-        Log("centre: upright=%.2f gap=%.1f cm (%.1f,%.1f) moved=%.1f left=%.1f", stance.upright,
-            size, gap[0], gap[1], moved, moved < 0.0f ? size : size - moved);
+        const float tilt = std::acos(std::fmax(-1.0f, std::fmin(1.0f, world[10])));
+        // How far his root is from where the camera last saw it. The camera update was
+        // for the image before this one, so some of this is just his movement.
+        const float lag[3] = {world[12] - frame.root[0], world[13] - frame.root[1],
+                              world[14] - frame.root[2]};
+        Log("centre: %s upright=%.2f gap=%.1f cm (%.1f,%.1f) moved=%.1f left=%.1f "
+            "tilt=%.1f deg root since camera=%.1f cm",
+            saddle ? "saddle" : "foot", stance.upright,
+            std::sqrt(nativearms::Dot(gap, gap)), gap[0], gap[1], moved, left,
+            tilt * 57.2957795f, std::sqrt(nativearms::Dot(lag, lag)));
     }
 }
 
@@ -1027,6 +1070,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         static nativeturn::BodyHeading body;
         static nativeturn::WalkGate walk;
         static nativeposture::UprightWeight posture;
+        static nativeposture::UprightWeight seat;
         static nativeclimb::ClimbGate climb;
         static nativeclimb::RollGate roll;
         static float heldControl = 1.0f;
@@ -1125,11 +1169,15 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                     walk.speed());
             }
             heldControl = std::fmin(climb.control(), roll.control());
-            heldUpright = posture.Update(
-                (walk.following() || standing) && HipsHighSafely(matrices, up) &&
-                    g_uprightOn.load(std::memory_order_relaxed) &&
-                    !g_bodyTest.load(std::memory_order_relaxed),
+            const bool uprightOn = g_uprightOn.load(std::memory_order_relaxed) &&
+                                   !g_bodyTest.load(std::memory_order_relaxed);
+            const float onFoot = posture.Update(
+                (walk.following() || standing) && HipsHighSafely(matrices, up) && uprightOn,
                 riding != 0, dt);
+            const float inSaddle =
+                seat.Update(uprightOn && g_seatOn.load(std::memory_order_relaxed),
+                            riding != 1, dt);
+            heldUpright = riding == 1 ? inSaddle : onFoot;
             heldSpeed = walk.speed();
             heldTravel = walk.travel();
             heldFollow = walk.following();
@@ -1160,7 +1208,8 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
     g_control.store(stance.control, std::memory_order_relaxed);
     float stanceTurn = 0.0f;
     const bool squared =
-        g_squareOn.load(std::memory_order_relaxed) && stance.upright > 0.001f &&
+        g_squareOn.load(std::memory_order_relaxed) && riding == 0 &&
+        stance.upright > 0.001f &&
         SquareChestSafely(matrices, count, stance.turn, stance.upright, up, &stanceTurn);
     CentreJin(matrices, count, world, frame, stance, up);
     static std::atomic<uint32_t> footRefusals{0};
@@ -1366,8 +1415,9 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
         turn = cameramath::WrapRadians(g_drawnHeading.load(std::memory_order_relaxed) -
                                        std::atan2(world[1], world[0]));
     }
+    const float up[3] = {world[2], world[6], world[10]};  // world up in his root frame
     float upright[3];
-    nativeposture::UprightHead(hips, unturned, g_upright.load(std::memory_order_relaxed),
+    nativeposture::UprightHead(hips, unturned, g_upright.load(std::memory_order_relaxed), up,
                                upright);
     float head[3];
     nativeturn::TurnedPoint(hips, upright, turn, head);
@@ -1393,14 +1443,20 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
     g_headOffset = offset;
 }
 
-// The left image's finished pose, reused for the right image of the same pair.
+// The left image's finished pose, reused for the right image of the same pair. Jin and
+// his horse have one each.
 struct HeldPose {
+    const char* name;
     uint64_t tick = 0;
+    uintptr_t output = 0;  // which palette it was for
+    uint32_t count = 0;
     float root[16] = {};
     float joints[kHeroJoints * 16] = {};
+    std::mutex mutex{};
+    std::atomic<uint64_t> lastLog{0};
 };
-std::mutex g_heldPoseMutex;
-HeldPose g_heldPose;
+HeldPose g_heldJin{"jin"};
+HeldPose g_heldHorse{"the horse"};
 
 bool CopyPoseSafely(float* to, const float* from, size_t bytes) {
     __try {
@@ -1413,22 +1469,27 @@ bool CopyPoseSafely(float* to, const float* from, size_t bytes) {
 
 bool RebaseSafely(const HeldPose& held, const float root[16], float* joints) {
     __try {
-        return nativehold::Rebase(held.joints, held.root, root, joints, kHeroJoints);
+        return nativehold::Rebase(held.joints, held.root, root, joints, held.count);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-// On foot and on the horse. The horse is a separate model that this does not hold, but
-// in the headset (2026-11-29) neither was doubled and the rider stayed in place.
+// On foot and on the horse. Both are held while he rides, so they stay together.
 bool PairHoldWanted() {
     return g_pairHold.load(std::memory_order_relaxed) && HeroRiding() >= 0;
 }
 
-// Before a right-eye image: draws Jin exactly where the left one did. Returns false if
-// there is nothing to reuse, and then he is posed as usual.
-bool ReuseLeftPose(uintptr_t job, uintptr_t joints) {
-    if (!NextImageIsRightEye() || !PairHoldWanted()) {
+bool HorseHoldWanted() {
+    return g_pairHold.load(std::memory_order_relaxed) &&
+           g_horseHold.load(std::memory_order_relaxed) && HeroRiding() == 1;
+}
+
+// Before a right-eye image: draws him or the horse exactly where the left one did.
+// Returns false if there is nothing to reuse, and then the pose is made as usual.
+bool ReuseLeftPose(HeldPose& held, uintptr_t job, uintptr_t output, uintptr_t joints,
+                   uint32_t count, bool wanted) {
+    if (!wanted || !NextImageIsRightEye()) {
         return false;
     }
     float root[16]{};
@@ -1438,36 +1499,64 @@ bool ReuseLeftPose(uintptr_t job, uintptr_t joints) {
     bool used = false;
     float moved = 0.0f;
     {
-        std::lock_guard lock(g_heldPoseMutex);
-        if (!g_heldPose.tick || GetTickCount64() - g_heldPose.tick > 50) {
+        std::lock_guard lock(held.mutex);
+        if (!held.tick || GetTickCount64() - held.tick > 50 || held.output != output ||
+            held.count != count) {
             return false;
         }
-        moved = std::hypot(root[12] - g_heldPose.root[12], root[13] - g_heldPose.root[13],
-                           root[14] - g_heldPose.root[14]);
-        used = RebaseSafely(g_heldPose, root, reinterpret_cast<float*>(joints));
-        g_heldPose.tick = 0;  // one right image per left one
+        moved = std::hypot(root[12] - held.root[12], root[13] - held.root[13],
+                           root[14] - held.root[14]);
+        used = RebaseSafely(held, root, reinterpret_cast<float*>(joints));
+        held.tick = 0;  // one right image per left one
     }
-    static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
-    uint64_t logged = lastLog.load(std::memory_order_relaxed);
-    if (now - logged >= 1000 && lastLog.compare_exchange_strong(logged, now)) {
-        Log("hold: right eye reused=%d, jin had moved %.1f cm since the left", used ? 1 : 0,
-            moved);
+    uint64_t logged = held.lastLog.load(std::memory_order_relaxed);
+    if (now - logged >= 1000 && held.lastLog.compare_exchange_strong(logged, now)) {
+        Log("hold: right eye reused=%d, %s had moved %.1f cm since the left", used ? 1 : 0,
+            held.name, moved);
     }
     return used;
 }
 
 // After a left-eye pose is finished, with every edit in it.
-void KeepLeftPose(uintptr_t job, uintptr_t joints) {
-    if (g_cameraEye.load(std::memory_order_relaxed) != 1 || !PairHoldWanted()) {
+void KeepLeftPose(HeldPose& held, uintptr_t job, uintptr_t output, uintptr_t joints,
+                  uint32_t count, bool wanted) {
+    if (g_cameraEye.load(std::memory_order_relaxed) != 1 || !wanted || count > kHeroJoints) {
         return;  // mono, or not the pose for a left image
     }
-    std::lock_guard lock(g_heldPoseMutex);
-    g_heldPose.tick = 0;
-    if (ReadFloats(job, g_heldPose.root, 16) &&
-        CopyPoseSafely(g_heldPose.joints, reinterpret_cast<const float*>(joints),
-                       sizeof(g_heldPose.joints))) {
-        g_heldPose.tick = GetTickCount64();
+    std::lock_guard lock(held.mutex);
+    held.tick = 0;
+    if (ReadFloats(job, held.root, 16) &&
+        CopyPoseSafely(held.joints, reinterpret_cast<const float*>(joints),
+                       count * 16 * sizeof(float))) {
+        held.output = output;
+        held.count = count;
+        held.tick = GetTickCount64();
+    }
+}
+
+bool InFirstPersonVr() {
+    return g_lockedView.load(std::memory_order_relaxed) &&
+           GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) <= 100;
+}
+
+// The horse is only held, never edited. Its left-eye pose is the game's own.
+void OnHorsePoseDone(uintptr_t job, uintptr_t output, uintptr_t joints) {
+    uintptr_t countField = 0;
+    if (!InFirstPersonVr() || !ReadPointer(job + kJobCount, &countField)) {
+        return;
+    }
+    const uint32_t count = static_cast<uint32_t>(countField);
+    static std::atomic<uint32_t> loggedCount{0};
+    if (loggedCount.exchange(count) != count) {
+        Log("hold: the horse has %u joints", count);
+    }
+    if (count < 20 || count > kHeroJoints) {
+        return;
+    }
+    const bool wanted = HorseHoldWanted();
+    if (!ReuseLeftPose(g_heldHorse, job, output, joints, count, wanted)) {
+        KeepLeftPose(g_heldHorse, job, output, joints, count, wanted);
     }
 }
 
@@ -1494,8 +1583,14 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
     uintptr_t output = 0;
     uintptr_t countField = 0;
-    if (!joints || !ReadPointer(job + kJobOutput, &output) || !IsHeroOutput(output) ||
-        !ReadPointer(job + kJobCount, &countField)) {
+    if (!joints || !ReadPointer(job + kJobOutput, &output)) {
+        return;
+    }
+    if (IsHorseOutput(output)) {
+        OnHorsePoseDone(job, output, joints);
+        return;
+    }
+    if (!IsHeroOutput(output) || !ReadPointer(job + kJobCount, &countField)) {
         return;
     }
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
@@ -1518,11 +1613,10 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             g_poseTestFailures.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    if (!g_lockedView.load(std::memory_order_relaxed) ||
-        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
-        return;  // only in first-person VR
+    if (!InFirstPersonVr()) {
+        return;
     }
-    if (ReuseLeftPose(job, joints)) {
+    if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
     }
     const HandFrame frame = SampleHands();  // one sample for the spine and the arms
@@ -1554,7 +1648,35 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (hidden) {
         HideBody(job, joints, count);  // after every other edit
     }
-    KeepLeftPose(job, joints);
+    KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// Remembers the palette of the horse Jin rides, or forgets it when he is off it.
+void UpdateHorse(uintptr_t pawn) {
+    uintptr_t mount = 0, vtable = 0, palette = 0;
+    const bool read = ReadPointer(pawn + kPawnMount, &mount);
+    const bool horse = read && mount && ReadPointer(mount, &vtable) &&
+                       vtable == g_mainImageBase + kHorseVtable &&
+                       ReadPointer(mount + kPawnPalette, &palette) && palette;
+    if (!horse) {
+        static std::atomic<uintptr_t> lastOther{0};
+        if (read && mount && vtable && lastOther.exchange(vtable) != vtable) {
+            Log("hold: not a known horse (vtable module+0x%llX), left alone",
+                static_cast<unsigned long long>(vtable - g_mainImageBase));
+        }
+        for (auto& known : g_horsePalettes) {
+            known.store(0, std::memory_order_release);
+        }
+        return;
+    }
+    for (const auto& known : g_horsePalettes) {
+        if (known.load(std::memory_order_relaxed) == palette) {
+            return;
+        }
+    }
+    const uint32_t slot = g_horsePaletteNext.fetch_add(1, std::memory_order_relaxed) % 4;
+    g_horsePalettes[slot].store(palette, std::memory_order_release);
+    Log("hold: horse palette %p (slot %u)", reinterpret_cast<void*>(palette), slot);
 }
 
 // Jin's newest root, and the root and head of his latest skeleton pose (game cm).
@@ -1570,6 +1692,7 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
     }
     RememberHeroPalette(palette);
     g_heroPawn.store(pawn, std::memory_order_release);
+    UpdateHorse(pawn);
     if (!ReadFloats(pawn + kPawnPosition, liveRoot, 3) ||
         !ReadFloats(palette + 0x30, root, 3) ||
         !ReadFloats(palette + (kHeadJoint + 1) * 0x40 + 0x30, head, 3)) {
@@ -1829,6 +1952,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             frame.facing = facing;
             for (int i = 0; i < 3; ++i) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
+                frame.root[i] = heroRoot[i];
                 frame.recenter[i] = origin.position[i];
                 frame.lean[i] = lean[i];
             }
@@ -3593,6 +3717,12 @@ void ControlThread() {
         if (g_legFollow.exchange(legs) != legs) {
             Log("legs: follow %s", legs ? "on" : "off");
         }
+        // no_horse_hold.txt lets the horse move between the two eyes' images.
+        const bool horseOn = GetFileAttributesW((g_dir + L"no_horse_hold.txt").c_str()) ==
+                             INVALID_FILE_ATTRIBUTES;
+        if (g_horseHold.exchange(horseOn) != horseOn) {
+            Log("hold: horse %s", horseOn ? "on" : "off");
+        }
         // no_pair_hold.txt lets Jin move between the two eyes' images.
         const bool holdOn = GetFileAttributesW((g_dir + L"no_pair_hold.txt").c_str()) ==
                             INVALID_FILE_ATTRIBUTES;
@@ -3628,6 +3758,13 @@ void ControlThread() {
                              INVALID_FILE_ATTRIBUTES;
         if (g_climbRelease.exchange(climbOn) != climbOn) {
             Log("climb: release %s", climbOn ? "on" : "off");
+        }
+        // no_riding_upright.txt keeps the game's lean on the horse, without auto-centre.
+        const bool seatOn =
+            GetFileAttributesW((g_dir + L"no_riding_upright.txt").c_str()) ==
+            INVALID_FILE_ATTRIBUTES;
+        if (g_seatOn.exchange(seatOn) != seatOn) {
+            Log("centre: upright on the horse %s", seatOn ? "on" : "off");
         }
         // no_square.txt keeps the turn the game gives his chest.
         const bool squareOn = GetFileAttributesW((g_dir + L"no_square.txt").c_str()) ==
