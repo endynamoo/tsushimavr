@@ -8,6 +8,31 @@ has releases.
 
 ### Fixed
 
+- **Head tracking in gameplay:** the headset drives the game's real camera through
+  `View::SetPose`, with rotation, 1:1 leaning and a level horizon. The hook passes
+  its own matrix, so the game's camera state is never written. Before this, the
+  world was stuck to the player's face.
+- **World scale:** the rendered FOV matches the headset, and each image is shown with
+  the pose and FOV it was rendered with. A narrow 16:9 view used to be stretched
+  across the lenses.
+- **Shaking:** images were paired with the head pose from one frame too early. A
+  recorded trace put the correct pairing at 0.005 degrees median error, 37 times
+  less than one frame off.
+- **64 images per second:** the duplicate-Present filter used a 15.6 ms clock and
+  dropped most frames. Capture now copies the correct flip-model backbuffer on the
+  present queue without blocking the game.
+- **Viewpoint sliding:** the eyes follow Jin's root, plus a smoothed head offset,
+  instead of the chase camera.
+- **Turning:** only the head and the right stick turn the player. The stick is not
+  corrected for gaze, because the game already moves Jin relative to the view. An
+  earlier correction here made the player curve.
+- **Black left eye:** each eye has its own single-layer swapchain, and images stay in
+  `RENDER_TARGET` as `XR_KHR_D3D12_enable` requires. Both changes were made
+  together, so which one fixed it is not known.
+- **X and Y buttons:** they were read from the wrong controller and never worked.
+- **Body anchor:** the camera's up vector was published as its forward vector.
+- **Head hiding:** the first version edited skeleton matrices that are not drawn, so
+  the head was never hidden, although the log and an earlier commit said it was.
 - **Stack-overflow crash with the Steam overlay:** 14 of the 19 crash dumps from
   2026-11-21 and 2026-11-27 are one infinite loop, `HookPresent` -> DXGI `Present`
   -> `gameoverlayrenderer64.dll` -> `HookPresent` (`0xC00000FD`). Every new
@@ -26,6 +51,36 @@ has releases.
   (newest) to `tsushimavr.10.log`. Steam's relaunch used to erase the last one.
 
 ### Added
+
+- **Jin's real arms:** his arms and hands follow the controllers. The upper arm,
+  forearm and hand move as rigid pieces, so no bone changes length. Both eyes of a
+  stereo pair use the same controller sample. `no_jin_arms.txt` and
+  `hand_offset.txt` adjust this live.
+- **Elbow lift:** bending the wrist raises the elbow, from 25 to 80 degrees with an
+  eased start and stop. A raised elbow stops at shoulder height, or at the
+  shoulder-to-wrist line when reaching overhead. `elbow_lift.txt` changes the range.
+- **Hidden head:** Jin's head, hair, helmet and mask are hidden in first person, so
+  headgear can stay equipped (`show_head.txt` turns this off).
+- **Matched-pair stereo** (`stereo_on.txt`): consecutive game frames render the two
+  eyes from one frozen view, with parallel cameras at the headset's eye distance.
+  Only complete pairs are shown. Moving objects can be one game frame apart.
+- **Camera ownership as game state:** whoever sets the main view decides between VR
+  and the virtual screen. This replaces hardcoded menu coordinates.
+- **Full-width rendering:** the engine's horizontal FOV is narrowed to the
+  headset's, for about 1.85 times the horizontal detail at 16:9
+  (`no_view_fill.txt` turns this off).
+- **Recenter:** hold the right stick click, or create `recenter.txt`. A tap sends R3.
+- **On-screen pose checks** (`pose_test.txt`): `1` raises Jin's skeleton by 1 m, `2`
+  raises only the poses for the right eye, and `3 <first> <last>` raises a range of
+  joints. Compare captures with the check on and off.
+- **Pose trace:** `pose_trace.txt` records 20 seconds, and
+  `tools/analyze_pose_trace.py` measures the camera-to-image delay.
+- **Scripts:** `tools/deploy.sh`, `tools/restart_game.sh` and
+  `tools/vr_graphics.ps1`. With `-Stereo`, a 20-second test at 2560x1440 averaged
+  151 fps and 71.5 pairs per second, up from 62-65 pairs per second.
+- **Offline tests:** `camera_math_selftest` and `native_arms_selftest`.
+- **Audio probe** (`audio_probe.txt`, read at startup): logs the Wwise listener and
+  the sounds around it. Read-only.
 
 - **Offline input self-test:** `proxy_input_selftest.exe` runs the production
   `ProxyInput.cpp` without the game. New checks cover the REVIEW-VRIK-2 5.1
@@ -265,6 +320,10 @@ has releases.
 
 ### Changed
 
+- **Old palette hooks are off by default** (`legacy_camera_hooks.txt` installs some
+  of them for research). They edit skeleton data, not the camera.
+- **The toe-in stereo prototype is gone.** `stereo_on.txt` now turns on matched-pair
+  stereo.
 - **Diagnostics are off by default:** `DumpCbvs`, `HookList`, `HookDescriptors`
   and `SweepIntervalMs` default to 0. The rig heap scan, bone probe and per-bone
   rig dump now need `rig_scan.txt` next to the exe.

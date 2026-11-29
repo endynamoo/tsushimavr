@@ -3,6 +3,137 @@
 Everything here is tied to the build in [BUILDS.md](BUILDS.md). Signatures are
 findings, not yet production hooks.
 
+## Current findings (2026-11-29)
+
+Start here. Where older sections below disagree, this one is right. Everything is
+for build `v1053.9.0623.1807`; offsets are module-relative.
+
+Each finding says how it is known:
+
+- **[screen]** seen in captures or in the headset
+- **[live]** read or measured in the running game
+- **[static]** read from the code only
+
+A successful memory write is not evidence of a visual change. Check on screen.
+
+### Main view and camera
+
+The main view is the pointer at `+0x1EDBCC0` [live], a `View` object with vtable
+`+0x1143850`.
+
+| Offset | Meaning | Known from |
+|---|---|---|
+| `+0x100`, `+0x890` | pose from SetPose: rows forward, left, up, position (cm, Z up) | [live] |
+| `+0x140`, `+0x850` | final pose, derived at `+0x8081F0` | [static], values [live] |
+| `+0x200` | projection, built at `+0x807F30` from tanH and tanV | [static] |
+| `+0x664`, `+0x668` | near and far, 10 and 1e7 cm | [live] |
+| `+0x670` | vertical FOV in radians, capped at 2.967 [static] | [live] |
+| `+0x67C`, `+0x680`, `+0x684` | aspect, tanH, tanV | [live] |
+| `+0x694` | window `(-1,-1,1,1)`, turned into a matrix at `+0x8049E0` that multiplies the projection. Off-axis frusta look possible but are **untested**. | [static], value [live] |
+| `+0x808` | Jin's pawn | [live] |
+
+- `View::SetPose(view, matrix)` is `+0x806E50`. It only copies from `rdx` [static],
+  so a hook can pass its own matrix. This drives the VR view [screen].
+- `View::SetFov(view, radians)` is `+0x806F50`. It returns early when the value is
+  unchanged, then rebuilds the projection [static]. Changing its argument, and tanH
+  at `+0x807F30`, changes the rendered FOV [screen].
+- The return address of SetPose on the main view shows which camera is in control:
+  `+0x673FC1` gameplay, `+0xA38841` the main menu and a menu-like screen in game,
+  and `+0x916C4C` a one-off spawn or warp [live]. `+0xA33174` shares a function
+  with the cutscene FOV code [static]; it has not been seen live. Unknown owners
+  are treated as scripted.
+- The game moves Jin relative to this view. Also rotating the stick toward the gaze
+  applied the turn twice [live].
+- In a 20-second trace at about 140 fps, all 2352 camera updates paired one to one
+  with Presents. Image motion matched the newest update with a median error of
+  0.005 degrees [live]. Repeat this after anything that changes render-ahead.
+
+### Jin's skeleton
+
+Pawn vtable `+0x1202ED0` (type 15), health `+0x1974` / `+0x1970`, root matrix
+`+0x150` (position `+0x180`), world matrices through `+0x278`. Joint *i* is palette
+entry *i* + 1. Upper arms and forearms match the GLB within 0.1 cm [live].
+
+The skeleton job has `rbx` = job:
+
+1. Local joint data is at `[rbx+0x168]`, and `+0xEDEEF0` turns it into
+   **model-space** matrices in a temporary buffer (`rsi`), complete at `+0xB2E1BC`
+   [static]. Model space is Jin's root frame.
+2. The loop at `+0xB2E240` multiplies them by the job's world matrix
+   (`[rbx]`..`[rbx+0x30]`) and writes `[rbx+0x98]` (count `[rbx+0xF8]`), complete
+   at `+0xB2E309` [static]. For Jin that is `palette + 0x40`, 655 joints [live].
+
+**Edit the model-space buffer at `+0xB2E1BC`.** Raising every joint by 1 m there
+lifts Jin on screen (466 edits). The same edit at `+0xB2E309` changes nothing on
+screen (427 edits) [screen]. Repeat the first check with `pose_test.txt` = `1`.
+
+The job runs just before the camera update of the same frame [live]. With stereo on,
+raising only the poses assigned to the right eye moves Jin in the right image only
+(305 edits) [screen].
+
+**The skull is joint 17, not joint 18.** Raising joints by 1 m in third person
+[screen]:
+
+| Joints | Result |
+|---|---|
+| 17 | lifts the hair and the back of the head |
+| 18 | nothing visible |
+| 19-483 | stretches the face |
+| 484-493 | nothing visible |
+| 12 | pulls up the neck and collar |
+| 13, 15, 16 | nothing visible |
+| 14 | barely moves anything |
+
+Collapsing joint 17 and everything below it (477 joints) onto joint 12 hides the
+head cleanly, along with the helmet and mask [screen]. Leaving joint 17 out
+stretched the face and hair [screen]. Joint 18 is still used as the camera's head
+position, read before the edit.
+
+Arm joints [live]: left 499, 505, 513 (last joint 537) and right 546, 553, 561
+(last joint 585) for upper arm, forearm and hand; each subtree is contiguous. Bones
+run along local +X on the left and -X on the right. The elbow hinge is local +Y in
+the measured pose. Left hand: fingers +X, palm +Y, thumb -Z. The right hand is the
+opposite on all three. These axes put Jin's hands on the controllers [screen].
+
+### Steam overlay
+
+On swapchain creation the overlay inline-hooks the function in vtable slot 8 and
+keeps one "original" pointer. Its already-hooked check uses the function's address
+and accepts a first byte of `E9` or `FF 25` [static]. A vtable detour is therefore
+hooked on the second swapchain and recurses; 14 of 19 crash dumps show that loop
+[live]. Hook DXGI Present inline instead. Recreating the swapchain in game has not
+been retested since the change.
+
+### Settings
+
+`+0x462260` applies the quality presets; case 5 sets the highest values. The
+anti-aliasing names near `+0x1485588` are Off, SMAA, SMAAT2x, TAA, DLAA, FSR and
+XeAA, in that order [static]. `AA=5` removed the jagged edges, and
+`DynamicResolutionTargetFPS=0` is dynamic resolution off [screen].
+
+### Audio
+
+`AK::SoundEngine::SetPosition` is `+0xF12BF0` (body `+0xF12C10`). Objects 0
+(Listener), 1 (Pad Listener) and 2 (Haptics) are the default listeners and get the
+same transform [static]. Positions are in metres with Y negated. The listener turns
+with the head; early samples showed no jumps, and a longer session had 3 turns over
+10 degrees [live], whose cause was not investigated. A reported left/right problem
+was not reproduced and may have been user error, so nothing was changed.
+
+### Open or unsuccessful
+
+- **Built-in side-by-side stereo:** settings exist at `+0xBC`..`+0xC8`, but they are
+  not saved, and no drawing code that uses them was found [static]. Probably unused.
+  The search could miss values that are copied elsewhere first.
+- **Second view in the same frame:** not found. `View` objects are constructed in
+  several places, and the loop at `+0x642BEB` poses extra views, but how a view is
+  submitted for rendering is unknown.
+- **FSR 4:** AMD's per-process record listed only FSR 3 (`1.0.1.41314`) in the seven
+  sessions checked, although the driver's `amdxcffx64.dll` was loaded [live]. The
+  driver-side switch, native AA versus upscaling, and the ASI loader are unchecked.
+- **Separate gear objects** (vtable `+0x11F6C90`) exist near Jin [live]. Weapon
+  sockets have not been identified.
+
 ## Probe (tsushimavr.asi) — what it observes
 
 - `D3D12CreateDevice` export hook (safetyhook inline), then vtable hooks per
@@ -80,6 +211,9 @@ Protocol:
 
 ## Camera transform — CONFIRMED (2026-11-21)
 
+> **Superseded on 2026-11-29.** VR no longer uses this address. See "Current
+> findings" at the top.
+
 Found with the memory scan + an external write test (`tools/poke_matrix.py`).
 
 - Candidate address in the first gameplay session: `0x203C90E81A0` (heap; changes
@@ -136,6 +270,9 @@ then follow it to the derived view matrix and the camera update.
 
 ## Page-guard hit — camera matrix writer (2026-11-21, session 2)
 
+> **Superseded on 2026-11-29.** The "camera palette" here is skeleton data, not
+> the camera. Kept as history; see "Current findings" at the top.
+
 Second launch, found the camera pair with the external matrix scan
 (`tools/matrix_scan.py`): candidate `0x4E6C62A32C0` (small translation
 ~`(25, -1.7, 157)`) rotates with the mouse. Armed the page guard on it.
@@ -172,6 +309,9 @@ call site or the builder and intercept the camera palette entry.
 
 ## Builder return hook — result (session 3)
 
+> **Superseded on 2026-11-29.** The "camera palette" here is skeleton data, not
+> the camera. Kept as history; see "Current findings" at the top.
+
 Hooked `module+0xB2E1BC` (the return site after the builder call). It fires
 ~2400 times per second; `ctx.rax` stays constant at a zero-filled object
 (`0x37B4452E480`), and `[rax+0x240]` is all zeros. **`rax` at the return site is
@@ -207,6 +347,9 @@ verify with a one-shot guard.
 
 ## Camera control VERIFIED (2026-11-21, session 3)
 
+> **Superseded on 2026-11-29.** The "camera palette" here is skeleton data, not
+> the camera. Kept as history; see "Current findings" at the top.
+
 The entry/return hook works. Live status in gameplay:
 
 ```
@@ -235,6 +378,9 @@ revision must apply the pose to both (or select dynamically) so every frame is
 consistent.
 
 ## Next: hardware watch on the look-at target (2026-11-21, session 4)
+
+> **No longer needed.** `View::SetPose` solved this; see "Current findings" at
+> the top.
 
 Yaw/pitch written onto the palette camera at `module+0xB2E309` are ignored, and
 writing `[rbx+0x98]+0xC0` crashed the game, so the view direction is produced

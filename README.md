@@ -203,11 +203,11 @@ Milestone-level detail with acceptance evidence:
 ## Documentation
 
 > **Some of these documents are older than the current code.** The camera, XR
-> pipeline, proxy body and IK documents, and parts of the RE notes, still describe
-> earlier approaches. For example, the "palette camera" turned out to be skeleton
-> data. Where they disagree, trust the comments in `src/game/CameraProbe.cpp`,
-> `src/game/CameraMath.h`, `src/game/NativeArms.h` and
-> `src/render/FrameCapture.h`. The changelog does not cover all recent work yet.
+> pipeline, proxy body and IK documents still describe earlier approaches. For
+> example, the "palette camera" turned out to be skeleton data. Start with
+> "Current findings" in [docs/RE-NOTES.md](docs/RE-NOTES.md) and the comments in
+> `src/game/CameraProbe.cpp`, `src/game/CameraMath.h`, `src/game/NativeArms.h` and
+> `src/render/FrameCapture.h`.
 
 - [Parity plan](docs/CYBERPUNK-PARITY-PLAN.md) — CyberpunkVRPort comparison,
   target architecture, milestones, decisions, risks and first work items
