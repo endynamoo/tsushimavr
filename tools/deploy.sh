@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Install build/bin/tsushimavr.asi into the game folder.
+#
+#   tools/deploy.sh [game folder]
+#
+# Refuses to run while the game is open or when a self-test fails. The installed
+# files are backed up to build/deploy_backups/<time>/ first. tsushimavr.ini is
+# only installed when the game folder has none, so local settings are kept.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+game="${1:-/c/Program Files (x86)/Steam/steamapps/common/Ghost of Tsushima DIRECTOR\'S CUT}"
+game="${game//\\\'/\'}"
+
+[ -f "$game/GhostOfTsushima.exe" ] || { echo "game not found: $game" >&2; exit 1; }
+if tasklist | grep -qi 'GhostOfTsushima'; then
+  echo "the game is running: save and quit first" >&2
+  exit 1
+fi
+
+for test in camera_math proxy_input proxy_pose; do
+  "$root/build/bin/${test}_selftest.exe" > /dev/null || { echo "$test self-test FAILED" >&2; exit 1; }
+done
+
+backup="$root/build/deploy_backups/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$backup"
+for file in tsushimavr.asi tsushimavr.ini; do
+  [ -f "$game/$file" ] && cp -p "$game/$file" "$backup/"
+done
+
+cp "$root/build/bin/tsushimavr.asi" "$game/tsushimavr.asi"
+[ -f "$game/tsushimavr.ini" ] || cp "$root/res/tsushimavr.ini" "$game/tsushimavr.ini"
+cmp "$root/build/bin/tsushimavr.asi" "$game/tsushimavr.asi"
+echo "installed (backup: $backup)"

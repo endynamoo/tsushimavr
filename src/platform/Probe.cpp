@@ -32,6 +32,7 @@
 #include "common/Ini.h"
 #include "common/Log.h"
 #include "core/GameBuild.h"
+#include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
 #include "game/ProxyBody.h"
@@ -51,14 +52,16 @@ namespace {
 // ---------------------------------------------------------------- config
 
 struct Config {
-    bool dumpCbvs = true;
+    // Diagnostics are opt-in: the list hooks take a global lock on every root
+    // CBV call and nothing in the VR path reads their output.
+    bool dumpCbvs = false;
     bool logModules = true;
-    bool hookList = true;
-    bool hookDescriptors = true;
+    bool hookList = false;
+    bool hookDescriptors = false;
     int maxSnapshotsPerSec = 4000;
     int snapshotBytes = 256;
     int statsEveryPresents = 300;
-    int sweepIntervalMs = 500;
+    int sweepIntervalMs = 0;
     int cameraLogsPerSec = 4;
 } g_cfg;
 
@@ -82,6 +85,7 @@ std::atomic<uint64_t> g_lastPresentTick{0};
 std::atomic<uint64_t> g_presentsAtLastStats{0};
 std::atomic<ID3D12Device*> g_gameDevice{nullptr};
 std::atomic<ID3D12CommandQueue*> g_gameQueue{nullptr};
+std::atomic<ID3D12CommandQueue*> g_presentQueue{nullptr};
 std::atomic<probe::PresentCallback> g_presentCallback{nullptr};
 
 // ---------------------------------------------------------------- upload map
@@ -413,9 +417,11 @@ PFN_CreateConstantBufferView g_createConstantBufferView = nullptr;
 PFN_CreateSwapChain g_createSwapChain = nullptr;
 PFN_CreateSwapChainForHwnd g_createSwapChainForHwnd = nullptr;
 PFN_CreateSwapChainForComposition g_createSwapChainForComposition = nullptr;
-PFN_Present g_present = nullptr;
-PFN_Present1 g_present1 = nullptr;
-thread_local bool t_inPresent1 = false;
+// Trampolines of the inline Present hooks. Published right after the hook is
+// created, so a thread that enters the detour first waits for them.
+std::atomic<PFN_Present> g_present{nullptr};
+std::atomic<PFN_Present1> g_present1{nullptr};
+thread_local int t_presentDepth = 0;
 
 VTablePatch g_deviceQueueCreatePatch;   // ID3D12Device::CreateCommandQueue (8)
 VTablePatch g_deviceCreateListPatch;    // ID3D12Device::CreateCommandList (12)
@@ -429,12 +435,12 @@ VTablePatch g_listRoot32Patch;          // SetGraphicsRoot32BitConstants (36)
 VTablePatch g_factoryCreatePatch;       // IDXGIFactory::CreateSwapChain (10)
 VTablePatch g_factoryHwndPatch;         // CreateSwapChainForHwnd (15)
 VTablePatch g_factoryCompositionPatch;  // CreateSwapChainForComposition (24)
-VTablePatch g_presentPatch;             // IDXGISwapChain::Present (8)
-VTablePatch g_present1Patch;            // IDXGISwapChain1::Present1 (22)
+SafetyHookInline g_presentHook;         // IDXGISwapChain::Present (vtable 8)
+SafetyHookInline g_present1Hook;        // IDXGISwapChain1::Present1 (vtable 22)
 
 bool g_queueVtablePatched = false;
 bool g_factoryVtablePatched = false;
-bool g_swapchainVtablePatched = false;
+bool g_swapchainHooked = false;
 
 // Every ID3D12GraphicsCommandListN interface has its own vtable; patch each
 // distinct one the game creates a list from, once.
@@ -1604,31 +1610,51 @@ HRESULT WINAPI HookD3D12CreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL minimu
     return hr;
 }
 
-HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flags) {
-    ++g_presents;
-    ++g_frame;
-    if (g_cfg.statsEveryPresents > 0 &&
-        (g_presents.load(std::memory_order_relaxed) % g_cfg.statsEveryPresents) == 0) {
-        LogStats();
+// Present is hooked INLINE on the DXGI function, never through the vtable.
+//
+// The Steam overlay inline-hooks whatever function it finds in vtable slot 8
+// every time a swapchain is created, and keeps a single "original" pointer. With
+// our detour in the slot, the second swapchain (resolution or display-mode
+// change) made it hook HookPresent itself and overwrite that pointer, so
+// HookPresent -> DXGI Present -> overlay -> HookPresent recursed until the stack
+// overflowed (0xC00000FD). Leaving the slot alone keeps the address the overlay
+// already knows, and its first byte stays a jump, so it does not hook again.
+constexpr int kMaxPresentDepth = 16;
+
+struct PresentScope {
+    PresentScope() { ++t_presentDepth; }
+    ~PresentScope() { --t_presentDepth; }
+};
+
+// Last line of defence: a foreign hook that chains back into us must produce a
+// log line, not a stack overflow.
+bool PresentRecursing() {
+    if (t_presentDepth <= kMaxPresentDepth) {
+        return false;
     }
-    if (!t_inPresent1) {
-        const probe::PresentCallback callback =
-            g_presentCallback.load(std::memory_order_relaxed);
-        if (callback) {
-            ID3D12Resource* buffer = nullptr;
-            if (SUCCEEDED(self->GetBuffer(0, IID_PPV_ARGS(&buffer))) && buffer) {
-                const D3D12_RESOURCE_DESC desc = buffer->GetDesc();
-                callback(buffer, static_cast<uint32_t>(desc.Width),
-                         static_cast<uint32_t>(desc.Height), static_cast<int>(desc.Format));
-                buffer->Release();
-            }
-        }
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) {
+        Log("present: RECURSION depth=%d - another hook chains back into ours; "
+            "frame dropped",
+            t_presentDepth);
     }
-    return g_present(self, sync, flags);
+    return true;
 }
 
-HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT flags,
-                                       const DXGI_PRESENT_PARAMETERS* params) {
+template <typename T> T WaitForTrampoline(const std::atomic<T>& slot) {
+    T call = slot.load(std::memory_order_acquire);
+    while (!call) {
+        YieldProcessor();
+        call = slot.load(std::memory_order_acquire);
+    }
+    return call;
+}
+
+void OnPresent(IDXGISwapChain* self, UINT flags) {
+    // Nested calls are the same frame, and a TEST present shows nothing.
+    if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) {
+        return;
+    }
     ++g_presents;
     ++g_frame;
     if (g_cfg.statsEveryPresents > 0 &&
@@ -1636,35 +1662,97 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
         LogStats();
     }
     const probe::PresentCallback callback = g_presentCallback.load(std::memory_order_relaxed);
-    if (callback) {
-        ID3D12Resource* buffer = nullptr;
-        if (SUCCEEDED(self->GetBuffer(0, IID_PPV_ARGS(&buffer))) && buffer) {
-            const D3D12_RESOURCE_DESC desc = buffer->GetDesc();
-            callback(buffer, static_cast<uint32_t>(desc.Width),
-                     static_cast<uint32_t>(desc.Height), static_cast<int>(desc.Format));
-            buffer->Release();
-        }
+    if (!callback) {
+        return;
     }
-    t_inPresent1 = true;
-    const HRESULT hr = g_present1(self, sync, flags, params);
-    t_inPresent1 = false;
-    return hr;
+    // Flip-model swapchains rotate their buffers in D3D12: buffer 0 is the frame
+    // being presented only every other time.
+    IDXGISwapChain3* swapchain3 = nullptr;
+    if (FAILED(self->QueryInterface(IID_PPV_ARGS(&swapchain3))) || !swapchain3) {
+        return;
+    }
+    const UINT index = swapchain3->GetCurrentBackBufferIndex();
+    swapchain3->Release();
+    ID3D12Resource* buffer = nullptr;
+    if (SUCCEEDED(self->GetBuffer(index, IID_PPV_ARGS(&buffer))) && buffer) {
+        const D3D12_RESOURCE_DESC desc = buffer->GetDesc();
+        callback(buffer, static_cast<uint32_t>(desc.Width), static_cast<uint32_t>(desc.Height),
+                 static_cast<int>(desc.Format));
+        buffer->Release();
+    }
 }
 
-void InstallSwapchainVtable(IDXGISwapChain* swapchain) {
-    if (!swapchain || g_swapchainVtablePatched) {
+HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flags) {
+    const auto call = WaitForTrampoline(g_present);
+    PresentScope scope;
+    if (PresentRecursing()) {
+        return S_OK;
+    }
+    OnPresent(self, flags);
+    return call(self, sync, flags);
+}
+
+HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT flags,
+                                       const DXGI_PRESENT_PARAMETERS* params) {
+    const auto call = WaitForTrampoline(g_present1);
+    PresentScope scope;
+    if (PresentRecursing()) {
+        return S_OK;
+    }
+    OnPresent(self, flags);
+    return call(self, sync, flags, params);
+}
+
+// D3D12 swapchains are created from the queue they present on.
+void RememberPresentQueue(IUnknown* device) {
+    ID3D12CommandQueue* queue = nullptr;
+    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&queue))) || !queue) {
+        Log("swapchain: created without a D3D12 queue");
+        return;
+    }
+    // Keeps the reference on purpose: the capture path may still use the old one.
+    if (g_presentQueue.exchange(queue, std::memory_order_acq_rel) != queue) {
+        Log("swapchain: present queue=%p type=%d", static_cast<void*>(queue),
+            static_cast<int>(queue->GetDesc().Type));
+    }
+}
+
+void InstallSwapchainHooks(IDXGISwapChain* swapchain) {
+    if (!swapchain) {
         return;
     }
     void** vtable = *reinterpret_cast<void***>(swapchain);
-    if (g_presentPatch.Install(vtable, 8, reinterpret_cast<void*>(&HookPresent))) {
-        g_present = reinterpret_cast<PFN_Present>(g_presentPatch.original());
-        Log("swapchain: Present hooked (slot 8)");
+    if (g_swapchainHooked) {
+        // Every DXGI swapchain shares one implementation. Say so if that breaks.
+        if (g_presentHook && vtable[8] != static_cast<void*>(g_presentHook.target())) {
+            Log("swapchain: Present target changed %p -> %p (not hooked)",
+                static_cast<void*>(g_presentHook.target()), vtable[8]);
+        }
+        return;
     }
-    if (g_present1Patch.Install(vtable, 22, reinterpret_cast<void*>(&HookPresent1))) {
-        g_present1 = reinterpret_cast<PFN_Present1>(g_present1Patch.original());
-        Log("swapchain: Present1 hooked (slot 22)");
+    g_swapchainHooked = true;
+
+    g_presentHook = safetyhook::create_inline(vtable[8], reinterpret_cast<void*>(&HookPresent));
+    if (g_presentHook) {
+        g_present.store(g_presentHook.original<PFN_Present>(), std::memory_order_release);
+        Log("swapchain: Present inline-hooked at %p", vtable[8]);
+    } else {
+        Log("swapchain: FAILED to hook Present at %p", vtable[8]);
     }
-    g_swapchainVtablePatched = true;
+
+    // Slot 22 exists only on IDXGISwapChain1 and later.
+    IDXGISwapChain1* swapchain1 = nullptr;
+    if (SUCCEEDED(swapchain->QueryInterface(IID_PPV_ARGS(&swapchain1))) && swapchain1) {
+        void* target = (*reinterpret_cast<void***>(swapchain1))[22];
+        g_present1Hook = safetyhook::create_inline(target, reinterpret_cast<void*>(&HookPresent1));
+        if (g_present1Hook) {
+            g_present1.store(g_present1Hook.original<PFN_Present1>(), std::memory_order_release);
+            Log("swapchain: Present1 inline-hooked at %p", target);
+        } else {
+            Log("swapchain: FAILED to hook Present1 at %p", target);
+        }
+        swapchain1->Release();
+    }
 }
 
 void LogSwapchain(const DXGI_SWAP_CHAIN_DESC1& desc) {
@@ -1683,7 +1771,8 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChainForHwnd(
         if (desc) {
             LogSwapchain(*desc);
         }
-        InstallSwapchainVtable(*out);
+        RememberPresentQueue(device);
+        InstallSwapchainHooks(*out);
     }
     return hr;
 }
@@ -1698,7 +1787,8 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChainForComposition(IDXGIFactory2* self,
         if (desc) {
             LogSwapchain(*desc);
         }
-        InstallSwapchainVtable(*out);
+        RememberPresentQueue(device);
+        InstallSwapchainHooks(*out);
     }
     return hr;
 }
@@ -1714,7 +1804,8 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* devi
                 desc->BufferDesc.Height, desc->BufferDesc.Format, desc->BufferCount,
                 desc->SwapEffect);
         }
-        InstallSwapchainVtable(*out);
+        RememberPresentQueue(device);
+        InstallSwapchainHooks(*out);
     }
     return hr;
 }
@@ -1882,6 +1973,7 @@ bool Start() {
         patterns::ScanAndHook();
         guard::Start(g_dir);
         camera::Start(g_dir);
+        audio::Start(g_dir);
     } else {
         Log("probe: unsupported build — pattern, page-guard and camera hooks skipped");
     }
@@ -1901,6 +1993,7 @@ bool Start() {
 void Shutdown() {
     xr::Stop();
     enemy::Stop();
+    audio::Stop();
     camera::Stop();
     guard::Stop();
     scan::Stop();
@@ -1923,6 +2016,14 @@ ID3D12Device* Device() {
 
 ID3D12CommandQueue* Queue() {
     return g_gameQueue.load(std::memory_order_relaxed);
+}
+
+ID3D12CommandQueue* PresentQueue() {
+    return g_presentQueue.load(std::memory_order_acquire);
+}
+
+uint64_t FrameIndex() {
+    return g_frame.load(std::memory_order_acquire);
 }
 
 void SetPresentCallback(PresentCallback callback) {

@@ -16,6 +16,7 @@ add_library(tsushimavr SHARED
     src/common/Log.cpp
     src/common/Ini.cpp
     src/core/GameBuild.cpp
+    src/game/AudioProbe.cpp
     src/game/CameraProbe.cpp
     src/game/EnemyScan.cpp
     src/game/HandMount.cpp
@@ -29,6 +30,8 @@ add_library(tsushimavr SHARED
     src/xr/HeadTracking.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
+    src/render/FrameCapture.cpp
+    src/render/PoseTrace.cpp
     src/platform/MemoryScan.cpp
     src/platform/PageGuard.cpp
     src/platform/FocusGuard.cpp
@@ -135,3 +138,41 @@ set_target_properties(proxy_pose_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline self-test for the input/anchor layer: the production ProxyInput.cpp
+# with stubbed XR and camera sources. Run:
+#   build\bin\proxy_input_selftest.exe
+add_executable(proxy_input_selftest
+    tests/proxy_input_selftest.cpp
+    src/game/ProxyInput.cpp
+    src/game/ProxyBody.cpp
+    src/game/ProxyPose.cpp
+)
+target_include_directories(proxy_input_selftest PRIVATE src externals/safetyhook)
+target_compile_definitions(proxy_input_selftest PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    UNICODE
+    _UNICODE
+)
+target_compile_options(proxy_input_selftest PRIVATE
+    /permissive-
+    /utf-8
+    /W3
+)
+set_target_properties(proxy_input_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the VR camera math (header only, no game or headset). Run:
+#   build\bin\camera_math_selftest.exe
+add_executable(camera_math_selftest tests/camera_math_selftest.cpp)
+target_include_directories(camera_math_selftest PRIVATE src)
+target_compile_options(camera_math_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(camera_math_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)

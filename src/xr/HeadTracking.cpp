@@ -15,6 +15,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -27,6 +28,7 @@
 
 #include "common/Log.h"
 #include "game/BowPhysics.h"
+#include "game/CameraProbe.h"
 #include "game/MeleePhysics.h"
 #include "game/MeshRenderer.h"
 #include "game/ProxyInput.h"
@@ -34,6 +36,7 @@
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
+#include "render/FrameCapture.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::xr {
@@ -77,6 +80,7 @@ XrAction g_bAction = XR_NULL_HANDLE;
 XrAction g_xAction = XR_NULL_HANDLE;
 XrAction g_yAction = XR_NULL_HANDLE;
 XrAction g_menuAction = XR_NULL_HANDLE;
+XrAction g_rightStickClickAction = XR_NULL_HANDLE;
 XrAction g_triggerAction = XR_NULL_HANDLE;
 XrAction g_gripAction = XR_NULL_HANDLE;
 XrAction g_stickAction = XR_NULL_HANDLE;
@@ -93,10 +97,17 @@ bool g_handPoseEver[2] = {false, false};
 std::atomic<float> g_headPosition[3] = {};
 std::atomic<float> g_headOrientation[4] = {};
 std::atomic<bool> g_headPoseValid{false};
+std::atomic<uint32_t> g_headSeq{0};  // seqlock around g_headSample (XR thread writes)
+cameramath::HeadSample g_headSample;
+std::atomic<bool> g_immersive{false};
+std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick turn
+std::atomic<float> g_needTanH{0.0f};
+std::atomic<float> g_needTanV{0.0f};
+capture::Frame g_shown;  // image being displayed; XR thread only
 std::atomic<bool> g_sessionFocused{false};
 std::atomic<uint64_t> g_sessionEpoch{0};
 std::atomic<uint64_t> g_headPoseTick{0};           // GetTickCount64 at the last valid view
-std::atomic<bool> g_projectionMode{false};
+std::atomic<uint64_t> g_recenterCount{0};
 std::atomic<bool> g_letterbox{false};
 float g_headCenter[3] = {0.0f, 0.0f, 0.0f};
 bool g_headCentered = false;
@@ -173,19 +184,6 @@ ID3D12RootSignature* g_rootSignature = nullptr;
 ID3D12PipelineState* g_blitPso = nullptr;
 ID3D12DescriptorHeap* g_srvHeap = nullptr;
 UINT g_srvSize = 0;
-ID3D12Resource* g_gameCopy[2] = {nullptr, nullptr};
-bool g_gameCopyIsSrv[2] = {false, false};
-uint32_t g_gameWidth = 0;
-uint32_t g_gameHeight = 0;
-DXGI_FORMAT g_gameFormat = DXGI_FORMAT_UNKNOWN;
-std::atomic<bool> g_gameFrameReady[2] = {false, false};
-
-ID3D12CommandQueue* g_copyQueue = nullptr;
-ID3D12CommandAllocator* g_copyAllocator = nullptr;
-ID3D12GraphicsCommandList* g_copyList = nullptr;
-ID3D12Fence* g_copyFence = nullptr;
-HANDLE g_copyEvent = nullptr;
-uint64_t g_copyFenceValue = 0;
 
 ID3D12RootSignature* g_panelRoot = nullptr;
 ID3D12PipelineState* g_panelPso = nullptr;
@@ -308,6 +306,8 @@ bool CreateActions() {
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "x", "X", &g_xAction) ||
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "y", "Y", &g_yAction) ||
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu", &g_menuAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "rstick", "Right Stick Click",
+                      &g_rightStickClickAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", &g_triggerAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip", &g_gripAction) ||
         !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction) ||
@@ -322,6 +322,7 @@ bool CreateActions() {
         {g_xAction, Path("/user/hand/left/input/x/click")},
         {g_yAction, Path("/user/hand/left/input/y/click")},
         {g_menuAction, Path("/user/hand/left/input/thumbstick/click")},
+        {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
         {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
         {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
         {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
@@ -413,8 +414,10 @@ void PollActions(XrTime time) {
     input::GamepadState pad{};
     pad.a = BoolState(g_aAction, g_handPaths[1]);
     pad.b = BoolState(g_bAction, g_handPaths[1]);
-    pad.x = BoolState(g_xAction, g_handPaths[1]);
-    pad.y = BoolState(g_yAction, g_handPaths[1]);
+    // X and Y are on the left controller. Reading them with the right-hand path
+    // always returned false.
+    pad.x = BoolState(g_xAction, g_handPaths[0]);
+    pad.y = BoolState(g_yAction, g_handPaths[0]);
     pad.start = BoolState(g_menuAction, g_handPaths[0]);
     pad.leftTrigger = FloatState(g_triggerAction, g_handPaths[0]);
     pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
@@ -424,18 +427,52 @@ void PollActions(XrTime time) {
     const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
     pad.leftStickX = left.x;
     pad.leftStickY = left.y;
+    // The stick goes through unrotated. The game moves Jin relative to the main
+    // view, which already faces where the player looks (measured 2026-11-29: with
+    // a gaze correction here, travel was off by exactly that correction).
+    static uint64_t lastStickLog = 0;
+    const uint64_t stickNow = GetTickCount64();
+    if (left.x * left.x + left.y * left.y > 0.25f && stickNow - lastStickLog >= 1000) {
+        lastStickLog = stickNow;
+        Log("input: move stick=(%.2f,%.2f) angle=%.1f deg (counter-clockwise from forward)",
+            left.x, left.y, std::atan2(-left.x, left.y) * 57.2957795f);
+    }
+    if (std::fabs(right.x) > 0.15f) {
+        g_turnTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;
-    input::Update(pad);
-
-    static bool previousBothGrips = false;
-    const bool bothGrips = pad.leftShoulder && pad.rightShoulder;
-    if (bothGrips && !previousBothGrips) {
-        const bool next = !g_projectionMode.load(std::memory_order_relaxed);
-        g_projectionMode.store(next, std::memory_order_relaxed);
-        Log("xr: projection mode %s", next ? "ON" : "OFF");
+    // Right stick click: hold to recenter, tap for R3. R3 is sent on release, once
+    // it is known not to be a hold, and long enough for the game to see it.
+    static uint64_t clickStart = 0;
+    static bool recentered = false;
+    static uint64_t r3Until = 0;
+    const uint64_t clickNow = GetTickCount64();
+    if (BoolState(g_rightStickClickAction, g_handPaths[1])) {
+        if (!clickStart) {
+            clickStart = clickNow;
+            recentered = false;
+        } else if (!recentered && clickNow - clickStart >= 800) {
+            recentered = true;
+            RequestRecenter();
+            XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+            vibration.duration = 120000000;  // 120 ms
+            vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
+            vibration.amplitude = 0.6f;
+            XrHapticActionInfo haptic{XR_TYPE_HAPTIC_ACTION_INFO};
+            haptic.action = g_hapticAction;
+            haptic.subactionPath = g_handPaths[1];
+            xrApplyHapticFeedback(g_session, &haptic,
+                                  reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
+        }
+    } else if (clickStart) {
+        if (!recentered) {
+            r3Until = clickNow + 100;
+        }
+        clickStart = 0;
     }
-    previousBothGrips = bothGrips;
+    pad.rightThumb = clickNow < r3Until;
+    input::Update(pad);
 
     static uint64_t lastPoseLog = 0;
     const uint64_t now = GetTickCount64();
@@ -800,7 +837,7 @@ float4 PSMain(VSOut input) : SV_Target {
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heapDesc.NumDescriptors = 2;
+    heapDesc.NumDescriptors = capture::kSlots;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_srvHeap)))) {
         Log("xr: SRV heap creation failed");
@@ -1024,56 +1061,6 @@ bool PanelMode() {
     // The virtual screen is now an OpenXR quad layer; the game image must fill
     // the whole swapchain so the quad has no inset borders.
     return false;
-}
-
-bool FirstPersonMode() {
-    static uint64_t lastCheck = 0;
-    static bool mode = false;
-    static bool haveLogged = false;
-    static int lastReason = -1;
-    const uint64_t now = GetTickCount64();
-    if (now - lastCheck >= 500) {
-        lastCheck = now;
-        const bool forced = g_projectionMode.load(std::memory_order_relaxed) ||
-                            GetFileAttributesW((g_exeDir + L"projection_on.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_exeDir + L"proj_test.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
-        const bool cutscene = CutsceneMode();
-
-        tsv::proxy::InputSnapshot snapshot{};
-        bool gameplay = false;
-        float distance = 0.0f;
-        if (tsv::proxy::LatestSnapshot(&snapshot) && snapshot.anchor.valid) {
-            const float* h = snapshot.anchor.eye.position;
-            const float dx = h[0] - 5945.8f, dy = h[1] - 3781.3f, dz = h[2] - 17270.8f;
-            distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-            gameplay = distance > 100.0f;
-        }
-
-        int reason = 0;
-        if (forced) {
-            mode = true;
-            reason = 0;
-        } else if (cutscene) {
-            mode = false;
-            reason = 1;
-        } else if (gameplay) {
-            mode = true;
-            reason = 2;
-        } else {
-            mode = false;
-            reason = 3;
-        }
-        if (!haveLogged || reason != lastReason) {
-            haveLogged = true;
-            lastReason = reason;
-            static const char* kReasons[] = {"forced", "cutscene", "gameplay", "menu"};
-            Log("xr: layer %s (%s anchorDist=%.0fcm)", mode ? "projection" : "quad",
-                kReasons[reason], distance);
-        }
-    }
-    return mode;
 }
 
 bool CutsceneMode() {
@@ -1526,95 +1513,41 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
     g_list->SetGraphicsRoot32BitConstants(2, 16, body, 0);
 }
 
-bool EnsureGameCopy(uint32_t width, uint32_t height, DXGI_FORMAT format) {
-    if (g_gameCopy[0] && g_gameCopy[1] && g_gameWidth == width && g_gameHeight == height &&
-        g_gameFormat == format) {
-        return true;
-    }
-    for (int eye = 0; eye < 2; ++eye) {
-        if (g_gameCopy[eye]) {
-            g_gameCopy[eye]->Release();
-            g_gameCopy[eye] = nullptr;
-        }
-        g_gameFrameReady[eye].store(false, std::memory_order_relaxed);
-    }
 
-    D3D12_RESOURCE_DESC desc{};
-    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = width;
-    desc.Height = height;
-    desc.DepthOrArraySize = 1;
-    desc.MipLevels = 1;
-    desc.Format = format;
-    desc.SampleDesc = {1, 0};
-    desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    D3D12_HEAP_PROPERTIES heap{};
-    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-    heap.CreationNodeMask = 1;
-    heap.VisibleNodeMask = 1;
-
-    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
-    srv.Format = format;
-    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srv.Texture2D.MipLevels = 1;
-
-    for (int eye = 0; eye < 2; ++eye) {
-        if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                     D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                     IID_PPV_ARGS(&g_gameCopy[eye])))) {
-            Log("xr: game copy texture creation failed eye=%d (%ux%u format=%d)", eye, width,
-                height, static_cast<int>(format));
-            return false;
-        }
-        if (g_srvHeap) {
-            D3D12_CPU_DESCRIPTOR_HANDLE handle = g_srvHeap->GetCPUDescriptorHandleForHeapStart();
-            handle.ptr += static_cast<SIZE_T>(eye) * g_srvSize;
-            g_device->CreateShaderResourceView(g_gameCopy[eye], &srv, handle);
-        }
-        g_gameCopyIsSrv[eye] = false;
-    }
-
-    g_gameWidth = width;
-    g_gameHeight = height;
-    g_gameFormat = format;
-    Log("xr: game copies %ux%u format=%d (2 eyes)", width, height, static_cast<int>(format));
-    return true;
-}
-
-void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int format) {
+void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int) {
     focus::Tick();
     if (!backbuffer || !width || !height) {
         return;
     }
-    // DXGI can route Present through both hooked slots for the same frame. Skip
-    // the duplicate so the eye toggle advances once per rendered frame.
-    static ID3D12Resource* lastBuffer = nullptr;
-    static uint64_t lastTick = 0;
-    const uint64_t tick = GetTickCount64();
-    if (backbuffer == lastBuffer && tick - lastTick < 4) {
-        return;
+    // The Present hook already drops nested and TEST presents, so every call here
+    // is one real frame. (A GetTickCount64 filter used to run here; its 15.6 ms
+    // step limited the headset to 64 images per second.)
+    static LARGE_INTEGER frequency{};
+    static LARGE_INTEGER last{};
+    static uint32_t frames = 0;
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    if (!frequency.QuadPart) {
+        QueryPerformanceFrequency(&frequency);
+        last = now;
     }
-    lastBuffer = backbuffer;
-    lastTick = tick;
+    ++frames;
+    const double elapsedMs = static_cast<double>(now.QuadPart - last.QuadPart) * 1000.0 /
+                             static_cast<double>(frequency.QuadPart);
+    if (elapsedMs >= 1000.0) {
+        const capture::Stats stats = capture::GetStats();
+        static capture::Stats previous;
+        Log("game: present fps=%.1f %ux%u captured=%llu skipped=%llu shown=%llu repeated=%llu",
+            frames * 1000.0 / elapsedMs, width, height,
+            static_cast<unsigned long long>(stats.submitted - previous.submitted),
+            static_cast<unsigned long long>(stats.skipped - previous.skipped),
+            static_cast<unsigned long long>(stats.shown - previous.shown),
+            static_cast<unsigned long long>(stats.repeated - previous.repeated));
+        previous = stats;
+        frames = 0;
+        last = now;
+    }
 
-    static LARGE_INTEGER frameFrequency{};
-    static LARGE_INTEGER frameLast{};
-    static uint32_t frameCount = 0;
-    if (!frameFrequency.QuadPart) {
-        QueryPerformanceFrequency(&frameFrequency);
-        QueryPerformanceCounter(&frameLast);
-    }
-    ++frameCount;
-    if (frameCount % 60 == 0) {
-        LARGE_INTEGER frameNow{};
-        QueryPerformanceCounter(&frameNow);
-        const double elapsedMs =
-            static_cast<double>(frameNow.QuadPart - frameLast.QuadPart) * 1000.0 /
-            static_cast<double>(frameFrequency.QuadPart);
-        Log("game: present fps=%.2f frame=%.2f ms", 60000.0 / elapsedMs, elapsedMs / 60.0);
-        frameLast = frameNow;
-    }
     g_device = probe::Device();
     g_queue = probe::Queue();
     if (!g_device || !g_queue) {
@@ -1624,80 +1557,17 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     if (!meshInitialized && g_swapchainFormat != DXGI_FORMAT_UNKNOWN) {
         meshInitialized = mesh::Initialize(g_device, g_swapchainFormat, g_exeDir);
     }
-    if (!g_copyQueue) {
-        D3D12_COMMAND_QUEUE_DESC queueDesc{};
-        queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        if (FAILED(g_device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&g_copyQueue))) ||
-            FAILED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                    IID_PPV_ARGS(&g_copyAllocator))) ||
-            FAILED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                               g_copyAllocator, nullptr,
-                                               IID_PPV_ARGS(&g_copyList))) ||
-            FAILED(g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
-                                         IID_PPV_ARGS(&g_copyFence)))) {
-            Log("xr: copy queue creation failed");
-            return;
-        }
-        g_copyList->Close();
-        g_copyEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    }
-    if (!EnsureGameCopy(width, height, static_cast<DXGI_FORMAT>(format))) {
+    if (!g_active.load(std::memory_order_relaxed)) {
         return;
     }
 
-    const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
-    const bool panelMode = PanelMode();
-    const int eye = (stereo && !panelMode) ? (g_currentEye.load(std::memory_order_relaxed) & 1)
-                                          : 1;
-
-    g_copyAllocator->Reset();
-    g_copyList->Reset(g_copyAllocator, nullptr);
-
-    D3D12_RESOURCE_BARRIER barrier{};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-
-    barrier.Transition.pResource = backbuffer;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    g_copyList->ResourceBarrier(1, &barrier);
-
-    barrier.Transition.pResource = g_gameCopy[eye];
-    barrier.Transition.StateBefore =
-        g_gameCopyIsSrv[eye] ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-                             : D3D12_RESOURCE_STATE_COMMON;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-    g_copyList->ResourceBarrier(1, &barrier);
-
-    g_copyList->CopyResource(g_gameCopy[eye], backbuffer);
-
-    barrier.Transition.pResource = g_gameCopy[eye];
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    g_copyList->ResourceBarrier(1, &barrier);
-
-    barrier.Transition.pResource = backbuffer;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-    g_copyList->ResourceBarrier(1, &barrier);
-
-    g_copyList->Close();
-    ID3D12CommandList* lists[] = {g_copyList};
-    g_copyQueue->ExecuteCommandLists(1, lists);
-    ++g_copyFenceValue;
-    g_copyQueue->Signal(g_copyFence, g_copyFenceValue);
-    g_copyFence->SetEventOnCompletion(g_copyFenceValue, g_copyEvent);
-    WaitForSingleObject(g_copyEvent, 200);
-    g_gameCopyIsSrv[eye] = true;
-    g_gameFrameReady[eye].store(true, std::memory_order_relaxed);
-    if ((g_copyFenceValue % 60) == 0 || g_copyFenceValue <= 12) {
-        Log("xr: captured eye=%d copy=%p value=%llu (next eye=%d)", eye,
-            static_cast<void*>(g_gameCopy[eye]),
-            static_cast<unsigned long long>(g_copyFenceValue), panelMode ? 0 : (eye ^ 1));
+    capture::RenderedView view = camera::RenderedViewFor(probe::FrameIndex());
+    if (!g_immersive.load(std::memory_order_relaxed)) {
+        view.vr = false;
     }
-    if (!panelMode && stereo) {
-        g_currentEye.store(eye ^ 1, std::memory_order_relaxed);
-    }
+    cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(width),
+                              static_cast<float>(height), &view.tanH, &view.tanV);
+    capture::Submit(backbuffer, probe::PresentQueue(), view, probe::FrameIndex());
 }
 
 bool CreateSwapchain() {
@@ -2043,12 +1913,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_list->RSSetViewports(1, &viewport);
     g_list->RSSetScissorRects(1, &scissor);
 
-    const bool haveGame0 = g_gameFrameReady[0].load(std::memory_order_relaxed) &&
-                          g_gameCopy[0] && g_blitPso && g_srvHeap;
-    const bool haveGame1 = g_gameFrameReady[1].load(std::memory_order_relaxed) &&
-                          g_gameCopy[1] && g_blitPso && g_srvHeap;
+    const bool haveGame = g_shown.slot >= 0 && g_blitPso && g_srvHeap;
     const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
-    const bool panel = PanelMode() && g_blitPso && haveGame1;
+    const bool panel = PanelMode() && haveGame;
     const uint32_t renderEyes = 2u;
     for (uint32_t eye = 0; eye < renderEyes && eye < g_swapchainArraySize; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -2080,7 +1947,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             D3D12_VIEWPORT panelViewport{left, top, panelWidth, panelHeight, 0.0f, 1.0f};
             g_list->RSSetViewports(1, &panelViewport);
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
-            srv.ptr += static_cast<UINT64>(1) * g_srvSize;
+            srv.ptr += static_cast<UINT64>(g_shown.slot) * g_srvSize;
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
@@ -2093,10 +1960,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             continue;
         }
         g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-        const bool haveGame = stereo ? (eye == 0 ? haveGame0 : haveGame1) : haveGame1;
         if (haveGame) {
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
-            srv.ptr += static_cast<UINT64>(stereo ? eye : 1) * g_srvSize;
+            srv.ptr += static_cast<UINT64>(g_shown.slot) * g_srvSize;
             const XrView& overlayView = views[stereo ? eye : 1];
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
@@ -2130,7 +1996,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // game image is submitted through the projection layer. Inside the
             // world-pinned quad it would be projected with the headset frustum
             // onto a narrow virtual screen (the "pancake" look), so skip it there.
-            if (proxyrender::Enabled(g_exeDir) && FirstPersonMode()) {
+            if (proxyrender::Enabled(g_exeDir) && g_shown.view.vr) {
                 const XrPosef& proxyPose = overlayView.pose;
                 const float proxyPosition[3] = {proxyPose.position.x, proxyPose.position.y,
                                                 proxyPose.position.z};
@@ -2461,15 +2327,39 @@ void ThreadMain() {
                 q.z /= length;
                 UpdateOrientation(q);
             }
-            g_headPosition[0].store(views[0].pose.position.x, std::memory_order_relaxed);
-            g_headPosition[1].store(views[0].pose.position.y, std::memory_order_relaxed);
-            g_headPosition[2].store(views[0].pose.position.z, std::memory_order_relaxed);
-            if (!g_headCentered) {
-                g_headCenter[0] = views[0].pose.position.x;
-                g_headCenter[1] = views[0].pose.position.y;
-                g_headCenter[2] = views[0].pose.position.z;
-                g_headCentered = true;
+            // The head is the point between the eyes, not the left eye.
+            const XrView& otherEye = views[viewCount > 1 ? 1 : 0];
+            cameramath::HeadSample head;
+            head.position[0] = (views[0].pose.position.x + otherEye.pose.position.x) * 0.5f;
+            head.position[1] = (views[0].pose.position.y + otherEye.pose.position.y) * 0.5f;
+            head.position[2] = (views[0].pose.position.z + otherEye.pose.position.z) * 0.5f;
+            head.orientation[0] = q.x;
+            head.orientation[1] = q.y;
+            head.orientation[2] = q.z;
+            head.orientation[3] = q.w;
+            if (length > 1.0e-5f &&
+                (viewState.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)) {
+                g_headSeq.fetch_add(1, std::memory_order_acq_rel);
+                g_headSample = head;
+                g_headSeq.fetch_add(1, std::memory_order_acq_rel);
             }
+            float needH = 0.0f;
+            float needV = 0.0f;
+            for (const XrView* view : {static_cast<const XrView*>(&views[0]), &otherEye}) {
+                needH = std::max({needH, std::fabs(std::tan(view->fov.angleLeft)),
+                                  std::fabs(std::tan(view->fov.angleRight))});
+                needV = std::max({needV, std::fabs(std::tan(view->fov.angleUp)),
+                                  std::fabs(std::tan(view->fov.angleDown))});
+            }
+            g_needTanH.store(needH, std::memory_order_relaxed);
+            g_needTanV.store(needV, std::memory_order_relaxed);
+            for (int i = 0; i < 3; ++i) {
+                g_headPosition[i].store(head.position[i], std::memory_order_relaxed);
+                if (!g_headCentered) {
+                    g_headCenter[i] = head.position[i];
+                }
+            }
+            g_headCentered = true;
             g_headOrientation[0].store(views[0].pose.orientation.x, std::memory_order_relaxed);
             g_headOrientation[1].store(views[0].pose.orientation.y, std::memory_order_relaxed);
             g_headOrientation[2].store(views[0].pose.orientation.z, std::memory_order_relaxed);
@@ -2478,9 +2368,37 @@ void ThreadMain() {
             g_headPoseTick.store(GetTickCount64(), std::memory_order_relaxed);
         }
 
+        // Whether the camera hook may use the head at all. Menu, cutscene and
+        // gameplay are told apart by the camera's owner (CameraProbe), per image.
+        const bool wantImmersive = g_sessionFocused.load(std::memory_order_relaxed);
+        if (g_immersive.exchange(wantImmersive, std::memory_order_relaxed) != wantImmersive) {
+            Log("xr: immersive rendering %s", wantImmersive ? "ON" : "OFF");
+        }
+
+        // The previous frame's GPU work was waited for at the end of its render.
+        capture::Acquire(g_device, g_srvHeap, g_srvSize, &g_shown);
+        XrView drawViews[2] = {views[0], views[1]};
+        const bool diagnosticView = ProjectionTest() || ProjectionSliceOne();
+        const bool showVr = g_shown.slot >= 0 && g_shown.view.vr && g_shown.view.tanH > 0.0f &&
+                            g_shown.view.tanV > 0.0f;
+        if (showVr && !diagnosticView) {
+            // Show the image, and draw the body, with the pose and frustum the
+            // image was rendered with. The runtime reprojects to the live head.
+            const cameramath::HeadSample& head = g_shown.view.head;
+            for (XrView& view : drawViews) {
+                view.pose.position = {head.position[0], head.position[1], head.position[2]};
+                view.pose.orientation = {head.orientation[0], head.orientation[1],
+                                         head.orientation[2], head.orientation[3]};
+                view.fov.angleRight = std::atan(g_shown.view.tanH);
+                view.fov.angleLeft = -view.fov.angleRight;
+                view.fov.angleUp = std::atan(g_shown.view.tanV);
+                view.fov.angleDown = -view.fov.angleUp;
+            }
+        }
+
         bool rendered = false;
         if (g_swapchain != XR_NULL_HANDLE && XR_SUCCEEDED(locate) && viewCount > 0) {
-            rendered = RenderTestPattern(views, viewCount);
+            rendered = RenderTestPattern(drawViews, viewCount);
         }
 
         XrCompositionLayerProjectionView projectionViews[2] = {
@@ -2501,23 +2419,23 @@ void ThreadMain() {
                     // Mono: present the right-eye image with the right-eye pose
                     // and FOV in BOTH views. Never use an identity pose here —
                     // VDXR renders an identity-pose projection as a screen.
-                    projectionViews[eye].pose = views[1].pose;
+                    projectionViews[eye].pose = drawViews[1].pose;
                 } else {
-                    projectionViews[eye].pose = views[sourceEye].pose;
+                    projectionViews[eye].pose = drawViews[sourceEye].pose;
                 }
                 // Mono: same right-eye pose for both views and one symmetric
                 // union FOV. Per-eye FOVs with a shared image create a horizontal
                 // disparity that grows toward the edge (doubled vision).
                 const bool mono = !stereo && !panelView && !projTest && !sliceOne;
                 if (mono) {
-                    XrFovf unionFov = views[1].fov;
-                    unionFov.angleLeft = std::min(views[0].fov.angleLeft, views[1].fov.angleLeft);
-                    unionFov.angleRight = std::max(views[0].fov.angleRight, views[1].fov.angleRight);
-                    unionFov.angleDown = std::min(views[0].fov.angleDown, views[1].fov.angleDown);
-                    unionFov.angleUp = std::max(views[0].fov.angleUp, views[1].fov.angleUp);
+                    XrFovf unionFov = drawViews[1].fov;
+                    unionFov.angleLeft = std::min(drawViews[0].fov.angleLeft, drawViews[1].fov.angleLeft);
+                    unionFov.angleRight = std::max(drawViews[0].fov.angleRight, drawViews[1].fov.angleRight);
+                    unionFov.angleDown = std::min(drawViews[0].fov.angleDown, drawViews[1].fov.angleDown);
+                    unionFov.angleUp = std::max(drawViews[0].fov.angleUp, drawViews[1].fov.angleUp);
                     projectionViews[eye].fov = unionFov;
                 } else {
-                    projectionViews[eye].fov = views[sourceEye].fov;
+                    projectionViews[eye].fov = drawViews[sourceEye].fov;
                 }
                 projectionViews[eye].subImage.swapchain = g_swapchain;
                 projectionViews[eye].subImage.imageRect.offset = {0, 0};
@@ -2580,7 +2498,7 @@ void ThreadMain() {
         const XrCompositionLayerBaseHeader* layers[2] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLeft),
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadRight)};
-        const bool firstPerson = FirstPersonMode();
+        const bool firstPerson = showVr || diagnosticView;
         const XrCompositionLayerBaseHeader* firstPersonLayer =
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
@@ -2597,6 +2515,7 @@ void ThreadMain() {
             lastEndResult = endResult;
             lastEndLayerCount = endInfo.layerCount;
             lastEndProjection = firstPerson;
+            Log("xr: layer %s", firstPerson ? "projection (gameplay)" : "screen");
             Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
                 endInfo.layerCount, firstPerson ? 1 : 0);
         }
@@ -2652,8 +2571,9 @@ void Start() {
         }
     }
     if (GetFileAttributesW((g_exeDir + L"stereo_on.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
-        g_stereo.store(true, std::memory_order_relaxed);
-        Log("xr: stereo mode ON");
+        // The toe-in prototype depended on the old per-eye capture and is gone.
+        // True stereo (parity plan M2) will use the engine's off-axis window.
+        Log("xr: stereo_on.txt ignored; stereo is not implemented on the new pipeline");
     }
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
@@ -2742,6 +2662,50 @@ bool HeadPositionOffset(float offset[3]) {
         offset[i] = g_headPosition[i].load(std::memory_order_relaxed) - g_headCenter[i];
     }
     return true;
+}
+
+bool LatestHead(cameramath::HeadSample* out) {
+    const uint64_t tick = g_headPoseTick.load(std::memory_order_relaxed);
+    if (!out || !tick || GetTickCount64() - tick > 250) {
+        return false;
+    }
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const uint32_t first = g_headSeq.load(std::memory_order_acquire);
+        if (first == 0 || (first & 1u)) {
+            continue;
+        }
+        const cameramath::HeadSample copy = g_headSample;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (g_headSeq.load(std::memory_order_relaxed) == first) {
+            *out = copy;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ImmersiveWanted() {
+    return g_active.load(std::memory_order_relaxed) &&
+           g_immersive.load(std::memory_order_relaxed);
+}
+
+void RequestRecenter() {
+    g_recenterCount.fetch_add(1, std::memory_order_relaxed);
+}
+
+uint64_t RecenterCount() {
+    return g_recenterCount.load(std::memory_order_relaxed);
+}
+
+bool PlayerTurning() {
+    const uint64_t tick = g_turnTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 250;
+}
+
+bool HeadsetTangents(float* tanH, float* tanV) {
+    *tanH = g_needTanH.load(std::memory_order_relaxed);
+    *tanV = g_needTanV.load(std::memory_order_relaxed);
+    return *tanH > 0.0f && *tanV > 0.0f;
 }
 
 uint64_t HeadPoseTickMs() {

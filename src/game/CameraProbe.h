@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 
+#include "render/FrameCapture.h"
+
 namespace tsv::camera {
 
 struct Snapshot {
@@ -14,8 +16,9 @@ struct Snapshot {
     bool valid;
 };
 
-// Final eye pose sampled at the pose-copy hook (module+0x806E50) after the
-// first-person offsets are applied. This is the pose path the body anchor uses,
+// Eye pose for the body anchor, taken at View::SetPose (module+0x806E50). The
+// basis is level and follows the game camera's heading; the position includes the
+// first-person offset and, in VR, the head offset. This is the pose path the body anchor uses,
 // not the palette render camera. Translation is row 3 of a row-vector matrix in
 // game centimetres; the basis is the three stored triples (rows). viewSign is
 // dot(cross(up, right), view): +1 means the third triple is view-forward, -1
@@ -36,6 +39,11 @@ struct EyePose {
 // Logs candidate palette bases and applies a live yaw offset to a chosen base.
 void Start(const std::wstring& moduleDir);
 void Stop();
+
+// The camera used for the image presented as frame `presentFrame`
+// (probe::FrameIndex() inside the Present callback). tanH/tanV are those of the
+// game's 3D view; see cameramath::ImageTangents for the whole image.
+capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 
 // Latest camera palette basis/position written by the game. Safe to call from
 // another thread; returns false until the first camera-like write.

@@ -18,6 +18,14 @@ void Shutdown();
 ID3D12Device* Device();
 ID3D12CommandQueue* Queue();
 
+// The direct queue the game's swapchain presents on (the "device" argument of
+// CreateSwapChain*). Work submitted here from the Present callback is ordered
+// after the frame's rendering. Null until a swapchain exists.
+ID3D12CommandQueue* PresentQueue();
+
+// Number of real frames presented so far.
+uint64_t FrameIndex();
+
 // Called from the Present hook with the current backbuffer, before Present.
 // The resource is only valid for the duration of the callback.
 using PresentCallback = void (*)(ID3D12Resource* backbuffer, uint32_t width,

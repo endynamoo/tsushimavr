@@ -50,6 +50,7 @@ Every change must keep these green:
 
 ```powershell
 .\build\bin\proxy_pose_selftest.exe
+.\build\bin\proxy_input_selftest.exe
 ```
 
 and, in-game, the startup log lines:

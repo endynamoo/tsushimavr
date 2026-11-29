@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -405,7 +406,10 @@ struct LatchState {
     // to Jin's camera forward. Without it stage +X is assumed to be Jin forward.
     bool haveRegistration = false;
     float registrationYawDeg = 0.0f;
-    float registrationEye[3] = {};  // camera anchor at registration (recompute on teleport)
+    // Camera anchor of the previous latch. Teleports are detected from the
+    // per-latch step, never from the distance walked since registration.
+    float lastEye[3] = {};
+    uint64_t lastRegistrationLogMs = 0;
     AnchorSource lastSource = AnchorSource::None;
     uint64_t lastTickMs = 0;
     uint64_t lastEpoch = 0;
@@ -568,22 +572,39 @@ bool Latch(const RawInput& raw, float dt, LatchState& state, InputSnapshot* out)
         if (hmdTracked) {
             QuatRotate(qHmd, localForward, hmdForwardStage);
         }
-        if (!state.haveRegistration && hmdTracked && source != AnchorSource::HmdOnly) {
+        const bool cameraSource = source != AnchorSource::HmdOnly;
+        // Compare only within one source: the pose path and the palette camera
+        // sit at different positions, so a source switch is not a teleport.
+        bool teleported = false;
+        if (state.haveRegistration && cameraSource && state.lastSource == source) {
+            const float dx = eyePosition[0] - state.lastEye[0];
+            const float dy = eyePosition[1] - state.lastEye[1];
+            const float dz = eyePosition[2] - state.lastEye[2];
+            teleported = dx * dx + dy * dy + dz * dz > kTeleportStepCm * kTeleportStepCm;
+        }
+        if (cameraSource) {
+            std::memcpy(state.lastEye, eyePosition, sizeof(state.lastEye));
+        }
+        if ((!state.haveRegistration || teleported) && hmdTracked && cameraSource) {
             float hmdForwardGame[3]{};
             StageDirectionToGame(hmdForwardStage, hmdForwardGame);
             const float beta = std::atan2(hmdForwardGame[1], hmdForwardGame[0]) * kRadToDeg;
             const float theta = std::atan2(forward[1], forward[0]) * kRadToDeg;
-            state.registrationYawDeg = WrapDegrees(theta - beta);
+            const float registration = WrapDegrees(theta - beta);
+            if (teleported && state.haveYaw) {
+                // Carry the body yaw with the registration so the heading drawn
+                // in stage space (yaw - registration) does not snap.
+                state.yawDeg = WrapDegrees(
+                    state.yawDeg + WrapDegrees(registration - state.registrationYawDeg));
+            }
+            state.registrationYawDeg = registration;
             state.haveRegistration = true;
-            std::memcpy(state.registrationEye, eyePosition, sizeof(state.registrationEye));
-            Log("proxyinput: stage registration yaw=%.1f deg (camera=%.1f hmd=%.1f)",
-                state.registrationYawDeg, theta, beta);
-        } else if (state.haveRegistration && source != AnchorSource::HmdOnly) {
-            const float dx = eyePosition[0] - state.registrationEye[0];
-            const float dy = eyePosition[1] - state.registrationEye[1];
-            const float dz = eyePosition[2] - state.registrationEye[2];
-            if (dx * dx + dy * dy + dz * dz > 200.0f * 200.0f) {
-                state.haveRegistration = false;
+            if (state.lastRegistrationLogMs == 0 ||
+                raw.tickMs - state.lastRegistrationLogMs >= 1000) {
+                state.lastRegistrationLogMs = raw.tickMs;
+                Log("proxyinput: stage registration yaw=%.1f deg (camera=%.1f hmd=%.1f "
+                    "teleport=%d)",
+                    state.registrationYawDeg, theta, beta, teleported ? 1 : 0);
             }
         }
         float qStage[4]{};
@@ -1147,6 +1168,105 @@ bool SelfTest() {
     Check(&context,
           std::fabs(clampSnapshot.anchor.yawDeg) <= kMaxAnchorYawStepDegrees + 1.0e-3f,
           "yaw clamp bound");
+
+    // Registration/body-yaw grid (docs/REVIEW-VRIK-2.md 5.1): nonzero
+    // registration yaw, horizontal HMD offsets and asymmetric grips. Each grip
+    // must round-trip through inverse(stageToBody), the transform that is drawn.
+    for (const float psi : {75.0f, -135.0f}) {
+        for (const float theta : {-180.0f, -110.0f, -40.0f, 0.0f, 40.0f, 110.0f, 180.0f}) {
+            for (const float room : {0.0f, 1.0f}) {
+                LatchState gridState;
+                InputSnapshot grid{};
+                RawInput g;
+                g.tickMs = 500000;
+                MakeEyePose(psi, eyePosition, &g);
+                g.hmdValid = true;
+                g.hmdTickMs = g.tickMs;
+                g.hmdStageCm[0] = 20.0f;
+                g.hmdStageCm[1] = 165.871f;
+                g.hmdStageCm[2] = -30.0f;
+                Latch(g, 0.0f, gridState, &grid);  // registers: psi = camera heading
+                CheckNear(&context, "grid registration",
+                          WrapDegrees(grid.registrationYawDeg - psi), 0.0f, 1.0e-2f);
+                gridState.yawDeg = theta;  // dt = 0 below holds or clamps from here
+                g.hmdStageCm[0] += 10.0f * room;
+                g.hmdStageCm[2] += 5.0f * room;
+                const float grips[2][3] = {{-25.0f, 110.0f, -45.0f}, {35.0f, 130.0f, -5.0f}};
+                for (int hand = 0; hand < 2; ++hand) {
+                    g.gripValid[hand] = true;
+                    g.gripTickMs[hand] = g.tickMs;
+                    std::memcpy(g.gripStageCm[hand], grips[hand], sizeof(grips[hand]));
+                }
+                Latch(g, 0.0f, gridState, &grid);
+                CheckNear(&context, "grid theta held", WrapDegrees(grid.anchor.yawDeg - theta),
+                          0.0f, 1.0e-2f);
+                float bodyToStage[16]{};
+                MatRigidInverse(grid.stageToBody, bodyToStage);
+                for (int hand = 0; hand < 2; ++hand) {
+                    float back[3]{};
+                    TransformPoint(bodyToStage, grid.gripBody[hand].position, back);
+                    for (int i = 0; i < 3; ++i) {
+                        CheckNear(&context, "grid grip round trip", back[i], grips[hand][i],
+                                  1.0e-2f);
+                    }
+                }
+                for (int i = 0; i < 3; ++i) {
+                    CheckNear(&context, "grid hmd on rest head", grid.hmdBody.position[i],
+                              rest.head[i], 1.0e-2f);
+                }
+            }
+        }
+    }
+
+    // Locomotion must not touch the registration. Register looking straight
+    // ahead, turn the head 60 degrees, let the torso settle, then walk 4 m in
+    // 5 cm steps: the body heading in stage space (what is drawn) must not move.
+    {
+        LatchState walkState;
+        InputSnapshot walk{};
+        RawInput w;
+        w.tickMs = 600000;
+        float walkEye[3] = {100.0f, 50.0f, 160.0f};
+        MakeEyePose(75.0f, walkEye, &w);
+        w.hmdValid = true;
+        w.hmdTickMs = w.tickMs;
+        w.hmdStageCm[1] = 160.0f;
+        Latch(w, 1.0f / 90.0f, walkState, &walk);
+        const float registered = walk.registrationYawDeg;
+        w.hmdOrientation[1] = std::sin(30.0f * kDegToRad);
+        w.hmdOrientation[3] = std::cos(30.0f * kDegToRad);
+        for (int i = 0; i < 400; ++i) {
+            Latch(w, 1.0f / 90.0f, walkState, &walk);
+        }
+        float previous = WrapDegrees(walk.anchor.yawDeg - walk.registrationYawDeg);
+        float worstStep = 0.0f;
+        float worstRegistration = 0.0f;
+        for (int i = 0; i < 80; ++i) {
+            walkEye[0] += 5.0f;
+            MakeEyePose(75.0f, walkEye, &w);
+            Latch(w, 1.0f / 90.0f, walkState, &walk);
+            const float heading = WrapDegrees(walk.anchor.yawDeg - walk.registrationYawDeg);
+            worstStep = (std::max)(worstStep, std::fabs(WrapDegrees(heading - previous)));
+            worstRegistration =
+                (std::max)(worstRegistration,
+                           std::fabs(WrapDegrees(walk.registrationYawDeg - registered)));
+            previous = heading;
+        }
+        CheckNear(&context, "walk keeps registration", worstRegistration, 0.0f, 1.0e-2f);
+        CheckNear(&context, "walk keeps stage heading", worstStep, 0.0f, 0.1f);
+
+        // A real teleport (10 m in one latch, camera turned 90 degrees) must
+        // re-register in that same latch without snapping the drawn body.
+        walkEye[0] += 1000.0f;
+        MakeEyePose(165.0f, walkEye, &w);
+        Latch(w, 1.0f / 90.0f, walkState, &walk);
+        CheckNear(&context, "teleport re-registers",
+                  WrapDegrees(walk.registrationYawDeg - (165.0f - 60.0f)), 0.0f, 1.0e-2f);
+        CheckNear(&context, "teleport keeps stage heading",
+                  WrapDegrees(WrapDegrees(walk.anchor.yawDeg - walk.registrationYawDeg) -
+                              previous),
+                  0.0f, 0.1f);
+    }
 
     // A zero quaternion must not produce NaN or count as tracked.
     RawInput broken;

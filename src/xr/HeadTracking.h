@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "game/CameraMath.h"
+
 namespace tsv::xr {
 
 // Starts a headless OpenXR session on a background thread and exposes the HMD
@@ -15,6 +17,26 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 bool HeadPose(float position[3], float orientation[4]);
 bool HeadPositionOffset(float offset[3]);
+
+// One coherent head sample (the point between the eyes). Unlike HeadPose, its
+// position and orientation always come from the same XR frame.
+bool LatestHead(cameramath::HeadSample* out);
+
+// True while the session has focus, so gameplay may be rendered from the head.
+// The camera hook decides per image whether the gameplay camera is in control.
+bool ImmersiveWanted();
+
+// Player-requested recenter (hold the right stick click). The camera recenters
+// when the count changes.
+void RequestRecenter();
+uint64_t RecenterCount();
+
+// True while the player is turning with the right stick, and for a moment after
+// so the game camera's easing still counts as part of that turn.
+bool PlayerTurning();
+
+// Half-angle tangents that cover both eyes' frusta. False before the first frame.
+bool HeadsetTangents(float* tanH, float* tanV);
 
 // GetTickCount64() of the last valid sample for staleness gating (50 ms is the
 // proxy body's threshold). Zero means the pose has never been valid.

@@ -203,6 +203,7 @@ void Update(const GamepadState& state) {
     if (effective.back) report.wButtons |= XUSB_GAMEPAD_BACK;
     if (effective.leftShoulder) report.wButtons |= XUSB_GAMEPAD_LEFT_SHOULDER;
     if (effective.rightShoulder) report.wButtons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
+    if (effective.rightThumb) report.wButtons |= XUSB_GAMEPAD_RIGHT_THUMB;
     report.bLeftTrigger = Trigger(effective.leftTrigger);
     report.bRightTrigger = Trigger(effective.rightTrigger);
     report.sThumbLX = Axis(effective.leftStickX);

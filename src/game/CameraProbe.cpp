@@ -26,11 +26,16 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "platform/Probe.h"
+#include "render/PoseTrace.h"
+#include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
@@ -47,7 +52,14 @@ SafetyHookMid g_entryHook;
 SafetyHookMid g_returnHook;
 SafetyHookMid g_renderHook;
 SafetyHookMid g_postHook;
-SafetyHookMid g_viewHook;
+SafetyHookMid g_viewHook;    // View::SetPose
+SafetyHookMid g_fovSetHook;  // View::SetFov
+SafetyHookMid g_projectionHook;  // View projection rebuild
+SafetyHookMid g_skeletonHook;    // finished world-space skeletons
+
+// Main module image range (set in Start).
+uintptr_t g_mainImageBase = 0;
+uintptr_t g_mainImageEnd = 0;
 std::atomic<bool> g_installed{false};
 
 thread_local uintptr_t t_base = 0;
@@ -107,35 +119,25 @@ void PublishSnapshot(const float matrix[16]) {
     }
 }
 
-// Seqlock publish of the pose-path eye pose. The three basis triples are stored
-// as-is; ProxyInput rebuilds the proper frame and logs viewSign once.
-void PublishEyePose(const float matrix[16], uint64_t tickMs) {
-    const float rx = matrix[0];
-    const float ry = matrix[1];
-    const float rz = matrix[2];
-    const float ux = matrix[4];
-    const float uy = matrix[5];
-    const float uz = matrix[6];
-    const float vx = matrix[8];
-    const float vy = matrix[9];
-    const float vz = matrix[10];
-    const float cx = uy * vz - uz * vy;
-    const float cy = uz * vx - ux * vz;
-    const float cz = ux * vy - uy * vx;
+// Seqlock publish of the level eye frame for the body anchor. The raw matrix rows
+// are forward/left/up, so they must never be published as right/up/view.
+void PublishEyePose(float heading, const float position[3], uint64_t tickMs) {
+    const float c = std::cos(heading);
+    const float s = std::sin(heading);
     g_eyeSeq.fetch_add(1, std::memory_order_acq_rel);
-    g_eyePose.right[0] = rx;
-    g_eyePose.right[1] = ry;
-    g_eyePose.right[2] = rz;
-    g_eyePose.up[0] = ux;
-    g_eyePose.up[1] = uy;
-    g_eyePose.up[2] = uz;
-    g_eyePose.view[0] = vx;
-    g_eyePose.view[1] = vy;
-    g_eyePose.view[2] = vz;
-    g_eyePose.position[0] = matrix[12];
-    g_eyePose.position[1] = matrix[13];
-    g_eyePose.position[2] = matrix[14];
-    g_eyePose.viewSign = cx * vx + cy * vy + cz * vz;
+    g_eyePose.right[0] = s;
+    g_eyePose.right[1] = -c;
+    g_eyePose.right[2] = 0.0f;
+    g_eyePose.up[0] = 0.0f;
+    g_eyePose.up[1] = 0.0f;
+    g_eyePose.up[2] = 1.0f;
+    g_eyePose.view[0] = c;
+    g_eyePose.view[1] = s;
+    g_eyePose.view[2] = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        g_eyePose.position[i] = position[i];
+    }
+    g_eyePose.viewSign = 1.0f;
     g_eyePose.tickMs = tickMs;
     g_eyePose.valid = true;
     g_eyeSeq.fetch_add(1, std::memory_order_acq_rel);
@@ -319,71 +321,540 @@ void LogCameraBase(uintptr_t base, const float m[16]) {
         reinterpret_cast<void*>(base + kCameraOffset), m[12], m[13], m[14]);
 }
 
-void OnPoseCopy(SafetyHookContext& ctx) {
-    const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
-    const uintptr_t pose = static_cast<uintptr_t>(ctx.rdx);
-    if (view) {
-        g_lastView.store(view, std::memory_order_relaxed);
+// rig_scan.txt next to the exe enables the skeleton diagnostics: the 1 Hz heap
+// scan, the bone probe and the per-bone rig dump. They only write log lines, and
+// two of them run on the game's camera path. RigScanThread refreshes the flag.
+std::atomic<bool> g_rigDiagnostics{false};
+
+// ------------------------------------------------------------- camera lock
+//
+// View object (build v1053.9.0623.1807): +0x100 pose, +0x670 vertical FOV (rad),
+// +0x67C aspect, +0x680 tanH, +0x684 tanV. View::SetPose(view, matrix) is
+// module+0x806E50 and View::SetFov(view, radians) is module+0x806F50.
+//
+// The main view is the object at module+0x1EDBCC0 (read by the spawn/warp code at
+// +0x916C2F). Whoever sets its pose owns the camera, and the return address names
+// the owner: the gameplay camera, a spawn/warp, or a scripted camera (the
+// +0xA3xxxx family: main menu, cutscenes, staged screens). This is the
+// menu/cutscene/gameplay signal; no map coordinates are involved.
+constexpr uint32_t kSetPose = 0x806E50;
+constexpr uint32_t kSetFov = 0x806F50;
+constexpr uint32_t kRebuildProjection = 0x807F30;  // builds +0x200 from tanH/tanV
+constexpr uint32_t kMainView = 0x1EDBCC0;
+// view+0x808 is Jin's pawn. Verified live 2026-11-29: vtable +0x1202ED0 (type 15),
+// 200/200 health, and skeleton bone lengths within 0.05 cm of the GLB.
+constexpr uint32_t kViewPawn = 0x808;
+constexpr uint32_t kHeroVtable = 0x1202ED0;
+constexpr uint32_t kPawnPosition = 0x180;  // row 3 of the root matrix at +0x150
+constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
+constexpr uint32_t kHeadJoint = 18;
+// Skeleton job (rbx): local TRS at +0x168 -> model matrices in a temporary buffer
+// -> world matrices written to [rbx+0x98] (count at +0xF8). At module+0xB2E309 that
+// output is complete. Edits there last one pose: the next job rebuilds everything.
+constexpr uint32_t kSkeletonDone = 0xB2E309;
+constexpr uint32_t kJobOutput = 0x98;
+constexpr uint32_t kJobCount = 0xF8;
+constexpr uint32_t kGameplayReturn = 0x673FC1;
+constexpr uint32_t kWarpReturn = 0x916C4C;
+
+enum class CameraKind { Other, Player, Scripted };
+
+const char* KindName(CameraKind kind) {
+    return kind == CameraKind::Player ? "player"
+                                      : (kind == CameraKind::Scripted ? "scripted" : "other");
+}
+
+// Unknown owners of the main view count as scripted: the virtual screen is always
+// safe, while driving an unknown camera from the head is not.
+CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
+    // A warp is a one-off placement (spawn, load, even behind the main menu). It
+    // says nothing about who owns the camera, so it never changes the mode.
+    if (!mainView || view != mainView || returnRva == kWarpReturn) {
+        return CameraKind::Other;
     }
-    static uint64_t lastRigLog = 0;
-    if (GetTickCount64() - lastRigLog >= 2000) {
-        lastRigLog = GetTickCount64();
-        __try {
-            const uintptr_t cam = *reinterpret_cast<const uintptr_t*>(view + 0x730);
-            const uintptr_t rig = cam ? *reinterpret_cast<const uintptr_t*>(cam + 0x38) : 0;
-            const uintptr_t palette = rig ? *reinterpret_cast<const uintptr_t*>(rig + 0x278) : 0;
-            Log("rig: cam=%p rig=%p palette=%p", reinterpret_cast<void*>(cam),
-                reinterpret_cast<void*>(rig), reinterpret_cast<void*>(palette));
-            if (palette) {
-                for (int index = 0; index < 256; ++index) {
-                    float m[16]{};
-                    const uintptr_t entry = palette + (index + 1) * 0x40;
-                    if (!ReadMatrix(entry, m)) {
-                        break;
-                    }
-                    if (std::fabs(m[15] - 1.0f) > 0.01f) {
-                        break;
-                    }
-                    Log("rig: bone=%d p=(%.2f,%.2f,%.2f)", index, m[12], m[13], m[14]);
-                }
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            Log("rig: read failed");
+    return returnRva == kGameplayReturn ? CameraKind::Player : CameraKind::Scripted;
+}
+
+std::atomic<uintptr_t> g_lockedView{0};
+std::atomic<uint64_t> g_lockTick{0};
+std::atomic<float> g_nativeFov{0.0f};
+// Extra frames between a camera update and the Present that shows it. Measured 0
+// on 2026-11-29 (tools/analyze_pose_trace.py, 2560x1440 at ~140 fps): image motion
+// matches the newest update to 0.005 deg; one frame off is 37 times worse and looks
+// like shaking. Re-measure after changing anything that affects render-ahead.
+std::atomic<int> g_poseLatency{0};
+std::atomic<float> g_gazeMinusCamera{0.0f};
+std::atomic<float> g_eyeForward{0.0f};  // head joint to eyes, cm (eye_offset.txt)
+std::atomic<float> g_eyeUp{8.0f};
+std::atomic<bool> g_fillView{true};
+std::atomic<bool> g_hideHead{true};
+// Jin's recent palettes (the game may alternate buffers). Written by OnSetPose,
+// read by the animation worker threads.
+std::atomic<uintptr_t> g_heroPalettes[4]{};
+std::atomic<uint32_t> g_heroPaletteNext{0};
+// Joint 18 and everything below it. Immutable once g_headJointsReady is set.
+std::vector<uint32_t> g_headJoints;
+std::atomic<bool> g_headJointsReady{false};
+std::atomic<uint64_t> g_headHidden{0};
+std::atomic<float> g_headWorld[3]{};
+std::atomic<uint64_t> g_cameraCount{0};
+
+// Recent camera states keyed by the number of frames presented when they were
+// set. The game renders ahead, so Present looks up an older entry.
+struct ViewRecord {
+    uint64_t frame = 0;
+    capture::RenderedView view;
+};
+std::mutex g_viewMutex;
+ViewRecord g_viewHistory[32];
+uint64_t g_viewCount = 0;
+
+void RecordView(uint64_t frame, const capture::RenderedView& view) {
+    std::lock_guard lock(g_viewMutex);
+    if (g_viewCount) {
+        ViewRecord& last = g_viewHistory[(g_viewCount - 1) % 32];
+        if (last.frame == frame) {
+            last.view = view;
+            return;
         }
     }
-    float values[16]{};
-    if (!ReadMatrix(pose, values)) {
+    g_viewHistory[g_viewCount % 32] = ViewRecord{frame, view};
+    ++g_viewCount;
+}
+
+bool ReadFloats(uintptr_t address, float* out, size_t count) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), count * sizeof(float));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool ReadPointer(uintptr_t address, uintptr_t* out) {
+    __try {
+        *out = *reinterpret_cast<const uintptr_t*>(address);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void RememberHeroPalette(uintptr_t palette) {
+    for (const auto& known : g_heroPalettes) {
+        if (known.load(std::memory_order_relaxed) == palette) {
+            return;
+        }
+    }
+    const uint32_t slot = g_heroPaletteNext.fetch_add(1, std::memory_order_relaxed) % 4;
+    g_heroPalettes[slot].store(palette, std::memory_order_release);
+    Log("camlock: jin palette %p (slot %u)", reinterpret_cast<void*>(palette), slot);
+}
+
+// Called from the camera hook only, until the skeleton asset is available.
+void PrepareHeadJoints() {
+    static bool tried = false;
+    if (tried) {
         return;
     }
-    const float boom = g_headAnchorBoom.load(std::memory_order_relaxed);
-    const float eyeHeight = g_eyeHeight.load(std::memory_order_relaxed);
-    const float upOffset = g_up.load(std::memory_order_relaxed);
-    if (boom != 0.0f || eyeHeight != 0.0f) {
-        const float upHeight = g_upHeight.load(std::memory_order_relaxed);
-        values[12] += values[0] * boom + values[4] * eyeHeight + values[8] * upHeight;
-        values[13] += values[1] * boom + values[5] * eyeHeight + values[9] * upHeight;
-        values[14] += values[2] * boom + values[6] * eyeHeight + values[10] * upHeight;
-        WriteMatrix(pose, values);
+    const proxy::BoneSet set = proxy::BoneSnapshot();
+    if (set.bones.size() <= kHeadJoint) {
+        return;
     }
-    // Publish the final pose position for the skeleton bone probe. In first
-    // person this is the head position, so bones within a couple of metres can
-    // be found by position alone.
-    g_poseX.store(values[12], std::memory_order_relaxed);
-    g_poseY.store(values[13], std::memory_order_relaxed);
-    g_poseZ.store(values[14], std::memory_order_relaxed);
-    g_poseValid.store(true, std::memory_order_relaxed);
+    tried = true;
+    for (uint32_t joint = 0; joint < set.bones.size(); ++joint) {
+        int32_t at = static_cast<int32_t>(joint);
+        for (int depth = 0; depth < 64 && at >= 0 && at < static_cast<int32_t>(set.bones.size());
+             ++depth) {
+            if (at == static_cast<int32_t>(kHeadJoint)) {
+                g_headJoints.push_back(joint);
+                break;
+            }
+            at = set.bones[at].parent;
+        }
+    }
+    Log("camlock: %zu head joints can be hidden", g_headJoints.size());
+    g_headJointsReady.store(true, std::memory_order_release);
+}
+
+// Collapses the head joints onto the head position: the triangles become
+// degenerate and vanish, while the head position itself stays readable.
+bool CollapseHead(uintptr_t joints, uint32_t count) {
+    __try {
+        const float* head = reinterpret_cast<const float*>(joints + kHeadJoint * 0x40);
+        const float position[3] = {head[12], head[13], head[14]};
+        for (const uint32_t joint : g_headJoints) {
+            if (joint >= count) {
+                continue;
+            }
+            float* m = reinterpret_cast<float*>(joints + joint * 0x40);
+            for (int row = 0; row < 3; ++row) {
+                for (int i = 0; i < 3; ++i) {
+                    m[row * 4 + i] *= 1.0e-4f;
+                }
+            }
+            for (int i = 0; i < 3; ++i) {
+                m[12 + i] = position[i];
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Logs each separate skeleton found near Jin's head once (headgear, hair, cloth).
+void LogSkeletonNearHead(uintptr_t job, uintptr_t output, uint32_t count) {
+    float first[3]{};
+    if (!ReadFloats(output + 0x30, first, 3)) {
+        return;
+    }
+    float squared = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float d = first[i] - g_headWorld[i].load(std::memory_order_relaxed);
+        squared += d * d;
+    }
+    if (!(squared < 60.0f * 60.0f)) {
+        return;
+    }
+    static std::mutex mutex;
+    static uintptr_t seen[32]{};
+    static int total = 0;
+    std::lock_guard lock(mutex);
+    for (int i = 0; i < total; ++i) {
+        if (seen[i] == output) {
+            return;
+        }
+    }
+    if (total < 32) {
+        seen[total++] = output;
+        Log("camlock: skeleton near head: job=%p output=%p joints=%u distance=%.1f cm",
+            reinterpret_cast<void*>(job), reinterpret_cast<void*>(output), count,
+            std::sqrt(squared));
+    }
+}
+
+void OnSkeletonDone(SafetyHookContext& ctx) {
+    if (!g_headJointsReady.load(std::memory_order_acquire) ||
+        !g_hideHead.load(std::memory_order_relaxed) ||
+        !g_lockedView.load(std::memory_order_relaxed) ||
+        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
+        return;
+    }
+    const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
+    uintptr_t output = 0;
+    uintptr_t countField = 0;
+    if (!ReadPointer(job + kJobOutput, &output) || !output ||
+        !ReadPointer(job + kJobCount, &countField)) {
+        return;
+    }
+    const uint32_t count = static_cast<uint32_t>(countField);
+    if (count == 0 || count > 1024) {
+        return;
+    }
+    bool isHero = false;
+    for (const auto& known : g_heroPalettes) {
+        const uintptr_t palette = known.load(std::memory_order_acquire);
+        isHero = isHero || (palette && (output == palette || output == palette + 0x40));
+    }
+    if (!isHero) {
+        LogSkeletonNearHead(job, output, count);
+        return;
+    }
+    if (count <= kHeadJoint + 1) {
+        return;
+    }
+    for (const auto& known : g_heroPalettes) {
+        const uintptr_t palette = known.load(std::memory_order_acquire);
+        if (!palette) {
+            continue;
+        }
+        // Joint i is palette entry i + 1. The job may write either the whole
+        // palette or the part that starts at joint 0.
+        uint32_t first = 0;
+        if (output == palette) {
+            first = 1;
+        } else if (output != palette + 0x40) {
+            continue;
+        }
+        if (CollapseHead(output + first * 0x40, count - first) &&
+            g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
+            Log("camlock: hiding jin's head (output=palette+0x%X joints=%u)",
+                static_cast<uint32_t>(output - palette), count);
+        }
+        return;
+    }
+}
+
+// Jin's newest root, and the root and head of his latest skeleton pose (game cm).
+bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3]) {
+    uintptr_t pawn = 0, vtable = 0, palette = 0;
+    if (!ReadPointer(view + kViewPawn, &pawn) || !pawn || !ReadPointer(pawn, &vtable) ||
+        vtable != g_mainImageBase + kHeroVtable ||
+        !ReadPointer(pawn + kPawnPalette, &palette) || !palette) {
+        return false;
+    }
+    RememberHeroPalette(palette);
+    if (!ReadFloats(pawn + kPawnPosition, liveRoot, 3) ||
+        !ReadFloats(palette + 0x30, root, 3) ||
+        !ReadFloats(palette + (kHeadJoint + 1) * 0x40 + 0x30, head, 3)) {
+        return false;
+    }
+    float headDistance = 0.0f;
+    float rootDistance = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(liveRoot[i]) || !std::isfinite(root[i]) || !std::isfinite(head[i])) {
+            return false;
+        }
+        headDistance += (head[i] - root[i]) * (head[i] - root[i]);
+        rootDistance += (liveRoot[i] - root[i]) * (liveRoot[i] - root[i]);
+    }
+    // A head further than 2.5 m from the root, or a skeleton more than 2 m behind
+    // the pawn, is a torn read or a rig that is being replaced.
+    return headDistance < 250.0f * 250.0f && rootDistance < 200.0f * 200.0f;
+}
+
+// Logs each (view, caller) pair once, and every change of the active main camera.
+void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
+    static std::mutex mutex;
+    static uintptr_t seenView[64]{};
+    static uint32_t seenSite[64]{};
+    static int seen = 0;
+    static uint32_t activeSite = 0;
+    static uint64_t lastSwitchLog = 0;
+    float lens[6]{};  // +0x670 fov .. +0x684 tanV
+    ReadFloats(view + 0x670, lens, 6);
+    std::lock_guard lock(mutex);
+    bool known = false;
+    for (int i = 0; i < seen && !known; ++i) {
+        known = seenView[i] == view && seenSite[i] == site;
+    }
+    if (!known && seen < 64) {
+        seenView[seen] = view;
+        seenSite[seen] = site;
+        ++seen;
+        Log("camlock: site ret=+0x%X kind=%s view=%p fov=%.3f aspect=%.3f", site,
+            KindName(kind), reinterpret_cast<void*>(view), lens[0], lens[3]);
+    }
     const uint64_t now = GetTickCount64();
-    PublishEyePose(values, now);
-    // Latch the proxy input/anchor for this game frame. Read-only: the pose
-    // path is the only source with the final eye pose in game cm.
-    proxy::CaptureFromPosePath();
-    static uint64_t lastCopyLog = 0;
-    if (now - lastCopyLog >= 1000) {
-        lastCopyLog = now;
-        Log("camera: pose copy view=%p pose=%p p=(%.2f,%.2f,%.2f) f=(%.2f,%.2f,%.2f)",
-            reinterpret_cast<void*>(view), reinterpret_cast<void*>(pose), values[12], values[13],
-            values[14], values[8], values[9], values[10]);
+    if (kind != CameraKind::Other && site != activeSite && now - lastSwitchLog >= 250) {
+        activeSite = site;
+        lastSwitchLog = now;
+        Log("camlock: active camera ret=+0x%X kind=%s fov=%.3f native=%.3f aspect=%.3f", site,
+            KindName(kind), lens[0], g_nativeFov.load(std::memory_order_relaxed), lens[3]);
     }
+}
+
+// View::SetPose only copies from rdx, so it gets a private matrix. The game's own
+// camera state is never written and cannot integrate the VR pose.
+void OnSetPose(SafetyHookContext& ctx) {
+    const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
+    uintptr_t returnAddress = 0;
+    uintptr_t mainView = 0;
+    if (!view || !ReadPointer(ctx.rsp, &returnAddress) ||
+        !ReadPointer(g_mainImageBase + kMainView, &mainView)) {
+        return;
+    }
+    const uint32_t site = returnAddress >= g_mainImageBase && returnAddress < g_mainImageEnd
+                              ? static_cast<uint32_t>(returnAddress - g_mainImageBase)
+                              : 0;
+    const CameraKind kind = KindOf(view, mainView, site);
+    LogCameraSite(view, site, kind);
+    if (kind == CameraKind::Other) {
+        return;  // shadow, reflection and tool views stay untouched
+    }
+    g_lastView.store(view, std::memory_order_relaxed);
+
+    const uint64_t frame = probe::FrameIndex();
+    const uint64_t now = GetTickCount64();
+    float base[16]{};
+    if (kind == CameraKind::Scripted || !ReadMatrix(static_cast<uintptr_t>(ctx.rdx), base)) {
+        g_lockedView.store(0, std::memory_order_relaxed);
+        RecordView(frame, capture::RenderedView{});
+        return;
+    }
+
+    // Third-person boom to Jin's head: forward, left and up in the camera's axes.
+    const float forward = g_headAnchorBoom.load(std::memory_order_relaxed);
+    const float left = g_eyeHeight.load(std::memory_order_relaxed);
+    const float up = g_upHeight.load(std::memory_order_relaxed);
+    float eye[16];
+    std::memcpy(eye, base, sizeof(eye));
+    for (int i = 0; i < 3; ++i) {
+        eye[12 + i] += base[i] * forward + base[4 + i] * left + base[8 + i] * up;
+    }
+    const float heading = cameramath::Heading(base, base + 8);
+
+    static std::mutex recenterMutex;
+    static cameramath::Recenter recenter;
+    static uint64_t recenterEpoch = 0;
+    static uint64_t recenterCount = 0;
+    static bool haveRecenter = false;
+    static cameramath::ViewHeading viewHeading;
+    static float lastEye[3]{};
+    static uint64_t lastVrTick = 0;
+    static cameramath::HeadAnchor headAnchor;
+    static LARGE_INTEGER lastAnchorTime{};
+
+    capture::RenderedView rendered;
+    float tangents[2]{};
+    float viewAspect = 0.0f;
+    bool onHero = false;
+    cameramath::HeadSample head;
+    if (xr::ImmersiveWanted() && !g_cutsceneHold.load(std::memory_order_relaxed) &&
+        xr::LatestHead(&head) && ReadFloats(view + 0x680, tangents, 2) &&
+        ReadFloats(view + 0x67C, &viewAspect, 1) &&
+        std::isfinite(tangents[0]) && std::isfinite(tangents[1]) && tangents[0] > 0.01f &&
+        tangents[1] > 0.01f) {
+        cameramath::Recenter origin;
+        float facing = heading;
+        {
+            std::lock_guard lock(recenterMutex);
+            // First person hangs on Jin, not on the chase camera. The boom is only
+            // a fallback for moments when his pawn or skeleton cannot be read.
+            float liveRoot[3], root[3], headBone[3];
+            PrepareHeadJoints();
+            onHero = ReadHero(view, liveRoot, root, headBone);
+            if (onHero) {
+                for (int i = 0; i < 3; ++i) {
+                    g_headWorld[i].store(headBone[i], std::memory_order_relaxed);
+                }
+                static LARGE_INTEGER frequency{};
+                if (!frequency.QuadPart) {
+                    QueryPerformanceFrequency(&frequency);
+                }
+                LARGE_INTEGER time{};
+                QueryPerformanceCounter(&time);
+                const float dt = static_cast<float>(
+                    static_cast<double>(time.QuadPart - lastAnchorTime.QuadPart) /
+                    static_cast<double>(frequency.QuadPart));
+                lastAnchorTime = time;
+                if (dt > 0.5f) {
+                    headAnchor.Reset();
+                }
+                headAnchor.Update(liveRoot, root, headBone, dt, eye + 12);
+            } else {
+                headAnchor.Reset();
+            }
+            // A teleport, or a return from a menu or cutscene, adopts the game's
+            // heading; otherwise only the player's own turns change it.
+            const float dx = eye[12] - lastEye[0];
+            const float dy = eye[13] - lastEye[1];
+            const float dz = eye[14] - lastEye[2];
+            if (now - lastVrTick > 500 || dx * dx + dy * dy + dz * dz > 300.0f * 300.0f) {
+                viewHeading.Reset();
+            }
+            lastVrTick = now;
+            std::memcpy(lastEye, eye + 12, sizeof(lastEye));
+            const uint64_t epoch = xr::SessionEpoch();
+            const uint64_t requests = xr::RecenterCount();
+            if (!haveRecenter || epoch != recenterEpoch || requests != recenterCount) {
+                recenterCount = requests;
+                recenter = cameramath::MakeRecenter(head);
+                recenterEpoch = epoch;
+                haveRecenter = true;
+                viewHeading.Reset();
+                Log("camlock: recentered at (%.2f,%.2f,%.2f) m yaw=%.1f deg",
+                    recenter.position[0], recenter.position[1], recenter.position[2],
+                    recenter.yaw * 57.2957795f);
+            }
+            origin = recenter;
+            facing = viewHeading.Update(heading, xr::PlayerTurning());
+        }
+        if (onHero) {
+            const float eyeForward = g_eyeForward.load(std::memory_order_relaxed);
+            eye[12] += std::cos(facing) * eyeForward;
+            eye[13] += std::sin(facing) * eyeForward;
+            eye[14] += g_eyeUp.load(std::memory_order_relaxed);
+        }
+        thread_local float t_pose[16];
+        cameramath::ComposeView(eye, facing, head, origin, t_pose);
+        g_gazeMinusCamera.store(
+            cameramath::WrapRadians(cameramath::Heading(t_pose, t_pose + 8) - heading),
+            std::memory_order_relaxed);
+        const uint64_t count = g_cameraCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (trace::Enabled()) {
+            trace::Camera(count, frame, t_pose);
+        }
+        ctx.rdx = reinterpret_cast<uintptr_t>(t_pose);
+        rendered.vr = true;
+        rendered.head = head;
+        rendered.tanH = tangents[0];
+        rendered.tanV = tangents[1];
+        rendered.aspect = viewAspect;
+        g_lockTick.store(now, std::memory_order_relaxed);
+        g_lockedView.store(view, std::memory_order_relaxed);
+        PublishEyePose(facing, t_pose + 12, now);
+    } else {
+        // Not in VR: the game's framing is left alone, but the body anchor still
+        // needs the head position.
+        g_lockedView.store(0, std::memory_order_relaxed);
+        PublishEyePose(heading, eye + 12, now);
+    }
+    RecordView(frame, rendered);
+
+    g_poseX.store(eye[12], std::memory_order_relaxed);
+    g_poseY.store(eye[13], std::memory_order_relaxed);
+    g_poseZ.store(eye[14], std::memory_order_relaxed);
+    g_poseValid.store(true, std::memory_order_relaxed);
+    proxy::CaptureFromPosePath();
+
+    static std::atomic<uint64_t> lastLog{0};
+    if (now - lastLog.load(std::memory_order_relaxed) >= 1000) {
+        lastLog.store(now, std::memory_order_relaxed);
+        Log("camlock: vr=%d ret=+0x%X heading=%.1f eye=(%.1f,%.1f,%.1f) tan=(%.3f,%.3f) "
+            "native fov=%.3f gaze-cam=%.1f anchor=%s hidden=%llu",
+            rendered.vr ? 1 : 0, site, heading * 57.2957795f, eye[12], eye[13], eye[14],
+            tangents[0], tangents[1], g_nativeFov.load(std::memory_order_relaxed),
+            g_gazeMinusCamera.load(std::memory_order_relaxed) * 57.2957795f,
+            onHero ? "jin" : "boom",
+            static_cast<unsigned long long>(g_headHidden.load(std::memory_order_relaxed)));
+    }
+}
+
+// Widens only the view whose pose we just replaced. The game passes its own value
+// again as soon as the lock is gone, so there is nothing to restore.
+void OnSetFov(SafetyHookContext& ctx) {
+    const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
+    if (!view || view != g_lockedView.load(std::memory_order_relaxed) ||
+        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
+        return;
+    }
+    float needH = 0.0f, needV = 0.0f, aspect = 0.0f;
+    if (!xr::HeadsetTangents(&needH, &needV) || !ReadFloats(view + 0x67C, &aspect, 1) ||
+        !std::isfinite(aspect) || aspect < 0.1f || aspect > 10.0f) {
+        return;
+    }
+    g_nativeFov.store(ctx.xmm1.f32[0], std::memory_order_relaxed);
+    ctx.xmm1.f32[0] = g_fillView.load(std::memory_order_relaxed)
+                          ? 2.0f * std::atan(needV)
+                          : cameramath::CoverFov(needH, needV, aspect);
+}
+
+bool WriteFloat(uintptr_t address, float value) {
+    __try {
+        *reinterpret_cast<float*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Runs inside SetFov, after it derived tanH from the window's aspect. Narrowing
+// tanH to the headset's spends every column on what the player can see; at 16:9
+// about 46% of them were outside the lenses. tanH is derived state: SetFov rebuilds
+// it as soon as the game's own FOV returns, so this needs no restore.
+void OnRebuildProjection(SafetyHookContext& ctx) {
+    const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
+    float needH = 0.0f, needV = 0.0f, tanV = 0.0f;
+    if (!view || !g_fillView.load(std::memory_order_relaxed) ||
+        view != g_lockedView.load(std::memory_order_relaxed) ||
+        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100 ||
+        !xr::HeadsetTangents(&needH, &needV) || !ReadFloats(view + 0x684, &tanV, 1) ||
+        std::fabs(tanV - needV) > 0.01f) {
+        return;  // not our view, or not our FOV
+    }
+    WriteFloat(view + 0x680, needH);
 }
 
 void OnViewCopy(SafetyHookContext& ctx) {
@@ -941,8 +1412,6 @@ constexpr uintptr_t kRigHighStart = 0x10000000000ull;  // heap arena above 1 TB
 
 std::atomic<bool> g_rigScanRunning{false};
 std::thread g_rigScanThread;
-uintptr_t g_mainImageBase = 0;
-uintptr_t g_mainImageEnd = 0;
 uintptr_t g_rigCursor = 0;
 uintptr_t g_rigLoggedPalette[kRigLoggedCandidates]{};
 int g_rigLoggedCount = 0;
@@ -1578,14 +2047,20 @@ RigScanStats ScanRigWindow(float headX, float headY, float headZ) {
 
 void RigScanThread() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    Log("rigscan: watching 1/s (budget=%llu MB and %llu ms per pass, module=%p..%p)",
+    Log("rigscan: off unless rig_scan.txt exists (budget=%llu MB and %llu ms per pass, "
+        "module=%p..%p)",
         static_cast<unsigned long long>(kRigBytesPerPass / (1024 * 1024)),
         static_cast<unsigned long long>(kRigMsPerPass),
         reinterpret_cast<void*>(g_mainImageBase), reinterpret_cast<void*>(g_mainImageEnd));
     uint64_t lastPass = 0;
     while (g_rigScanRunning.load(std::memory_order_relaxed)) {
         const uint64_t now = GetTickCount64();
-        if (g_poseValid.load(std::memory_order_relaxed) && now - lastPass >= 1000) {
+        const bool enabled = GetFileAttributesW((g_dir + L"rig_scan.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES;
+        if (g_rigDiagnostics.exchange(enabled, std::memory_order_relaxed) != enabled) {
+            Log("rigscan: diagnostics %s", enabled ? "ON" : "OFF");
+        }
+        if (enabled && g_poseValid.load(std::memory_order_relaxed) && now - lastPass >= 1000) {
             lastPass = now;
             const float headX = g_poseX.load(std::memory_order_relaxed);
             const float headY = g_poseY.load(std::memory_order_relaxed);
@@ -1603,7 +2078,9 @@ void OnPostProcess(SafetyHookContext& ctx) {
     // Publish the transform object so hw.trigger can be armed with rbx=caller.
     sites::PublishCameraCaller(static_cast<uintptr_t>(ctx.rbx));
     const uint64_t now = GetTickCount64();
-    ProbeSkeletonBones(static_cast<uintptr_t>(ctx.rbx), now);
+    if (g_rigDiagnostics.load(std::memory_order_relaxed)) {
+        ProbeSkeletonBones(static_cast<uintptr_t>(ctx.rbx), now);
+    }
     ProbeBoneHierarchy(static_cast<uintptr_t>(ctx.rbx), now);
     static uint64_t lastCallerLog = 0;
     if (now - lastCallerLog >= 2000) {
@@ -1976,6 +2453,49 @@ void ControlThread() {
         const uintptr_t target = ReadHexFile(targetPath);
         const float yaw = ReadFloatFile(yawPath);
         const float pitch = ReadFloatFile(pitchPath);
+        // eye_offset.txt: "<forward> <up>" in cm from the head joint to the eyes.
+        {
+            float eyeForward = 0.0f;
+            float eyeUp = 8.0f;
+            std::ifstream file(g_dir + L"eye_offset.txt");
+            float a = 0.0f, b = 0.0f;
+            if (file >> a >> b && std::fabs(a) <= 50.0f && std::fabs(b) <= 50.0f) {
+                eyeForward = a;
+                eyeUp = b;
+            }
+            const float oldForward = g_eyeForward.exchange(eyeForward);
+            const float oldUp = g_eyeUp.exchange(eyeUp);
+            if (oldForward != eyeForward || oldUp != eyeUp) {
+                Log("camlock: eye offset forward=%.1f up=%.1f cm", eyeForward, eyeUp);
+            }
+        }
+        // recenter.txt recenters once, like holding the right stick click.
+        if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {
+            xr::RequestRecenter();
+        }
+        // show_head.txt keeps Jin's head visible in VR.
+        const bool hide = GetFileAttributesW((g_dir + L"show_head.txt").c_str()) ==
+                          INVALID_FILE_ATTRIBUTES;
+        if (g_hideHead.exchange(hide) != hide) {
+            Log("camlock: head %s", hide ? "hidden" : "visible");
+        }
+        // no_view_fill.txt returns to square pixels.
+        const bool fill = GetFileAttributesW((g_dir + L"no_view_fill.txt").c_str()) ==
+                          INVALID_FILE_ATTRIBUTES;
+        if (g_fillView.exchange(fill) != fill) {
+            Log("camlock: view fill %s", fill ? "ON" : "OFF");
+        }
+        // Frames between the camera update and its Present (0..8, default 0)
+        // beyond the normal one-update-per-Present pairing.
+        const std::wstring latencyPath = g_dir + L"pose_latency.txt";
+        int latency = 0;
+        if (GetFileAttributesW(latencyPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            const float value = ReadFloatFile(latencyPath);
+            latency = value >= 0.0f && value <= 8.0f ? static_cast<int>(value) : 0;
+        }
+        if (g_poseLatency.exchange(latency, std::memory_order_relaxed) != latency) {
+            Log("camlock: pose latency=%d frames", latency);
+        }
         g_pitch.store(pitch, std::memory_order_relaxed);
         g_upHeight.store(ReadFloatFile(upPath), std::memory_order_relaxed);
         uintptr_t targets[8]{};
@@ -2037,15 +2557,34 @@ void Start(const std::wstring& moduleDir) {
         g_mainImageEnd = g_mainImageBase + 0x2000000;  // fallback: 32 MB image
     }
 
-    g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
-    g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
-    g_renderHook = safetyhook::create_mid(base + 0xAB3C3E, &OnRenderCamera);
-    g_postHook = safetyhook::create_mid(base + 0xB2E309, &OnPostProcess);
-    g_viewHook = safetyhook::create_mid(base + 0x806E50, &OnPoseCopy);
-    if (!g_entryHook || !g_returnHook || !g_renderHook || !g_postHook || !g_viewHook) {
-        Log("camera: hook installation FAILED (entry=%d return=%d)", bool(g_entryHook),
-            bool(g_returnHook));
+    g_viewHook = safetyhook::create_mid(base + kSetPose, &OnSetPose);
+    g_fovSetHook = safetyhook::create_mid(base + kSetFov, &OnSetFov);
+    g_projectionHook = safetyhook::create_mid(base + kRebuildProjection, &OnRebuildProjection);
+    if (!g_viewHook || !g_fovSetHook || !g_projectionHook) {
+        Log("camera: hook installation FAILED (pose=%d fov=%d projection=%d)",
+            bool(g_viewHook), bool(g_fovSetHook), bool(g_projectionHook));
+        g_viewHook = {};
+        g_fovSetHook = {};
+        g_projectionHook = {};
         return;
+    }
+    Log("camlock: View::SetPose +0x%X and View::SetFov +0x%X hooked", kSetPose, kSetFov);
+
+    // Optional: without it the camera still works, with Jin's head visible.
+    g_skeletonHook = safetyhook::create_mid(base + kSkeletonDone, &OnSkeletonDone);
+    if (!g_skeletonHook) {
+        Log("camera: skeleton hook FAILED; jin's head stays visible");
+    }
+
+    // The palette hooks predate the camera lock. Their entries are per-object
+    // instance data (commit b949fee), so two of them moved objects, not the
+    // camera. They are research tools now, installed only on request.
+    if (GetFileAttributesW((g_dir + L"legacy_camera_hooks.txt").c_str()) !=
+        INVALID_FILE_ATTRIBUTES) {
+        g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
+        g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
+        g_renderHook = safetyhook::create_mid(base + 0xAB3C3E, &OnRenderCamera);
+        Log("camera: legacy palette hooks INSTALLED (they write instance data)");
     }
 
     g_controlRunning.store(true);
@@ -2077,6 +2616,25 @@ void Stop() {
     g_renderHook = {};
     g_postHook = {};
     g_viewHook = {};
+    g_fovSetHook = {};
+    g_projectionHook = {};
+    g_skeletonHook = {};
+}
+
+capture::RenderedView RenderedViewFor(uint64_t presentFrame) {
+    // Frame N is presented after N-1 others. State recorded at N-1 belongs to it
+    // with no render-ahead; each queued frame moves the match one entry back.
+    const uint64_t back = 1 + static_cast<uint64_t>(g_poseLatency.load(std::memory_order_relaxed));
+    const uint64_t target = presentFrame > back ? presentFrame - back : 0;
+    std::lock_guard lock(g_viewMutex);
+    const uint64_t available = g_viewCount < 32 ? g_viewCount : 32;
+    for (uint64_t i = 0; i < available; ++i) {
+        const ViewRecord& record = g_viewHistory[(g_viewCount - 1 - i) % 32];
+        if (record.frame <= target) {
+            return record.view;
+        }
+    }
+    return {};
 }
 
 bool GetSnapshot(Snapshot* out) {

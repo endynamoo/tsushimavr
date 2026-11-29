@@ -10,6 +10,8 @@ ordinary gamepad input.
 | Right A / B | A / B |
 | Left X / Y | X / Y |
 | Left thumbstick click | START |
+| Right thumbstick click (tap) | R3 |
+| Right thumbstick click (hold 0.8 s) | recenter the VR view (buzzes) |
 | Left trigger / right trigger | LT / RT |
 | Left grip / right grip | LB / RB |
 | Left thumbstick | left stick |

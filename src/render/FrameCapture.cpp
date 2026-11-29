@@ -1,0 +1,340 @@
+#include "render/FrameCapture.h"
+
+#include <windows.h>
+#include <d3d12.h>
+#include <wrl/client.h>
+
+#include <mutex>
+
+#include "common/Log.h"
+#include "render/PoseTrace.h"
+
+namespace tsv::capture {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+struct Slot {
+    ComPtr<ID3D12Resource> texture;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    uint64_t fenceValue = 0;  // 0 = holds no image
+    Frame frame;
+    ComPtr<ID3D12Resource> strip;  // trace only: readback of the image centre
+    uint64_t stripFence = 0;       // fence value of an unread strip, 0 = none
+};
+
+struct State {
+    std::mutex mutex;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12Fence> fence;
+    uint64_t lastValue = 0;
+    Slot slots[kSlots];
+    int newest = -1;  // most recently submitted, possibly still copying
+    int held = -1;    // owned by the XR thread until its next Acquire
+    Stats stats;
+};
+
+// Deliberately leaked: D3D objects must not be released from DllMain.
+State& GetState() {
+    static State* state = new State;
+    return *state;
+}
+
+bool LogOnce(bool* logged, const char* message, HRESULT hr) {
+    if (!*logged) {
+        *logged = true;
+        Log("capture: %s (0x%08X)", message, static_cast<unsigned>(hr));
+    }
+    return false;
+}
+
+// Values on the shared fence are only ordered within one queue, so let the old
+// queue drain before another one starts signalling. Happens on swapchain
+// recreation, never per frame.
+bool UseQueue(State& s, ID3D12Device* device, ID3D12CommandQueue* queue) {
+    if (s.queue.Get() == queue) {
+        return true;
+    }
+    if (s.fence && s.fence->GetCompletedValue() < s.lastValue) {
+        if (HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+            s.fence->SetEventOnCompletion(s.lastValue, event);
+            WaitForSingleObject(event, 500);
+            CloseHandle(event);
+        }
+        if (s.fence->GetCompletedValue() < s.lastValue) {
+            return false;  // still busy: try again on the next frame
+        }
+    }
+    if (!s.fence) {
+        static bool logged = false;
+        const HRESULT hr =
+            device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&s.fence));
+        if (FAILED(hr)) {
+            return LogOnce(&logged, "fence creation failed", hr);
+        }
+    }
+    s.queue = queue;
+    Log("capture: using present queue %p type=%d", static_cast<void*>(queue),
+        static_cast<int>(queue->GetDesc().Type));
+    return true;
+}
+
+// The slot is free here (copy finished, not held, not newest), so replacing its
+// texture on a resolution change cannot pull it from under the GPU or XR thread.
+bool PrepareSlot(Slot& slot, ID3D12Device* device, const D3D12_RESOURCE_DESC& source) {
+    static bool loggedList = false;
+    static bool loggedTexture = false;
+    HRESULT hr = S_OK;
+    if (!slot.allocator) {
+        hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                            IID_PPV_ARGS(&slot.allocator));
+        if (FAILED(hr)) {
+            return LogOnce(&loggedList, "command allocator creation failed", hr);
+        }
+    }
+    if (!slot.list) {
+        hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, slot.allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&slot.list));
+        if (FAILED(hr)) {
+            return LogOnce(&loggedList, "command list creation failed", hr);
+        }
+        slot.list->Close();
+    }
+    if (slot.texture) {
+        const D3D12_RESOURCE_DESC have = slot.texture->GetDesc();
+        if (have.Width == source.Width && have.Height == source.Height &&
+            have.Format == source.Format) {
+            return true;
+        }
+        slot.texture.Reset();
+    }
+    slot.fenceValue = 0;
+
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = source.Width;
+    desc.Height = source.Height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = source.Format;
+    desc.SampleDesc = {1, 0};
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                         D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                         IID_PPV_ARGS(&slot.texture));
+    if (FAILED(hr)) {
+        return LogOnce(&loggedTexture, "texture creation failed", hr);
+    }
+    Log("capture: slot texture %llux%u format=%d", static_cast<unsigned long long>(source.Width),
+        source.Height, static_cast<int>(source.Format));
+    return true;
+}
+
+constexpr UINT kStripPitch = trace::kStripWidth * 4;  // already 256-byte aligned
+static_assert(kStripPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT == 0);
+
+// Records the copy of the image's centre strip. The backbuffer must be in
+// COPY_SOURCE. Only 8-bit RGBA/BGRA is decoded; green is byte 1 in both.
+bool RecordStrip(Slot& slot, ID3D12Device* device, ID3D12Resource* backbuffer,
+                 const D3D12_RESOURCE_DESC& source) {
+    if (source.Width < trace::kStripWidth || source.Height < trace::kStripHeight ||
+        (source.Format != DXGI_FORMAT_R8G8B8A8_UNORM &&
+         source.Format != DXGI_FORMAT_B8G8R8A8_UNORM)) {
+        return false;
+    }
+    if (!slot.strip) {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = static_cast<UINT64>(kStripPitch) * trace::kStripHeight;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.SampleDesc = {1, 0};
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(&slot.strip)))) {
+            return false;
+        }
+    }
+    D3D12_TEXTURE_COPY_LOCATION to{};
+    to.pResource = slot.strip.Get();
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint.Footprint = {source.Format, trace::kStripWidth, trace::kStripHeight, 1,
+                                    kStripPitch};
+    D3D12_TEXTURE_COPY_LOCATION from{};
+    from.pResource = backbuffer;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    const UINT left = (static_cast<UINT>(source.Width) - trace::kStripWidth) / 2;
+    const UINT top = (source.Height - trace::kStripHeight) / 2;
+    const D3D12_BOX box{left, top, 0, left + trace::kStripWidth, top + trace::kStripHeight, 1};
+    slot.list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+    return true;
+}
+
+void ReadStrips(State& s, uint64_t completed) {
+    for (Slot& slot : s.slots) {
+        if (!slot.stripFence || slot.stripFence > completed) {
+            continue;
+        }
+        const uint64_t sequence = slot.stripFence;
+        slot.stripFence = 0;
+        void* mapped = nullptr;
+        if (FAILED(slot.strip->Map(0, nullptr, &mapped)) || !mapped) {
+            continue;
+        }
+        uint16_t columns[trace::kStripWidth]{};
+        for (UINT y = 0; y < trace::kStripHeight; ++y) {
+            const uint8_t* row = static_cast<const uint8_t*>(mapped) + y * kStripPitch;
+            for (UINT x = 0; x < trace::kStripWidth; ++x) {
+                columns[x] = static_cast<uint16_t>(columns[x] + row[x * 4 + 1]);
+            }
+        }
+        const D3D12_RANGE nothingWritten{0, 0};
+        slot.strip->Unmap(0, &nothingWritten);
+        trace::Strip(sequence, columns);
+    }
+}
+
+D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before,
+                                  D3D12_RESOURCE_STATES after) {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = resource;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter = after;
+    return barrier;
+}
+
+}  // namespace
+
+void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
+            const RenderedView& view, uint64_t presentFrame) {
+    if (!backbuffer || !presentQueue) {
+        return;
+    }
+    ComPtr<ID3D12Device> device;
+    if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) {
+        return;
+    }
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    if (!UseQueue(s, device.Get(), presentQueue)) {
+        ++s.stats.skipped;
+        return;
+    }
+
+    const uint64_t completed = s.fence->GetCompletedValue();
+    const bool tracing = trace::Enabled();
+    ReadStrips(s, completed);  // before a slot and its strip are reused
+    int pick = -1;
+    for (int i = 0; i < kSlots; ++i) {
+        if (i == s.held || i == s.newest || s.slots[i].fenceValue > completed) {
+            continue;
+        }
+        if (pick < 0 || s.slots[i].fenceValue < s.slots[pick].fenceValue) {
+            pick = i;
+        }
+    }
+    if (pick < 0) {
+        ++s.stats.skipped;
+        return;
+    }
+    Slot& slot = s.slots[pick];
+    const D3D12_RESOURCE_DESC source = backbuffer->GetDesc();
+    if (!PrepareSlot(slot, device.Get(), source) || FAILED(slot.allocator->Reset()) ||
+        FAILED(slot.list->Reset(slot.allocator.Get(), nullptr))) {
+        ++s.stats.skipped;
+        return;
+    }
+
+    // The slot texture rests in COMMON: the XR thread's shader read promotes it
+    // implicitly and it decays back once that submission completes.
+    D3D12_RESOURCE_BARRIER begin[2] = {
+        Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE),
+        Transition(slot.texture.Get(), D3D12_RESOURCE_STATE_COMMON,
+                   D3D12_RESOURCE_STATE_COPY_DEST)};
+    slot.list->ResourceBarrier(2, begin);
+    slot.list->CopyResource(slot.texture.Get(), backbuffer);
+    const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
+    D3D12_RESOURCE_BARRIER end[2] = {
+        Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT),
+        Transition(slot.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_COMMON)};
+    slot.list->ResourceBarrier(2, end);
+    if (FAILED(slot.list->Close())) {
+        ++s.stats.skipped;
+        return;
+    }
+
+    ID3D12CommandList* lists[] = {slot.list.Get()};
+    presentQueue->ExecuteCommandLists(1, lists);
+    slot.fenceValue = ++s.lastValue;
+    presentQueue->Signal(s.fence.Get(), slot.fenceValue);
+    slot.stripFence = strip ? slot.fenceValue : 0;
+    if (tracing) {
+        trace::Present(slot.fenceValue, presentFrame, view.tanH,
+                       static_cast<uint32_t>(source.Width), view.head.orientation);
+    }
+
+    slot.frame.slot = pick;
+    slot.frame.width = static_cast<uint32_t>(source.Width);
+    slot.frame.height = source.Height;
+    slot.frame.sequence = slot.fenceValue;
+    slot.frame.view = view;
+    s.newest = pick;
+    ++s.stats.submitted;
+}
+
+bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,
+             Frame* out) {
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    if (!device || !heap || !out || !s.fence) {
+        return false;
+    }
+    const uint64_t completed = s.fence->GetCompletedValue();
+    int best = -1;
+    for (int i = 0; i < kSlots; ++i) {
+        const Slot& slot = s.slots[i];
+        if (!slot.fenceValue || slot.fenceValue > completed) {
+            continue;
+        }
+        if (best < 0 || slot.fenceValue > s.slots[best].fenceValue) {
+            best = i;
+        }
+    }
+    if (best < 0) {
+        return false;
+    }
+    if (best == s.held) {
+        ++s.stats.repeated;
+    } else {
+        const D3D12_RESOURCE_DESC desc = s.slots[best].texture->GetDesc();
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Format = desc.Format;
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Texture2D.MipLevels = 1;
+        D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
+        handle.ptr += static_cast<SIZE_T>(best) * descriptorSize;
+        device->CreateShaderResourceView(s.slots[best].texture.Get(), &srv, handle);
+        s.held = best;
+        ++s.stats.shown;
+    }
+    *out = s.slots[best].frame;
+    return true;
+}
+
+Stats GetStats() {
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    return s.stats;
+}
+
+}  // namespace tsv::capture

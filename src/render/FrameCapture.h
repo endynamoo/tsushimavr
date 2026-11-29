@@ -1,0 +1,54 @@
+#pragma once
+
+#include <cstdint>
+
+#include "game/CameraMath.h"
+
+struct ID3D12CommandQueue;
+struct ID3D12DescriptorHeap;
+struct ID3D12Device;
+struct ID3D12Resource;
+
+namespace tsv::capture {
+
+// The camera one game image was rendered with. `vr` is false for images the game
+// framed itself (menus, cutscenes); those belong on the virtual screen.
+struct RenderedView {
+    bool vr = false;
+    cameramath::HeadSample head;
+    float tanH = 0.0f;  // half-angle tangents of the rendered frustum
+    float tanV = 0.0f;
+    float aspect = 0.0f;  // shape of the 3D view's region in the window
+};
+
+struct Frame {
+    int slot = -1;  // SRV index in the heap passed to Acquire; -1 = no image yet
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint64_t sequence = 0;
+    RenderedView view;
+};
+
+inline constexpr int kSlots = 4;
+
+// Game present thread. Copies the current backbuffer into a free slot on the
+// queue that presents it, so the copy is ordered after the frame's own rendering.
+// Never waits: with no free slot the frame is skipped and counted.
+void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
+            const RenderedView& view, uint64_t presentFrame);
+
+// XR thread. Returns the newest image whose copy has finished and holds its slot
+// until the next call. The caller's GPU work on the previously returned slot must
+// be complete. Repeats the held image when nothing newer is ready.
+bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,
+             Frame* out);
+
+struct Stats {
+    uint64_t submitted = 0;
+    uint64_t skipped = 0;
+    uint64_t shown = 0;     // Acquire calls that returned a new image
+    uint64_t repeated = 0;  // Acquire calls that returned the held image again
+};
+Stats GetStats();
+
+}  // namespace tsv::capture

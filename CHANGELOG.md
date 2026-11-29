@@ -6,7 +6,30 @@ has releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stack-overflow crash with the Steam overlay:** 14 of the 19 crash dumps from
+  2026-11-21 and 2026-11-27 are one infinite loop, `HookPresent` -> DXGI `Present`
+  -> `gameoverlayrenderer64.dll` -> `HookPresent` (`0xC00000FD`). Every new
+  swapchain makes the overlay inline-hook the function in vtable slot 8, so the
+  second one made it hook our vtable detour and overwrite its only "original"
+  pointer. Present/Present1 are now inline-hooked on the DXGI functions and the
+  vtable is left alone. A depth limit logs `present: RECURSION` if another hook
+  ever chains back into ours. Nested and `DXGI_PRESENT_TEST` calls no longer
+  count as frames or copy the backbuffer.
+- **Body snap while walking:** the stage registration was dropped once Jin was
+  2 m from where it was taken, which drew one unregistered frame and then
+  re-registered against the current head yaw (74.6 degrees in one frame with the
+  head turned 60 degrees). Teleports are now detected from the step between two
+  latches, re-register in the same latch, and carry the body yaw.
+- **Logs survive a relaunch:** the previous logs are kept as `tsushimavr.1.log`
+  (newest) to `tsushimavr.10.log`. Steam's relaunch used to erase the last one.
+
 ### Added
+
+- **Offline input self-test:** `proxy_input_selftest.exe` runs the production
+  `ProxyInput.cpp` without the game. New checks cover the REVIEW-VRIK-2 5.1
+  grid (registration yaw, body yaw, room offset), walking and teleporting.
 
 - Initial repository: roadmap, architecture, combat design, research, risks and
   build notes for a VR-first conversion of Ghost of Tsushima: Director's Cut.
@@ -242,6 +265,9 @@ has releases.
 
 ### Changed
 
+- **Diagnostics are off by default:** `DumpCbvs`, `HookList`, `HookDescriptors`
+  and `SweepIntervalMs` default to 0. The rig heap scan, bone probe and per-bone
+  rig dump now need `rig_scan.txt` next to the exe.
 - **Final-render camera oracle, wider net:** the probe now records each
   descriptor heap's pointer, GPU handle base, descriptor size and heap type at
   creation, resolves root descriptor tables to their CBV descriptors, reads the

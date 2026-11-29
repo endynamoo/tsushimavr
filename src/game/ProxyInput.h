@@ -55,6 +55,10 @@ inline constexpr float kMaxAnchorYawStepDegrees = 30.0f;
 // The torso holds inside this head-yaw dead zone; beyond it the body turns
 // toward the aim. Prevents the body from swinging with every glance.
 inline constexpr float kBodyYawDeadzoneDegrees = 25.0f;
+// A camera anchor step larger than this in ONE latch is a teleport (menu, save
+// load, fast travel) and re-registers the stage. At 60 Hz it is 120 m/s, well
+// above locomotion, riding or falling.
+inline constexpr float kTeleportStepCm = 200.0f;
 // Camera positions above this are treated as garbage rather than game cm.
 inline constexpr float kMaxAnchorCoordinateCm = 1.0e6f;
 
@@ -117,7 +121,7 @@ struct InputSnapshot {
     Anchor anchor;
     float stageToBody[16] = {};  // row-vector cm, v' = v * M
     float bodyToWorld[16] = {};  // row-vector cm, v' = v * M
-    float stageToWorld[16] = {}; // row-vector cm, v' = v * M (frozen HMD origin)
+    float stageToWorld[16] = {}; // row-vector cm, v' = v * M (live HMD on the eye anchor)
     float registrationYawDeg = 0.0f;  // stage->game yaw that aligns physical and Jin forward
     bool valid = false;          // head anchor and HMD both usable
 };
