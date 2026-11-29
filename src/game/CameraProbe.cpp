@@ -36,6 +36,7 @@
 #include "platform/Probe.h"
 #include "render/PoseTrace.h"
 #include "game/NativeArms.h"
+#include "game/NativeSpine.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
@@ -406,6 +407,13 @@ std::atomic<bool> g_fillView{true};
 std::atomic<bool> g_hideHead{true};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
+std::atomic<bool> g_bodyFollow{true};   // no_body_follow.txt turns it off
+std::atomic<float> g_neckBack{nativespine::kNeckBack};  // neck_offset.txt, cm
+std::atomic<float> g_neckDown{nativespine::kNeckDown};
+std::atomic<bool> g_bodyTest{false};    // body_test.txt: fixed lean and twist
+std::atomic<float> g_bodyTestForward{0.0f};
+std::atomic<float> g_bodyTestLeft{0.0f};
+std::atomic<float> g_bodyTestTwist{0.0f};
 std::atomic<float> g_palmLength{2.0f};  // grip to wrist along the hand, cm
 std::atomic<float> g_liftStart{25.0f};  // wrist bend in degrees (elbow_lift.txt)
 std::atomic<float> g_liftFull{80.0f};
@@ -420,7 +428,8 @@ struct HandFrame {
     uint64_t tick = 0;
     float eyeFromRoot[3] = {};
     float turn = 0.0f;     // XR space to game space, radians about +Z
-    float heading = 0.0f;  // the player's facing, for the elbow direction
+    float lean[3] = {};    // movement of the player's neck, game space, cm
+    float gaze = 0.0f;     // heading of the player's head
     float recenter[3] = {};
     bool valid[2] = {false, false};
     float position[2][3] = {};
@@ -637,9 +646,91 @@ HandFrame SampleHands() {
     return held;
 }
 
-void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
+bool PoseSpineSafely(float* joints, uint32_t count, const float lean[3], float twist,
+                     const float up[3], float moved[3]) {
+    __try {
+        const float* neck = joints + nativespine::kNeckBase * 16 + 12;
+        const float before[3] = {neck[0], neck[1], neck[2]};
+        if (!nativespine::PoseSpine(joints, count, lean, twist, up)) {
+            return false;
+        }
+        for (int i = 0; i < 3; ++i) {
+            moved[i] = neck[i] - before[i];
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Eases the chest toward its twist, so a quick turn by Jin does not snap it. Only
+// advances before a left-eye (or mono) image: both eyes of a pair share one twist.
+float SmoothTwist(float goal) {
+    static std::mutex mutex;
+    static float twist = 0.0f;
+    static LARGE_INTEGER last{};
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{};
+    LARGE_INTEGER frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    if (dt > 0.5f) {
+        twist = goal;
+    } else if (NextImageIsRightEye()) {
+        return twist;
+    } else {
+        twist += (goal - twist) * (1.0f - std::exp(-dt / 0.15f));
+    }
+    last = time;
+    return twist;
+}
+
+// Jin's chest and spine follow the player. Runs before the arms, which then reach
+// the controllers from the moved shoulders. The camera is not affected: its head
+// position was saved before any edit.
+void PoseJinSpine(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
     float world[16]{};  // Jin's root: rows forward, left, up, position
-    const HandFrame frame = SampleHands();
+    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+        return;
+    }
+    float lean[3], up[3];
+    for (int row = 0; row < 3; ++row) {
+        const float* axis = world + row * 4;
+        if (!(std::fabs(nativearms::Dot(axis, axis) - 1.0f) < 0.02f)) {
+            return;
+        }
+        lean[row] = nativearms::Dot(frame.lean, axis);
+        up[row] = axis[2];
+    }
+    const float gaze = frame.gaze - std::atan2(world[1], world[0]);
+    float twist = 0.0f;
+    if (g_bodyTest.load(std::memory_order_relaxed)) {
+        lean[0] = g_bodyTestForward.load(std::memory_order_relaxed);
+        lean[1] = g_bodyTestLeft.load(std::memory_order_relaxed);
+        lean[2] = 0.0f;
+        twist = g_bodyTestTwist.load(std::memory_order_relaxed) * 0.0174532925f;
+    } else {
+        twist = SmoothTwist(nativespine::TwistGoal(gaze));
+    }
+    float moved[3]{};
+    const bool posed = PoseSpineSafely(reinterpret_cast<float*>(joints), count, lean, twist, up,
+                                       moved);
+
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t last = lastLog.load(std::memory_order_relaxed);
+    if (now - last >= 1000 && lastLog.compare_exchange_strong(last, now)) {
+        Log("spine: posed=%d lean=(%.1f,%.1f) neck moved=(%.1f,%.1f,%.1f) cm gaze=%.0f "
+            "twist=%.0f deg",
+            posed ? 1 : 0, lean[0], lean[1], moved[0], moved[1], moved[2],
+            std::remainder(gaze, 2.0f * nativespine::kPi) * 57.2957795f, twist * 57.2957795f);
+    }
+}
+
+void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    float world[16]{};  // Jin's root: rows forward, left, up, position
     if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
         return;
     }
@@ -655,8 +746,13 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
             out[row] = nativearms::Dot(v, world + row * 4);
         }
     };
-    const float c = std::cos(frame.heading);
-    const float sn = std::sin(frame.heading);
+    // Read after the spine is posed, so the elbows follow the chest that is drawn.
+    float chest[(nativespine::kChest + 1) * 16]{};
+    nativespine::Torso torso;
+    if (!ReadFloats(joints, chest, (nativespine::kChest + 1) * 16) ||
+        !nativespine::ReadTorso(chest, nativespine::kChest + 1, &torso)) {
+        return;
+    }
     int posed[2] = {0, 0};
     float error[2] = {0.0f, 0.0f};
     float lift[2] = {0.0f, 0.0f};
@@ -687,18 +783,8 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
             side, grip, axes[0], axes[1], axes[2],
             g_palmLength.load(std::memory_order_relaxed),
             g_palmDepth.load(std::memory_order_relaxed));
-        // Elbows point down and outward, and a little back. Forward is (c, sn), left
-        // is (-sn, c). In the headset an outward weight of 0.30 was too far inward.
-        const float out = side == 0 ? 0.70f : -0.70f;
-        const float poleWorld[3] = {-0.30f * c - out * sn, -0.30f * sn + out * c, -0.65f};
-        // A raised elbow points out and up; the solver stops it at shoulder height.
-        const float sideways = side == 0 ? 1.0f : -1.0f;
-        const float raisedWorld[3] = {-sideways * sn, sideways * c, 1.0f};
-        const float upWorld[3] = {0.0f, 0.0f, 1.0f};
         nativearms::ElbowGuide guide;
-        toModel(poleWorld, guide.natural);
-        toModel(raisedWorld, guide.raised);
-        toModel(upWorld, guide.up);
+        nativespine::TorsoElbows(torso, side, &guide);
         guide.start = g_liftStart.load(std::memory_order_relaxed) * 0.0174532925f;
         guide.full = g_liftFull.load(std::memory_order_relaxed) * 0.0174532925f;
         float wrist[3]{};
@@ -783,8 +869,12 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
         return;  // only in first-person VR
     }
+    const HandFrame frame = SampleHands();  // one sample for the spine and the arms
+    if (g_bodyFollow.load(std::memory_order_relaxed)) {
+        PoseJinSpine(job, joints, count, frame);
+    }
     if (g_jinArms.load(std::memory_order_relaxed)) {
-        PoseJinArms(job, joints, count);
+        PoseJinArms(job, joints, count, frame);
     }
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
@@ -906,6 +996,7 @@ void OnSetPose(SafetyHookContext& ctx) {
 
     static std::mutex recenterMutex;
     static cameramath::Recenter recenter;
+    static cameramath::HeadSample recenterHead;  // its full pose, for the neck
     static uint64_t recenterEpoch = 0;
     static uint64_t recenterCount = 0;
     static bool haveRecenter = false;
@@ -936,6 +1027,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         std::isfinite(tangents[0]) && std::isfinite(tangents[1]) && tangents[0] > 0.01f &&
         tangents[1] > 0.01f) {
         cameramath::Recenter origin;
+        cameramath::HeadSample restHead;
         float facing = heading;
         {
             std::lock_guard lock(recenterMutex);
@@ -980,6 +1072,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             if (!haveRecenter || epoch != recenterEpoch || requests != recenterCount) {
                 recenterCount = requests;
                 recenter = cameramath::MakeRecenter(head);
+                recenterHead = head;
                 recenterEpoch = epoch;
                 haveRecenter = true;
                 nextEye = 0;
@@ -989,6 +1082,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                     recenter.yaw * 57.2957795f);
             }
             origin = recenter;
+            restHead = recenterHead;
             facing = viewHeading.Update(heading, xr::PlayerTurning());
         }
         if (onHero) {
@@ -1000,6 +1094,13 @@ void OnSetPose(SafetyHookContext& ctx) {
         thread_local float t_pose[16];
         float centre[16];
         cameramath::ComposeView(eye, facing, head, origin, centre);
+        // Taken before a stereo pair swaps in its frozen centre view.
+        float lean[3], restView[16];
+        cameramath::ComposeView(eye, facing, restHead, origin, restView);
+        nativespine::NeckLean(centre, restView, lean,
+                              g_neckBack.load(std::memory_order_relaxed),
+                              g_neckDown.load(std::memory_order_relaxed));
+        const float gaze = nativespine::GazeHeading(centre);
         const float halfIpd = xr::HalfIpdMetres();
         if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
             std::lock_guard lock(recenterMutex);
@@ -1025,10 +1126,11 @@ void OnSetPose(SafetyHookContext& ctx) {
             HandFrame frame;
             frame.tick = now;
             frame.turn = facing - origin.yaw;
-            frame.heading = facing;
+            frame.gaze = gaze;
             for (int i = 0; i < 3; ++i) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
                 frame.recenter[i] = origin.position[i];
+                frame.lean[i] = lean[i];
             }
             std::lock_guard lock(g_handMutex);
             g_handFrame = frame;
@@ -2761,6 +2863,44 @@ void ControlThread() {
                     previous, oldFirst, oldLast, mode, first, last,
                     static_cast<unsigned long long>(g_poseTestEdits.exchange(0)),
                     static_cast<unsigned long long>(g_poseTestFailures.exchange(0)));
+            }
+        }
+        // no_body_follow.txt gives the chest and spine back to the game's animation.
+        const bool follow = GetFileAttributesW((g_dir + L"no_body_follow.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_bodyFollow.exchange(follow) != follow) {
+            Log("spine: body follow %s", follow ? "on" : "off");
+        }
+        // neck_offset.txt: "<back> <down>" from the eyes to the base of the neck, cm.
+        {
+            float back = nativespine::kNeckBack;
+            float down = nativespine::kNeckDown;
+            std::ifstream file(g_dir + L"neck_offset.txt");
+            float a = 0.0f, b = 0.0f;
+            if (file >> a >> b && std::fabs(a) <= 60.0f && std::fabs(b) <= 60.0f) {
+                back = a;
+                down = b;
+            }
+            const float oldBack = g_neckBack.exchange(back);
+            const float oldDown = g_neckDown.exchange(down);
+            if (oldBack != back || oldDown != down) {
+                Log("spine: neck offset back=%.1f down=%.1f cm", back, down);
+            }
+        }
+        // body_test.txt: "<forward cm> <left cm> <twist degrees>", a fixed pose in
+        // Jin's root frame for checking the spine on screen.
+        {
+            std::ifstream file(g_dir + L"body_test.txt");
+            float a = 0.0f, b = 0.0f, t = 0.0f;
+            const bool test = (file >> a >> b >> t) && std::fabs(a) <= 100.0f &&
+                              std::fabs(b) <= 100.0f && std::fabs(t) <= 60.0f;
+            if (test) {
+                g_bodyTestForward.store(a);
+                g_bodyTestLeft.store(b);
+                g_bodyTestTwist.store(t);
+            }
+            if (g_bodyTest.exchange(test) != test) {
+                Log("spine: fixed test pose %s", test ? "on" : "off");
             }
         }
         // no_jin_arms.txt gives the arms back to the game's animation.

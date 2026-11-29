@@ -25,6 +25,9 @@ runtimes are untested):
   complete pairs are shown. Off by default (`stereo_on.txt`).
 - **Jin's real arms:** his own arms and hands follow the controllers, with fixed bone
   lengths. The elbows follow a wrist-bend rule tuned in the headset.
+- **Jin's upper body:** his chest and spine lean with the player and turn once the
+  head is more than 35 degrees from where his body faces. The elbows follow the
+  chest. The game still animates his hips and legs.
 - **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
 - **Movement:** you move where you look, and only your head and the right stick turn
   you. Hold the right stick click to recenter.
@@ -38,6 +41,12 @@ runtimes are untested):
   between them. A full 72 pairs per second needs about 144 fps. At 2560x1440 with
   the `-Stereo` graphics settings, a 20-second test averaged 151 fps and 71.5 pairs
   per second.
+- A small step looks the same as a lean, so Jin stays bent until you recenter. The
+  neck pivot was fitted to one player (`neck_offset.txt` adjusts it).
+- Jin's hands can stop short of the controllers, most noticeably when reaching
+  forward while running. In one session the gap reached 21 cm, and the five largest
+  gaps came with a 17-22 cm backward lean. The cause is not confirmed; arm length
+  is also a possibility.
 - Jin's arms ignore the game's arm animations, so button attacks do not move them.
 - A crash involving the Steam overlay has been fixed in code, but its suspected
   trigger (recreating the swapchain, for example by changing resolution) has not
@@ -46,7 +55,7 @@ runtimes are untested):
 **Not working yet:**
 
 - Both eyes rendered in the same game frame.
-- Jin's torso and legs following the player.
+- Jin's hips and legs following the player.
 - Weapons in hand, real sword and bow hits, blocking and parrying. Only early swing
   and bow prototypes exist.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
@@ -61,7 +70,7 @@ VR pipeline are proven, and the hard problems are well scoped.
   path, and a way to render a second view in the same game frame.
 - **D3D12 rendering:** a same-frame second eye, off-axis projection, depth capture
   and submission, per-eye upscalers.
-- **Animation/IK:** torso and leg tracking, blending with the game's animations, and
+- **Animation/IK:** hip and leg tracking, arm reach, blending with the game's animations, and
   weapons in hand. Jin's arms already use the drawn skeleton.
 - **QA:** scripted headset sessions, regression captures, patch-day validation.
 - **Docs:** keeping RE notes and the parity plan current.
@@ -107,12 +116,13 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and four self-tests.
-All four must pass:
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and five self-tests.
+All five must pass:
 
 ```powershell
 .\build\bin\camera_math_selftest.exe
 .\build\bin\native_arms_selftest.exe
+.\build\bin\native_spine_selftest.exe
 .\build\bin\proxy_input_selftest.exe
 .\build\bin\proxy_pose_selftest.exe
 ```
@@ -160,6 +170,8 @@ second, with no restart. Delete a file to return to the default.
 | `hand_offset.txt` | `<length> <depth>` from the grip to the wrist in cm (default `2 3`) |
 | `elbow_lift.txt` | `<start> <full>` wrist bend for the elbow lift in degrees (default `25 80`) |
 | `no_jin_arms.txt` | Give Jin's arms back to the game |
+| `no_body_follow.txt` | Give Jin's chest and spine back to the game |
+| `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
@@ -192,7 +204,7 @@ res/            default ini
 |---|---|---|
 | **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
 | **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 6DoF and stereo work (eyes one frame apart); no VR HUD |
-| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms follow the controllers; torso and legs do not |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and upper body follow the player; hips and legs do not |
 | **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ prototype sweep only |
 | **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
 | **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |
@@ -206,8 +218,8 @@ Milestone-level detail with acceptance evidence:
 > pipeline, proxy body and IK documents still describe earlier approaches. For
 > example, the "palette camera" turned out to be skeleton data. Start with
 > "Current findings" in [docs/RE-NOTES.md](docs/RE-NOTES.md) and the comments in
-> `src/game/CameraProbe.cpp`, `src/game/CameraMath.h`, `src/game/NativeArms.h` and
-> `src/render/FrameCapture.h`.
+> `src/game/CameraProbe.cpp`, `src/game/CameraMath.h`, `src/game/NativeArms.h`,
+> `src/game/NativeSpine.h` and `src/render/FrameCapture.h`.
 
 - [Parity plan](docs/CYBERPUNK-PARITY-PLAN.md) — CyberpunkVRPort comparison,
   target architecture, milestones, decisions, risks and first work items

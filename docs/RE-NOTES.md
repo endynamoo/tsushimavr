@@ -95,6 +95,31 @@ run along local +X on the left and -X on the right. The elbow hinge is local +Y 
 the measured pose. Left hand: fingers +X, palm +Y, thumb -Z. The right hand is the
 opposite on all three. These axes put Jin's hands on the controllers [screen].
 
+Spine joints [live]: 4 -> 5 -> 7 -> 10 -> 12 (neck base). The blocks below them are
+contiguous: 4-594, 5-594, 7-590 and 10-590. Hips are 3, whose children are 4, 595
+and 616; legs are outside these blocks. **Chest joint 10: +X up the spine, +Y to
+Jin's right, +Z forward.** The line between the shoulder joints 498 and 545 matches
+-Y. In one idle pose the animation had turned the chest about 32 degrees from the
+root, so do not use the root's heading as the chest's.
+
+Bending and twisting these four joints at `+0xB2E1BC` moves the drawn upper body:
+fixed 35 cm left and right leans and a 60 degree twist (`body_test.txt`) were
+visible in captures and went away at rest [screen]. A 35 cm side lean moved the neck
+27-28 cm, because the total bend is limited to 45 degrees.
+
+Looking up or down does not move the game's own chest. With body follow off, Jin's
+neck moved 0.3 cm between looking 30-50 degrees down and 10-40 degrees up [live].
+With follow on, the same comparison gave 9.6 cm for a neck offset of 8/18 cm and
+2.8 cm for 10.5/14.7, in separate runs [live]. Looking down moved the neck backward
+in both, although the player described the first one as bowing forward. That
+difference is unexplained. `pose_trace.bin` positions also contain Jin's idle sway,
+so neck offsets fitted from them are approximate.
+
+Arm reach is open. In one session, 39 of 140 logged arm poses ended 3 cm or more
+from the target and 14 ended more than 8 cm away (21.3 cm at most) [live]. The five
+largest gaps came with a 17-22 cm backward lean. The log does not show whether Jin
+was running. Arm length and the lean are both possible causes.
+
 ### Steam overlay
 
 On swapchain creation the overlay inline-hooks the function in vtable slot 8 and

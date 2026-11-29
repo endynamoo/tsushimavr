@@ -52,6 +52,22 @@ has releases.
 
 ### Added
 
+- **Body follow:** Jin's chest and spine lean with the player (up to 45 degrees of
+  bend) and turn with the head beyond 35 degrees (up to 60 degrees). The turn fades
+  out toward straight behind him, so it cannot flip sides. Four spine joints share
+  the movement, bone lengths are kept, and his hips and legs stay with the game.
+  `no_body_follow.txt` turns it off, and `body_test.txt` holds a fixed pose for
+  checking it on screen.
+  - The lean follows an estimate of the base of the player's neck, so looking down
+    is not a lean. With the first estimate, looking up or down moved Jin's neck by
+    about 10 cm. New values fitted to recorded nods (`neck_offset.txt`) cut that to
+    about 3 cm, and the player saw his chest stay still.
+  - Recentering uses the full head pose, so the head does not have to be level.
+  - Known problems: a small step looks like a lean until the next recenter, and the
+    hands can stop short of the controllers (up to 21 cm in one session).
+- **Elbows follow the chest:** their directions and the shoulder-height limit come
+  from the drawn chest instead of the player's heading and world up, which were
+  wrong once the chest could turn and lean.
 - **Jin's real arms:** his arms and hands follow the controllers. The upper arm,
   forearm and hand move as rigid pieces, so no bone changes length. Both eyes of a
   stereo pair use the same controller sample. `no_jin_arms.txt` and
@@ -78,7 +94,8 @@ has releases.
 - **Scripts:** `tools/deploy.sh`, `tools/restart_game.sh` and
   `tools/vr_graphics.ps1`. With `-Stereo`, a 20-second test at 2560x1440 averaged
   151 fps and 71.5 pairs per second, up from 62-65 pairs per second.
-- **Offline tests:** `camera_math_selftest` and `native_arms_selftest`.
+- **Offline tests:** `camera_math_selftest`, `native_arms_selftest` and
+  `native_spine_selftest`.
 - **Audio probe** (`audio_probe.txt`, read at startup): logs the Wwise listener and
   the sounds around it. Read-only.
 
