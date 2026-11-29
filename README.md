@@ -8,41 +8,61 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC) — not a ca
 hack bolted onto a flat game, but a rework built around tracked hands, a real body,
 physical steel, and a physical bow.
 
-> **Status: pre-alpha (milestone M0 — alpha hardening).** Not ready for players.
-> The injection and VR pipeline work, but this is a development build; expect
-> sharp edges and incomplete features. Progress and the plan to parity live in
-> [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
+> **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D and
+> Jin's real arms work on the development setup, but combat, menus and packaging
+> do not. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
+> tracked in [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
 
-**Working today (verified on the pinned build):**
+**Working today** (checked in a headset on 2026-11-29: the pinned game build,
+Virtual Desktop's OpenXR runtime at 72 Hz and an RX 9070 XT; other headsets and
+runtimes are untested):
 
-- ASI prototype loads, hooks D3D12 and creates an OpenXR session bound to the
-  game's own device and queue.
-- Head-tracked view: world-pinned quad for menus, cutscenes and pause; mono
-  projection layer for gameplay.
-- OpenXR controllers drive the game through a virtual Xbox pad; haptics on sword
-  hits and bow release.
-- Camera control through palette/pose hooks; cutscene hold via FOV + letterbox.
-- CPU-skinned proxy body: 656-joint pose, two-bone arm IK, HMD head rotation.
-- Prototype melee sweep and bow draw/ballistics with training counters.
+- **Head tracking:** first-person 6DoF from Jin's head, life-size, with 1:1 leaning
+  and a level horizon. It goes through the engine's own camera functions, and the
+  game's camera state is never written.
+- **Stereo 3D:** consecutive game frames render the left and right eye from one
+  frozen head pose, with parallel cameras at the headset's own eye distance. Only
+  complete pairs are shown. Off by default (`stereo_on.txt`).
+- **Jin's real arms:** his own arms and hands follow the controllers, with fixed bone
+  lengths. The elbows follow a wrist-bend rule tuned in the headset.
+- **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
+- **Movement:** you move where you look, and only your head and the right stick turn
+  you. Hold the right stick click to recenter.
+- **Menus and scripted cameras** appear on a virtual screen, chosen by which camera
+  controls the game's main view.
+- **Input:** the controllers act as a virtual Xbox pad.
+
+**Known limits:**
+
+- The two eyes are one game frame apart, so moving objects can differ slightly
+  between them. A full 72 pairs per second needs about 144 fps. At 2560x1440 with
+  the `-Stereo` graphics settings, a 20-second test averaged 151 fps and 71.5 pairs
+  per second.
+- Jin's arms ignore the game's arm animations, so button attacks do not move them.
+- A crash involving the Steam overlay has been fixed in code, but its suspected
+  trigger (recreating the swapchain, for example by changing resolution) has not
+  been retested in game.
 
 **Not working yet:**
 
-- True per-eye stereo — the AER prototype is reverted (no toe-in hack ships).
-- First-person Jin body and equipment rendered from the game's own rig.
-- Game-resolved sword/bow damage from real contacts (enemy hitboxes).
-- A playable training scenario, menus/HUD in VR, comfort options.
-- Performance features (foveation, frame generation) and release packaging.
+- Both eyes rendered in the same game frame.
+- Jin's torso and legs following the player.
+- Weapons in hand, real sword and bow hits, blocking and parrying. Only early swing
+  and bow prototypes exist.
+- VR menus and HUD, comfort options, in-headset settings and a training area.
+- Foveated rendering, frame generation, FSR 4, an installer and long play tests.
 
 ## Want to help?
 
 This is a good moment to join: the architecture is written down, the probe and
 VR pipeline are proven, and the hard problems are well scoped.
 
-- **Reverse engineering:** menu/pause/cutscene state flags, Jin's head/neck bone
-  chain, weapon sockets, enemy hitboxes and the native damage path.
-- **D3D12 rendering:** a real second eye view (or a validated AER+OSR path),
-  depth capture and submission, per-eye upscalers.
-- **Animation/IK:** native pose writing, full-body IK, hand/weapon attachment.
+- **Reverse engineering:** weapon sockets, enemy hitboxes and the native damage
+  path, and a way to render a second view in the same game frame.
+- **D3D12 rendering:** a same-frame second eye, off-axis projection, depth capture
+  and submission, per-eye upscalers.
+- **Animation/IK:** torso and leg tracking, blending with the game's animations, and
+  weapons in hand. Jin's arms already use the drawn skeleton.
 - **QA:** scripted headset sessions, regression captures, patch-day validation.
 - **Docs:** keeping RE notes and the parity plan current.
 
@@ -87,10 +107,64 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/Release/tsushimavr.asi` (plus a `tsushimavr.ini` next to it).
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and four self-tests.
+All four must pass:
+
+```powershell
+.\build\bin\camera_math_selftest.exe
+.\build\bin\native_arms_selftest.exe
+.\build\bin\proxy_input_selftest.exe
+.\build\bin\proxy_pose_selftest.exe
+```
+
+`proxy_pose_selftest` also checks a locally generated character asset when one is
+present. The asset is not in this repository.
+
 Install for development: Ultimate ASI Loader as `d3d12.dll` in the game folder, then
 `tsushimavr.asi` beside it. The final distribution will use our own proxy DLL
 (see [ADR-0001](docs/ARCHITECTURE.md#adr-0001--loader-strategy)).
+
+### Development scripts
+
+Run the `.sh` scripts from Git Bash. The default paths expect a standard Steam
+install.
+
+| Script | What it does |
+|---|---|
+| `tools/deploy.sh` | Runs the self-tests, backs up the installed files and installs the build. Refuses while the game is running. |
+| `tools/restart_game.sh` | Closes the game, deploys and relaunches through Steam. **Unsaved progress is lost.** |
+| `tools/vr_graphics.ps1` | Applies VR graphics settings with the game closed, after backing up the current ones. `-Stereo` lowers four expensive effects. |
+| `tools/analyze_pose_trace.py` | Measures camera-to-image latency from a recorded trace. |
+
+## Controls
+
+| Controller | Action |
+|---|---|
+| Left stick | Move where you look |
+| Right stick | Turn |
+| Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
+| Left stick click | START |
+| A / B (right), X / Y (left) | A / B, X / Y |
+| Triggers / grips | LT, RT / LB, RB |
+
+### Live settings
+
+Create these files next to `GhostOfTsushima.exe`. Changes apply within about a
+second, with no restart. Delete a file to return to the default.
+
+| File | Effect |
+|---|---|
+| `stereo_on.txt` | Stereo 3D |
+| `recenter.txt` | Recenter once (the file is deleted) |
+| `eye_offset.txt` | `<forward> <up>` from Jin's head joint in cm (default `0 8`) |
+| `hand_offset.txt` | `<length> <depth>` from the grip to the wrist in cm (default `2 3`) |
+| `elbow_lift.txt` | `<start> <full>` wrist bend for the elbow lift in degrees (default `25 80`) |
+| `no_jin_arms.txt` | Give Jin's arms back to the game |
+| `show_head.txt` | Show Jin's head |
+| `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
+| `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
+
+Other trigger files in the source are diagnostics.
 
 ## Repository layout
 
@@ -102,10 +176,11 @@ src/loader/     ASI entry point (later: d3d12 proxy + export forwarders)
 src/platform/   D3D12 hooks, command recording, resource tracking, page guard
 src/xr/         OpenXR session, actions, swapchains, frame loop, haptics
 src/game/       Ghost of Tsushima bindings: camera, actor scan, proxy body, physics
-src/core/       mod lifecycle, config, version/build guards (target)
-src/render/     stereo paths, eye targets, image-pose ledger, UI layers (target)
-src/body/       native pose writer, VRIK, calibration, holsters (target)
+src/core/       exact game-build check; lifecycle and config (target)
+src/render/     frame capture with per-image poses, stereo pairs, pose trace
+src/body/       full-body VRIK, calibration, holsters (target; arms are in src/game)
 src/combat/     swing classifier, contact arbiter, native combat bridge (target)
+tests/          offline self-tests
 docs/           architecture, parity plan, RE notes, designs, per-build data
 tools/          dev scripts (probe, dump, scan, Blender, Ghidra helpers)
 res/            default ini
@@ -116,8 +191,8 @@ res/            default ini
 | Gate | Meaning | Status |
 |---|---|---|
 | **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
-| **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 mono view + quads; no true stereo |
-| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 proxy body + IK; no native body |
+| **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 6DoF and stereo work (eyes one frame apart); no VR HUD |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms follow the controllers; torso and legs do not |
 | **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ prototype sweep only |
 | **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
 | **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |
@@ -126,6 +201,13 @@ Milestone-level detail with acceptance evidence:
 [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
 
 ## Documentation
+
+> **Some of these documents are older than the current code.** The camera, XR
+> pipeline, proxy body and IK documents, and parts of the RE notes, still describe
+> earlier approaches. For example, the "palette camera" turned out to be skeleton
+> data. Where they disagree, trust the comments in `src/game/CameraProbe.cpp`,
+> `src/game/CameraMath.h`, `src/game/NativeArms.h` and
+> `src/render/FrameCapture.h`. The changelog does not cover all recent work yet.
 
 - [Parity plan](docs/CYBERPUNK-PARITY-PLAN.md) — CyberpunkVRPort comparison,
   target architecture, milestones, decisions, risks and first work items
