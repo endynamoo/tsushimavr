@@ -135,6 +135,31 @@ int main() {
     ComposeView(base, Head(0, 1, 0, 0.5f), zero, head);
     Near3("stick equals head turn", stick, head[0], head[1], head[2]);
 
+    // The displayed eye pose and the rendered eye view must be the same camera, for
+    // any head rotation, game heading and recentre.
+    for (const float turn : {0.0f, 1.3f, -2.4f}) {
+        HeadSample tilted = Head(0.36f, 0.48f, 0.8f, turn);
+        tilted.position[0] = 0.2f;
+        tilted.position[1] = 1.5f;
+        const Recenter origin = MakeRecenter(Head(0, 1, 0, 0.4f));
+        float centre[16], views[2][16];
+        MakeBase(0.9f, -0.3f, base);
+        ComposeView(base, tilted, origin, centre);
+        for (int eye = 0; eye < 2; ++eye) {
+            float fromPose[16];
+            ComposeView(base, EyeSample(tilted, eye, 0.032f), origin, fromPose);
+            EyeView(centre, eye, 0.032f, views[eye]);
+            for (int i = 0; i < 16; ++i) {
+                Near("eye view equals eye pose", views[eye][i], fromPose[i], 1.0e-2f);
+            }
+        }
+        float along = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            along += (views[0][12 + i] - views[1][12 + i]) * centre[4 + i];
+        }
+        Near("left eye is 6.4 cm to the left", along, 6.4f, 1.0e-2f);
+    }
+
     // Only the player's own turns rotate the view, including across +-180 degrees.
     {
         ViewHeading view;

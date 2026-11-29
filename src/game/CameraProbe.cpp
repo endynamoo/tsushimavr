@@ -348,6 +348,9 @@ constexpr uint32_t kHeroVtable = 0x1202ED0;
 constexpr uint32_t kPawnPosition = 0x180;  // row 3 of the root matrix at +0x150
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
+// Parent of the head. Joints 484-493 also hang from it, 3-9 cm from the head, and
+// are hidden with it. The neck joint itself stays; the arms branch off joint 10.
+constexpr uint32_t kNeckJoint = 17;
 // Skeleton job (rbx): local TRS at +0x168 -> model matrices in a temporary buffer
 // -> world matrices written to [rbx+0x98] (count at +0xF8). At module+0xB2E309 that
 // output is complete. Edits there last one pose: the next job rebuilds everything.
@@ -388,11 +391,12 @@ std::atomic<float> g_eyeForward{0.0f};  // head joint to eyes, cm (eye_offset.tx
 std::atomic<float> g_eyeUp{8.0f};
 std::atomic<bool> g_fillView{true};
 std::atomic<bool> g_hideHead{true};
+std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 // Jin's recent palettes (the game may alternate buffers). Written by OnSetPose,
 // read by the animation worker threads.
 std::atomic<uintptr_t> g_heroPalettes[4]{};
 std::atomic<uint32_t> g_heroPaletteNext{0};
-// Joint 18 and everything below it. Immutable once g_headJointsReady is set.
+// Everything below the neck joint. Immutable once g_headJointsReady is set.
 std::vector<uint32_t> g_headJoints;
 std::atomic<bool> g_headJointsReady{false};
 std::atomic<uint64_t> g_headHidden{0};
@@ -466,11 +470,11 @@ void PrepareHeadJoints() {
         int32_t at = static_cast<int32_t>(joint);
         for (int depth = 0; depth < 64 && at >= 0 && at < static_cast<int32_t>(set.bones.size());
              ++depth) {
-            if (at == static_cast<int32_t>(kHeadJoint)) {
+            at = set.bones[at].parent;
+            if (at == static_cast<int32_t>(kNeckJoint)) {
                 g_headJoints.push_back(joint);
                 break;
             }
-            at = set.bones[at].parent;
         }
     }
     Log("camlock: %zu head joints can be hidden", g_headJoints.size());
@@ -695,6 +699,15 @@ void OnSetPose(SafetyHookContext& ctx) {
     static uint64_t lastVrTick = 0;
     static cameramath::HeadAnchor headAnchor;
     static LARGE_INTEGER lastAnchorTime{};
+    // Matched-pair stereo: consecutive game frames render the left and right eye
+    // from one frozen centre view. Only the world's own motion differs between them;
+    // walking (3 cm per frame at a run) would otherwise read as false depth.
+    static uint64_t pairNumber = 0;
+    static int nextEye = 0;
+    static float pairCentre[16]{};
+    static cameramath::HeadSample pairHead;
+    static float pairHalfIpd = 0.0f;
+    static uint64_t pairTick = 0;
 
     capture::RenderedView rendered;
     float tangents[2]{};
@@ -753,6 +766,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 recenter = cameramath::MakeRecenter(head);
                 recenterEpoch = epoch;
                 haveRecenter = true;
+                nextEye = 0;
                 viewHeading.Reset();
                 Log("camlock: recentered at (%.2f,%.2f,%.2f) m yaw=%.1f deg",
                     recenter.position[0], recenter.position[1], recenter.position[2],
@@ -768,7 +782,29 @@ void OnSetPose(SafetyHookContext& ctx) {
             eye[14] += g_eyeUp.load(std::memory_order_relaxed);
         }
         thread_local float t_pose[16];
-        cameramath::ComposeView(eye, facing, head, origin, t_pose);
+        float centre[16];
+        cameramath::ComposeView(eye, facing, head, origin, centre);
+        const float halfIpd = xr::HalfIpdMetres();
+        if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
+            std::lock_guard lock(recenterMutex);
+            if (nextEye == 0 || now - pairTick > 50) {
+                nextEye = 0;
+                ++pairNumber;
+                std::memcpy(pairCentre, centre, sizeof(pairCentre));
+                pairHead = head;
+                pairHalfIpd = halfIpd;
+            }
+            pairTick = now;
+            std::memcpy(centre, pairCentre, sizeof(centre));
+            head = cameramath::EyeSample(pairHead, nextEye, pairHalfIpd);
+            cameramath::EyeView(centre, nextEye, pairHalfIpd, t_pose);
+            rendered.pair = pairNumber;
+            rendered.eye = nextEye;
+            nextEye ^= 1;
+        } else {
+            nextEye = 0;
+            std::memcpy(t_pose, centre, sizeof(t_pose));
+        }
         g_gazeMinusCamera.store(
             cameramath::WrapRadians(cameramath::Heading(t_pose, t_pose + 8) - heading),
             std::memory_order_relaxed);
@@ -784,7 +820,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
         g_lockedView.store(view, std::memory_order_relaxed);
-        PublishEyePose(facing, t_pose + 12, now);
+        PublishEyePose(facing, centre + 12, now);
     } else {
         // Not in VR: the game's framing is left alone, but the body anchor still
         // needs the head position.
@@ -2472,6 +2508,13 @@ void ControlThread() {
         // recenter.txt recenters once, like holding the right stick click.
         if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {
             xr::RequestRecenter();
+        }
+        // stereo_on.txt turns on matched-pair stereo, live.
+        const bool pairs = GetFileAttributesW((g_dir + L"stereo_on.txt").c_str()) !=
+                           INVALID_FILE_ATTRIBUTES;
+        if (g_pairStereo.exchange(pairs) != pairs) {
+            Log("camlock: stereo %s (half eye distance %.1f mm)", pairs ? "ON" : "OFF",
+                xr::HalfIpdMetres() * 1000.0f);
         }
         // show_head.txt keeps Jin's head visible in VR.
         const bool hide = GetFileAttributesW((g_dir + L"show_head.txt").c_str()) ==

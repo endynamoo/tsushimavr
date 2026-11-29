@@ -65,12 +65,14 @@ ID3D12Fence* g_fence = nullptr;
 HANDLE g_fenceEvent = nullptr;
 UINT64 g_fenceValue = 0;
 
-XrSwapchain g_swapchain = XR_NULL_HANDLE;
+// One single-layer swapchain per eye. With the previous shared two-layer texture
+// the headset showed layer 0 as black, although its contents were correct.
+XrSwapchain g_eyeSwapchain[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 uint32_t g_swapchainWidth = 0;
 uint32_t g_swapchainHeight = 0;
-uint32_t g_swapchainArraySize = 2;
 DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_UNKNOWN;
-std::vector<XrSwapchainImageD3D12KHR> g_swapchainImages;
+std::vector<XrSwapchainImageD3D12KHR> g_eyeImages[2];
+UINT g_rtvFirst[2] = {0, 0};  // first RTV of each eye in g_rtvHeap
 ID3D12DescriptorHeap* g_rtvHeap = nullptr;
 uint32_t g_rtvSize = 0;
 
@@ -101,9 +103,15 @@ std::atomic<uint32_t> g_headSeq{0};  // seqlock around g_headSample (XR thread w
 cameramath::HeadSample g_headSample;
 std::atomic<bool> g_immersive{false};
 std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick turn
+std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
 std::atomic<float> g_needTanV{0.0f};
-capture::Frame g_shown;  // image being displayed; XR thread only
+capture::Frame g_frames[2];  // images being displayed, left and right; XR thread only
+
+bool ShowingPair() {
+    return g_frames[0].slot >= 0 && g_frames[0].view.vr && g_frames[1].view.vr &&
+           g_frames[0].view.pair != 0 && g_frames[0].view.pair == g_frames[1].view.pair;
+}
 std::atomic<bool> g_sessionFocused{false};
 std::atomic<uint64_t> g_sessionEpoch{0};
 std::atomic<uint64_t> g_headPoseTick{0};           // GetTickCount64 at the last valid view
@@ -1624,24 +1632,28 @@ bool CreateSwapchain() {
     createInfo.width = g_swapchainWidth;
     createInfo.height = g_swapchainHeight;
     createInfo.faceCount = 1;
-    g_swapchainArraySize = 2;
-    createInfo.arraySize = g_swapchainArraySize;
+    createInfo.arraySize = 1;
     createInfo.mipCount = 1;
-    if (!Check(xrCreateSwapchain(g_session, &createInfo, &g_swapchain), "xrCreateSwapchain")) {
-        return false;
-    }
-
-    uint32_t imageCount = 0;
-    if (!Check(xrEnumerateSwapchainImages(g_swapchain, 0, &imageCount, nullptr),
-               "xrEnumerateSwapchainImages")) {
-        return false;
-    }
-    g_swapchainImages.assign(imageCount, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
-    if (!Check(xrEnumerateSwapchainImages(
-                   g_swapchain, imageCount, &imageCount,
-                   reinterpret_cast<XrSwapchainImageBaseHeader*>(g_swapchainImages.data())),
-               "xrEnumerateSwapchainImages(2)")) {
-        return false;
+    UINT totalImages = 0;
+    for (int eye = 0; eye < 2; ++eye) {
+        if (!Check(xrCreateSwapchain(g_session, &createInfo, &g_eyeSwapchain[eye]),
+                   "xrCreateSwapchain")) {
+            return false;
+        }
+        uint32_t imageCount = 0;
+        if (!Check(xrEnumerateSwapchainImages(g_eyeSwapchain[eye], 0, &imageCount, nullptr),
+                   "xrEnumerateSwapchainImages")) {
+            return false;
+        }
+        g_eyeImages[eye].assign(imageCount, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+        if (!Check(xrEnumerateSwapchainImages(
+                       g_eyeSwapchain[eye], imageCount, &imageCount,
+                       reinterpret_cast<XrSwapchainImageBaseHeader*>(g_eyeImages[eye].data())),
+                   "xrEnumerateSwapchainImages(2)")) {
+            return false;
+        }
+        g_rtvFirst[eye] = totalImages;
+        totalImages += imageCount;
     }
 
     g_allocator = nullptr;
@@ -1661,7 +1673,7 @@ bool CreateSwapchain() {
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    heapDesc.NumDescriptors = static_cast<UINT>(imageCount * 2);
+    heapDesc.NumDescriptors = totalImages;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_rtvHeap)))) {
         Log("xr: RTV heap creation failed");
@@ -1670,22 +1682,19 @@ bool CreateSwapchain() {
     g_rtvSize = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
-    for (uint32_t image = 0; image < imageCount; ++image) {
-        for (uint32_t eye = 0; eye < g_swapchainArraySize; ++eye) {
+    for (int eye = 0; eye < 2; ++eye) {
+        for (const XrSwapchainImageD3D12KHR& image : g_eyeImages[eye]) {
             D3D12_RENDER_TARGET_VIEW_DESC desc{};
             desc.Format = g_swapchainFormat;
-            desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
-            desc.Texture2DArray.MipSlice = 0;
-            desc.Texture2DArray.FirstArraySlice = eye;
-            desc.Texture2DArray.ArraySize = 1;
-            desc.Texture2DArray.PlaneSlice = 0;
-            g_device->CreateRenderTargetView(g_swapchainImages[image].texture, &desc, rtv);
+            desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+            g_device->CreateRenderTargetView(image.texture, &desc, rtv);
             rtv.ptr += g_rtvSize;
         }
     }
 
-    Log("xr: swapchain %ux%u format=%d images=%u", g_swapchainWidth, g_swapchainHeight,
-        static_cast<int>(g_swapchainFormat), imageCount);
+    Log("xr: swapchains 2x %ux%u format=%d images=%zu/%zu", g_swapchainWidth,
+        g_swapchainHeight, static_cast<int>(g_swapchainFormat), g_eyeImages[0].size(),
+        g_eyeImages[1].size());
 
     g_readbackSize = static_cast<uint64_t>(g_swapchainWidth) * g_swapchainHeight * 4;
     D3D12_RESOURCE_DESC bufferDesc{};
@@ -1831,26 +1840,26 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
                 MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
-void CapturePreview(ID3D12Resource* texture) {
+void CapturePreview(ID3D12Resource* const textures[2]) {
     if (!g_readback[0]) {
         return;
     }
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.pResource = texture;
     barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    g_list->ResourceBarrier(1, &barrier);
 
-    for (int eye = 0; eye < static_cast<int>(g_swapchainArraySize); ++eye) {
+    for (int eye = 0; eye < 2; ++eye) {
         if (!g_readback[eye]) {
             continue;
         }
+        barrier.Transition.pResource = textures[eye];
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        g_list->ResourceBarrier(1, &barrier);
         D3D12_TEXTURE_COPY_LOCATION source{};
-        source.pResource = texture;
+        source.pResource = textures[eye];
         source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        source.SubresourceIndex = eye;
+        source.SubresourceIndex = 0;
         D3D12_TEXTURE_COPY_LOCATION destination{};
         destination.pResource = g_readback[eye];
         destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
@@ -1860,27 +1869,45 @@ void CapturePreview(ID3D12Resource* texture) {
         destination.PlacedFootprint.Footprint.Depth = 1;
         destination.PlacedFootprint.Footprint.RowPitch = g_swapchainWidth * 4;
         g_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        g_list->ResourceBarrier(1, &barrier);
     }
-
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
-    g_list->ResourceBarrier(1, &barrier);
 }
 
 bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
-    if (g_swapchain == XR_NULL_HANDLE || !g_list) {
+    if (g_eyeSwapchain[0] == XR_NULL_HANDLE || g_eyeSwapchain[1] == XR_NULL_HANDLE ||
+        !g_list) {
         return false;
     }
-    uint32_t imageIndex = 0;
-    XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    if (XR_FAILED(xrAcquireSwapchainImage(g_swapchain, &acquire, &imageIndex))) {
-        return false;
+    uint32_t imageIndex[2] = {0, 0};
+    for (int eye = 0; eye < 2; ++eye) {
+        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout = XR_INFINITE_DURATION;
+        const XrResult acquired =
+            xrAcquireSwapchainImage(g_eyeSwapchain[eye], &acquire, &imageIndex[eye]);
+        const XrResult waited = XR_SUCCEEDED(acquired)
+                                    ? xrWaitSwapchainImage(g_eyeSwapchain[eye], &wait)
+                                    : acquired;
+        if (XR_FAILED(waited)) {
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                Log("xr: eye %d image unavailable (acquire=%d wait=%d)", eye,
+                    static_cast<int>(acquired), static_cast<int>(waited));
+            }
+            // Hand back the left image if only the right one failed. An image whose
+            // wait failed must not be released.
+            if (eye == 1) {
+                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                xrReleaseSwapchainImage(g_eyeSwapchain[0], &release);
+            }
+            return false;
+        }
     }
-    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-    wait.timeout = XR_INFINITE_DURATION;
-    if (XR_FAILED(xrWaitSwapchainImage(g_swapchain, &wait))) {
-        return false;
-    }
+    ID3D12Resource* const targets[2] = {g_eyeImages[0][imageIndex[0]].texture,
+                                        g_eyeImages[1][imageIndex[1]].texture};
 
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
@@ -1898,14 +1925,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         }
     }
 
-    D3D12_RESOURCE_BARRIER barrier{};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.pResource = g_swapchainImages[imageIndex].texture;
-    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    g_list->ResourceBarrier(1, &barrier);
-
+    // XR_KHR_D3D12_enable: colour images are acquired in RENDER_TARGET and must be
+    // released in RENDER_TARGET, so drawing needs no transition. (Claiming COMMON
+    // here, as this code used to, is undefined behaviour.)
     D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(g_swapchainWidth),
                             static_cast<float>(g_swapchainHeight), 0.0f, 1.0f};
     D3D12_RECT scissor{0, 0, static_cast<LONG>(g_swapchainWidth),
@@ -1913,13 +1935,12 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_list->RSSetViewports(1, &viewport);
     g_list->RSSetScissorRects(1, &scissor);
 
-    const bool haveGame = g_shown.slot >= 0 && g_blitPso && g_srvHeap;
-    const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
+    const bool haveGame = g_frames[1].slot >= 0 && g_blitPso && g_srvHeap;
+    const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
-    const uint32_t renderEyes = 2u;
-    for (uint32_t eye = 0; eye < renderEyes && eye < g_swapchainArraySize; ++eye) {
+    for (uint32_t eye = 0; eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
-        rtv.ptr += (imageIndex * g_swapchainArraySize + eye) * g_rtvSize;
+        rtv.ptr += static_cast<SIZE_T>(g_rtvFirst[eye] + imageIndex[eye]) * g_rtvSize;
         const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         if (ProjectionTest()) {
             const float testColor[4] = {eye == 0 ? 1.0f : 0.0f, 0.0f,
@@ -1947,7 +1968,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             D3D12_VIEWPORT panelViewport{left, top, panelWidth, panelHeight, 0.0f, 1.0f};
             g_list->RSSetViewports(1, &panelViewport);
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
-            srv.ptr += static_cast<UINT64>(g_shown.slot) * g_srvSize;
+            srv.ptr += static_cast<UINT64>(g_frames[stereo ? eye : 1].slot) * g_srvSize;
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
@@ -1962,7 +1983,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
         if (haveGame) {
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
-            srv.ptr += static_cast<UINT64>(g_shown.slot) * g_srvSize;
+            srv.ptr += static_cast<UINT64>(g_frames[stereo ? eye : 1].slot) * g_srvSize;
             const XrView& overlayView = views[stereo ? eye : 1];
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
@@ -1996,7 +2017,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // game image is submitted through the projection layer. Inside the
             // world-pinned quad it would be projected with the headset frustum
             // onto a narrow virtual screen (the "pancake" look), so skip it there.
-            if (proxyrender::Enabled(g_exeDir) && g_shown.view.vr) {
+            if (proxyrender::Enabled(g_exeDir) && g_frames[1].view.vr) {
                 const XrPosef& proxyPose = overlayView.pose;
                 const float proxyPosition[3] = {proxyPose.position.x, proxyPose.position.y,
                                                 proxyPose.position.z};
@@ -2021,13 +2042,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         }
     }
 
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
-    g_list->ResourceBarrier(1, &barrier);
-
     const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
     if (capture) {
-        CapturePreview(g_swapchainImages[imageIndex].texture);
+        CapturePreview(targets);
     }
     g_list->Close();
 
@@ -2055,8 +2072,10 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         }
     }
 
-    XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    xrReleaseSwapchainImage(g_swapchain, &release);
+    for (int eye = 0; eye < 2; ++eye) {
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        xrReleaseSwapchainImage(g_eyeSwapchain[eye], &release);
+    }
     return true;
 }
 
@@ -2351,6 +2370,13 @@ void ThreadMain() {
                 needV = std::max({needV, std::fabs(std::tan(view->fov.angleUp)),
                                   std::fabs(std::tan(view->fov.angleDown))});
             }
+            const float ipd[3] = {otherEye.pose.position.x - views[0].pose.position.x,
+                                  otherEye.pose.position.y - views[0].pose.position.y,
+                                  otherEye.pose.position.z - views[0].pose.position.z};
+            const float halfIpd =
+                0.5f * std::sqrt(ipd[0] * ipd[0] + ipd[1] * ipd[1] + ipd[2] * ipd[2]);
+            g_halfIpd.store(halfIpd > 0.02f && halfIpd < 0.05f ? halfIpd : 0.0f,
+                            std::memory_order_relaxed);
             g_needTanH.store(needH, std::memory_order_relaxed);
             g_needTanV.store(needV, std::memory_order_relaxed);
             for (int i = 0; i < 3; ++i) {
@@ -2376,28 +2402,35 @@ void ThreadMain() {
         }
 
         // The previous frame's GPU work was waited for at the end of its render.
-        capture::Acquire(g_device, g_srvHeap, g_srvSize, &g_shown);
+        capture::Acquire(g_device, g_srvHeap, g_srvSize, g_frames);
         XrView drawViews[2] = {views[0], views[1]};
         const bool diagnosticView = ProjectionTest() || ProjectionSliceOne();
-        const bool showVr = g_shown.slot >= 0 && g_shown.view.vr && g_shown.view.tanH > 0.0f &&
-                            g_shown.view.tanV > 0.0f;
+        const bool showVr = g_frames[1].slot >= 0 && g_frames[1].view.vr &&
+                            g_frames[1].view.tanH > 0.0f && g_frames[1].view.tanV > 0.0f;
         if (showVr && !diagnosticView) {
-            // Show the image, and draw the body, with the pose and frustum the
-            // image was rendered with. The runtime reprojects to the live head.
-            const cameramath::HeadSample& head = g_shown.view.head;
-            for (XrView& view : drawViews) {
-                view.pose.position = {head.position[0], head.position[1], head.position[2]};
-                view.pose.orientation = {head.orientation[0], head.orientation[1],
-                                         head.orientation[2], head.orientation[3]};
-                view.fov.angleRight = std::atan(g_shown.view.tanH);
+            // Show each image, and draw the body, with the pose and frustum the image
+            // was rendered with. The runtime reprojects to the live head.
+            for (int eye = 0; eye < 2; ++eye) {
+                const capture::RenderedView& image = g_frames[eye].view;
+                XrView& view = drawViews[eye];
+                view.pose.position = {image.head.position[0], image.head.position[1],
+                                      image.head.position[2]};
+                view.pose.orientation = {image.head.orientation[0], image.head.orientation[1],
+                                         image.head.orientation[2], image.head.orientation[3]};
+                view.fov.angleRight = std::atan(image.tanH);
                 view.fov.angleLeft = -view.fov.angleRight;
-                view.fov.angleUp = std::atan(g_shown.view.tanV);
+                view.fov.angleUp = std::atan(image.tanV);
                 view.fov.angleDown = -view.fov.angleUp;
             }
         }
+        static bool loggedPair = false;
+        if (ShowingPair() != loggedPair) {
+            loggedPair = !loggedPair;
+            Log("xr: showing %s", loggedPair ? "matched stereo pairs" : "one image");
+        }
 
         bool rendered = false;
-        if (g_swapchain != XR_NULL_HANDLE && XR_SUCCEEDED(locate) && viewCount > 0) {
+        if (XR_SUCCEEDED(locate) && viewCount == 2) {
             rendered = RenderTestPattern(drawViews, viewCount);
         }
 
@@ -2406,7 +2439,7 @@ void ThreadMain() {
             {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         if (rendered) {
-            const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
+            const bool stereo = ShowingPair();
             const bool panelView = PanelMode();
             const bool projTest = ProjectionTest();
             const bool sliceOne = ProjectionSliceOne();
@@ -2437,48 +2470,30 @@ void ThreadMain() {
                 } else {
                     projectionViews[eye].fov = drawViews[sourceEye].fov;
                 }
-                projectionViews[eye].subImage.swapchain = g_swapchain;
+                projectionViews[eye].subImage.swapchain = g_eyeSwapchain[sourceEye];
                 projectionViews[eye].subImage.imageRect.offset = {0, 0};
                 projectionViews[eye].subImage.imageRect.extent = {
                     static_cast<int32_t>(g_swapchainWidth),
                     static_cast<int32_t>(g_swapchainHeight)};
-                projectionViews[eye].subImage.imageArrayIndex = sourceEye;
+                projectionViews[eye].subImage.imageArrayIndex = 0;
             }
             projection.space = g_space;
             projection.viewCount = viewCount > 2 ? 2 : viewCount;
             projection.views = projectionViews;
         }
 
-        XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        quad.space = g_space;
-        quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-        quad.subImage.swapchain = g_swapchain;
-        quad.subImage.imageRect.offset = {0, 0};
-        quad.subImage.imageRect.extent = {static_cast<int32_t>(g_swapchainWidth),
-                                          static_cast<int32_t>(g_swapchainHeight)};
-        quad.subImage.imageArrayIndex = 0;
-        quad.pose.orientation.x = 0.0f;
-        quad.pose.orientation.y = 0.0f;
-        quad.pose.orientation.z = 0.0f;
-        quad.pose.orientation.w = 1.0f;
-        quad.pose.position.x = 0.0f;
-        quad.pose.position.y = 0.0f;
-        quad.pose.position.z = -2.0f;
-        quad.size.width = 1.6f;
-        quad.size.height = 0.9f;
-
-        const bool stereo = g_stereo.load(std::memory_order_relaxed) && !CutsceneMode();
+        const bool stereo = false;  // the virtual screen is always mono
         XrCompositionLayerQuad quadLeft{XR_TYPE_COMPOSITION_LAYER_QUAD};
         XrCompositionLayerQuad quadRight{XR_TYPE_COMPOSITION_LAYER_QUAD};
         auto setupQuad = [](XrCompositionLayerQuad& quad, XrEyeVisibility eye,
                             uint32_t index) {
             quad.space = g_space;
             quad.eyeVisibility = eye;
-            quad.subImage.swapchain = g_swapchain;
+            quad.subImage.swapchain = g_eyeSwapchain[index];
             quad.subImage.imageRect.offset = {0, 0};
             quad.subImage.imageRect.extent = {static_cast<int32_t>(g_swapchainWidth),
                                               static_cast<int32_t>(g_swapchainHeight)};
-            quad.subImage.imageArrayIndex = index;
+            quad.subImage.imageArrayIndex = 0;
             quad.pose.orientation.x = 0.0f;
             quad.pose.orientation.y = 0.0f;
             quad.pose.orientation.z = 0.0f;
@@ -2569,11 +2584,6 @@ void Start() {
         if (slash != std::wstring::npos) {
             g_exeDir.resize(slash + 1);
         }
-    }
-    if (GetFileAttributesW((g_exeDir + L"stereo_on.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
-        // The toe-in prototype depended on the old per-eye capture and is gone.
-        // True stereo (parity plan M2) will use the engine's off-axis window.
-        Log("xr: stereo_on.txt ignored; stereo is not implemented on the new pipeline");
     }
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
@@ -2700,6 +2710,10 @@ uint64_t RecenterCount() {
 bool PlayerTurning() {
     const uint64_t tick = g_turnTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 250;
+}
+
+float HalfIpdMetres() {
+    return g_halfIpd.load(std::memory_order_relaxed);
 }
 
 bool HeadsetTangents(float* tanH, float* tanV) {

@@ -35,6 +35,9 @@ uint64_t RecenterCount();
 // so the game camera's easing still counts as part of that turn.
 bool PlayerTurning();
 
+// Half the headset's current eye distance in metres; 0 before the first frame.
+float HalfIpdMetres();
+
 // Half-angle tangents that cover both eyes' frusta. False before the first frame.
 bool HeadsetTangents(float* tanH, float* tanV);
 

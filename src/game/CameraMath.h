@@ -137,6 +137,30 @@ inline void ComposeView(const float base[16], const HeadSample& head, const Rece
     ComposeView(base, Heading(base, base + 8), head, recenter, out);
 }
 
+// One eye of a parallel stereo pair: same orientation as the head, moved sideways
+// by half the eye distance. eye 0 is left, 1 is right. Never toed in.
+inline HeadSample EyeSample(const HeadSample& head, int eye, float halfIpdMetres) {
+    const float side[3] = {eye == 0 ? -halfIpdMetres : halfIpdMetres, 0.0f, 0.0f};
+    float offset[3];
+    Rotate(head.orientation, side, offset);
+    HeadSample out = head;
+    for (int i = 0; i < 3; ++i) {
+        out.position[i] += offset[i];
+    }
+    return out;
+}
+
+// The same sideways move applied to a composed game view (row 1 is left, cm).
+inline void EyeView(const float centre[16], int eye, float halfIpdMetres, float out[16]) {
+    const float left = (eye == 0 ? halfIpdMetres : -halfIpdMetres) * 100.0f;
+    for (int i = 0; i < 16; ++i) {
+        out[i] = centre[i];
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[12 + i] += centre[4 + i] * left;
+    }
+}
+
 // Half-angle tangents of the whole captured image. The 3D view covers a region of
 // shape `aspect` inside the window; any letterbox or pillarbox bars belong to the
 // image, so they widen its frustum. tanH/tanV may differ from `aspect` (non-square

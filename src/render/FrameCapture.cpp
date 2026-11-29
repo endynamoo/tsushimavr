@@ -30,8 +30,7 @@ struct State {
     ComPtr<ID3D12Fence> fence;
     uint64_t lastValue = 0;
     Slot slots[kSlots];
-    int newest = -1;  // most recently submitted, possibly still copying
-    int held = -1;    // owned by the XR thread until its next Acquire
+    int held[2] = {-1, -1};  // owned by the XR thread until its next Acquire
     Stats stats;
 };
 
@@ -80,7 +79,7 @@ bool UseQueue(State& s, ID3D12Device* device, ID3D12CommandQueue* queue) {
     return true;
 }
 
-// The slot is free here (copy finished, not held, not newest), so replacing its
+// The slot is free here (copy finished, not held, not recent), so replacing its
 // texture on a resolution change cannot pull it from under the GPU or XR thread.
 bool PrepareSlot(Slot& slot, ID3D12Device* device, const D3D12_RESOURCE_DESC& source) {
     static bool loggedList = false;
@@ -234,7 +233,10 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     ReadStrips(s, completed);  // before a slot and its strip are reused
     int pick = -1;
     for (int i = 0; i < kSlots; ++i) {
-        if (i == s.held || i == s.newest || s.slots[i].fenceValue > completed) {
+        // Keep the three newest images, so a finished eye is not recycled while
+        // its partner is still being rendered or copied.
+        if (i == s.held[0] || i == s.held[1] || s.slots[i].fenceValue > completed ||
+            (s.slots[i].fenceValue && s.slots[i].fenceValue + 3 > s.lastValue)) {
             continue;
         }
         if (pick < 0 || s.slots[i].fenceValue < s.slots[pick].fenceValue) {
@@ -287,47 +289,64 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.height = source.Height;
     slot.frame.sequence = slot.fenceValue;
     slot.frame.view = view;
-    s.newest = pick;
     ++s.stats.submitted;
 }
 
 bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,
-             Frame* out) {
+             Frame out[2]) {
     State& s = GetState();
     std::lock_guard lock(s.mutex);
     if (!device || !heap || !out || !s.fence) {
         return false;
     }
     const uint64_t completed = s.fence->GetCompletedValue();
-    int best = -1;
+    const auto ready = [&](int i) {
+        return s.slots[i].fenceValue && s.slots[i].fenceValue <= completed;
+    };
+    int best[2] = {-1, -1};
+    uint64_t bestValue = 0;
     for (int i = 0; i < kSlots; ++i) {
-        const Slot& slot = s.slots[i];
-        if (!slot.fenceValue || slot.fenceValue > completed) {
+        if (!ready(i) || s.slots[i].fenceValue <= bestValue) {
             continue;
         }
-        if (best < 0 || slot.fenceValue > s.slots[best].fenceValue) {
-            best = i;
+        const RenderedView& view = s.slots[i].frame.view;
+        if (!view.pair) {
+            best[0] = best[1] = i;
+            bestValue = s.slots[i].fenceValue;
+            continue;
+        }
+        for (int j = 0; j < kSlots; ++j) {
+            const RenderedView& other = s.slots[j].frame.view;
+            if (ready(j) && other.pair == view.pair && other.eye != view.eye) {
+                best[view.eye] = i;
+                best[other.eye] = j;
+                bestValue = s.slots[i].fenceValue;
+                break;
+            }
         }
     }
-    if (best < 0) {
+    if (best[0] < 0 || best[1] < 0) {
         return false;
     }
-    if (best == s.held) {
+    if (best[0] == s.held[0] && best[1] == s.held[1]) {
         ++s.stats.repeated;
     } else {
-        const D3D12_RESOURCE_DESC desc = s.slots[best].texture->GetDesc();
-        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
-        srv.Format = desc.Format;
-        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        srv.Texture2D.MipLevels = 1;
-        D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
-        handle.ptr += static_cast<SIZE_T>(best) * descriptorSize;
-        device->CreateShaderResourceView(s.slots[best].texture.Get(), &srv, handle);
-        s.held = best;
+        for (int eye = 0; eye < 2; ++eye) {
+            const D3D12_RESOURCE_DESC desc = s.slots[best[eye]].texture->GetDesc();
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+            srv.Format = desc.Format;
+            srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srv.Texture2D.MipLevels = 1;
+            D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
+            handle.ptr += static_cast<SIZE_T>(best[eye]) * descriptorSize;
+            device->CreateShaderResourceView(s.slots[best[eye]].texture.Get(), &srv, handle);
+            s.held[eye] = best[eye];
+        }
         ++s.stats.shown;
     }
-    *out = s.slots[best].frame;
+    out[0] = s.slots[best[0]].frame;
+    out[1] = s.slots[best[1]].frame;
     return true;
 }
 
