@@ -349,15 +349,15 @@ constexpr uint32_t kHeroVtable = 0x1202ED0;
 constexpr uint32_t kPawnPosition = 0x180;  // row 3 of the root matrix at +0x150
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
-constexpr uint32_t kChestJoint = 10;
-// Joints 19-483 hang below the head joint (face, eyes, hair). Some of their
-// geometry ignores the collapse and only moves, so it is moved out of sight.
-constexpr uint32_t kFirstFaceJoint = 19;
-constexpr uint32_t kLastFaceJoint = 483;
-constexpr float kBuryDepthCm = 1000.0f;
-// Parent of the head. Joints 484-493 also hang from it, 3-9 cm from the head, and
-// are collapsed with it. The neck joint itself stays; the arms branch off joint 10.
-constexpr uint32_t kNeckJoint = 17;
+// The skull and hair follow joint 17, not joint 18. Checked on screen on 2026-11-29
+// with pose_test.txt mode 3, raising joints by 1 m: 17 lifts the hair and the back
+// of the head; 18 alone moves nothing visible; 19-483 stretch the face; 484-493
+// show nothing; 12 pulls up the neck and collar; 13, 15 and 16 show nothing and 14
+// barely moves. Joint 17 and everything below it must collapse together: leaving 17
+// in place stretched the face and hair between the two. Joint 18 is still the
+// camera's head position. The arms branch off joint 10.
+constexpr uint32_t kSkullJoint = 17;
+constexpr uint32_t kNeckBaseJoint = 12;
 // Skeleton job (rbx): local TRS at +0x168 -> model-space matrices in a temporary
 // buffer (rsi), complete at +0xB2E1BC -> world matrices in [rbx+0x98] (count at
 // +0xF8), complete at +0xB2E309. Model space is Jin's root frame; the job's world
@@ -432,7 +432,7 @@ std::atomic<int> g_cameraEye{-1};  // eye of the last camera update, -1 = mono
 // read by the animation worker threads.
 std::atomic<uintptr_t> g_heroPalettes[4]{};
 std::atomic<uint32_t> g_heroPaletteNext{0};
-// Everything below the neck joint. Immutable once g_headJointsReady is set.
+// The skull joint and everything below it. Immutable once g_headJointsReady is set.
 std::vector<uint32_t> g_headJoints;
 std::atomic<bool> g_headJointsReady{false};
 std::atomic<uint64_t> g_headHidden{0};
@@ -515,25 +515,24 @@ void PrepareHeadJoints() {
         int32_t at = static_cast<int32_t>(joint);
         for (int depth = 0; depth < 64 && at >= 0 && at < static_cast<int32_t>(set.bones.size());
              ++depth) {
-            at = set.bones[at].parent;
-            if (at == static_cast<int32_t>(kNeckJoint)) {
+            if (at == static_cast<int32_t>(kSkullJoint)) {
                 g_headJoints.push_back(joint);
                 break;
             }
+            at = set.bones[at].parent;
         }
     }
     Log("camlock: %zu head joints selected", g_headJoints.size());
     g_headJointsReady.store(true, std::memory_order_release);
 }
 
-// Collapses the head joint and its neighbours onto the chest joint, which keeps the
-// neck skin short, and the face and hair joints onto one point far underground.
-// Vertices that blend the two groups lie on a single line, so their triangles have
-// no area.
+// Collapses the whole head (the skull joint and everything below it) onto one point
+// at the base of the neck, so head triangles have no area and the neck skin closes
+// over a short distance.
 bool CollapseHead(uintptr_t joints, uint32_t count) {
     __try {
-        const float* chest = reinterpret_cast<const float*>(joints + kChestJoint * 0x40);
-        const float position[3] = {chest[12], chest[13], chest[14]};
+        const float* neck = reinterpret_cast<const float*>(joints + kNeckBaseJoint * 0x40);
+        const float position[3] = {neck[12], neck[13], neck[14]};
         for (const uint32_t joint : g_headJoints) {
             if (joint >= count) {
                 continue;
@@ -547,9 +546,6 @@ bool CollapseHead(uintptr_t joints, uint32_t count) {
             for (int i = 0; i < 3; ++i) {
                 m[12 + i] = position[i];
             }
-            if (joint >= kFirstFaceJoint && joint <= kLastFaceJoint) {
-                m[14] -= kBuryDepthCm;  // model space: +Z is up from Jin's root
-            }
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -560,10 +556,13 @@ bool CollapseHead(uintptr_t joints, uint32_t count) {
 
 // On-screen checks (pose_test.txt). 1 raises every joint of Jin's skeleton by 1 m,
 // with any camera. 2 does it only for poses that SampleHands assigns to the right
-// eye: in stereo, Jin must move in the right image only. The counters prove that the edit ran;
+// eye: in stereo, Jin must move in the right image only. "3 <first> <last>" raises
+// only those joints, to find out which ones a visible part follows. The counters prove that the edit ran;
 // only a picture proves that it is drawn.
 constexpr float kPoseTestRaiseCm = 100.0f;
 std::atomic<int> g_poseTest{0};
+std::atomic<uint32_t> g_poseTestFirst{0};
+std::atomic<uint32_t> g_poseTestLast{0};
 std::atomic<uint64_t> g_poseTestEdits{0};
 std::atomic<uint64_t> g_poseTestFailures{0};
 
@@ -580,14 +579,14 @@ bool IsHeroOutput(uintptr_t output) {
     return false;
 }
 
-bool RaiseJoints(uintptr_t matrices, uint32_t count) {
+bool RaiseJoints(uintptr_t matrices, uint32_t first, uint32_t end) {
     __try {
         float* m = reinterpret_cast<float*>(matrices);
-        const float before = m[14];
-        for (uint32_t joint = 0; joint < count; ++joint) {
+        const float before = m[first * 16 + 14];
+        for (uint32_t joint = first; joint < end; ++joint) {
             m[joint * 16 + 14] += kPoseTestRaiseCm;
         }
-        return std::fabs(m[14] - before - kPoseTestRaiseCm) < 0.5f;
+        return std::fabs(m[first * 16 + 14] - before - kPoseTestRaiseCm) < 0.5f;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -690,9 +689,9 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
         // is (-sn, c). In the headset an outward weight of 0.30 was too far inward.
         const float out = side == 0 ? 0.70f : -0.70f;
         const float poleWorld[3] = {-0.30f * c - out * sn, -0.30f * sn + out * c, -0.65f};
-        // A fully raised elbow points straight out to the side.
+        // A raised elbow points out and up; the solver stops it at shoulder height.
         const float sideways = side == 0 ? 1.0f : -1.0f;
-        const float raisedWorld[3] = {-sideways * sn, sideways * c, 0.0f};
+        const float raisedWorld[3] = {-sideways * sn, sideways * c, 1.0f};
         const float upWorld[3] = {0.0f, 0.0f, 1.0f};
         nativearms::ElbowGuide guide;
         toModel(poleWorld, guide.natural);
@@ -763,8 +762,14 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     PublishHeadOffset(job, joints);  // before any edit
     const int poseTest = g_poseTest.load(std::memory_order_relaxed);
-    if (poseTest == 1 || (poseTest == 2 && NextImageIsRightEye())) {
-        if (RaiseJoints(joints, count)) {
+    if (poseTest == 1 || poseTest == 3 || (poseTest == 2 && NextImageIsRightEye())) {
+        uint32_t first = 0;
+        uint32_t end = count;
+        if (poseTest == 3) {
+            first = g_poseTestFirst.load(std::memory_order_relaxed);
+            end = g_poseTestLast.load(std::memory_order_relaxed) + 1;
+        }
+        if (first < end && end <= count && RaiseJoints(joints, first, end)) {
             g_poseTestEdits.fetch_add(1, std::memory_order_relaxed);
         } else {
             g_poseTestFailures.fetch_add(1, std::memory_order_relaxed);
@@ -2732,13 +2737,24 @@ void ControlThread() {
         if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {
             xr::RequestRecenter();
         }
-        // pose_test.txt containing 1 or 2 runs the on-screen checks above.
+        // pose_test.txt runs the on-screen checks above.
         {
-            const int requested = static_cast<int>(ReadFloatFile(g_dir + L"pose_test.txt"));
-            const int mode = requested == 1 || requested == 2 ? requested : 0;
+            int mode = 0;
+            uint32_t first = 0;
+            uint32_t last = 0;
+            std::ifstream file(g_dir + L"pose_test.txt");
+            if (!(file >> mode) || mode < 1 || mode > 3 ||
+                (mode == 3 && (!(file >> first >> last) || last < first || last >= 655))) {
+                mode = 0;
+                first = last = 0;
+            }
+            const uint32_t oldFirst = g_poseTestFirst.exchange(first);
+            const uint32_t oldLast = g_poseTestLast.exchange(last);
             const int previous = g_poseTest.exchange(mode);
-            if (previous != mode) {
-                Log("posetest: mode %d -> %d, edits=%llu failed=%llu", previous, mode,
+            if (previous != mode || oldFirst != first || oldLast != last) {
+                Log("posetest: mode %d (joints %u-%u) -> %d (joints %u-%u), edits=%llu "
+                    "failed=%llu",
+                    previous, oldFirst, oldLast, mode, first, last,
                     static_cast<unsigned long long>(g_poseTestEdits.exchange(0)),
                     static_cast<unsigned long long>(g_poseTestFailures.exchange(0)));
             }

@@ -153,7 +153,7 @@ int main() {
         const ArmJoints& arm = kArms[side];
         const float out = side == 0 ? 1.0f : -1.0f;
         const ElbowGuide pole = {{-0.30f, 0.70f * out, -0.65f},
-                                 {0.0f, out, 0.0f},
+                                 {0.0f, out, 1.0f},
                                  {0.0f, 0.0f, 1.0f}};
         const float* shoulder = rest.data() + arm.upper * 16 + 12;
         for (const float radius : {2.0f, 20.0f, 35.0f, 50.0f, 80.0f}) {
@@ -178,7 +178,7 @@ int main() {
                     const float* h = At(posed, arm.hand);
                     Check("shoulder fixed", Distance(u + 12, shoulder) < 1.0e-3f);
                     {
-                        // The elbow never rises above the shoulder-to-wrist line.
+                        // Never above both the shoulder and the line to the wrist.
                         float line[3], toElbow[3];
                         for (int i = 0; i < 3; ++i) {
                             line[i] = h[12 + i] - u[12 + i];
@@ -186,7 +186,8 @@ int main() {
                         }
                         Normalize(line);
                         const float above = toElbow[2] - line[2] * Dot(toElbow, line);
-                        Check("elbow stays in the bottom half", above < 0.05f, above);
+                        const float limit = std::fmin(above, toElbow[2]);
+                        Check("elbow stays below its limit", limit < 0.05f, limit);
                     }
                     Check("upper length",
                           std::fabs(Distance(u + 12, f + 12) -
@@ -251,7 +252,7 @@ int main() {
         const ArmJoints& arm = kArms[side];
         const float out = side == 0 ? 1.0f : -1.0f;
         const ElbowGuide guide = {{-0.30f, 0.70f * out, -0.65f},
-                                  {0.0f, out, 0.0f},
+                                  {0.0f, out, 1.0f},
                                   {0.0f, 0.0f, 1.0f}};
         const float* shoulder = rest.data() + arm.upper * 16 + 12;
         HandTarget target{};
@@ -319,9 +320,11 @@ int main() {
         Check("no lift below 45 degrees", liftBelow45 < 1.0e-4f, liftBelow45);
         Check("fully raised at 90 degrees", liftAt90 > 0.98f, liftAt90);
         Check("lift grows with the bend", monotonic);
-        Check("elbow visibly rises", highest - startZ > 5.0f, highest - startZ);
-        Check("elbow stays below the shoulder", highest < shoulder[2], highest - shoulder[2]);
-        Check("no elbow jump (cm per degree)", largestStep < 3.0f, largestStep);
+        Check("elbow rises far", highest - startZ > 12.0f, highest - startZ);
+        Check("elbow reaches shoulder height", highest > shoulder[2] - 2.0f,
+              highest - shoulder[2]);
+        Check("elbow never passes the shoulder", highest < shoulder[2] + 0.05f, highest - shoulder[2]);
+        Check("no elbow jump (cm per degree)", largestStep < 4.0f, largestStep);
     }
 
     // Grip frames. Thumb up, fingers forward: -Z is up, +X is right, so +Y is back.
