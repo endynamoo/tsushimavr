@@ -37,6 +37,11 @@
 #include "render/PoseTrace.h"
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
+#include "game/NativeClimb.h"
+#include "game/NativeHold.h"
+#include "game/NativeLegs.h"
+#include "game/NativePosture.h"
+#include "game/NativeTurn.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
@@ -347,7 +352,17 @@ constexpr uint32_t kMainView = 0x1EDBCC0;
 // 200/200 health, and skeleton bone lengths within 0.05 cm of the GLB.
 constexpr uint32_t kViewPawn = 0x808;
 constexpr uint32_t kHeroVtable = 0x1202ED0;
-constexpr uint32_t kPawnPosition = 0x180;  // row 3 of the root matrix at +0x150
+// Row 0 of the root matrix is forward. Read live on 2026-11-29: it equalled palette
+// entry 0, at 175.4 degrees, and the last logged pose gave 175.3.
+constexpr uint32_t kPawnRoot = 0x150;
+constexpr uint32_t kPawnPosition = 0x180;  // row 3 of the root matrix
+// What Jin rides, or null on foot. Compared live on 2026-11-29: the same object in
+// 24 copies of his data from two rides, null in 12 copies on foot. While riding,
+// +0x140 was that object + 0x130.
+constexpr uint32_t kPawnMount = 0xAE8;
+// 3 best fits "feet off the ground" (climbing, but also any jump), and 2 the rest, so
+// this alone cannot tell climbing: see NativeClimb.h. Compared live on 2026-11-29.
+constexpr uint32_t kPawnAirborne = 0xA80;
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
 // The skull and hair follow joint 17, not joint 18. Checked on screen on 2026-11-29
@@ -414,6 +429,26 @@ std::atomic<bool> g_bodyTest{false};    // body_test.txt: fixed lean and twist
 std::atomic<float> g_bodyTestForward{0.0f};
 std::atomic<float> g_bodyTestLeft{0.0f};
 std::atomic<float> g_bodyTestTwist{0.0f};
+std::atomic<float> g_bodyTestDrop{0.0f};
+std::atomic<bool> g_legFollow{true};    // no_leg_follow.txt turns it off
+std::atomic<bool> g_bodyTurnOn{true};   // no_body_turn.txt turns it off
+std::atomic<bool> g_pairHold{true};     // no_pair_hold.txt turns it off
+std::atomic<bool> g_walkTurn{true};     // no_walk_turn.txt turns it off
+// How far the drawn body is turned from Jin's root, radians. The camera adds it so
+// that recentering faces the way the drawn body does.
+std::atomic<float> g_bodyTurn{0.0f};
+// The world heading of the drawn body. Only used while g_bodyTurn is not zero. Unlike
+// the turn, it does not jump when the game turns his root.
+std::atomic<float> g_drawnHeading{0.0f};
+std::atomic<bool> g_uprightOn{true};    // no_upright.txt turns it off
+std::atomic<bool> g_squareOn{true};     // no_square.txt turns it off
+std::atomic<bool> g_reachBuffer{true};  // no_reach_buffer.txt turns it off
+std::atomic<bool> g_climbRelease{true};  // no_climb_release.txt turns it off
+std::atomic<bool> g_rollRelease{true};   // no_roll_release.txt turns it off
+// How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
+std::atomic<float> g_control{1.0f};
+// How upright he is kept, 0 to 1. The camera and the pose use the same value.
+std::atomic<float> g_upright{0.0f};
 std::atomic<float> g_palmLength{2.0f};  // grip to wrist along the hand, cm
 std::atomic<float> g_liftStart{25.0f};  // wrist bend in degrees (elbow_lift.txt)
 std::atomic<float> g_liftFull{80.0f};
@@ -430,6 +465,7 @@ struct HandFrame {
     float turn = 0.0f;     // XR space to game space, radians about +Z
     float lean[3] = {};    // movement of the player's neck, game space, cm
     float gaze = 0.0f;     // heading of the player's head
+    float facing = 0.0f;   // heading of the player's straight ahead
     float recenter[3] = {};
     bool valid[2] = {false, false};
     float position[2][3] = {};
@@ -443,6 +479,7 @@ std::atomic<int> g_cameraEye{-1};  // eye of the last camera update, -1 = mono
 // read by the animation worker threads.
 std::atomic<uintptr_t> g_heroPalettes[4]{};
 std::atomic<uint32_t> g_heroPaletteNext{0};
+std::atomic<uintptr_t> g_heroPawn{0};  // set only after its vtable was checked
 // The skull joint and everything below it. Immutable once g_headJointsReady is set.
 std::vector<uint32_t> g_headJoints;
 std::atomic<bool> g_headJointsReady{false};
@@ -690,33 +727,46 @@ float SmoothTwist(float goal) {
 // Jin's chest and spine follow the player. Runs before the arms, which then reach
 // the controllers from the moved shoulders. The camera is not affected: its head
 // position was saved before any edit.
-void PoseJinSpine(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+// `turn` is how far the body was already turned from his root, and is part of the
+// pose by now. With `stride` 1 (walking) the chest faces the view. `drop` is the height left for the legs, `up` world up in Jin's root frame and
+// `root` his position. Returns false if the spine was not posed.
+bool PoseJinSpine(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame,
+                  float turn, float stride, float control, float* drop, float up[3],
+                  float root[3]) {
     float world[16]{};  // Jin's root: rows forward, left, up, position
     if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
-        return;
+        return false;
     }
-    float lean[3], up[3];
+    float lean[3];
     for (int row = 0; row < 3; ++row) {
         const float* axis = world + row * 4;
         if (!(std::fabs(nativearms::Dot(axis, axis) - 1.0f) < 0.02f)) {
-            return;
+            return false;
         }
         lean[row] = nativearms::Dot(frame.lean, axis);
         up[row] = axis[2];
+        root[row] = world[12 + row];
     }
-    const float gaze = frame.gaze - std::atan2(world[1], world[0]);
+    const float gaze = frame.gaze - std::atan2(world[1], world[0]) - turn;
     float twist = 0.0f;
-    if (g_bodyTest.load(std::memory_order_relaxed)) {
+    const bool test = g_bodyTest.load(std::memory_order_relaxed);
+    if (test) {
         lean[0] = g_bodyTestForward.load(std::memory_order_relaxed);
         lean[1] = g_bodyTestLeft.load(std::memory_order_relaxed);
         lean[2] = 0.0f;
         twist = g_bodyTestTwist.load(std::memory_order_relaxed) * 0.0174532925f;
     } else {
-        twist = SmoothTwist(nativespine::TwistGoal(gaze));
+        twist = SmoothTwist(nativeturn::ChestGoal(gaze, stride)) * control;
+        for (float& value : lean) {
+            value *= control;
+        }
     }
     float moved[3]{};
     const bool posed = PoseSpineSafely(reinterpret_cast<float*>(joints), count, lean, twist, up,
                                        moved);
+    *drop = test ? g_bodyTestDrop.load(std::memory_order_relaxed)
+                 : nativelegs::DropGoal(-frame.lean[2], -nativearms::Dot(moved, up)) *
+                       control;
 
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
@@ -726,6 +776,416 @@ void PoseJinSpine(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
             "twist=%.0f deg",
             posed ? 1 : 0, lean[0], lean[1], moved[0], moved[1], moved[2],
             std::remainder(gaze, 2.0f * nativespine::kPi) * 57.2957795f, twist * 57.2957795f);
+    }
+    return posed;
+}
+
+bool PoseLegsSafely(float* joints, uint32_t count, float drop, const float up[3],
+                    float* used) {
+    __try {
+        return nativelegs::PoseLegs(joints, count, drop, up, used);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool FeetUnderBodySafely(const float* joints, uint32_t count, const float up[3]) {
+    __try {
+        return nativelegs::FeetUnderBody(joints, count, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Thigh, shin and hip-to-ankle length of each leg, for the log.
+bool LegLengthsSafely(const float* joints, uint32_t count, float out[6]) {
+    if (count <= nativelegs::kBodyLast) {
+        return false;
+    }
+    __try {
+        for (int side = 0; side < 2; ++side) {
+            const nativelegs::LegJoints& leg = nativelegs::kLegs[side];
+            const float* hip = joints + leg.hip * 16 + 12;
+            const float* knee = joints + leg.knee * 16 + 12;
+            const float* ankle = joints + leg.ankle * 16 + 12;
+            out[side * 3] = std::hypot(knee[0] - hip[0], knee[1] - hip[1], knee[2] - hip[2]);
+            out[side * 3 + 1] =
+                std::hypot(ankle[0] - knee[0], ankle[1] - knee[1], ankle[2] - knee[2]);
+            out[side * 3 + 2] =
+                std::hypot(ankle[0] - hip[0], ankle[1] - hip[1], ankle[2] - hip[2]);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// 0 on foot, 1 riding, -1 unknown. Only 0 lets the legs follow.
+int HeroRiding() {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, mount = 0;
+    if (!pawn || !ReadPointer(pawn, &vtable) || vtable != g_mainImageBase + kHeroVtable ||
+        !ReadPointer(pawn + kPawnMount, &mount)) {
+        return -1;
+    }
+    return mount ? 1 : 0;
+}
+
+bool TurnBodySafely(float* joints, uint32_t count, float angle, float stride,
+                    float travel, const float up[3], bool* feet) {
+    __try {
+        return nativeturn::TurnBodyWalking(joints, count, angle, stride, travel, up,
+                                           feet);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+struct Stance {
+    int riding = -1;
+    bool feet = false;
+    float weight = 0.0f;  // 1 standing still, 0 moving
+    float turn = 0.0f;    // the drawn body's turn from his root, radians
+    float stride = 0.0f;  // 1 while the player walks him
+    float upright = 0.0f;  // how upright he is kept
+    float control = 1.0f;  // how much of his arms and lean the player has
+};
+
+// Hips near standing height. A roll brings them much lower.
+bool HipsHighSafely(const float* joints, const float up[3]) {
+    __try {
+        return nativearms::Dot(joints + nativelegs::kHips * 16 + 12, up) > 70.0f &&
+               up[2] > 0.95f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool StraightenSafely(float* joints, uint32_t count, float turn, float amount,
+                      const float up[3]) {
+    __try {
+        return nativeposture::Straighten(joints, count, turn, amount, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SquareChestSafely(float* joints, uint32_t count, float turn, float amount,
+                       const float up[3], float* found) {
+    __try {
+        return nativeposture::SquareChest(joints, count, turn, amount, up, found);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool HeroAirborne() {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, value = 0;
+    return pawn && ReadPointer(pawn, &vtable) && vtable == g_mainImageBase + kHeroVtable &&
+           ReadPointer(pawn + kPawnAirborne, &value) && static_cast<uint32_t>(value) == 3;
+}
+
+// The height of his hips above his root. Very high if it cannot be read: not a roll.
+float HipsHeight(const float* joints, uint32_t count) {
+    float hips[3]{};
+    return count == kHeroJoints &&
+                   ReadFloats(reinterpret_cast<uintptr_t>(joints) +
+                                  nativelegs::kHips * 0x40 + 0x30,
+                              hips, 3)
+               ? hips[2]
+               : 1000.0f;
+}
+
+// How far the higher hand is above the head, in the game's own pose (before any edit).
+float HandAboveHead(const float* joints, uint32_t count) {
+    const auto base = reinterpret_cast<uintptr_t>(joints);
+    float left[3]{}, right[3]{}, head[3]{};
+    if (count != kHeroJoints ||
+        !ReadFloats(base + nativearms::kArms[0].hand * 0x40 + 0x30, left, 3) ||
+        !ReadFloats(base + nativearms::kArms[1].hand * 0x40 + 0x30, right, 3) ||
+        !ReadFloats(base + kHeadJoint * 0x40 + 0x30, head, 3)) {
+        return -1000.0f;
+    }
+    return std::fmax(left[2], right[2]) - head[2];
+}
+
+// Where the game puts his hands, before any edit, while his feet are off the ground.
+// The climbing signal came from these lines, and they can check it.
+void LogAirborne(const float* joints, uint32_t count, const float world[16]) {
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t logged = lastLog.load(std::memory_order_relaxed);
+    if (count != kHeroJoints || now - logged < 100 || !HeroAirborne() ||
+        !lastLog.compare_exchange_strong(logged, now)) {
+        return;
+    }
+    const auto base = reinterpret_cast<uintptr_t>(joints);
+    float left[3]{}, right[3]{}, head[3]{}, hips[3]{};
+    if (!ReadFloats(base + nativearms::kArms[0].hand * 0x40 + 0x30, left, 3) ||
+        !ReadFloats(base + nativearms::kArms[1].hand * 0x40 + 0x30, right, 3) ||
+        !ReadFloats(base + kHeadJoint * 0x40 + 0x30, head, 3) ||
+        !ReadFloats(base + nativelegs::kHips * 0x40 + 0x30, hips, 3)) {
+        return;
+    }
+    Log("air: game hands left=(%.0f,%.0f,%.0f) right=(%.0f,%.0f,%.0f) head z=%.0f hips z=%.0f "
+        "root z=%.0f",
+        left[0], left[1], left[2], right[0], right[1], right[2], head[2], hips[2], world[14]);
+}
+
+// Reads the drawn head and returns how far it was moved, or -1 if it could not be read.
+float CentreSafely(float* joints, uint32_t count, const float eye[2], float amount,
+                   float planted, float turn, const float up[3], float gap[2]) {
+    __try {
+        const float* head = joints + nativeposture::kHead * 16 + 12;
+        gap[0] = eye[0] - head[0];
+        gap[1] = eye[1] - head[1];
+        const float shift[2] = {gap[0] * amount, gap[1] * amount};
+        return nativeposture::Centre(joints, count, shift, planted, turn, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1.0f;
+    }
+}
+
+// Auto-centre: puts the drawn head under the camera. The camera is smoothed and the
+// body is not, so a gap opens whenever he changes speed. That moved his shoulders away
+// from the player and left his hands short. Runs before the player's own lean.
+void CentreJin(float* joints, uint32_t count, const float world[16], const HandFrame& frame,
+               const Stance& stance, const float up[3]) {
+    if (!(stance.upright > 0.001f)) {
+        return;
+    }
+    // The resting eye, without the player's lean, in his root frame. The eye offset
+    // from the head joint (eye_offset.txt) is taken off again.
+    const float forward = g_eyeForward.load(std::memory_order_relaxed);
+    const float flat[3] = {frame.eyeFromRoot[0] - std::cos(frame.facing) * forward,
+                           frame.eyeFromRoot[1] - std::sin(frame.facing) * forward, 0.0f};
+    const float eye[2] = {nativearms::Dot(flat, world), nativearms::Dot(flat, world + 4)};
+    float gap[2]{};
+    const float moved = CentreSafely(joints, count, eye, stance.upright, stance.weight,
+                                     stance.turn, up, gap);
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t logged = lastLog.load(std::memory_order_relaxed);
+    if (now - logged >= 1000 && lastLog.compare_exchange_strong(logged, now)) {
+        const float size = std::hypot(gap[0], gap[1]);
+        Log("centre: upright=%.2f gap=%.1f cm (%.1f,%.1f) moved=%.1f left=%.1f", stance.upright,
+            size, gap[0], gap[1], moved, moved < 0.0f ? size : size - moved);
+    }
+}
+
+// Works out whether Jin stands still, and turns his whole drawn body toward the
+// player's view if so. Runs before the spine, legs and arms, on the unedited pose.
+Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    Stance stance;
+    float world[16]{};  // Jin's root: rows forward, left, up, position
+    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+        g_bodyTurn.store(0.0f, std::memory_order_relaxed);
+        g_upright.store(0.0f, std::memory_order_relaxed);
+        return stance;
+    }
+    float up[3];
+    for (int row = 0; row < 3; ++row) {
+        const float* axis = world + row * 4;
+        if (!(std::fabs(nativearms::Dot(axis, axis) - 1.0f) < 0.02f)) {
+            g_bodyTurn.store(0.0f, std::memory_order_relaxed);
+            g_upright.store(0.0f, std::memory_order_relaxed);
+            return stance;
+        }
+        up[row] = axis[2];
+    }
+    const float* root = world + 12;
+    float* matrices = reinterpret_cast<float*>(joints);
+    LogAirborne(matrices, count, world);
+    stance.riding = HeroRiding();
+    stance.feet = FeetUnderBodySafely(matrices, count, up);
+    const float rootHeading = std::atan2(world[1], world[0]);
+    const int riding = stance.riding;
+    const bool feet = stance.feet;
+    float& weight = stance.weight;
+    float speed = 0.0f;
+    float travel = 0.0f;  // radians from his root
+    bool follow = false;
+    {
+        // Advances before a left-eye (or mono) image only, so both eyes of a pair
+        // share one weight.
+        static std::mutex mutex;
+        static nativelegs::StillWeight still;
+        static nativeturn::BodyHeading body;
+        static nativeturn::WalkGate walk;
+        static nativeposture::UprightWeight posture;
+        static nativeclimb::ClimbGate climb;
+        static nativeclimb::RollGate roll;
+        static float heldControl = 1.0f;
+        static float heldUpright = 0.0f;
+        static float heldStride = 0.0f;
+        static bool heldFollow = false;
+        static float heldSpeed = 0.0f;
+        static float heldTravel = 0.0f;
+        static LARGE_INTEGER last{};
+        static float held = 0.0f;
+        static float heldTurn = 0.0f;
+        std::lock_guard lock(mutex);
+        LARGE_INTEGER time{};
+        LARGE_INTEGER frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        if (!NextImageIsRightEye() || dt > 0.5f) {
+            held = still.Update(root, feet && riding == 0, dt);
+            const bool wasClimbing = climb.climbing();
+            const float above = HandAboveHead(matrices, count);
+            climb.Update(HeroAirborne() && g_climbRelease.load(std::memory_order_relaxed),
+                         above, riding != 0, dt);
+            if (climb.climbing() != wasClimbing) {
+                Log("climb: %s (hand %.0f cm above the head)",
+                    climb.climbing() ? "START, the game has his body" : "END", above);
+            }
+            const bool standing =
+                feet && riding == 0 && held > 0.5f && !climb.climbing();
+            walk.Update(root, xr::PlayerMoving(), standing, HipsHighSafely(matrices, up),
+                        riding != 0 || climb.climbing() ||
+                            !g_walkTurn.load(std::memory_order_relaxed),
+                        dt);
+            heldTurn = body.Update(rootHeading, frame.gaze,
+                                   walk.following() ? nativeturn::BodyMode::Walking
+                                   : standing       ? nativeturn::BodyMode::Standing
+                                                    : nativeturn::BodyMode::Game,
+                                   riding != 0, dt);
+            heldStride = walk.stride();
+            const bool wasRolling = roll.rolling();
+            const float hipsHeight = HipsHeight(matrices, count);
+            roll.Update(xr::PlayerDodged() && g_rollRelease.load(std::memory_order_relaxed),
+                        hipsHeight, walk.speed(), riding != 0, dt);
+            if (roll.rolling() != wasRolling) {
+                Log("roll: %s (hips %.0f cm, %.0f cm/s)",
+                    roll.rolling() ? "START, the game has his arms" : "END", hipsHeight,
+                    walk.speed());
+            }
+            heldControl = std::fmin(climb.control(), roll.control());
+            heldUpright = posture.Update(
+                (walk.following() || standing) && HipsHighSafely(matrices, up) &&
+                    g_uprightOn.load(std::memory_order_relaxed) &&
+                    !g_bodyTest.load(std::memory_order_relaxed),
+                riding != 0, dt);
+            heldSpeed = walk.speed();
+            heldTravel = walk.travel();
+            heldFollow = walk.following();
+            last = time;
+        }
+        weight = held;
+        stance.turn = heldTurn;
+        stance.stride = heldStride;
+        stance.upright = heldUpright;
+        stance.control = heldControl;
+        speed = heldSpeed;
+        travel = heldTravel - rootHeading;
+        follow = heldFollow;
+    }
+    bool feetMoved = true;
+    if (riding != 0 || !g_bodyTurnOn.load(std::memory_order_relaxed) ||
+        g_bodyTest.load(std::memory_order_relaxed) ||
+        !TurnBodySafely(matrices, count, stance.turn, stance.stride, travel, up,
+                        &feetMoved)) {
+        stance.turn = 0.0f;
+        stance.stride = 0.0f;
+    }
+    if (!StraightenSafely(matrices, count, stance.turn, stance.upright, up)) {
+        stance.upright = 0.0f;
+    }
+    g_upright.store(stance.upright, std::memory_order_relaxed);
+    g_control.store(stance.control, std::memory_order_relaxed);
+    float stanceTurn = 0.0f;
+    const bool squared =
+        g_squareOn.load(std::memory_order_relaxed) && stance.upright > 0.001f &&
+        SquareChestSafely(matrices, count, stance.turn, stance.upright, up, &stanceTurn);
+    CentreJin(matrices, count, world, frame, stance, up);
+    static std::atomic<uint32_t> footRefusals{0};
+    if (!feetMoved) {
+        footRefusals.fetch_add(1);
+        static std::atomic<uint64_t> lastFootLog{0};
+        const uint64_t refusedAt = GetTickCount64();
+        uint64_t previous = lastFootLog.load(std::memory_order_relaxed);
+        if (refusedAt - previous >= 250 &&
+            lastFootLog.compare_exchange_strong(previous, refusedAt)) {
+            float length[6]{};
+            LegLengthsSafely(matrices, count, length);
+            Log("turn: FEET REFUSED thigh/shin/hip-ankle left=%.2f/%.2f/%.2f "
+                "right=%.2f/%.2f/%.2f cm",
+                length[0], length[1], length[2], length[3], length[4], length[5]);
+        }
+    }
+    g_drawnHeading.store(cameramath::WrapRadians(rootHeading + stance.turn),
+                         std::memory_order_relaxed);
+    g_bodyTurn.store(stance.turn, std::memory_order_relaxed);
+
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t logged = lastLog.load(std::memory_order_relaxed);
+    if (now - logged >= 1000 && lastLog.compare_exchange_strong(logged, now)) {
+        Log("turn: body=%.0f deg from root, view-body=%.0f view-root=%.0f still=%.2f "
+            "follow=%d stride=%.2f travel-root=%.0f speed=%.0f cm/s foot refusals=%u "
+            "chest was=%.0f squared=%d",
+            stance.turn * 57.2957795f,
+            cameramath::WrapRadians(frame.gaze - rootHeading - stance.turn) * 57.2957795f,
+            cameramath::WrapRadians(frame.gaze - rootHeading) * 57.2957795f, weight,
+            follow ? 1 : 0, stance.stride,
+            cameramath::WrapRadians(travel) * 57.2957795f, speed, footRefusals.load(),
+            stanceTurn * 57.2957795f, squared ? 1 : 0);
+    }
+    return stance;
+}
+
+// Lowers Jin's body over his feet when the player crouches, only while he stands
+// still. Runs after the spine and before the arms.
+void PoseJinLegs(uintptr_t joints, uint32_t count, float drop, const float up[3],
+                 const Stance& stance) {
+    float* matrices = reinterpret_cast<float*>(joints);
+    const int riding = stance.riding;
+    const bool feet = stance.feet;
+    const float weight = stance.weight;
+    if (riding != 0) {
+        drop = 0.0f;  // at once: the weight still fades
+    }
+    float used = 0.0f;
+    const bool posed = PoseLegsSafely(matrices, count, drop * weight, up, &used);
+
+    // A refusal drops the whole crouch in one frame. Seen once, on 2026-11-29, for an
+    // unknown reason. Counted on its own, because the line below samples once a second.
+    if (!posed) {
+        static std::atomic<uint32_t> refusals{0};
+        static std::atomic<uint64_t> lastRefusalLog{0};
+        const uint32_t total = refusals.fetch_add(1) + 1;
+        const uint64_t refusedAt = GetTickCount64();
+        uint64_t logged = lastRefusalLog.load(std::memory_order_relaxed);
+        if (refusedAt - logged >= 250 &&
+            lastRefusalLog.compare_exchange_strong(logged, refusedAt)) {
+            // A refused pose is unchanged, so these are the game's own lengths.
+            float length[6]{};
+            const bool read = LegLengthsSafely(matrices, count, length);
+            Log("legs: REFUSED total=%u drop=%.2f read=%d thigh/shin/hip-ankle "
+                "left=%.2f/%.2f/%.2f right=%.2f/%.2f/%.2f cm (expected %.1f/%.1f)",
+                total, drop * weight, read ? 1 : 0, length[0], length[1], length[2], length[3],
+                length[4], length[5], nativelegs::kThighCm, nativelegs::kShinCm);
+        }
+    }
+
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t logged = lastLog.load(std::memory_order_relaxed);
+    if (now - logged >= 1000 && lastLog.compare_exchange_strong(logged, now)) {
+        Log("legs: posed=%d riding=%d feet=%d weight=%.2f drop wanted=%.1f used=%.1f cm",
+            posed ? 1 : 0, riding, feet ? 1 : 0, weight, drop, used);
+    }
+}
+
+bool BlendHandSafely(const float* joints, uint32_t count, int side, float amount,
+                     nativearms::HandTarget* target) {
+    __try {
+        return nativearms::BlendFromHand(joints, count, side, amount, target);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
@@ -753,6 +1213,10 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
         !nativespine::ReadTorso(chest, nativespine::kChest + 1, &torso)) {
         return;
     }
+    const float control = g_control.load(std::memory_order_relaxed);
+    if (!(control > 0.0f)) {
+        return;  // climbing or rolling: the game has his arms
+    }
     int posed[2] = {0, 0};
     float error[2] = {0.0f, 0.0f};
     float lift[2] = {0.0f, 0.0f};
@@ -779,14 +1243,21 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
             cameramath::Yaw(frame.turn, game, turned);
             toModel(turned, axes[axis]);
         }
-        const nativearms::HandTarget target = nativearms::TargetFromGrip(
+        nativearms::HandTarget target = nativearms::TargetFromGrip(
             side, grip, axes[0], axes[1], axes[2],
             g_palmLength.load(std::memory_order_relaxed),
             g_palmDepth.load(std::memory_order_relaxed));
+        if (!BlendHandSafely(reinterpret_cast<const float*>(joints), count, side, control,
+                             &target)) {
+            continue;
+        }
         nativearms::ElbowGuide guide;
         nativespine::TorsoElbows(torso, side, &guide);
         guide.start = g_liftStart.load(std::memory_order_relaxed) * 0.0174532925f;
         guide.full = g_liftFull.load(std::memory_order_relaxed) * 0.0174532925f;
+        guide.stretch = g_reachBuffer.load(std::memory_order_relaxed)
+                            ? nativearms::kReachBuffer
+                            : 0.0f;
         float wrist[3]{};
         if (PoseArmSafely(reinterpret_cast<float*>(joints), count, side, target, guide, wrist,
                           &lift[side])) {
@@ -816,13 +1287,37 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
 }
 
 
-// `joints` is the unedited model-space pose; `job` starts with the root matrix.
+// Publishes where the drawn head is, from his root, for the camera. `joints` is the
+// unedited model-space pose, so the body turn is applied here. `job` starts with the
+// root matrix.
 void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
     float world[16]{};
-    float head[3]{};
+    float unturned[3]{};
+    float hips[3]{};
     if (!ReadFloats(job, world, 16) ||
-        !ReadFloats(joints + kHeadJoint * 0x40 + 0x30, head, 3)) {
+        !ReadFloats(joints + kHeadJoint * 0x40 + 0x30, unturned, 3) ||
+        !ReadFloats(joints + nativelegs::kHips * 0x40 + 0x30, hips, 3)) {
         return;
+    }
+    float turn = 0.0f;
+    if (g_bodyTurn.load(std::memory_order_relaxed) != 0.0f) {
+        turn = cameramath::WrapRadians(g_drawnHeading.load(std::memory_order_relaxed) -
+                                       std::atan2(world[1], world[0]));
+    }
+    float upright[3];
+    nativeposture::UprightHead(hips, unturned, g_upright.load(std::memory_order_relaxed),
+                               upright);
+    float head[3];
+    nativeturn::TurnedPoint(hips, upright, turn, head);
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t logNow = GetTickCount64();
+    uint64_t logged = lastLog.load(std::memory_order_relaxed);
+    if (turn != 0.0f && logNow - logged >= 1000 &&
+        lastLog.compare_exchange_strong(logged, logNow)) {
+        Log("head: turn=%.0f deg, hips=(%.1f,%.1f) head unturned=(%.1f,%.1f) "
+            "drawn=(%.1f,%.1f) cm, apart %.1f cm",
+            turn * 57.2957795f, hips[0], hips[1], unturned[0], unturned[1], head[0],
+            head[1], std::hypot(head[0] - unturned[0], head[1] - unturned[1]));
     }
     HeadOffset offset;
     offset.tick = GetTickCount64();
@@ -834,6 +1329,84 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
     }
     std::lock_guard lock(g_headOffsetMutex);
     g_headOffset = offset;
+}
+
+// The left image's finished pose, reused for the right image of the same pair.
+struct HeldPose {
+    uint64_t tick = 0;
+    float root[16] = {};
+    float joints[kHeroJoints * 16] = {};
+};
+std::mutex g_heldPoseMutex;
+HeldPose g_heldPose;
+
+bool CopyPoseSafely(float* to, const float* from, size_t bytes) {
+    __try {
+        std::memcpy(to, from, bytes);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool RebaseSafely(const HeldPose& held, const float root[16], float* joints) {
+    __try {
+        return nativehold::Rebase(held.joints, held.root, root, joints, kHeroJoints);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// On foot and on the horse. The horse is a separate model that this does not hold, but
+// in the headset (2026-11-29) neither was doubled and the rider stayed in place.
+bool PairHoldWanted() {
+    return g_pairHold.load(std::memory_order_relaxed) && HeroRiding() >= 0;
+}
+
+// Before a right-eye image: draws Jin exactly where the left one did. Returns false if
+// there is nothing to reuse, and then he is posed as usual.
+bool ReuseLeftPose(uintptr_t job, uintptr_t joints) {
+    if (!NextImageIsRightEye() || !PairHoldWanted()) {
+        return false;
+    }
+    float root[16]{};
+    if (!ReadFloats(job, root, 16)) {
+        return false;
+    }
+    bool used = false;
+    float moved = 0.0f;
+    {
+        std::lock_guard lock(g_heldPoseMutex);
+        if (!g_heldPose.tick || GetTickCount64() - g_heldPose.tick > 50) {
+            return false;
+        }
+        moved = std::hypot(root[12] - g_heldPose.root[12], root[13] - g_heldPose.root[13],
+                           root[14] - g_heldPose.root[14]);
+        used = RebaseSafely(g_heldPose, root, reinterpret_cast<float*>(joints));
+        g_heldPose.tick = 0;  // one right image per left one
+    }
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t logged = lastLog.load(std::memory_order_relaxed);
+    if (now - logged >= 1000 && lastLog.compare_exchange_strong(logged, now)) {
+        Log("hold: right eye reused=%d, jin had moved %.1f cm since the left", used ? 1 : 0,
+            moved);
+    }
+    return used;
+}
+
+// After a left-eye pose is finished, with every edit in it.
+void KeepLeftPose(uintptr_t job, uintptr_t joints) {
+    if (g_cameraEye.load(std::memory_order_relaxed) != 1 || !PairHoldWanted()) {
+        return;  // mono, or not the pose for a left image
+    }
+    std::lock_guard lock(g_heldPoseMutex);
+    g_heldPose.tick = 0;
+    if (ReadFloats(job, g_heldPose.root, 16) &&
+        CopyPoseSafely(g_heldPose.joints, reinterpret_cast<const float*>(joints),
+                       sizeof(g_heldPose.joints))) {
+        g_heldPose.tick = GetTickCount64();
+    }
 }
 
 void OnModelPoseDone(SafetyHookContext& ctx) {
@@ -869,9 +1442,23 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
         return;  // only in first-person VR
     }
+    if (ReuseLeftPose(job, joints)) {
+        return;  // already has every edit, including the hidden head
+    }
     const HandFrame frame = SampleHands();  // one sample for the spine and the arms
     if (g_bodyFollow.load(std::memory_order_relaxed)) {
-        PoseJinSpine(job, joints, count, frame);
+        float drop = 0.0f;
+        float up[3]{}, root[3]{};
+        const Stance stance = TurnJin(job, joints, count, frame);
+        if (PoseJinSpine(job, joints, count, frame, stance.turn, stance.stride,
+                         stance.control, &drop, up, root) &&
+            g_legFollow.load(std::memory_order_relaxed)) {
+            PoseJinLegs(joints, count, drop, up, stance);
+        }
+    } else {
+        g_bodyTurn.store(0.0f, std::memory_order_relaxed);
+        g_upright.store(0.0f, std::memory_order_relaxed);
+        g_control.store(1.0f, std::memory_order_relaxed);
     }
     if (g_jinArms.load(std::memory_order_relaxed)) {
         PoseJinArms(job, joints, count, frame);
@@ -882,10 +1469,14 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         Log("camlock: collapsing jin's head joints in the model-space pose (check on "
             "screen)");
     }
+    KeepLeftPose(job, joints);
 }
 
 // Jin's newest root, and the root and head of his latest skeleton pose (game cm).
-bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3]) {
+// `front` is set to the way his drawn body faces, or left alone if that cannot be
+// read.
+bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
+              float* front) {
     uintptr_t pawn = 0, vtable = 0, palette = 0;
     if (!ReadPointer(view + kViewPawn, &pawn) || !pawn || !ReadPointer(pawn, &vtable) ||
         vtable != g_mainImageBase + kHeroVtable ||
@@ -893,10 +1484,18 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3]) {
         return false;
     }
     RememberHeroPalette(palette);
+    g_heroPawn.store(pawn, std::memory_order_release);
     if (!ReadFloats(pawn + kPawnPosition, liveRoot, 3) ||
         !ReadFloats(palette + 0x30, root, 3) ||
         !ReadFloats(palette + (kHeadJoint + 1) * 0x40 + 0x30, head, 3)) {
         return false;
+    }
+    float matrix[12]{};  // rows forward, left, up
+    if (ReadFloats(pawn + kPawnRoot, matrix, 12) &&
+        std::fabs(nativearms::Dot(matrix, matrix) - 1.0f) < 0.02f &&
+        std::fabs(nativearms::Dot(matrix + 8, matrix + 8) - 1.0f) < 0.02f) {
+        *front = cameramath::WrapRadians(cameramath::Heading(matrix, matrix + 8) +
+                                         g_bodyTurn.load(std::memory_order_relaxed));
     }
     {
         std::lock_guard lock(g_headOffsetMutex);
@@ -1034,8 +1633,9 @@ void OnSetPose(SafetyHookContext& ctx) {
             // First person hangs on Jin, not on the chase camera. The boom is only
             // a fallback for moments when his pawn or skeleton cannot be read.
             float liveRoot[3], root[3], headBone[3];
+            float front = heading;  // the game camera's, if Jin cannot be read
             PrepareHeadJoints();
-            onHero = ReadHero(view, liveRoot, root, headBone);
+            onHero = ReadHero(view, liveRoot, root, headBone, &front);
             if (onHero) {
                 for (int i = 0; i < 3; ++i) {
                     heroRoot[i] = liveRoot[i];
@@ -1057,12 +1657,15 @@ void OnSetPose(SafetyHookContext& ctx) {
             } else {
                 headAnchor.Reset();
             }
-            // A teleport, or a return from a menu or cutscene, adopts the game's
-            // heading; otherwise only the player's own turns change it.
+            // Recentering, a teleport, or a return from a menu or cutscene faces the
+            // way Jin faces; otherwise only the player's own turns change it. The game
+            // camera is no use here: it drifts, and recentering to it was seen to face
+            // up to 155 degrees away from him.
             const float dx = eye[12] - lastEye[0];
             const float dy = eye[13] - lastEye[1];
             const float dz = eye[14] - lastEye[2];
-            if (now - lastVrTick > 500 || dx * dx + dy * dy + dz * dz > 300.0f * 300.0f) {
+            const bool returned = now - lastVrTick > 500;
+            if (returned || dx * dx + dy * dy + dz * dz > 300.0f * 300.0f) {
                 viewHeading.Reset();
             }
             lastVrTick = now;
@@ -1077,13 +1680,24 @@ void OnSetPose(SafetyHookContext& ctx) {
                 haveRecenter = true;
                 nextEye = 0;
                 viewHeading.Reset();
-                Log("camlock: recentered at (%.2f,%.2f,%.2f) m yaw=%.1f deg",
+                Log("camlock: recentered at (%.2f,%.2f,%.2f) m yaw=%.1f deg, facing=%.1f "
+                    "game camera=%.1f",
                     recenter.position[0], recenter.position[1], recenter.position[2],
-                    recenter.yaw * 57.2957795f);
+                    recenter.yaw * 57.2957795f, front * 57.2957795f,
+                    heading * 57.2957795f);
+            } else if (returned) {
+                // The menu screen is fixed in the room, so the player has usually
+                // turned to it since recentering. Straight ahead is now where they
+                // look. The position stays, so leaning and crouching do too.
+                recenter.yaw = cameramath::MakeRecenter(head).yaw;
+                nextEye = 0;
+                Log("camlock: returned, yaw=%.1f deg, facing=%.1f game camera=%.1f",
+                    recenter.yaw * 57.2957795f, front * 57.2957795f,
+                    heading * 57.2957795f);
             }
             origin = recenter;
             restHead = recenterHead;
-            facing = viewHeading.Update(heading, xr::PlayerTurning());
+            facing = viewHeading.Update(heading, xr::PlayerTurning(), front);
         }
         if (onHero) {
             const float eyeForward = g_eyeForward.load(std::memory_order_relaxed);
@@ -1127,6 +1741,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             frame.tick = now;
             frame.turn = facing - origin.yaw;
             frame.gaze = gaze;
+            frame.facing = facing;
             for (int i = 0; i < 3; ++i) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
                 frame.recenter[i] = origin.position[i];
@@ -2887,13 +3502,73 @@ void ControlThread() {
                 Log("spine: neck offset back=%.1f down=%.1f cm", back, down);
             }
         }
-        // body_test.txt: "<forward cm> <left cm> <twist degrees>", a fixed pose in
+        // no_leg_follow.txt gives the hips and legs back to the game's animation.
+        const bool legs = GetFileAttributesW((g_dir + L"no_leg_follow.txt").c_str()) ==
+                          INVALID_FILE_ATTRIBUTES;
+        if (g_legFollow.exchange(legs) != legs) {
+            Log("legs: follow %s", legs ? "on" : "off");
+        }
+        // no_pair_hold.txt lets Jin move between the two eyes' images.
+        const bool holdOn = GetFileAttributesW((g_dir + L"no_pair_hold.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_pairHold.exchange(holdOn) != holdOn) {
+            Log("hold: %s", holdOn ? "on" : "off");
+        }
+        // no_walk_turn.txt turns Jin the way he walks, as the game does.
+        const bool walkOn = GetFileAttributesW((g_dir + L"no_walk_turn.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_walkTurn.exchange(walkOn) != walkOn) {
+            Log("turn: facing the view while walking %s", walkOn ? "on" : "off");
+        }
+        // no_roll_release.txt keeps the player's arms in a roll.
+        const bool rollOn = GetFileAttributesW((g_dir + L"no_roll_release.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_rollRelease.exchange(rollOn) != rollOn) {
+            Log("roll: release %s", rollOn ? "on" : "off");
+        }
+        // no_climb_release.txt keeps the player's pose while he climbs.
+        const bool climbOn = GetFileAttributesW((g_dir + L"no_climb_release.txt").c_str()) ==
+                             INVALID_FILE_ATTRIBUTES;
+        if (g_climbRelease.exchange(climbOn) != climbOn) {
+            Log("climb: release %s", climbOn ? "on" : "off");
+        }
+        // no_square.txt keeps the turn the game gives his chest.
+        const bool squareOn = GetFileAttributesW((g_dir + L"no_square.txt").c_str()) ==
+                              INVALID_FILE_ATTRIBUTES;
+        if (g_squareOn.exchange(squareOn) != squareOn) {
+            Log("turn: square chest %s", squareOn ? "on" : "off");
+        }
+        // no_reach_buffer.txt keeps his arms at their own length.
+        const bool bufferOn =
+            GetFileAttributesW((g_dir + L"no_reach_buffer.txt").c_str()) ==
+            INVALID_FILE_ATTRIBUTES;
+        if (g_reachBuffer.exchange(bufferOn) != bufferOn) {
+            Log("arms: reach buffer %s", bufferOn ? "on" : "off");
+        }
+        // no_upright.txt keeps the game's lean, and turns auto-centre off.
+        const bool uprightOn = GetFileAttributesW((g_dir + L"no_upright.txt").c_str()) ==
+                               INVALID_FILE_ATTRIBUTES;
+        if (g_uprightOn.exchange(uprightOn) != uprightOn) {
+            Log("centre: upright %s", uprightOn ? "on" : "off");
+        }
+        // no_body_turn.txt leaves Jin's body facing the way the game faces him.
+        const bool turnOn = GetFileAttributesW((g_dir + L"no_body_turn.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_bodyTurnOn.exchange(turnOn) != turnOn) {
+            Log("turn: body turn %s", turnOn ? "on" : "off");
+        }
+        // body_test.txt: "<forward cm> <left cm> <twist degrees> [<crouch cm>]", a
+        // fixed pose in
         // Jin's root frame for checking the spine on screen.
         {
             std::ifstream file(g_dir + L"body_test.txt");
-            float a = 0.0f, b = 0.0f, t = 0.0f;
+            float a = 0.0f, b = 0.0f, t = 0.0f, crouch = 0.0f;
             const bool test = (file >> a >> b >> t) && std::fabs(a) <= 100.0f &&
                               std::fabs(b) <= 100.0f && std::fabs(t) <= 60.0f;
+            if (!(test && (file >> crouch) && crouch >= 0.0f && crouch <= 50.0f)) {
+                crouch = 0.0f;
+            }
+            g_bodyTestDrop.store(crouch);
             if (test) {
                 g_bodyTestForward.store(a);
                 g_bodyTestLeft.store(b);

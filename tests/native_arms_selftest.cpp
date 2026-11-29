@@ -393,6 +393,119 @@ int main() {
         Check("NaN changes nothing", fine == rest);
     }
 
+    // Handing an arm over: 0 is the hand as it is, 1 is the target, and no value in
+    // between is unusable, even for opposite directions.
+    for (int side = 0; side < 2; ++side) {
+        const float* hand = rest.data() + kArms[side].hand * 16;
+        const float sign = side == 0 ? 1.0f : -1.0f;
+        for (int flip = 0; flip < 3; ++flip) {
+            HandTarget wanted{};
+            for (int i = 0; i < 3; ++i) {
+                wanted.wrist[i] = hand[12 + i] + 10.0f;
+                // As it is, then the opposite way round, then the two swapped.
+                wanted.fingers[i] = flip == 2 ? -sign * hand[8 + i]
+                                              : sign * hand[i] * (flip ? -1.0f : 1.0f);
+                wanted.thumb[i] = flip == 2 ? sign * hand[i]
+                                            : -sign * hand[8 + i] * (flip ? -1.0f : 1.0f);
+            }
+            for (int step = 0; step <= 20; ++step) {
+                const float u = static_cast<float>(step) / 20.0f;
+                HandTarget mixed = wanted;
+                Check("blend accepted", BlendFromHand(rest.data(), kCount, side, u, &mixed));
+                Check("wrist blends evenly",
+                      std::fabs(mixed.wrist[0] - hand[12] - 10.0f * u) < 1e-3f, mixed.wrist[0]);
+                Basis basis;
+                Check("blended hand is usable", MakeBasis(mixed.fingers, mixed.thumb, &basis));
+                if (step == 20) {
+                    Check("1 is the target", std::memcmp(&mixed, &wanted, sizeof(mixed)) == 0);
+                }
+                if (step == 0) {
+                    float apart = 0.0f;
+                    for (int i = 0; i < 3; ++i) {
+                        apart += std::fabs(mixed.fingers[i] - sign * hand[i]) +
+                                 std::fabs(mixed.thumb[i] + sign * hand[8 + i]);
+                    }
+                    Check("0 is the hand as it is", apart < 0.01f, apart);
+                }
+            }
+        }
+        HandTarget any{};
+        Check("NaN blend refused", !BlendFromHand(rest.data(), kCount, side, NAN, &any));
+        Check("short skeleton refused", !BlendFromHand(rest.data(), 500, side, 0.5f, &any));
+    }
+
+    // The reach buffer: nothing changes within reach, it starts without a jump, hits
+    // the target exactly while it lasts, and stops at its limit.
+    for (int side = 0; side < 2; ++side) {
+        const ArmJoints& arm = kArms[side];
+        const float out = side == 0 ? 1.0f : -1.0f;
+        ElbowGuide rigid = {{-0.30f, 0.70f * out, -0.65f}, {0.0f, out, 1.0f}, {0.0f, 0.0f, 1.0f}};
+        ElbowGuide buffer = rigid;
+        buffer.stretch = kReachBuffer;
+        const float* shoulder = rest.data() + arm.upper * 16 + 12;
+        const float l1 = Distance(shoulder, rest.data() + arm.forearm * 16 + 12);
+        const float l2 = Distance(rest.data() + arm.forearm * 16 + 12,
+                                  rest.data() + arm.hand * 16 + 12);
+        const float longest = (l1 + l2) * 0.995f;
+        for (int yaw = 0; yaw < 12; ++yaw) {
+            const float a = static_cast<float>(yaw) * 0.5236f;
+            const float dir[3] = {0.95f * std::cos(a), 0.95f * std::sin(a), -0.3122499f};
+            std::vector<float> previous;
+            for (int mm = 400; mm <= 800; ++mm) {
+                const float radius = static_cast<float>(mm) * 0.1f;
+                HandTarget target{};
+                for (int i = 0; i < 3; ++i) {
+                    target.wrist[i] = shoulder[i] + dir[i] * radius;
+                }
+                target.fingers[0] = 0.6f;
+                target.fingers[2] = 0.8f;
+                target.thumb[1] = 1.0f;
+                std::vector<float> posed = rest;
+                Check("buffer solves", PoseArm(posed.data(), kCount, side, target, buffer));
+                if (radius <= longest) {
+                    std::vector<float> plain = rest;
+                    PoseArm(plain.data(), kCount, side, target, rigid);
+                    Check("within reach nothing changes", posed == plain);
+                }
+                const float* elbow = posed.data() + arm.forearm * 16 + 12;
+                const float* wrist = posed.data() + arm.hand * 16 + 12;
+                const float upperRatio = Distance(shoulder, elbow) / l1;
+                const float foreRatio = Distance(elbow, wrist) / l2;
+                Check("both bones stretch alike", std::fabs(upperRatio - foreRatio) < 2e-3f,
+                      upperRatio - foreRatio);
+                Check("never longer than the buffer",
+                      upperRatio < 1.0f + kReachBuffer + 2e-3f && upperRatio > 1.0f - 2e-3f,
+                      upperRatio);
+                if (radius <= longest * (1.0f + kReachBuffer)) {
+                    Check("hand meets the target", Distance(wrist, target.wrist) < 0.05f,
+                          Distance(wrist, target.wrist));
+                } else {
+                    Check("then stops at its limit",
+                          std::fabs(Distance(shoulder, wrist) -
+                                    longest * (1.0f + kReachBuffer)) < 0.05f,
+                          Distance(shoulder, wrist));
+                }
+                // Fingers are part of the hand, and must never stretch.
+                for (uint32_t j = arm.hand; j <= arm.last; ++j) {
+                    Check("hand keeps its size",
+                          std::fabs(Distance(posed.data() + j * 16 + 12, wrist) -
+                                    Distance(rest.data() + j * 16 + 12,
+                                             rest.data() + arm.hand * 16 + 12)) < 0.02f);
+                }
+                if (!previous.empty()) {
+                    // 1 mm steps. Near straight, an elbow always moves faster than
+                    // the hand, so it gets more room.
+                    const float hand = Distance(wrist, previous.data() + arm.hand * 16 + 12);
+                    Check("hand does not jump", hand < 0.15f, hand);
+                    const float bend =
+                        Distance(elbow, previous.data() + arm.forearm * 16 + 12);
+                    Check("elbow does not jump", bend < 1.2f, bend);
+                }
+                previous = posed;
+            }
+        }
+    }
+
     std::printf("nativearms: self-test %s checks=%d failures=%d\n",
                 g_failures ? "FAILED" : "PASSED", g_checks, g_failures);
     return g_failures ? 1 : 0;

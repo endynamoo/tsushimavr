@@ -8,6 +8,17 @@ has releases.
 
 ### Fixed
 
+- **Recentering faced the wrong way:** it used the game camera's heading, which
+  drifts away from Jin because the view does not follow it. Recentering in the
+  middle of play was 77 to 155 degrees off. It now uses the way his drawn body
+  faces, and so do teleports and returns from menus.
+- **Facing after a menu:** the menu screen is fixed in the room, but the view was
+  still measured from the last recenter (5 to 39 degrees off). Closing a menu now
+  measures the direction again, and keeps the position.
+- **Jin doubled in the right eye while moving:** the right image is one game frame
+  newer but uses the left one's frozen camera, and he had moved up to 7.4 cm in
+  between. Both images now use the left one's finished pose (`NativeHold.h`), on
+  foot and on the horse. `no_pair_hold.txt` turns it off.
 - **Head tracking in gameplay:** the headset drives the game's real camera through
   `View::SetPose`, with rotation, 1:1 leaning and a level horizon. The hook passes
   its own matrix, so the game's camera state is never written. Before this, the
@@ -55,7 +66,7 @@ has releases.
 - **Body follow:** Jin's chest and spine lean with the player (up to 45 degrees of
   bend) and turn with the head beyond 35 degrees (up to 60 degrees). The turn fades
   out toward straight behind him, so it cannot flip sides. Four spine joints share
-  the movement, bone lengths are kept, and his hips and legs stay with the game.
+  the movement, and bone lengths are kept.
   `no_body_follow.txt` turns it off, and `body_test.txt` holds a fixed pose for
   checking it on screen.
   - The lean follows an estimate of the base of the player's neck, so looking down
@@ -63,13 +74,55 @@ has releases.
     about 10 cm. New values fitted to recorded nods (`neck_offset.txt`) cut that to
     about 3 cm, and the player saw his chest stay still.
   - Recentering uses the full head pose, so the head does not have to be level.
-  - Known problems: a small step looks like a lean until the next recenter, and the
-    hands can stop short of the controllers (up to 21 cm in one session).
+  - Known problem: a small step looks like a lean until the next recenter.
+- **Crouching:** Jin's body goes down when the player crouches, with his feet
+  planted, by up to 50 cm. The spine bend is subtracted first, so a lean is not
+  counted twice. It fades out when he moves or his feet are not under him, and is
+  off while he rides. `no_leg_follow.txt` turns it off, and `body_test.txt` takes a
+  fourth number for the crouch in cm.
+  - A leg pose was sometimes refused, which would drop the whole crouch in one
+    frame. In the refusal that was measured, the game had stretched a straight leg
+    by 5%, past a limit of 2 cm. Legs are now recognised by their proportions and
+    may be up to 10% long. An earlier refusal has no measurements, so its cause is
+    not known. Refusals log the leg lengths.
+- **Body facing the view** (`NativeTurn.h`): on foot, Jin's whole drawn body lines
+  up with the player's view. The game's own root is not changed.
+  - When he moves, each foot keeps the game's step along the way he travels, so a
+    planted foot does not slide. Its sideways offset turns with the body, so the
+    legs do not cross when he backpedals. The game's high heel kick would come in
+    front of him, so the lifted foot is lowered and flattened.
+  - He keeps following until he stands still. Before that, letting go of the stick
+    swung him to the game's heading and back (164 degrees in one log).
+  - An earlier version split the turn between hips and chest, which left his hips
+    35-55 degrees off in a sidestep. Another turned him through the neck, and the
+    next through the hips while his run still leaned. Both put the camera in the
+    wrong place going backward.
+- **Upright posture and auto-centre** (`NativePosture.h`): in the game's pose, his
+  head is usually 7.5 cm ahead of his hips standing and 27.9 cm moving. The extra
+  lean is removed on foot, the camera sits over the upright head, and the body is
+  shifted to close the gap that is left. In the headset, this put the camera right
+  in every direction and stopped the view inside him on foot. The turn the game
+  gives his chest (24 degrees on average, 78 at most) is removed too.
+- **Arm stretch:** a hand out of reach lengthens both arm bones alike, by up to 30%.
+  In the headset, 15% was not enough and 30% was just right.
+- **Climbing** (`NativeClimb.h`): the game has Jin's whole body while he climbs. No
+  field in his data was found to mean climbing. `+0xA80` best fits "off the ground"
+  (it was 3 in jumps too), and `+0x140` is what he stands on. So the signal is a
+  hand more than 12 cm above his head in the game's own pose, while off the ground.
+  In one session, it was 27-34 cm above in 4 rises to a hold, and at least 4 cm
+  below in 7 other stretches. It ends after 0.4 seconds on the ground.
+- **Rolls:** the game has Jin's arms in a roll, which needs a recent dodge press,
+  speed and low hips together. A roll that turns into a climb does not give the arms
+  back in between.
+- **D-pad, L3 and menu button:** hold the right stick click and push the left stick
+  for the D-pad. Left stick click is now L3, and START moved to the left menu
+  button. The player checked all four D-pad directions, R3 and hold-to-recenter in
+  the headset.
 - **Elbows follow the chest:** their directions and the shoulder-height limit come
   from the drawn chest instead of the player's heading and world up, which were
   wrong once the chest could turn and lean.
 - **Jin's real arms:** his arms and hands follow the controllers. The upper arm,
-  forearm and hand move as rigid pieces, so no bone changes length. Both eyes of a
+  forearm and hand move as separate pieces (see the arm stretch). Both eyes of a
   stereo pair use the same controller sample. `no_jin_arms.txt` and
   `hand_offset.txt` adjust this live.
 - **Elbow lift:** bending the wrist raises the elbow, from 25 to 80 degrees with an

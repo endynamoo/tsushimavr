@@ -55,18 +55,19 @@ inline constexpr float kNeckBack = 10.5f;
 inline constexpr float kNeckDown = 14.7f;
 inline constexpr float kMaxReach = 100.0f;  // longest lean passed on, cm
 
-// Horizontal movement of the base of the player's neck since recentering. Looking
+// Movement of the base of the player's neck since recentering. Looking
 // down or around moves the eyes but not the neck, so it must not bend Jin's spine.
 // `view` is the composed centre view (rows forward, left, up, position) and `rest`
 // is the recentering head pose composed the same way. Using its full pose means the
 // head does not have to be level when recentering. A step looks the same as a lean.
+// PoseSpine ignores the height; the legs use it.
 inline void NeckLean(const float view[16], const float rest[16], float out[3],
                      float back = kNeckBack, float down = kNeckDown) {
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         out[i] = (view[12 + i] - view[i] * back - view[8 + i] * down) -
                  (rest[12 + i] - rest[i] * back - rest[8 + i] * down);
     }
-    out[2] = 0.0f;
+    out[2] = std::fmax(-kMaxReach, std::fmin(kMaxReach, out[2]));
     const float length = std::hypot(out[0], out[1]);
     if (length > kMaxReach) {
         out[0] *= kMaxReach / length;

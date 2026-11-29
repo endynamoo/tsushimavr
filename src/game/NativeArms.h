@@ -8,7 +8,8 @@
 //
 // Joints are row-vector 4x4 matrices in game centimetres. Upper arm, forearm and
 // hand are each moved as one rigid piece with every joint below them, so twist
-// helpers, sleeves and fingers come along and no bone changes length.
+// helpers, sleeves and fingers come along. No bone changes length, except that a
+// hand out of reach may stretch the arm a little (ElbowGuide::stretch).
 //
 // Measured on the live skeleton, build v1053.9.0623.1807 (2026-11-29):
 // - Bones run along local +X on the left arm and -X on the right. The elbow hinge,
@@ -44,7 +45,12 @@ struct ElbowGuide {
     float up[3];       // unit vector
     float start = 0.436332313f;  // wrist bend where the lift starts: 25 degrees
     float full = 1.39626340f;    // wrist bend for the full lift: 80 degrees
+    float stretch = 0.0f;        // longest extra reach, as a share of the arm
 };
+// The buffer for a hand out of reach: about 16 cm. Both bones stretch alike, so the
+// elbow stays in proportion. Headset history: 15% needed more reach. With it, a hand
+// was still up to 9 cm short.
+inline constexpr float kReachBuffer = 0.30f;
 inline constexpr float kFlapBenefit = 0.35f;       // radians of relief for full effect
 
 struct Basis {
@@ -102,9 +108,11 @@ inline void Turn(const Basis& from, const Basis& to, const float v[3], float out
     }
 }
 
-// Moves joints [first, end) rigidly: rotate about fromPivot, then carry it to toPivot.
+// Moves joints [first, end): rotate about fromPivot, then carry it to toPivot. Row 0
+// of the frames is the bone. `along` stretches positions along it; 1 is rigid.
 inline void MoveJoints(float* joints, uint32_t first, uint32_t end, const Basis& from,
-                       const Basis& to, const float fromPivot[3], const float toPivot[3]) {
+                       const Basis& to, const float fromPivot[3], const float toPivot[3],
+                       float along = 1.0f) {
     for (uint32_t joint = first; joint < end; ++joint) {
         float* m = joints + joint * 16;
         for (int row = 0; row < 3; ++row) {
@@ -114,8 +122,9 @@ inline void MoveJoints(float* joints, uint32_t first, uint32_t end, const Basis&
                                  m[14] - fromPivot[2]};
         float moved[3];
         Turn(from, to, offset, moved);
+        const float extra = along == 1.0f ? 0.0f : Dot(moved, to.row[0]) * (along - 1.0f);
         for (int i = 0; i < 3; ++i) {
-            m[12 + i] = toPivot[i] + moved[i];
+            m[12 + i] = toPivot[i] + moved[i] + to.row[0][i] * extra;
         }
     }
 }
@@ -137,6 +146,41 @@ inline HandTarget TargetFromGrip(int side, const float gripPosition[3], const fl
             gripPosition[i] - target.fingers[i] * palmLengthCm - palm * palmDepthCm;
     }
     return target;
+}
+
+// Moves `target` from the arm's current hand (amount 0) to itself (1), so that control
+// of an arm can be handed over without a snap.
+inline bool BlendFromHand(const float* joints, uint32_t count, int side, float amount,
+                          HandTarget* target) {
+    const ArmJoints& arm = kArms[side];
+    if (count <= arm.last || !std::isfinite(amount)) {
+        return false;
+    }
+    const float u = std::fmax(0.0f, std::fmin(1.0f, amount));
+    if (u >= 1.0f) {
+        return true;
+    }
+    const float* hand = joints + arm.hand * 16;
+    const float sign = side == 0 ? 1.0f : -1.0f;  // fingers +X left, -X right
+    HandTarget mixed{};
+    for (int i = 0; i < 3; ++i) {
+        mixed.wrist[i] = hand[12 + i] + (target->wrist[i] - hand[12 + i]) * u;
+        mixed.fingers[i] = sign * hand[i] * (1.0f - u) + target->fingers[i] * u;
+        mixed.thumb[i] = -sign * hand[8 + i] * (1.0f - u) + target->thumb[i] * u;
+    }
+    // Opposite directions meet in the middle at zero, or along each other. The nearer
+    // end is used there.
+    float side90[3];
+    Cross(mixed.fingers, mixed.thumb, side90);
+    if (!(Dot(side90, side90) > 1.0e-4f) || !Normalize(mixed.fingers) ||
+        !Normalize(mixed.thumb)) {
+        for (int i = 0; i < 3; ++i) {
+            mixed.fingers[i] = u < 0.5f ? sign * hand[i] : target->fingers[i];
+            mixed.thumb[i] = u < 0.5f ? -sign * hand[8 + i] : target->thumb[i];
+        }
+    }
+    *target = mixed;
+    return true;
 }
 
 // Unit elbow direction: `pole` made perpendicular to `reach`, with its upward part
@@ -200,8 +244,8 @@ inline float AngleBetween(const float a[3], const float b[3]) {
     return std::acos(c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c));
 }
 
-// Poses one arm (0 left, 1 right) so the hand meets `target`; out of reach, it
-// stretches toward it. `lift`, if given, receives how far the elbow was raised
+// Poses one arm (0 left, 1 right) so the hand meets `target`. Out of reach, it points
+// at it, and lengthens by up to guide.stretch. `lift`, if given, receives how far the elbow was raised
 // (0 natural, 1 fully). Returns false, changing nothing, when the skeleton or the
 // target is not usable.
 inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& target,
@@ -224,8 +268,8 @@ inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& t
         foreDir[i] = wrist[i] - elbow[i];
         reach[i] = target.wrist[i] - shoulder[i];
     }
-    const float l1 = std::sqrt(Dot(upperDir, upperDir));
-    const float l2 = std::sqrt(Dot(foreDir, foreDir));
+    float l1 = std::sqrt(Dot(upperDir, upperDir));
+    float l2 = std::sqrt(Dot(foreDir, foreDir));
     if (!(std::fabs(l1 - kUpperCm) < 1.5f) || !(std::fabs(l2 - kForearmCm) < 1.5f)) {
         return false;  // not Jin's arm, or a skeleton that is being replaced
     }
@@ -235,7 +279,14 @@ inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& t
     }
 
     // Never fully straight or folded, so the elbow plane stays defined.
-    const float longest = (l1 + l2) * 0.995f;
+    float longest = (l1 + l2) * 0.995f;
+    float stretch = 1.0f;
+    if (distance > longest && guide.stretch > 0.0f) {  // no jump: it starts at 1
+        stretch = std::fmin(distance / longest, 1.0f + guide.stretch);
+        l1 *= stretch;
+        l2 *= stretch;
+        longest *= stretch;
+    }
     const float shortest = std::fabs(l1 - l2) + 4.0f;
     distance = distance > longest ? longest : (distance < shortest ? shortest : distance);
 
@@ -320,8 +371,10 @@ inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& t
     }
 
     // The three blocks do not overlap, so each joint is moved exactly once.
-    MoveJoints(joints, arm.upper, arm.forearm, upperFrom, upperTo, shoulder, shoulder);
-    MoveJoints(joints, arm.forearm, arm.hand, foreFrom, foreTo, elbow, newElbow);
+    MoveJoints(joints, arm.upper, arm.forearm, upperFrom, upperTo, shoulder, shoulder,
+               stretch);
+    MoveJoints(joints, arm.forearm, arm.hand, foreFrom, foreTo, elbow, newElbow,
+               stretch);
     MoveJoints(joints, arm.hand, arm.last + 1, handFrom, handTo, wrist, newWrist);
     return true;
 }

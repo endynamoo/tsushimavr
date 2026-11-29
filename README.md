@@ -8,6 +8,12 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC) — not a ca
 hack bolted onto a flat game, but a rework built around tracked hands, a real body,
 physical steel, and a physical bow.
 
+![Looking around and down at Jin's tracked hands and body, in first person](assets/gameplay.gif)
+
+*Recorded from the game window on 2026-11-29, at normal speed: two short clips from
+one session, brightened and corrected to the headset's shape. One eye's view per
+frame, and the frame rate is far lower than in the headset.*
+
 > **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D and
 > Jin's real arms work on the development setup, but combat, menus and packaging
 > do not. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
@@ -23,14 +29,23 @@ runtimes are untested):
 - **Stereo 3D:** consecutive game frames render the left and right eye from one
   frozen head pose, with parallel cameras at the headset's own eye distance. Only
   complete pairs are shown. Off by default (`stereo_on.txt`).
-- **Jin's real arms:** his own arms and hands follow the controllers, with fixed bone
-  lengths. The elbows follow a wrist-bend rule tuned in the headset.
-- **Jin's upper body:** his chest and spine lean with the player and turn once the
-  head is more than 35 degrees from where his body faces. The elbows follow the
-  chest. The game still animates his hips and legs.
+- **Jin's real arms:** his own arms and hands follow the controllers. A hand out of
+  reach can stretch the arm by up to 30%. The elbows follow a wrist-bend rule tuned
+  in the headset.
+- **Jin's body faces your view:** on foot, his whole body lines up with it, and he
+  backpedals instead of turning around. His feet follow the game's steps. When he
+  stands still, small looks are free. His chest turns past 35 degrees, and the rest
+  of him follows when you look more than 50 degrees away for half a second.
+- **Upright posture:** the game's running lean and sideways stance are removed on
+  foot, and his body is kept centred under the camera. Your own lean bends his spine.
+- **Climbing and rolls:** the game animates his whole body while he climbs, and his
+  arms while he rolls.
+- **Crouching:** when you crouch while Jin stands still on foot, his body goes down
+  and his knees bend over planted feet. This is off while riding.
 - **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
 - **Movement:** you move where you look, and only your head and the right stick turn
-  you. Hold the right stick click to recenter.
+  you. Hold the right stick click to recenter, which faces you the way Jin's body
+  does. Closing a menu does the same.
 - **Menus and scripted cameras** appear on a virtual screen, chosen by which camera
   controls the game's main view.
 - **Input:** the controllers act as a virtual Xbox pad.
@@ -38,16 +53,22 @@ runtimes are untested):
 **Known limits:**
 
 - The two eyes are one game frame apart, so moving objects can differ slightly
-  between them. A full 72 pairs per second needs about 144 fps. At 2560x1440 with
-  the `-Stereo` graphics settings, a 20-second test averaged 151 fps and 71.5 pairs
-  per second.
+  between them. Jin is drawn in one place for both, on foot and on the horse. A full
+  72 pairs per second needs about 144 fps. At 2560x1440 with the `-Stereo` graphics
+  settings, a 20-second test averaged 151 fps and 71.5 pairs per second.
 - A small step looks the same as a lean, so Jin stays bent until you recenter. The
   neck pivot was fitted to one player (`neck_offset.txt` adjusts it).
-- Jin's hands can stop short of the controllers, most noticeably when reaching
-  forward while running. In one session the gap reached 21 cm, and the five largest
-  gaps came with a 17-22 cm backward lean. The cause is not confirmed; arm length
-  is also a possibility.
-- Jin's arms ignore the game's arm animations, so button attacks do not move them.
+- Jin's hands can still stop short of the controllers at times. In the last session
+  measured, a hand was more than 1 cm short in 2 of 82 readings, once by 24 cm.
+- Climbing is recognised by Jin reaching above his head while off the ground, which
+  comes from a small number of climbs. Perching on a roof edge is not recognised, so
+  his body can still turn there.
+- Climbing down from a roof or a small ledge can play an animation that flips Jin
+  around, and you can then see inside him for a moment.
+- The horse turns around when you pull back, instead of backing up.
+- Hiding Jin's head also hides it, and any headgear, in his shadow.
+- Outside climbs and rolls, Jin's arms ignore the game's arm animations, so button
+  attacks do not move them.
 - A crash involving the Steam overlay has been fixed in code, but its suspected
   trigger (recreating the swapchain, for example by changing resolution) has not
   been retested in game.
@@ -55,7 +76,7 @@ runtimes are untested):
 **Not working yet:**
 
 - Both eyes rendered in the same game frame.
-- Jin's hips and legs following the player.
+- Real foot tracking, the horse backing up, and showing equipped headgear.
 - Weapons in hand, real sword and bow hits, blocking and parrying. Only early swing
   and bow prototypes exist.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
@@ -153,7 +174,9 @@ install.
 | Left stick | Move where you look |
 | Right stick | Turn |
 | Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
-| Left stick click | START |
+| Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
+| Left stick click | L3 (run, gallop) |
+| Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers / grips | LT, RT / LB, RB |
 
@@ -170,7 +193,16 @@ second, with no restart. Delete a file to return to the default.
 | `hand_offset.txt` | `<length> <depth>` from the grip to the wrist in cm (default `2 3`) |
 | `elbow_lift.txt` | `<start> <full>` wrist bend for the elbow lift in degrees (default `25 80`) |
 | `no_jin_arms.txt` | Give Jin's arms back to the game |
-| `no_body_follow.txt` | Give Jin's chest and spine back to the game |
+| `no_body_follow.txt` | Give Jin's body back to the game, except his arms |
+| `no_leg_follow.txt` | Turn crouching off |
+| `no_body_turn.txt` | Keep Jin's body facing the way the game turns him |
+| `no_walk_turn.txt` | Turn Jin the way he walks, as the game does |
+| `no_upright.txt` | Keep the game's lean and sideways stance, and turn auto-centre off |
+| `no_square.txt` | Keep only the sideways stance |
+| `no_reach_buffer.txt` | Do not stretch Jin's arms |
+| `no_climb_release.txt` | Keep the player's pose while climbing |
+| `no_roll_release.txt` | Keep the player's arms in rolls |
+| `no_pair_hold.txt` | Let Jin move between the two eyes' images |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
@@ -204,7 +236,7 @@ res/            default ini
 |---|---|---|
 | **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
 | **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 6DoF and stereo work (eyes one frame apart); no VR HUD |
-| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and upper body follow the player; hips and legs do not |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and body follow the player, and climbs are left to the game; no holsters or foot tracking |
 | **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ prototype sweep only |
 | **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
 | **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |

@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "xr/StickShift.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -82,6 +83,7 @@ XrAction g_bAction = XR_NULL_HANDLE;
 XrAction g_xAction = XR_NULL_HANDLE;
 XrAction g_yAction = XR_NULL_HANDLE;
 XrAction g_menuAction = XR_NULL_HANDLE;
+XrAction g_leftStickClickAction = XR_NULL_HANDLE;
 XrAction g_rightStickClickAction = XR_NULL_HANDLE;
 XrAction g_triggerAction = XR_NULL_HANDLE;
 XrAction g_gripAction = XR_NULL_HANDLE;
@@ -102,6 +104,8 @@ std::atomic<bool> g_headPoseValid{false};
 std::atomic<uint32_t> g_headSeq{0};  // seqlock around g_headSample (XR thread writes)
 cameramath::HeadSample g_headSample;
 std::atomic<bool> g_immersive{false};
+std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
+std::atomic<uint64_t> g_moveTick{0};  // GetTickCount64 of the last left-stick push
 std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick turn
 std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
@@ -314,6 +318,8 @@ bool CreateActions() {
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "x", "X", &g_xAction) ||
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "y", "Y", &g_yAction) ||
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu", &g_menuAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "lstick", "Left Stick Click",
+                      &g_leftStickClickAction) ||
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "rstick", "Right Stick Click",
                       &g_rightStickClickAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", &g_triggerAction) ||
@@ -329,7 +335,8 @@ bool CreateActions() {
         {g_bAction, Path("/user/hand/right/input/b/click")},
         {g_xAction, Path("/user/hand/left/input/x/click")},
         {g_yAction, Path("/user/hand/left/input/y/click")},
-        {g_menuAction, Path("/user/hand/left/input/thumbstick/click")},
+        {g_menuAction, Path("/user/hand/left/input/menu/click")},
+        {g_leftStickClickAction, Path("/user/hand/left/input/thumbstick/click")},
         {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
         {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
         {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
@@ -427,6 +434,7 @@ void PollActions(XrTime time) {
     pad.x = BoolState(g_xAction, g_handPaths[0]);
     pad.y = BoolState(g_yAction, g_handPaths[0]);
     pad.start = BoolState(g_menuAction, g_handPaths[0]);
+    pad.leftThumb = BoolState(g_leftStickClickAction, g_handPaths[0]);  // run, gallop
     pad.leftTrigger = FloatState(g_triggerAction, g_handPaths[0]);
     pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
     pad.leftShoulder = FloatState(g_gripAction, g_handPaths[0]) > 0.5f;
@@ -450,36 +458,39 @@ void PollActions(XrTime time) {
     }
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;
-    // Right stick click: hold to recenter, tap for R3. R3 is sent on release, once
-    // it is known not to be a hold, and long enough for the game to see it.
-    static uint64_t clickStart = 0;
-    static bool recentered = false;
-    static uint64_t r3Until = 0;
-    const uint64_t clickNow = GetTickCount64();
-    if (BoolState(g_rightStickClickAction, g_handPaths[1])) {
-        if (!clickStart) {
-            clickStart = clickNow;
-            recentered = false;
-        } else if (!recentered && clickNow - clickStart >= 800) {
-            recentered = true;
-            RequestRecenter();
-            XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
-            vibration.duration = 120000000;  // 120 ms
-            vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
-            vibration.amplitude = 0.6f;
-            XrHapticActionInfo haptic{XR_TYPE_HAPTIC_ACTION_INFO};
-            haptic.action = g_hapticAction;
-            haptic.subactionPath = g_handPaths[1];
-            xrApplyHapticFeedback(g_session, &haptic,
-                                  reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
-        }
-    } else if (clickStart) {
-        if (!recentered) {
-            r3Until = clickNow + 100;
-        }
-        clickStart = 0;
+    // Right stick click: tap for R3, hold to recenter, or hold and push the left
+    // stick for the D-pad (see StickShift.h).
+    static StickShift stickShift;
+    const StickShift::Output shift =
+        stickShift.Update(BoolState(g_rightStickClickAction, g_handPaths[1]), left.x, left.y,
+                          GetTickCount64());
+    if (shift.recenter) {
+        RequestRecenter();
+        XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+        vibration.duration = 120000000;  // 120 ms
+        vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
+        vibration.amplitude = 0.6f;
+        XrHapticActionInfo haptic{XR_TYPE_HAPTIC_ACTION_INFO};
+        haptic.action = g_hapticAction;
+        haptic.subactionPath = g_handPaths[1];
+        xrApplyHapticFeedback(g_session, &haptic,
+                              reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
     }
-    pad.rightThumb = clickNow < r3Until;
+    if (shift.blockMove) {
+        pad.leftStickX = 0.0f;
+        pad.leftStickY = 0.0f;
+    }
+    if (pad.b) {
+        g_dodgeTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+    if (std::hypot(pad.leftStickX, pad.leftStickY) > 0.25f) {
+        g_moveTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+    pad.rightThumb = shift.r3;
+    pad.dpadUp = shift.dpad == Dpad::Up;
+    pad.dpadDown = shift.dpad == Dpad::Down;
+    pad.dpadLeft = shift.dpad == Dpad::Left;
+    pad.dpadRight = shift.dpad == Dpad::Right;
     input::Update(pad);
 
     static uint64_t lastPoseLog = 0;
@@ -2705,6 +2716,18 @@ void RequestRecenter() {
 
 uint64_t RecenterCount() {
     return g_recenterCount.load(std::memory_order_relaxed);
+}
+
+bool PlayerMoving() {
+    const uint64_t now = GetTickCount64();
+    const uint64_t moved = g_moveTick.load(std::memory_order_relaxed);
+    const uint64_t dodged = g_dodgeTick.load(std::memory_order_relaxed);
+    return (moved != 0 && now - moved <= 100) || (dodged != 0 && now - dodged <= 1000);
+}
+
+bool PlayerDodged() {
+    const uint64_t tick = g_dodgeTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 1500;
 }
 
 bool PlayerTurning() {
