@@ -349,11 +349,14 @@ constexpr uint32_t kPawnPosition = 0x180;  // row 3 of the root matrix at +0x150
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
 // Parent of the head. Joints 484-493 also hang from it, 3-9 cm from the head, and
-// are hidden with it. The neck joint itself stays; the arms branch off joint 10.
+// are collapsed with it. The neck joint itself stays; the arms branch off joint 10.
 constexpr uint32_t kNeckJoint = 17;
 // Skeleton job (rbx): local TRS at +0x168 -> model matrices in a temporary buffer
 // -> world matrices written to [rbx+0x98] (count at +0xF8). At module+0xB2E309 that
 // output is complete. Edits there last one pose: the next job rebuilds everything.
+// WARNING: nothing shows that the renderer draws from this output. On 2026-11-29
+// Jin's head joint stayed collapsed in all 670 memory samples, yet headset
+// captures seconds earlier showed his whole face and helmet. Check edits on screen.
 constexpr uint32_t kSkeletonDone = 0xB2E309;
 constexpr uint32_t kJobOutput = 0x98;
 constexpr uint32_t kJobCount = 0xF8;
@@ -477,12 +480,12 @@ void PrepareHeadJoints() {
             }
         }
     }
-    Log("camlock: %zu head joints can be hidden", g_headJoints.size());
+    Log("camlock: %zu head joints selected", g_headJoints.size());
     g_headJointsReady.store(true, std::memory_order_release);
 }
 
-// Collapses the head joints onto the head position: the triangles become
-// degenerate and vanish, while the head position itself stays readable.
+// Collapses the head joints onto the head position in this skeleton copy. It does
+// NOT hide the head on screen (see kSkeletonDone). The position stays readable.
 bool CollapseHead(uintptr_t joints, uint32_t count) {
     __try {
         const float* head = reinterpret_cast<const float*>(joints + kHeadJoint * 0x40);
@@ -583,7 +586,8 @@ void OnSkeletonDone(SafetyHookContext& ctx) {
         }
         if (CollapseHead(output + first * 0x40, count - first) &&
             g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
-            Log("camlock: hiding jin's head (output=palette+0x%X joints=%u)",
+            Log("camlock: collapsed jin's head joints in memory, not proof that the head is "
+                "hidden (output=palette+0x%X joints=%u)",
                 static_cast<uint32_t>(output - palette), count);
         }
         return;
@@ -2516,11 +2520,11 @@ void ControlThread() {
             Log("camlock: stereo %s (half eye distance %.1f mm)", pairs ? "ON" : "OFF",
                 xr::HalfIpdMetres() * 1000.0f);
         }
-        // show_head.txt keeps Jin's head visible in VR.
+        // show_head.txt turns off the head-joint edit (it does not hide the head).
         const bool hide = GetFileAttributesW((g_dir + L"show_head.txt").c_str()) ==
                           INVALID_FILE_ATTRIBUTES;
         if (g_hideHead.exchange(hide) != hide) {
-            Log("camlock: head %s", hide ? "hidden" : "visible");
+            Log("camlock: head-joint edit %s", hide ? "ON" : "OFF");
         }
         // no_view_fill.txt returns to square pixels.
         const bool fill = GetFileAttributesW((g_dir + L"no_view_fill.txt").c_str()) ==
@@ -2613,10 +2617,10 @@ void Start(const std::wstring& moduleDir) {
     }
     Log("camlock: View::SetPose +0x%X and View::SetFov +0x%X hooked", kSetPose, kSetFov);
 
-    // Optional: without it the camera still works, with Jin's head visible.
+    // Experimental and optional: the camera does not depend on it.
     g_skeletonHook = safetyhook::create_mid(base + kSkeletonDone, &OnSkeletonDone);
     if (!g_skeletonHook) {
-        Log("camera: skeleton hook FAILED; jin's head stays visible");
+        Log("camera: skeleton hook FAILED");
     }
 
     // The palette hooks predate the camera lock. Their entries are per-object
