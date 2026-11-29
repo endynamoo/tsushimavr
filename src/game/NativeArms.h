@@ -32,18 +32,19 @@ struct HandTarget {
 };
 
 // Where the elbow may go. Controllers cannot see elbows, so the bend between the
-// forearm and the hand decides: up to 45 degrees the elbow stays natural, from 45
-// to 90 it moves smoothly to `raised`. A natural elbow stays in the bottom half of
+// forearm and the hand decides: below `start` the elbow stays natural, and from
+// there to `full` it moves smoothly to `raised`. A natural elbow stays in the bottom half of
 // its circle. A raised one may go up to shoulder height but never above it, or up
-// to the shoulder-to-wrist line when reaching overhead, where that is higher. Full lift at 135 degrees was
-// too low in the headset: real wrists do not bend that far.
+// to the shoulder-to-wrist line when reaching overhead, where that is higher.
+// Headset history: 45-135 degrees and then 45-90 needed too much wrist bend, 25-60
+// rose too fast, and 25-80 had the right speed but started abruptly (see EaseLift).
 struct ElbowGuide {
     float natural[3];  // roughly where a relaxed elbow points
     float raised[3];   // where a fully raised elbow points, before the height limit
     float up[3];       // unit vector
+    float start = 0.436332313f;  // wrist bend where the lift starts: 25 degrees
+    float full = 1.39626340f;    // wrist bend for the full lift: 80 degrees
 };
-inline constexpr float kFlapStart = 0.785398163f;  // 45 degrees of wrist bend
-inline constexpr float kFlapFull = 1.57079633f;    // 90 degrees
 inline constexpr float kFlapBenefit = 0.35f;       // radians of relief for full effect
 
 struct Basis {
@@ -169,6 +170,27 @@ inline bool ElbowDirection(const float pole[3], const float reach[3], const floa
     return true;
 }
 
+// 0..1 to 0..1 with a soft start and stop: speed ramps up over the first 20%, stays
+// constant, and ramps down over the last 20%. Its top speed is 1.25 times the
+// average. Smoothstep's 1.5 would bring back the speed that felt too fast.
+inline float EaseLift(float t) {
+    constexpr float kRamp = 0.2f;
+    constexpr float kSpeed = 1.0f / (1.0f - kRamp);
+    if (!(t > 0.0f)) {
+        return 0.0f;
+    }
+    if (t >= 1.0f) {
+        return 1.0f;
+    }
+    if (t < kRamp) {
+        return kSpeed * t * t / (2.0f * kRamp);
+    }
+    if (t <= 1.0f - kRamp) {
+        return kSpeed * (t - kRamp * 0.5f);
+    }
+    return 1.0f - kSpeed * (1.0f - t) * (1.0f - t) / (2.0f * kRamp);
+}
+
 inline float AngleBetween(const float a[3], const float b[3]) {
     const float lengths = std::sqrt(Dot(a, a) * Dot(b, b));
     if (!(lengths > 1.0e-6f)) {
@@ -251,8 +273,8 @@ inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& t
     if (ElbowDirection(guide.raised, reach, guide.up, maxUp, raised)) {
         const float before = wristBend(natural);
         const float relief = (before - wristBend(raised)) / kFlapBenefit;
-        amount = (before - kFlapStart) / (kFlapFull - kFlapStart);
-        amount = amount < 0.0f ? 0.0f : (amount > 1.0f ? 1.0f : amount);
+        amount = (before - guide.start) / std::fmax(guide.full - guide.start, 0.01f);
+        amount = EaseLift(amount);
         amount *= relief < 0.0f ? 0.0f : (relief > 1.0f ? 1.0f : relief);
         if (amount > 0.0f) {
             // Turn around the reach from natural to raised, the short way.

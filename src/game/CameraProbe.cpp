@@ -407,6 +407,8 @@ std::atomic<bool> g_hideHead{true};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
 std::atomic<float> g_palmLength{2.0f};  // grip to wrist along the hand, cm
+std::atomic<float> g_liftStart{25.0f};  // wrist bend in degrees (elbow_lift.txt)
+std::atomic<float> g_liftFull{80.0f};
 std::atomic<float> g_palmDepth{3.0f};   // grip to wrist toward the back of the hand, cm
 
 // What the skeleton hook needs to put Jin's hands on the controllers. Positions are
@@ -697,6 +699,8 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
         toModel(poleWorld, guide.natural);
         toModel(raisedWorld, guide.raised);
         toModel(upWorld, guide.up);
+        guide.start = g_liftStart.load(std::memory_order_relaxed) * 0.0174532925f;
+        guide.full = g_liftFull.load(std::memory_order_relaxed) * 0.0174532925f;
         float wrist[3]{};
         if (PoseArmSafely(reinterpret_cast<float*>(joints), count, side, target, guide, wrist,
                           &lift[side])) {
@@ -2764,6 +2768,22 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES;
         if (g_jinArms.exchange(arms) != arms) {
             Log("arms: %s", arms ? "follow the controllers" : "follow the game");
+        }
+        // elbow_lift.txt: "<start> <full>" degrees of wrist bend for the elbow lift.
+        {
+            float start = 25.0f;
+            float full = 80.0f;
+            std::ifstream file(g_dir + L"elbow_lift.txt");
+            float a = 0.0f, b = 0.0f;
+            if (file >> a >> b && a >= 0.0f && b >= a + 5.0f && b <= 180.0f) {
+                start = a;
+                full = b;
+            }
+            const float oldStart = g_liftStart.exchange(start);
+            const float oldFull = g_liftFull.exchange(full);
+            if (oldStart != start || oldFull != full) {
+                Log("arms: elbow lift from %.0f to %.0f degrees of wrist bend", start, full);
+            }
         }
         // hand_offset.txt: "<length> <depth>" in cm from the grip to Jin's wrist.
         {

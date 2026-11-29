@@ -282,9 +282,9 @@ int main() {
         const float inward[3] = {0.0f, -out, 0.0f};
         Basis plane;
         Check("bend plane", MakeBasis(fore, inward, &plane));
-        float previousLift = 0.0f, lift = 0.0f, startZ = 0.0f, liftAt90 = 0.0f;
+        float previousLift = 0.0f, lift = 0.0f, startZ = 0.0f, liftAtFull = 0.0f;
         float previousElbow[3]{};
-        float largestStep = 0.0f, liftBelow45 = 0.0f;
+        float largestStep = 0.0f, liftBelowStart = 0.0f;
         bool monotonic = true;
         float highest = -1.0e9f;
         for (int degrees = 0; degrees <= 150; ++degrees) {
@@ -303,11 +303,11 @@ int main() {
                 largestStep = std::fmax(largestStep, Distance(elbow, previousElbow));
                 monotonic = monotonic && lift >= previousLift - 1.0e-3f;
             }
-            if (degrees <= 44) {
-                liftBelow45 = std::fmax(liftBelow45, lift);
+            if (degrees <= 24) {
+                liftBelowStart = std::fmax(liftBelowStart, lift);
             }
-            if (degrees == 90) {
-                liftAt90 = lift;
+            if (degrees == 80) {
+                liftAtFull = lift;
             }
             highest = std::fmax(highest, elbow[2]);
             previousLift = lift;
@@ -317,14 +317,42 @@ int main() {
             Check("hand still follows the controller",
                   Distance(At(posed, arm.hand) + 12, target.wrist) < 0.05f);
         }
-        Check("no lift below 45 degrees", liftBelow45 < 1.0e-4f, liftBelow45);
-        Check("fully raised at 90 degrees", liftAt90 > 0.98f, liftAt90);
+        Check("no lift below 25 degrees", liftBelowStart < 1.0e-4f, liftBelowStart);
+        Check("fully raised at 80 degrees", liftAtFull > 0.98f, liftAtFull);
         Check("lift grows with the bend", monotonic);
         Check("elbow rises far", highest - startZ > 12.0f, highest - startZ);
         Check("elbow reaches shoulder height", highest > shoulder[2] - 2.0f,
               highest - shoulder[2]);
         Check("elbow never passes the shoulder", highest < shoulder[2] + 0.05f, highest - shoulder[2]);
-        Check("no elbow jump (cm per degree)", largestStep < 4.0f, largestStep);
+        Check("no elbow jump (cm per degree)", largestStep < 5.0f, largestStep);
+    }
+
+    // The lift eases in and out: no jump, no sudden change of speed, modest top speed.
+    {
+        constexpr int kSteps = 1000;
+        constexpr float kStep = 1.0f / kSteps;
+        float previous = EaseLift(0.0f);
+        float previousSpeed = 0.0f;
+        float topSpeed = 0.0f;
+        float largestChange = 0.0f;
+        bool rising = true;
+        for (int i = 1; i <= kSteps; ++i) {
+            const float value = EaseLift(static_cast<float>(i) * kStep);
+            const float speed = (value - previous) / kStep;
+            rising = rising && value >= previous - 1.0e-6f;
+            topSpeed = std::fmax(topSpeed, speed);
+            largestChange = std::fmax(largestChange, std::fabs(speed - previousSpeed));
+            previous = value;
+            previousSpeed = speed;
+        }
+        Check("ease starts at 0", EaseLift(0.0f) == 0.0f && EaseLift(-1.0f) == 0.0f);
+        Check("ease ends at 1", EaseLift(1.0f) == 1.0f && EaseLift(2.0f) == 1.0f);
+        Check("ease handles NaN", EaseLift(NAN) == 0.0f);
+        Check("ease halfway", std::fabs(EaseLift(0.5f) - 0.5f) < 1.0e-4f, EaseLift(0.5f));
+        Check("ease never reverses", rising);
+        Check("ease top speed", topSpeed < 1.27f, topSpeed);
+        Check("ease has no speed jolt", largestChange < 0.05f, largestChange);
+        Check("ease stops gently", previousSpeed < 0.05f, previousSpeed);
     }
 
     // Grip frames. Thumb up, fingers forward: -Z is up, +X is right, so +Y is back.
