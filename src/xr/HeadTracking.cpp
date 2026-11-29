@@ -2725,6 +2725,11 @@ bool PlayerMoving() {
     return (moved != 0 && now - moved <= 100) || (dodged != 0 && now - dodged <= 1000);
 }
 
+bool PlayerPushing() {
+    const uint64_t moved = g_moveTick.load(std::memory_order_relaxed);
+    return moved != 0 && GetTickCount64() - moved <= 100;
+}
+
 bool PlayerDodged() {
     const uint64_t tick = g_dodgeTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 1500;

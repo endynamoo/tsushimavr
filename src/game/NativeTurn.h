@@ -20,6 +20,24 @@ inline bool TurnsWithBody(uint32_t joint) {
 }
 inline constexpr uint32_t kLastJoint = 654;
 
+// Hides Jin by moving his whole skeleton straight down, out of sight. Every joint
+// moves alike, even the ones on the root, so no skin is stretched. Shrinking the joints
+// onto the hips was tried first: in the headset, something stayed visible there, curled
+// up in a ball.
+inline constexpr float kHideDepth = 2000.0f;  // cm
+
+inline bool SinkBody(float* joints, uint32_t count, const float up[3]) {
+    if (count <= kLastJoint || !(std::fabs(nativearms::Dot(up, up) - 1.0f) < 0.02f)) {
+        return false;
+    }
+    for (uint32_t joint = 0; joint < count; ++joint) {
+        for (int i = 0; i < 3; ++i) {
+            joints[joint * 16 + 12 + i] -= up[i] * kHideDepth;
+        }
+    }
+    return true;
+}
+
 // Where a point of the unturned pose, such as the head, is after TurnBody (z is up).
 // The camera needs this: using the unturned head put it off to one side whenever the
 // body was turned, most of all running backward, when he leans the way he moves.
@@ -150,6 +168,7 @@ public:
     float stride() const { return stride_; }         // the feet are placed too
     float travel() const { return travel_; }         // the way he moves, world heading
     float speed() const { return std::hypot(velocity_[0], velocity_[1]); }
+    float fall() const { return -velocity_[2]; }  // downward speed
 
     // `input` is a recent stick push or dodge. `standing` means still, with his feet
     // under him. `upright` is false in a roll: the body still follows, but the game

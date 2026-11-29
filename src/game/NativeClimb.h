@@ -5,30 +5,42 @@
 // Decides when Jin is climbing, so that the game can have his whole body. Pure logic,
 // tested in tests/native_climb_selftest.cpp.
 //
-// Nothing found in Jin's data says "climbing". But he reaches up for a hold, and does
-// not when he jumps. Measured on 2026-11-29 in the game's own pose, over 11 stretches
+// Nothing found in Jin's data says "climbing" a ledge. But he reaches up for a hold,
+// and does not when he jumps. Measured on 2026-11-29 in the game's own pose, over 11 stretches
 // off the ground: in the 4 that rose to a hold, a hand came 27 to 34 cm above his head.
 // In the other 7, it stayed at least 4 cm below.
+//
+// Thatched roofs are different: he stays "on the ground" with his hands low, and the
+// game keeps him facing the roof. They have a field (pawn+0x6C0). On 2026-11-29 it was
+// 1 in all 95 samples on thatch and 0 in all 300 upright ones elsewhere, and 0 in 97
+// off-ground samples of jumps and ledge climbs. Other surfaces may set it too.
 namespace tsv::nativeclimb {
 
 inline constexpr float kReach = 12.0f;  // hand above head, cm: between -4 and 27
 
 class ClimbGate {
 public:
-    bool climbing() const { return climbing_; }
+    bool climbing() const { return climbing_ || surface_; }
     // How much of his body the player has: 1 normally, 0 while climbing.
     float control() const { return control_; }
 
     // `reach` is the higher hand's height above the head in the game's own pose.
-    // `airborne` is off the ground. Anything that cannot be read is not climbing.
-    void Update(bool airborne, float reach, bool riding, float dt) {
+    // `airborne` is off the ground, and `surface` is on thatch. Anything that cannot be
+    // read is not climbing. Leaving thatch ends it at once, so he is the player's again
+    // in a hop off it.
+    void Update(bool airborne, float reach, bool surface, bool riding, float dt) {
         if (riding || !(dt > 0.0f) || dt > 0.5f) {
             if (riding || dt > 0.5f) {  // after a gap (menu, load) it starts again
                 climbing_ = false;
+                surface_ = false;
                 grounded_ = 0.0f;
                 control_ = 1.0f;
             }
             return;
+        }
+        surface_ = surface;
+        if (surface) {
+            climbing_ = false;  // a grab that ended on thatch is over
         }
         if (airborne && reach > kReach) {
             climbing_ = true;
@@ -39,11 +51,11 @@ public:
         if (grounded_ >= kLanded) {
             climbing_ = false;
         }
-        control_ += ((climbing_ ? 0.0f : 1.0f) - control_) *
-                    (1.0f - std::exp(-dt / (climbing_ ? kLetGo : kTakeBack)));
-        if (climbing_ && control_ < 0.005f) {
+        control_ += ((climbing() ? 0.0f : 1.0f) - control_) *
+                    (1.0f - std::exp(-dt / (climbing() ? kLetGo : kTakeBack)));
+        if (climbing() && control_ < 0.005f) {
             control_ = 0.0f;
-        } else if (!climbing_ && control_ > 0.995f) {
+        } else if (!climbing() && control_ > 0.995f) {
             control_ = 1.0f;
         }
     }
@@ -54,8 +66,88 @@ private:
     static constexpr float kTakeBack = 0.15f;
 
     bool climbing_ = false;
+    bool surface_ = false;
     float grounded_ = 0.0f;
     float control_ = 1.0f;
+};
+
+// Decides when to hide Jin's body on thatch. He faces the roof, so a player who looks
+// down behind him looks out through his body (about 180 degrees from the way he faces
+// in many of the readings on 2026-11-29). The gap between the limits stops flicker.
+class HideGate {
+public:
+    // `away` is the angle between the view and the way his body faces, in radians.
+    bool Update(bool surface, float away) {
+        const float size = std::fabs(std::remainder(away, 6.28318531f));
+        // Written so that an angle that cannot be read shows him.
+        hidden_ = surface && size > (hidden_ ? kShow : kHide);
+        return hidden_;
+    }
+
+private:
+    static constexpr float kHide = 1.57079633f;  // 90 degrees
+    static constexpr float kShow = 1.30899694f;  // 75 degrees
+    bool hidden_ = false;
+};
+
+// On a roof this low (cm above the last ground), B is tried instead of A: A jumps 50 to
+// 100 cm up, as much as the whole drop. What B does on thatch has not been measured.
+inline constexpr float kSmallDrop = 150.0f;
+
+// Decides when to press a button for the player, so that Jin hops off thatch instead of
+// climbing down it. In the recording, A on thatch hopped him off 3 times out of 3: up
+// 50 to 100 cm, and down to 139 to 277 cm below. It only does so near the last ground
+// he stood on and at most 3 m above it (see kSmallDrop for the button). That cannot see what is below him: it assumes
+// the ground is about as high there as where he got on.
+class HopGate {
+public:
+    // `pushing` is the left stick. `height` is above the last ground he stood on, and
+    // `away` is how far that is, sideways (cm). Returns true once for each time on thatch.
+    bool Update(bool surface, bool pushing, float fall, float height, float away, float dt) {
+        if (!(dt > 0.0f) || dt > 0.5f) {
+            if (dt > 0.5f) {  // after a gap (menu, load), not until he gets on again
+                used_ = true;
+                descending_ = 0.0f;
+            }
+            return false;
+        }
+        wait_ = std::fmax(0.0f, wait_ - dt);
+        if (!surface) {
+            on_ = 0.0f;
+            descending_ = 0.0f;
+            off_ += dt;
+            if (off_ >= kOff) {
+                used_ = false;
+            }
+            return false;
+        }
+        off_ = 0.0f;
+        on_ += dt;
+        descending_ = pushing && fall > kFalling ? descending_ + dt : 0.0f;
+        // Written so that a height or distance that cannot be read is not safe.
+        const bool safe = height >= 0.0f && height <= kSafe && away >= 0.0f && away <= kNear;
+        if (used_ || wait_ > 0.0f || on_ < kSettled || descending_ < kSure || !safe) {
+            return false;
+        }
+        used_ = true;
+        wait_ = kWait;
+        return true;
+    }
+
+private:
+    static constexpr float kSafe = 300.0f;   // cm
+    static constexpr float kNear = 400.0f;
+    static constexpr float kFalling = 50.0f;  // cm per second; about 110 in the recording
+    static constexpr float kSettled = 0.5f;   // seconds: not while getting on
+    static constexpr float kSure = 0.1f;
+    static constexpr float kOff = 0.3f;
+    static constexpr float kWait = 1.5f;
+
+    bool used_ = false;
+    float on_ = 0.0f;
+    float off_ = 0.0f;
+    float descending_ = 0.0f;
+    float wait_ = 0.0f;
 };
 
 // Decides when Jin is rolling, so that the game can animate his arms. A roll needs a
