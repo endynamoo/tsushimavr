@@ -28,6 +28,10 @@ struct GamepadState {
 bool Start();
 void Stop();
 void Update(const GamepadState& state);
+
+// Presses A or B for the player, long enough for the game to see it.
+void PressA();
+void PressB();
 void PulseAttack();
 void FocusGame();
 

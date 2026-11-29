@@ -101,6 +101,32 @@ int main() {
         Check("nothing changed", posed == rest);
     }
 
+    // Hiding: every joint moves straight down by the same amount, and nothing turns,
+    // shrinks or stretches.
+    for (const float tilt : {0.0f, 0.3f}) {
+        const float tilted[3] = {std::sin(tilt), 0.0f, std::cos(tilt)};
+        std::vector<float> posed = rest;
+        Check("hide accepted", SinkBody(posed.data(), kCount, tilted));
+        for (uint32_t j = 0; j < kCount; ++j) {
+            const float* a = rest.data() + j * 16;
+            const float* b = posed.data() + j * 16;
+            Check("rotation and size kept", std::memcmp(a, b, 48) == 0);
+            for (int i = 0; i < 3; ++i) {
+                Check("moved straight down",
+                      std::fabs(a[12 + i] - tilted[i] * kHideDepth - b[12 + i]) < 1.0e-2f,
+                      b[12 + i]);
+            }
+        }
+    }
+    {
+        std::vector<float> posed = rest;
+        const float notUnit[3] = {0.0f, 0.0f, 2.0f}, bad[3] = {NAN, 0.0f, 1.0f};
+        Check("hide needs a unit up", !SinkBody(posed.data(), kCount, notUnit));
+        Check("and a real one", !SinkBody(posed.data(), kCount, bad));
+        Check("and the whole skeleton", !SinkBody(posed.data(), 654, up));
+        Check("or it changes nothing", posed == rest);
+    }
+
     for (const float fps : {60.0f, 72.0f, 144.0f}) {
         const float dt = 1.0f / fps;
         BodyHeading body;

@@ -32,7 +32,7 @@ int main() {
         float control = 1.0f, largest = 0.0f;
         const auto run = [&](float seconds, bool airborne, float reach) {
             for (int i = 0; i < static_cast<int>(seconds * fps + 0.5f); ++i) {
-                gate.Update(airborne, reach, false, dt);
+                gate.Update(airborne, reach, false, false, dt);
                 largest = std::fmax(largest, std::fabs(gate.control() - control));
                 control = gate.control();
             }
@@ -73,16 +73,121 @@ int main() {
 
         // Riding, gaps and bad readings.
         run(0.5f, true, 30.0f);
-        gate.Update(true, 30.0f, true, dt);
+        gate.Update(true, 30.0f, false, true, dt);
         Check("riding ends it", !gate.climbing() && gate.control() == 1.0f);
         run(0.5f, true, 30.0f);
-        gate.Update(true, -50.0f, false, 2.0f);
+        gate.Update(true, -50.0f, false, false, 2.0f);
         Check("a gap starts again", !gate.climbing() && gate.control() == 1.0f);
-        gate.Update(true, NAN, false, dt);
+        gate.Update(true, NAN, false, false, dt);
         Check("NaN is not a climb", !gate.climbing() && gate.control() == 1.0f);
-        gate.Update(true, 30.0f, false, 0.0f);
-        gate.Update(true, 30.0f, false, NAN);
+        gate.Update(true, 30.0f, false, false, 0.0f);
+        gate.Update(true, 30.0f, false, false, NAN);
         Check("bad time changes nothing", !gate.climbing() && gate.control() == 1.0f);
+    }
+
+    // Thatch: low hands, "on the ground", and the game's from start to finish. A hop
+    // off it is the player's, and a grab that ends on it does not outlast it.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        ClimbGate gate;
+        float control = 1.0f, largest = 0.0f;
+        const auto run = [&](float seconds, bool airborne, float reach, bool thatch) {
+            for (int i = 0; i < static_cast<int>(seconds * fps + 0.5f); ++i) {
+                gate.Update(airborne, reach, thatch, false, dt);
+                largest = std::fmax(largest, std::fabs(gate.control() - control));
+                control = gate.control();
+            }
+        };
+        run(6.0f, false, -40.0f, true);
+        Check("the game has him on thatch", gate.climbing() && control == 0.0f, control);
+        run(0.05f, true, -40.0f, false);
+        Check("a hop off is the player's", !gate.climbing());
+        run(1.2f, true, -40.0f, false);
+        Check("with all of him back", control == 1.0f, control);
+
+        run(0.5f, true, 30.0f, false);
+        Check("a grab", gate.climbing());
+        run(1.0f, false, -40.0f, true);
+        run(0.05f, true, -40.0f, false);
+        Check("a grab onto thatch is over with it", !gate.climbing());
+        Check("thatch control never jumps", largest < 0.3f, largest);
+        run(0.5f, false, -40.0f, true);
+        gate.Update(false, -40.0f, true, true, dt);
+        Check("riding ends it on thatch too", !gate.climbing() && gate.control() == 1.0f);
+    }
+
+    // The hop: once for each time on thatch, only going down, and only where it is safe.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        const auto hops = [&](HopGate& gate, float seconds, bool thatch, bool pushing,
+                              float fall, float height, float away) {
+            int count = 0;
+            for (int i = 0; i < static_cast<int>(seconds * fps + 0.5f); ++i) {
+                count += gate.Update(thatch, pushing, fall, height, away, dt) ? 1 : 0;
+            }
+            return count;
+        };
+        {
+            HopGate gate;
+            Check("not while still", hops(gate, 5.0f, true, false, 0.0f, 100.0f, 50.0f) == 0);
+            Check("not going up", hops(gate, 2.0f, true, true, -120.0f, 100.0f, 50.0f) == 0);
+            Check("not going sideways", hops(gate, 2.0f, true, true, 7.0f, 100.0f, 50.0f) == 0);
+            Check("not without the stick", hops(gate, 2.0f, true, false, 110.0f, 100.0f, 50.0f) == 0);
+            Check("going down hops once", hops(gate, 2.0f, true, true, 110.0f, 100.0f, 50.0f) == 1);
+            Check("and not again on the same roof",
+                  hops(gate, 5.0f, true, true, 110.0f, 100.0f, 50.0f) == 0);
+            hops(gate, 0.1f, false, true, 110.0f, 100.0f, 50.0f);
+            Check("nor after a flicker", hops(gate, 5.0f, true, true, 110.0f, 100.0f, 50.0f) == 0);
+            hops(gate, 1.0f, false, false, 0.0f, 0.0f, 0.0f);
+            Check("but next time, yes", hops(gate, 3.0f, true, true, 110.0f, 100.0f, 50.0f) == 1);
+        }
+        const auto safe = [&](float height, float away) {
+            HopGate gate;
+            return hops(gate, 3.0f, true, true, 110.0f, height, away) == 1;
+        };
+        Check("the recorded hops were safe", safe(283.0f, 100.0f) && safe(117.0f, 0.0f));
+        Check("a short drop is safe", safe(0.0f, 0.0f) && safe(17.0f, 120.0f));
+        Check("too high", !safe(301.0f, 50.0f) && !safe(900.0f, 50.0f));
+        Check("below the last ground is unknown", !safe(-1.0f, 50.0f) && !safe(-338.0f, 50.0f));
+        Check("too far from it", !safe(100.0f, 401.0f) && !safe(100.0f, -1.0f));
+        Check("unreadable is not safe", !safe(NAN, 50.0f) && !safe(100.0f, NAN));
+        {
+            HopGate gate;
+            Check("not while getting on", hops(gate, 0.4f, true, true, 110.0f, 100.0f, 50.0f) == 0);
+            HopGate loaded;
+            loaded.Update(true, true, 110.0f, 100.0f, 50.0f, 2.0f);
+            Check("not right after a menu or load",
+                  hops(loaded, 5.0f, true, true, 110.0f, 100.0f, 50.0f) == 0);
+            HopGate bad;
+            Check("not at an unreadable speed",
+                  hops(bad, 3.0f, true, true, NAN, 100.0f, 50.0f) == 0);
+            Check("bad time does nothing", !bad.Update(true, true, 110.0f, 100.0f, 50.0f, NAN));
+        }
+    }
+
+    // Hiding his body: only on thatch, only looking away from the roof, no flicker.
+    {
+        constexpr float kDeg = 0.0174532925f;
+        for (const float side : {-1.0f, 1.0f}) {
+            HideGate gate;
+            Check("facing the roof shows him", !gate.Update(true, 0.0f));
+            Check("so does looking to the side", !gate.Update(true, side * 85.0f * kDeg));
+            Check("looking away hides him", gate.Update(true, side * 95.0f * kDeg));
+            Check("and behind, across the seam",
+                  gate.Update(true, side * 179.0f * kDeg) &&
+                      gate.Update(true, -side * 179.0f * kDeg) &&
+                      gate.Update(true, side * 190.0f * kDeg));
+            Check("no flicker near the limit", gate.Update(true, side * 85.0f * kDeg) &&
+                                                   gate.Update(true, side * 92.0f * kDeg) &&
+                                                   gate.Update(true, side * 78.0f * kDeg));
+            Check("looking back shows him", !gate.Update(true, side * 70.0f * kDeg));
+            Check("and stays so near the limit", !gate.Update(true, side * 88.0f * kDeg));
+            gate.Update(true, side * 170.0f * kDeg);
+            Check("leaving thatch shows him", !gate.Update(false, side * 170.0f * kDeg));
+            Check("off thatch never hides him", !gate.Update(false, side * 180.0f * kDeg));
+            gate.Update(true, side * 170.0f * kDeg);
+            Check("a bad angle shows him", !gate.Update(true, NAN));
+        }
     }
 
     // Rolls: a dodge, speed and low hips together, and nothing less.
@@ -144,7 +249,7 @@ int main() {
         for (int i = 0; i < static_cast<int>(1.5f * fps); ++i) {
             const float t = static_cast<float>(i) * dt;
             const bool hold = t >= 0.4f;  // he grabs a hold in mid-roll
-            climbed.Update(hold, hold ? 30.0f : -50.0f, false, dt);
+            climbed.Update(hold, hold ? 30.0f : -50.0f, false, false, dt);
             rolled.Update(t < 0.4f, t < 0.45f ? 30.0f : 90.0f, 700.0f, false, dt);
             const float now = std::fmin(climbed.control(), rolled.control());
             jump = std::fmax(jump, std::fabs(now - last));

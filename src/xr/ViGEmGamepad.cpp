@@ -168,6 +168,19 @@ void Stop() {
     }
 }
 
+namespace {
+std::atomic<uint64_t> g_pressAUntil{0};
+std::atomic<uint64_t> g_pressBUntil{0};
+}  // namespace
+
+void PressA() {
+    g_pressAUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
+}
+
+void PressB() {
+    g_pressBUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
+}
+
 void Update(const GamepadState& state) {
     if (!g_client || !g_pad) {
         return;
@@ -175,6 +188,12 @@ void Update(const GamepadState& state) {
     GamepadState effective = state;
     if (g_attackPulse.exchange(false, std::memory_order_relaxed)) {
         effective.x = true;
+    }
+    if (GetTickCount64() < g_pressAUntil.load(std::memory_order_relaxed)) {
+        effective.a = true;
+    }
+    if (GetTickCount64() < g_pressBUntil.load(std::memory_order_relaxed)) {
+        effective.b = true;
     }
     static GamepadState previous{};
     if (effective.a && !previous.a) Log("input: A pressed");

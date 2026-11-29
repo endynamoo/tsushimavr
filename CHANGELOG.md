@@ -111,6 +111,24 @@ has releases.
   hand more than 12 cm above his head in the game's own pose, while off the ground.
   In one session, it was 27-34 cm above in 4 rises to a hold, and at least 4 cm
   below in 7 other stretches. It ends after 0.4 seconds on the ground.
+- **Thatched roofs:** `pawn+0x6C0` is 1 on thatch. It was 1 in all 95 samples there,
+  and 0 in all 300 upright ones elsewhere and 97 off-ground ones (jumps and ledge
+  climbs). Four short climbs in another recording also set it, and their surface is
+  not known.
+  - The game has his body on thatch. The climbing signal missed it, because his hands
+    stay low and he counts as on the ground. The mod turned him up to 166 degrees to
+    the view as if he were standing, then swung him back as he climbed down, which
+    looked like a flip.
+  - **Hop instead of climbing down:** the mod presses a button once each time he is on
+    thatch, when the player starts down. It needs to be within 4 m (sideways) of the
+    last ground he stood on and 0-3 m above it. Up to 1.5 m it presses B, for a small
+    drop, because A jumps 50-100 cm up. Above that it presses A. Higher up, the game
+    climbs down as usual. `no_thatch_hop.txt` turns this off.
+  - **Hidden body:** he faces the roof, so a player looking down behind him looked out
+    through his body. It is hidden when the view is more than 90 degrees from the
+    roof, and shown again under 75. The whole skeleton moves 20 m down. Shrinking it
+    onto the hips left something there, curled up in a ball. `no_thatch_hide.txt`
+    turns this off.
 - **Rolls:** the game has Jin's arms in a roll, which needs a recent dodge press,
   speed and low hips together. A roll that turns into a climb does not give the arms
   back in between.

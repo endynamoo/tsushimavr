@@ -40,6 +40,8 @@ runtimes are untested):
   foot, and his body is kept centred under the camera. Your own lean bends his spine.
 - **Climbing and rolls:** the game animates his whole body while he climbs, and his
   arms while he rolls.
+- **Thatched roofs:** his body is hidden while you look away from the roof. When you
+  start climbing down a low one, the mod presses a button so he drops or hops off.
 - **Crouching:** when you crouch while Jin stands still on foot, his body goes down
   and his knees bend over planted feet. This is off while riding.
 - **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
@@ -63,8 +65,10 @@ runtimes are untested):
 - Climbing is recognised by Jin reaching above his head while off the ground, which
   comes from a small number of climbs. Perching on a roof edge is not recognised, so
   his body can still turn there.
-- Climbing down from a roof or a small ledge can play an animation that flips Jin
-  around, and you can then see inside him for a moment.
+- The hop off thatch cannot see what is below. It happens only within 4 m (sideways)
+  of the last ground he stood on and at most 3 m above it, and assumes the ground
+  below is about as high. Other surfaces may count as thatch, though none did in the
+  headset test. His shadow disappears while his body is hidden.
 - The horse turns around when you pull back, instead of backing up.
 - Hiding Jin's head also hides it, and any headgear, in his shadow.
 - Outside climbs and rolls, Jin's arms ignore the game's arm animations, so button
@@ -201,6 +205,8 @@ second, with no restart. Delete a file to return to the default.
 | `no_square.txt` | Keep only the sideways stance |
 | `no_reach_buffer.txt` | Do not stretch Jin's arms |
 | `no_climb_release.txt` | Keep the player's pose while climbing |
+| `no_thatch_hop.txt` | Climb down thatch as the game does, without the hop |
+| `no_thatch_hide.txt` | Always show Jin's body on thatch |
 | `no_roll_release.txt` | Keep the player's arms in rolls |
 | `no_pair_hold.txt` | Let Jin move between the two eyes' images |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |

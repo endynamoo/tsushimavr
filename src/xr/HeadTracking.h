@@ -38,6 +38,9 @@ bool PlayerTurning();
 // True while the player pushes the left stick, and for a second after B (dodge).
 bool PlayerMoving();
 
+// True while the player pushes the left stick.
+bool PlayerPushing();
+
 // True for 1.5 s after B (dodge, and roll when pressed twice).
 bool PlayerDodged();
 

@@ -47,6 +47,7 @@
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
+#include "xr/ViGEmGamepad.h"
 
 namespace tsv::camera {
 namespace {
@@ -363,6 +364,8 @@ constexpr uint32_t kPawnMount = 0xAE8;
 // 3 best fits "feet off the ground" (climbing, but also any jump), and 2 the rest, so
 // this alone cannot tell climbing: see NativeClimb.h. Compared live on 2026-11-29.
 constexpr uint32_t kPawnAirborne = 0xA80;
+// 1 on a thatched roof, 0 elsewhere. Compared live on 2026-11-29 (see NativeClimb.h).
+constexpr uint32_t kPawnThatch = 0x6C0;
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
 // The skull and hair follow joint 17, not joint 18. Checked on screen on 2026-11-29
@@ -445,6 +448,8 @@ std::atomic<bool> g_squareOn{true};     // no_square.txt turns it off
 std::atomic<bool> g_reachBuffer{true};  // no_reach_buffer.txt turns it off
 std::atomic<bool> g_climbRelease{true};  // no_climb_release.txt turns it off
 std::atomic<bool> g_rollRelease{true};   // no_roll_release.txt turns it off
+std::atomic<bool> g_thatchHop{true};     // no_thatch_hop.txt turns it off
+std::atomic<bool> g_thatchHide{true};    // no_thatch_hide.txt turns it off
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
 // How upright he is kept, 0 to 1. The camera and the pose use the same value.
@@ -849,6 +854,7 @@ struct Stance {
     float stride = 0.0f;  // 1 while the player walks him
     float upright = 0.0f;  // how upright he is kept
     float control = 1.0f;  // how much of his arms and lean the player has
+    bool hidden = false;   // on thatch, looking away from the roof
 };
 
 // Hips near standing height. A roll brings them much lower.
@@ -877,6 +883,13 @@ bool SquareChestSafely(float* joints, uint32_t count, float turn, float amount,
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+bool HeroOnThatch() {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, value = 0;
+    return pawn && ReadPointer(pawn, &vtable) && vtable == g_mainImageBase + kHeroVtable &&
+           ReadPointer(pawn + kPawnThatch, &value) && static_cast<uint32_t>(value) == 1;
 }
 
 bool HeroAirborne() {
@@ -1017,6 +1030,8 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         static nativeclimb::ClimbGate climb;
         static nativeclimb::RollGate roll;
         static float heldControl = 1.0f;
+        static nativeclimb::HideGate hide;
+        static bool heldHidden = false;
         static float heldUpright = 0.0f;
         static float heldStride = 0.0f;
         static bool heldFollow = false;
@@ -1036,11 +1051,14 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             held = still.Update(root, feet && riding == 0, dt);
             const bool wasClimbing = climb.climbing();
             const float above = HandAboveHead(matrices, count);
-            climb.Update(HeroAirborne() && g_climbRelease.load(std::memory_order_relaxed),
-                         above, riding != 0, dt);
+            const bool airborne = HeroAirborne();
+            const bool thatch = HeroOnThatch();
+            const bool release = g_climbRelease.load(std::memory_order_relaxed);
+            climb.Update(airborne && release, above, thatch && release, riding != 0, dt);
             if (climb.climbing() != wasClimbing) {
-                Log("climb: %s (hand %.0f cm above the head)",
-                    climb.climbing() ? "START, the game has his body" : "END", above);
+                Log("climb: %s (%shand %.0f cm above the head)",
+                    climb.climbing() ? "START, the game has his body" : "END",
+                    thatch ? "thatch, " : "", above);
             }
             const bool standing =
                 feet && riding == 0 && held > 0.5f && !climb.climbing();
@@ -1053,6 +1071,49 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                                    : standing       ? nativeturn::BodyMode::Standing
                                                     : nativeturn::BodyMode::Game,
                                    riding != 0, dt);
+            // Thatch: the last ordinary ground decides whether a hop is safe.
+            static float ground[3] = {};
+            static bool haveGround = false;
+            if (riding != 0 || dt > 0.5f) {
+                haveGround = false;
+            } else if (!airborne && !thatch && feet) {
+                for (int i = 0; i < 3; ++i) {
+                    ground[i] = root[i];
+                }
+                haveGround = true;
+            }
+            const float height = haveGround ? root[2] - ground[2] : -1.0f;
+            const float away =
+                haveGround ? std::hypot(root[0] - ground[0], root[1] - ground[1]) : -1.0f;
+            static nativeclimb::HopGate hop;
+            if (hop.Update(thatch && riding == 0 &&
+                               g_thatchHop.load(std::memory_order_relaxed),
+                           xr::PlayerPushing(), walk.fall(), height, away, dt)) {
+                const bool small = height <= nativeclimb::kSmallDrop;
+                if (small) {
+                    input::PressB();
+                } else {
+                    input::PressA();
+                }
+                Log("thatch: HOP, pressed %s (%.0f cm above the last ground, %.0f cm away, "
+                    "going down at %.0f cm/s)",
+                    small ? "B" : "A", height, away, walk.fall());
+            }
+            const float awayFromRoof = cameramath::WrapRadians(frame.gaze - rootHeading);
+            const bool wasHidden = heldHidden;
+            heldHidden = hide.Update(thatch && riding == 0 &&
+                                         g_thatchHide.load(std::memory_order_relaxed),
+                                     awayFromRoof);
+            if (heldHidden != wasHidden) {
+                Log("thatch: body %s (view %.0f deg from the roof)",
+                    heldHidden ? "HIDDEN" : "shown", awayFromRoof * 57.2957795f);
+            }
+            static bool wasThatch = false;
+            if (thatch != wasThatch) {
+                wasThatch = thatch;
+                Log("thatch: %s (%.0f cm above the last ground, %.0f cm away)",
+                    thatch ? "ON" : "OFF", height, away);
+            }
             heldStride = walk.stride();
             const bool wasRolling = roll.rolling();
             const float hipsHeight = HipsHeight(matrices, count);
@@ -1079,6 +1140,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         stance.stride = heldStride;
         stance.upright = heldUpright;
         stance.control = heldControl;
+        stance.hidden = heldHidden;
         speed = heldSpeed;
         travel = heldTravel - rootHeading;
         follow = heldFollow;
@@ -1409,6 +1471,24 @@ void KeepLeftPose(uintptr_t job, uintptr_t joints) {
     }
 }
 
+bool SinkBodySafely(float* joints, uint32_t count, const float up[3]) {
+    __try {
+        return nativeturn::SinkBody(joints, count, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Moves his whole body out of sight. The camera's head position was saved before this.
+void HideBody(uintptr_t job, uintptr_t joints, uint32_t count) {
+    float world[16]{};  // Jin's root: rows forward, left, up, position
+    if (!ReadFloats(job, world, 16)) {
+        return;
+    }
+    const float up[3] = {world[2], world[6], world[10]};  // world up in his root frame
+    SinkBodySafely(reinterpret_cast<float*>(joints), count, up);
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -1446,10 +1526,12 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;  // already has every edit, including the hidden head
     }
     const HandFrame frame = SampleHands();  // one sample for the spine and the arms
+    bool hidden = false;
     if (g_bodyFollow.load(std::memory_order_relaxed)) {
         float drop = 0.0f;
         float up[3]{}, root[3]{};
         const Stance stance = TurnJin(job, joints, count, frame);
+        hidden = stance.hidden;
         if (PoseJinSpine(job, joints, count, frame, stance.turn, stance.stride,
                          stance.control, &drop, up, root) &&
             g_legFollow.load(std::memory_order_relaxed)) {
@@ -1468,6 +1550,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
         Log("camlock: collapsing jin's head joints in the model-space pose (check on "
             "screen)");
+    }
+    if (hidden) {
+        HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(job, joints);
 }
@@ -3519,6 +3604,18 @@ void ControlThread() {
                             INVALID_FILE_ATTRIBUTES;
         if (g_walkTurn.exchange(walkOn) != walkOn) {
             Log("turn: facing the view while walking %s", walkOn ? "on" : "off");
+        }
+        // no_thatch_hide.txt always shows his body on thatch.
+        const bool hideOn = GetFileAttributesW((g_dir + L"no_thatch_hide.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_thatchHide.exchange(hideOn) != hideOn) {
+            Log("thatch: hiding %s", hideOn ? "on" : "off");
+        }
+        // no_thatch_hop.txt leaves climbing down thatch to the game.
+        const bool hopOn = GetFileAttributesW((g_dir + L"no_thatch_hop.txt").c_str()) ==
+                           INVALID_FILE_ATTRIBUTES;
+        if (g_thatchHop.exchange(hopOn) != hopOn) {
+            Log("thatch: hop %s", hopOn ? "on" : "off");
         }
         // no_roll_release.txt keeps the player's arms in a roll.
         const bool rollOn = GetFileAttributesW((g_dir + L"no_roll_release.txt").c_str()) ==
