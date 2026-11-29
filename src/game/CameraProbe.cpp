@@ -349,6 +349,12 @@ constexpr uint32_t kHeroVtable = 0x1202ED0;
 constexpr uint32_t kPawnPosition = 0x180;  // row 3 of the root matrix at +0x150
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
+constexpr uint32_t kChestJoint = 10;
+// Joints 19-483 hang below the head joint (face, eyes, hair). Some of their
+// geometry ignores the collapse and only moves, so it is moved out of sight.
+constexpr uint32_t kFirstFaceJoint = 19;
+constexpr uint32_t kLastFaceJoint = 483;
+constexpr float kBuryDepthCm = 1000.0f;
 // Parent of the head. Joints 484-493 also hang from it, 3-9 cm from the head, and
 // are collapsed with it. The neck joint itself stays; the arms branch off joint 10.
 constexpr uint32_t kNeckJoint = 17;
@@ -400,7 +406,7 @@ std::atomic<bool> g_fillView{true};
 std::atomic<bool> g_hideHead{true};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
-std::atomic<float> g_palmLength{7.0f};  // grip to wrist along the hand, cm
+std::atomic<float> g_palmLength{2.0f};  // grip to wrist along the hand, cm
 std::atomic<float> g_palmDepth{3.0f};   // grip to wrist toward the back of the hand, cm
 
 // What the skeleton hook needs to put Jin's hands on the controllers. Positions are
@@ -430,6 +436,16 @@ std::atomic<uint32_t> g_heroPaletteNext{0};
 std::vector<uint32_t> g_headJoints;
 std::atomic<bool> g_headJointsReady{false};
 std::atomic<uint64_t> g_headHidden{0};
+
+// Jin's head relative to his root (game axes, cm), read from each pose BEFORE the
+// head joints are edited. The camera anchor must use this: the skeleton the game
+// publishes afterwards has the edited head joint.
+struct HeadOffset {
+    uint64_t tick = 0;
+    float value[3] = {};
+};
+std::mutex g_headOffsetMutex;
+HeadOffset g_headOffset;
 std::atomic<uint64_t> g_cameraCount{0};
 
 // Recent camera states keyed by the number of frames presented when they were
@@ -510,12 +526,14 @@ void PrepareHeadJoints() {
     g_headJointsReady.store(true, std::memory_order_release);
 }
 
-// Collapses the head joints onto the head position, so their triangles become
-// degenerate. The head position itself stays readable for the camera anchor.
+// Collapses the head joint and its neighbours onto the chest joint, which keeps the
+// neck skin short, and the face and hair joints onto one point far underground.
+// Vertices that blend the two groups lie on a single line, so their triangles have
+// no area.
 bool CollapseHead(uintptr_t joints, uint32_t count) {
     __try {
-        const float* head = reinterpret_cast<const float*>(joints + kHeadJoint * 0x40);
-        const float position[3] = {head[12], head[13], head[14]};
+        const float* chest = reinterpret_cast<const float*>(joints + kChestJoint * 0x40);
+        const float position[3] = {chest[12], chest[13], chest[14]};
         for (const uint32_t joint : g_headJoints) {
             if (joint >= count) {
                 continue;
@@ -529,6 +547,9 @@ bool CollapseHead(uintptr_t joints, uint32_t count) {
             for (int i = 0; i < 3; ++i) {
                 m[12 + i] = position[i];
             }
+            if (joint >= kFirstFaceJoint && joint <= kLastFaceJoint) {
+                m[14] -= kBuryDepthCm;  // model space: +Z is up from Jin's root
+            }
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -537,8 +558,9 @@ bool CollapseHead(uintptr_t joints, uint32_t count) {
 }
 
 
-// On-screen check of the edit point: pose_test.txt containing 1 raises every joint
-// of Jin's skeleton by 1 m, with any camera. The counters prove that the edit ran;
+// On-screen checks (pose_test.txt). 1 raises every joint of Jin's skeleton by 1 m,
+// with any camera. 2 does it only for poses that SampleHands assigns to the right
+// eye: in stereo, Jin must move in the right image only. The counters prove that the edit ran;
 // only a picture proves that it is drawn.
 constexpr float kPoseTestRaiseCm = 100.0f;
 std::atomic<int> g_poseTest{0};
@@ -573,10 +595,10 @@ bool RaiseJoints(uintptr_t matrices, uint32_t count) {
 
 
 bool PoseArmSafely(float* joints, uint32_t count, int side,
-                   const nativearms::HandTarget& target, const float pole[3],
-                   float wrist[3]) {
+                   const nativearms::HandTarget& target,
+                   const nativearms::ElbowGuide& guide, float wrist[3], float* lift) {
     __try {
-        if (!nativearms::PoseArm(joints, count, side, target, pole)) {
+        if (!nativearms::PoseArm(joints, count, side, target, guide, lift)) {
             return false;
         }
         const float* hand = joints + nativearms::kArms[side].hand * 16;
@@ -592,12 +614,16 @@ bool PoseArmSafely(float* joints, uint32_t count, int side,
 // The game builds Jin's skeleton just BEFORE the camera update of the same frame
 // (measured 2026-11-29: about one frame after the previous camera update). So when
 // the last update was the left eye, this skeleton belongs to the right eye's image
-// and must reuse the left one's sample; otherwise it starts a new image or pair.
+// must reuse the left one's sample; otherwise it starts a new image or pair.
+bool NextImageIsRightEye() {
+    return g_cameraEye.load(std::memory_order_relaxed) == 0;
+}
+
 HandFrame SampleHands() {
     static HandFrame held;  // guarded by g_handMutex
     std::lock_guard lock(g_handMutex);
     const uint64_t now = GetTickCount64();
-    const bool rightEye = g_cameraEye.load(std::memory_order_relaxed) == 0;
+    const bool rightEye = NextImageIsRightEye();
     if (rightEye && held.tick && now - held.tick <= 50) {
         return held;
     }
@@ -632,6 +658,7 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
     const float sn = std::sin(frame.heading);
     int posed[2] = {0, 0};
     float error[2] = {0.0f, 0.0f};
+    float lift[2] = {0.0f, 0.0f};
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -659,14 +686,21 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
             side, grip, axes[0], axes[1], axes[2],
             g_palmLength.load(std::memory_order_relaxed),
             g_palmDepth.load(std::memory_order_relaxed));
-        // Elbows point down, a little back and outward. Forward is (c, sn), left is
-        // (-sn, c).
-        const float out = side == 0 ? 0.30f : -0.30f;
-        const float poleWorld[3] = {-0.45f * c - out * sn, -0.45f * sn + out * c, -0.75f};
-        float pole[3];
-        toModel(poleWorld, pole);
+        // Elbows point down and outward, and a little back. Forward is (c, sn), left
+        // is (-sn, c). In the headset an outward weight of 0.30 was too far inward.
+        const float out = side == 0 ? 0.70f : -0.70f;
+        const float poleWorld[3] = {-0.30f * c - out * sn, -0.30f * sn + out * c, -0.65f};
+        // A fully raised elbow points straight out to the side.
+        const float sideways = side == 0 ? 1.0f : -1.0f;
+        const float raisedWorld[3] = {-sideways * sn, sideways * c, 0.0f};
+        const float upWorld[3] = {0.0f, 0.0f, 1.0f};
+        nativearms::ElbowGuide guide;
+        toModel(poleWorld, guide.natural);
+        toModel(raisedWorld, guide.raised);
+        toModel(upWorld, guide.up);
         float wrist[3]{};
-        if (PoseArmSafely(reinterpret_cast<float*>(joints), count, side, target, pole, wrist)) {
+        if (PoseArmSafely(reinterpret_cast<float*>(joints), count, side, target, guide, wrist,
+                          &lift[side])) {
             posed[side] = 1;
             const float d[3] = {wrist[0] - target.wrist[0], wrist[1] - target.wrist[1],
                                 wrist[2] - target.wrist[2]};
@@ -685,13 +719,33 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count) {
         const double sinceCamera =
             static_cast<double>(time.QuadPart - g_cameraQpc.load(std::memory_order_relaxed)) *
             1000.0 / static_cast<double>(frequency.QuadPart);
-        Log("arms: tracked=%d/%d posed=%d/%d wrist error=%.1f/%.1f cm, %.2f ms after the "
-            "camera update for eye %d",
+        Log("arms: tracked=%d/%d posed=%d/%d wrist error=%.1f/%.1f cm elbow lift=%.0f/%.0f%%, "
+            "%.2f ms after the camera update for eye %d",
             frame.valid[0] ? 1 : 0, frame.valid[1] ? 1 : 0, posed[0], posed[1], error[0],
-            error[1], sinceCamera, g_cameraEye.load(std::memory_order_relaxed));
+            error[1], lift[0] * 100.0f, lift[1] * 100.0f, sinceCamera, g_cameraEye.load(std::memory_order_relaxed));
     }
 }
 
+
+// `joints` is the unedited model-space pose; `job` starts with the root matrix.
+void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
+    float world[16]{};
+    float head[3]{};
+    if (!ReadFloats(job, world, 16) ||
+        !ReadFloats(joints + kHeadJoint * 0x40 + 0x30, head, 3)) {
+        return;
+    }
+    HeadOffset offset;
+    offset.tick = GetTickCount64();
+    for (int i = 0; i < 3; ++i) {
+        offset.value[i] = head[0] * world[i] + head[1] * world[4 + i] + head[2] * world[8 + i];
+        if (!std::isfinite(offset.value[i])) {
+            return;
+        }
+    }
+    std::lock_guard lock(g_headOffsetMutex);
+    g_headOffset = offset;
+}
 
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
@@ -707,7 +761,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (count != kHeroJoints) {
         return;
     }
-    if (g_poseTest.load(std::memory_order_relaxed)) {
+    PublishHeadOffset(job, joints);  // before any edit
+    const int poseTest = g_poseTest.load(std::memory_order_relaxed);
+    if (poseTest == 1 || (poseTest == 2 && NextImageIsRightEye())) {
         if (RaiseJoints(joints, count)) {
             g_poseTestEdits.fetch_add(1, std::memory_order_relaxed);
         } else {
@@ -742,6 +798,17 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3]) {
         !ReadFloats(palette + 0x30, root, 3) ||
         !ReadFloats(palette + (kHeadJoint + 1) * 0x40 + 0x30, head, 3)) {
         return false;
+    }
+    {
+        std::lock_guard lock(g_headOffsetMutex);
+        if (g_headOffset.tick && GetTickCount64() - g_headOffset.tick <= 250) {
+            for (int i = 0; i < 3; ++i) {
+                head[i] = root[i] + g_headOffset.value[i];
+            }
+        } else if (g_headHidden.load(std::memory_order_relaxed) != 0 &&
+                   g_hideHead.load(std::memory_order_relaxed)) {
+            return false;  // the published head joint may be an edited one
+        }
     }
     float headDistance = 0.0f;
     float rootDistance = 0.0f;
@@ -2665,10 +2732,10 @@ void ControlThread() {
         if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {
             xr::RequestRecenter();
         }
-        // pose_test.txt containing 1 runs the on-screen check above.
+        // pose_test.txt containing 1 or 2 runs the on-screen checks above.
         {
             const int requested = static_cast<int>(ReadFloatFile(g_dir + L"pose_test.txt"));
-            const int mode = requested == 1 ? 1 : 0;
+            const int mode = requested == 1 || requested == 2 ? requested : 0;
             const int previous = g_poseTest.exchange(mode);
             if (previous != mode) {
                 Log("posetest: mode %d -> %d, edits=%llu failed=%llu", previous, mode,
@@ -2684,7 +2751,7 @@ void ControlThread() {
         }
         // hand_offset.txt: "<length> <depth>" in cm from the grip to Jin's wrist.
         {
-            float length = 7.0f;
+            float length = 2.0f;
             float depth = 3.0f;
             std::ifstream file(g_dir + L"hand_offset.txt");
             float a = 0.0f, b = 0.0f;

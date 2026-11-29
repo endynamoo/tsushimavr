@@ -152,7 +152,9 @@ int main() {
     for (int side = 0; side < 2; ++side) {
         const ArmJoints& arm = kArms[side];
         const float out = side == 0 ? 1.0f : -1.0f;
-        const float pole[3] = {-0.45f, 0.30f * out, -0.75f};
+        const ElbowGuide pole = {{-0.30f, 0.70f * out, -0.65f},
+                                 {0.0f, out, 0.0f},
+                                 {0.0f, 0.0f, 1.0f}};
         const float* shoulder = rest.data() + arm.upper * 16 + 12;
         for (const float radius : {2.0f, 20.0f, 35.0f, 50.0f, 80.0f}) {
             for (int yaw = 0; yaw < 12; ++yaw) {
@@ -175,6 +177,17 @@ int main() {
                     const float* f = At(posed, arm.forearm);
                     const float* h = At(posed, arm.hand);
                     Check("shoulder fixed", Distance(u + 12, shoulder) < 1.0e-3f);
+                    {
+                        // The elbow never rises above the shoulder-to-wrist line.
+                        float line[3], toElbow[3];
+                        for (int i = 0; i < 3; ++i) {
+                            line[i] = h[12 + i] - u[12 + i];
+                            toElbow[i] = f[12 + i] - u[12 + i];
+                        }
+                        Normalize(line);
+                        const float above = toElbow[2] - line[2] * Dot(toElbow, line);
+                        Check("elbow stays in the bottom half", above < 0.05f, above);
+                    }
                     Check("upper length",
                           std::fabs(Distance(u + 12, f + 12) -
                                     Distance(shoulder, rest.data() + arm.forearm * 16 + 12)) <
@@ -215,21 +228,100 @@ int main() {
         const ArmJoints& arm = kArms[side];
         const float sign = side == 0 ? 1.0f : -1.0f;
         HandTarget same{};
-        float pole[3];
+        ElbowGuide guide = {};  // no up vector: the bottom-half limit is off here
         for (int i = 0; i < 3; ++i) {
             const float* h = rest.data() + arm.hand * 16;
             same.wrist[i] = h[12 + i];
             same.fingers[i] = sign * h[i];
             same.thumb[i] = -sign * h[8 + i];
-            pole[i] = rest[arm.forearm * 16 + 12 + i] - rest[arm.upper * 16 + 12 + i];
+            guide.natural[i] = rest[arm.forearm * 16 + 12 + i] - rest[arm.upper * 16 + 12 + i];
         }
         std::vector<float> posed = rest;
-        Check("identity solves", PoseArm(posed.data(), kCount, side, same, pole));
+        Check("identity solves", PoseArm(posed.data(), kCount, side, same, guide));
         float worst = 0.0f;
         for (uint32_t j = arm.upper; j <= arm.last; ++j) {
             worst = std::fmax(worst, Distance(At(posed, j) + 12, rest.data() + j * 16 + 12));
         }
         Check("identity keeps the pose", worst < 0.5f, worst);
+    }
+
+    // Elbow raise ("chicken flap"): hand in front of the chest, turned step by step
+    // from in line with the natural forearm toward pointing inward.
+    for (int side = 0; side < 2; ++side) {
+        const ArmJoints& arm = kArms[side];
+        const float out = side == 0 ? 1.0f : -1.0f;
+        const ElbowGuide guide = {{-0.30f, 0.70f * out, -0.65f},
+                                  {0.0f, out, 0.0f},
+                                  {0.0f, 0.0f, 1.0f}};
+        const float* shoulder = rest.data() + arm.upper * 16 + 12;
+        HandTarget target{};
+        target.wrist[0] = shoulder[0] + 24.0f;
+        target.wrist[1] = shoulder[1] - 6.0f * out;
+        target.wrist[2] = shoulder[2] - 16.0f;
+
+        // The natural forearm direction, from a solve whose hand is in line with it.
+        float fore[3] = {1.0f, 0.0f, 0.0f};
+        for (int pass = 0; pass < 8; ++pass) {
+            for (int i = 0; i < 3; ++i) {
+                target.fingers[i] = fore[i];
+            }
+            const float thumbHint[3] = {0.1f, 0.2f, 1.0f};
+            for (int i = 0; i < 3; ++i) {
+                target.thumb[i] = thumbHint[i];
+            }
+            std::vector<float> posed = rest;
+            Check("natural solve", PoseArm(posed.data(), kCount, side, target, guide));
+            for (int i = 0; i < 3; ++i) {
+                fore[i] = At(posed, arm.hand)[12 + i] - At(posed, arm.forearm)[12 + i];
+            }
+            Normalize(fore);
+        }
+
+        // Bend inward, in the plane of the forearm and the inward direction.
+        const float inward[3] = {0.0f, -out, 0.0f};
+        Basis plane;
+        Check("bend plane", MakeBasis(fore, inward, &plane));
+        float previousLift = 0.0f, lift = 0.0f, startZ = 0.0f, liftAt90 = 0.0f;
+        float previousElbow[3]{};
+        float largestStep = 0.0f, liftBelow45 = 0.0f;
+        bool monotonic = true;
+        float highest = -1.0e9f;
+        for (int degrees = 0; degrees <= 150; ++degrees) {
+            const float angle = static_cast<float>(degrees) * 0.0174532925f;
+            for (int i = 0; i < 3; ++i) {
+                target.fingers[i] = plane.row[0][i] * std::cos(angle) +
+                                    plane.row[1][i] * std::sin(angle);
+                target.thumb[i] = plane.row[2][i];
+            }
+            std::vector<float> posed = rest;
+            Check("flap solve", PoseArm(posed.data(), kCount, side, target, guide, &lift));
+            const float* elbow = At(posed, arm.forearm) + 12;
+            if (degrees == 0) {
+                startZ = elbow[2];
+            } else {
+                largestStep = std::fmax(largestStep, Distance(elbow, previousElbow));
+                monotonic = monotonic && lift >= previousLift - 1.0e-3f;
+            }
+            if (degrees <= 44) {
+                liftBelow45 = std::fmax(liftBelow45, lift);
+            }
+            if (degrees == 90) {
+                liftAt90 = lift;
+            }
+            highest = std::fmax(highest, elbow[2]);
+            previousLift = lift;
+            for (int i = 0; i < 3; ++i) {
+                previousElbow[i] = elbow[i];
+            }
+            Check("hand still follows the controller",
+                  Distance(At(posed, arm.hand) + 12, target.wrist) < 0.05f);
+        }
+        Check("no lift below 45 degrees", liftBelow45 < 1.0e-4f, liftBelow45);
+        Check("fully raised at 90 degrees", liftAt90 > 0.98f, liftAt90);
+        Check("lift grows with the bend", monotonic);
+        Check("elbow visibly rises", highest - startZ > 5.0f, highest - startZ);
+        Check("elbow stays below the shoulder", highest < shoulder[2], highest - shoulder[2]);
+        Check("no elbow jump (cm per degree)", largestStep < 3.0f, largestStep);
     }
 
     // Grip frames. Thumb up, fingers forward: -Z is up, +X is right, so +Y is back.
@@ -259,7 +351,8 @@ int main() {
         target.wrist[0] = 30.0f;
         target.wrist[2] = 120.0f;
         target.fingers[0] = target.thumb[2] = 1.0f;
-        const float pole[3] = {0.0f, 0.0f, -1.0f};
+        const ElbowGuide pole = {
+            {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
         Check("wrong bone length refused", !PoseArm(broken.data(), kCount, 0, target, pole));
         Check("refusal changes nothing", broken == copy);
         std::vector<float> fine = rest;

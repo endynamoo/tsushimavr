@@ -31,6 +31,20 @@ struct HandTarget {
     float thumb[3];
 };
 
+// Where the elbow may go. Controllers cannot see elbows, so the bend between the
+// forearm and the hand decides: up to 45 degrees the elbow stays natural, from 45
+// to 90 it moves smoothly to `raised`, and it always stays in the bottom half of
+// its circle (within 90 degrees of straight down). Full lift at 135 degrees was
+// too low in the headset: real wrists do not bend that far.
+struct ElbowGuide {
+    float natural[3];  // roughly where a relaxed elbow points
+    float raised[3];   // where a fully raised elbow points: straight out to the side
+    float up[3];       // unit vector
+};
+inline constexpr float kFlapStart = 0.785398163f;  // 45 degrees of wrist bend
+inline constexpr float kFlapFull = 1.57079633f;    // 90 degrees
+inline constexpr float kFlapBenefit = 0.35f;       // radians of relief for full effect
+
 struct Basis {
     float row[3][3];
 };
@@ -123,11 +137,47 @@ inline HandTarget TargetFromGrip(int side, const float gripPosition[3], const fl
     return target;
 }
 
+// Unit elbow direction: `pole` made perpendicular to `reach`, then kept out of the
+// upper half of the elbow's circle. False when pole and reach line up.
+inline bool ElbowDirection(const float pole[3], const float reach[3], const float up[3],
+                           float out[3]) {
+    const float along = Dot(pole, reach);
+    for (int i = 0; i < 3; ++i) {
+        out[i] = pole[i] - reach[i] * along;
+    }
+    if (!(Dot(out, out) > 1.0e-4f * Dot(pole, pole)) || !Normalize(out)) {
+        return false;
+    }
+    if (Dot(out, up) > 0.0f) {
+        // The nearest allowed direction is the level one on the same side. It meets
+        // the unclamped direction exactly at level, so there is no jump.
+        float level[3];
+        Cross(up, reach, level);
+        if (Normalize(level)) {
+            const float sign = Dot(out, level) >= 0.0f ? 1.0f : -1.0f;
+            for (int i = 0; i < 3; ++i) {
+                out[i] = level[i] * sign;
+            }
+        }
+    }
+    return true;
+}
+
+inline float AngleBetween(const float a[3], const float b[3]) {
+    const float lengths = std::sqrt(Dot(a, a) * Dot(b, b));
+    if (!(lengths > 1.0e-6f)) {
+        return 0.0f;
+    }
+    const float c = Dot(a, b) / lengths;
+    return std::acos(c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c));
+}
+
 // Poses one arm (0 left, 1 right) so the hand meets `target`; out of reach, it
-// stretches toward it. `pole` is roughly where the elbow should point. Returns
-// false, changing nothing, when the skeleton or the target is not usable.
+// stretches toward it. `lift`, if given, receives how far the elbow was raised
+// (0 natural, 1 fully). Returns false, changing nothing, when the skeleton or the
+// target is not usable.
 inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& target,
-                    const float pole[3]) {
+                    const ElbowGuide& guide, float* lift = nullptr) {
     const ArmJoints& arm = kArms[side];
     if (count <= arm.last) {
         return false;
@@ -161,24 +211,56 @@ inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& t
     const float shortest = std::fabs(l1 - l2) + 4.0f;
     distance = distance > longest ? longest : (distance < shortest ? shortest : distance);
 
-    // Elbow direction: the pole, made perpendicular to the reach. If they line up,
-    // keep the elbow on the side it is on now, then fall back to the hinge axis.
-    float bend[3];
-    bool haveBend = false;
-    const float* hints[3] = {pole, upperDir, upper + 4};
-    for (int h = 0; h < 3 && !haveBend; ++h) {
-        const float along = Dot(hints[h], reach);
-        for (int i = 0; i < 3; ++i) {
-            bend[i] = hints[h][i] - reach[i] * along;
-        }
-        haveBend = Dot(bend, bend) > 1.0e-4f * Dot(hints[h], hints[h]) && Normalize(bend);
-    }
-    if (!haveBend) {
-        return false;
-    }
-
     const float alongReach = (l1 * l1 - l2 * l2 + distance * distance) / (2.0f * distance);
     const float outward = std::sqrt(std::fmax(0.0f, l1 * l1 - alongReach * alongReach));
+
+    // Natural elbow direction. If it lines up with the reach, keep the elbow on the
+    // side it is on now, then fall back to the hinge axis.
+    float natural[3];
+    if (!ElbowDirection(guide.natural, reach, guide.up, natural) &&
+        !ElbowDirection(upperDir, reach, guide.up, natural) &&
+        !ElbowDirection(upper + 4, reach, guide.up, natural)) {
+        return false;
+    }
+    const auto wristBend = [&](const float elbowDir[3]) {
+        float fore[3];
+        for (int i = 0; i < 3; ++i) {
+            fore[i] = reach[i] * (distance - alongReach) - elbowDir[i] * outward;
+        }
+        return AngleBetween(fore, target.fingers);
+    };
+
+    // Raise the elbow for a bent wrist. The bend is always measured on the natural
+    // pose, so raising the elbow cannot feed back and shake. It only counts when a
+    // raised elbow would straighten the wrist (a "stop" gesture should not flap).
+    float bend[3] = {natural[0], natural[1], natural[2]};
+    float amount = 0.0f;
+    float raised[3];
+    if (ElbowDirection(guide.raised, reach, guide.up, raised)) {
+        const float before = wristBend(natural);
+        const float relief = (before - wristBend(raised)) / kFlapBenefit;
+        amount = (before - kFlapStart) / (kFlapFull - kFlapStart);
+        amount = amount < 0.0f ? 0.0f : (amount > 1.0f ? 1.0f : amount);
+        amount *= relief < 0.0f ? 0.0f : (relief > 1.0f ? 1.0f : relief);
+        if (amount > 0.0f) {
+            // Turn around the reach from natural to raised, the short way.
+            float side90[3];
+            Cross(reach, natural, side90);
+            const float angle =
+                std::atan2(Dot(raised, side90), Dot(raised, natural)) * amount;
+            float turned[3];
+            for (int i = 0; i < 3; ++i) {
+                turned[i] = natural[i] * std::cos(angle) + side90[i] * std::sin(angle);
+            }
+            if (!ElbowDirection(turned, reach, guide.up, bend)) {
+                return false;
+            }
+        }
+    }
+    if (lift) {
+        *lift = amount;
+    }
+
     float newElbow[3], newWrist[3], newUpperDir[3], newForeDir[3], hinge[3];
     for (int i = 0; i < 3; ++i) {
         newUpperDir[i] = reach[i] * alongReach + bend[i] * outward;

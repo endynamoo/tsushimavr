@@ -2,11 +2,15 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\vr_graphics.ps1 [-Width 2560 -Height 1440]
 #
+# -Stereo lowers four expensive effects. Matched-pair stereo needs twice the
+# headset rate (144 fps for 72 Hz); below that, pairs repeat and moving hands can
+# look doubled. All levels used here also appear in the game's own presets.
+#
 # The quality values are the game's own Very High preset, decoded from
 # module+0x462260 (case 5) on build v1053.9.0623.1807. Lens effects that hurt in VR
 # stay off. The whole settings key is exported to build\settings_backup first;
 # double-click that .reg file to restore it.
-param([int]$Width = 2560, [int]$Height = 1440)
+param([int]$Width = 2560, [int]$Height = 1440, [switch]$Stereo)
 
 $ErrorActionPreference = 'Stop'
 if (Get-Process GhostOfTsushima -ErrorAction SilentlyContinue) {
@@ -42,6 +46,12 @@ $settings = [ordered]@{
     # Lens effects: off for comfort and sharpness.
     DOFQuality = 0; MotionBlurScale = 0; FilmGrainStrength = 0
     Vignette = 0; ScreenEffects = 0; LensFlares = 0
+}
+if ($Stereo) {
+    $settings.ShadowQuality = 2
+    $settings.VolumetricFogQuality = 1
+    $settings.ScreenSpaceReflections = 1
+    $settings.ParticleLighting = 1
 }
 foreach ($entry in $settings.GetEnumerator()) {
     $old = (Get-ItemProperty -LiteralPath $key).($entry.Key)
