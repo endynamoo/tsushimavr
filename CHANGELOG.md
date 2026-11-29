@@ -19,6 +19,11 @@ has releases.
   newer but uses the left one's frozen camera, and he had moved up to 7.4 cm in
   between. Both images now use the left one's finished pose (`NativeHold.h`), on
   foot and on the horse. `no_pair_hold.txt` turns it off.
+- **The horse's lead doubled in the right eye:** the horse moved between the images
+  (up to 4.4 cm in the log). It has its own skeleton (122 joints, palette at `+0x278`
+  of the mount), which is now held the same way. With it held, Jin moved 0.0 cm
+  between the images in all 44 checks. Only mounts with the recorded horse's vtable
+  are held. `no_horse_hold.txt` turns it off.
 - **Head tracking in gameplay:** the headset drives the game's real camera through
   `View::SetPose`, with rotation, 1:1 leaning and a level horizon. The hook passes
   its own matrix, so the game's camera state is never written. Before this, the
@@ -103,6 +108,14 @@ has releases.
   shifted to close the gap that is left. In the headset, this put the camera right
   in every direction and stopped the view inside him on foot. The turn the game
   gives his chest (24 degrees on average, 78 at most) is removed too.
+- **Riding posture:** in the saddle, the spine alone removes the extra lean and
+  closes the gap to the camera, up to 15 cm, so the hips and legs do not move. With
+  it, 57 readings standing still or moving normally had 0.0 cm left on average and
+  1.4 at most. One of 6 at a gallop had 28.3. `no_riding_upright.txt` turns it off.
+  - The first version put the camera somewhere else. Jin's root tilts on the horse
+    (5.6 degrees in a typical moving sample, 33 at most) and never did on foot, and
+    the code took its z as up. That made false gaps of up to 55 cm for each metre of
+    height. The posture code now uses world up.
 - **Arm stretch:** a hand out of reach lengthens both arm bones alike, by up to 30%.
   In the headset, 15% was not enough and 30% was just right.
 - **Climbing** (`NativeClimb.h`): the game has Jin's whole body while he climbs. No

@@ -38,6 +38,8 @@ runtimes are untested):
   of him follows when you look more than 50 degrees away for half a second.
 - **Upright posture:** the game's running lean and sideways stance are removed on
   foot, and his body is kept centred under the camera. Your own lean bends his spine.
+- **Riding:** the game's lean is removed in the saddle too. His spine keeps his
+  shoulders under the camera, on slopes as well, while his hips and legs stay put.
 - **Climbing and rolls:** the game animates his whole body while he climbs, and his
   arms while he rolls.
 - **Thatched roofs:** his body is hidden while you look away from the roof. When you
@@ -55,7 +57,7 @@ runtimes are untested):
 **Known limits:**
 
 - The two eyes are one game frame apart, so moving objects can differ slightly
-  between them. Jin is drawn in one place for both, on foot and on the horse. A full
+  between them. Jin and his horse are each drawn in one place for both. A full
   72 pairs per second needs about 144 fps. At 2560x1440 with the `-Stereo` graphics
   settings, a 20-second test averaged 151 fps and 71.5 pairs per second.
 - A small step looks the same as a lean, so Jin stays bent until you recenter. The
@@ -70,6 +72,10 @@ runtimes are untested):
   below is about as high. Other surfaces may count as thatch, though none did in the
   headset test. His shadow disappears while his body is hidden.
 - The horse turns around when you pull back, instead of backing up.
+- When the horse turns in a loop, you can sometimes see inside Jin. The view stays
+  put while he turns, so you probably look back through him.
+- In the saddle, his spine closes a gap of up to 15 cm. A bigger one was seen once
+  at a gallop, with 28 cm left.
 - Hiding Jin's head also hides it, and any headgear, in his shadow.
 - Outside climbs and rolls, Jin's arms ignore the game's arm animations, so button
   attacks do not move them.
@@ -202,13 +208,15 @@ second, with no restart. Delete a file to return to the default.
 | `no_body_turn.txt` | Keep Jin's body facing the way the game turns him |
 | `no_walk_turn.txt` | Turn Jin the way he walks, as the game does |
 | `no_upright.txt` | Keep the game's lean and sideways stance, and turn auto-centre off |
+| `no_riding_upright.txt` | Keep the game's lean on the horse, without auto-centre |
 | `no_square.txt` | Keep only the sideways stance |
 | `no_reach_buffer.txt` | Do not stretch Jin's arms |
 | `no_climb_release.txt` | Keep the player's pose while climbing |
 | `no_thatch_hop.txt` | Climb down thatch as the game does, without the hop |
 | `no_thatch_hide.txt` | Always show Jin's body on thatch |
 | `no_roll_release.txt` | Keep the player's arms in rolls |
-| `no_pair_hold.txt` | Let Jin move between the two eyes' images |
+| `no_pair_hold.txt` | Let Jin and his horse move between the two eyes' images |
+| `no_horse_hold.txt` | Let only the horse move between them |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |

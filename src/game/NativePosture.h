@@ -18,26 +18,119 @@ inline constexpr uint32_t kHead = 18;        // the camera's head joint
 inline constexpr float kHeadAhead = 7.5f;    // of the hips, standing, cm
 inline constexpr float kMaxRise = 25.0f;     // cm
 inline constexpr float kMaxCentre = 30.0f;   // cm
+inline constexpr float kMaxSeatCentre = 15.0f;  // cm, in the saddle
 
-// Where the upright head is, for a head of the game's pose (z is up). `amount` blends
-// from the game's pose (0) to upright (1). The distance from the hips is kept, so the
-// head rises as the lean goes. The body turn is not included.
+// Everything here is level with the world, not with Jin's root. His root tilts on the
+// horse (5.6 degrees in a typical moving sample and up to 33, against none on foot, on
+// 2026-11-29). Taking its z as up put the head gap out by the tilt times the height:
+// up to 55 cm for each metre. `up` is world up in his root frame.
+inline void Level(float v[3], const float up[3]) {
+    const float rise = nativearms::Dot(v, up);
+    for (int i = 0; i < 3; ++i) {
+        v[i] -= up[i] * rise;
+    }
+}
+
+// The level direction the body faces, after a turn by `turn`.
+inline bool Ahead(float turn, const float up[3], float out[3]) {
+    out[0] = std::cos(turn);
+    out[1] = std::sin(turn);
+    out[2] = 0.0f;
+    Level(out, up);
+    return nativearms::Normalize(out);
+}
+
+// The level gap from the drawn head to the eye, in Jin's root frame. `eye` is from his
+// root, in the world frame, and must keep its height until it is in his frame.
+inline void HeadGap(const float eye[3], const float world[16], const float head[3],
+                    float gap[3]) {
+    for (int row = 0; row < 3; ++row) {
+        gap[row] = nativearms::Dot(eye, world + row * 4) - head[row];
+    }
+    const float up[3] = {world[2], world[6], world[10]};
+    Level(gap, up);
+}
+
+// Where the upright head is, for a head of the game's pose. `amount` blends from the
+// game's pose (0) to upright (1). The distance from the hips is kept, so the head rises
+// as the lean goes. The body turn is not included.
 inline void UprightHead(const float hips[3], const float head[3], float amount,
-                        float out[3]) {
-    const float x = head[0] - hips[0], y = head[1] - hips[1], z = head[2] - hips[2];
+                        const float up[3], float out[3]) {
+    float flat[3], ahead[3];
     for (int i = 0; i < 3; ++i) {
         out[i] = head[i];
+        flat[i] = head[i] - hips[i];
     }
-    if (!(amount > 0.0f) || !(z > 0.0f) || !std::isfinite(x + y + z)) {
+    const float z = nativearms::Dot(flat, up);
+    const float length2 = nativearms::Dot(flat, flat);
+    if (!(amount > 0.0f) || !(z > 0.0f) || !std::isfinite(length2) || !Ahead(0.0f, up, ahead)) {
         return;  // not upright at all: a roll, or lying down
     }
+    Level(flat, up);
     const float u = std::fmin(amount, 1.0f);
-    const float nx = x + (kHeadAhead - x) * u, ny = y * (1.0f - u);
-    const float length2 = x * x + y * y + z * z;
-    const float height = std::sqrt(std::fmax(0.0f, length2 - nx * nx - ny * ny));
-    out[0] = hips[0] + nx;
-    out[1] = hips[1] + ny;
-    out[2] = head[2] + std::fmax(-kMaxRise, std::fmin(kMaxRise, height - z));
+    for (int i = 0; i < 3; ++i) {
+        flat[i] += (ahead[i] * kHeadAhead - flat[i]) * u;
+    }
+    const float height = std::sqrt(std::fmax(0.0f, length2 - nativearms::Dot(flat, flat)));
+    const float rise = z + std::fmax(-kMaxRise, std::fmin(kMaxRise, height - z));
+    for (int i = 0; i < 3; ++i) {
+        out[i] = hips[i] + flat[i] + up[i] * rise;
+    }
+}
+
+// Bends only the spine, until the head is level with `goal` (its height is ignored).
+// The hips and legs do not move. The spine moves the neck, and the head further. It
+// bends at several joints, so that ratio is not exact: one pass was 3 cm out for a big
+// lean. Later passes take up what is left.
+inline bool BendHeadTo(float* joints, uint32_t count, const float goal[3],
+                       const float up[3]) {
+    if (count <= nativeturn::kLastJoint || !std::isfinite(goal[0]) ||
+        !std::isfinite(goal[1]) || !std::isfinite(goal[2])) {
+        return false;
+    }
+    const float* hips = joints + nativelegs::kHips * 16 + 12;
+    const float* head = joints + kHead * 16 + 12;
+    const float* neck = joints + nativespine::kNeckBase * 16 + 12;
+    const auto above = [&](const float* p) {
+        return nativearms::Dot(p, up) - nativearms::Dot(hips, up);
+    };
+    if (!(above(head) > 20.0f) || !(above(neck) > 10.0f)) {
+        return false;  // bent too far over for this to be a lean
+    }
+    for (int pass = 0; pass < 3; ++pass) {
+        float lean[3] = {goal[0] - head[0], goal[1] - head[1], goal[2] - head[2]};
+        Level(lean, up);
+        if (!(above(head) > 20.0f) || !(above(neck) > 10.0f) ||
+            !(nativearms::Dot(lean, lean) > 0.05f * 0.05f)) {
+            break;
+        }
+        const float ratio = std::fmin(1.0f, above(neck) / above(head));
+        for (float& value : lean) {
+            value *= ratio;
+        }
+        if (!nativespine::PoseSpine(joints, count, lean, 0.0f, up)) {
+            return pass > 0;  // a later pass can only refine what the first one did
+        }
+    }
+    return true;
+}
+
+// Auto-centre in the saddle: closes the gap with the spine alone, because moving the
+// whole body (Centre) would pull him off the horse. Limited to kMaxSeatCentre.
+inline bool SeatCentre(float* joints, uint32_t count, const float shift[3],
+                       const float up[3]) {
+    const float size = std::sqrt(nativearms::Dot(shift, shift));
+    if (count <= nativeturn::kLastJoint || !(size < 200.0f)) {
+        return false;
+    }
+    if (!(size > 0.01f)) {
+        return true;
+    }
+    const float scale = std::fmin(1.0f, kMaxSeatCentre / size);
+    const float* head = joints + kHead * 16 + 12;
+    const float goal[3] = {head[0] + shift[0] * scale, head[1] + shift[1] * scale,
+                           head[2] + shift[2] * scale};
+    return BendHeadTo(joints, count, goal, up);
 }
 
 // Bends the spine back to upright, after the body turn by `turn`. Only the part of the
@@ -52,30 +145,16 @@ inline bool Straighten(float* joints, uint32_t count, float turn, float amount,
     }
     const float* hips = joints + nativelegs::kHips * 16 + 12;
     const float* head = joints + kHead * 16 + 12;
-    const float* neck = joints + nativespine::kNeckBase * 16 + 12;
-    if (!(head[2] - hips[2] > 20.0f) || !(neck[2] - hips[2] > 10.0f)) {
-        return false;  // bent too far over for this to be a lean
+    float ahead[3];
+    if (!Ahead(turn, up, ahead)) {
+        return false;
     }
     const float u = std::fmin(amount, 1.0f);
-    const float goal[2] = {
-        head[0] + (hips[0] + std::cos(turn) * kHeadAhead - head[0]) * u,
-        head[1] + (hips[1] + std::sin(turn) * kHeadAhead - head[1]) * u};
-    // The spine moves the neck, and the head further. It bends at several joints, so
-    // that ratio is not exact: one pass was 3 cm out for a big lean. Repeat with what
-    // is left.
-    for (int pass = 0; pass < 3; ++pass) {
-        const float headHeight = head[2] - hips[2], neckHeight = neck[2] - hips[2];
-        const float x = goal[0] - head[0], y = goal[1] - head[1];
-        if (!(headHeight > 20.0f) || !(neckHeight > 10.0f) || !(std::hypot(x, y) > 0.05f)) {
-            break;
-        }
-        const float ratio = std::fmin(1.0f, neckHeight / headHeight);
-        const float lean[3] = {x * ratio, y * ratio, 0.0f};
-        if (!nativespine::PoseSpine(joints, count, lean, 0.0f, up)) {
-            return pass > 0;  // a later pass can only refine what the first one did
-        }
+    float goal[3];  // BendHeadTo ignores its height
+    for (int i = 0; i < 3; ++i) {
+        goal[i] = head[i] + (hips[i] + ahead[i] * kHeadAhead - head[i]) * u;
     }
-    return true;
+    return BendHeadTo(joints, count, goal, up);
 }
 
 // Turns the chest back square with the drawn body, which faces `turn`. His stance and
@@ -152,10 +231,12 @@ inline float Centre(float* joints, uint32_t count, const float shift[2], float p
 // How upright he is kept: eases in and out, so rolls and the like do not snap.
 class UprightWeight {
 public:
-    float Update(bool wanted, bool riding, float dt) {
-        if (riding || !(dt > 0.0f) || dt > 0.5f) {
-            // Riding ends it at once. After a gap there is nothing to ease from.
-            weight_ = riding ? 0.0f : dt > 0.5f ? (wanted ? 1.0f : 0.0f) : weight_;
+    // There is one for on foot and one for the saddle. `reset` ends it at once: on foot
+    // that is riding, and in the saddle it is anything else.
+    float Update(bool wanted, bool reset, float dt) {
+        if (reset || !(dt > 0.0f) || dt > 0.5f) {
+            // After a gap there is nothing to ease from.
+            weight_ = reset ? 0.0f : dt > 0.5f ? (wanted ? 1.0f : 0.0f) : weight_;
             return weight_;
         }
         weight_ += ((wanted ? 1.0f : 0.0f) - weight_) * (1.0f - std::exp(-dt / 0.15f));
