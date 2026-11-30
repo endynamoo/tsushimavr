@@ -53,6 +53,7 @@ Every change must keep these green:
 .\build\bin\proxy_input_selftest.exe
 .\build\bin\native_draw_selftest.exe
 .\build\bin\highlight_selftest.exe
+.\build\bin\native_weight_selftest.exe
 .\build\bin\native_drop_selftest.exe
 ```
 
@@ -105,6 +106,8 @@ restore path.
 
 - One logical change per PR; keep the mono path working.
 - Update `CHANGELOG.md` under `[Unreleased]` in the same commit.
+- Add new settings, and values that players may want to change, to
+  [docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md).
 - Update the relevant doc when behaviour or an offset changes.
 - Include evidence: build output, self-test lines, log excerpts, and (for VR)
   what the headset showed.

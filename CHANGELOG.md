@@ -9,9 +9,9 @@ has releases.
 ### Sword by hand
 
 - **Drawing:** hold the right grip on the handle and pull. The blade follows the real
-  distance between the hands, and is free after 70% of its length (60 cm). Hold the
+  distance between the hands, and is free after 60% of its length (52 cm). Hold the
   scabbard's mouth with the left grip to start sooner. Clicking the left stick then
-  pushes the hilt up 8 cm, and the sword is free after 60% (52 cm). Letting go early
+  pushes the hilt up 8 cm, and the sword is free after 50% (43 cm). Letting go early
   slides it back in.
 - **Putting it away:** hold the right grip, slide the blade into the mouth and let go
   with at least 60% of it inside. It goes in and out along the blade's
@@ -41,6 +41,13 @@ has releases.
   `native_drop_selftest` checks it.
 - **The sword stays in Jin's hand** when the mod moves his arms (`NativeSword.h`).
   `no_sword_hold.txt` turns this off.
+- **Blade weight:** the handle stays in the hand, and the blade trails by up to 15
+  degrees and settles. Turning with the stick does not swing it, and it stops near the
+  scabbard. It only changes what is shown. `sword_weight.txt` is 0 (off) to 2, and can be
+  changed while playing. The logic is in `NativeWeight.h`, and
+  `native_weight_selftest` checks it.
+- **Sideways pulls no longer get stuck.** In one draw, the hands were 82 cm further apart,
+  but nothing counted, because the pull was to the side of the scabbard.
 - **Orange highlight:** the scabbard lights up when the player tries to put the katana
   away: with the right grip held, and the blade near the mouth and pointing at it. It is
   worked out with the camera that each image is drawn with, so it stays on the scabbard
@@ -62,12 +69,15 @@ has releases.
 - `no_sword_draw.txt` turns off drawing by hand, the holster, and the button and timer
   changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
   checks it.
-- **Known problems:** the highlight is too big and too strong. It can be hard to get the blade to start going in, and with the
+- **Known problems:** the highlight is drawn over the image, not on the scabbard's own
+  model. It can be hard to get the blade to start going in, and with the
   scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
   pull, until the blade is free. Jin's fingers do not close
   around the scabbard. Dropped things land at the height of his feet, so they can
   float or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).
+- **Settings for the launcher:** [LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md) lists
+  every setting, and the adjusted values that need one.
 - **Hardware watch:** `write=1` in `hw.trigger` logs every write with the functions that
   led to it. See [HW-WATCH.md](docs/HW-WATCH.md).
 

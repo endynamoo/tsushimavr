@@ -39,21 +39,27 @@ VSOut VSMain(uint id : SV_VertexID) {
 float4 PSMain(VSOut i) : SV_TARGET {
     float2 p = float2(i.ndc.x * info.y, i.ndc.y);
     float best = 1000.0;  // in radiuses: below 1 is on the scabbard
+    float bright = 0.0;
     for (int k = 0; k < 8; ++k) {
         float4 a = points[k];
         float4 b = points[k + 1];
-        if (a.w > 0.5 && b.w > 0.5) {
+        if (a.w > 0.0 && b.w > 0.0) {
             float2 ab = b.xy - a.xy;
             float t = saturate(dot(p - a.xy, ab) / max(dot(ab, ab), 1e-8));
             float radius = max(lerp(a.z, b.z, t), 1e-5);
-            best = min(best, length(p - (a.xy + ab * t)) / radius);
+            float d = length(p - (a.xy + ab * t)) / radius;
+            if (d < best) {
+                best = d;
+                bright = lerp(a.w, b.w, t);
+            }
         }
     }
-    // A light fill, a bright edge, and a glow that is gone at 2.5 radiuses.
-    float fill = best < 1.0 ? 0.30 : 0.0;
-    float edge = 0.60 * saturate(1.0 - abs(best - 1.0) / 0.35);
-    float outside = best >= 1.0 ? 0.40 * pow(saturate((2.5 - best) / 1.5), 2.0) : 0.0;
-    float alpha = saturate(max(fill + edge, outside + edge)) * info.x;
+    // Like light on something round: faint in the middle and stronger toward its sides,
+    // with a soft edge that is gone at 1.5 radiuses.
+    float side = saturate(best);
+    float round = 0.14 + 0.30 * side * side * side;
+    float soft = 1.0 - smoothstep(0.85, 1.5, best);
+    float alpha = round * soft * bright * info.x;
     if (alpha <= 0.002) {
         discard;
     }

@@ -13,7 +13,9 @@
 namespace tsv::glow {
 
 inline constexpr int kPoints = 9;
-inline constexpr float kRadius = 3.2f;     // cm round the middle of the scabbard
+inline constexpr float kRadius = 2.1f;     // cm: about the scabbard's own thickness
+inline constexpr float kBrightLength = 4.0f;  // points from the mouth, where it fades
+inline constexpr float kLeast = 0.25f;     // of the mouth's brightness, after that
 inline constexpr float kNearest = 5.0f;    // cm in front of the eye
 inline constexpr float kFadeSeconds = 0.15f;
 
@@ -28,7 +30,9 @@ struct Line {
 struct Glow {
     float strength = 0.0f;
     float aspect = 1.0f;
-    float point[kPoints][4] = {};  // x, y, radius, and 1 if it is in front of the eye
+    // X, Y, radius and brightness: 1 at the mouth, and 0 for a point that is behind
+    // the eye or cannot be read.
+    float point[kPoints][4] = {};
 };
 
 // `camera` has the rows forward, left, up and position (game world, cm). False when there
@@ -56,7 +60,8 @@ inline bool Project(const Line& line, const float camera[16], float tanH, float 
         out->point[i][0] = -along[1] * scale;
         out->point[i][1] = along[2] * scale;
         out->point[i][2] = kRadius * scale;
-        out->point[i][3] = 1.0f;
+        const float fade = std::fmin(1.0f, static_cast<float>(i) / kBrightLength);
+        out->point[i][3] = kLeast + (1.0f - kLeast) * (1.0f - fade) * (1.0f - fade);
         ++seen;
     }
     out->aspect = tanH / tanV;
