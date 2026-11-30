@@ -165,29 +165,42 @@ int main() {
         }
     }
 
-    // Hiding his body: only on thatch, only looking away from the roof, no flicker.
+    // Hiding his body: only where there are limits, only past them, and no flicker.
     {
         constexpr float kDeg = 0.0174532925f;
-        for (const float side : {-1.0f, 1.0f}) {
-            HideGate gate;
-            Check("facing the roof shows him", !gate.Update(true, 0.0f));
-            Check("so does looking to the side", !gate.Update(true, side * 85.0f * kDeg));
-            Check("looking away hides him", gate.Update(true, side * 95.0f * kDeg));
-            Check("and behind, across the seam",
-                  gate.Update(true, side * 179.0f * kDeg) &&
-                      gate.Update(true, -side * 179.0f * kDeg) &&
-                      gate.Update(true, side * 190.0f * kDeg));
-            Check("no flicker near the limit", gate.Update(true, side * 85.0f * kDeg) &&
-                                                   gate.Update(true, side * 92.0f * kDeg) &&
-                                                   gate.Update(true, side * 78.0f * kDeg));
-            Check("looking back shows him", !gate.Update(true, side * 70.0f * kDeg));
-            Check("and stays so near the limit", !gate.Update(true, side * 88.0f * kDeg));
-            gate.Update(true, side * 170.0f * kDeg);
-            Check("leaving thatch shows him", !gate.Update(false, side * 170.0f * kDeg));
-            Check("off thatch never hides him", !gate.Update(false, side * 180.0f * kDeg));
-            gate.Update(true, side * 170.0f * kDeg);
-            Check("a bad angle shows him", !gate.Update(true, NAN));
+        const struct {
+            const HideLimits* limits;
+            float hide, show;
+        } places[] = {{&kThatchLimits, 90.0f, 75.0f}, {&kSaddleLimits, 120.0f, 105.0f}};
+        for (const auto& place : places) {
+            for (const float side : {-1.0f, 1.0f}) {
+                const auto at = [&](HideGate& gate, float degrees) {
+                    return gate.Update(place.limits, side * degrees * kDeg);
+                };
+                HideGate gate;
+                Check("facing his way shows him", !at(gate, 0.0f));
+                Check("so does anything short of the limit", !at(gate, place.hide - 2.0f));
+                Check("past it hides him", at(gate, place.hide + 2.0f));
+                Check("and behind, across the seam",
+                      at(gate, 179.0f) && at(gate, -179.0f) && at(gate, 190.0f));
+                Check("no flicker between the limits",
+                      at(gate, place.hide - 2.0f) && at(gate, place.hide + 1.0f) &&
+                          at(gate, place.show + 2.0f));
+                Check("facing back shows him", !at(gate, place.show - 2.0f));
+                Check("and stays so between the limits", !at(gate, place.hide - 2.0f));
+                at(gate, 170.0f);
+                Check("leaving shows him", !gate.Update(nullptr, side * 170.0f * kDeg));
+                Check("elsewhere never hides him", !gate.Update(nullptr, 180.0f * kDeg));
+                at(gate, 170.0f);
+                Check("a bad angle shows him", !gate.Update(place.limits, NAN));
+            }
         }
+        // A glance over the shoulder is free on the horse, though not on thatch.
+        HideGate saddle, thatch;
+        Check("a glance is free in the saddle", !saddle.Update(&kSaddleLimits, 110.0f * kDeg) &&
+                                                    thatch.Update(&kThatchLimits, 110.0f * kDeg));
+        // Going from one place to another does not carry a hidden state over.
+        Check("thatch to saddle starts shown", !thatch.Update(&kSaddleLimits, 110.0f * kDeg));
     }
 
     // Rolls: a dodge, speed and low hips together, and nothing less.

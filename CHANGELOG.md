@@ -112,6 +112,43 @@ has releases.
   closes the gap to the camera, up to 15 cm, so the hips and legs do not move. With
   it, 57 readings standing still or moving normally had 0.0 cm left on average and
   1.4 at most. One of 6 at a gallop had 28.3. `no_riding_upright.txt` turns it off.
+- **Backing up on the horse** (`HorseBack.h`, `NativeHorse.h`): pulling straight back
+  stops the horse, then backs it up at a slow walk. The game has no backward walk, so
+  its horse turns around and walks, and the drawn one does not turn.
+  - **The stick** is held at zero until the horse stops. Then the push rises from 0.35
+    until the horse moves. A fixed push of 0.35 did nothing in 18 tries. In the
+    last two sessions, all 14 walks started at 0.39 or 0.40. It uses the speed of the
+    game's horse: Jin moves with the drawn one, so his speed made the push rise too
+    far and the horse rush. `no_horse_back.txt` turns all of this off.
+  - **Facing** (`no_horse_turn.txt`): the drawn horse turns around the saddle, and
+    keeps the heading it had before the backup. It keeps it after the player lets go,
+    until a push lasts 0.25 s. (The stick counts as pushed for 0.1 s after letting
+    go, and taking that as riding off spun the horse round.)
+  - **Legs:** each hoof's step is scaled by the cosine of the turn, so it steps
+    backward. The hoof moves in one piece and the leg above meets it. The first
+    version turned the hoof back level, which could pull the joints apart.
+  - **Neck:** a recording of the game window showed it bend hard into the turn. Four
+    joints share taking that out, down to 10 degrees of sway plus a tenth of the
+    rest. Taking out all of it looked stiff.
+  - **Straight path** (`no_horse_straight.txt`): the drawn horse is moved off the
+    game's one, by 2 m at most, so it goes straight back. Jin stays with it: he was
+    12 cm from its saddle on average, and 117 cm from the game's. It covers at least
+    60% of the distance the game's horse does, because waiting for the turn felt like
+    a pause. Riding on closes the gap, but nothing slides at rest. The offset was
+    still at its limit in 10 of 87 readings in the last session.
+  - **Riding off:** straight on, the drawn horse waits for the game's one to turn
+    back. To a side, it used to wait too, until it was dragged sideways at up to 450
+    cm/s and swung round. Now it turns to where the stick points (the view's heading
+    plus the stick angle) at once. In a simulation of the logged rides, that cut the
+    sideways slide by 79%. If the game's horse turned the long way round, which was
+    never logged, it would slide about 30% more than before.
+  - In the headset, the last build was smooth in every direction, with nothing worse
+    than before.
+- **Horse skeleton map:** the legs, neck, hooves and saddle of the 122-joint horse,
+  from 560 recorded poses of one horse (`NativeHorse.h`).
+- **Hiding Jin in loops on the horse (test only):** `riding_hide.txt` hides him when
+  the view is more than 120 degrees from the way he faces. It is off by default,
+  because it removes his shadow too, and it hid him too soon in the headset.
   - The first version put the camera somewhere else. Jin's root tilts on the horse
     (5.6 degrees in a typical moving sample, 33 at most) and never did on foot, and
     the code took its z as up. That made false gaps of up to 55 cm for each metre of
