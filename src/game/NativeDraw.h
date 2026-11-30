@@ -546,14 +546,16 @@ private:
         ToLocal(at_[1], base_, right_);  // walking, turning or moving it is not a pull
     }
 
-    // Which way the scabbard points on the hip. Only a draw, or a blade coming in, turns
-    // it. After a draw it keeps that until the blade has left.
+    // Which way the scabbard points on the hip: toward the hand, in the same way for a draw
+    // and for putting it away. After a draw it keeps that until the blade has left.
     void Swivel(float dt) {
         float goal[3] = {0.0f, 0.0f, 1.0f};
-        if (state_ == State::Sliding && hold_[1] && !inserting_) {
-            // From the holster itself, so that turning the scabbard cannot feed back.
-            const float away[3] = {start_[0] - at_[1][0], start_[1] - at_[1][1],
-                                   start_[2] - at_[1][2]};
+        if (state_ == State::Sliding && hold_[1]) {
+            // From where the hand would be with the sword all the way in. Measured from
+            // the holster, so that turning the scabbard cannot feed back.
+            const float* rest = inserting_ ? offset_ : start_;
+            const float away[3] = {rest[0] - at_[1][0], rest[1] - at_[1][1],
+                                   rest[2] - at_[1][2]};
             const float pulled = Length(away);
             const float side = std::hypot(away[0], away[1]);
             if (pulled > 1.0e-3f && side > 1.0e-3f) {
@@ -561,14 +563,6 @@ private:
                                     SmoothStep(2.0f, 15.0f, pulled);
                 goal[0] = std::sin(angle) * away[0] / side;
                 goal[1] = std::sin(angle) * away[1] / side;
-                goal[2] = std::cos(angle);
-            }
-        } else if (state_ == State::Sliding && inserting_) {  // toward the blade as it came
-            const float side = std::hypot(entryHome_[8], entryHome_[9]);
-            if (side > 1.0e-3f) {
-                const float angle = std::fmin(kSwivel, std::atan2(side, entryHome_[10]));
-                goal[0] = std::sin(angle) * entryHome_[8] / side;
-                goal[1] = std::sin(angle) * entryHome_[9] / side;
                 goal[2] = std::cos(angle);
             }
         } else if (state_ == State::Held && leave_ < 0.6f) {

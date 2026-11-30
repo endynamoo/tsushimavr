@@ -52,14 +52,13 @@ has releases.
 - **The game no longer puts the sword away by itself** after 15 seconds while the player
   holds it. The change is only installed when the game's code there is as expected.
 - **The scabbard's mouth stays on the hip** unless the left hand holds it. It turns up to
-  35 degrees toward a draw, and back when the blade is out. It also turns toward a blade
-  that is put away with one hand. The game moved it
+  35 degrees toward a draw, and back when the blade is out. It follows the
+  hand in the same way when the katana is put away with one hand. The game moved it
   on his hips while the sword was drawn.
 - `no_sword_draw.txt` turns off drawing by hand, the holster, and the button and timer
   changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
   checks it.
-- **Known problems:** it can be hard to get the blade to start going in, and on
-  the way in, the scabbard does not follow the hand as it does in a draw. With the
+- **Known problems:** it can be hard to get the blade to start going in, and with the
   scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
   pull, until the blade is free. Jin's fingers do not close
   around the scabbard. Dropped things land at the height of his feet, so they can

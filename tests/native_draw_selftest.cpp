@@ -1416,6 +1416,60 @@ void TestFromTheSide() {
     Check("from the side: never through the wall", crossed == 0);
 }
 
+// The player wants putting it away to feel the same as drawing it: with the hand in the
+// same place, the scabbard has to point the same way, whichever way the sword goes.
+void TestSameSwivel() {
+    const float places[][3] = {{-20.0f, -25.0f, -30.0f}, {15.0f, -20.0f, -35.0f},
+                               {-30.0f, 10.0f, -25.0f},  {0.0f, -12.0f, -45.0f},
+                               {10.0f, 25.0f, -20.0f},   {-4.0f, -7.0f, -12.0f}};
+    float worst = 0.0f;
+    for (const float tilt : {-0.8f, 0.0f, 0.6f}) {
+        Player in;  // put away with one hand, held on the same part of the handle
+        DrawIt(&in);
+        Blade(&in, 130.0f, 0.0f, 60.0f);
+        in.Run(200);
+        const float z[3] = {std::sin(tilt), 0.0f, std::cos(tilt)};
+        const float at[3] = {-z[0] * 60.0f, 0.0f, -z[2] * 60.0f};
+        Tilted(z, at, in.in.blade);
+        ToModel(kGrab[1], in.in.blade, in.in.at[1]);
+        in.Run(700);
+        Check("same swivel: it is going in", in.out.state == State::Sliding && in.out.inserting);
+        Player out;  // drawn
+        out.in.grip[1] = true;
+        out.Run(100);
+        out.Move(1, -20.0f, 300);
+        for (const auto& place : places) {
+            float from[2][3];
+            for (int k = 0; k < 3; ++k) {
+                from[0][k] = in.in.at[1][k];
+                from[1][k] = out.in.at[1][k];
+            }
+            for (int i = 1; i <= 40; ++i) {  // there, and then still for a moment
+                for (int k = 0; k < 3; ++k) {
+                    const float to = kGrab[1][k] + place[k];
+                    in.in.at[1][k] = from[0][k] + (to - from[0][k]) * i / 40.0f;
+                    out.in.at[1][k] = from[1][k] + (to - from[1][k]) * i / 40.0f;
+                }
+                in.Once();
+                out.Once();
+            }
+            in.Run(700);
+            out.Run(700);
+            Check("same swivel: both are still sliding",
+                  in.out.state == State::Sliding && out.out.state == State::Sliding);
+            float dot = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                dot += in.out.scabbard[8 + k] * out.out.scabbard[8 + k];
+            }
+            worst = std::fmax(worst, std::acos(std::fmin(1.0f, dot)) * 57.3f);
+            Check("same swivel: its mouth stays on the hip",
+                  in.out.back < 0.001f && out.out.back < 0.001f);
+        }
+    }
+    std::printf("  same swivel: up to %.1f degrees apart\n", worst);
+    Check("same swivel: the same both ways", worst < 0.5f);
+}
+
 // On the hip, the scabbard turns smoothly toward a draw, around its mouth, and back when
 // the blade is out. Nothing else turns it.
 void TestSwivel() {
@@ -1858,6 +1912,7 @@ int main() {
     TestClip();
     TestFromTheSide();
     TestSwivel();
+    TestSameSwivel();
     TestRelease();
     TestDrop();
     TestScabbard();
