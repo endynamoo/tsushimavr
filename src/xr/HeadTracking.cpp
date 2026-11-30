@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "xr/HorseBack.h"
 #include "xr/StickShift.h"
 
 #include <windows.h>
@@ -104,8 +105,12 @@ std::atomic<bool> g_headPoseValid{false};
 std::atomic<uint32_t> g_headSeq{0};  // seqlock around g_headSample (XR thread writes)
 cameramath::HeadSample g_headSample;
 std::atomic<bool> g_immersive{false};
+std::atomic<uint64_t> g_rideTick{0};  // GetTickCount64 of the last riding speed
+std::atomic<float> g_rideSpeed{0.0f};
+std::atomic<int> g_horsePull{0};
 std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
 std::atomic<uint64_t> g_moveTick{0};  // GetTickCount64 of the last left-stick push
+std::atomic<float> g_moveAngle{0.0f};  // of that push, radians
 std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick turn
 std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
@@ -480,10 +485,58 @@ void PollActions(XrTime time) {
         pad.leftStickX = 0.0f;
         pad.leftStickY = 0.0f;
     }
+    // Pulling back on the horse (see HorseBack.h). After the D-pad, which comes first.
+    {
+        static HorseBack horseBack;
+        static LARGE_INTEGER last{};
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        last = time;
+        const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+        const bool riding = rideTick != 0 && GetTickCount64() - rideTick <= 200;
+        const float speed = g_rideSpeed.load(std::memory_order_relaxed);
+        const HorseBack::Mode before = horseBack.mode();
+        const HorseBack::Output horse =
+            horseBack.Update(riding, speed, pad.leftStickX, pad.leftStickY, dt);
+        if (horseBack.mode() != before) {
+            Log("horse: %s (stick %.2f,%.2f -> %.2f,%.2f, %.0f cm/s)",
+                horseBack.mode() == HorseBack::Mode::Stopping  ? "STOPPING"
+                : horseBack.mode() == HorseBack::Mode::Walking ? "WALKING"
+                                                               : "off",
+                pad.leftStickX, pad.leftStickY, horse.x, horse.y, speed);
+        }
+        g_horsePull.store(horseBack.mode() == HorseBack::Mode::Walking    ? 2
+                          : horseBack.mode() == HorseBack::Mode::Stopping ? 1
+                                                                          : 0,
+                          std::memory_order_relaxed);
+        // Once when it starts to walk, then its speed twice a second.
+        static bool wasMoving = false;
+        static uint64_t lastWalkLog = 0;
+        const bool walking = horseBack.mode() == HorseBack::Mode::Walking;
+        const bool moving = walking && horseBack.moving();
+        const uint64_t walkNow = GetTickCount64();
+        if (walking && (moving != wasMoving || walkNow - lastWalkLog >= 500)) {
+            lastWalkLog = walkNow;
+            Log("horse: %s push=%.2f, %.0f cm/s",
+                moving && !wasMoving ? "MOVES at" : moving ? "walking," : "raising,",
+                horseBack.push(), speed);
+        }
+        wasMoving = moving;
+        pad.leftStickX = horse.x;
+        pad.leftStickY = horse.y;
+        if (horse.blockClick) {
+            pad.leftThumb = false;
+        }
+    }
     if (pad.b) {
         g_dodgeTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
     if (std::hypot(pad.leftStickX, pad.leftStickY) > 0.25f) {
+        g_moveAngle.store(std::atan2(-pad.leftStickX, pad.leftStickY),
+                          std::memory_order_relaxed);
         g_moveTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
     pad.rightThumb = shift.r3;
@@ -2725,9 +2778,23 @@ bool PlayerMoving() {
     return (moved != 0 && now - moved <= 100) || (dodged != 0 && now - dodged <= 1000);
 }
 
+void SetRide(bool riding, float speed) {
+    g_rideSpeed.store(speed, std::memory_order_relaxed);
+    g_rideTick.store(riding ? GetTickCount64() : 0, std::memory_order_release);
+}
+
+int HorsePull() {
+    return g_horsePull.load(std::memory_order_relaxed);
+}
+
 bool PlayerPushing() {
     const uint64_t moved = g_moveTick.load(std::memory_order_relaxed);
     return moved != 0 && GetTickCount64() - moved <= 100;
+}
+
+bool PushAngle(float* angle) {
+    *angle = g_moveAngle.load(std::memory_order_relaxed);
+    return PlayerPushing();
 }
 
 bool PlayerDodged() {

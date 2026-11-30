@@ -39,6 +39,7 @@
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
 #include "game/NativeHold.h"
+#include "game/NativeHorse.h"
 #include "game/NativeLegs.h"
 #include "game/NativePosture.h"
 #include "game/NativeTurn.h"
@@ -455,6 +456,12 @@ std::atomic<bool> g_climbRelease{true};  // no_climb_release.txt turns it off
 std::atomic<bool> g_rollRelease{true};   // no_roll_release.txt turns it off
 std::atomic<bool> g_thatchHop{true};     // no_thatch_hop.txt turns it off
 std::atomic<bool> g_thatchHide{true};    // no_thatch_hide.txt turns it off
+// Off: it takes his shadow too, which the player wants kept. riding_hide.txt turns it
+// on for tests only, until he can be hidden in the view alone.
+std::atomic<bool> g_saddleHide{false};
+std::atomic<bool> g_horseBack{true};     // no_horse_back.txt turns it off
+std::atomic<bool> g_horseTurn{true};     // no_horse_turn.txt turns it off
+std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
 // How upright he is kept, 0 to 1. The camera and the pose use the same value.
@@ -873,7 +880,7 @@ struct Stance {
     float stride = 0.0f;  // 1 while the player walks him
     float upright = 0.0f;  // how upright he is kept
     float control = 1.0f;  // how much of his arms and lean the player has
-    bool hidden = false;   // on thatch, looking away from the roof
+    bool hidden = false;   // the player would look back through him
 };
 
 // Hips near standing height. A roll brings them much lower.
@@ -1143,14 +1150,23 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                     "going down at %.0f cm/s)",
                     small ? "B" : "A", height, away, walk.fall());
             }
-            const float awayFromRoof = cameramath::WrapRadians(frame.gaze - rootHeading);
+            const float awayFromBody = cameramath::WrapRadians(frame.gaze - rootHeading);
             const bool wasHidden = heldHidden;
-            heldHidden = hide.Update(thatch && riding == 0 &&
-                                         g_thatchHide.load(std::memory_order_relaxed),
-                                     awayFromRoof);
+            const nativeclimb::HideLimits* limits = nullptr;
+            if (riding == 1) {
+                limits = g_saddleHide.load(std::memory_order_relaxed)
+                             ? &nativeclimb::kSaddleLimits
+                             : nullptr;
+            } else if (riding == 0 && thatch) {
+                limits = g_thatchHide.load(std::memory_order_relaxed)
+                             ? &nativeclimb::kThatchLimits
+                             : nullptr;
+            }
+            heldHidden = hide.Update(limits, awayFromBody);
             if (heldHidden != wasHidden) {
-                Log("thatch: body %s (view %.0f deg from the roof)",
-                    heldHidden ? "HIDDEN" : "shown", awayFromRoof * 57.2957795f);
+                Log("%s: body %s (view %.0f deg from the way he faces)",
+                    riding == 1 ? "saddle" : "thatch", heldHidden ? "HIDDEN" : "shown",
+                    awayFromBody * 57.2957795f);
             }
             static bool wasThatch = false;
             if (thatch != wasThatch) {
@@ -1179,6 +1195,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                             riding != 1, dt);
             heldUpright = riding == 1 ? inSaddle : onFoot;
             heldSpeed = walk.speed();
+            if (riding != 1) {
+                xr::SetRide(false, 0.0f);  // FaceHorse sets it while he rides
+            }
             heldTravel = walk.travel();
             heldFollow = walk.following();
             last = time;
@@ -1540,7 +1559,120 @@ bool InFirstPersonVr() {
            GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) <= 100;
 }
 
-// The horse is only held, never edited. Its left-eye pose is the game's own.
+bool TurnHorseSafely(float* joints, uint32_t count, float angle, float neck) {
+    __try {
+        return nativehorse::TurnHorse(joints, count, angle, neck);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool MoveHorseSafely(float* joints, uint32_t count, float x, float y) {
+    __try {
+        return nativehorse::MoveHorse(joints, count, x, y);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Keeps the drawn horse facing the way it did while it backs up, and on a straight line
+// (see NativeHorse.h).
+// Only its drawn pose changes.
+void FaceHorse(uintptr_t job, uintptr_t joints, uint32_t count) {
+    float world[16]{};  // the horse's root: rows forward, left, up, position
+    if (count != nativehorse::kJoints || !ReadFloats(job, world, 16) ||
+        !(world[10] > 0.98f)) {
+        return;  // another skeleton, or a tilted root: neither was in the recording
+    }
+    const float root = std::atan2(world[1], world[0]);
+    float saddle[3]{};  // the point the turn goes around, so the turn does not move it
+    if (!ReadFloats(joints + nativehorse::kSaddle * 0x40 + 0x30, saddle, 3)) {
+        return;
+    }
+    const float at[2] = {
+        world[12] + saddle[0] * world[0] + saddle[1] * world[4] + saddle[2] * world[8],
+        world[13] + saddle[0] * world[1] + saddle[1] * world[5] + saddle[2] * world[9]};
+    const int pull = xr::HorsePull();
+    float turn = 0.0f;
+    float neck = 0.0f;
+    float shift[2]{};  // world
+    float gameSpeed = 0.0f;
+    // Where the player steers: the game takes the stick from the view.
+    float goal = NAN;
+    float push = 0.0f;
+    if (xr::PushAngle(&push)) {
+        std::lock_guard lock(g_handMutex);
+        if (GetTickCount64() - g_handFrame.tick <= 200) {
+            goal = cameramath::WrapRadians(g_handFrame.gaze + push);
+        }
+    }
+    {
+        // Runs once for each left-eye (or mono) image. The right eye reuses its pose.
+        static std::mutex mutex;
+        static nativehorse::HorseHeading heading;
+        static LARGE_INTEGER last{};
+        std::lock_guard lock(mutex);
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        last = time;
+        turn = heading.Update(root,
+                              HeroRiding() == 1 && g_horseTurn.load(std::memory_order_relaxed),
+                              pull == 2, pull != 0, xr::PlayerPushing(), dt, goal);
+        neck = heading.neck();
+        static nativehorse::HorseSpeed speed;
+        const bool known = speed.Update(world + 12, dt);
+        gameSpeed = speed.speed();
+        xr::SetRide(known && HeroRiding() == 1 &&
+                        g_horseBack.load(std::memory_order_relaxed),
+                    gameSpeed);
+        static nativehorse::HorsePath path;
+        path.Update(heading.path(),
+                    HeroRiding() == 1 && g_horseTurn.load(std::memory_order_relaxed) &&
+                        g_horseStraight.load(std::memory_order_relaxed),
+                    at, root + turn, dt);
+        shift[0] = path.x();
+        shift[1] = path.y();
+    }
+    const bool posed = TurnHorseSafely(reinterpret_cast<float*>(joints), count, turn,
+                                       neck);
+    const float offset = std::hypot(shift[0], shift[1]);
+    if (posed && offset > 0.01f) {
+        MoveHorseSafely(reinterpret_cast<float*>(joints), count,
+                        shift[0] * world[0] + shift[1] * world[1],
+                        shift[0] * world[4] + shift[1] * world[5]);
+    }
+    static std::atomic<uint64_t> lastLog{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t logged = lastLog.load(std::memory_order_relaxed);
+    if ((turn != 0.0f || offset > 0.01f) && now - logged >= 500 &&
+        lastLog.compare_exchange_strong(logged, now)) {
+        // Jin's place against the game's saddle shows whether he moves with the drawn
+        // horse: then it changes with the offset. His root shows whether he turns with
+        // it: then jin-drawn is about 0, and otherwise it is about -turn.
+        float jin[2]{};
+        const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+        const bool read = pawn && ReadFloats(pawn + kPawnRoot, jin, 2);
+        float jinAt[2]{};
+        if (pawn) {
+            ReadFloats(pawn + kPawnPosition, jinAt, 2);
+        }
+        Log("horse: drawn posed=%d turn=%.0f game=%.0f at %.0f cm/s pull=%d neck=%.2f "
+            "offset=%.0f (%.0f,%.0f) jin from saddle=(%.0f,%.0f) cm goal=%.0f jin-drawn=%.0f "
+            "deg%s",
+            posed ? 1 : 0, turn * 57.2957795f, root * 57.2957795f, gameSpeed, pull, neck,
+            offset,
+            shift[0], shift[1], jinAt[0] - at[0], jinAt[1] - at[1],
+            goal * 57.2957795f,
+            cameramath::WrapRadians(std::atan2(jin[1], jin[0]) - root - turn) * 57.2957795f,
+            read ? "" : " (not read)");
+    }
+}
+
+// The horse's left-eye pose is the game's own, turned while it backs up. The right eye
+// reuses it.
 void OnHorsePoseDone(uintptr_t job, uintptr_t output, uintptr_t joints) {
     uintptr_t countField = 0;
     if (!InFirstPersonVr() || !ReadPointer(job + kJobCount, &countField)) {
@@ -1556,6 +1688,7 @@ void OnHorsePoseDone(uintptr_t job, uintptr_t output, uintptr_t joints) {
     }
     const bool wanted = HorseHoldWanted();
     if (!ReuseLeftPose(g_heldHorse, job, output, joints, count, wanted)) {
+        FaceHorse(job, joints, count);
         KeepLeftPose(g_heldHorse, job, output, joints, count, wanted);
     }
 }
@@ -3734,6 +3867,32 @@ void ControlThread() {
                             INVALID_FILE_ATTRIBUTES;
         if (g_walkTurn.exchange(walkOn) != walkOn) {
             Log("turn: facing the view while walking %s", walkOn ? "on" : "off");
+        }
+        // no_horse_back.txt sends the stick to the game as it is on the horse.
+        const bool horseBackOn = GetFileAttributesW((g_dir + L"no_horse_back.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES;
+        if (g_horseBack.exchange(horseBackOn) != horseBackOn) {
+            Log("horse: pulling back %s", horseBackOn ? "on" : "off");
+        }
+        // no_horse_straight.txt lets the drawn horse curve with the game's.
+        const bool straightOn =
+            GetFileAttributesW((g_dir + L"no_horse_straight.txt").c_str()) ==
+            INVALID_FILE_ATTRIBUTES;
+        if (g_horseStraight.exchange(straightOn) != straightOn) {
+            Log("horse: straight path %s", straightOn ? "on" : "off");
+        }
+        // no_horse_turn.txt lets the drawn horse turn around when it backs up.
+        const bool horseTurnOn = GetFileAttributesW((g_dir + L"no_horse_turn.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES;
+        if (g_horseTurn.exchange(horseTurnOn) != horseTurnOn) {
+            Log("horse: facing forward %s", horseTurnOn ? "on" : "off");
+        }
+        // riding_hide.txt hides his body in loops on the horse (a test, see g_saddleHide).
+        const bool saddleHideOn =
+            GetFileAttributesW((g_dir + L"riding_hide.txt").c_str()) !=
+            INVALID_FILE_ATTRIBUTES;
+        if (g_saddleHide.exchange(saddleHideOn) != saddleHideOn) {
+            Log("saddle: hiding %s", saddleHideOn ? "on" : "off");
         }
         // no_thatch_hide.txt always shows his body on thatch.
         const bool hideOn = GetFileAttributesW((g_dir + L"no_thatch_hide.txt").c_str()) ==

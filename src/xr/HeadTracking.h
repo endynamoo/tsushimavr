@@ -41,6 +41,18 @@ bool PlayerMoving();
 // True while the player pushes the left stick.
 bool PlayerPushing();
 
+// Where the left stick points, in radians counter-clockwise from forward in the view.
+// False when PlayerPushing() is.
+bool PushAngle(float* angle);
+
+// Whether Jin rides, and how fast the game's own horse goes (cm/s), not him: he
+// moves with the drawn one. For pulling back on the horse. It counts
+// for 0.2 s, so the stick goes back to normal if these stop.
+void SetRide(bool riding, float speed);
+
+// Pulling back on the horse: 0 no, 1 stopping it first, 2 the slow walk.
+int HorsePull();
+
 // True for 1.5 s after B (dodge, and roll when pressed twice).
 bool PlayerDodged();
 

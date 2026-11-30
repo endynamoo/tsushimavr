@@ -71,22 +71,36 @@ private:
     float control_ = 1.0f;
 };
 
-// Decides when to hide Jin's body on thatch. He faces the roof, so a player who looks
-// down behind him looks out through his body (about 180 degrees from the way he faces
-// in many of the readings on 2026-11-29). The gap between the limits stops flicker.
+// Where he is hidden, and from how far away the view is from the way his body faces (in
+// radians). The gap between the limits stops flicker.
+struct HideLimits {
+    float hide, show;
+};
+// On thatch he faces the roof, so a player who looks down behind him looks out through
+// his body (about 180 degrees away in many of the readings on 2026-11-29). 90 and 75.
+inline constexpr HideLimits kThatchLimits = {1.57079633f, 1.30899694f};
+// On the horse, the view does not turn with it, so a loop can leave him facing away.
+// The player has his hands there, and they go too, so it takes longer: 120 and 105.
+inline constexpr HideLimits kSaddleLimits = {2.09439510f, 1.83259571f};
+
+// Decides when to hide Jin's body, because the player would look back through it.
 class HideGate {
 public:
-    // `away` is the angle between the view and the way his body faces, in radians.
-    bool Update(bool surface, float away) {
+    // `limits` is null where he is never hidden. `away` is the angle between the view
+    // and the way his body faces, in radians.
+    bool Update(const HideLimits* limits, float away) {
         const float size = std::fabs(std::remainder(away, 6.28318531f));
+        if (limits != last_) {
+            hidden_ = false;  // each place starts with him shown
+            last_ = limits;
+        }
         // Written so that an angle that cannot be read shows him.
-        hidden_ = surface && size > (hidden_ ? kShow : kHide);
+        hidden_ = limits && size > (hidden_ ? limits->show : limits->hide);
         return hidden_;
     }
 
 private:
-    static constexpr float kHide = 1.57079633f;  // 90 degrees
-    static constexpr float kShow = 1.30899694f;  // 75 degrees
+    const HideLimits* last_ = nullptr;
     bool hidden_ = false;
 };
 

@@ -40,6 +40,9 @@ runtimes are untested):
   foot, and his body is kept centred under the camera. Your own lean bends his spine.
 - **Riding:** the game's lean is removed in the saddle too. His spine keeps his
   shoulders under the camera, on slopes as well, while his hips and legs stay put.
+- **Backing up on the horse:** pull straight back to stop it, then keep holding to
+  back up at a slow walk. It keeps facing the same way, and backs up in a straight
+  line. Push in any direction to ride off.
 - **Climbing and rolls:** the game animates his whole body while he climbs, and his
   arms while he rolls.
 - **Thatched roofs:** his body is hidden while you look away from the roof. When you
@@ -71,7 +74,14 @@ runtimes are untested):
   of the last ground he stood on and at most 3 m above it, and assumes the ground
   below is about as high. Other surfaces may count as thatch, though none did in the
   headset test. His shadow disappears while his body is hidden.
-- The horse turns around when you pull back, instead of backing up.
+- When the horse backs up, the game's own horse really turns around and walks. The
+  one you see, with Jin and the camera, is drawn up to 2 m away from it. Collisions
+  and the ground's height still follow the game's horse, so near rocks and walls or
+  on slopes, the two can differ. A short test of both looked fine. The gap closes as
+  you ride on, and all at once if you get off. It comes from recordings of one horse,
+  and it is off on tilted ground where the horse's root tilts, which was never seen.
+- If the game's horse turns the long way round when you ride off to a side, the
+  horse you see can slide more. This has only been seen in a simulation.
 - When the horse turns in a loop, you can sometimes see inside Jin. The view stays
   put while he turns, so you probably look back through him.
 - In the saddle, his spine closes a gap of up to 15 cm. A bigger one was seen once
@@ -86,7 +96,7 @@ runtimes are untested):
 **Not working yet:**
 
 - Both eyes rendered in the same game frame.
-- Real foot tracking, the horse backing up, and showing equipped headgear.
+- Real foot tracking, and showing equipped headgear.
 - Weapons in hand, real sword and bow hits, blocking and parrying. Only early swing
   and bow prototypes exist.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
@@ -147,13 +157,20 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and five self-tests.
-All five must pass:
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 12 self-tests.
+All of them must pass:
 
 ```powershell
 .\build\bin\camera_math_selftest.exe
 .\build\bin\native_arms_selftest.exe
 .\build\bin\native_spine_selftest.exe
+.\build\bin\native_legs_selftest.exe
+.\build\bin\native_turn_selftest.exe
+.\build\bin\native_hold_selftest.exe
+.\build\bin\native_posture_selftest.exe
+.\build\bin\native_climb_selftest.exe
+.\build\bin\native_horse_selftest.exe
+.\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
 .\build\bin\proxy_pose_selftest.exe
 ```
@@ -217,6 +234,9 @@ second, with no restart. Delete a file to return to the default.
 | `no_roll_release.txt` | Keep the player's arms in rolls |
 | `no_pair_hold.txt` | Let Jin and his horse move between the two eyes' images |
 | `no_horse_hold.txt` | Let only the horse move between them |
+| `no_horse_back.txt` | Send the stick to the game as it is on the horse, so pulling back turns it around |
+| `no_horse_turn.txt` | Let the horse you see turn around and curve as the game's does when it backs up |
+| `no_horse_straight.txt` | Let it curve, but keep facing the same way |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
