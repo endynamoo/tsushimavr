@@ -227,8 +227,10 @@ follow the pose after the mod's edits [live].
 - **The blades are curved**, toward +Y, and hardly along X. In three other katanas of the
   game, the middle of the blade is on a circle of 4.5 to 5.2 blade lengths, level about a
   fifth of the way along (measured from their extracted meshes, which are not in this
-  repository). Their size is not known, and Jin's own katana was not measured. A radius
-  of 400 cm, level 16 cm from the guard, looked right on his hip [screen].
+  repository). Jin's own is flatter. The boxes of his katana and scabbard (object `+0x28`,
+  then `+0x290`) are Y -5.5 to +5.6 and Z -23.7 to +85.6, and Y -4.0 to +5.3 and Z -15.4
+  to +88.5 [live]. A radius of 600 cm, level 16 cm from the guard, fits in them and
+  looks right. At 400, the blade came through the side from half way out [screen].
 - **The stored sword is rolled half way** from how it is held. Turning joint 592 by 180
   degrees round its Z fixes that for both the sword and the scabbard [screen].
 - **A real pull is not along the scabbard:** one-handed, the player's hand moved 96 cm, but

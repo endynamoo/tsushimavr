@@ -15,8 +15,9 @@ has releases.
   slides it back in.
 - **Putting it away:** hold the right grip, slide the blade into the mouth and let go
   with at least 60% of it inside. It goes in and out along the blade's
-  curve. `sword_curve.txt` sets its radius in cm (normally 400; 0 is straight, and a
-  negative one bends the other way), and can be changed while playing.
+  curve. `sword_curve.txt` sets its radius in cm (normally 600; 0 is straight, and a
+  negative one bends the other way) and how far from the guard it is level
+  (normally 16). Both can be changed while playing.
 - **Turned half way:** the katana and scabbard are turned 180 degrees round their length,
   so the katana does not roll over on its way to the hand. `no_sword_turn.txt` turns
   this off.
@@ -51,15 +52,16 @@ has releases.
 - **The game no longer puts the sword away by itself** after 15 seconds while the player
   holds it. The change is only installed when the game's code there is as expected.
 - **The scabbard's mouth stays on the hip** unless the left hand holds it. It turns up to
-  35 degrees toward a draw, and back when the blade is out. The game moved it
+  35 degrees toward a draw, and back when the blade is out. It also turns toward a blade
+  that is put away with one hand. The game moved it
   on his hips while the sword was drawn.
 - `no_sword_draw.txt` turns off drawing by hand, the holster, and the button and timer
   changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
   checks it.
-- **Known problems:** it can be hard to get the blade to start going in, and the
-  blade comes out of the scabbard's side from about half way, probably because Jin's
-  katana has a different curve. In a sideways pull from the hip, Jin's right hand can be about
-  60 cm from the player's until the blade is free. Jin's fingers do not close
+- **Known problems:** it can be hard to get the blade to start going in, and on
+  the way in, the scabbard does not follow the hand as it does in a draw. With the
+  scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
+  pull, until the blade is free. Jin's fingers do not close
   around the scabbard. Dropped things land at the height of his feet, so they can
   float or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).

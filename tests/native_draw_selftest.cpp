@@ -246,9 +246,13 @@ void Blade(Player* p, float out, float tilt, float off) {
     const float at[3] = {-z[0] * out, off, -z[2] * out};
     const float hand[3] = {at[0] - 3.0f, at[1] - 6.0f, at[2] + 1.0f};
     float local[16];
-    Tilted(z, at, local);  // on the scabbard, wherever that is
-    Compose(local, p->out.scabbard, p->in.blade);
-    ToModel(hand, p->out.scabbard, p->in.at[1]);
+    // From a held scabbard, wherever that is. On the hip, from the holster: a real hand
+    // does not move with the scabbard when that turns.
+    constexpr float kHome[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const float* from = p->out.hold[0] ? p->out.scabbard : kHome;
+    Tilted(z, at, local);
+    Compose(local, from, p->in.blade);
+    ToModel(hand, from, p->in.at[1]);
     p->in.bladeValid = true;
 }
 
@@ -275,8 +279,7 @@ void TestInsert() {
             p.Once();
             Check("insert: catches up smoothly", before - p.out.travel < 8.0f);
         }
-        Check("insert: and follows the hand",
-              Near(p.out.travel, 80.0f * std::cos(tilt), 0.2f));
+        Check("insert: and follows the hand", Near(p.out.travel, p.out.pull, 0.2f));
         float most = 0.0f, last = p.out.travel;
         bool scabbardMoved = false;
         for (float out = 80.0f; out > 3.0f && p.out.state == State::Sliding; out -= 1.0f) {
@@ -293,8 +296,9 @@ void TestInsert() {
         p.in.grip[1] = false;
         p.Once();
         Check("insert: in", p.out.state == State::Sheathed && p.out.place == 1.0f);
-        Check("insert: the scabbard stayed in its holster", !scabbardMoved);
-        p.Run(400);
+        Check("insert: the scabbard only turned in its holster",
+              p.out.back < 0.001f && scabbardMoved == (tilt != 0.0f));
+        p.Run(1500);
         Check("insert: all the way in", p.out.travel < 0.1f);
         Check("insert: in its holster", !p.out.moved);
         // It can be drawn again at once, without asking the game.
@@ -324,7 +328,7 @@ void TestInsert() {
             p.Once();
         }
         Check("insert: half in", p.out.state == State::Sliding && Near(p.out.pull, 41.0f, 0.5f));
-        for (float out = 40.0f; out < 90.0f; out += 1.0f) {
+        for (float out = 40.0f; out < 100.0f && p.out.state != State::Held; out += 1.0f) {
             Blade(&p, out, 0.0f, 0.0f);
             p.Once();
         }
@@ -1206,7 +1210,15 @@ void TestTurn() {
 
 void TestCurve() {
     Check("curve: the guard is on the line", Near(CurveY(0.0f, kCurve), 0.0f, 0.001f));
-    Check("curve: the tip is about 6 cm off it", Near(CurveY(kClear, kCurve), 5.9f, 0.5f));
+    // The boxes of Jin's own katana and scabbard, with some of their thickness taken off.
+    Check("curve: the tip fits in the katana's box", CurveY(85.6f, kCurve) <= 5.6f - 1.0f);
+    Check("curve: and the end in the scabbard's", CurveY(88.5f, kCurve) <= 5.3f - 1.0f);
+    Check("curve: 400 cm did not fit", CurveY(85.6f, 400.0f) > 5.6f);
+    Check("curve: it can be level somewhere else",
+          Near(CurveY(30.0f, kCurve, 30.0f), -CurveY(60.0f, kCurve, 30.0f) +
+                                                 2.0f * CurveY(30.0f, kCurve, 30.0f), 0.8f));
+    Check("curve: a level that makes no sense is the default",
+          ValidLevel(500.0f) == kLevel && ValidLevel(-80.0f) == kLevel && ValidLevel(30.0f) == 30.0f);
     Check("curve: the other way", Near(CurveY(kClear, -kCurve), -CurveY(kClear, kCurve)));
     Check("curve: straight", CurveY(50.0f, 0.0f) == 0.0f);
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -1436,7 +1448,7 @@ void TestSwivel() {
         const bool straight = way[0] == 0.0f;
         Check("swivel: only as far as it may", most <= kSwivel + 0.001f);
         Check("swivel: toward the pull", straight ? most < 0.01f : atFree > 0.15f);
-        Check("swivel: smoothly", step < 3.0f);
+        Check("swivel: smoothly", step < 6.0f);
         Check("swivel: back when the blade is out", !p.out.moved);
     }
     {
@@ -1451,6 +1463,45 @@ void TestSwivel() {
         Check("swivel: the joint in the hand waits in the scabbard", p.out.place == 1.0f);
         p.Move(1, -40.0f, 400);
         Check("swivel: it was there when the game drew it", p.drawPresses == 1);
+    }
+    for (const bool held : {false, true}) {
+        for (const float tilt : {-1.0f, -0.4f, 0.0f, 0.5f, 1.1f}) {
+            Player p;  // put away with one hand, it turns toward the blade; held, it does not
+            DrawIt(&p);
+            Blade(&p, 130.0f, 0.0f, 60.0f);
+            p.Run(200);
+            if (held) {
+                p.in.grip[0] = true;
+                p.Run(200);
+            }
+            Blade(&p, 75.0f, tilt, 0.0f);
+            float hand[3];  // from here the hand does not move with the scabbard
+            for (int k = 0; k < 3; ++k) {
+                hand[k] = p.in.at[1][k];
+            }
+            float step = 0.0f, last[3] = {0.0f, 0.0f, 1.0f}, aside = 0.0f, turned = 0.0f;
+            for (int i = 0; i < 60; ++i) {
+                p.Once();
+                for (int k = 0; k < 3; ++k) {
+                    p.in.at[1][k] = hand[k];
+                }
+                float dot = 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    dot += last[k] * p.out.scabbard[8 + k];
+                    last[k] = p.out.scabbard[8 + k];
+                }
+                step = std::fmax(step, std::acos(std::fmin(1.0f, dot)) * 57.3f);
+                if (p.out.lined >= 1.0f) {
+                    OnScabbard(p, &aside, &turned);
+                }
+            }
+            Check("swivel: it is going in", p.out.state == State::Sliding && p.out.inserting);
+            const float wanted = held ? 0.0f : std::fmin(kSwivel, std::fabs(tilt));
+            Check("swivel: toward a blade that comes in, with one hand",
+                  Near(std::acos(std::fmin(1.0f, p.out.scabbard[10])), wanted, 0.02f));
+            Check("swivel: smoothly then too", step < 8.0f);
+            Check("swivel: and the blade is still on its curve", aside < 0.05f && turned < 0.002f);
+        }
     }
     {
         Player p;  // let go in the middle, it turns back with the sword

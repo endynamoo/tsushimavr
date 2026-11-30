@@ -19,8 +19,8 @@
 // be taken hold of until it ends. The game still has it drawn, and the mod shows it in the
 // scabbard (Sheathed). If the game puts it away itself, that looks the same (Stored).
 //
-// On the hip, the scabbard turns a little toward a draw, so that his hand stays nearer to
-// the player's. Its mouth never leaves the hip unless it is held.
+// On the hip, the scabbard turns a little toward a draw, or a blade that is put away with
+// one hand, so that his hand stays nearer to the player's. Its mouth never leaves the hip unless it is held.
 // A held scabbard keeps its place and angle in the left hand, and everything else is
 // measured on the scabbard, so it can be at any angle. (It used to follow only where the
 // hand was, with the hand pulled onto it, and seemed to float.) The pull is how far the
@@ -52,6 +52,8 @@ inline constexpr float kStartAlone = 10.0f;
 inline constexpr float kThumb = 8.0f;       // how far the thumb pushes the hilt up
 inline constexpr float kHip = 25.0f;        // let go further away than this, it falls
 inline constexpr float kSwivel = 0.61f;     // rad (35 degrees) it may turn on the hip
+inline constexpr float kSwivelTime = 0.06f;  // s (0.12 was too slow)
+inline constexpr float kSwivelFollow = 0.04f;
 inline constexpr float kOutside = kClear + 2.0f;  // the whole blade is out
 inline constexpr float kLineUp = 0.3f;      // s to line up before it goes in
 inline constexpr float kLeave = 0.4f;       // s from free to in his hand
@@ -194,10 +196,16 @@ inline float SmoothStep(float from, float to, float x) {
 
 // The blade and the scabbard are curved, toward +Y. Three other katanas of the game have
 // the middle of the blade on a circle of 4.5 to 5.2 blade lengths, level about a fifth of
-// the way along. Jin's own was not measured, and neither was the real size, so the radius
-// can be changed (sword_curve.txt). A negative one bends the other way.
-inline constexpr float kCurve = 400.0f;  // cm
+// the way along. Jin's own is flatter: the boxes of his katana and scabbard end at +5.6
+// and +5.3 cm on Y, thickness and all (live, 2026-11-30). At 400 cm the middle of the tip
+// alone would be at 5.7. The katana needs about 500 or more, and the scabbard suggests about
+// 735. So this is an estimate, and can be changed (sword_curve.txt: the radius, and then
+// where it is level). A negative radius bends the other way.
+inline constexpr float kCurve = 600.0f;  // cm
 inline constexpr float kLevel = 16.0f;   // cm from the guard
+
+// The default unless it is from -50 to 100. NAN is the default too.
+inline float ValidLevel(float level) { return level >= -50.0f && level <= 100.0f ? level : kLevel; }
 
 // 0 is straight. Anything that makes no sense is the default. NAN is too.
 inline float ValidCurve(float radius) {
@@ -207,17 +215,17 @@ inline float ValidCurve(float radius) {
 }
 
 // How far the middle of the blade is from its straight line, `z` cm from the guard.
-inline float CurveY(float z, float radius) {
+inline float CurveY(float z, float radius, float level = kLevel) {
     if (radius == 0.0f) {
         return 0.0f;
     }
     const float r = std::fabs(radius);
     const auto depth = [r](float at) { return r - std::sqrt(std::fmax(0.0f, r * r - at * at)); };
-    return (radius > 0.0f ? 1.0f : -1.0f) * (depth(z - kLevel) - depth(kLevel));
+    return (radius > 0.0f ? 1.0f : -1.0f) * (depth(z - level) - depth(level));
 }
 
 // The sword, `travel` cm out along that circle: every point of the blade follows the next.
-inline void AlongCurve(float travel, float radius, float out[16]) {
+inline void AlongCurve(float travel, float radius, float out[16], float level = kLevel) {
     const float straight[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -travel, 1};
     std::memcpy(out, straight, sizeof(straight));
     if (radius == 0.0f) {
@@ -225,8 +233,8 @@ inline void AlongCurve(float travel, float radius, float out[16]) {
     }
     const float r = std::fabs(radius);
     const float side = radius > 0.0f ? 1.0f : -1.0f;
-    const float depth = r - std::sqrt(std::fmax(0.0f, r * r - kLevel * kLevel));
-    const float centre[2] = {side * (r - depth), kLevel};  // Y and Z
+    const float depth = r - std::sqrt(std::fmax(0.0f, r * r - level * level));
+    const float centre[2] = {side * (r - depth), level};  // Y and Z
     const float angle = side * travel / r;
     const float c = std::cos(angle), s = std::sin(angle);
     // Turned about X, around the middle of the circle.
@@ -288,6 +296,7 @@ public:
         bool giveBack = false;   // fast travel
         bool busy = false;       // the bow is being used: do not ask for the sword
         float curve = kCurve;    // the blade's radius, see ValidCurve
+        float level = kLevel;    // where that is level
         bool turned = false;     // the scabbard joint is turned half way (TurnHalf)
     };
     struct Output {
@@ -325,6 +334,7 @@ public:
             before_ = State::Unknown;
         }
         curve_ = in.curve;
+        level_ = in.level;
         turned_ = in.turned;
         Hands(in);
         scabDropped_ = scabDropped_ && !in.giveBack;
@@ -523,15 +533,21 @@ private:
             float home[16];
             Tilted(swivel_, mouth, home);
             const bool still = swivel_[2] >= 0.99999f;
-            if ((still && AtHome()) || !Blend(base_, home, 1.0f - back, base_)) {
+            // From the hand, it goes back gently. Only turning on the hip is quick.
+            const bool onHip = Length(base_ + 12) <= 0.05f;
+            const float share = 1.0f - (onHip ? std::exp(-dt / kSwivelFollow) : back);
+            if ((still && AtHome()) || !Blend(base_, home, share, base_)) {
                 std::memcpy(base_, home, sizeof(base_));
+            }
+            if (inserting_) {  // where the sword came from does not turn with the scabbard
+                nativesword::Carry(entryHome_, base_, kIdentity, entry_);
             }
         }
         ToLocal(at_[1], base_, right_);  // walking, turning or moving it is not a pull
     }
 
-    // Which way the scabbard points on the hip. Only a draw turns it. It keeps that until
-    // the blade has left, so that it does not turn with the blade inside.
+    // Which way the scabbard points on the hip. Only a draw, or a blade coming in, turns
+    // it. After a draw it keeps that until the blade has left.
     void Swivel(float dt) {
         float goal[3] = {0.0f, 0.0f, 1.0f};
         if (state_ == State::Sliding && hold_[1] && !inserting_) {
@@ -542,15 +558,23 @@ private:
             const float side = std::hypot(away[0], away[1]);
             if (pulled > 1.0e-3f && side > 1.0e-3f) {
                 const float angle = std::fmin(kSwivel, std::atan2(side, away[2])) *
-                                    SmoothStep(2.0f, 30.0f, pulled);
+                                    SmoothStep(2.0f, 15.0f, pulled);
                 goal[0] = std::sin(angle) * away[0] / side;
                 goal[1] = std::sin(angle) * away[1] / side;
+                goal[2] = std::cos(angle);
+            }
+        } else if (state_ == State::Sliding && inserting_) {  // toward the blade as it came
+            const float side = std::hypot(entryHome_[8], entryHome_[9]);
+            if (side > 1.0e-3f) {
+                const float angle = std::fmin(kSwivel, std::atan2(side, entryHome_[10]));
+                goal[0] = std::sin(angle) * entryHome_[8] / side;
+                goal[1] = std::sin(angle) * entryHome_[9] / side;
                 goal[2] = std::cos(angle);
             }
         } else if (state_ == State::Held && leave_ < 0.6f) {
             std::memcpy(goal, swivel_, sizeof(goal));
         }
-        const float share = 1.0f - std::exp(-dt / 0.12f);
+        const float share = 1.0f - std::exp(-dt / kSwivelTime);
         for (int i = 0; i < 3; ++i) {
             swivel_[i] += (goal[i] - swivel_[i]) * share;
         }
@@ -571,12 +595,12 @@ private:
     // The sword, from its place in the scabbard: along their curve, and never turned from it.
     void Pose() {
         float local[16];
-        AlongCurve(travel_, curve_, local);
+        AlongCurve(travel_, curve_, local, level_);
         if (inserting_ && lined_ < 1.0f) {
             // First back along its own line until its tip is outside, and then into line.
             float from[16];
             std::memcpy(from, entry_, sizeof(from));
-            const float end[3] = {0.0f, CurveY(kClear, curve_), kClear};  // the tip
+            const float end[3] = {0.0f, CurveY(kClear, curve_, level_), kClear};  // the tip
             float tip[3];
             ToModel(end, from, tip);
             const float out =
@@ -779,7 +803,7 @@ private:
                     Hold();
                     letGo_ = letGo;
                 }
-            } else if (hold_[1] && pull >= (inserting_ ? kClear : loose_ ? kFreeThumb : kFree)) {
+            } else if (hold_[1] && pull >= (inserting_ ? kClear + 8.0f : loose_ ? kFreeThumb : kFree)) {
                 Hold();
             } else if (!hold_[1] && !thumb_ && travel_ < 0.5f) {
                 state_ = State::Sheathed;  // let go before it was out
@@ -820,6 +844,7 @@ private:
         lag_ = 0.0f;
         // It starts exactly where it is, and his hand stays where it is on the handle.
         std::memcpy(entry_, blade_, sizeof(entry_));
+        Compose(blade_, base_, entryHome_);
         ToLocal(right_, entry_, offset_);
         lined_ = 0.0f;
     }
@@ -877,11 +902,13 @@ private:
     float leftAt_ = 0.0f;     // how far out it was when it was free
     float lined_ = 1.0f;      // 0 when it enters, 1 when it is in line
     float entry_[16] = {};    // the sword in his hand when it entered
+    float entryHome_[16] = {};  // the same, from the holster
     float offset_[3] = {};    // where the right hand holds the sword, on the sword
     float anchor_[3] = {};
     float weight_ = 0.0f;
     float swivel_[3] = {0.0f, 0.0f, 1.0f};  // the scabbard's line on the hip
     float curve_ = kCurve;
+    float level_ = kLevel;
     float travel_ = 0.0f;
     float lag_ = 0.0f;
     float place_ = 0.0f;
