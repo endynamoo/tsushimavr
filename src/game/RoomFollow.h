@@ -10,12 +10,13 @@
 
 namespace tsv::roomfollow {
 
-inline constexpr float kStart = 18.0f;       // cm: a step this far makes him follow
-inline constexpr float kLeanStart = 45.0f;   // the same when it looks like a lean
-inline constexpr float kStop = 1.5f;         // and he stops when he is this near
+inline constexpr float kStart = 8.0f;        // cm: a step this far makes him follow
+inline constexpr float kLeanStart = 35.0f;   // the same when it looks like a lean
+inline constexpr float kLeanDrop = 3.0f;     // the neck goes down this far, or it is not one
+inline constexpr float kStop = 0.5f;         // and he stops when he is this near
 inline constexpr float kTorso = 55.0f;       // hips to neck: how far a lean lowers the neck
-inline constexpr float kRate = 8.0f;         // of the distance left, each second
-inline constexpr float kMostSpeed = 250.0f;  // cm/s
+inline constexpr float kRate = 14.0f;        // of the distance left, each second
+inline constexpr float kMostSpeed = 400.0f;  // cm/s
 inline constexpr float kMostStep = 5.0f;     // cm for one of the game's updates
 inline constexpr float kMostGap = 0.1f;      // s: longer is a pause or a load
 inline constexpr float kJump = 50.0f;        // cm in one update: a teleport
@@ -40,7 +41,10 @@ public:
             following_ = false;
             return;
         }
-        const bool lean = size < kLeanStart && -offset[2] > 0.5f * LeanDrop(size);
+        // A small lean hardly lowers the neck, and neither does a step, so only a clear
+        // drop is a lean.
+        const bool lean = size < kLeanStart &&
+                          -offset[2] > std::fmax(kLeanDrop, 0.5f * LeanDrop(size));
         if (following_) {
             following_ = size > kStop;
         } else {
