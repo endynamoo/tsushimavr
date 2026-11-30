@@ -49,6 +49,8 @@
 #include "game/NativeSword.h"
 #include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
+#include "game/RoomFollow.h"
+#include "game/RoomMove.h"
 #include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
@@ -484,6 +486,8 @@ std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
+std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
+std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
 std::atomic<bool> g_groundRays{true};      // no_ground_rays.txt
 std::atomic<bool> g_bladeStick{true};      // no_blade_stick.txt
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
@@ -1210,6 +1214,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                     walk.speed());
             }
             heldControl = std::fmin(climb.control(), roll.control());
+            if (riding == 0 && !climb.climbing() && !roll.rolling() && !airborne) {
+                g_roomOkTick.store(GetTickCount64(), std::memory_order_relaxed);
+            }
             const bool uprightOn = g_uprightOn.load(std::memory_order_relaxed) &&
                                    !g_bodyTest.load(std::memory_order_relaxed);
             const float onFoot = posture.Update(
@@ -2583,6 +2590,7 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
     }
     RememberHeroPalette(palette);
     g_heroPawn.store(pawn, std::memory_order_release);
+    roommove::SetJin(pawn);
     UpdateHorse(pawn);
     if (!ReadFloats(pawn + kPawnPosition, liveRoot, 3) ||
         !ReadFloats(palette + 0x30, root, 3) ||
@@ -2654,6 +2662,63 @@ void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
 
 // View::SetPose only copies from rdx, so it gets a private matrix. The game's own
 // camera state is never written and cannot integrate the VR pose.
+// Room scale: asks for Jin to be moved under the player after a step. Once a second while
+// he is moved, it logs the most that the view moved by itself between two images.
+void FollowSteps(bool onHero, const float lean[3], const float centre[16],
+                 const cameramath::HeadSample& head, float turn, uint64_t now) {
+    static std::mutex mutex;
+    static roomfollow::Follow follow;
+    static float lastEye[2] = {}, lastHead[2] = {}, lastTurn = 0.0f;
+    static uint64_t lastTick = 0, logTick = 0;
+    static float worst = 0.0f, loggedAdded = 0.0f, loggedPushed = 0.0f;
+    static uint32_t images = 0;
+    std::lock_guard lock(mutex);
+    const uint64_t ok = g_roomOkTick.load(std::memory_order_relaxed);
+    const bool allowed = g_roomScale.load(std::memory_order_relaxed) && roommove::Ready() &&
+                         onHero && !xr::PlayerMoving() && !xr::PlayerTurning() && ok != 0 &&
+                         now - ok <= 100;
+    const bool was = follow.following();
+    float left[2];
+    follow.Update(lean, allowed, left);
+    if (follow.following() || was) {
+        roommove::Ask(left);
+    }
+
+    // The head's own movement, in the world. Anything else in the view's is an error.
+    float stage[3] = {head.position[0], head.position[1], head.position[2]};
+    float game[3], world[3];
+    cameramath::StageToGame(stage, game);
+    cameramath::Yaw(turn, game, world);
+    const float at[2] = {world[0] * 100.0f, world[1] * 100.0f};
+    if (follow.following() && was && now - lastTick <= 50 && turn == lastTurn) {
+        worst = std::fmax(worst, std::hypot((centre[12] - lastEye[0]) - (at[0] - lastHead[0]),
+                                            (centre[13] - lastEye[1]) - (at[1] - lastHead[1])));
+        ++images;
+    }
+    lastEye[0] = centre[12];
+    lastEye[1] = centre[13];
+    lastHead[0] = at[0];
+    lastHead[1] = at[1];
+    lastTurn = turn;
+    lastTick = now;
+
+    if (follow.following() != was || (follow.following() && now - logTick >= 1000)) {
+        const roommove::State state = roommove::Read();
+        Log("room: %s, %.1f cm to go (neck %+.1f cm), moved %.1f cm, pushed back %.1f cm%s; "
+            "the view moved by itself %.2f cm at most in an image (%u images); threads: "
+            "camera %lu, Jin %u",
+            !follow.following() ? "STOPPED" : was ? "following" : "STARTED",
+            std::hypot(lean[0], lean[1]), lean[2], state.added - loggedAdded,
+            state.pushed - loggedPushed, state.blocked ? ", BLOCKED" : "", worst, images,
+            GetCurrentThreadId(), state.thread);
+        loggedAdded = state.added;
+        loggedPushed = state.pushed;
+        worst = 0.0f;
+        images = 0;
+        logTick = now;
+    }
+}
+
 void OnSetPose(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     uintptr_t returnAddress = 0;
@@ -2807,9 +2872,25 @@ void OnSetPose(SafetyHookContext& ctx) {
                     recenter.yaw * 57.2957795f, front * 57.2957795f,
                     heading * 57.2957795f);
             }
+            facing = viewHeading.Update(heading, xr::PlayerTurning(), front);
+            // Jin was moved toward the player, and the camera hangs on him. The room's
+            // centre moves as far, so the view stays where it is.
+            static double roomTotal[2] = {};
+            const roommove::State moved = roommove::Read();
+            const double move[2] = {moved.total[0] - roomTotal[0],
+                                    moved.total[1] - roomTotal[1]};
+            roomTotal[0] = moved.total[0];
+            roomTotal[1] = moved.total[1];
+            if (onHero && (move[0] != 0.0 || move[1] != 0.0)) {
+                float room[3];
+                roomfollow::WorldToRoom(move, facing - recenter.yaw, room);
+                for (int i = 0; i < 3; ++i) {
+                    recenter.position[i] += room[i];
+                    recenterHead.position[i] += room[i];
+                }
+            }
             origin = recenter;
             restHead = recenterHead;
-            facing = viewHeading.Update(heading, xr::PlayerTurning(), front);
         }
         if (onHero) {
             const float eyeForward = g_eyeForward.load(std::memory_order_relaxed);
@@ -2826,6 +2907,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
+        FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
         const float halfIpd = xr::HalfIpdMetres();
         if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
@@ -4707,6 +4789,12 @@ void ControlThread() {
                 Log("camlock: eye offset forward=%.1f up=%.1f cm", eyeForward, eyeUp);
             }
         }
+        // room_scale.txt makes Jin follow the player's steps.
+        const bool roomScale = GetFileAttributesW((g_dir + L"room_scale.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES;
+        if (g_roomScale.exchange(roomScale) != roomScale) {
+            Log("room: scale %s", roomScale ? "ON" : "off");
+        }
         // recenter.txt recenters once, like holding the right stick click.
         if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {
             xr::RequestRecenter();
@@ -5094,6 +5182,9 @@ void Start(const std::wstring& moduleDir) {
     // Optional: without it, dropped items land at the height of Jin's feet.
     groundray::Install(reinterpret_cast<uintptr_t>(base));
 
+    // Optional: without it, Jin does not follow the player's steps.
+    roommove::Install(reinterpret_cast<uintptr_t>(base));
+
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
     // camera. They are research tools now, installed only on request.
@@ -5141,6 +5232,7 @@ void Stop() {
     g_grassDrawHook = {};
     g_swordTimerHook = {};
     groundray::Remove();
+    roommove::Remove();
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

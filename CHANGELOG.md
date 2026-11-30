@@ -6,6 +6,19 @@ has releases.
 
 ## [Unreleased]
 
+### Room scale
+
+- **Jin follows the player's steps** (`room_scale.txt` turns it on, and can be added or
+  removed while playing). After a step of 18 cm, his real position moves until he is
+  under the player. If the neck goes down as in a lean, that is 45 cm. The room's centre
+  moves as far as he really did, so the view stays 1:1. Anything the game pushes back
+  does not count, and he stops pushing against a wall.
+  - It is off while a stick is used, and while he rides, climbs, rolls or is in the air.
+  - The logic is in `RoomFollow.h`, and `room_follow_selftest` checks it.
+- **Known problems:** his legs slide and do not step. A lean and a step can look the
+  same. The player's view can go through walls. In the headset test, the view moved by
+  itself by up to 3 cm in one image, which the player did not notice.
+
 ### Sword by hand
 
 - **Drawing:** hold the right grip on the handle and pull. The blade follows the real

@@ -24,7 +24,8 @@ The scabbard's orange highlight is only drawn in the headset, so it is not here.
 
 > **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D, Jin's
 > real arms, and drawing and handling the katana work on the development setup.
-> Combat, room scale, menus and packaging do not. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
+> Room scale has started, but his legs do not step yet. Combat, menus and packaging
+> do not work. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
 > tracked in [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
 
 **Working today** (checked in a headset on 2026-11-29 and 30: the pinned game build,
@@ -68,6 +69,9 @@ runtimes are untested):
   arms while he rolls.
 - **Thatched roofs:** his body is hidden while you look away from the roof. When you
   start climbing down a low one, the mod presses a button so he drops or hops off.
+- **Room scale:** when you step, Jin really moves until he is under you, and the game
+  stops him at walls. His legs do not step yet. Off by default (`room_scale.txt`), and
+  while you use a stick, ride, climb or roll.
 - **Crouching:** when you crouch while Jin stands still on foot, his body goes down
   and his knees bend over planted feet. This is off while riding.
 - **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
@@ -99,8 +103,9 @@ runtimes are untested):
   held, Jin's right hand can be far from yours until the blade is free.
 - The bow is not built for VR. While it is out, a dropped katana shows on Jin's body.
 - Fast travel is recognised by the buttons pressed before it, which is provisional.
-- Room scale is not supported: Jin does not move when you walk around your room. A small
-  step looks the same as a lean, so he stays bent until you recenter. The
+- With room scale, a step and a lean can look the same, and your view can go through
+  walls. With it off, Jin does not move when you walk around your room, and a small step
+  bends him until you recenter. The
   neck pivot was fitted to one player (`neck_offset.txt` adjusts it).
 - Jin's hands can still stop short of the controllers at times. In the last session
   measured, a hand was more than 1 cm short in 2 of 82 readings, once by 24 cm.
@@ -142,7 +147,7 @@ runtimes are untested):
 
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
-- Room scale, which is the next step.
+- Legs that step when Jin follows you around the room, which is the next step.
 - Real sword and bow hits, blocking and parrying. Only early swing and bow prototypes
   exist.
 - Touching walls, people and Jin's armor, and gestures for sword styles.
@@ -205,7 +210,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 18 self-tests.
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 19 self-tests.
 All of them must pass:
 
 ```powershell
@@ -223,6 +228,7 @@ All of them must pass:
 .\build\bin\native_drop_selftest.exe
 .\build\bin\highlight_selftest.exe
 .\build\bin\native_weight_selftest.exe
+.\build\bin\room_follow_selftest.exe
 .\build\bin\shadow_distance_selftest.exe
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
@@ -272,6 +278,7 @@ second, with no restart. Delete a file to return to the default.
 | File | Effect |
 |---|---|
 | `stereo_on.txt` | Stereo 3D |
+| `room_scale.txt` | Jin follows your steps |
 | `recenter.txt` | Recenter once (the file is deleted) |
 | `eye_offset.txt` | `<forward> <up>` from Jin's head joint in cm (default `0 8`) |
 | `hand_offset.txt` | `<length> <depth>` from the grip to the wrist in cm (default `2 3`) |
@@ -341,7 +348,7 @@ res/            default ini
 |---|---|---|
 | **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
 | **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 6DoF and stereo work (eyes one frame apart); no VR HUD |
-| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and body follow the player, and climbs are left to the game. The scabbard is on a holster; no room scale or foot tracking |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and body follow the player, and climbs are left to the game. The scabbard is on a holster. Room scale works without stepping legs; no foot tracking |
 | **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ the katana is drawn, thrown and put away by hand; hits are a prototype sweep only |
 | **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
 | **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |

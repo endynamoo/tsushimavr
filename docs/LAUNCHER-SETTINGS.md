@@ -51,6 +51,20 @@ These need a setting before the launcher can change them. Most are in
 | Highlight: size, brightness and color | 2.1 cm, orange | 3.2 cm was too big and strong |
 | Vibration for grabbing, drawing and putting away (`HeadTracking.cpp`) | 0.6 to 1.0 | 0.3 to 0.7 was too weak |
 
+## Room scale
+
+| Setting | File | Default | Range |
+|---|---|---|---|
+| Jin follows the player's steps | `room_scale.txt` turns it on | off | on or off |
+
+These are in `src/game/RoomFollow.h`, and still need a setting:
+
+| Value | Now | Earlier, from the headset tests |
+|---|---|---|
+| Step that makes him follow | 18 cm | works; the player wants it more aggressive |
+| The same when it looks like a lean | 45 cm | not changed |
+| How fast he catches up: of the distance left each second / at most | 8 times / 250 cm/s | works; the player wants it more aggressive |
+
 ## Body
 
 | Setting | File | Default | Range |

@@ -19,6 +19,7 @@ add_library(tsushimavr SHARED
     src/game/AudioProbe.cpp
     src/game/CameraProbe.cpp
     src/game/GroundRay.cpp
+    src/game/RoomMove.cpp
     src/game/EnemyScan.cpp
     src/game/HandMount.cpp
     src/game/ProxyBody.cpp
@@ -293,6 +294,17 @@ add_executable(native_drop_selftest tests/native_drop_selftest.cpp)
 target_include_directories(native_drop_selftest PRIVATE src)
 target_compile_options(native_drop_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_drop_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for room scale. Run:
+#   build\bin\room_follow_selftest.exe
+add_executable(room_follow_selftest tests/room_follow_selftest.cpp)
+target_include_directories(room_follow_selftest PRIVATE src)
+target_compile_options(room_follow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(room_follow_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
