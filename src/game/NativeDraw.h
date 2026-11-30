@@ -22,7 +22,10 @@
 // A held scabbard keeps its place and angle in the left hand, and everything else is
 // measured on the scabbard, so it can be at any angle. (It used to follow only where the
 // hand was, with the hand pulled onto it, and seemed to float.) The pull is how far the
-// right hand really moves from there, and the sword tilts along it. In the first headset test only the part along the scabbard counted: a 96 cm pull
+// right hand really moves from there. While any of the blade is inside, it only tilts as
+// much as there is room for. Once free, the rest of it slides out before it turns to the
+// hand. On its way in, it lines up outside the mouth first. (It used to turn to the hand
+// and back inside the scabbard, and went through its side.) In the first headset test only the part along the scabbard counted: a 96 cm pull
 // with one hand counted as 64, and nobody could reach the end.
 
 #include <cmath>
@@ -46,6 +49,10 @@ inline constexpr float kStartHeld = 3.0f;   // pull that starts a draw, scabbard
 inline constexpr float kStartAlone = 10.0f;
 inline constexpr float kThumb = 8.0f;       // how far the thumb pushes the hilt up
 inline constexpr float kHip = 25.0f;        // let go further away than this, it falls
+inline constexpr float kRoom = 2.0f;        // cm of room for the blade in the scabbard
+inline constexpr float kOutside = kClear + 2.0f;  // the whole blade is out
+inline constexpr float kLineUp = 0.3f;      // s to line up before it goes in
+inline constexpr float kLeave = 0.4f;       // s from free to in his hand
 inline constexpr float kDeep = 0.4f * kClear;  // at most this much out: let go to sheathe
 
 // The game puts a drawn sword away by itself when it was not used for 15 s (measured: it
@@ -233,6 +240,7 @@ public:
         float back = 0.0f;     // cm the scabbard has been moved
         float pull = 0.0f;     // cm the player has pulled the sword out of it
         bool inserting = false;
+        float lined = 1.0f;    // on its way in: 1 once it is in line
         bool pressDraw = false;
         bool redrawing = false;  // the game put it away by itself
         bool scabbardDropped = false;  // with the sword, if that is in it
@@ -297,12 +305,18 @@ public:
                 lag_ = -std::fmax(pull, floor);
                 free_ = 0.0f;
             }
-            lag_ *= std::exp(-in.dt / 0.04f);
+            lined_ = std::fmin(1.0f, lined_ + in.dt / kLineUp);
+            if (inserting_ && lined_ < 1.0f) {
+                // Lines up with its tip at the mouth, and then catches up with the hand.
+                lag_ = std::fmax(0.0f, kOutside - pull);
+            } else {
+                lag_ *= std::exp(-in.dt / (inserting_ ? 0.09f : 0.04f));
+            }
             free_ = std::fmin(1.0f, free_ + in.dt / 0.12f);
             if (hold_[1]) {
                 travel_ = std::fmax(0.0f, std::fmax(pull, floor) + lag_);
-                // Out, it turns slowly, so that it is in line with the hand when it is
-                // free. In, it stays on the scabbard's line.
+                // Out, it leans toward the hand as far as there is room (below). In, it
+                // stays on the scabbard's line.
                 const float size = Length(pulled);
                 const float tilt = SmoothStep(2.0f, kFreeThumb, pull) * free_;
                 for (int i = 0; i < 3 && !inserting_ && size > 1.0e-3f; ++i) {
@@ -312,6 +326,10 @@ public:
                 lag_ = 0.0f;
                 travel_ = floor + (travel_ - floor) * back;
             }
+        } else if (state_ == State::Held && leave_ < 1.0f) {
+            leave_ = std::fmin(1.0f, leave_ + in.dt / kLeave);
+            travel_ = leftAt_ + (std::fmax(kOutside, leftAt_) - leftAt_) *
+                                    SmoothStep(0.0f, 0.5f, leave_);
         } else {
             travel_ *= back;
         }
@@ -325,15 +343,17 @@ public:
         for (int i = 0; i < 3; ++i) {
             axis_[i] = size > 1.0e-3f ? axis[i] / size : (i == 2 ? 1.0f : 0.0f);
         }
+        if (slides) {
+            Fit();
+        }
         Pose();
 
         if (slides) {
-            // Out: it is there already. In: it comes from his hand.
-            place_ = inserting_ ? std::fmin(1.0f, place_ + in.dt / 0.2f) : 1.0f;
+            place_ = 1.0f;  // on its way in, Pose() starts from where it was in his hand
         } else if (state_ == State::Sheathed) {
             place_ = 1.0f;
-        } else if (state_ == State::Held) {
-            place_ = std::fmax(0.0f, place_ - in.dt / 0.2f);
+        } else if (state_ == State::Held) {  // once it is out, and gently
+            place_ = leave_ < 1.0f ? 1.0f - SmoothStep(0.5f, 1.0f, leave_) : 0.0f;
         } else {
             place_ = 0.0f;  // the game has it in the scabbard, or it is on the ground
         }
@@ -341,7 +361,7 @@ public:
             ToModel(offset_, sword_, anchor_);
         }
         weight_ = hold_[1] ? std::fmin(1.0f, weight_ + in.dt / 0.12f)
-                           : std::fmax(0.0f, weight_ - in.dt / 0.12f);
+                           : std::fmax(0.0f, weight_ - in.dt / kLeave);
 
         Output out;
         out.state = state_;
@@ -351,7 +371,8 @@ public:
         out.inserting = inserting_;
         out.moved = !AtHome();
         out.place = place_;
-        out.weight = weight_;
+        out.lined = inserting_ ? lined_ : 1.0f;
+        out.weight = SmoothStep(0.0f, 1.0f, weight_);
         std::memcpy(out.anchor, anchor_, sizeof(out.anchor));
         std::memcpy(out.sword, sword_, sizeof(out.sword));
         std::memcpy(out.scabbard, base_, sizeof(out.scabbard));
@@ -449,17 +470,54 @@ private:
         ToLocal(at_[1], base_, right_);  // walking, turning or moving it is not a pull
     }
 
+    // Limits how far the blade is turned, to what there is room for inside the scabbard.
+    void Fit() {
+        const float inside = std::fmax(kRoom, kClear - travel_);
+        const float most = kRoom / inside;
+        const float side = std::hypot(axis_[0], axis_[1]);
+        if (side > most) {
+            axis_[0] *= most / side;
+            axis_[1] *= most / side;
+            axis_[2] = std::sqrt(std::fmax(0.0f, 1.0f - most * most));
+        }
+    }
+
     // The sword, from its place in the scabbard.
     void Pose() {
         const float at[3] = {-axis_[0] * travel_, -axis_[1] * travel_, -axis_[2] * travel_};
         float local[16];
         Tilted(axis_, at, local);
+        if (inserting_ && lined_ < 1.0f) {
+            // First back along its own line until its tip is outside, and then into line.
+            float from[16];
+            std::memcpy(from, entry_, sizeof(from));
+            const float tip = from[14] + kOutside * from[10];
+            const float out = from[10] > 0.1f ? std::fmax(0.0f, tip / from[10]) : 0.0f;
+            const float share = SmoothStep(0.0f, 0.5f, lined_);
+            for (int i = 0; i < 3; ++i) {
+                from[12 + i] -= from[8 + i] * out * share;
+            }
+            // Around its tip, which stays outside. Around the handle, the tip would
+            // swing past the mouth in the middle of the turn.
+            const float turn = SmoothStep(0.5f, 1.0f, lined_);
+            float tips[2][3], mixed[16];
+            const float end[3] = {0.0f, 0.0f, kOutside};
+            ToModel(end, from, tips[0]);
+            ToModel(end, local, tips[1]);
+            if (Blend(from, local, turn, mixed)) {
+                for (int i = 0; i < 3; ++i) {
+                    mixed[12 + i] = tips[0][i] + (tips[1][i] - tips[0][i]) * turn -
+                                    mixed[8 + i] * kOutside;
+                }
+                std::memcpy(local, mixed, sizeof(local));
+            }
+        }
         Compose(local, base_, sword_);
     }
 
     // How far the right hand has pulled, and where it is from its start, both measured
     // on the scabbard: the left hand moving that away counts as well.
-    float Measure(float pulled[3]) const {
+    float Measure(float pulled[3]) {
         for (int i = 0; i < 3; ++i) {
             pulled[i] = hold_[1] && !inserting_ ? right_[i] - start_[i] : 0.0f;
         }
@@ -467,7 +525,7 @@ private:
             return 0.0f;
         }
         if (inserting_) {  // only along the scabbard, so it goes in straight
-            return std::fmax(0.0f, entered_ - (right_[2] - from_));
+            return depth_ = std::fmax(0.0f, entered_ - (right_[2] - from_));
         }
         const float size = Length(pulled);
         // Any direction counts in full, except sideways or further in.
@@ -627,7 +685,7 @@ private:
             break;
         case State::Sliding:
             if (wasInserting && !hold_[1]) {
-                if (letGo && travel_ <= kDeep) {
+                if (letGo && depth_ <= kDeep) {
                     state_ = State::Sheathed;
                     Let();
                 } else {  // not far enough in, or the hand was lost
@@ -677,12 +735,18 @@ private:
         for (int i = 0; i < 3; ++i) {
             axis_[i] = i == 2 ? 1.0f : 0.0f;
         }
-        // His hand keeps the sword as it will be on the line.
-        Pose();
-        ToLocal(at_[1], sword_, offset_);
+        // It starts exactly where it is, and his hand stays where it is on the handle.
+        std::memcpy(entry_, blade_, sizeof(entry_));
+        ToLocal(right_, entry_, offset_);
+        lined_ = 0.0f;
     }
 
     void Hold() {
+        // From the scabbard, it has to leave it. Picked up, it is already out.
+        const bool slid = state_ == State::Sliding;
+        leave_ = slid ? 0.0f : 1.0f;
+        leftAt_ = travel_;
+        place_ = slid ? 1.0f : 0.0f;
         state_ = State::Held;
         armed_ = false;
         Let();
@@ -725,6 +789,11 @@ private:
     float axis_[3] = {0.0f, 0.0f, 1.0f};  // the sword's line, toward its tip
     float from_ = 0.0f;       // along the scabbard: the right hand when it entered
     float entered_ = 0.0f;    // how far out the sword was then
+    float depth_ = 0.0f;      // how far out the hand has it now, on its way in
+    float leave_ = 1.0f;      // 0 when it is free, 1 when it is in his hand
+    float leftAt_ = 0.0f;     // how far out it was when it was free
+    float lined_ = 1.0f;      // 0 when it enters, 1 when it is in line
+    float entry_[16] = {};    // the sword in his hand when it entered
     float offset_[3] = {};    // where the right hand holds the sword, on the sword
     float anchor_[3] = {};
     float weight_ = 0.0f;

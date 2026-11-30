@@ -1494,15 +1494,13 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     float distance = 0.0f;
     if (fallen.active() && valid[1]) {
         distance = fallen.Distance(hand, nativedrop::kHandle);
-        in.canPickUp =
-            distance <= (realistic ? nativedrop::kReach : nativedrop::kPullReach);
+        in.canPickUp = distance <= nativedrop::PickUpReach(realistic);
     }
     fallenScabbard.Update(in.dt);
     float leftDistance = 0.0f;
     if (fallenScabbard.active() && valid[0]) {
         leftDistance = fallenScabbard.Distance(leftAt, nativedrop::kScabbardBody);
-        in.canPickScabbard = leftDistance <= nativedrop::ScabbardReach(
-                                                 realistic, last.state == State::Held);
+        in.canPickScabbard = leftDistance <= nativedrop::PickUpReach(realistic);
     }
     nativedraw::SwordDraw::Output out = sword.Update(in);
     if (out.scabbardDropped && !fallenScabbard.active()) {

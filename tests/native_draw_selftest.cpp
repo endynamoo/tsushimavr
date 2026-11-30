@@ -207,8 +207,19 @@ void TestTwoHands() {
     p.Move(1, -4.0f, 50);
     Check("two hands: out at 70%", p.out.state == State::Held && !p.out.hold[1]);
     Check("two hands: the left hand keeps the scabbard", p.out.hold[0]);
-    Check("two hands: goes to the hand smoothly", p.out.place > 0.5f && p.out.place < 1.0f);
-    p.Run(400);
+    float lastPlace = p.out.place, change = 0.0f, biggest = 0.0f;
+    Check("two hands: starts to leave from the scabbard", lastPlace > 0.99f);
+    for (int i = 0; i < 20; ++i) {
+        const float travel = p.out.travel;
+        p.Once();
+        change = std::fmax(change, std::fabs(p.out.place - lastPlace));
+        biggest = std::fmax(biggest, std::fabs(p.out.travel - travel));
+        Check("two hands: it is out before it turns",
+              p.out.place >= 1.0f || p.out.travel > kClear);
+        lastPlace = p.out.place;
+    }
+    Check("two hands: goes to the hand smoothly", change < 0.15f && biggest < 4.0f);
+    p.Run(300);
     Check("two hands: in the hand", p.out.place == 0.0f && p.out.weight == 0.0f);
     Check("two hands: scabbard stays in the left hand", Near(p.out.back, 20.0f, 0.1f));
     Check("two hands: one press", p.drawPresses == 1);
@@ -248,9 +259,21 @@ void TestInsert() {
         Blade(&p, 80.0f, tilt, 0.0f);
         p.Once();
         Check("insert: starts", p.out.state == State::Sliding && p.out.inserting);
+        float start = 0.0f;
+        for (int k = 0; k < 16; ++k) {
+            start = std::fmax(start, std::fabs(p.out.sword[k] - p.in.blade[k]));
+        }
+        Check("insert: starts where it is, without a jump", start < 1.5f);
         Check("insert: starts as far out as it is",
-              Near(p.out.travel, 80.0f * std::cos(tilt), 0.1f));
-        Check("insert: comes from his hand", p.out.place > 0.0f && p.out.place < 0.5f);
+              Near(p.out.pull, 80.0f * std::cos(tilt), 0.1f));
+        Check("insert: lines up outside the mouth", p.out.travel >= kOutside - 0.1f);
+        for (int i = 0; i < 60; ++i) {
+            const float before = p.out.travel;
+            p.Once();
+            Check("insert: catches up smoothly", before - p.out.travel < 8.0f);
+        }
+        Check("insert: and follows the hand",
+              Near(p.out.travel, 80.0f * std::cos(tilt), 0.2f));
         float most = 0.0f, last = p.out.travel;
         bool scabbardMoved = false;
         for (float out = 80.0f; out > 3.0f && p.out.state == State::Sliding; out -= 1.0f) {
@@ -297,7 +320,7 @@ void TestInsert() {
             Blade(&p, out, 0.0f, 0.0f);
             p.Once();
         }
-        Check("insert: half in", p.out.state == State::Sliding && Near(p.out.travel, 41.0f, 0.5f));
+        Check("insert: half in", p.out.state == State::Sliding && Near(p.out.pull, 41.0f, 0.5f));
         for (float out = 40.0f; out < 90.0f; out += 1.0f) {
             Blade(&p, out, 0.0f, 0.0f);
             p.Once();
@@ -349,7 +372,7 @@ void TestStraight() {
                           p.out.hold[0] && p.out.back > 40.0f);
                 }
                 Blade(&p, 80.0f, tilt, 0.0f);
-                p.Run(300);  // it comes to the line from his hand
+                p.Run(1000);  // it comes to the line from his hand, and catches up
                 if (tilt > 1.35f) {
                     Check("straight: too steep", p.out.state == State::Held);
                     continue;
@@ -1083,6 +1106,102 @@ void TestHolster() {
     Check("holster: collapsed joint refused", !holster.Update(true, 0.014f, hips, joint, out));
 }
 
+// How far the blade that is shown goes through the scabbard's side (cm): the furthest
+// any point of it inside the scabbard is from the middle.
+float Through(const Player& p) {
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float shown[16], local[16];
+    if (p.out.place >= 1.0f) {
+        for (int i = 0; i < 16; ++i) {
+            shown[i] = p.out.sword[i];
+        }
+    } else if (!Blend(p.in.blade, p.out.sword, p.out.place, shown)) {
+        return 0.0f;
+    }
+    if (!tsv::nativesword::Carry(shown, p.out.scabbard, kIdentity, local)) {
+        return 1000.0f;
+    }
+    float most = 0.0f;
+    for (float z = 2.0f; z <= 85.0f; z += 1.0f) {
+        const float at[3] = {0.0f, 0.0f, z};
+        float point[3];
+        ToModel(at, local, point);
+        if (point[2] > 1.0f && point[2] < 86.0f) {
+            most = std::fmax(most, std::hypot(point[0], point[1]));
+        }
+    }
+    return most;
+}
+
+// The blade must not go through the side of the scabbard, on its way out or in.
+void TestClip() {
+    float worstOut = 0.0f, worstIn = 0.0f, gap = 0.0f;
+    const float ways[][3] = {{0.0f, 0.0f, -80.0f},    {-45.0f, -70.0f, -63.0f},
+                             {-30.0f, -45.0f, -50.0f}, {40.0f, -40.0f, -60.0f},
+                             {0.0f, -70.0f, -40.0f}};
+    for (const auto& way : ways) {
+        for (const bool both : {false, true}) {
+            Player p;
+            p.in.grip[0] = both;
+            p.in.grip[1] = true;
+            p.Run(100);
+            for (int i = 0; i < 140; ++i) {  // the pull, and then 0.7 s more
+                for (int k = 0; k < 3 && i < 90 && p.out.state != State::Held; ++k) {
+                    p.in.at[1][k] += way[k] / 90.0f;
+                }
+                // In the hand, the game's grip turns it well away from the scabbard.
+                const float z[3] = {0.6f, 0.0f, -0.8f};
+                const float at[3] = {p.in.at[1][0], p.in.at[1][1], p.in.at[1][2] - 5.0f};
+                Tilted(z, at, p.in.blade);
+                p.in.bladeValid = p.out.state == State::Held && p.out.place <= 0.0f;
+                p.Once();
+                if (p.out.state == State::Sliding) {
+                    gap = std::fmax(gap, std::hypot(p.out.anchor[0] - p.in.at[1][0],
+                                                    p.out.anchor[1] - p.in.at[1][1],
+                                                    p.out.anchor[2] - p.in.at[1][2]));
+                }
+                if (p.out.place > 0.0f) {
+                    worstOut = std::fmax(worstOut, Through(p));
+                }
+            }
+            Check("clip: it came out", p.out.state == State::Held && p.out.place == 0.0f);
+        }
+    }
+    for (const float tilt : {-1.1f, -0.5f, 0.0f, 0.7f, 1.2f}) {
+        for (const float off : {-18.0f, 0.0f, 15.0f}) {
+            for (const float speed : {0.7f, 3.0f}) {
+                Player p;
+                DrawIt(&p);
+                Blade(&p, 130.0f, tilt, off);
+                p.Run(200);
+                bool lined = false;
+                for (float out = 83.0f; out > 2.0f; out -= speed) {
+                    Blade(&p, out, tilt, off);
+                    p.Once();
+                    lined = lined || (p.out.inserting && p.out.lined > 0.6f);  // still turning
+                    if (p.out.state == State::Sliding && lined) {
+                        worstIn = std::fmax(worstIn, Through(p));
+                    }
+                }
+                Check("clip: it went in", p.out.state == State::Sliding);
+                // Let go at once, even if it is still catching up.
+                p.in.grip[1] = false;
+                p.Once();
+                Check("clip: and is put away", p.out.state == State::Sheathed);
+                for (int i = 0; i < 60; ++i) {
+                    p.Once();
+                    worstIn = std::fmax(worstIn, Through(p));
+                }
+                Check("clip: all the way in", p.out.travel < 0.1f);
+            }
+        }
+    }
+    std::printf("  clip: up to %.1f cm out and %.1f cm in, hand up to %.0f cm off\n", worstOut,
+                worstIn, gap);
+    Check("clip: not on the way out", worstOut < 3.0f);
+    Check("clip: not on the way in", worstIn < 3.0f);
+}
+
 // The player's real pulls in the first headset test went up to 80 cm sideways.
 void TestSideways() {
     for (const bool both : {false, true}) {
@@ -1122,7 +1241,8 @@ void TestSideways() {
         Check("sideways: rigid", rigid);
         Check("sideways: the scabbard only moves when it is held", moved == both);
         Check("sideways: turns smoothly", turned < 6.0f);
-        Check("sideways: his hand stays with the player's", gap < 9.0f);
+        // It stays on the handle, which stays on the scabbard's line (see TestClip).
+        Check("sideways: his hand is never far from the player's", gap < 50.0f);
         std::printf("  sideways, %s: turned up to %.1f degrees a frame, hand up to %.1f cm off\n",
                     both ? "both hands" : "one hand", turned, gap);
     }
@@ -1410,6 +1530,7 @@ int main() {
     TestStraight();
     TestAttached();
     TestTimer();
+    TestClip();
     TestRelease();
     TestDrop();
     TestScabbard();

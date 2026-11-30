@@ -169,12 +169,9 @@ void TestReach() {
     Check("reach: past its end", Near(item.Distance(past, kScabbardBody), 11.5f, 0.1f));
 }
 
-void TestScabbardReach() {
-    Check("scabbard: from 2 m with free hands", ScabbardReach(false, false) == kPullReach);
-    Check("scabbard: closer with the katana, to keep the guard",
-          ScabbardReach(false, true) == kGuardReach && kGuardReach < kPullReach);
-    Check("scabbard: realistic either way",
-          ScabbardReach(true, false) == kReach && ScabbardReach(true, true) == kReach);
+void TestPickUpReach() {
+    Check("pick up: from 2 m with the force pull", PickUpReach(false) == kPullReach);
+    Check("pick up: close without it", PickUpReach(true) == kReach && kReach < kPullReach);
 }
 
 void TestSpeed() {
@@ -327,7 +324,7 @@ int main() {
     TestThrow();
     TestBad();
     TestReach();
-    TestScabbardReach();
+    TestPickUpReach();
     TestSpeed();
     TestPull();
     TestTravel();
