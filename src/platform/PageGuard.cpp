@@ -128,6 +128,8 @@ bool ReadQword(uintptr_t address, uint64_t& out) {
 constexpr int kMaxSlots = 4;
 constexpr int kMaxSites = 48;
 constexpr int kDetailPerSlot = 3;
+constexpr int kMaxWrites = 60;  // logged in full with write=1
+constexpr int kMaxFrames = 16;
 
 struct WatchItem {
     uintptr_t address = 0;  // aligned address written to DRn
@@ -139,6 +141,7 @@ struct WatchConfig {
     WatchItem items[kMaxSlots];
     int count = 0;
     DWORD dr7 = 0;
+    bool writeOnly = false;
 };
 
 // Configurations are published once and never freed: a vectored handler on
@@ -149,6 +152,7 @@ std::atomic<bool> g_hwActive{false};
 std::atomic<uint64_t> g_slotHits[kMaxSlots];
 std::atomic<uint64_t> g_hwHits{0};
 std::atomic<int> g_detailLeft[kMaxSlots];
+std::atomic<int> g_writesLeft{0};
 
 // Unique (rip, slot) pairs, logged once each.
 struct HitSite {
@@ -178,6 +182,7 @@ struct Slot {
 std::vector<WatchSpec> g_specs;
 std::string g_rbxSpec;
 bool g_follow = false;
+bool g_writeOnly = false;
 uint64_t g_lastArmTick = 0;
 std::vector<Slot> g_currentSlots;
 
@@ -185,7 +190,8 @@ DWORD Dr7For(const WatchConfig& config) {
     DWORD dr7 = 0;
     for (int i = 0; i < config.count; ++i) {
         dr7 |= 1u << (2 * i);         // Ln: local enable
-        dr7 |= 0x3u << (16 + 4 * i);  // RWn = 11: break on data reads and writes
+        // RWn = 11: break on data reads and writes. 01: writes only.
+        dr7 |= (config.writeOnly ? 0x1u : 0x3u) << (16 + 4 * i);
         const uint32_t length = config.items[i].length;
         const DWORD lengthCode = length <= 1 ? 0 : length == 2 ? 1 : length == 4 ? 3 : 2;
         dr7 |= lengthCode << (18 + 4 * i);
@@ -228,6 +234,60 @@ void LogRegisters(const CONTEXT& ctx) {
         reinterpret_cast<void*>(ctx.R10), reinterpret_cast<void*>(ctx.R11),
         reinterpret_cast<void*>(ctx.R12), reinterpret_cast<void*>(ctx.R13),
         reinterpret_cast<void*>(ctx.R14), reinterpret_cast<void*>(ctx.R15));
+}
+
+// The return addresses above `context`, found with the exe's own unwind data. It starts
+// from the code that hit the watch, not from this handler. No C++ objects (SEH).
+int Unwind(const CONTEXT& context, uintptr_t* frames, int most) {
+    CONTEXT walk = context;
+    int count = 0;
+    __try {
+        while (count < most && walk.Rip) {
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(walk.Rip, &imageBase, nullptr);
+            if (entry) {
+                PVOID handlerData = nullptr;
+                DWORD64 frame = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, walk.Rip, entry, &walk,
+                                 &handlerData, &frame, nullptr);
+            } else {  // a leaf: only its return address is on the stack
+                walk.Rip = *reinterpret_cast<const DWORD64*>(walk.Rsp);
+                walk.Rsp += 8;
+            }
+            if (walk.Rip) {
+                frames[count++] = static_cast<uintptr_t>(walk.Rip);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return count;
+}
+
+// With write=1: every write, its new value, and what led to it.
+void LogWrite(const WatchConfig& config, int slot, const CONTEXT& ctx, uintptr_t base,
+              size_t size) {
+    if (g_writesLeft.fetch_sub(1, std::memory_order_relaxed) <= 0) {
+        return;
+    }
+    const uintptr_t rip = static_cast<uintptr_t>(ctx.Rip);
+    uint64_t value = 0;
+    SafeRead(config.items[slot].address, &value, config.items[slot].length);
+    Log("hw: WRITE slot=%d watch=%p value=0x%llX rip=%p (module+0x%llX, after the write) "
+        "thread=%lu",
+        slot, reinterpret_cast<void*>(config.items[slot].address),
+        static_cast<unsigned long long>(value), reinterpret_cast<void*>(rip),
+        static_cast<unsigned long long>(base && rip >= base && rip < base + size ? rip - base
+                                                                                 : 0),
+        GetCurrentThreadId());
+    LogRegisters(ctx);
+    uintptr_t frames[kMaxFrames]{};
+    const int count = Unwind(ctx, frames, kMaxFrames);
+    for (int i = 0; i < count; ++i) {
+        const bool game = base && frames[i] >= base && frames[i] < base + size;
+        Log("hw:   from[%d] %p%s%llX%s", i, reinterpret_cast<void*>(frames[i]),
+            game ? " (module+0x" : " (not the game: 0x",
+            static_cast<unsigned long long>(game ? frames[i] - base : frames[i]), ")");
+    }
 }
 
 // Returns true when the exception belongs to our debug registers, or when a
@@ -279,6 +339,10 @@ bool HandleHardwareStop(CONTEXT* ctx) {
         g_slotHits[slot].fetch_add(1, std::memory_order_relaxed);
         g_hwHits.fetch_add(1, std::memory_order_relaxed);
         if (!config || slot >= config->count) {
+            continue;
+        }
+        if (config->writeOnly) {
+            LogWrite(*config, slot, *ctx, base, size);
             continue;
         }
         if (FindSite(rip, slot) >= 0) {
@@ -808,6 +872,7 @@ void ArmSlots(const std::vector<Slot>& slots, bool fresh) {
         std::snprintf(config->items[i].label, sizeof(config->items[i].label), "%s",
                       slots[i].label.c_str());
     }
+    config->writeOnly = g_writeOnly;
     config->dr7 = Dr7For(*config);
 
     g_hwActive.store(false, std::memory_order_release);
@@ -899,6 +964,7 @@ bool ArmFromTrigger(const std::wstring& path) {
     std::vector<WatchSpec> specs;
     std::string rbxSpec;
     bool follow = false;
+    bool writeOnly = false;
     for (std::string line : SplitLines(text)) {
         const auto hash = line.find('#');
         if (hash != std::string::npos) {
@@ -929,6 +995,8 @@ bool ArmFromTrigger(const std::wstring& path) {
                 rbxSpec = value;
             } else if (key == "follow") {
                 follow = value == "1" || value == "on" || value == "true";
+            } else if (key == "write") {
+                writeOnly = value == "1" || value == "on" || value == "true";
             } else {
                 Log("hw: unknown option \"%s\"", key.c_str());
             }
@@ -968,10 +1036,13 @@ bool ArmFromTrigger(const std::wstring& path) {
     g_specs = specs;
     g_rbxSpec = rbxSpec;
     g_follow = follow;
+    g_writeOnly = writeOnly;
+    g_writesLeft.store(kMaxWrites, std::memory_order_relaxed);
     ArmSlots(slots, true);
     g_currentSlots = slots;
     g_lastArmTick = GetTickCount64();
-    Log("hw: follow=%s; create hw.stop to disarm", follow ? "on" : "off");
+    Log("hw: follow=%s write=%s; create hw.stop to disarm", follow ? "on" : "off",
+        writeOnly ? "on" : "off");
     return true;
 }
 

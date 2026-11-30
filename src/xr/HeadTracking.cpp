@@ -25,6 +25,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -105,6 +106,12 @@ std::atomic<bool> g_headPoseValid{false};
 std::atomic<uint32_t> g_headSeq{0};  // seqlock around g_headSample (XR thread writes)
 cameramath::HeadSample g_headSample;
 std::atomic<bool> g_immersive{false};
+std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
+std::atomic<uint64_t> g_stickClickTick{0};
+std::atomic<uint64_t> g_stowTick{0};
+std::mutex g_swordMutex;
+SwordState g_sword;
+uint64_t g_swordTick = 0;  // GetTickCount64 of the last SetSword
 std::atomic<uint64_t> g_rideTick{0};  // GetTickCount64 of the last riding speed
 std::atomic<float> g_rideSpeed{0.0f};
 std::atomic<int> g_horsePull{0};
@@ -444,6 +451,9 @@ void PollActions(XrTime time) {
     pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
     pad.leftShoulder = FloatState(g_gripAction, g_handPaths[0]) > 0.5f;
     pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
+    g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    g_stickClickTick.store(pad.leftThumb ? GetTickCount64() : 0, std::memory_order_relaxed);
     const XrVector2f left = VectorState(g_stickAction, g_handPaths[0]);
     const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
     pad.leftStickX = left.x;
@@ -544,6 +554,36 @@ void PollActions(XrTime time) {
     pad.dpadDown = shift.dpad == Dpad::Down;
     pad.dpadLeft = shift.dpad == Dpad::Left;
     pad.dpadRight = shift.dpad == Dpad::Right;
+    if (pad.dpadRight) {
+        g_stowTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+    // The sword (see SwordButtons.h). Last, so nothing above can draw it.
+    SwordState sword;
+    {
+        std::lock_guard lock(g_swordMutex);
+        if (g_swordTick != 0 && GetTickCount64() - g_swordTick <= 200) {
+            sword = g_sword;
+        }
+    }
+    static SwordButtons swordButtons;
+    static SwordState lastSword;
+    swordButtons.Update(sword, &pad);
+    if (sword.known && lastSword.known) {
+        if (sword.scabbard && !lastSword.scabbard) {
+            PulseHand(0, 0.6f, 40000000);
+        }
+        if (sword.handle && !lastSword.handle) {
+            PulseHand(1, 0.6f, 40000000);
+        }
+        if (sword.moving && !lastSword.moving) {
+            PulseHand(sword.scabbard ? 0 : 1, 1.0f, 70000000);  // the hilt starts to move
+        }
+        if (lastSword.moving && !sword.moving) {
+            PulseHand(1, 1.0f, 100000000);  // out, or put away
+        }
+    }
+    lastSword = sword;
+    const bool mayAttack = !sword.known || !(sword.stored || sword.moving);
     input::Update(pad);
 
     static uint64_t lastPoseLog = 0;
@@ -608,7 +648,9 @@ void PollActions(XrTime time) {
                 Log("melee: hit speed=%.2f m/s distance=%.3f point=(%.2f,%.2f,%.2f)",
                     hit.speed, hit.distance, hit.point[0], hit.point[1], hit.point[2]);
                 PulseHand(1, 0.6f, 40000000);
-                input::PulseAttack();
+                if (mayAttack) {  // it presses X, which would draw the sword
+                    input::PulseAttack();
+                }
                 if (TrainingMode()) {
                     const int count = g_trainingMelee.fetch_add(1) + 1;
                     g_trainingSwordDone = true;
@@ -2776,6 +2818,30 @@ bool PlayerMoving() {
     const uint64_t moved = g_moveTick.load(std::memory_order_relaxed);
     const uint64_t dodged = g_dodgeTick.load(std::memory_order_relaxed);
     return (moved != 0 && now - moved <= 100) || (dodged != 0 && now - dodged <= 1000);
+}
+
+bool GripHeld(int hand) {
+    if (hand < 0 || hand > 1) {
+        return false;
+    }
+    const uint64_t tick = g_gripTick[hand].load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool LeftStickHeld() {
+    const uint64_t tick = g_stickClickTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool StowAsked() {
+    const uint64_t tick = g_stowTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 6000;
+}
+
+void SetSword(const SwordState& sword) {
+    std::lock_guard lock(g_swordMutex);
+    g_sword = sword;
+    g_swordTick = GetTickCount64();
 }
 
 void SetRide(bool riding, float speed) {
