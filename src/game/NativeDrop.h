@@ -23,10 +23,10 @@ inline constexpr float kMostSpeed = 1200.0f;   // cm/s, so a bad sample cannot l
 inline constexpr float kThickness = 3.0f;      // cm above the floor when it lies there
 inline constexpr float kReach = 45.0f;         // cm from a hand to its line
 inline constexpr float kPullReach = 200.0f;    // the same for a force pull
-inline constexpr float kPullSpeed = 145.0f;    // cm/s (170 was too fast, 120 too slow)
+inline constexpr float kPullSpeed = 290.0f;    // cm/s (twice 145, as the player asked)
 inline constexpr float kRealisticSpeed = 500.0f;  // nearly in the hand already
 
-// A nearer or further pull takes as long as one from here: 0.47 to 1.2 s at 145 cm/s.
+// A nearer or further pull takes as long as one from here: 0.23 to 0.59 s at 290 cm/s.
 inline constexpr float kPullNear = 68.0f;
 inline constexpr float kPullFar = 170.0f;
 

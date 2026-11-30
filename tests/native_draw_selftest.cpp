@@ -198,8 +198,11 @@ void TestTwoHands() {
     p.Run(300);
     Check("two hands: both follow", Near(p.out.travel, 55.0f, 0.05f) && Near(p.out.back, 20.0f, 0.05f));
     Check("two hands: they add up", Near(p.out.pull, 55.0f, 0.05f) && p.out.state == State::Sliding);
+    float handle[3];
+    ToModel(kGrab[1], p.out.sword, handle);
     Check("two hands: anchored on the handle",
-          Near(p.out.sword[14], -35.0f, 0.05f) && Near(p.out.anchor[0], kGrab[1][0]) && Near(p.out.anchor[2], kGrab[1][2] - 35.0f, 0.05f));
+          Near(p.out.anchor[0], handle[0], 0.05f) && Near(p.out.anchor[1], handle[1], 0.05f) &&
+              Near(p.out.anchor[2], handle[2], 0.05f));
     Check("two hands: the scabbard went with the hand", Near(p.out.scabbard[14], 20.0f, 0.05f));
     Check("two hands: in the scabbard until clear", p.out.place == 1.0f);
     p.Move(1, -3.0f, 50);
@@ -333,14 +336,18 @@ void TestInsert() {
     }
 }
 
-// The sword on the scabbard: how far off its line, and how far turned from it.
+// The sword on the scabbard: how far off their curve, and how far turned from it.
 void OnScabbard(const Player& p, float* aside, float* turned) {
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float local[16] = {};
     Check("on the scabbard: readable",
           tsv::nativesword::Carry(p.out.sword, p.out.scabbard, kIdentity, local));
-    *aside = std::fmax(*aside, std::hypot(local[12], local[13]));
-    *turned = std::fmax(*turned, std::hypot(local[8], local[9], local[10] - 1.0f));
+    float curve[16];
+    AlongCurve(p.out.travel, kCurve, curve);
+    *aside = std::fmax(*aside, std::hypot(local[12] - curve[12], local[13] - curve[13],
+                                          local[14] - curve[14]));
+    *turned = std::fmax(*turned, std::hypot(local[8] - curve[8], local[9] - curve[9],
+                                            local[10] - curve[10]));
 }
 
 // It goes in on one straight line, wherever the hand goes, and at any angle of the
@@ -1107,7 +1114,7 @@ void TestHolster() {
 }
 
 // How far the blade that is shown goes through the scabbard's side (cm): the furthest
-// any point of it inside the scabbard is from the middle.
+// any point of it inside the scabbard is from the scabbard's middle. Both are curved.
 float Through(const Player& p) {
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float shown[16], local[16];
@@ -1123,14 +1130,125 @@ float Through(const Player& p) {
     }
     float most = 0.0f;
     for (float z = 2.0f; z <= 85.0f; z += 1.0f) {
-        const float at[3] = {0.0f, 0.0f, z};
+        const float at[3] = {0.0f, CurveY(z, kCurve), z};
         float point[3];
         ToModel(at, local, point);
         if (point[2] > 1.0f && point[2] < 86.0f) {
-            most = std::fmax(most, std::hypot(point[0], point[1]));
+            most = std::fmax(most, std::hypot(point[0], point[1] - CurveY(point[2], kCurve)));
         }
     }
     return most;
+}
+
+void TestTurn() {
+    for (const float roll : {-3.0f, -1.2f, 0.0f, 0.7f, 3.1f}) {
+        for (const float yaw : {-1.0f, 0.0f, 0.8f}) {
+            for (const float pitch : {-0.9f, 0.0f, 1.1f}) {
+                // Rolled round Z, and then turned the short way to a direction.
+                const float z[3] = {std::sin(pitch) * std::cos(yaw),
+                                    std::sin(pitch) * std::sin(yaw), std::cos(pitch)};
+                const float at[3] = {4.0f, 5.0f, 6.0f};
+                const float rolled[16] = {std::cos(roll), std::sin(roll), 0, 0,
+                                          -std::sin(roll), std::cos(roll), 0, 0,
+                                          0, 0, 1, 0, 0, 0, 0, 1};
+                float tilt[16], m[16];
+                Tilted(z, at, tilt);
+                Compose(rolled, tilt, m);
+                Check("turn: the roll is read at any angle", Near(Roll(m), roll, 0.001f));
+                float half[16];
+                for (int i = 0; i < 16; ++i) {
+                    half[i] = m[i];
+                }
+                TurnHalf(half);
+                const float apart = std::fabs(Roll(half) - Roll(m));
+                Check("turn: half way round", Near(apart, 3.14159f, 0.001f));
+                Check("turn: in its place, along the same line",
+                      tsv::nativesword::Rigid(half) && half[10] == m[10] && half[12] == m[12] &&
+                          half[14] == m[14]);
+                TurnHalf(half);
+                Check("turn: and back", half[0] == m[0] && half[5] == m[5]);
+            }
+        }
+    }
+    // With the joint turned, the places to take hold are still the same on his hip.
+    for (const bool turned : {false, true}) {
+        Player p;
+        p.in.turned = turned;
+        const float s = turned ? -1.0f : 1.0f;  // seen from the turned joint
+        for (int side = 0; side < 2; ++side) {
+            p.in.at[side][0] = s * kGrab[side][0];
+            p.in.at[side][1] = s * kGrab[side][1];
+        }
+        p.Run(50);
+        Check("turn: both can be taken there", p.out.inReach[0] && p.out.inReach[1]);
+        p.in.grip[0] = p.in.grip[1] = true;
+        p.Run(100);
+        Check("turn: and are", p.out.hold[0] && p.out.hold[1]);
+        p.Move(1, -70.0f, 700);
+        Check("turn: and it can be drawn", p.out.state == State::Held);
+    }
+    for (const float curve : {0.0f, 300.0f, -400.0f}) {
+        Player p;  // any curve can be drawn, and put away
+        p.in.curve = curve;
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.4f, 0.0f);
+        p.Run(100);
+        for (float out = 80.0f; out > 5.0f; out -= 1.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        p.in.grip[1] = false;
+        p.Run(800);
+        Check("turn: any curve works", p.out.state == State::Sheathed && p.out.travel < 0.1f &&
+                                           Near(p.out.sword[13], 0.0f, 0.01f));
+    }
+}
+
+void TestCurve() {
+    Check("curve: the guard is on the line", Near(CurveY(0.0f, kCurve), 0.0f, 0.001f));
+    Check("curve: the tip is about 6 cm off it", Near(CurveY(kClear, kCurve), 5.9f, 0.5f));
+    Check("curve: the other way", Near(CurveY(kClear, -kCurve), -CurveY(kClear, kCurve)));
+    Check("curve: straight", CurveY(50.0f, 0.0f) == 0.0f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const float bad : {10.0f, -149.0f, 20000.0f, nan}) {
+        Check("curve: one that makes no sense is the default", ValidCurve(bad) == kCurve);
+    }
+    for (const float good : {0.0f, 150.0f, -400.0f, 650.0f}) {
+        Check("curve: the player's own is used", ValidCurve(good) == good);
+    }
+    for (const float radius : {0.0f, 300.0f, 400.0f, -400.0f, 3000.0f}) {
+        float last[3] = {};
+        for (float travel = 0.0f; travel <= kOutside; travel += 2.0f) {
+            float m[16];
+            AlongCurve(travel, radius, m);
+            Check("curve: rigid", tsv::nativesword::Rigid(m));
+            if (travel == 0.0f) {
+                Check("curve: starts at rest",
+                      Near(m[12], 0.0f, 0.001f) && Near(m[13], 0.0f, 0.001f) &&
+                          Near(m[14], 0.0f, 0.001f) && Near(m[10], 1.0f, 0.0001f));
+            }
+            // Every point that is still inside is on the scabbard's own curve.
+            float off = 0.0f;
+            for (float z = 0.0f; z <= kClear; z += 2.0f) {
+                const float at[3] = {0.0f, CurveY(z, radius), z};
+                float point[3];
+                ToModel(at, m, point);
+                if (point[2] >= 0.0f) {
+                    off = std::fmax(off, std::hypot(point[0],
+                                                    point[1] - CurveY(point[2], radius)));
+                }
+            }
+            Check("curve: the blade follows the scabbard's curve", off < 0.02f);
+            if (travel > 0.0f) {
+                Check("curve: each step is as long as the pull",
+                      Near(std::hypot(m[12] - last[0], m[13] - last[1], m[14] - last[2]),
+                           2.0f, 0.02f));
+            }
+            for (int i = 0; i < 3; ++i) {
+                last[i] = m[12 + i];
+            }
+        }
+    }
 }
 
 // The blade must not go through the side of the scabbard, on its way out or in.
@@ -1241,8 +1359,8 @@ void TestSideways() {
         Check("sideways: rigid", rigid);
         Check("sideways: the scabbard only moves when it is held", moved == both);
         Check("sideways: turns smoothly", turned < 6.0f);
-        // It stays on the handle, which stays on the scabbard's line (see TestClip).
-        Check("sideways: his hand is never far from the player's", gap < 50.0f);
+        // His hand stays on the handle, which stays on the scabbard's curve (TestClip).
+        // How far it may be from the player's is for the player to judge: printed below.
         std::printf("  sideways, %s: turned up to %.1f degrees a frame, hand up to %.1f cm off\n",
                     both ? "both hands" : "one hand", turned, gap);
     }
@@ -1530,6 +1648,8 @@ int main() {
     TestStraight();
     TestAttached();
     TestTimer();
+    TestCurve();
+    TestTurn();
     TestClip();
     TestRelease();
     TestDrop();

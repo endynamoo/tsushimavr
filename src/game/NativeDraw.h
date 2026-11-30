@@ -190,6 +190,69 @@ inline float SmoothStep(float from, float to, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// The blade and the scabbard are curved, toward +Y. Three other katanas of the game have
+// the middle of the blade on a circle of 4.5 to 5.2 blade lengths, level about a fifth of
+// the way along. Jin's own was not measured, and neither was the real size, so the radius
+// can be changed (sword_curve.txt). A negative one bends the other way.
+inline constexpr float kCurve = 400.0f;  // cm
+inline constexpr float kLevel = 16.0f;   // cm from the guard
+
+// 0 is straight. Anything that makes no sense is the default. NAN is too.
+inline float ValidCurve(float radius) {
+    return radius == 0.0f || (std::fabs(radius) >= 150.0f && std::fabs(radius) <= 10000.0f)
+               ? radius
+               : kCurve;
+}
+
+// How far the middle of the blade is from its straight line, `z` cm from the guard.
+inline float CurveY(float z, float radius) {
+    if (radius == 0.0f) {
+        return 0.0f;
+    }
+    const float r = std::fabs(radius);
+    const auto depth = [r](float at) { return r - std::sqrt(std::fmax(0.0f, r * r - at * at)); };
+    return (radius > 0.0f ? 1.0f : -1.0f) * (depth(z - kLevel) - depth(kLevel));
+}
+
+// The sword, `travel` cm out along that circle: every point of the blade follows the next.
+inline void AlongCurve(float travel, float radius, float out[16]) {
+    const float straight[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -travel, 1};
+    std::memcpy(out, straight, sizeof(straight));
+    if (radius == 0.0f) {
+        return;
+    }
+    const float r = std::fabs(radius);
+    const float side = radius > 0.0f ? 1.0f : -1.0f;
+    const float depth = r - std::sqrt(std::fmax(0.0f, r * r - kLevel * kLevel));
+    const float centre[2] = {side * (r - depth), kLevel};  // Y and Z
+    const float angle = side * travel / r;
+    const float c = std::cos(angle), s = std::sin(angle);
+    // Turned about X, around the middle of the circle.
+    out[5] = c;
+    out[6] = s;
+    out[9] = -s;
+    out[10] = c;
+    out[13] = centre[0] - (centre[0] * c - centre[1] * s);
+    out[14] = centre[1] - (centre[0] * s + centre[1] * c);
+}
+
+// How far `m` is rolled round its own Z, once its Z is turned the short way to Z.
+inline float Roll(const float m[16]) {
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    float t[16];
+    Tilted(m + 8, none, t);
+    return std::atan2(m[0] * t[4] + m[1] * t[5] + m[2] * t[6],
+                      m[0] * t[0] + m[1] * t[1] + m[2] * t[2]);
+}
+
+// Turns a joint half way round its own Z, in its place.
+inline void TurnHalf(float m[16]) {
+    for (int i = 0; i < 3; ++i) {
+        m[i] = -m[i];
+        m[4 + i] = -m[4 + i];
+    }
+}
+
 enum class State {
     Unknown,    // the game's sword cannot be read: nothing is changed
     Stored,
@@ -222,6 +285,8 @@ public:
         bool canPickScabbard = false;  // the left hand can take the dropped scabbard
         bool giveBack = false;   // fast travel
         bool busy = false;       // the bow is being used: do not ask for the sword
+        float curve = kCurve;    // the blade's radius, see ValidCurve
+        bool turned = false;     // the scabbard joint is turned half way (TurnHalf)
     };
     struct Output {
         State state = State::Unknown;
@@ -257,6 +322,8 @@ public:
                            in.drawn);
             before_ = State::Unknown;
         }
+        curve_ = in.curve;
+        turned_ = in.turned;
         Hands(in);
         scabDropped_ = scabDropped_ && !in.giveBack;
         const bool thumbed = in.thumb && !thumbWas_ && hold_[0];
@@ -482,17 +549,30 @@ private:
         }
     }
 
-    // The sword, from its place in the scabbard.
+    // Where to take hold, on the sword or the scabbard. The places were measured before
+    // the joint was turned, and stay where they are on his hip.
+    void Grab(int side, float out[3]) const {
+        out[0] = turned_ ? -kGrab[side][0] : kGrab[side][0];
+        out[1] = turned_ ? -kGrab[side][1] : kGrab[side][1];
+        out[2] = kGrab[side][2];
+    }
+
+    // The sword, from its place in the scabbard: along their curve, and then leaning.
     void Pose() {
-        const float at[3] = {-axis_[0] * travel_, -axis_[1] * travel_, -axis_[2] * travel_};
-        float local[16];
-        Tilted(axis_, at, local);
+        const float mouth[3] = {0.0f, 0.0f, 0.0f};
+        float local[16], lean[16];
+        AlongCurve(travel_, curve_, local);
+        Tilted(axis_, mouth, lean);
+        Compose(local, lean, local);
         if (inserting_ && lined_ < 1.0f) {
             // First back along its own line until its tip is outside, and then into line.
             float from[16];
             std::memcpy(from, entry_, sizeof(from));
-            const float tip = from[14] + kOutside * from[10];
-            const float out = from[10] > 0.1f ? std::fmax(0.0f, tip / from[10]) : 0.0f;
+            const float end[3] = {0.0f, CurveY(kClear, curve_), kClear};  // the tip
+            float tip[3];
+            ToModel(end, from, tip);
+            const float out =
+                from[10] > 0.1f ? std::fmax(0.0f, (tip[2] + 2.0f) / from[10]) : 0.0f;
             const float share = SmoothStep(0.0f, 0.5f, lined_);
             for (int i = 0; i < 3; ++i) {
                 from[12 + i] -= from[8 + i] * out * share;
@@ -501,13 +581,12 @@ private:
             // swing past the mouth in the middle of the turn.
             const float turn = SmoothStep(0.5f, 1.0f, lined_);
             float tips[2][3], mixed[16];
-            const float end[3] = {0.0f, 0.0f, kOutside};
             ToModel(end, from, tips[0]);
             ToModel(end, local, tips[1]);
             if (Blend(from, local, turn, mixed)) {
                 for (int i = 0; i < 3; ++i) {
                     mixed[12 + i] = tips[0][i] + (tips[1][i] - tips[0][i]) * turn -
-                                    mixed[8 + i] * kOutside;
+                                    mixed[4 + i] * end[1] - mixed[8 + i] * end[2];
                 }
                 std::memcpy(local, mixed, sizeof(local));
             }
@@ -541,7 +620,7 @@ private:
         hold_[1] = true;
         ToLocal(at_[1], sword_, offset_);
         ToLocal(at_[1], base_, start_);
-        for (int i = 0; i < 3; ++i) {  // as if nothing had moved yet
+        for (int i = 0; i < 3; ++i) {  // so that the pull is exactly how far it is out
             start_[i] += axis_[i] * travel_;
         }
         lag_ = 0.0f;
@@ -560,10 +639,11 @@ private:
     // It comes to the hand as it was last held.
     void TakeScabbard() {
         if (!haveGrip_) {
-            float base[16];
+            float base[16], grab[3];
             std::memcpy(base, kIdentity, sizeof(base));
+            Grab(0, grab);
             for (int i = 0; i < 3; ++i) {
-                base[12 + i] = hand_[12 + i] - kGrab[0][i];
+                base[12 + i] = hand_[12 + i] - grab[i];
             }
             haveGrip_ = nativesword::Carry(base, hand_, kIdentity, grip_);
         }
@@ -589,8 +669,9 @@ private:
                 lost_[side] += in.dt;
                 known_[side] = known_[side] && lost_[side] < kLostSeconds;
             }
-            float target[3];  // where the sword or the scabbard is now
-            ToModel(kGrab[side], side == 1 ? sword_ : base_, target);
+            float grab[3], target[3];  // where the sword or the scabbard is now
+            Grab(side, grab);
+            ToModel(grab, side == 1 ? sword_ : base_, target);
             inReach_[side] = known_[side] && std::hypot(at_[side][0] - target[0],
                                                         at_[side][1] - target[1],
                                                         at_[side][2] - target[2]) <=
@@ -773,6 +854,7 @@ private:
     bool letGo_ = false;      // the right grip was let go, and it has to fall
     bool scabDropped_ = false;
     bool haveGrip_ = false;
+    bool turned_ = false;
     bool nearMouth_ = false;
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
     int miss_ = 0;
@@ -797,6 +879,7 @@ private:
     float offset_[3] = {};    // where the right hand holds the sword, on the sword
     float anchor_[3] = {};
     float weight_ = 0.0f;
+    float curve_ = kCurve;
     float travel_ = 0.0f;
     float lag_ = 0.0f;
     float free_ = 0.0f;
