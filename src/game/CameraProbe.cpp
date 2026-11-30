@@ -43,6 +43,7 @@
 #include "game/NativeHorse.h"
 #include "game/NativeLegs.h"
 #include "game/NativePosture.h"
+#include "game/NativeSword.h"
 #include "game/NativeTurn.h"
 #include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
@@ -469,6 +470,7 @@ std::atomic<bool> g_saddleHide{false};
 std::atomic<bool> g_horseBack{true};     // no_horse_back.txt turns it off
 std::atomic<bool> g_horseTurn{true};     // no_horse_turn.txt turns it off
 std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
+std::atomic<bool> g_swordHold{true};      // no_sword_hold.txt turns it off
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
 // How upright he is kept, 0 to 1. The camera and the pose use the same value.
@@ -1718,6 +1720,62 @@ void HideBody(uintptr_t job, uintptr_t joints, uint32_t count) {
     SinkBodySafely(reinterpret_cast<float*>(joints), count, up);
 }
 
+nativesword::Before RememberProps(uintptr_t joints) {
+    __try {
+        return nativesword::Remember(reinterpret_cast<const float*>(joints));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return {};
+    }
+}
+
+// Moves the prop with its hand. Returns its new distance to that hand, or -1.
+float CarrySafely(uintptr_t joints, const nativesword::Before& before, int prop, int hand) {
+    __try {
+        float* all = reinterpret_cast<float*>(joints);
+        float* now = all + nativesword::kProps[prop] * 16;
+        const float* moved = all + nativesword::kHands[hand] * 16;
+        return nativesword::Carry(before.props[prop], before.hands[hand], moved, now)
+                   ? nativesword::Distance(now, moved)
+                   : -1.0f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1.0f;
+    }
+}
+
+// Keeps what Jin holds in his hands, after the arms are posed (see NativeSword.h).
+// `before` is the game's own pose. Not for the right eye, which reuses the left's.
+void HoldProps(uintptr_t joints, const nativesword::Before& before) {
+    static std::mutex mutex;
+    static nativesword::HoldGate gate;
+    static int last[2] = {-1, -1};
+    static uint64_t logged = 0;
+    std::lock_guard lock(mutex);
+    gate.Update(before);
+    const bool on = g_swordHold.load(std::memory_order_relaxed);
+    float after[2] = {-1.0f, -1.0f};
+    for (int prop = 0; prop < 2; ++prop) {
+        if (on && gate.hand(prop) >= 0) {
+            after[prop] = CarrySafely(joints, before, prop, gate.hand(prop));
+        }
+    }
+    const uint64_t now = GetTickCount64();
+    const bool changed = gate.hand(0) != last[0] || gate.hand(1) != last[1];
+    const bool held = gate.hand(0) >= 0 || gate.hand(1) >= 0;
+    if (before.valid && (changed || (held && now - logged >= 1000))) {
+        logged = now;
+        last[0] = gate.hand(0);
+        last[1] = gate.hand(1);
+        // Hands: 0 left, 1 right, -1 neither. The game's distances are before any edit.
+        Log("sword: 637 hand=%d (game L %.0f R %.0f cm, now %.0f), 639 hand=%d (game L %.0f "
+            "R %.0f cm, now %.0f)%s",
+            last[0], nativesword::Distance(before.props[0], before.hands[0]),
+            nativesword::Distance(before.props[0], before.hands[1]), after[0], last[1],
+            nativesword::Distance(before.props[1], before.hands[0]),
+            nativesword::Distance(before.props[1], before.hands[1]), after[1],
+            on ? "" : " (off)");
+    }
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -1759,6 +1817,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
     }
+    const nativesword::Before props = RememberProps(joints);  // before any edit below
     const HandFrame frame = SampleHands();  // one sample for the spine and the arms
     bool hidden = false;
     if (g_bodyFollow.load(std::memory_order_relaxed)) {
@@ -1779,6 +1838,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (g_jinArms.load(std::memory_order_relaxed)) {
         PoseJinArms(job, joints, count, frame);
     }
+    HoldProps(joints, props);  // after everything that moves his hands
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -3937,6 +3997,12 @@ void ControlThread() {
                                  INVALID_FILE_ATTRIBUTES;
         if (g_horseBack.exchange(horseBackOn) != horseBackOn) {
             Log("horse: pulling back %s", horseBackOn ? "on" : "off");
+        }
+        // no_sword_hold.txt leaves what he holds where the game puts it.
+        const bool swordOn = GetFileAttributesW((g_dir + L"no_sword_hold.txt").c_str()) ==
+                             INVALID_FILE_ATTRIBUTES;
+        if (g_swordHold.exchange(swordOn) != swordOn) {
+            Log("sword: holding %s", swordOn ? "on" : "off");
         }
         // no_horse_straight.txt lets the drawn horse curve with the game's.
         const bool straightOn =
