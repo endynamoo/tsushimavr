@@ -49,6 +49,7 @@
 #include "game/NativeSword.h"
 #include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
+#include "game/NativeStep.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/ShadowDistance.h"
@@ -487,6 +488,7 @@ std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
+std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
 std::atomic<bool> g_groundRays{true};      // no_ground_rays.txt
 std::atomic<bool> g_bladeStick{true};      // no_blade_stick.txt
@@ -910,6 +912,9 @@ struct Stance {
     float upright = 0.0f;  // how upright he is kept
     float control = 1.0f;  // how much of his arms and lean the player has
     bool hidden = false;   // the player would look back through him
+    bool walking = false;  // the player walks him, or he has not stopped yet
+    float world[16] = {};  // his root, only valid if worldKnown
+    bool worldKnown = false;
 };
 
 // Hips near standing height. A roll brings them much lower.
@@ -1087,6 +1092,12 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         up[row] = axis[2];
     }
     const float* root = world + 12;
+    std::memcpy(stance.world, world, sizeof(world));
+    stance.worldKnown = true;
+    // Room scale moves him as well. To the checks below, he stands still then.
+    const roommove::State room = roommove::Read();
+    const float walked[3] = {static_cast<float>(root[0] - room.total[0]),
+                             static_cast<float>(root[1] - room.total[1]), root[2]};
     float* matrices = reinterpret_cast<float*>(joints);
     LogAirborne(matrices, count, world);
     stance.riding = HeroRiding();
@@ -1128,7 +1139,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
                                             static_cast<double>(frequency.QuadPart));
         if (!NextImageIsRightEye() || dt > 0.5f) {
-            held = still.Update(root, feet && riding == 0, dt);
+            held = still.Update(walked, feet && riding == 0, dt);
             const bool wasClimbing = climb.climbing();
             const float above = HandAboveHead(matrices, count);
             const bool airborne = HeroAirborne();
@@ -1142,7 +1153,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             }
             const bool standing =
                 feet && riding == 0 && held > 0.5f && !climb.climbing();
-            walk.Update(root, xr::PlayerMoving(), standing, HipsHighSafely(matrices, up),
+            walk.Update(walked, xr::PlayerMoving(), standing, HipsHighSafely(matrices, up),
                         riding != 0 || climb.climbing() ||
                             !g_walkTurn.load(std::memory_order_relaxed),
                         dt);
@@ -1243,6 +1254,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         speed = heldSpeed;
         travel = heldTravel - rootHeading;
         follow = heldFollow;
+        stance.walking = heldFollow;
     }
     bool feetMoved = true;
     if (riding != 0 || !g_bodyTurnOn.load(std::memory_order_relaxed) ||
@@ -1297,6 +1309,79 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             stanceTurn * 57.2957795f, squared ? 1 : 0);
     }
     return stance;
+}
+
+bool MoveFeetSafely(float* joints, uint32_t count, const float target[2][3],
+                    const float ahead[3], const float up[3]) {
+    const float flatten[2] = {0.0f, 0.0f};
+    __try {
+        return nativelegs::MoveFeet(joints, count, target, ahead, flatten, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Room scale: his feet stay on the ground when he is moved under the player or turns,
+// and step after him. Runs last of all that moves his legs.
+void StepJinFeet(uintptr_t joints, uint32_t count, const float up[3], const Stance& stance) {
+    static std::mutex mutex;
+    static nativestep::Stepper stepper;
+    static LARGE_INTEGER last{};
+    static uint32_t refused = 0;
+    static unsigned loggedSteps = 0;
+    static float furthest = 0.0f;
+    static uint64_t logTick = 0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    float home[2][3], target[2][3], model[2][3];
+    for (int side = 0; side < 2; ++side) {
+        float ankle[3];
+        if (!stance.worldKnown ||
+            !ReadFloats(joints + nativelegs::kLegs[side].ankle * 0x40 + 0x30, ankle, 3)) {
+            return;
+        }
+        nativedraw::ToModel(ankle, stance.world, home[side]);
+    }
+    const uint64_t now = GetTickCount64();
+    const uint64_t ok = g_roomOkTick.load(std::memory_order_relaxed);
+    const bool active = g_roomScale.load(std::memory_order_relaxed) &&
+                        g_roomSteps.load(std::memory_order_relaxed) && roommove::Ready() &&
+                        stance.riding == 0 && stance.feet && !stance.walking &&
+                        !xr::PlayerMoving() && stance.control > 0.99f && ok != 0 &&
+                        now - ok <= 100 && !g_bodyTest.load(std::memory_order_relaxed);
+    if (!stepper.Update(home, active, dt, target)) {
+        return;
+    }
+    float off = 0.0f;
+    for (int side = 0; side < 2; ++side) {
+        off = std::fmax(off, std::hypot(target[side][0] - home[side][0],
+                                        target[side][1] - home[side][1],
+                                        target[side][2] - home[side][2]));
+        if (!nativedraw::ToLocal(target[side], stance.world, model[side])) {
+            return;
+        }
+    }
+    furthest = std::fmax(furthest, off);
+    if (off > 0.05f) {
+        const float ahead[3] = {std::cos(stance.turn), std::sin(stance.turn), 0.0f};
+        if (!MoveFeetSafely(reinterpret_cast<float*>(joints), count, model, ahead, up)) {
+            ++refused;
+        }
+    }
+    if (now - logTick >= 1000 && (stepper.steps() != loggedSteps || refused != 0)) {
+        Log("step: %u steps, feet %.1f cm from home at most, weight=%.2f still=%.2f, "
+            "refused %u times", stepper.steps() - loggedSteps, furthest, stepper.weight(),
+            stance.weight, refused);
+        loggedSteps = stepper.steps();
+        refused = 0;
+        furthest = 0.0f;
+        logTick = now;
+    }
 }
 
 // Lowers Jin's body over his feet when the player crouches, only while he stands
@@ -2493,6 +2578,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
                          stance.control, &drop, up, root) &&
             g_legFollow.load(std::memory_order_relaxed)) {
             PoseJinLegs(joints, count, drop, up, stance);
+            StepJinFeet(joints, count, up, stance);
         }
     } else {
         g_bodyTurn.store(0.0f, std::memory_order_relaxed);
@@ -4788,6 +4874,12 @@ void ControlThread() {
             if (oldForward != eyeForward || oldUp != eyeUp) {
                 Log("camlock: eye offset forward=%.1f up=%.1f cm", eyeForward, eyeUp);
             }
+        }
+        // no_room_steps.txt lets his feet slide when he follows the player's steps.
+        const bool roomSteps = GetFileAttributesW((g_dir + L"no_room_steps.txt").c_str()) ==
+                               INVALID_FILE_ATTRIBUTES;
+        if (g_roomSteps.exchange(roomSteps) != roomSteps) {
+            Log("step: steps %s", roomSteps ? "ON" : "off");
         }
         // room_scale.txt makes Jin follow the player's steps.
         const bool roomScale = GetFileAttributesW((g_dir + L"room_scale.txt").c_str()) !=

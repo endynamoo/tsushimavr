@@ -310,6 +310,17 @@ set_target_properties(room_follow_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the room scale steps. Run:
+#   build\bin\native_step_selftest.exe
+add_executable(native_step_selftest tests/native_step_selftest.cpp)
+target_include_directories(native_step_selftest PRIVATE src)
+target_compile_options(native_step_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_step_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the scabbard's highlight, drawn on the software device. Run:
 #   build\bin\highlight_selftest.exe
 add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp)
