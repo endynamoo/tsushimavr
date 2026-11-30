@@ -485,6 +485,7 @@ std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<bool> g_groundRays{true};      // no_ground_rays.txt
+std::atomic<bool> g_bladeStick{true};      // no_blade_stick.txt
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
@@ -1516,7 +1517,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         groundray::Post(item, drops[item], want ? &ask : nullptr);
         const bool rested = object.resting();
         object.Update(in.dt);
-        if (object.resting() && !rested) {
+        if (object.resting() && !rested && object.stuck()) {
+            const float* p = object.place();
+            Log("drop: the %s is STUCK %.1f cm in, its handle %.0f deg from straight up", name,
+                object.depth(),
+                std::acos(std::fmax(-1.0f, std::fmin(1.0f, -p[10]))) * 57.29578f);
+        } else if (object.resting() && !rested) {
             Log("drop: the %s LANDED %s, sloping %.1f deg", name,
                 object.answered() ? "on the ground (rays)" : "at foot height (no rays)",
                 std::atan(object.line().rise) * 57.29578f);
@@ -1566,7 +1572,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(in.blade, scabbard, model);
         nativedraw::Compose(model, root, place);
         const float* v = speed.velocity();
-        const bool ok = fallen.Drop(place, v, root[14]);
+        nativedrop::Body katana = nativedrop::kKatana;
+        katana.point = g_bladeStick.load(std::memory_order_relaxed);
+        const bool ok = fallen.Drop(place, v, root[14], katana);
         drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
@@ -4793,6 +4801,13 @@ void ControlThread() {
             INVALID_FILE_ATTRIBUTES;
         if (g_groundRays.exchange(groundRays) != groundRays) {
             Log("ground: rays for dropped items %s", groundRays ? "ON" : "off");
+        }
+        // no_blade_stick.txt never sticks the katana in the ground.
+        const bool bladeStick =
+            GetFileAttributesW((g_dir + L"no_blade_stick.txt").c_str()) ==
+            INVALID_FILE_ATTRIBUTES;
+        if (g_bladeStick.exchange(bladeStick) != bladeStick) {
+            Log("drop: the katana can stick in the ground: %s", bladeStick ? "ON" : "off");
         }
         // realistic_grab.txt picks things up only within reach, with no force pull.
         const bool realistic =

@@ -38,6 +38,12 @@ has releases.
   side slope. Without an answer, it lands at the height of Jin's feet.
   `no_ground_rays.txt` always does that, and can be added or removed while playing. The
   rays are in `GroundRay.cpp`.
+- **Sticking in the ground:** a katana that hits the ground point first stays in it, at
+  its own angle. It has to go in at 150 cm/s or more, within 45 degrees of straight in. It
+  goes in 6 cm, or up to 12 cm when it is faster. It can also be pushed in by hand: let go
+  slowly with the tip 3 to 30 cm in, and it stays exactly there. A fourth ray is under
+  the curved blade's real tip. `no_blade_stick.txt` turns this off, and can be added or
+  removed while playing.
 - **Picking it up:** press the right grip within 2 m of the handle, and it glides to the
   hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 290), and can
   be changed while playing. `realistic_grab.txt` needs the hand within 45 cm instead.
@@ -80,7 +86,8 @@ has releases.
   scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
   pull, until the blade is free. Jin's fingers do not close
   around the scabbard. After dying, the scabbard can be held in the wrong
-  place. Dropped things go through walls, and do not move with what they landed on.
+  place. The katana can stick in water and rock, where it should lie down, and the log
+  does not show when it is pushed in by hand. Dropped things go through walls, and do not move with what they landed on.
   While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).
 - **Settings for the launcher:** [LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md) lists
