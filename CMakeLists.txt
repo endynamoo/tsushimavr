@@ -31,6 +31,7 @@ add_library(tsushimavr SHARED
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
     src/render/FrameCapture.cpp
+    src/render/Highlight.cpp
     src/render/PoseTrace.cpp
     src/platform/MemoryScan.cpp
     src/platform/PageGuard.cpp
@@ -291,6 +292,19 @@ add_executable(native_drop_selftest tests/native_drop_selftest.cpp)
 target_include_directories(native_drop_selftest PRIVATE src)
 target_compile_options(native_drop_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_drop_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the scabbard's highlight, drawn on the software device. Run:
+#   build\bin\highlight_selftest.exe
+add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp)
+target_include_directories(highlight_selftest PRIVATE src)
+target_compile_definitions(highlight_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(highlight_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(highlight_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(highlight_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -36,6 +36,7 @@
 #include "game/MeshRenderer.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
+#include "render/Highlight.h"
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
@@ -1746,6 +1747,13 @@ bool CreateSwapchain() {
     g_swapchainFormat = static_cast<DXGI_FORMAT>(chosen);
     CreateBlitPipeline();
     CreatePanelPipeline();
+    highlight::Error highlightError;  // the scabbard's: without it, nothing else changes
+    if (highlight::Initialize(g_device, g_swapchainFormat, &highlightError)) {
+        Log("highlight: ready (format %d)", static_cast<int>(g_swapchainFormat));
+    } else {
+        Log("highlight: NOT available, %s failed (0x%08X)", highlightError.step,
+            static_cast<unsigned>(highlightError.result));
+    }
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     createInfo.usageFlags =
@@ -2157,6 +2165,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                   std::tan(overlayView.fov.angleDown),
                                   std::tan(overlayView.fov.angleUp), g_swapchainWidth,
                                   g_swapchainHeight, haveAnchor ? bodyAnchor : nullptr);
+            }
+            // Last, over everything. It belongs to the image that is shown in this eye.
+            const capture::RenderedView& shown = g_frames[stereo ? eye : 1].view;
+            if (shown.vr) {
+                highlight::Draw(g_list, shown.scabbard);
             }
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
