@@ -1253,7 +1253,7 @@ void TestCurve() {
 
 // The blade must not go through the side of the scabbard, on its way out or in.
 void TestClip() {
-    float worstOut = 0.0f, worstIn = 0.0f, gap = 0.0f;
+    float worstOut = 0.0f, worstIn = 0.0f, gap = 0.0f, aside = 0.0f, turned = 0.0f;
     const float ways[][3] = {{0.0f, 0.0f, -80.0f},    {-45.0f, -70.0f, -63.0f},
                              {-30.0f, -45.0f, -50.0f}, {40.0f, -40.0f, -60.0f},
                              {0.0f, -70.0f, -40.0f}};
@@ -1280,6 +1280,9 @@ void TestClip() {
                 }
                 if (p.out.place > 0.0f) {
                     worstOut = std::fmax(worstOut, Through(p));
+                }
+                if (p.out.state == State::Sliding) {  // it never turns from the scabbard
+                    OnScabbard(p, &aside, &turned);
                 }
             }
             Check("clip: it came out", p.out.state == State::Held && p.out.place == 0.0f);
@@ -1316,8 +1319,153 @@ void TestClip() {
     }
     std::printf("  clip: up to %.1f cm out and %.1f cm in, hand up to %.0f cm off\n", worstOut,
                 worstIn, gap);
-    Check("clip: not on the way out", worstOut < 3.0f);
-    Check("clip: not on the way in", worstIn < 3.0f);
+    Check("clip: the blade never turns while it is drawn", turned < 0.001f && aside < 0.02f);
+    Check("clip: not on the way out", worstOut < 0.1f);
+    Check("clip: not on the way in", worstIn < 0.1f);
+}
+
+// Whether the blade that is shown goes through the scabbard's wall: part of it is inside
+// the scabbard, and part of it, past the mouth, is outside. Both are curved. A blade that
+// is beside the scabbard, or all inside it, does not.
+bool Crosses(const Player& p) {
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float local[16];
+    if (!tsv::nativesword::Carry(p.out.sword, p.out.scabbard, kIdentity, local)) {
+        return true;
+    }
+    bool inside = false, outside = false;
+    for (float z = 0.0f; z <= kClear; z += 0.5f) {
+        const float at[3] = {0.0f, CurveY(z, kCurve), z};
+        float point[3];
+        ToModel(at, local, point);
+        if (point[2] > 3.0f && point[2] < 86.0f) {
+            const float off = std::hypot(point[0], point[1] - CurveY(point[2], kCurve));
+            inside = inside || off < 2.0f;
+            outside = outside || off > 3.5f;
+        }
+    }
+    return inside && outside;
+}
+
+// In the headset, the blade came to the mouth from the side: 20 to 35 cm off, and 50 to 90
+// degrees from the scabbard. `along` is the part of the blade nearest to the mouth.
+void TestFromTheSide() {
+    int tried = 0, crossed = 0, frames = 0;
+    for (const float along : {38.0f, 50.0f, 62.0f, 76.0f}) {
+        for (const float off : {8.0f, 14.0f, 19.5f}) {
+            for (const float turn : {0.3f, 0.8f, 1.1f, 1.3f}) {
+                for (int way = 0; way < 8; ++way) {
+                    for (const float round : {0.0f, 1.6f, 3.1f, -1.5f}) {
+                        Player p;
+                        DrawIt(&p);
+                        Blade(&p, 130.0f, 0.0f, 60.0f);
+                        p.Run(200);
+                        // The blade's direction, and from the mouth to its nearest point.
+                        const float a = 0.785398f * way;
+                        const float z[3] = {std::sin(turn) * std::cos(a),
+                                            std::sin(turn) * std::sin(a), std::cos(turn)};
+                        float side[3] = {-std::sin(a), std::cos(a), 0.0f};
+                        float up[3] = {z[1] * side[2] - z[2] * side[1],
+                                       z[2] * side[0] - z[0] * side[2],
+                                       z[0] * side[1] - z[1] * side[0]};
+                        float at[3], hand[3];
+                        for (int k = 0; k < 3; ++k) {
+                            at[k] = -z[k] * along +
+                                    off * (std::cos(round) * side[k] + std::sin(round) * up[k]);
+                            hand[k] = at[k];
+                        }
+                        Tilted(z, at, p.in.blade);
+                        p.in.bladeValid = true;
+                        ToModel(hand, p.out.scabbard, p.in.at[1]);
+                        p.Once();
+                        if (p.out.state != State::Sliding || Crosses(p)) {
+                            continue;  // it did not enter, or it starts inside the wall
+                        }
+                        ++tried;
+                        bool any = false;
+                        for (int i = 0; i < 70 && p.out.state == State::Sliding; ++i) {
+                            p.Once();
+                            if (Crosses(p)) {
+                                any = true;
+                                ++frames;
+                            }
+                        }
+                        crossed += any ? 1 : 0;
+                        Check("from the side: it goes in", p.out.state == State::Sliding &&
+                                                               p.out.lined >= 1.0f);
+                    }
+                }
+            }
+        }
+    }
+    std::printf("  from the side: %d of %d went through the wall (%d images)\n", crossed, tried,
+                frames);
+    Check("from the side: enough were tried", tried > 100);
+    Check("from the side: never through the wall", crossed == 0);
+}
+
+// On the hip, the scabbard turns smoothly toward a draw, around its mouth, and back when
+// the blade is out. Nothing else turns it.
+void TestSwivel() {
+    const float ways[][3] = {{0.0f, 0.0f, -80.0f},    {-45.0f, -70.0f, -63.0f},
+                             {60.0f, -30.0f, -50.0f}, {-60.0f, 40.0f, -20.0f}};
+    for (const auto& way : ways) {
+        Player p;
+        p.in.grip[1] = true;
+        p.Run(100);
+        float last[3] = {0.0f, 0.0f, 1.0f}, step = 0.0f, most = 0.0f, atFree = 0.0f;
+        for (int i = 0; i < 260; ++i) {
+            for (int k = 0; k < 3 && i < 90 && p.out.state != State::Held; ++k) {
+                p.in.at[1][k] += way[k] / 90.0f;
+            }
+            const State before = p.out.state;
+            p.Once();
+            float dot = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                dot += last[k] * p.out.scabbard[8 + k];
+                last[k] = p.out.scabbard[8 + k];
+            }
+            step = std::fmax(step, std::acos(std::fmin(1.0f, dot)) * 57.3f);
+            const float angle = std::acos(std::fmin(1.0f, p.out.scabbard[10]));
+            most = std::fmax(most, angle);
+            if (before != State::Held && p.out.state == State::Held) {
+                atFree = angle;
+            }
+            Check("swivel: its mouth stays on the hip", p.out.back < 0.001f);
+        }
+        const bool straight = way[0] == 0.0f;
+        Check("swivel: only as far as it may", most <= kSwivel + 0.001f);
+        Check("swivel: toward the pull", straight ? most < 0.01f : atFree > 0.15f);
+        Check("swivel: smoothly", step < 3.0f);
+        Check("swivel: back when the blade is out", !p.out.moved);
+    }
+    {
+        Player p;  // a hand that only holds the handle turns nothing
+        p.in.grip[1] = true;
+        p.Run(50);
+        for (int i = 0; i < 40; ++i) {
+            p.in.at[1][0] += 0.1f;
+            p.Once();
+        }
+        Check("swivel: not before the draw", !p.out.moved && p.drawPresses == 0);
+        Check("swivel: the joint in the hand waits in the scabbard", p.out.place == 1.0f);
+        p.Move(1, -40.0f, 400);
+        Check("swivel: it was there when the game drew it", p.drawPresses == 1);
+    }
+    {
+        Player p;  // let go in the middle, it turns back with the sword
+        p.in.grip[1] = true;
+        p.Run(50);
+        for (int i = 0; i < 60; ++i) {
+            p.in.at[1][1] -= 0.6f;
+            p.in.at[1][2] -= 0.6f;
+            p.Once();
+        }
+        Check("swivel: turned", p.out.state == State::Sliding && p.out.moved);
+        p.in.grip[1] = false;
+        p.Run(2500);
+        Check("swivel: and back", p.out.state == State::Sheathed && !p.out.moved);
+    }
 }
 
 // The player's real pulls in the first headset test went up to 80 cm sideways.
@@ -1334,6 +1482,7 @@ void TestSideways() {
         float turned = 0.0f, gap = 0.0f;
         float last[3] = {0.0f, 0.0f, 1.0f};
         bool rigid = true, moved = false;
+        float farthest = 0.0f, swivelled = 0.0f;
         for (int i = 0; i < 120 && p.out.state != State::Held; ++i) {
             for (int k = 0; k < 3; ++k) {
                 p.in.at[1][k] += far[k] / 120.0f;
@@ -1343,6 +1492,8 @@ void TestSideways() {
             rigid = rigid && tsv::nativesword::Rigid(p.out.sword) &&
                     tsv::nativesword::Rigid(p.out.scabbard);
             moved = moved || p.out.moved;
+            farthest = std::fmax(farthest, p.out.back);
+            swivelled = std::fmax(swivelled, std::acos(std::fmin(1.0f, p.out.scabbard[10])));
             if (p.out.state == State::Sliding) {
                 float dot = 0.0f, apart = 0.0f;
                 for (int k = 0; k < 3; ++k) {
@@ -1357,7 +1508,10 @@ void TestSideways() {
         }
         Check("sideways: comes out", p.out.state == State::Held);
         Check("sideways: rigid", rigid);
-        Check("sideways: the scabbard only moves when it is held", moved == both);
+        Check("sideways: the scabbard only leaves the hip when it is held",
+              (farthest > 0.01f) == both);
+        Check("sideways: on the hip it turns a little toward the pull",
+              both || (moved && swivelled > 0.3f && swivelled <= kSwivel + 0.01f));
         Check("sideways: turns smoothly", turned < 6.0f);
         // His hand stays on the handle, which stays on the scabbard's curve (TestClip).
         // How far it may be from the player's is for the player to judge: printed below.
@@ -1482,7 +1636,7 @@ void TestLetGo() {
     p.in.drawn = 0;
     p.Run(50);
     Check("let go: the game can put it away too",
-          p.out.state == State::Stored && p.out.place == 0.0f);
+          p.out.state == State::Stored && p.out.place == 1.0f);
 
     // A grip that was pressed elsewhere does not take hold when it gets there.
     Player q;
@@ -1651,6 +1805,8 @@ int main() {
     TestCurve();
     TestTurn();
     TestClip();
+    TestFromTheSide();
+    TestSwivel();
     TestRelease();
     TestDrop();
     TestScabbard();
