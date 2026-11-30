@@ -239,7 +239,10 @@ public:
             // or on the ground afterwards if it was before. A grip let go meanwhile does
             // not drop it: only one that is let go while this can see it does.
             const bool keeps = state_ == State::Held || state_ == State::Dropped;
-            const State before = keeps ? state_ : before_;
+            State before = keeps ? state_ : before_;
+            if (in.giveBack && before == State::Dropped) {
+                before = State::Unknown;  // the first image after a fast travel is here
+            }
             *this = SwordDraw();
             before_ = in.drawn < 0 ? before : State::Unknown;
             for (int side = 0; side < 2; ++side) {
@@ -256,7 +259,8 @@ public:
             return out;
         }
         if (state_ == State::Unknown) {
-            state_ = After(before_, in.drawn);
+            state_ = After(in.giveBack && before_ == State::Dropped ? State::Unknown : before_,
+                           in.drawn);
             before_ = State::Unknown;
         }
         Hands(in);

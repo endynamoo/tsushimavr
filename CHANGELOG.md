@@ -20,9 +20,10 @@ has releases.
   throws it, unless at least 60% of the blade is in the scabbard. A lost hand, or a grip
   let go in a menu, does not drop it. It stays where it lands, and cannot be drawn until
   it is picked up. While it is in the hand, RB does not reach the game.
-- **Picking it up:** press the right grip within 2 m of the handle, and it comes to the
-  hand. `realistic_grab.txt` needs the hand within 45 cm instead. Menus, D-pad right,
-  dying and loading do not give it back. The logic is in `NativeDrop.h`, and
+- **Picking it up:** press the right grip within 2 m of the handle, and it glides to the
+  hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 85), and can
+  be changed while playing. `realistic_grab.txt` needs the hand within 45 cm instead.
+  Fast travel gives it back. Menus, D-pad right, dying and loading do not. The logic is in `NativeDrop.h`, and
   `native_drop_selftest` checks it.
 - **The sword stays in Jin's hand** when the mod moves his arms (`NativeSword.h`).
   `no_sword_hold.txt` turns this off.
@@ -42,9 +43,8 @@ has releases.
   changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
   checks it.
 - **Known problems:** it can be hard to get the blade to start going in, and a held
-  scabbard does not follow the left hand's angle. Fast travel should give a dropped
-  katana back, but does not yet. It lands at the height of Jin's feet, so it can float
-  or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
+  scabbard does not follow the left hand's angle. A dropped katana lands at the
+  height of Jin's feet, so it can float or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).
 - **Hardware watch:** `write=1` in `hw.trigger` logs every write with the functions that
   led to it. See [HW-WATCH.md](docs/HW-WATCH.md).

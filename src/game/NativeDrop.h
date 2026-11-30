@@ -23,7 +23,17 @@ inline constexpr float kMostSpeed = 1200.0f;   // cm/s, so a bad sample cannot l
 inline constexpr float kThickness = 3.0f;      // cm above the floor when it lies there
 inline constexpr float kReach = 45.0f;         // cm from a hand to its line
 inline constexpr float kPullReach = 200.0f;    // the same for a force pull
-inline constexpr float kPullSpeed = 500.0f;    // cm/s
+inline constexpr float kPullSpeed = 85.0f;     // cm/s (500 and 170 were too fast)
+inline constexpr float kRealisticSpeed = 500.0f;  // nearly in the hand already
+
+// A nearer or further pull takes as long as one from here: 0.8 to 2 s at 85 cm/s.
+inline constexpr float kPullNear = 68.0f;
+inline constexpr float kPullFar = 170.0f;
+
+// The default unless it is from 20 to 1000. Written so that NAN is the default too.
+inline float ValidPullSpeed(float speed) {
+    return speed >= 20.0f && speed <= 1000.0f ? speed : kPullSpeed;
+}
 
 // The part of an object that can be taken hold of, along its own Z (cm, RE-NOTES.md).
 struct Part {
@@ -174,12 +184,12 @@ class ForcePull {
 public:
     bool active() const { return active_; }
 
-    bool Start(const float from[16], float distance) {
+    bool Start(const float from[16], float distance, float speed) {
         if (!nativesword::Rigid(from) || !std::isfinite(distance)) {
             return false;
         }
         std::memcpy(from_, from, sizeof(from_));
-        seconds_ = std::fmax(0.15f, std::fmin(0.5f, distance / kPullSpeed));
+        seconds_ = std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
         time_ = 0.0f;
         active_ = true;
         return true;
@@ -202,7 +212,7 @@ public:
 private:
     bool active_ = false;
     float from_[16] = {};
-    float seconds_ = 0.15f;
+    float seconds_ = kPullNear / kPullSpeed;
     float time_ = 0.0f;
 };
 
