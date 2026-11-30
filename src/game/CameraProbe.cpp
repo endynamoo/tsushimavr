@@ -479,6 +479,7 @@ std::atomic<float> g_swordCurve{nativedraw::kCurve};  // sword_curve.txt, cm
 std::atomic<float> g_swordLevel{nativedraw::kLevel};  // its second number, cm
 std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
+std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
@@ -1372,6 +1373,8 @@ float g_fallenPlace[16] = {};  // in the world
 nativedrop::ForcePull g_forcePull;  // also in the world, and g_bladeMutex
 // The same for the scabbard, with the sword if that is in it.
 bool g_fallenScabbard = false;
+glow::Line g_glowLine;  // the scabbard to light up, in the world (g_bladeMutex)
+uint64_t g_glowTick = 0;
 float g_fallenScabbardPlace[16] = {};
 nativedrop::ForcePull g_scabbardPull;
 std::atomic<bool> g_swordOut{false};  // in his hand, because the player drew it
@@ -2300,6 +2303,52 @@ void PullItems(uintptr_t job, uintptr_t joints, nativedraw::State state) {
     }
 }
 
+// Lights up the scabbard when the player is trying to put the sword away. Keeps where it
+// was drawn, in the world, for the camera update of the same image. Last of all: anything
+// else may still move the scabbard.
+void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw::Output& draw) {
+    static std::mutex mutex;
+    static glow::Fade fade;
+    static LARGE_INTEGER lastTime{};
+    static bool wasOn = false;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    lastTime = time;
+    const bool on = g_highlight.load(std::memory_order_relaxed) &&
+                    nativedraw::ShowTarget(draw.nearMouth, draw.miss, draw.inserting, draw.lined);
+    if (on != wasOn) {
+        Log("highlight: %s", on ? "ON" : "off");
+        wasOn = on;
+    }
+    glow::Line line;
+    line.strength = fade.Update(on, dt);
+    float root[16]{}, joint[16]{}, world[16]{};
+    if (line.strength > 0.0f) {
+        if (!ReadFloats(job, root, 16) ||
+            !ReadFloats(joints + nativedraw::kScabbard * 0x40, joint, 16) ||
+            !nativesword::Rigid(joint)) {
+            line.strength = 0.0f;
+        } else {
+            nativedraw::Compose(joint, root, world);
+            const float curve = g_swordCurve.load(std::memory_order_relaxed);
+            const float level = g_swordLevel.load(std::memory_order_relaxed);
+            for (int i = 0; i < glow::kPoints; ++i) {
+                const float z = nativedraw::kClear * static_cast<float>(i) /
+                                static_cast<float>(glow::kPoints - 1);
+                const float at[3] = {0.0f, nativedraw::CurveY(z, curve, level), z};
+                nativedraw::ToModel(at, world, line.point[i]);
+            }
+        }
+    }
+    std::lock_guard blade(g_bladeMutex);
+    g_glowLine = line;
+    g_glowTick = GetTickCount64();
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -2393,6 +2442,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (draw.state != nativedraw::State::Unknown) {
         PullItems(job, joints, draw.state);
     }
+    LightScabbard(job, joints, draw);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -2729,6 +2779,18 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.head = head;
         rendered.tanH = tangents[0];
         rendered.tanV = tangents[1];
+        {
+            // With the very camera that this image is drawn with. The right eye's image
+            // has the left one's pose, so its scabbard is in the same place too.
+            glow::Line line;
+            {
+                std::lock_guard lock(g_bladeMutex);
+                if (g_glowTick != 0 && now - g_glowTick <= 100) {
+                    line = g_glowLine;
+                }
+            }
+            glow::Project(line, t_pose, tangents[0], tangents[1], &rendered.scabbard);
+        }
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
         g_lockedView.store(view, std::memory_order_relaxed);
@@ -4467,6 +4529,12 @@ void ControlThread() {
             if (g_swordCurve.exchange(radius) != radius || oldLevel != level) {
                 Log("draw: blade curve %.0f cm, level at %.0f cm", radius, level);
             }
+        }
+        // no_highlight.txt never lights up the scabbard.
+        const bool highlightOn = GetFileAttributesW((g_dir + L"no_highlight.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES;
+        if (g_highlight.exchange(highlightOn) != highlightOn) {
+            Log("highlight: turned %s by the player", highlightOn ? "on" : "off");
         }
         // no_sword_turn.txt keeps the sword and scabbard the way the game has them.
         const bool halfTurn = GetFileAttributesW((g_dir + L"no_sword_turn.txt").c_str()) ==

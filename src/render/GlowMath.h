@@ -1,0 +1,84 @@
+#pragma once
+
+// Where the scabbard's highlight goes in an image. No game or Windows code here, so it can
+// be tested on its own.
+//
+// It is worked out in the camera update, with the camera and frustum that the game draws
+// that image with, and is kept with the image. So it stays on the scabbard in both eyes,
+// however late the image is shown.
+
+#include <cmath>
+#include <cstdint>
+
+namespace tsv::glow {
+
+inline constexpr int kPoints = 9;
+inline constexpr float kRadius = 3.2f;     // cm round the middle of the scabbard
+inline constexpr float kNearest = 5.0f;    // cm in front of the eye
+inline constexpr float kFadeSeconds = 0.15f;
+
+// Along the scabbard, in the world (cm).
+struct Line {
+    float strength = 0.0f;  // 0 is off
+    float point[kPoints][3] = {};
+};
+
+// In one image. X and Y are 0 in the middle and up is +1 at the top, with X in the same
+// units as Y, so that a circle is round. `aspect` is X at the right edge.
+struct Glow {
+    float strength = 0.0f;
+    float aspect = 1.0f;
+    float point[kPoints][4] = {};  // x, y, radius, and 1 if it is in front of the eye
+};
+
+// `camera` has the rows forward, left, up and position (game world, cm). False when there
+// is nothing to show.
+inline bool Project(const Line& line, const float camera[16], float tanH, float tanV,
+                    Glow* out) {
+    *out = Glow();
+    if (!(line.strength > 0.0f) || !(tanH > 0.01f) || !(tanV > 0.01f)) {
+        return false;
+    }
+    int seen = 0;
+    for (int i = 0; i < kPoints; ++i) {
+        float along[3] = {};
+        for (int row = 0; row < 3; ++row) {
+            for (int k = 0; k < 3; ++k) {
+                along[row] += (line.point[i][k] - camera[12 + k]) * camera[row * 4 + k];
+            }
+        }
+        // Written so that a place that cannot be read is not shown.
+        if (!(along[0] >= kNearest) || !std::isfinite(along[0]) || !std::isfinite(along[1]) ||
+            !std::isfinite(along[2])) {
+            continue;
+        }
+        const float scale = 1.0f / (along[0] * tanV);
+        out->point[i][0] = -along[1] * scale;
+        out->point[i][1] = along[2] * scale;
+        out->point[i][2] = kRadius * scale;
+        out->point[i][3] = 1.0f;
+        ++seen;
+    }
+    out->aspect = tanH / tanV;
+    out->strength = seen >= 2 ? std::fmin(line.strength, 1.0f) : 0.0f;
+    return out->strength > 0.0f;
+}
+
+// Comes and goes gently.
+class Fade {
+public:
+    float Update(bool on, float dt) {
+        if (!(dt >= 0.0f && dt <= 0.5f)) {
+            value_ = 0.0f;  // a menu or a load
+        } else {
+            const float step = dt / kFadeSeconds;
+            value_ = on ? std::fmin(1.0f, value_ + step) : std::fmax(0.0f, value_ - step);
+        }
+        return value_ * value_ * (3.0f - 2.0f * value_);
+    }
+
+private:
+    float value_ = 0.0f;
+};
+
+}  // namespace tsv::glow

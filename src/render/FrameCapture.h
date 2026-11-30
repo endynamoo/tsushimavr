@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/CameraMath.h"
+#include "render/GlowMath.h"
 
 struct ID3D12CommandQueue;
 struct ID3D12DescriptorHeap;
@@ -21,6 +22,7 @@ struct RenderedView {
     float aspect = 0.0f;  // shape of the 3D view's region in the window
     uint64_t pair = 0;    // stereo pair number, 0 = mono
     int eye = 0;          // 0 left, 1 right; only meaningful when pair != 0
+    glow::Glow scabbard;  // its highlight, where it is in this image
 };
 
 struct Frame {

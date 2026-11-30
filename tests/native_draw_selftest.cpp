@@ -981,6 +981,49 @@ void TestScabbard() {
     }
 }
 
+// The scabbard lights up only when the player tries to put the sword away.
+void TestShowTarget() {
+    const auto shows = [](const Player& p) {
+        return ShowTarget(p.out.nearMouth, p.out.miss, p.out.inserting, p.out.lined);
+    };
+    Player p;
+    Check("target: not with the sword put away", !shows(p));
+    p.in.grip[1] = true;
+    p.Run(50);
+    bool any = false;
+    for (int i = 0; i < 60; ++i) {
+        p.Move(1, -1.25f, 14);
+        any = any || shows(p);
+    }
+    Check("target: not while it is drawn", !any && p.out.state == State::Held);
+    Blade(&p, 70.0f, 0.0f, 25.0f);
+    p.Run(400);
+    Check("target: not just after that, until it has been away", !shows(p));
+    Blade(&p, 130.0f, 0.0f, 60.0f);
+    p.Run(50);
+    Check("target: not away from the scabbard", !shows(p));
+    Blade(&p, 70.0f, 0.0f, 30.0f);
+    p.Run(50);
+    Check("target: near it, even if it is too far off to go in",
+          shows(p) && p.out.state == State::Held);
+    Blade(&p, 70.0f, 1.45f, 10.0f);
+    p.Run(50);
+    Check("target: or turned too far", shows(p) && p.out.state == State::Held);
+    p.in.valid[1] = false;
+    p.Run(500);
+    p.in.grip[1] = false;  // a lost hand, so this does not drop it
+    p.Run(50);
+    p.in.valid[1] = true;
+    p.Run(50);
+    Check("target: not without the grip", p.out.state == State::Held && !shows(p));
+    p.in.grip[1] = true;
+    Blade(&p, 75.0f, 0.4f, 0.0f);
+    p.Once();
+    Check("target: while it lines up", p.out.inserting && shows(p));
+    p.Run(500);
+    Check("target: not once it is in line", p.out.state == State::Sliding && !shows(p));
+}
+
 // The log has to say why a blade near the mouth did not go in.
 void TestMiss() {
     Player p;
@@ -1916,6 +1959,7 @@ int main() {
     TestRelease();
     TestDrop();
     TestScabbard();
+    TestShowTarget();
     TestMiss();
     TestGate();
     TestHolster();

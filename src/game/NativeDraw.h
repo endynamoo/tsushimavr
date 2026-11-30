@@ -276,6 +276,13 @@ enum class State {
 // Why a blade near the mouth does not go in (added together).
 enum Miss { kNoGrip = 1, kNotAway = 2, kTooFarOff = 4, kTooFarOut = 8, kTooTurned = 16 };
 
+// Whether to light up the scabbard: the player is trying to put the sword away. Not with
+// the grip let go, or while it has not left the mouth since it was drawn. Once it starts
+// to go in, until it is in line.
+inline bool ShowTarget(bool nearMouth, int miss, bool inserting, float lined) {
+    return (nearMouth && !(miss & (kNoGrip | kNotAway))) || (inserting && lined < 1.0f);
+}
+
 class SwordDraw {
 public:
     // Places are in the scabbard joint's frame, before the mod moves that joint.
