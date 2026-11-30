@@ -14,16 +14,24 @@ has releases.
   pushes the hilt up 8 cm, and the sword is free after 60% (52 cm). Letting go early
   slides it back in.
 - **Putting it away:** hold the right grip, slide the blade into the mouth and let go
-  with at least 60% of it inside. It goes in on one straight line. A scabbard held
-  with the left grip can be moved up to 90 cm, and turns to the blade.
+  with at least 60% of it inside. It goes in on one straight line.
+- **Holding the scabbard:** hold the left grip at its mouth, and it keeps its place and angle
+  in the left hand, with or without the katana in it. The katana can be drawn from it
+  and put back in it at any angle.
+- **Dropping the scabbard:** let go more than 25 cm from the hip and it falls, or flies
+  when thrown, with the katana if that is inside. Nearer, it goes back in the holster.
+  Not in the middle of a draw or a slide in, with a lost hand, or in a menu. Nothing
+  can be drawn from it on the ground, or put in it.
 - **Dropping the katana:** the right grip has to be held to keep it. Letting go drops or
   throws it, unless at least 60% of the blade is in the scabbard. A lost hand, or a grip
   let go in a menu, does not drop it. It stays where it lands, and cannot be drawn until
   it is picked up. While it is in the hand, RB does not reach the game.
 - **Picking it up:** press the right grip within 2 m of the handle, and it glides to the
-  hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 85), and can
+  hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 120), and can
   be changed while playing. `realistic_grab.txt` needs the hand within 45 cm instead.
-  Fast travel gives it back. Menus, D-pad right, dying and loading do not. The logic is in `NativeDrop.h`, and
+  Fast travel gives it back. Menus, D-pad right, dying and loading do not. The
+  scabbard is picked up the same way with the left grip, but from 60 cm while the
+  katana is in the hand. Fast travel gives it back too. The logic is in `NativeDrop.h`, and
   `native_drop_selftest` checks it.
 - **The sword stays in Jin's hand** when the mod moves his arms (`NativeSword.h`).
   `no_sword_hold.txt` turns this off.
@@ -42,9 +50,10 @@ has releases.
 - `no_sword_draw.txt` turns off drawing by hand, the holster, and the button and timer
   changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
   checks it.
-- **Known problems:** it can be hard to get the blade to start going in, and a held
-  scabbard does not follow the left hand's angle. A dropped katana lands at the
-  height of Jin's feet, so it can float or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
+- **Known problems:** it can be hard to get the blade to start going in, and the
+  blade can clip through the scabbard on its way out or in. Jin's fingers do not close
+  around the scabbard. Dropped things land at the height of his feet, so they can
+  float or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).
 - **Hardware watch:** `write=1` in `hw.trigger` logs every write with the functions that
   led to it. See [HW-WATCH.md](docs/HW-WATCH.md).
