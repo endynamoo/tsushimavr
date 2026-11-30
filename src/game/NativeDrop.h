@@ -23,12 +23,10 @@ inline constexpr float kMostSpeed = 1200.0f;   // cm/s, so a bad sample cannot l
 inline constexpr float kThickness = 3.0f;      // cm above the floor when it lies there
 inline constexpr float kReach = 45.0f;         // cm from a hand to its line
 inline constexpr float kPullReach = 200.0f;    // the same for a force pull
-// The scabbard's while the katana is in the other hand, so that LG can still guard.
-inline constexpr float kGuardReach = 60.0f;
-inline constexpr float kPullSpeed = 120.0f;    // cm/s (170 was too fast, 85 too slow)
+inline constexpr float kPullSpeed = 145.0f;    // cm/s (170 was too fast, 120 too slow)
 inline constexpr float kRealisticSpeed = 500.0f;  // nearly in the hand already
 
-// A nearer or further pull takes as long as one from here: 0.57 to 1.4 s at 120 cm/s.
+// A nearer or further pull takes as long as one from here: 0.47 to 1.2 s at 145 cm/s.
 inline constexpr float kPullNear = 68.0f;
 inline constexpr float kPullFar = 170.0f;
 
@@ -37,10 +35,8 @@ inline float ValidPullSpeed(float speed) {
     return speed >= 20.0f && speed <= 1000.0f ? speed : kPullSpeed;
 }
 
-// How near the left hand has to be to a dropped scabbard.
-inline float ScabbardReach(bool realistic, bool katanaInHand) {
-    return realistic ? kReach : katanaInHand ? kGuardReach : kPullReach;
-}
+// How near a hand has to be to pick something up: the same for everything.
+inline float PickUpReach(bool realistic) { return realistic ? kReach : kPullReach; }
 
 // The part of an object that can be taken hold of, along its own Z (cm, RE-NOTES.md).
 struct Part {
