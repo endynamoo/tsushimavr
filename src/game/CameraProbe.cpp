@@ -1366,6 +1366,10 @@ HeldBlade g_blade;
 bool g_fallen = false;         // the sword is on the ground, or falling (g_bladeMutex)
 float g_fallenPlace[16] = {};  // in the world
 nativedrop::ForcePull g_forcePull;  // also in the world, and g_bladeMutex
+// The same for the scabbard, with the sword if that is in it.
+bool g_fallenScabbard = false;
+float g_fallenScabbardPlace[16] = {};
+nativedrop::ForcePull g_scabbardPull;
 std::atomic<bool> g_swordOut{false};  // in his hand, because the player drew it
 std::atomic<bool> g_swordInUse{false};  // or being slid out or in
 
@@ -1392,11 +1396,36 @@ bool ShowFallen(const float root[16], const float scabbard[16],
     return true;
 }
 
+// The same for a fallen scabbard. A sword that is in it goes with it.
+bool ShowFallenScabbard(const float root[16], const float scabbard[16],
+                        nativedraw::SwordDraw::Output* draw) {
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float place[16], model[16], local[16];
+    {
+        std::lock_guard lock(g_bladeMutex);
+        if (!g_fallenScabbard) {
+            return false;
+        }
+        std::memcpy(place, g_fallenScabbardPlace, sizeof(place));
+    }
+    if (!nativesword::Carry(place, root, kIdentity, model) ||
+        !nativesword::Carry(model, scabbard, kIdentity, local)) {
+        return false;
+    }
+    std::memcpy(draw->scabbard, local, sizeof(local));
+    draw->moved = true;
+    if (draw->state == nativedraw::State::Sheathed) {
+        std::memcpy(draw->sword, local, sizeof(local));
+    }
+    return true;
+}
+
 // Drawing the sword by hand (see NativeDraw.h). `wrists` are the player's own, in the
 // joints' space, before any limit of Jin's arms. `root` is Jin's, in the world.
-// `scabbard` gets joint 592.
+// `leftHand` is the left one with its angle. `scabbard` gets joint 592.
 nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
-                                        const float wrists[2][3], const bool valid[2],
+                                        const float wrists[2][3],
+                                        const float leftHand[16], const bool valid[2],
                                         float scabbard[16]) {
     using nativedraw::State;
     static std::mutex mutex;
@@ -1421,6 +1450,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             read && valid[side] && nativedraw::ToLocal(wrists[side], scabbard, in.at[side]);
         in.grip[side] = xr::GripHeld(side);
     }
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    in.valid[0] =
+        in.valid[0] && nativesword::Carry(leftHand, scabbard, kIdentity, in.leftHand);
     in.thumb = xr::LeftStickHeld();
     in.asked = xr::StowAsked();
     {
@@ -1433,9 +1465,13 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     static nativedrop::Fallen fallen;
     static nativedrop::HandSpeed speed;
     static nativedrop::TravelWatch travel;
-    float hand[3]{};
+    static nativedrop::Fallen fallenScabbard;
+    static nativedrop::HandSpeed leftSpeed;
+    float hand[3]{}, leftAt[3]{};
     nativedraw::ToModel(wrists[1], root, hand);  // in the world
+    nativedraw::ToModel(wrists[0], root, leftAt);
     speed.Add(hand, valid[1] ? in.dt : 0.0f);
+    leftSpeed.Add(leftAt, valid[0] ? in.dt : 0.0f);
     uintptr_t clock = 0;
     if (ReadPointer(g_mainImageBase + nativedrop::kClockOffset, &clock)) {
         const uint64_t start = xr::StartPressTick(), y = xr::YPressTick();
@@ -1461,7 +1497,37 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.canPickUp =
             distance <= (realistic ? nativedrop::kReach : nativedrop::kPullReach);
     }
+    fallenScabbard.Update(in.dt);
+    float leftDistance = 0.0f;
+    if (fallenScabbard.active() && valid[0]) {
+        leftDistance = fallenScabbard.Distance(leftAt, nativedrop::kScabbardBody);
+        in.canPickScabbard = leftDistance <= nativedrop::ScabbardReach(
+                                                 realistic, last.state == State::Held);
+    }
     nativedraw::SwordDraw::Output out = sword.Update(in);
+    if (out.scabbardDropped && !fallenScabbard.active()) {
+        float model[16], place[16];
+        nativedraw::Compose(last.scabbard, scabbard, model);  // where it was shown last
+        nativedraw::Compose(model, root, place);
+        const float* v = leftSpeed.velocity();
+        const bool ok = fallenScabbard.Drop(place, v, root[14]);
+        Log("drop: the scabbard %s at %.0f cm/s, %.0f cm above his feet, %s",
+            ok ? "FELL" : "could not fall", std::hypot(v[0], v[1], v[2]),
+            place[14] - root[14],
+            out.state == State::Held || out.state == State::Dropped ? "empty"
+                                                                    : "with the sword");
+    }
+    if (!out.scabbardDropped && fallenScabbard.active()) {
+        Log("drop: the scabbard is back (%s, %.0f cm from the hand)",
+            in.giveBack ? "fast travel" : "PICKED UP", leftDistance);
+        if (!in.giveBack) {
+            std::lock_guard blade(g_bladeMutex);
+            g_scabbardPull.Start(fallenScabbard.place(), leftDistance,
+                                 realistic ? nativedrop::kRealisticSpeed
+                                           : g_pullSpeed.load(std::memory_order_relaxed));
+        }
+        fallenScabbard.Clear();
+    }
     if (out.state == State::Dropped && last.state != State::Dropped && !fallen.active()) {
         float model[16], place[16];
         nativedraw::Compose(in.blade, scabbard, model);
@@ -1487,9 +1553,15 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         std::lock_guard blade(g_bladeMutex);
         g_fallen = fallen.active();
         std::memcpy(g_fallenPlace, fallen.place(), sizeof(g_fallenPlace));
+        g_fallenScabbard = fallenScabbard.active();
+        std::memcpy(g_fallenScabbardPlace, fallenScabbard.place(),
+                    sizeof(g_fallenScabbardPlace));
     }
     if (out.state == State::Dropped && read) {
         ShowFallen(root, scabbard, &out);
+    }
+    if (out.state != State::Unknown && read) {
+        ShowFallenScabbard(root, scabbard, &out);
     }
 
     xr::SwordState buttons;
@@ -1534,9 +1606,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     static uint64_t bladeLogged = 0;
     if (out.nearMouth && in.now - bladeLogged >= 250) {
         bladeLogged = in.now;
-        const float* m = in.blade;
-        const float* mouth = out.scabbard + 12;
-        const float to[3] = {mouth[0] - m[12], mouth[1] - m[13], mouth[2] - m[14]};
+        float m[16]{};  // on the scabbard
+        nativesword::Carry(in.blade, out.scabbard, kIdentity, m);
+        const float to[3] = {-m[12], -m[13], -m[14]};
         const float along = to[0] * m[8] + to[1] * m[9] + to[2] * m[10];
         Log("draw: near the mouth, not in:%s%s%s%s%s (%.0f cm along, %.0f cm off, angle %.0f, "
             "scabbard %s)",
@@ -1630,18 +1702,41 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         std::memcpy(wrists[side], targets[side].wrist, sizeof(wrists[side]));
         tracked[side] = control >= 1.0f;  // not while the game has some of his arms
     }
+    // The left hand as it will be drawn, like joint 513: X along the fingers, Z away from
+    // the thumb.
+    float leftHand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    {
+        const nativearms::HandTarget& left = targets[0];
+        float x[3] = {left.fingers[0], left.fingers[1], left.fingers[2]};
+        float z[3], y[3];
+        const float along = nativearms::Dot(left.thumb, x);
+        for (int i = 0; i < 3; ++i) {
+            z[i] = -(left.thumb[i] - x[i] * along);
+        }
+        if (tracked[0] && nativearms::Normalize(x) && nativearms::Normalize(z)) {
+            nativearms::Cross(z, x, y);
+            for (int i = 0; i < 3; ++i) {
+                leftHand[i] = x[i];
+                leftHand[4 + i] = y[i];
+                leftHand[8 + i] = z[i];
+                leftHand[12 + i] = left.wrist[i];
+            }
+        } else {
+            tracked[0] = false;
+        }
+    }
     const nativedraw::SwordDraw::Output draw =
-        DriveDraw(joints, world, wrists, tracked, scabbard);
+        DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
         }
         nativearms::HandTarget target = targets[side];
-        if (draw.weight[side] > 0.0f) {  // keeps his hand on the scabbard or the handle
+        if (side == 1 && draw.weight > 0.0f) {  // keeps his hand on the handle
             float held[3];
-            nativedraw::ToModel(draw.anchor[side], scabbard, held);
+            nativedraw::ToModel(draw.anchor, scabbard, held);
             for (int i = 0; i < 3; ++i) {
-                target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight[side];
+                target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight;
             }
         }
         if (!BlendHandSafely(reinterpret_cast<const float*>(joints), count, side, control,
@@ -2098,6 +2193,28 @@ void PlaceSword(uintptr_t joints, const float scabbard[16],
     float moved[2][16];  // the sword, and the scabbard
     nativedraw::Compose(draw.sword, scabbard, moved[0]);
     nativedraw::Compose(draw.scabbard, scabbard, moved[1]);
+    // His drawn hand can be short of the player's, with the arm stretched. A held
+    // scabbard goes with the drawn one, and a sword in it as well.
+    float wrist[3]{}, drawnHand[3]{};
+    if (draw.hold[0] &&
+        ReadFloats(joints + nativesword::kHands[0] * 0x40 + 0x30, drawnHand, 3)) {
+        nativedraw::ToModel(draw.leftWrist, scabbard, wrist);
+        const float shift[3] = {drawnHand[0] - wrist[0], drawnHand[1] - wrist[1],
+                                drawnHand[2] - wrist[2]};
+        const float size = std::hypot(shift[0], shift[1], shift[2]);
+        static std::atomic<uint64_t> logged{0};
+        const uint64_t tick = GetTickCount64();
+        uint64_t lastLog = logged.load(std::memory_order_relaxed);
+        if (tick - lastLog >= 1000 && logged.compare_exchange_strong(lastLog, tick)) {
+            Log("draw: scabbard in the hand, moved %.1f cm to the drawn one", size);
+        }
+        const bool inside = draw.state == nativedraw::State::Sliding ||
+                            draw.state == nativedraw::State::Sheathed;
+        for (int i = 0; i < 3 && size < 60.0f; ++i) {
+            moved[1][12 + i] += shift[i];
+            moved[0][12 + i] += inside ? shift[i] : 0.0f;
+        }
+    }
     float now[16]{}, mixed[16]{};
     if (draw.place >= 1.0f) {
         WriteJoint(joints, nativesword::kProps[0], moved[0]);
@@ -2112,9 +2229,9 @@ void PlaceSword(uintptr_t joints, const float scabbard[16],
     }
 }
 
-// Shows a sword that was picked up on its way to his hand, after everything else has
-// placed it there.
-void PullSword(uintptr_t job, uintptr_t joints) {
+// Shows a sword or scabbard that was picked up on its way to his hand, after everything
+// else has placed it there.
+void PullItems(uintptr_t job, uintptr_t joints, nativedraw::State state) {
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static LARGE_INTEGER lastTime{};
     float root[16]{}, joint[16]{}, hand[16]{}, place[16]{}, model[16]{};
@@ -2126,14 +2243,31 @@ void PullSword(uintptr_t job, uintptr_t joints) {
                                         static_cast<double>(frequency.QuadPart));
     lastTime = time;
     const uint32_t sword = nativesword::kProps[0];
-    if (!g_forcePull.active() || !ReadFloats(job, root, 16) ||
-        !ReadFloats(joints + sword * 0x40, joint, 16) || !nativesword::Rigid(joint)) {
+    if (!ReadFloats(job, root, 16)) {
         return;
     }
-    nativedraw::Compose(joint, root, hand);
-    if (g_forcePull.Update(dt, hand, place) &&
-        nativesword::Carry(place, root, kIdentity, model)) {
-        WriteJoint(joints, sword, model);
+    if (state == nativedraw::State::Held && g_forcePull.active() &&
+        ReadFloats(joints + sword * 0x40, joint, 16) && nativesword::Rigid(joint)) {
+        nativedraw::Compose(joint, root, hand);
+        if (g_forcePull.Update(dt, hand, place) &&
+            nativesword::Carry(place, root, kIdentity, model)) {
+            WriteJoint(joints, sword, model);
+        }
+    }
+    if (state == nativedraw::State::Drawing || state == nativedraw::State::Sliding) {
+        g_scabbardPull = {};  // the sword is on its way out or in: no more gliding
+    } else if (g_scabbardPull.active() &&
+               ReadFloats(joints + nativedraw::kScabbard * 0x40, joint, 16) &&
+               nativesword::Rigid(joint)) {
+        nativedraw::Compose(joint, root, hand);
+        if (g_scabbardPull.Update(dt, hand, place) &&
+            nativesword::Carry(place, root, kIdentity, model)) {
+            WriteJoint(joints, nativedraw::kScabbard, model);
+            WriteJoint(joints, nativesword::kProps[1], model);
+            if (state == nativedraw::State::Sheathed) {
+                WriteJoint(joints, sword, model);
+            }
+        }
     }
 }
 
@@ -2217,6 +2351,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             float root[16]{};
             if (ReadFloats(job, root, 16)) {
                 ShowFallen(root, scabbard, &draw);  // or where it fell
+                ShowFallenScabbard(root, scabbard, &draw);
             }
             xr::SwordState buttons;
             buttons.known = true;
@@ -2226,8 +2361,8 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     HoldProps(joints, props);  // after everything that moves his hands
     PlaceSword(joints, scabbard, draw);
-    if (draw.state == nativedraw::State::Held) {
-        PullSword(job, joints);
+    if (draw.state != nativedraw::State::Unknown) {
+        PullItems(job, joints, draw.state);
     }
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
