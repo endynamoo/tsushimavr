@@ -6,6 +6,12 @@ has releases.
 
 ## [Unreleased]
 
+### Removed
+
+- **`assets/jin_body.obj`:** this model was exported from the game, which the project's
+  own rules do not allow. Nothing in the build used the repository's copy. Model and
+  texture files are now ignored by git.
+
 ### Fixed
 
 - **Recentering faced the wrong way:** it used the game camera's heading, which

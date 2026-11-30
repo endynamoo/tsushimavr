@@ -1,5 +1,10 @@
 # Asset / model pipeline
 
+> **Old notes from 2026-11-21.** They describe an earlier drawn body. The mod now poses
+> the game's own Jin instead. Nothing extracted from the game may be added to this
+> repository. `assets/jin_body.obj` broke that rule and was removed on 2026-11-30. The
+> paths below are on the original development computer.
+
 ## Tooling
 
 - `C:\Apps\_tools\UnPSARC` — MIT PSARC unpacker/packer, built with MSBuild
@@ -123,5 +128,5 @@ The arm parts were rotated -72 deg (left) / +72 deg (right) around shoulder pivo
 ```nAPOSE: moved arm objects 30
 APOSE: exported jin_body_apose.obj
 ```n
-The in-game renderer now shows Jin's real headless body with arms down and hands attached. Runtime OBJ copied to `assets/jin_body.obj`; game deployment copies it beside the exe. Blender scripts are in `tools/blender/`.
+The in-game renderer now shows Jin's real headless body with arms down and hands attached. The exported OBJ goes beside the game exe, and is not part of this repository. Blender scripts are in `tools/blender/`.
 

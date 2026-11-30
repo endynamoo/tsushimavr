@@ -82,7 +82,7 @@ Run the scripted sweep in §6 with live XR bypassed. Log elbow step, upper/forea
 
 - Only the primary spine/neck/clavicle/upper/forearm/hand rotations are controlled; every other local rotation stays at rest (`src/game/ProxyPose.h:19-21`). There is no helper pass after `SolveArm` (`src/game/ProxyPose.cpp:918-969`).
 - The map identifies upper-arm twist children 500/547, elbow-area twists 506/554, and wrist-area twists 511/512 and 559/560, with exact coincident-member caveats (`docs/BONE-MAP.md:174-186`). The neck-cap discussion also identifies clavicle twist children 500/501 and 547/548 (`docs/PROXY-BODY-PLAN.md:548-553`).
-- The reference port explicitly distributes hand twist along forearm helpers (`C:/Users/corte/Projects/_refs/cyberpunk-vr-port/src/Fbt/Game/Body.cpp:352-380`) and shares a bounded portion with the forearm (`src/Anim/CharacterRig.cpp:2280-2310`). Tsushima has neither step.
+- The reference port explicitly distributes hand twist along forearm helpers (`cyberpunk-vr-port/src/Fbt/Game/Body.cpp:352-380`) and shares a bounded portion with the forearm (`src/Anim/CharacterRig.cpp:2280-2310`). Tsushima has neither step.
 
 **Distinguishing check**
 

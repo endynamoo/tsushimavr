@@ -26,6 +26,16 @@ externals/asi/*.zip
 Thumbs.db
 desktop.ini
 
+# Game models and textures: never in the repo (see CONTRIBUTING.md)
+*.obj
+*.glb
+*.gltf
+*.fbx
+*.dds
+*.psarc
+*.xpps
+*.sps
+
 # Scan dumps and captures
 captures/
 scan*.txt
