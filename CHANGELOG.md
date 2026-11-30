@@ -9,8 +9,8 @@ has releases.
 ### Room scale
 
 - **Jin follows the player's steps** (`room_scale.txt` turns it on, and can be added or
-  removed while playing). After a step of 18 cm, his real position moves until he is
-  under the player. If the neck goes down as in a lean, that is 45 cm. The room's centre
+  removed while playing). After a step of 8 cm, his real position moves until he is
+  under the player. If the neck goes down as in a lean, by 3 cm or more, that is 35 cm. The room's centre
   moves as far as he really did, so the view stays 1:1. Anything the game pushes back
   does not count, and he stops pushing against a wall.
   - It is off while a stick is used, and while he rides, climbs, rolls or is in the air.

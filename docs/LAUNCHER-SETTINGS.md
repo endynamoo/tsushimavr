@@ -61,9 +61,10 @@ These are in `src/game/RoomFollow.h`, and still need a setting:
 
 | Value | Now | Earlier, from the headset tests |
 |---|---|---|
-| Step that makes him follow | 18 cm | works; the player wants it more aggressive |
-| The same when it looks like a lean | 45 cm | not changed |
-| How fast he catches up: of the distance left each second / at most | 8 times / 250 cm/s | works; the player wants it more aggressive |
+| Step that makes him follow | 8 cm | confirmed (18 cm was not aggressive enough) |
+| The same when it looks like a lean (neck at least 3 cm lower) | 35 cm | feels fine (was 45 cm) |
+| How fast he catches up: of the distance left each second / at most | 14 times / 400 cm/s | confirmed (8 times / 250 cm/s was not aggressive enough) |
+| How near he stops | 0.5 cm | confirmed (was 1.5 cm) |
 
 ## Body
 

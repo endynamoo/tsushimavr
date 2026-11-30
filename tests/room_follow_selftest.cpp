@@ -77,7 +77,7 @@ void TestFollow() {
     Check("follow: a small move is not a step", small.jin[0] == 0.0f);
 
     // A lean lowers the neck, and a step does not.
-    for (const float lean : {20.0f, 30.0f, 44.0f}) {
+    for (const float lean : {20.0f, 27.0f, 34.0f}) {
         World w;
         for (int i = 0; i < 300; ++i) {
             w.Update(lean, 0.0f, LeanDrop(lean), true, 1.0f / 72.0f);
@@ -89,6 +89,13 @@ void TestFollow() {
         }
         Check("follow: a step that far does", step.jin[0] > lean - kStop - 0.01f);
     }
+    // Walking makes the neck go up and down a little. That is not a lean.
+    World bob;
+    for (int i = 0; i < 300; ++i) {
+        bob.Update(10.0f, 0.0f, 2.5f, true, 1.0f / 72.0f);
+    }
+    Check("follow: a small step with a small drop is still a step",
+          bob.jin[0] > 10.0f - kStop - 0.01f);
     World far_;
     for (int i = 0; i < 300; ++i) {
         far_.Update(60.0f, 0.0f, 40.0f, true, 1.0f / 72.0f);
@@ -104,7 +111,7 @@ void TestFollow() {
         walk.Update(x, 0.0f, 0.0f, true, 1.0f / 72.0f);
         most = std::fmax(most, x - walk.jin[0]);
     }
-    Check("follow: keeps up with walking", most < 25.0f);
+    Check("follow: keeps up with walking", most < 14.0f);
 
     // Not allowed (the stick, riding, climbing and so on): stops at once.
     World stop;
