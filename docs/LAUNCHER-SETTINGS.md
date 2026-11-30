@@ -56,8 +56,10 @@ These need a setting before the launcher can change them. Most are in
 | Setting | File | Default | Range |
 |---|---|---|---|
 | Jin follows the player's steps | `room_scale.txt` turns it on | off | on or off |
+| His legs step as he follows | `no_room_steps.txt` turns it off | on | on or off |
 
-These are in `src/game/RoomFollow.h`, and still need a setting:
+These are in `src/game/RoomFollow.h` and `src/game/NativeStep.h`, and still need a
+setting:
 
 | Value | Now | Earlier, from the headset tests |
 |---|---|---|
@@ -65,6 +67,9 @@ These are in `src/game/RoomFollow.h`, and still need a setting:
 | The same when it looks like a lean (neck at least 3 cm lower) | 35 cm | feels fine (was 45 cm) |
 | How fast he catches up: of the distance left each second / at most | 14 times / 400 cm/s | confirmed (8 times / 250 cm/s was not aggressive enough) |
 | How near he stops | 0.5 cm | confirmed (was 1.5 cm) |
+| How far off a foot is before it steps: moving / stopped | 14 / 4 cm | looks natural |
+| How long a step takes: slow / fast | 0.30 / 0.15 s | looks natural |
+| How high a foot lifts, at most | 8 cm | looks natural |
 
 ## Body
 

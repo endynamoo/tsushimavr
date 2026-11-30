@@ -15,8 +15,17 @@ has releases.
   does not count, and he stops pushing against a wall.
   - It is off while a stick is used, and while he rides, climbs, rolls or is in the air.
   - The logic is in `RoomFollow.h`, and `room_follow_selftest` checks it.
-- **Known problems:** his legs slide and do not step. A lean and a step can look the
-  same. The player's view can go through walls. In the headset test, the view moved by
+- **His legs step:** each foot stays planted while he follows the player or turns, and
+  steps when it is 14 cm from where it should be. One foot moves at a time, and lands
+  beside the other, so his legs do not cross. Once he has stopped, small steps bring his
+  feet back under him. `no_room_steps.txt` turns the steps off, and can be added or
+  removed while playing. The game has his legs when the stick walks him, and while he
+  rides, climbs, rolls or is in the air. The logic is in `NativeStep.h`, and
+  `native_step_selftest` checks it.
+- **Crouching** no longer counts room scale's movement as walking, which could make it
+  fade.
+- **Known problems:** a planted foot's toes still turn with his body, and the game's
+  walking animation is not used for these steps. A lean and a step can look the same. The player's view can go through walls. In the headset test, the view moved by
   itself by up to 3 cm in one image, which the player did not notice.
 
 ### Sword by hand
