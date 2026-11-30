@@ -41,6 +41,10 @@ has releases.
   `native_drop_selftest` checks it.
 - **The sword stays in Jin's hand** when the mod moves his arms (`NativeSword.h`).
   `no_sword_hold.txt` turns this off.
+- **Orange highlight:** the scabbard lights up when the player tries to put the katana
+  away: with the right grip held, and the blade near the mouth and pointing at it. It is
+  worked out with the camera that each image is drawn with, so it stays on the scabbard
+  in both eyes. It also shows through Jin's body. `no_highlight.txt` turns it off.
 - **Only the player's own draw puts it in his hand.** X, Y, LB and automatic swings
   cannot draw it, including while he rolls or climbs. A sword that the game draws is
   shown in the scabbard. The game may still use these buttons for other things with
@@ -58,7 +62,7 @@ has releases.
 - `no_sword_draw.txt` turns off drawing by hand, the holster, and the button and timer
   changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
   checks it.
-- **Known problems:** it can be hard to get the blade to start going in, and with the
+- **Known problems:** the highlight is too big and too strong. It can be hard to get the blade to start going in, and with the
   scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
   pull, until the blade is free. Jin's fingers do not close
   around the scabbard. Dropped things land at the height of his feet, so they can
