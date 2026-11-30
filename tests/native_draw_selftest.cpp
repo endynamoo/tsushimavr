@@ -541,6 +541,26 @@ void TestDrop() {
               p.out.state == (game ? State::Sheathed : State::Stored));
     }
     {
+        // The real one: the first image after it came 70 s after the last one, and that
+        // is the only image with the news. Then the same when the sword is not known yet.
+        for (const int game : {1, 0, -1}) {
+            Player p;
+            drawn(&p);
+            p.in.grip[1] = false;
+            p.Run(50);
+            p.in.dt = 70.0f;
+            p.in.giveBack = true;
+            p.in.drawn = game;
+            p.Once();
+            p.in.dt = 1.0f / 72.0f;
+            p.in.giveBack = false;
+            p.in.drawn = game < 0 ? 1 : game;
+            p.Run(50);
+            Check("drop: fast travel after a long gap gives it back",
+                  p.out.state == (game ? State::Sheathed : State::Stored));
+        }
+    }
+    {
         Player p;  // losing the hand is not letting go, even if the grip then is
         drawn(&p);
         p.in.valid[1] = false;

@@ -175,8 +175,8 @@ SkipCutscene, 0x200 ReplayLegendsMission, 0x400 DisableSkipMovie, 0x800
 TriggerDevLoadout, 0x1000 ForceFullHp, 0x2000 ConsiderOnlyBreadcrumbs, 0x4000
 AllowReplayRespawn and 0x8000 BlockSessionInvite. Where the game keeps them was not found.
 `TRY_FAST_TRAVEL` (`+0xCEA770`, then `+0x8E7500`) only answers yes or no. For now, the mod
-tells fast travel by START in play, Y, and then a new clock. That was right for one
-fast travel, one death and one load [live].
+tells fast travel by START in play, Y, and then a new clock. That was right for
+four fast travels (one is where it came from), one death and one load [live].
 
 The game starts to put a drawn sword away by itself 15.33 s after a draw, and it is stored
 1.75 s later (one recording). A write watch on a real one gave the calls [live]:

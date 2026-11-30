@@ -476,6 +476,7 @@ std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
 std::atomic<bool> g_swordHold{true};      // no_sword_hold.txt turns it off
 std::atomic<bool> g_swordDraw{true};      // no_sword_draw.txt turns it off
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
+std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
 // How upright he is kept, 0 to 1. The camera and the pose use the same value.
@@ -1476,7 +1477,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             distance, realistic ? ", realistic grab" : "");
         if (out.state == State::Held) {
             std::lock_guard blade(g_bladeMutex);
-            g_forcePull.Start(fallen.place(), realistic ? 0.0f : distance);
+            g_forcePull.Start(fallen.place(), distance,
+                              realistic ? nativedrop::kRealisticSpeed
+                                        : g_pullSpeed.load(std::memory_order_relaxed));
         }
         fallen.Clear();
     }
@@ -4280,6 +4283,14 @@ void ControlThread() {
                     scale, g_grassTileHook && g_grassDrawHook ? 1 : 0,
                     static_cast<unsigned long long>(g_grassTileCalls.exchange(0)),
                     static_cast<unsigned long long>(g_grassDrawCalls.exchange(0)), old);
+            }
+        }
+        // force_pull_speed.txt: cm/s, from 20 to 1000. Without one, the default is used.
+        {
+            const float speed =
+                nativedrop::ValidPullSpeed(ReadFloatFile(g_dir + L"force_pull_speed.txt"));
+            if (g_pullSpeed.exchange(speed) != speed) {
+                Log("drop: force pull at %.0f cm/s", speed);
             }
         }
         // shadow_distance.txt: how many times further the sun's shadows reach (0.5 to 4).

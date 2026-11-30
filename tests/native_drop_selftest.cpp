@@ -197,11 +197,11 @@ void TestPull() {
     for (const float distance : {0.0f, 100.0f, 200.0f, 5000.0f}) {
         ForcePull pull;
         Check("pull: nothing until it starts", !pull.Update(0.01f, from, out));
-        Check("pull: starts", pull.Start(from, distance) && pull.active());
+        Check("pull: starts", pull.Start(from, distance, kPullSpeed) && pull.active());
         float time = 0.0f, step = 0.0f, last[3] = {from[12], from[13], from[14]};
         float first = -1.0f, end = 0.0f;
         bool rigid = true;
-        for (int i = 0; i < 200; ++i) {
+        for (int i = 0; i < 400; ++i) {
             // The hand moves while it comes.
             Pose(-0.8f + 0.01f * i, 0.2f, -30950.0f + 0.5f * i, -655900.0f, 4810.0f, hand);
             time += 1.0f / 72.0f;
@@ -220,7 +220,7 @@ void TestPull() {
                 break;
             }
         }
-        const float wanted = std::fmax(0.15f, std::fmin(0.5f, distance / kPullSpeed));
+        const float wanted = std::fmax(kPullNear, std::fmin(kPullFar, distance)) / kPullSpeed;
         Check("pull: takes the right time", Near(time, wanted, 2.0f / 72.0f));
         Check("pull: rigid all the way", rigid);
         Check("pull: starts and ends gently", first < 0.5f * step && end < 0.8f * step);
@@ -228,10 +228,26 @@ void TestPull() {
     }
     ForcePull pull;
     const float bad[16] = {};
-    Check("pull: a collapsed start is refused", !pull.Start(bad, 10.0f) && !pull.active());
-    pull.Start(from, 100.0f);
+    Check("pull: a collapsed start is refused", !pull.Start(bad, 10.0f, kPullSpeed) && !pull.active());
+    pull.Start(from, 100.0f, kPullSpeed);
     Check("pull: a hand that cannot be read ends it",
           !pull.Update(0.01f, bad, out) && !pull.active());
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const float speed : {0.0f, -50.0f, 19.0f, 1001.0f, nan}) {
+        Check("pull: a speed that makes no sense is the default",
+              ValidPullSpeed(speed) == kPullSpeed);
+    }
+    for (const float speed : {20.0f, 85.0f, 1000.0f}) {
+        Check("pull: the player's own speed is used", ValidPullSpeed(speed) == speed);
+        pull.Start(from, 100.0f, speed);
+        float time = 0.0f;
+        Pose(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, hand);
+        while (time < 20.0f && pull.Update(0.001f, hand, out)) {
+            time += 0.001f;
+        }
+        Check("pull: and it takes that long", Near(time, 100.0f / speed, 0.01f));
+    }
 }
 
 void TestTravel() {
