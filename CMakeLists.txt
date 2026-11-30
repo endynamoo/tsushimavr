@@ -332,6 +332,17 @@ set_target_properties(hand_touch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for fingers that bend round things. Run:
+#   build\bin\finger_pose_selftest.exe
+add_executable(finger_pose_selftest tests/finger_pose_selftest.cpp)
+target_include_directories(finger_pose_selftest PRIVATE src)
+target_compile_options(finger_pose_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(finger_pose_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the scabbard's highlight, drawn on the software device. Run:
 #   build\bin\highlight_selftest.exe
 add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp)

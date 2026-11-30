@@ -151,11 +151,14 @@ runtimes are untested):
 
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
-- The game's walking animation when Jin follows you around the room, which is the next
-  step.
+- Grab anchors for the sword, scabbard and other things, which are the next step.
+- Fingers that close on things, rest on surfaces and touch each other. A first version
+  (`fingers.txt`) is off by default: it looks unnatural, reacts too late, and lets fingers
+  go through each other. It needs grab anchors and an open hand as its default pose.
+- The game's walking animation when Jin follows you around the room (on hold).
 - Real sword and bow hits, blocking and parrying. Only early swing and bow prototypes
   exist.
-- Fingers that bend round things, touching Jin's armor, and gestures for sword styles.
+- Touching Jin's armor, and gestures for sword styles.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
 - Foveated rendering, frame generation, FSR 4, an installer and long play tests.
 
@@ -215,7 +218,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 21 self-tests.
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 22 self-tests.
 All of them must pass:
 
 ```powershell
@@ -236,6 +239,7 @@ All of them must pass:
 .\build\bin\room_follow_selftest.exe
 .\build\bin\native_step_selftest.exe
 .\build\bin\hand_touch_selftest.exe
+.\build\bin\finger_pose_selftest.exe
 .\build\bin\shadow_distance_selftest.exe
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
@@ -287,6 +291,7 @@ second, with no restart. Delete a file to return to the default.
 | `stereo_on.txt` | Stereo 3D |
 | `room_scale.txt` | Jin follows your steps |
 | `hand_touch.txt` | Jin's hands stop at solid things |
+| `fingers.txt` | Unfinished: fingers that bend round things |
 | `no_room_steps.txt` | Let his feet slide when he does |
 | `recenter.txt` | Recenter once (the file is deleted) |
 | `eye_offset.txt` | `<forward> <up>` from Jin's head joint in cm (default `0 8`) |

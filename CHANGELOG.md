@@ -20,9 +20,16 @@ has releases.
     checks it.
 - **Known problems:** big rocks and carriages stop the hands before their visible
   surface, and metal ornaments on railings do not stop them. A hand can go a little into
-  some flat objects: only its wrist, knuckles and fingertips are checked. The fingers do
-  not bend, and the blade still goes through walls. The "let go" count in the log can be
-  wrong.
+  some flat objects: only its wrist, knuckles and fingertips are checked. The blade still
+  goes through walls.
+- **Fingers (unfinished, off by default):** `fingers.txt` turns on a first version, and can
+  be added or removed while playing. Fingers close on the hilt and scabbard, and bend out
+  of surfaces and the other hand's fingers. The logic is in `FingerPose.h`, and
+  `finger_pose_selftest` checks it. Headset test:
+  - Closing on the hilt and scabbard should only happen through grab anchors, which are
+    not built yet.
+  - On surfaces they look unnatural and react too late, and the hands' fingers go through
+    each other. The default pose should be an open hand.
 
 ### Room scale
 

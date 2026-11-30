@@ -76,6 +76,7 @@ setting:
 | Setting | File | Default | Range |
 |---|---|---|---|
 | Hands stop at solid things | `hand_touch.txt` turns it on | off | on or off |
+| Fingers bend round things (unfinished) | `fingers.txt` turns it on | off | on or off |
 
 These are in `src/game/HandTouch.h`, and still need a setting:
 
