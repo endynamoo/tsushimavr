@@ -14,7 +14,12 @@ has releases.
   pushes the hilt up 8 cm, and the sword is free after 60% (52 cm). Letting go early
   slides it back in.
 - **Putting it away:** hold the right grip, slide the blade into the mouth and let go
-  with at least 60% of it inside. It goes in on one straight line.
+  with at least 60% of it inside. It goes in and out along the blade's
+  curve. `sword_curve.txt` sets its radius in cm (normally 400; 0 is straight, and a
+  negative one bends the other way), and can be changed while playing.
+- **Turned half way:** the katana and scabbard are turned 180 degrees round their length,
+  so the katana does not roll over on its way to the hand. `no_sword_turn.txt` turns
+  this off.
 - **Holding the scabbard:** hold the left grip at its mouth, and it keeps its place and angle
   in the left hand, with or without the katana in it. The katana can be drawn from it
   and put back in it at any angle.
@@ -27,7 +32,7 @@ has releases.
   let go in a menu, does not drop it. It stays where it lands, and cannot be drawn until
   it is picked up. While it is in the hand, RB does not reach the game.
 - **Picking it up:** press the right grip within 2 m of the handle, and it glides to the
-  hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 145), and can
+  hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 290), and can
   be changed while playing. `realistic_grab.txt` needs the hand within 45 cm instead.
   Fast travel gives it back. Menus, D-pad right, dying and loading do not. The
   scabbard is picked up the same way with the left grip. Near a dropped scabbard, the
@@ -51,10 +56,8 @@ has releases.
   changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
   checks it.
 - **Known problems:** it can be hard to get the blade to start going in, and the
-  curved blade still clips through the scabbard, because it moves on a straight
-  line. The katana also seems to be turned half way round its length between the
-  scabbard and the hand. In a sideways pull from the hip, Jin's right hand can be about
-  56 cm from the player's until the blade is free. Jin's fingers do not close
+  blade can clip early on with both hands, palms down. In a sideways pull from the hip, Jin's right hand can be about
+  60 cm from the player's until the blade is free. Jin's fingers do not close
   around the scabbard. Dropped things land at the height of his feet, so they can
   float or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).

@@ -224,6 +224,13 @@ follow the pose after the mod's edits [live].
   those samples may be one paused pose [live].
 - **The bow:** while it is out, the game stores the sword and refuses to draw it, so it is
   on joint 592 with the scabbard, and cannot be hidden alone [live].
+- **The blades are curved**, toward +Y, and hardly along X. In three other katanas of the
+  game, the middle of the blade is on a circle of 4.5 to 5.2 blade lengths, level about a
+  fifth of the way along (measured from their extracted meshes, which are not in this
+  repository). Their size is not known, and Jin's own katana was not measured. A radius
+  of 400 cm, level 16 cm from the guard, looked right on his hip [screen].
+- **The stored sword is rolled half way** from how it is held. Turning joint 592 by 180
+  degrees round its Z fixes that for both the sword and the scabbard [screen].
 - **A real pull is not along the scabbard:** one-handed, the player's hand moved 96 cm, but
   only 63 cm of it along +Z [live].
 

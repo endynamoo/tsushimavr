@@ -475,6 +475,9 @@ std::atomic<bool> g_horseTurn{true};     // no_horse_turn.txt turns it off
 std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
 std::atomic<bool> g_swordHold{true};      // no_sword_hold.txt turns it off
 std::atomic<bool> g_swordDraw{true};      // no_sword_draw.txt turns it off
+std::atomic<float> g_swordCurve{nativedraw::kCurve};  // sword_curve.txt, cm
+std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
+std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
@@ -1455,6 +1458,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.valid[0] && nativesword::Carry(leftHand, scabbard, kIdentity, in.leftHand);
     in.thumb = xr::LeftStickHeld();
     in.asked = xr::StowAsked();
+    in.curve = g_swordCurve.load(std::memory_order_relaxed);
+    in.turned = g_holsterTurned.load(std::memory_order_relaxed);
     {
         std::lock_guard blade(g_bladeMutex);
         // Not on its way to the hand: let go of then, it falls when it gets there.
@@ -1600,6 +1605,20 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             in.grip[1] ? 1 : 0, in.at[0][0], in.at[0][1], in.at[0][2], in.at[1][0],
             in.at[1][1], in.at[1][2]);
     }
+    // How far the sword is rolled from the scabbard, once it is in his hand: near 0 means
+    // that it does not have to roll over between them.
+    static bool wasInHand = false;
+    const bool inHand = out.state == State::Held && in.bladeValid;
+    float onScabbard[16]{};
+    if (inHand && !wasInHand &&
+        nativesword::Carry(in.blade, out.scabbard, kIdentity, onScabbard)) {
+        Log("draw: in the hand, rolled %.0f deg from the scabbard, and %.0f deg off its line "
+            "(scabbard %s, joint turned=%d, curve %.0f cm)",
+            nativedraw::Roll(onScabbard) * 57.2957795f,
+            std::acos(std::fmax(-1.0f, std::fmin(1.0f, onScabbard[10]))) * 57.2957795f,
+            out.hold[0] ? "held" : "in the holster", in.turned ? 1 : 0, in.curve);
+    }
+    wasInHand = inHand;
     // Where the held sword is when it comes near the mouth, to see why it did not go in.
     static uint64_t bladeLogged = 0;
     if (out.nearMouth && in.now - bladeLogged >= 250) {
@@ -2139,6 +2158,7 @@ bool WriteJoint(uintptr_t joints, uint32_t joint, const float matrix[16]) {
 
 // Keeps the scabbard in its holster, before anything reads joint 592 (see Holster).
 void PinScabbard(uintptr_t joints) {
+    g_holsterTurned.store(false, std::memory_order_relaxed);
     static std::mutex mutex;
     static nativedraw::Holster holster;
     static LARGE_INTEGER lastTime{};
@@ -2158,10 +2178,17 @@ void PinScabbard(uintptr_t joints) {
     lastTime = time;
     // Not while he climbs or rolls, when it swings about.
     const bool learn = drawn == 0 && g_control.load(std::memory_order_relaxed) >= 1.0f;
-    if (!holster.Update(learn, dt, hips, joint, pinned) ||
-        !WriteJoint(joints, nativedraw::kScabbard, pinned)) {
+    if (!holster.Update(learn, dt, hips, joint, pinned)) {
         return;
     }
+    const bool turn = g_swordTurn.load(std::memory_order_relaxed);
+    if (turn) {
+        nativedraw::TurnHalf(pinned);
+    }
+    if (!WriteJoint(joints, nativedraw::kScabbard, pinned)) {
+        return;
+    }
+    g_holsterTurned.store(turn, std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
     if (now - logged >= 1000) {
         logged = now;
@@ -4417,6 +4444,25 @@ void ControlThread() {
                     static_cast<unsigned long long>(g_grassTileCalls.exchange(0)),
                     static_cast<unsigned long long>(g_grassDrawCalls.exchange(0)), old);
             }
+        }
+        // sword_curve.txt: the radius of the blade's curve in cm. 0 is straight, and a
+        // negative one bends the other way. Without one, the default is used.
+        {
+            float radius = nativedraw::kCurve;
+            std::ifstream file(g_dir + L"sword_curve.txt");
+            if (!(file >> radius)) {
+                radius = nativedraw::kCurve;
+            }
+            radius = nativedraw::ValidCurve(radius);
+            if (g_swordCurve.exchange(radius) != radius) {
+                Log("draw: blade curve %.0f cm", radius);
+            }
+        }
+        // no_sword_turn.txt keeps the sword and scabbard the way the game has them.
+        const bool halfTurn = GetFileAttributesW((g_dir + L"no_sword_turn.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_swordTurn.exchange(halfTurn) != halfTurn) {
+            Log("draw: the sword and scabbard are %s", halfTurn ? "turned half way" : "the game's way");
         }
         // force_pull_speed.txt: cm/s, from 20 to 1000. Without one, the default is used.
         {
