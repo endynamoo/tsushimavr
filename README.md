@@ -72,6 +72,8 @@ runtimes are untested):
 - **Room scale:** when you step, Jin really moves until he is under you, and the game
   stops him at walls. His feet stay planted, and step after him. Off by default (`room_scale.txt`), and
   while you use a stick, ride, climb or roll.
+- **Hands that touch things:** Jin's hands stop at walls, rocks, trees, posts, people and
+  horses, slide along them, and reach round posts. Off by default (`hand_touch.txt`).
 - **Crouching:** when you crouch while Jin stands still on foot, his body goes down
   and his knees bend over planted feet. This is off while riding.
 - **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
@@ -94,7 +96,9 @@ runtimes are untested):
 - **The katana does no damage by hand yet.** Its buttons (X, Y and RB) are blocked while
   you handle it by hand: X and Y while it is put away or dropped, and RB while you
   hold it. Stealth kills and standoffs still need VR versions.
-- Hands, the blade and dropped items go through walls. Jin's fingers do not close
+- The blade and dropped items go through walls, and so do hands with `hand_touch.txt` off.
+  With it on, big rocks and carriages stop the hands too early, and railing ornaments do
+  not stop them. A hand can go a little into some flat objects. Jin's fingers do not close
   around the scabbard. The highlight is drawn over the image, so it shows through Jin.
 - Dropped items can lean too steeply, at up to 50 degrees, and do not move with what they
   land on. After dying, the scabbard can be held in the wrong place. Only some surface
@@ -151,7 +155,7 @@ runtimes are untested):
   step.
 - Real sword and bow hits, blocking and parrying. Only early swing and bow prototypes
   exist.
-- Touching walls, people and Jin's armor, and gestures for sword styles.
+- Fingers that bend round things, touching Jin's armor, and gestures for sword styles.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
 - Foveated rendering, frame generation, FSR 4, an installer and long play tests.
 
@@ -211,7 +215,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 20 self-tests.
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 21 self-tests.
 All of them must pass:
 
 ```powershell
@@ -231,6 +235,7 @@ All of them must pass:
 .\build\bin\native_weight_selftest.exe
 .\build\bin\room_follow_selftest.exe
 .\build\bin\native_step_selftest.exe
+.\build\bin\hand_touch_selftest.exe
 .\build\bin\shadow_distance_selftest.exe
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
@@ -281,6 +286,7 @@ second, with no restart. Delete a file to return to the default.
 |---|---|
 | `stereo_on.txt` | Stereo 3D |
 | `room_scale.txt` | Jin follows your steps |
+| `hand_touch.txt` | Jin's hands stop at solid things |
 | `no_room_steps.txt` | Let his feet slide when he does |
 | `recenter.txt` | Recenter once (the file is deleted) |
 | `eye_offset.txt` | `<forward> <up>` from Jin's head joint in cm (default `0 8`) |

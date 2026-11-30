@@ -97,6 +97,41 @@ bool Cast(const float from[3], uintptr_t ignore, float* height, float normal[3],
     return found && std::isfinite(hit[2]);
 }
 
+// The hands' own filter. The game calls it for each object near the ray, as it
+// calls its own. An entry points to the object's data, which has its flags.
+constexpr uint32_t kFlags = 0x68;
+constexpr uintptr_t kCarriedVtable = 0x11F6C90;  // Jin's sword, scabbard and so on
+// Measured on 2026-11-30 (RE-NOTES.md): walls, rocks, trees, posts, people and horses have
+// it. Grass, water, and the place of one invisible wall did not.
+constexpr uint32_t kTouchFlag = 0x2;
+
+struct TouchFilter {
+    uint32_t mask;
+    uintptr_t ignore;
+};
+
+uintptr_t At(uintptr_t address) { return *reinterpret_cast<const uintptr_t*>(address); }
+
+// The object that an entry is part of, found the way the game's own filters do, or 0.
+uintptr_t OwnerOf(uintptr_t entry) {
+    const uintptr_t part = At(entry + 0x10);
+    return part ? At(part + 0x10) : 0;
+}
+
+bool OnTouchFilter(const TouchFilter* filter, uintptr_t entry) {
+    const uintptr_t data = At(entry);
+    if (!data || !(*reinterpret_cast<const uint32_t*>(data + kFlags) & filter->mask)) {
+        return false;
+    }
+    const uintptr_t owner = OwnerOf(entry);
+    if (!owner) {
+        return true;
+    }
+    const uintptr_t body = At(owner + 0x328);
+    return At(owner) != g_base + kCarriedVtable && owner != filter->ignore &&
+           !(body && At(body + 0x40) == filter->ignore);
+}
+
 }  // namespace
 
 void Install(uintptr_t base) {
@@ -201,6 +236,37 @@ void AnswerAll(uintptr_t ignore) {
         slot.answerAsk = ask;
         slot.answer = answer;
     }
+}
+
+bool CanCast() {
+    return g_ready.load(std::memory_order_relaxed) && t_game;
+}
+
+bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float at[3],
+               float normal[3]) {
+    if (!CanCast() || !ignore) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(from[i]) || !std::isfinite(to[i])) {
+            return false;
+        }
+    }
+    alignas(16) const float start[4] = {from[0], from[1], from[2], 1.0f};
+    alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
+    alignas(16) float hit[4]{};
+    alignas(16) float direction[4]{};
+    const TouchFilter data{kTouchFlag, ignore};
+    const Filter filter{reinterpret_cast<uintptr_t>(&OnTouchFilter),
+                        reinterpret_cast<uintptr_t>(&data)};
+    t_ours = true;
+    const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+        reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, nullptr,
+        nullptr, nullptr);
+    t_ours = false;
+    std::memcpy(at, hit, 3 * sizeof(float));
+    std::memcpy(normal, direction, 3 * sizeof(float));
+    return found;
 }
 
 }  // namespace tsv::groundray

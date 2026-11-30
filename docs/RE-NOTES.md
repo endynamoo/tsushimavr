@@ -677,6 +677,27 @@ bool Ray(world, start, end, filter, hit, normal, object, part, fraction)   +0x59
   the numbers follow that order is an inference. In 14 landings the game gave 2, 6, 7, 11
   and 17 [live]. The player saw the katana lie down on water and rock, and stick in other
   surfaces, as expected [screen]. No other number has been seen.
+- **Object flags:** an entry's first value points to its data, with flags at `+0x68`. Most
+  of the game's 26 possible filters test them. For example, `+0x594DC0` (the mod's
+  ground filter) needs 1 or 4, and `+0xBA94A0`, probably for arrows, masks them with
+  `0x207` [static]. The mod can use its own filter function [live].
+- **Flags that were hit from the head to a hand** (2026-11-30) [live]:
+
+  | Thing | Flags |
+  |---|---|
+  | House wall, fence or post | `0x3B` |
+  | Rock | `0x83B` |
+  | Tree trunk | `0x103B` |
+  | Person | parts with `0x1` and `0x2` |
+  | Horse | parts with `0x1`, `0x2` and `0x28` |
+  | Grass or a bush | `0x200` |
+  | Water | `0x4` |
+  | One invisible wall, and open air | nothing for `0x1` to `0x400` |
+
+  The hands use flag `0x2`. The test does not show that the hand reached the invisible
+  wall, so others may differ. With this flag, hands stopped before the visible surface
+  of big rocks and carriages, and not at metal railing ornaments [screen]. The causes are not
+  known. A ray for the hands usually costs 1 to 2 microseconds [live].
 - **Likely relatives, all with the same `world`, and none tested [static]:** `+0x594770`
   (a ray that only returns yes or no), `+0x593CF0` (several rays, with a list of hits),
   `+0x595B30` (probably the ground under a point, through `+0x5954A0`), and `+0x596D20`

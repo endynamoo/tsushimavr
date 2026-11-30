@@ -71,6 +71,19 @@ setting:
 | How long a step takes: slow / fast | 0.30 / 0.15 s | looks natural |
 | How high a foot lifts, at most | 8 cm | looks natural |
 
+## Hands
+
+| Setting | File | Default | Range |
+|---|---|---|---|
+| Hands stop at solid things | `hand_touch.txt` turns it on | off | on or off |
+
+These are in `src/game/HandTouch.h`, and still need a setting:
+
+| Value | Now |
+|---|---|
+| Thickness at the wrist / knuckles / fingertips | 4 / 3 / 1.5 cm |
+| How far from the player's hand it lets go | 60 cm |
+
 ## Body
 
 | Setting | File | Default | Range |

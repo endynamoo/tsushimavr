@@ -18,7 +18,7 @@ if tasklist | grep -qi 'GhostOfTsushima'; then
   exit 1
 fi
 
-for test in camera_math native_arms native_spine native_legs native_turn native_hold native_posture native_climb native_horse native_sword native_draw native_drop highlight native_weight room_follow native_step shadow_distance stick_shift proxy_input proxy_pose; do
+for test in camera_math native_arms native_spine native_legs native_turn native_hold native_posture native_climb native_horse native_sword native_draw native_drop highlight native_weight room_follow native_step hand_touch shadow_distance stick_shift proxy_input proxy_pose; do
   "$root/build/bin/${test}_selftest.exe" > /dev/null || { echo "$test self-test FAILED" >&2; exit 1; }
 done
 

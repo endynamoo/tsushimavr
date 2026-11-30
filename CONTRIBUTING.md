@@ -65,6 +65,7 @@ Every change must keep these green:
 .\build\bin\native_weight_selftest.exe
 .\build\bin\room_follow_selftest.exe
 .\build\bin\native_step_selftest.exe
+.\build\bin\hand_touch_selftest.exe
 .\build\bin\shadow_distance_selftest.exe
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe

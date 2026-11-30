@@ -31,4 +31,11 @@ bool Waiting();
 // ignore: what the game's own ground check for Jin gives its filter, which leaves him out.
 void AnswerAll(uintptr_t ignore);
 
+// The camera update only, and only on a thread where the game has cast a ray itself.
+bool CanCast();
+// The first thing between two points that a hand can touch, and the way it faces: walls,
+// rocks, trees, people and horses, but not grass or water. Not Jin, or what he carries.
+bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float at[3],
+               float normal[3]);
+
 }  // namespace tsv::groundray
