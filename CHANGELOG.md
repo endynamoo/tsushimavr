@@ -6,6 +6,24 @@ has releases.
 
 ## [Unreleased]
 
+### Hands that touch things
+
+- **Jin's hands stop at solid things** (`hand_touch.txt` turns it on, and can be added or
+  removed while playing): walls, rocks, trees, posts, people and horses, but not grass or
+  water. They slide along surfaces and can reach round posts. A hand lets go, and glides
+  to the player's, when it is more than 60 cm away, or when it is behind something thin
+  with nothing between it and the shoulder.
+  - Only the drawn hand stops. The sword still follows the player's real hands. It is off
+    while a hand holds the scabbard, or is kept on the handle in a draw.
+  - The camera update finds the surfaces with the game's ray function, and the pose uses
+    them on the newest hand. The logic is in `HandTouch.h`, and `hand_touch_selftest`
+    checks it.
+- **Known problems:** big rocks and carriages stop the hands before their visible
+  surface, and metal ornaments on railings do not stop them. A hand can go a little into
+  some flat objects: only its wrist, knuckles and fingertips are checked. The fingers do
+  not bend, and the blade still goes through walls. The "let go" count in the log can be
+  wrong.
+
 ### Room scale
 
 - **Jin follows the player's steps** (`room_scale.txt` turns it on, and can be added or

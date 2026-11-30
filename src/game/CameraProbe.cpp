@@ -37,6 +37,7 @@
 #include "render/PoseTrace.h"
 #include "game/GrassDetail.h"
 #include "game/GroundRay.h"
+#include "game/HandTouch.h"
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
@@ -488,6 +489,7 @@ std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
+std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
 std::atomic<bool> g_groundRays{true};      // no_ground_rays.txt
@@ -1474,6 +1476,14 @@ glow::Line g_glowLine;  // the scabbard to light up, in the world (g_bladeMutex)
 uint64_t g_glowTick = 0;
 float g_fallenScabbardPlace[16] = {};
 nativedrop::ForcePull g_scabbardPull;
+// Hands that stop at solid things. The pose says where the player's hands are, the camera
+// update finds what they touch, and the pose uses it.
+std::mutex g_touchMutex;
+float g_touchPoints[2][handtouch::kPoints][3] = {};  // in the world
+bool g_touchActive[2] = {};
+uint64_t g_touchTick[2] = {};
+handtouch::Contact g_touchContact[2];
+uint64_t g_contactTick = 0;
 std::atomic<bool> g_swordOut{false};  // in his hand, because the player drew it
 std::atomic<bool> g_swordInUse{false};  // or being slid out or in
 
@@ -1786,6 +1796,38 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     return out;
 }
 
+// Moves a drawn hand out of what it touches, and says where the player's is.
+void TouchHand(int side, const float world[16], bool active, nativearms::HandTarget* target) {
+    if (!g_handTouch.load(std::memory_order_relaxed)) {
+        return;
+    }
+    float points[handtouch::kPoints][3];
+    for (int i = 0; i < handtouch::kPoints; ++i) {
+        float model[3];
+        for (int k = 0; k < 3; ++k) {
+            model[k] = target->wrist[k] + target->fingers[k] * handtouch::kAlong[i];
+        }
+        nativedraw::ToModel(model, world, points[i]);
+    }
+    const uint64_t now = GetTickCount64();
+    handtouch::Contact contact;
+    {
+        std::lock_guard lock(g_touchMutex);
+        std::memcpy(g_touchPoints[side], points, sizeof(points));
+        g_touchActive[side] = active;
+        g_touchTick[side] = now;
+        if (g_contactTick == 0 || now - g_contactTick > 100) {
+            return;
+        }
+        contact = g_touchContact[side];
+    }
+    float off[3];
+    handtouch::Apply(contact, points, off);
+    for (int row = 0; row < 3; ++row) {
+        target->wrist[row] += nativearms::Dot(off, world + row * 4);
+    }
+}
+
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame, float scabbard[16]) {
@@ -1889,6 +1931,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight;
             }
         }
+        // Only the drawn hand stops. The sword has used the player's own above.
+        TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
+                                   !(side == 1 && draw.weight > 0.0f), &target);
         if (!BlendHandSafely(reinterpret_cast<const float*>(joints), count, side, control,
                              &target)) {
             continue;
@@ -2748,6 +2793,89 @@ void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
 
 // View::SetPose only copies from rdx, so it gets a private matrix. The game's own
 // camera state is never written and cannot integrate the VR pose.
+// Finds what the player's hands touch. `view` is 0 when Jin cannot be read. Once a second
+// while something is touched, it logs how far the drawn hands are from the player's.
+void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
+    static std::mutex mutex;
+    static handtouch::Hand hands[2];
+    static LARGE_INTEGER last{};
+    static uint64_t logTick = 0;
+    static unsigned rays = 0, images = 0, released[2] = {};
+    static double micros = 0.0, slowest = 0.0;
+    std::lock_guard lock(mutex);
+    if (!g_handTouch.load(std::memory_order_relaxed)) {
+        hands[0] = hands[1] = handtouch::Hand();
+        return;
+    }
+    LARGE_INTEGER time{}, frequency{}, done{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    uintptr_t jin = 0, vtable = 0, body = 0, ignore = 0;
+    const bool known = view && ReadPointer(view + kViewPawn, &jin) && jin &&
+                       ReadPointer(jin, &vtable) && vtable == g_mainImageBase + kHeroVtable &&
+                       ReadPointer(jin + 0x328, &body) && body &&
+                       ReadPointer(body + 0x40, &ignore) && ignore && groundray::CanCast();
+    float points[2][handtouch::kPoints][3];
+    bool active[2];
+    {
+        std::lock_guard shared(g_touchMutex);
+        std::memcpy(points, g_touchPoints, sizeof(points));
+        for (int side = 0; side < 2; ++side) {
+            active[side] = known && g_touchActive[side] && g_touchTick[side] != 0 &&
+                           now - g_touchTick[side] <= 100;
+        }
+    }
+    handtouch::Contact contact[2];
+    for (int side = 0; side < 2; ++side) {
+        // About the shoulder: 25 cm below the eyes, and 18 cm to the side.
+        float anchor[3];
+        const float out = side == 0 ? 18.0f : -18.0f;
+        const float size = std::hypot(centre[4], centre[5]);
+        anchor[0] = centre[12] + (size > 0.1f ? centre[4] / size * out : 0.0f);
+        anchor[1] = centre[13] + (size > 0.1f ? centre[5] / size * out : 0.0f);
+        anchor[2] = centre[14] - 25.0f;
+        hands[side].Update(anchor, points[side], active[side], dt,
+                           [ignore](const float* from, const float* to, float* at,
+                                    float* normal) {
+                               ++rays;
+                               return groundray::CastTouch(from, to, ignore, at, normal);
+                           });
+        contact[side] = hands[side].contact();
+    }
+    {
+        std::lock_guard shared(g_touchMutex);
+        g_touchContact[0] = contact[0];
+        g_touchContact[1] = contact[1];
+        g_contactTick = now;
+    }
+    QueryPerformanceCounter(&done);
+    const double spent = 1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
+                         static_cast<double>(frequency.QuadPart);
+    micros += spent;
+    slowest = std::fmax(slowest, spent);
+    ++images;
+    if (now - logTick >= 1000) {
+        if (hands[0].touching() || hands[1].touching()) {
+            const auto off = [](const handtouch::Hand& hand) {
+                return std::sqrt(nativearms::Dot(hand.offset(), hand.offset()));
+            };
+            Log("touch: left %.1f cm, right %.1f cm from the player's hands (%d/%d "
+                "surfaces), let go %u/%u times; %.1f rays and %.0f us an image, %.0f us at "
+                "most", off(hands[0]), off(hands[1]), contact[0].count, contact[1].count,
+                hands[0].released() - released[0], hands[1].released() - released[1],
+                static_cast<double>(rays) / images, micros / images, slowest);
+            released[0] = hands[0].released();
+            released[1] = hands[1].released();
+        }
+        rays = images = 0;
+        micros = slowest = 0.0;
+        logTick = now;
+    }
+}
+
 // Room scale: asks for Jin to be moved under the player after a step. Once a second while
 // he is moved, it logs the most that the view moved by itself between two images.
 void FollowSteps(bool onHero, const float lean[3], const float centre[16],
@@ -2993,6 +3121,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
+        TouchHands(onHero ? view : 0, centre, now);
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
         const float halfIpd = xr::HalfIpdMetres();
@@ -4874,6 +5003,12 @@ void ControlThread() {
             if (oldForward != eyeForward || oldUp != eyeUp) {
                 Log("camlock: eye offset forward=%.1f up=%.1f cm", eyeForward, eyeUp);
             }
+        }
+        // hand_touch.txt makes his drawn hands stop at solid things.
+        const bool handTouch = GetFileAttributesW((g_dir + L"hand_touch.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES;
+        if (g_handTouch.exchange(handTouch) != handTouch) {
+            Log("touch: hands stop at solid things: %s", handTouch ? "ON" : "off");
         }
         // no_room_steps.txt lets his feet slide when he follows the player's steps.
         const bool roomSteps = GetFileAttributesW((g_dir + L"no_room_steps.txt").c_str()) ==
