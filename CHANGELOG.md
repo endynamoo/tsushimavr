@@ -8,6 +8,8 @@ has releases.
 
 ### Removed
 
+- **Local dev files:** raw bone logs, palette dumps, the generated `bone_map.json`,
+  Blender scripts for one computer, and an agent setup note. Git now ignores them.
 - **`assets/jin_body.obj`:** this model was exported from the game, which the project's
   own rules do not allow. Nothing in the build used the repository's copy. Model and
   texture files are now ignored by git.
