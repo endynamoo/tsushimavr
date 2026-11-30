@@ -35,6 +35,7 @@
 #include "common/Log.h"
 #include "platform/Probe.h"
 #include "render/PoseTrace.h"
+#include "game/GrassDetail.h"
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
@@ -43,6 +44,7 @@
 #include "game/NativeLegs.h"
 #include "game/NativePosture.h"
 #include "game/NativeTurn.h"
+#include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
@@ -65,6 +67,11 @@ SafetyHookMid g_viewHook;    // View::SetPose
 SafetyHookMid g_fovSetHook;  // View::SetFov
 SafetyHookMid g_projectionHook;  // View projection rebuild
 SafetyHookMid g_modelPoseHook;   // model-space skeletons, before world conversion
+SafetyHookMid g_grassTileHook;   // see GrassDetail.h
+SafetyHookMid g_grassDrawHook;
+std::atomic<float> g_grassScale{1.0f};  // grass_detail.txt
+std::atomic<uint64_t> g_grassTileCalls{0};  // since it last changed
+std::atomic<uint64_t> g_grassDrawCalls{0};
 
 // Main module image range (set in Start).
 uintptr_t g_mainImageBase = 0;
@@ -2158,6 +2165,17 @@ void OnSetFov(SafetyHookContext& ctx) {
                           : cameramath::CoverFov(needH, needV, aspect);
 }
 
+void OnGrassTiles(SafetyHookContext& ctx) {
+    g_grassTileCalls.fetch_add(1, std::memory_order_relaxed);
+    grass::ScaleTileLimit(ctx.xmm13.f32[0], g_grassScale.load(std::memory_order_relaxed));
+}
+
+void OnGrassDraw(SafetyHookContext& ctx) {
+    g_grassDrawCalls.fetch_add(1, std::memory_order_relaxed);
+    grass::ScaleFade(ctx.xmm14.f32[0], ctx.xmm13.f32[0],
+                     g_grassScale.load(std::memory_order_relaxed));
+}
+
 bool WriteFloat(uintptr_t address, float value) {
     __try {
         *reinterpret_cast<float*>(address) = value;
@@ -3780,6 +3798,52 @@ void ControlThread() {
         const uintptr_t target = ReadHexFile(targetPath);
         const float yaw = ReadFloatFile(yawPath);
         const float pitch = ReadFloatFile(pitchPath);
+        // grass_detail.txt: how many times further the detailed blades reach (1 to 4).
+        // 1 is the game's own. Without a number, the default is used.
+        {
+            float scale = 0.0f;
+            std::ifstream file(g_dir + L"grass_detail.txt");
+            if (!(file >> scale)) {
+                scale = grass::kDefaultScale;
+            }
+            scale = grass::ValidScale(scale);
+            const float old = g_grassScale.exchange(scale);
+            if (old != scale) {
+                Log("grass: scale=%.2f (hooks %d), and %llu tile and %llu draw calls at %.2f",
+                    scale, g_grassTileHook && g_grassDrawHook ? 1 : 0,
+                    static_cast<unsigned long long>(g_grassTileCalls.exchange(0)),
+                    static_cast<unsigned long long>(g_grassDrawCalls.exchange(0)), old);
+            }
+        }
+        // shadow_distance.txt: how many times further the sun's shadows reach (0.5 to 4).
+        // 1 is the game's own. Without a number, the default is used.
+        {
+            static shadows::Distance distance;
+            static float lastScale = 0.0f;
+            static float lastBase = 0.0f;
+            static bool wroteLast = false;
+            const uintptr_t address =
+                reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + shadows::kDistanceOffset;
+            float scale = 0.0f;
+            std::ifstream file(g_dir + L"shadow_distance.txt");
+            if (!(file >> scale)) {
+                scale = shadows::kDefaultScale;
+            }
+            float now = 0.0f;
+            if (ReadFloats(address, &now, 1)) {
+                const float want = distance.Update(now, scale);
+                const bool wrote = want != now && WriteFloat(address, want);
+                // Each new scale or game value, or a failed write, but not every poll.
+                if (scale != lastScale || (scale != 0.0f && distance.base() != lastBase) ||
+                    (want != now && !wrote && wroteLast)) {
+                    Log("shadows: scale=%.2f, game %.0f cm, was %.0f, now %.0f%s", scale,
+                        distance.base(), now, want, want != now && !wrote ? " (FAILED)" : "");
+                    lastScale = scale;
+                    lastBase = distance.base();
+                }
+                wroteLast = wrote;
+            }
+        }
         // eye_offset.txt: "<forward> <up>" in cm from the head joint to the eyes.
         {
             float eyeForward = 0.0f;
@@ -4123,6 +4187,22 @@ void Start(const std::wstring& moduleDir) {
         }
     }
 
+    // Optional. Both or neither: one without the other would look wrong.
+    if (std::memcmp(base + grass::kTileOffset, grass::kTileBytes, sizeof(grass::kTileBytes)) ==
+            0 &&
+        std::memcmp(base + grass::kDrawOffset, grass::kDrawBytes, sizeof(grass::kDrawBytes)) ==
+            0) {
+        g_grassTileHook = safetyhook::create_mid(base + grass::kTileOffset, &OnGrassTiles);
+        g_grassDrawHook = safetyhook::create_mid(base + grass::kDrawOffset, &OnGrassDraw);
+    }
+    if (g_grassTileHook && g_grassDrawHook) {
+        Log("grass: hooked");
+    } else {
+        g_grassTileHook = {};
+        g_grassDrawHook = {};
+        Log("grass: hooks NOT installed; grass_detail.txt does nothing");
+    }
+
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
     // camera. They are research tools now, installed only on request.
@@ -4166,6 +4246,8 @@ void Stop() {
     g_fovSetHook = {};
     g_projectionHook = {};
     g_modelPoseHook = {};
+    g_grassTileHook = {};
+    g_grassDrawHook = {};
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

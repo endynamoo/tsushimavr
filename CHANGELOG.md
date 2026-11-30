@@ -144,6 +144,27 @@ has releases.
     never logged, it would slide about 30% more than before.
   - In the headset, the last build was smooth in every direction, with nothing worse
     than before.
+- **Longer sun shadows** (`ShadowDistance.h`): the mod doubles the game's
+  `CSM2_SHADOW_DISTANCE` (`+0x1498844`, 200 m in play). The game can change this value
+  itself, so the mod only multiplies values it did not write. The other two
+  distances are not changed. `shadow_distance.txt` sets the scale.
+  - In the headset, far shadows reached further, but near ones were blurrier at shadow
+    quality 2. At quality 3, they were sharp enough.
+  - What quality 3 costs is not known. Two stand-still runs (34 readings each) had
+    medians of 131.5 fps at quality 2 and 133.3 at 3, but means of 139.3 and 133.9.
+    They were 11.5 m and 26 degrees apart, so they cannot be compared. `-Stereo`
+    still sets quality 2.
+- **Detailed grass further away** (`GrassDetail.h`): blades have 15 or 7 points, and
+  the game changes to 7 past 12.5 m, times a scale of its own. Two hooks multiply
+  that distance by 4, along with a 10 to 12.5 m range that the shader gets (probably
+  where blades take the simpler shape). They are installed only if the game's code
+  matches. `grass_detail.txt` sets the scale.
+  - The number of points is not given to the shader, so it is probably built into it.
+    It is not changed.
+  - In the headset, 4 times looked clearly better and stayed smooth.
+  - In a stand-still test at quality 3 (12 to 17 readings each), the median frame rates
+    were 126.3 fps with neither, 127.2 with only shadows or only grass, and 128.0 with
+    both. Something other than graphics may have been the limit.
 - **Horse skeleton map:** the legs, neck, hooves and saddle of the 122-joint horse,
   from 560 recorded poses of one horse (`NativeHorse.h`).
 - **Hiding Jin in loops on the horse (test only):** `riding_hide.txt` hides him when

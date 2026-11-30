@@ -53,6 +53,9 @@ runtimes are untested):
 - **Movement:** you move where you look, and only your head and the right stick turn
   you. Hold the right stick click to recenter, which faces you the way Jin's body
   does. Closing a menu does the same.
+- **Longer shadows and detailed grass:** the sun's shadows reach twice as far as the
+  game's own distance, and the detailed grass blades reach four times as far (from
+  about 12 m to about 50 m).
 - **Menus and scripted cameras** appear on a virtual screen, chosen by which camera
   controls the game's main view.
 - **Input:** the controllers act as a virtual Xbox pad.
@@ -87,6 +90,14 @@ runtimes are untested):
 - In the saddle, his spine closes a gap of up to 15 cm. A bigger one was seen once
   at a gallop, with 28 cm left.
 - Hiding Jin's head also hides it, and any headgear, in his shadow.
+- Longer shadows made near shadows blurrier at the game's shadow quality 2. With
+  quality 3, they looked sharp enough in the headset. On one computer, standing
+  still at quality 3, longer shadows and grass had no frame rate cost that could be
+  measured, but something else may have been the limit. Other computers are
+  untested. `vr_graphics.ps1 -Stereo` still sets quality 2, because what quality 3
+  costs is not known. To use 3, change shadow quality in the game's settings.
+- Grass keeps its detailed blades further away, but they have no more points than
+  before. Grass shadows are not any finer.
 - Outside climbs and rolls, Jin's arms ignore the game's arm animations, so button
   attacks do not move them.
 - A crash involving the Steam overlay has been fixed in code, but its suspected
@@ -157,7 +168,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 12 self-tests.
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 13 self-tests.
 All of them must pass:
 
 ```powershell
@@ -170,6 +181,7 @@ All of them must pass:
 .\build\bin\native_posture_selftest.exe
 .\build\bin\native_climb_selftest.exe
 .\build\bin\native_horse_selftest.exe
+.\build\bin\shadow_distance_selftest.exe
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
 .\build\bin\proxy_pose_selftest.exe
@@ -237,6 +249,8 @@ second, with no restart. Delete a file to return to the default.
 | `no_horse_back.txt` | Send the stick to the game as it is on the horse, so pulling back turns it around |
 | `no_horse_turn.txt` | Let the horse you see turn around and curve as the game's does when it backs up |
 | `no_horse_straight.txt` | Let it curve, but keep facing the same way |
+| `shadow_distance.txt` | How many times further the sun's shadows reach, `0.5` to `4` (default `2`; `1` is the game's own) |
+| `grass_detail.txt` | How many times further the detailed grass reaches, `1` to `4` (default `4`; `1` is the game's own) |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |

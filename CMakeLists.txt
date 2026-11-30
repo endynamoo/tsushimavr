@@ -263,6 +263,17 @@ set_target_properties(native_horse_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the sun shadow distance (header only). Run:
+#   build\bin\shadow_distance_selftest.exe
+add_executable(shadow_distance_selftest tests/shadow_distance_selftest.cpp)
+target_include_directories(shadow_distance_selftest PRIVATE src)
+target_compile_options(shadow_distance_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(shadow_distance_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for turning Jin's body (header only). Run:
 #   build\bin\native_turn_selftest.exe
 add_executable(native_turn_selftest tests/native_turn_selftest.cpp)
