@@ -24,6 +24,14 @@ constexpr uintptr_t kFilter = 0x594DC0;
 constexpr uint8_t kFilterBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57,
                                       0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B};
 constexpr uintptr_t kWorld = 0x1EDDCC0;
+// int SurfaceOf(object, part, hit), with what a ray gave. For the terrain it goes on to
+// kTerrain. The game calls it straight after a ray, and so does the mod.
+constexpr uintptr_t kSurface = 0x9E4510;
+constexpr uint8_t kSurfaceBytes[16] = {0x4D, 0x8B, 0xC8, 0x4C, 0x8B, 0x01, 0x41, 0x0F,
+                                       0xBF, 0x80, 0xA0, 0x00, 0x00, 0x00, 0x66, 0x83};
+constexpr uintptr_t kTerrain = 0x62FCF0;
+constexpr uint8_t kTerrainBytes[16] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x56, 0x48, 0x83,
+                                       0xEC, 0x30, 0x8B, 0xDA, 0x48, 0x8B, 0xF1, 0x49};
 // Inside Ray, after its last object. Every ray gets here.
 constexpr uintptr_t kInside = 0x5953A5;
 constexpr uint8_t kInsideBytes[5] = {0x48, 0x8B, 0x44, 0x24, 0x70};  // mov rax, [rsp+70h]
@@ -35,7 +43,10 @@ struct Filter {
 using RayFn = bool (*)(void* world, const float* start, const float* end, const Filter* filter,
                        float* hit, float* normal, void** object, int* part, float* fraction);
 
+using SurfaceFn = int (*)(void* object, int part, const float* hit);
+
 SafetyHookMid g_hook;
+std::atomic<bool> g_surfaces{false};
 std::atomic<bool> g_ready{false};
 uintptr_t g_base = 0;
 thread_local bool t_ours = false;  // inside one of the mod's own rays
@@ -60,7 +71,9 @@ void OnRay(SafetyHookContext&) {
     }
 }
 
-bool Cast(const float from[3], uintptr_t ignore, float* height, float normal[3]) {
+bool Cast(const float from[3], uintptr_t ignore, float* height, float normal[3],
+          int* surface) {
+    *surface = nativedrop::kNoSurface;
     if (!std::isfinite(from[0]) || !std::isfinite(from[1]) || !std::isfinite(from[2])) {
         return false;
     }
@@ -69,10 +82,15 @@ bool Cast(const float from[3], uintptr_t ignore, float* height, float normal[3])
     alignas(16) float hit[4]{};
     alignas(16) float direction[4]{};
     const Filter filter{g_base + kFilter, ignore};
+    void* object = nullptr;
+    int part = -1;
     t_ours = true;
     const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
-        reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, nullptr,
-        nullptr, nullptr);
+        reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, &object,
+        &part, nullptr);
+    if (found && object && g_surfaces.load(std::memory_order_relaxed)) {
+        *surface = reinterpret_cast<SurfaceFn>(g_base + kSurface)(object, part, hit);
+    }
     t_ours = false;
     *height = hit[2];
     std::memcpy(normal, direction, 3 * sizeof(float));
@@ -91,6 +109,10 @@ void Install(uintptr_t base) {
         same(kInside, kInsideBytes, sizeof(kInsideBytes))) {
         g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kInside), &OnRay);
     }
+    g_surfaces.store(g_hook && same(kSurface, kSurfaceBytes, sizeof(kSurfaceBytes)) &&
+                     same(kTerrain, kTerrainBytes, sizeof(kTerrainBytes)));
+    Log("ground: surface types %s",
+        g_surfaces.load() ? "ready" : "NOT ready; the katana can stick in anything");
     g_ready.store(static_cast<bool>(g_hook));
     Log("ground: rays %s", g_hook ? "ready" : "NOT ready; dropped items land at foot height");
 }
@@ -170,7 +192,7 @@ void AnswerAll(uintptr_t ignore) {
         nativedrop::GroundAnswer answer{};
         for (int i = 0; i < nativedrop::kRays; ++i) {
             answer.hit[i] = ask.use[i] && Cast(ask.from[i], ignore, &answer.height[i],
-                                               answer.normal[i]);
+                                               answer.normal[i], &answer.surface[i]);
         }
         std::lock_guard guard(g_lock);
         Slot& slot = g_slots[item];

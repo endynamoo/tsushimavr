@@ -1509,23 +1509,25 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     const auto fall = [&in](int item, nativedrop::Fallen& object, const char* name) {
         nativedrop::GroundAsk ask;
         nativedrop::GroundAnswer answer;
+        const bool rested = object.resting();  // before Answer: that can plant it
         if (groundray::Take(item, drops[item], &ask, &answer) &&
             g_groundRays.load(std::memory_order_relaxed)) {
             object.Answer(ask, answer);
         }
         const bool want = g_groundRays.load(std::memory_order_relaxed) && object.Ask(&ask);
         groundray::Post(item, drops[item], want ? &ask : nullptr);
-        const bool rested = object.resting();
         object.Update(in.dt);
         if (object.resting() && !rested && object.stuck()) {
             const float* p = object.place();
-            Log("drop: the %s is STUCK %.1f cm in, its handle %.0f deg from straight up", name,
-                object.depth(),
-                std::acos(std::fmax(-1.0f, std::fmin(1.0f, -p[10]))) * 57.29578f);
+            Log("drop: the %s is STUCK %.1f cm in, its handle %.0f deg from straight up, "
+                "surface %d (%s)", name, object.depth(),
+                std::acos(std::fmax(-1.0f, std::fmin(1.0f, -p[10]))) * 57.29578f,
+                object.surface(), nativedrop::SurfaceName(object.surface()));
         } else if (object.resting() && !rested) {
-            Log("drop: the %s LANDED %s, sloping %.1f deg", name,
+            Log("drop: the %s LANDED %s, sloping %.1f deg, surface %d (%s)", name,
                 object.answered() ? "on the ground (rays)" : "at foot height (no rays)",
-                std::atan(object.line().rise) * 57.29578f);
+                std::atan(object.line().rise) * 57.29578f, object.surface(),
+                nativedrop::SurfaceName(object.surface()));
         }
     };
     fall(0, fallen, "sword");
