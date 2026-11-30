@@ -476,6 +476,7 @@ std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
 std::atomic<bool> g_swordHold{true};      // no_sword_hold.txt turns it off
 std::atomic<bool> g_swordDraw{true};      // no_sword_draw.txt turns it off
 std::atomic<float> g_swordCurve{nativedraw::kCurve};  // sword_curve.txt, cm
+std::atomic<float> g_swordLevel{nativedraw::kLevel};  // its second number, cm
 std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
@@ -1460,6 +1461,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.thumb = xr::LeftStickHeld();
     in.asked = xr::StowAsked();
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
+    in.level = g_swordLevel.load(std::memory_order_relaxed);
     in.turned = g_holsterTurned.load(std::memory_order_relaxed);
     {
         std::lock_guard blade(g_bladeMutex);
@@ -4447,17 +4449,23 @@ void ControlThread() {
                     static_cast<unsigned long long>(g_grassDrawCalls.exchange(0)), old);
             }
         }
-        // sword_curve.txt: the radius of the blade's curve in cm. 0 is straight, and a
-        // negative one bends the other way. Without one, the default is used.
+        // sword_curve.txt: the radius of the blade's curve in cm, and then how far from the
+        // guard it is level. A radius of 0 is straight, and a negative one bends the other
+        // way. Without them, the defaults are used.
         {
-            float radius = nativedraw::kCurve;
+            float radius = nativedraw::kCurve, level = nativedraw::kLevel;
             std::ifstream file(g_dir + L"sword_curve.txt");
             if (!(file >> radius)) {
                 radius = nativedraw::kCurve;
             }
+            if (!(file >> level)) {
+                level = nativedraw::kLevel;
+            }
             radius = nativedraw::ValidCurve(radius);
-            if (g_swordCurve.exchange(radius) != radius) {
-                Log("draw: blade curve %.0f cm", radius);
+            level = nativedraw::ValidLevel(level);
+            const float oldLevel = g_swordLevel.exchange(level);
+            if (g_swordCurve.exchange(radius) != radius || oldLevel != level) {
+                Log("draw: blade curve %.0f cm, level at %.0f cm", radius, level);
             }
         }
         // no_sword_turn.txt keeps the sword and scabbard the way the game has them.
