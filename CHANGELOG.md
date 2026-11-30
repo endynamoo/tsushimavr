@@ -42,7 +42,9 @@ has releases.
   its own angle. It has to go in at 150 cm/s or more, within 45 degrees of straight in. It
   goes in 6 cm, or up to 12 cm when it is faster. It can also be pushed in by hand: let go
   slowly with the tip 3 to 30 cm in, and it stays exactly there. A fourth ray is under
-  the curved blade's real tip. `no_blade_stick.txt` turns this off, and can be added or
+  the curved blade's real tip. It lies down on water, puddles, stone, river rock, metal,
+  ice, tiles and bodies, and can stick in everything else. The game says what each
+  surface is, and the log shows it. `no_blade_stick.txt` turns this off, and can be added or
   removed while playing.
 - **Picking it up:** press the right grip within 2 m of the handle, and it glides to the
   hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 290), and can
@@ -86,8 +88,7 @@ has releases.
   scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
   pull, until the blade is free. Jin's fingers do not close
   around the scabbard. After dying, the scabbard can be held in the wrong
-  place. The katana can stick in water and rock, where it should lie down, and the log
-  does not show when it is pushed in by hand. Dropped things go through walls, and do not move with what they landed on.
+  place. Dropped things go through walls, and do not move with what they landed on.
   While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).
 - **Settings for the launcher:** [LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md) lists

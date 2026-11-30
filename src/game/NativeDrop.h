@@ -77,6 +77,37 @@ inline constexpr float kRayDown = 2000.0f;   // cm down from there
 inline constexpr float kAnswerWait = 0.15f;  // s without an answer, then his feet's height
 inline constexpr float kMostRise = 1.19f;    // it lies at 50 degrees at most
 
+// The game's surface types, in the order of its table of names (+0x17A1910).
+inline constexpr const char* kSurfaces[] = {
+    "Unspecified", "Leaves", "Stone",   "SolidMetal", "Ice",   "Bamboo", "Water",
+    "Wood",        "Body",   "Dirt",    "Grass",      "Gravel", "Tile",   "Fabric",
+    "Sand",        "Snow",   "Leather", "Ash",        "Mud",   "PackedDirt", "Straw",
+    "Puddle",      "Moss",   "RiverRock", "RedGoo",   "Ink"};
+inline constexpr int kSurfaceCount = static_cast<int>(sizeof(kSurfaces) / sizeof(kSurfaces[0]));
+inline constexpr int kNoSurface = -1;  // not looked up
+
+inline const char* SurfaceName(int surface) {
+    return surface >= 0 && surface < kSurfaceCount ? kSurfaces[surface] : "not known";
+}
+
+// A blade lies down on water and hard things. On a body it would be left in the air when
+// that moves. It can stick in everything else, and in what is not known.
+inline bool CanStick(int surface) {
+    switch (surface) {
+        case 2:   // Stone
+        case 3:   // SolidMetal
+        case 4:   // Ice
+        case 6:   // Water
+        case 8:   // Body
+        case 12:  // Tile
+        case 21:  // Puddle
+        case 23:  // RiverRock
+            return false;
+        default:
+            return true;
+    }
+}
+
 // Where the rays straight down start, and the object's height then. The first three are
 // where it would lie. The last is at its point, if it could stick in.
 inline constexpr int kRays = 4;
@@ -91,6 +122,7 @@ struct GroundAnswer {
     bool hit[kRays];
     float height[kRays];
     float normal[kRays][3];
+    int surface[kRays];
 };
 
 // A line along the ground: its height at the object's origin, and how much it rises for
@@ -140,6 +172,8 @@ public:
     const RestLine& line() const { return line_; }
     bool stuck() const { return stuck_; }
     float depth() const { return depth_; }  // cm in the ground, along its point
+    // Under its point if that was known, or else under its middle or an end.
+    int surface() const { return tipKnown_ ? tipSurface_ : surface_; }
 
     // False, and nothing changes, unless everything can be read. The speed is limited.
     bool Drop(const float place[16], const float velocity[3], float floor,
@@ -165,6 +199,7 @@ public:
         std::memcpy(start_, place_, sizeof(start_));
         slow_ = speed <= kPlantSpeed;
         tipKnown_ = false;
+        tipSurface_ = surface_ = kNoSurface;
         tipAsked_ = false;
         missed_ = false;
         stuck_ = false;
@@ -219,6 +254,7 @@ public:
             tipAt_[1] = ask.from[kTip][1];
             tipAt_[2] = ground.height[kTip];
             std::memcpy(tipUp_, n, sizeof(tipUp_));
+            tipSurface_ = ground.surface[kTip];
             if (!tipAsked_ && Plant()) {
                 return;
             }
@@ -228,6 +264,7 @@ public:
             return;
         }
         line_ = line;
+        surface_ = ground.surface[ground.hit[1] ? 1 : ground.hit[0] ? 0 : 2];
         answered_ = true;
         seen_ = ask.z;
         float up[3] = {0.0f, 0.0f, 0.0f};
@@ -310,7 +347,8 @@ private:
         float tip[3], into[3], above = 0.0f;
         Tip(start_, tip, into);
         const float straight = -Dot(into, tipUp_);
-        if (!slow_ || straight < kStickCos || !Above(tip, &above)) {
+        if (!slow_ || straight < kStickCos || !CanStick(tipSurface_) ||
+            !Above(tip, &above)) {
             return false;
         }
         const float depth = -above / straight;
@@ -336,7 +374,8 @@ private:
         const float now = -Dot(velocity_, tipUp_);
         const float pull = kGravity * tipUp_[2];
         const float square = now * now + 2.0f * pull * above;  // above is 0 or less
-        if (!(now > 0.0f) || !(square > 0.0f) || -Dot(into, tipUp_) < kStickCos) {
+        if (!(now > 0.0f) || !(square > 0.0f) || -Dot(into, tipUp_) < kStickCos ||
+            !CanStick(tipSurface_)) {
             return false;
         }
         const float speed = std::sqrt(square);
@@ -468,6 +507,8 @@ private:
     bool missed_ = false;    // and so has Stick
     float tipAt_[3] = {};    // on the ground, under its point
     float tipUp_[3] = {0.0f, 0.0f, 1.0f};
+    int tipSurface_ = kNoSurface;
+    int surface_ = kNoSurface;
     bool stuck_ = false;
     float depth_ = 0.0f;
     float slide_ = 0.0f;

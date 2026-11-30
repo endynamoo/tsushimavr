@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <limits>
 
@@ -94,6 +95,8 @@ void TestFall() {
     }
 }
 
+int g_surface = 9;  // Dirt: what the made-up ground is
+
 // A made-up ground, hit only from above, as the game's rays do.
 template <typename Height>
 GroundAnswer Cast(const GroundAsk& ask, Height height) {
@@ -102,6 +105,7 @@ GroundAnswer Cast(const GroundAsk& ask, Height height) {
         const float x = ask.from[i][0], y = ask.from[i][1];
         const float h = height(x, y);
         out.hit[i] = ask.use[i] && h <= ask.from[i][2] && h >= ask.from[i][2] - kRayDown;
+        out.surface[i] = out.hit[i] ? g_surface : kNoSurface;
         if (out.hit[i]) {
             out.height[i] = h;
             const float dx = (height(x + 0.5f, y) - height(x - 0.5f, y));
@@ -396,6 +400,47 @@ void TestStick() {
           Land(over, kKatana, 72.0f, 1, flat, &low, &high) && !over.stuck());
 }
 
+void TestSurface() {
+    Check("surface: the list is all there",
+          kSurfaceCount == 26 && std::strcmp(SurfaceName(2), "Stone") == 0 &&
+              std::strcmp(SurfaceName(6), "Water") == 0 &&
+              std::strcmp(SurfaceName(21), "Puddle") == 0 &&
+              std::strcmp(SurfaceName(23), "RiverRock") == 0 &&
+              std::strcmp(SurfaceName(25), "Ink") == 0);
+    Check("surface: others are not known", std::strcmp(SurfaceName(26), "not known") == 0 &&
+                                               std::strcmp(SurfaceName(-1), "not known") == 0);
+    const float pi = 3.1415927f;
+    auto flat = [](float, float) { return 0.0f; };
+    float start[16], tip[3], into[3], low = 0.0f, high = 0.0f;
+    for (int surface = -1; surface <= 26; ++surface) {
+        const bool hard = surface == 2 || surface == 3 || surface == 4 || surface == 6 ||
+                          surface == 8 || surface == 12 || surface == 21 || surface == 23;
+        g_surface = surface;
+        Pose(0.5f, pi - 0.2f, 0.0f, 0.0f, 150.0f, start);
+        Fallen thrown;
+        thrown.Drop(start, kStill, 0.0f);
+        Check("surface: thrown in",
+              Land(thrown, kKatana, 72.0f, 1, flat, &low, &high) &&
+                  thrown.stuck() == !hard && thrown.surface() == surface);
+        Check("surface: lies on what it cannot stick in",
+              thrown.stuck() || (low > 2.9f && high < 4.1f));
+        RealTip(start, tip, into);
+        start[14] += -tip[2] + into[2] * 10.0f;
+        Fallen planted;
+        planted.Drop(start, kStill, 0.0f);
+        Check("surface: pushed in by hand",
+              Land(planted, kKatana, 72.0f, 1, flat, &low, &high) &&
+                  planted.stuck() == !hard && planted.surface() == surface);
+    }
+    g_surface = 10;
+    Pose(0.5f, 1.5707963f, 0.0f, 0.0f, 100.0f, start);
+    Fallen level;
+    level.Drop(start, kStill, 0.0f, kScabbard);
+    Check("surface: known for what lies down",
+          Land(level, kScabbard, 72.0f, 1, flat, &low, &high) && level.surface() == 10);
+    g_surface = 9;
+}
+
 void TestThrow() {
     float start[16];
     Pose(0.0f, 0.3f, 0.0f, 0.0f, 150.0f, start);
@@ -626,6 +671,7 @@ int main() {
     TestGround();
     TestRest();
     TestStick();
+    TestSurface();
     TestThrow();
     TestBad();
     TestReach();

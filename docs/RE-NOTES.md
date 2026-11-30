@@ -665,6 +665,18 @@ bool Ray(world, start, end, filter, hit, normal, object, part, fraction)   +0x59
 - **Water:** one test hit a flat surface 35 cm above his feet [live]. The player was
   probably in shallow water then, and the katana landed on the surface of water
   [screen]. People, horses and moving objects have not been checked.
+- **Surface type:** `int SurfaceOf(object, part, hit)` at `+0x9E4510`, with a ray's
+  outputs. It returns the object's own number at `+0xA0` of `[object]`, unless that is -1.
+  Then it returns 0 if `part` is -1. Otherwise, the terrain goes on to `+0x62FCF0`, where
+  `part` is a place on the map and not an index, and other objects use a list at `part`
+  [static]. `+0xC695F1` is a ray whose hit goes straight into it [static].
+- **Surface numbers:** the order of the table of names at `+0x17A1910`: 0 Unspecified,
+  1 Leaves, 2 Stone, 3 SolidMetal, 4 Ice, 5 Bamboo, 6 Water, 7 Wood, 8 Body, 9 Dirt,
+  10 Grass, 11 Gravel, 12 Tile, 13 Fabric, 14 Sand, 15 Snow, 16 Leather, 17 Ash, 18 Mud,
+  19 PackedDirt, 20 Straw, 21 Puddle, 22 Moss, 23 RiverRock, 24 RedGoo and 25 Ink. That
+  the numbers follow that order is an inference. In 14 landings the game gave 2, 6, 7, 11
+  and 17 [live]. The player saw the katana lie down on water and rock, and stick in other
+  surfaces, as expected [screen]. No other number has been seen.
 - **Likely relatives, all with the same `world`, and none tested [static]:** `+0x594770`
   (a ray that only returns yes or no), `+0x593CF0` (several rays, with a list of hits),
   `+0x595B30` (probably the ground under a point, through `+0x5954A0`), and `+0x596D20`

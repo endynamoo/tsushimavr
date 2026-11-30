@@ -45,6 +45,7 @@ These need a setting before the launcher can change them. Most are in
 | Steepest that a dropped item lies | 50 degrees | not changed |
 | Sticking in: the least speed / how far from straight in | 150 cm/s / 45 degrees | confirmed |
 | Sticking in: how deep (slow to fast) | 6 to 12 cm | confirmed (6.6 to 8.3 in the log) |
+| Where it lies down instead of sticking in (`CanStick`) | water, puddle, stone, river rock, metal, ice, tile, body | confirmed as a list |
 | Pushing it in by hand: how deep / the most speed | 3 to 30 cm / 150 cm/s | confirmed |
 | Blade weight: the most it trails | 15 degrees | confirmed |
 | Highlight: size, brightness and color | 2.1 cm, orange | 3.2 cm was too big and strong |
