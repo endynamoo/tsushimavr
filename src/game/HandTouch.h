@@ -108,7 +108,9 @@ public:
             }
         }
         if (!ok || (valid_ && !(Distance(anchor, anchor_) < kJump))) {
+            const unsigned released = released_;  // only counts up, for the log
             *this = Hand();
+            released_ = released;
             return;
         }
         std::memcpy(anchor_, anchor, sizeof(anchor_));
