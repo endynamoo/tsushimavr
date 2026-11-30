@@ -109,6 +109,9 @@ std::atomic<bool> g_immersive{false};
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
 std::atomic<uint64_t> g_stickClickTick{0};
 std::atomic<uint64_t> g_stowTick{0};
+std::atomic<uint64_t> g_startPress{0};
+std::atomic<uint64_t> g_yPress{0};
+std::atomic<uint64_t> g_leftTriggerTick{0};
 std::mutex g_swordMutex;
 SwordState g_sword;
 uint64_t g_swordTick = 0;  // GetTickCount64 of the last SetSword
@@ -453,6 +456,20 @@ void PollActions(XrTime time) {
     pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    {
+        // The player's own presses, before anything blocks or adds one.
+        static bool startWas = false, yWas = false;
+        const uint64_t now = GetTickCount64();
+        if (pad.start && !startWas) {
+            g_startPress.store(now, std::memory_order_relaxed);
+        }
+        if (pad.y && !yWas) {
+            g_yPress.store(now, std::memory_order_relaxed);
+        }
+        startWas = pad.start;
+        yWas = pad.y;
+        g_leftTriggerTick.store(pad.leftTrigger > 0.2f ? now : 0, std::memory_order_relaxed);
+    }
     g_stickClickTick.store(pad.leftThumb ? GetTickCount64() : 0, std::memory_order_relaxed);
     const XrVector2f left = VectorState(g_stickAction, g_handPaths[0]);
     const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
@@ -2836,6 +2853,19 @@ bool LeftStickHeld() {
 bool StowAsked() {
     const uint64_t tick = g_stowTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 6000;
+}
+
+uint64_t StartPressTick() {
+    return g_startPress.load(std::memory_order_relaxed);
+}
+
+uint64_t YPressTick() {
+    return g_yPress.load(std::memory_order_relaxed);
+}
+
+bool LeftTriggerHeld() {
+    const uint64_t tick = g_leftTriggerTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
 }
 
 void SetSword(const SwordState& sword) {

@@ -212,20 +212,16 @@ void TestTwoHands() {
     Check("two hands: one press", p.drawPresses == 1);
     Check("two hands: never jumps", p.biggestStep < 3.0f);
 
-    // Letting go away from the scabbard keeps it in his hand.
-    p.in.grip[0] = p.in.grip[1] = false;
+    // Letting go of the scabbard only.
+    p.in.grip[0] = false;
     p.Run(700);
-    Check("held: never dropped", p.out.state == State::Held);
+    Check("held: the sword stays in his hand", p.out.state == State::Held);
     Check("held: the scabbard goes back to the holster", p.out.back < 0.1f && !p.out.moved);
-    // Near the scabbard, the grips are still the game's, and letting go does nothing.
+    // Being near the scabbard does not put it away, and the right grip is never the game's.
     p.Rest();
-    p.Run(50);
-    Check("held: only the scabbard can be taken", p.out.inReach[0] && !p.out.inReach[1]);
-    p.in.grip[1] = true;
-    p.Run(100);
-    p.in.grip[1] = false;
     p.Run(300);
     Check("held: only sliding it in puts it away", p.out.state == State::Held);
+    Check("held: both grips are the sword's there", p.out.inReach[0] && p.out.inReach[1]);
 }
 
 // The sword in his hand, on a line that passes the mouth. `out` cm are still outside it.
@@ -430,30 +426,24 @@ void TestRelease() {
         Check("release: nothing while gripped", p.out.state == State::Sliding);
         p.in.grip[1] = false;
         p.Run(1000);
-        Check("release: 60% in is put away, and less is not",
-              p.out.state == (out < kDeep ? State::Sheathed : State::Held));
+        Check("release: 60% in is put away, and less falls",
+              p.out.state == (out < kDeep ? State::Sheathed : State::Dropped));
         Check("release: shown there", p.out.place == (out < kDeep ? 1.0f : 0.0f));
     }
     {
-        Player p;  // without the right grip, not even with the scabbard moved onto it
+        Player p;  // moving the scabbard onto a held sword never puts it away
         DrawIt(&p);
         Blade(&p, 130.0f, 0.0f, 0.0f);
         p.Run(100);
-        p.in.grip[1] = false;
-        p.Run(50);
         Blade(&p, 100.0f, 0.0f, 0.0f);
-        p.Run(50);
-        Check("release: a grip there is not the game's", p.out.inReach[1]);
         p.in.grip[0] = true;
         p.Run(200);
         Check("release: the scabbard is held", p.out.hold[0]);
-        p.Move(0, -25.0f, 400);
-        p.Run(300);
-        Check("release: the scabbard alone never puts it away",
-              p.out.state == State::Held && p.out.place == 0.0f);
-        Blade(&p, 60.0f, 0.0f, 0.0f);
-        p.Run(300);
-        Check("release: nor does the sword without its grip", p.out.state == State::Held);
+        for (int i = 0; i < 60; ++i) {
+            p.Move(0, i < 30 ? -2.5f : 2.5f, 28);
+            Check("release: the scabbard alone never puts it away",
+                  p.out.state == State::Held || p.out.state == State::Sliding);
+        }
     }
     {
         Player p;  // losing the hand is not letting go
@@ -468,6 +458,183 @@ void TestRelease() {
         p.Run(1000);
         Check("release: a lost hand keeps it", p.out.state == State::Held);
     }
+}
+
+// Letting go of the right grip drops it, and only picking it up or fast travel gives it
+// back.
+void TestDrop() {
+    const auto drawn = [](Player* p) {
+        DrawIt(p);
+        Blade(p, 130.0f, 0.3f, 40.0f);
+        p->Run(300);
+        Check("drop: holding it keeps it", p->out.state == State::Held);
+        Check("drop: the grip is never the game's", p->out.inReach[1]);
+    };
+    {
+        Player p;
+        drawn(&p);
+        p.in.grip[1] = false;
+        p.Once();
+        Check("drop: letting go drops it at once", p.out.state == State::Dropped);
+        Check("drop: nothing is pressed", !p.out.pressDraw && !p.out.hold[1]);
+        Check("drop: a grip out of reach is the game's", !p.out.inReach[1]);
+        // It cannot be drawn at the scabbard, or by the game's own ways.
+        p.Rest();
+        p.in.bladeValid = false;
+        p.Run(50);
+        p.in.grip[1] = true;
+        p.Move(1, -75.0f, 700);
+        Check("drop: there is nothing to draw",
+              p.out.state == State::Dropped && !p.out.hold[1] && p.drawPresses == 1);
+        p.in.grip[1] = false;
+        p.in.asked = true;
+        p.in.drawn = 0;
+        p.Run(300);
+        Check("drop: D-pad right does not give it back",
+              p.out.state == State::Dropped && p.in.drawn == 1);
+        p.in.asked = false;
+        // Menus, and a moment of not knowing.
+        for (const bool menu : {true, false}) {
+            p.in.dt = menu ? 3.0f : 1.0f / 72.0f;
+            p.in.drawn = menu ? 1 : -1;
+            p.Once();
+            p.in.dt = 1.0f / 72.0f;
+            p.in.drawn = 1;
+            p.Run(50);
+            Check("drop: a menu does not give it back", p.out.state == State::Dropped);
+        }
+        // A grip that was already pressed does not pick it up when it gets there.
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.in.canPickUp = true;
+        p.Run(50);
+        Check("drop: the grip must be pressed there", p.out.state == State::Dropped);
+        p.in.grip[1] = false;
+        p.Run(50);
+        Check("drop: can be picked up", p.out.state == State::Dropped && p.out.inReach[1]);
+        p.in.grip[1] = true;
+        p.Once();
+        p.in.canPickUp = false;
+        Check("drop: picked up", p.out.state == State::Held && p.out.place == 0.0f);
+        p.Run(300);
+        Check("drop: and stays in his hand", p.out.state == State::Held);
+        // It can be put away without being moved away first.
+        for (float out = 80.0f; out > 10.0f; out -= 1.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        p.in.grip[1] = false;
+        p.Once();
+        Check("drop: then it can be put away", p.out.state == State::Sheathed);
+    }
+    for (const int game : {1, 0}) {
+        Player p;
+        drawn(&p);
+        p.in.grip[1] = false;
+        p.Run(50);
+        p.in.giveBack = true;
+        p.in.drawn = game;
+        p.gameWorks = game == 1;
+        p.Once();
+        p.in.giveBack = false;
+        Check("drop: fast travel gives it back",
+              p.out.state == (game ? State::Sheathed : State::Stored));
+    }
+    {
+        Player p;  // losing the hand is not letting go, even if the grip then is
+        drawn(&p);
+        p.in.valid[1] = false;
+        p.Run(600);
+        p.in.grip[1] = false;
+        p.Run(300);
+        Check("drop: not when the hand is lost", p.out.state == State::Held);
+        p.in.valid[1] = true;
+        p.Run(300);
+        Check("drop: nor when it comes back", p.out.state == State::Held);
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.in.grip[1] = false;
+        p.Once();
+        Check("drop: until it is held and let go again", p.out.state == State::Dropped);
+    }
+    {
+        Player p;  // letting go in a menu
+        drawn(&p);
+        p.in.grip[1] = false;
+        p.in.dt = 3.0f;
+        p.Once();
+        p.in.dt = 1.0f / 72.0f;
+        p.Run(500);
+        Check("drop: not in a menu", p.out.state == State::Held && p.out.inReach[1]);
+    }
+    {
+        Player p;  // let go before it is known where the sword is, then held again
+        DrawIt(&p);
+        p.in.bladeValid = false;
+        p.in.grip[1] = false;
+        p.Run(50);
+        Check("drop: waits until it is known where it is", p.out.state == State::Held);
+        p.in.grip[1] = true;
+        p.Run(50);
+        Blade(&p, 130.0f, 0.3f, 40.0f);
+        p.Run(50);
+        Check("drop: held again in time", p.out.state == State::Held);
+        p.in.bladeValid = false;
+        p.in.grip[1] = false;
+        p.Run(50);
+        Blade(&p, 130.0f, 0.3f, 40.0f);
+        p.Once();
+        Check("drop: otherwise it falls then", p.out.state == State::Dropped);
+        // The bow: the game puts it away, and will not draw it. It stays dropped, the
+        // mod does not ask while the bow is used, and then asks every 3 s.
+        p.gameWorks = false;
+        p.in.busy = true;
+        p.in.drawn = 0;
+        const int before = p.drawPresses;
+        p.Run(10000);
+        Check("drop: the bow does not give it back", p.out.state == State::Dropped);
+        Check("drop: nothing is asked while it is used", p.drawPresses == before);
+        p.in.busy = false;
+        p.Run(10000);
+        Check("drop: still dropped if the game refuses", p.out.state == State::Dropped);
+        Check("drop: asked again, but not all the time",
+              p.drawPresses - before >= 3 && p.drawPresses - before <= 4);
+        p.Rest();
+        p.in.grip[1] = true;
+        p.Move(1, -75.0f, 700);
+        Check("drop: it cannot be drawn from the hip then", p.out.state == State::Dropped);
+        p.in.grip[1] = false;
+        p.gameWorks = true;
+        p.Run(4000);
+        Check("drop: drawn in the game again",
+              p.in.drawn == 1 && p.out.state == State::Dropped && !p.out.redrawing);
+        p.in.canPickUp = true;
+        p.Run(50);
+        p.in.grip[1] = true;
+        p.Once();
+        Check("drop: and can be picked up", p.out.state == State::Held);
+    }
+}
+
+// The log has to say why a blade near the mouth did not go in.
+void TestMiss() {
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(50);
+    Check("miss: not away from it yet", p.out.nearMouth && p.out.miss == kNotAway);
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(50);
+    Check("miss: too far out", p.out.miss == 0 || p.out.miss == kTooFarOut);
+    Blade(&p, 70.0f, 0.0f, 30.0f);
+    p.Run(50);
+    Check("miss: too far off", p.out.nearMouth && p.out.miss == kTooFarOff);
+    Blade(&p, 70.0f, 1.45f, 0.0f);
+    p.Run(50);
+    Check("miss: turned too far", p.out.nearMouth && p.out.miss == kTooTurned);
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(50);
+    Check("miss: none when it goes in", p.out.state == State::Sliding && p.out.miss == 0);
 }
 
 // Nothing but the player's own draw puts it in his hand, or takes it out of it.
@@ -912,6 +1079,8 @@ int main() {
     TestStraight();
     TestTimer();
     TestRelease();
+    TestDrop();
+    TestMiss();
     TestGate();
     TestHolster();
     TestSideways();

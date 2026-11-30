@@ -285,6 +285,17 @@ set_target_properties(native_draw_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for a dropped katana or scabbard (header only). Run:
+#   build\bin\native_drop_selftest.exe
+add_executable(native_drop_selftest tests/native_drop_selftest.cpp)
+target_include_directories(native_drop_selftest PRIVATE src)
+target_compile_options(native_drop_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_drop_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sun shadow distance (header only). Run:
 #   build\bin\shadow_distance_selftest.exe
 add_executable(shadow_distance_selftest tests/shadow_distance_selftest.cpp)

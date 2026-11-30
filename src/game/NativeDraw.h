@@ -10,7 +10,8 @@
 // its length, or 60% once the left stick click has pushed the hilt up. Holding the
 // scabbard makes it start sooner, and the scabbard only moves while it is held. The sword
 // goes back by sliding the blade in with the right grip held, and letting go of it with
-// most of the blade inside. It is never dropped. Only the player's own draw puts it in his
+// most of the blade inside. Letting go of the right grip anywhere else drops it, and it
+// has to be picked up (NativeDrop.h). Fast travel gives it back. Only the player's own draw puts it in his
 // hand: a sword that the game draws is shown in the scabbard. If the game puts it away
 // while it is in his hand, it is drawn again. Its own timer for that is below.
 //
@@ -188,7 +189,11 @@ enum class State {
     Sliding,    // drawn in the game, but the blade is in the scabbard: going out or in
     Held,
     Sheathed,   // drawn in the game, but shown in the scabbard
+    Dropped,    // drawn in the game, but shown where it fell
 };
+
+// Why a blade near the mouth does not go in (added together).
+enum Miss { kNoGrip = 1, kNotAway = 2, kTooFarOff = 4, kTooFarOut = 8, kTooTurned = 16 };
 
 class SwordDraw {
 public:
@@ -204,6 +209,9 @@ public:
         bool bladeValid = false;
         float blade[16] = {};  // the sword in his hand, one image ago
         bool asked = false;    // the player used the game's own way to put it away
+        bool canPickUp = false;  // the right hand is at the handle of the dropped sword
+        bool giveBack = false;   // fast travel
+        bool busy = false;       // the bow is being used: do not ask for the sword
     };
     struct Output {
         State state = State::Unknown;
@@ -221,21 +229,25 @@ public:
         bool inserting = false;
         bool pressDraw = false;
         bool redrawing = false;  // the game put it away by itself
+        bool nearMouth = false;  // in his hand, with the blade pointing at the mouth
+        int miss = 0;            // see Miss
     };
 
     Output Update(const Input& in) {
         if (in.drawn < 0 || !(in.dt >= 0.0f && in.dt <= 0.5f)) {
             // Not known, or the pose stopped for a while (a menu). It is only in his hand
-            // afterwards if it was before.
-            const bool held = state_ == State::Held || wasHeld_;
+            // or on the ground afterwards if it was before. A grip let go meanwhile does
+            // not drop it: only one that is let go while this can see it does.
+            const bool keeps = state_ == State::Held || state_ == State::Dropped;
+            const State before = keeps ? state_ : before_;
             *this = SwordDraw();
-            wasHeld_ = held && in.drawn < 0;
+            before_ = in.drawn < 0 ? before : State::Unknown;
             for (int side = 0; side < 2; ++side) {
                 was_[side] = in.grip[side];  // a grip already held takes nothing
             }
             thumbWas_ = in.thumb;
             if (in.drawn >= 0) {
-                state_ = in.drawn == 0 ? State::Stored : held ? State::Held : State::Sheathed;
+                state_ = After(before, in.drawn);
             }
             place_ = state_ == State::Sheathed ? 1.0f : 0.0f;
             Output out;
@@ -244,16 +256,16 @@ public:
             return out;
         }
         if (state_ == State::Unknown) {
-            state_ = in.drawn == 0   ? State::Stored
-                     : wasHeld_ ? State::Held
-                                : State::Sheathed;
-            wasHeld_ = false;
+            state_ = After(before_, in.drawn);
+            before_ = State::Unknown;
         }
         Hands(in);
         const bool thumbed = in.thumb && !thumbWas_ && hold_[0];
         thumbWas_ = in.thumb;
         const bool wasInserting = inserting_;
         const bool letGo = hold_[1] && was_[1] && !in.grip[1];
+        const bool pressed1 = in.grip[1] && !was_[1];
+        const bool released1 = was_[1] && !in.grip[1];
         for (int side = 0; side < 2; ++side) {
             const bool pressed = in.grip[side] && !was_[side];
             if (pressed && inReach_[side] && CanTake(side) && !hold_[side]) {
@@ -274,7 +286,7 @@ public:
         float pulled[3];
         float pull = Measure(back, pulled);
         const bool wasSliding = state_ == State::Sliding;
-        Step(in, pull, thumbed, wasInserting, letGo);
+        Step(in, pull, thumbed, wasInserting, letGo, pressed1, released1);
         if (inserting_ && !wasSliding) {
             pull = Measure(1.0f, pulled);  // it starts from where the sword is now
         }
@@ -359,15 +371,16 @@ public:
             out.hold[side] = hold_[side];
             out.weight[side] = weight_[side];
             std::memcpy(out.anchor[side], anchor_[side], sizeof(out.anchor[side]));
-            // While the sword is in his hand, the right grip is always the game's, and the
-            // left one is its guard except at the scabbard.
+            // The left grip is the game's guard except at the scabbard.
             out.inReach[side] = inReach_[side] && CanTake(side);
         }
-        if (state_ == State::Held && nearMouth_) {  // unless it may be about to slide in
-            out.inReach[1] = true;
-        }
+        // It is the right grip that holds the sword, so it never reaches the game then.
+        out.inReach[1] = out.inReach[1] || state_ == State::Held ||
+                         (state_ == State::Dropped && in.canPickUp && known_[1]);
+        out.nearMouth = state_ == State::Held && nearMouth_;
+        out.miss = out.nearMouth ? miss_ : 0;
         const uint64_t waited = in.now - since_;
-        out.redrawing = redrawing_ && (state_ == State::Held || state_ == State::Sliding);
+        out.redrawing = redrawing_ && Out();
         out.pressDraw = (state_ == State::Drawing && waited < kDrawMs) ||
                         (out.redrawing && in.now - redrawn_ < kDrawMs);
         return out;
@@ -381,10 +394,22 @@ private:
 
     static float Length(const float v[3]) { return std::hypot(v[0], v[1], v[2]); }
 
+    // The game has to have it drawn.
+    bool Out() const {
+        return state_ == State::Held || state_ == State::Sliding || state_ == State::Dropped;
+    }
+
+    static State After(State before, int drawn) {
+        return before == State::Dropped ? State::Dropped
+               : drawn == 0             ? State::Stored
+               : before == State::Held  ? State::Held
+                                        : State::Sheathed;
+    }
+
     bool CanTake(int side) const {
         return state_ == State::Stored || state_ == State::Drawing ||
                state_ == State::Sliding || state_ == State::Sheathed ||
-               (state_ == State::Held && side == 0);
+               ((state_ == State::Held || state_ == State::Dropped) && side == 0);
     }
 
     // The sword and the scabbard, in the joint's frame.
@@ -478,6 +503,7 @@ private:
     // away from there first, so that a sword that has just come out is not put back.
     bool Enters(const Input& in) {
         nearMouth_ = false;
+        miss_ = 0;
         if (!in.bladeValid || !nativesword::Rigid(in.blade) || !known_[1]) {
             return false;
         }
@@ -494,13 +520,27 @@ private:
         if (off > 30.0f || along > kClear + 8.0f || z[2] < turned - 0.15f) {
             armed_ = true;
         }
-        nearMouth_ = off <= 35.0f && along >= 30.0f && along <= kClear + 40.0f && z[2] >= turned;
-        return in.grip[1] && armed_ && off <= 20.0f && along >= kClear - 50.0f &&
-               along <= kClear - 2.0f && z[2] >= turned;
+        nearMouth_ = off <= 35.0f && along >= 30.0f && along <= kClear + 40.0f;
+        miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
+                (off <= 20.0f ? 0 : kTooFarOff) |
+                (along >= kClear - 50.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
+                (z[2] >= turned ? 0 : kTooTurned);
+        return miss_ == 0;
     }
 
-    void Step(const Input& in, float pull, bool thumbed, bool wasInserting, bool letGo) {
-        if ((state_ == State::Held || state_ == State::Sliding) && in.drawn == 0) {
+    void Step(const Input& in, float pull, bool thumbed, bool wasInserting, bool letGo,
+              bool pressed1, bool released1) {
+        if (state_ == State::Dropped && in.drawn == 0) {
+            // The game may refuse for a while, such as with the bow out. That must not
+            // give it back, so this asks again later, but not while the bow is used.
+            if (redrawing_ && in.now - redrawn_ >= kDrawWaitMs) {
+                redrawing_ = false;
+            } else if (!redrawing_ && !in.busy &&
+                       (redrawn_ == 0 || in.now - redrawn_ >= kRedrawMs)) {
+                redrawing_ = true;
+                redrawn_ = in.now;
+            }
+        } else if (Out() && in.drawn == 0) {
             if (!redrawing_) {
                 if (in.asked || (redrawn_ != 0 && in.now - redrawn_ < kRedrawMs)) {
                     state_ = State::Stored;
@@ -549,8 +589,9 @@ private:
                 if (letGo && travel_ <= kDeep) {
                     state_ = State::Sheathed;
                     Let();
-                } else {
-                    Hold();  // not far enough in, or the hand was lost
+                } else {  // not far enough in, or the hand was lost
+                    Hold();
+                    letGo_ = letGo;
                 }
             } else if (hold_[1] && pull >= (inserting_ ? kClear : loose_ ? kFreeThumb : kFree)) {
                 Hold();
@@ -560,8 +601,22 @@ private:
             }
             break;
         case State::Held:
+            // Only letting go drops it, and never a hand that was lost. It waits until
+            // it is known where the sword is, unless the grip is pressed again.
+            letGo_ = (letGo_ || (released1 && known_[1])) && !in.grip[1];
             if (Enters(in)) {
                 Insert(in);
+            } else if (letGo_ && in.bladeValid) {
+                state_ = State::Dropped;
+                Let();
+            }
+            break;
+        case State::Dropped:
+            if (in.giveBack) {
+                state_ = in.drawn == 1 ? State::Sheathed : State::Stored;
+            } else if (pressed1 && in.canPickUp && known_[1]) {
+                Hold();
+                armed_ = true;  // it is already away from the mouth
             }
             break;
         case State::Unknown:
@@ -602,7 +657,7 @@ private:
 
     // Lets go of the handle. The left hand keeps the scabbard while its grip is held.
     void Let() {
-        hold_[1] = thumb_ = loose_ = inserting_ = false;
+        hold_[1] = thumb_ = loose_ = inserting_ = letGo_ = false;
     }
 
     void Drop() {
@@ -620,8 +675,10 @@ private:
     bool thumb_ = false;      // the thumb has pushed the hilt up
     bool loose_ = false;      // it has been pushed up in this draw
     bool inserting_ = false;  // sliding in from his hand
-    bool wasHeld_ = false;
+    State before_ = State::Unknown;  // Held or Dropped, before it was not known
+    bool letGo_ = false;      // the right grip was let go, and it has to fall
     bool nearMouth_ = false;
+    int miss_ = 0;
     bool redrawing_ = false;
     uint64_t redrawn_ = 0;  // when the mod last drew it again
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
