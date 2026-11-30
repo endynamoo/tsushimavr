@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/CameraMath.h"
+#include "xr/SwordButtons.h"
 
 namespace tsv::xr {
 
@@ -15,6 +16,15 @@ bool Active();
 float HeadYawDegrees();
 float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
+// True while the player holds the grip (0 left, 1 right). False if that is old.
+bool GripHeld(int hand);
+// The same for the left stick click.
+bool LeftStickHeld();
+// True for 6 s after the player presses D-pad right, the game's way to put a weapon away.
+bool StowAsked();
+// What the sword does to the buttons (see SwordButtons.h). It counts for 0.2 s, so the
+// buttons go back to normal if these stop.
+void SetSword(const SwordState& sword);
 bool HeadPose(float position[3], float orientation[4]);
 bool HeadPositionOffset(float offset[3]);
 

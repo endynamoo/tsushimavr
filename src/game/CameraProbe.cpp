@@ -43,6 +43,7 @@
 #include "game/NativeHorse.h"
 #include "game/NativeLegs.h"
 #include "game/NativePosture.h"
+#include "game/NativeDraw.h"
 #include "game/NativeSword.h"
 #include "game/NativeTurn.h"
 #include "game/ShadowDistance.h"
@@ -69,6 +70,7 @@ SafetyHookMid g_fovSetHook;  // View::SetFov
 SafetyHookMid g_projectionHook;  // View projection rebuild
 SafetyHookMid g_modelPoseHook;   // model-space skeletons, before world conversion
 SafetyHookMid g_grassTileHook;   // see GrassDetail.h
+SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
 std::atomic<float> g_grassScale{1.0f};  // grass_detail.txt
 std::atomic<uint64_t> g_grassTileCalls{0};  // since it last changed
@@ -471,6 +473,7 @@ std::atomic<bool> g_horseBack{true};     // no_horse_back.txt turns it off
 std::atomic<bool> g_horseTurn{true};     // no_horse_turn.txt turns it off
 std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
 std::atomic<bool> g_swordHold{true};      // no_sword_hold.txt turns it off
+std::atomic<bool> g_swordDraw{true};      // no_sword_draw.txt turns it off
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
 // How upright he is kept, 0 to 1. The camera and the pose use the same value.
@@ -1328,15 +1331,149 @@ bool BlendHandSafely(const float* joints, uint32_t count, int side, float amount
     }
 }
 
-void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+// 1 drawn, 0 stored, -1 not known. The drawn sword must be one of his carried objects
+// and be attached to joint 637: that joint being near his hand does not mean drawn.
+int SwordDrawn() {
+    constexpr uint32_t kCarried = 0x9C8, kDrawnSword = 0x2B8, kAttachedTo = 0xF0;
+    constexpr uint32_t kCarriedVtable = 0x11F6C90;
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, block = 0, sword = 0, joint = 0;
+    if (!pawn || !ReadPointer(pawn, &vtable) || vtable != g_mainImageBase + kHeroVtable ||
+        !ReadPointer(pawn + kCarried, &block) || !block ||
+        !ReadPointer(block + kDrawnSword, &sword)) {
+        return -1;
+    }
+    if (!sword) {
+        return 0;
+    }
+    if (!ReadPointer(sword, &vtable) || vtable != g_mainImageBase + kCarriedVtable ||
+        !ReadPointer(sword + kAttachedTo, &joint)) {
+        return -1;
+    }
+    return static_cast<uint32_t>(joint) == nativesword::kProps[0] ? 1 : 0;
+}
+
+// The sword in his hand, in joint 592's frame, from the last image it was there.
+struct HeldBlade {
+    uint64_t tick = 0;
+    float matrix[16] = {};
+};
+std::mutex g_bladeMutex;
+HeldBlade g_blade;
+std::atomic<bool> g_swordOut{false};  // in his hand, because the player drew it
+std::atomic<bool> g_swordInUse{false};  // or being slid out or in
+
+// Drawing the sword by hand (see NativeDraw.h). `wrists` are the player's own, in the
+// joints' space, before any limit of Jin's arms. `scabbard` gets joint 592.
+nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float wrists[2][3],
+                                        const bool valid[2], float scabbard[16]) {
+    using nativedraw::State;
+    static std::mutex mutex;
+    static nativedraw::SwordDraw sword;
+    static nativedraw::SwordDraw::Output last;
+    static LARGE_INTEGER lastTime{};
+    static uint64_t logged = 0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    nativedraw::SwordDraw::Input in;
+    in.now = GetTickCount64();
+    in.dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                               static_cast<double>(frequency.QuadPart));
+    lastTime = time;
+    const bool read = ReadFloats(joints + nativedraw::kScabbard * 0x40, scabbard, 16) &&
+                      nativesword::Rigid(scabbard);
+    in.drawn = read && g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1;
+    for (int side = 0; side < 2; ++side) {
+        in.valid[side] =
+            read && valid[side] && nativedraw::ToLocal(wrists[side], scabbard, in.at[side]);
+        in.grip[side] = xr::GripHeld(side);
+    }
+    in.thumb = xr::LeftStickHeld();
+    in.asked = xr::StowAsked();
+    {
+        std::lock_guard blade(g_bladeMutex);
+        in.bladeValid = g_blade.tick != 0 && in.now - g_blade.tick <= 100;
+        std::memcpy(in.blade, g_blade.matrix, sizeof(in.blade));
+    }
+    const nativedraw::SwordDraw::Output out = sword.Update(in);
+
+    xr::SwordState buttons;
+    buttons.known = out.state != State::Unknown;
+    buttons.moving = out.state == State::Drawing || out.state == State::Sliding;
+    buttons.stored = out.state == State::Stored || out.state == State::Sheathed;
+    buttons.scabbard = out.hold[0];
+    buttons.handle = out.hold[1];
+    buttons.inReach[0] = out.inReach[0];
+    buttons.inReach[1] = out.inReach[1];
+    buttons.draw = out.pressDraw;
+    xr::SetSword(buttons);
+    if (out.state != State::Unknown) {
+        g_swordOut.store(out.state == State::Held, std::memory_order_relaxed);
+        g_swordInUse.store(out.state == State::Held || out.state == State::Sliding,
+                           std::memory_order_relaxed);
+    }
+
+    static const char* const kNames[] = {"not known", "STORED",  "DRAWING",
+                                         "SLIDING",   "HELD",    "SHEATHED"};
+    const bool changed = out.state != last.state || out.hold[0] != last.hold[0] ||
+                         out.hold[1] != last.hold[1];
+    const bool holding = out.hold[0] || out.hold[1];
+    if (out.redrawing != last.redrawing) {
+        Log("draw: the game put the sword away by itself: %s",
+            out.redrawing ? "drawing it again" : in.drawn == 1 ? "drawn again" : "gave up");
+    }
+    if (changed || out.inserting != last.inserting || (holding && in.now - logged >= 100)) {
+        logged = in.now;
+        Log("draw: %s%s hold=%d/%d pull=%.0f (was %.0f) out=%.0f back=%.0f cm, axis "
+            "(%.2f %.2f %.2f), game=%d, grips=%d/%d L at (%.0f %.0f %.0f) R at (%.0f %.0f %.0f)",
+            kNames[static_cast<int>(out.state)], out.inserting ? " (in)" : "",
+            out.hold[0] ? 1 : 0, out.hold[1] ? 1 : 0, out.pull, last.pull, out.travel, out.back,
+            out.scabbard[8], out.scabbard[9], out.scabbard[10], in.drawn, in.grip[0] ? 1 : 0,
+            in.grip[1] ? 1 : 0, in.at[0][0], in.at[0][1], in.at[0][2], in.at[1][0],
+            in.at[1][1], in.at[1][2]);
+    }
+    // Where the held sword is when it comes near the mouth, to see why it did not go in.
+    static uint64_t bladeLogged = 0;
+    if (out.state == State::Held && in.bladeValid && in.now - bladeLogged >= 250 &&
+        nativesword::Rigid(in.blade)) {
+        const float* m = in.blade;
+        const float along = -(m[12] * m[8] + m[13] * m[9] + m[14] * m[10]);
+        const float off = std::hypot(m[12] + m[8] * along, m[13] + m[9] * along,
+                                     m[14] + m[10] * along);
+        if (along > 40.0f && along < 110.0f && off < 25.0f) {
+            bladeLogged = in.now;
+            Log("draw: near the mouth: %.0f cm of the blade to go, %.0f cm off, angle %.0f",
+                along, off, std::acos(std::fmax(-1.0f, std::fmin(1.0f, m[10]))) * 57.2957795f);
+        }
+    }
+    // A grip that took nothing, to see how far off it was.
+    static bool wasGrip[2] = {};
+    for (int side = 0; side < 2; ++side) {
+        if (in.grip[side] && !wasGrip[side] && !out.hold[side]) {
+            Log("draw: %s grip took nothing (%s, hand %s) at (%.0f %.0f %.0f)",
+                side ? "right" : "left", kNames[static_cast<int>(out.state)],
+                in.valid[side] ? "seen" : "lost", in.at[side][0], in.at[side][1],
+                in.at[side][2]);
+        }
+        wasGrip[side] = in.grip[side];
+    }
+    last = out;
+    return out;
+}
+
+// Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
+nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
+                                          const HandFrame& frame, float scabbard[16]) {
     float world[16]{};  // Jin's root: rows forward, left, up, position
     if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
-        return;
+        return {};
     }
     for (int row = 0; row < 3; ++row) {
         const float* axis = world + row * 4;
         if (!(std::fabs(nativearms::Dot(axis, axis) - 1.0f) < 0.02f)) {
-            return;  // not the rigid root matrix this conversion needs
+            return {};  // not the rigid root matrix this conversion needs
         }
     }
     // Directions from game space to Jin's root frame.
@@ -1350,12 +1487,15 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
     nativespine::Torso torso;
     if (!ReadFloats(joints, chest, (nativespine::kChest + 1) * 16) ||
         !nativespine::ReadTorso(chest, nativespine::kChest + 1, &torso)) {
-        return;
+        return {};
     }
     const float control = g_control.load(std::memory_order_relaxed);
     if (!(control > 0.0f)) {
-        return;  // climbing or rolling: the game has his arms
+        return {};  // climbing or rolling: the game has his arms
     }
+    nativearms::HandTarget targets[2]{};
+    float wrists[2][3]{};
+    bool tracked[2] = {};
     int posed[2] = {0, 0};
     float error[2] = {0.0f, 0.0f};
     float lift[2] = {0.0f, 0.0f};
@@ -1382,10 +1522,26 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
             cameramath::Yaw(frame.turn, game, turned);
             toModel(turned, axes[axis]);
         }
-        nativearms::HandTarget target = nativearms::TargetFromGrip(
+        targets[side] = nativearms::TargetFromGrip(
             side, grip, axes[0], axes[1], axes[2],
             g_palmLength.load(std::memory_order_relaxed),
             g_palmDepth.load(std::memory_order_relaxed));
+        std::memcpy(wrists[side], targets[side].wrist, sizeof(wrists[side]));
+        tracked[side] = control >= 1.0f;  // not while the game has some of his arms
+    }
+    const nativedraw::SwordDraw::Output draw = DriveDraw(joints, wrists, tracked, scabbard);
+    for (int side = 0; side < 2; ++side) {
+        if (!frame.valid[side]) {
+            continue;
+        }
+        nativearms::HandTarget target = targets[side];
+        if (draw.weight[side] > 0.0f) {  // keeps his hand on the scabbard or the handle
+            float held[3];
+            nativedraw::ToModel(draw.anchor[side], scabbard, held);
+            for (int i = 0; i < 3; ++i) {
+                target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight[side];
+            }
+        }
         if (!BlendHandSafely(reinterpret_cast<const float*>(joints), count, side, control,
                              &target)) {
             continue;
@@ -1423,6 +1579,7 @@ void PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
             frame.valid[0] ? 1 : 0, frame.valid[1] ? 1 : 0, posed[0], posed[1], error[0],
             error[1], lift[0] * 100.0f, lift[1] * 100.0f, sinceCamera, g_cameraEye.load(std::memory_order_relaxed));
     }
+    return draw;
 }
 
 
@@ -1776,6 +1933,83 @@ void HoldProps(uintptr_t joints, const nativesword::Before& before) {
     }
 }
 
+bool WriteJoint(uintptr_t joints, uint32_t joint, const float matrix[16]) {
+    __try {
+        std::memcpy(reinterpret_cast<float*>(joints) + joint * 16, matrix, 16 * sizeof(float));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Keeps the scabbard in its holster, before anything reads joint 592 (see Holster).
+void PinScabbard(uintptr_t joints) {
+    static std::mutex mutex;
+    static nativedraw::Holster holster;
+    static LARGE_INTEGER lastTime{};
+    static uint64_t logged = 0;
+    const int drawn = g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1;
+    float hips[16]{}, joint[16]{}, pinned[16]{};
+    if (drawn < 0 || !ReadFloats(joints + nativelegs::kHips * 0x40, hips, 16) ||
+        !ReadFloats(joints + nativedraw::kScabbard * 0x40, joint, 16)) {
+        return;
+    }
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    lastTime = time;
+    // Not while he climbs or rolls, when it swings about.
+    const bool learn = drawn == 0 && g_control.load(std::memory_order_relaxed) >= 1.0f;
+    if (!holster.Update(learn, dt, hips, joint, pinned) ||
+        !WriteJoint(joints, nativedraw::kScabbard, pinned)) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (now - logged >= 1000) {
+        logged = now;
+        const float dot = joint[8] * pinned[8] + joint[9] * pinned[9] + joint[10] * pinned[10];
+        Log("holster: the game had it %.1f cm and %.0f deg away (game=%d)",
+            nativesword::Distance(joint, pinned),
+            std::acos(std::fmax(-1.0f, std::fmin(1.0f, dot))) * 57.2957795f, drawn);
+    }
+}
+
+// Shows the sword in the scabbard while it is drawn or put away by hand, after HoldProps.
+// The game may move the scabbard to joint 639 then, so that one goes with it.
+void PlaceSword(uintptr_t joints, const float scabbard[16],
+                const nativedraw::SwordDraw::Output& draw) {
+    if (draw.state == nativedraw::State::Unknown || !nativesword::Rigid(scabbard)) {
+        return;  // off, or not known
+    }
+    float now637[16]{}, blade[16]{};
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
+        ReadFloats(joints + nativesword::kProps[0] * 0x40, now637, 16) &&
+        nativesword::Carry(now637, scabbard, kIdentity, blade)) {
+        std::lock_guard lock(g_bladeMutex);
+        g_blade.tick = GetTickCount64();
+        std::memcpy(g_blade.matrix, blade, sizeof(blade));
+    }
+    float moved[2][16];  // the sword, and the scabbard
+    nativedraw::Compose(draw.sword, scabbard, moved[0]);
+    nativedraw::Compose(draw.scabbard, scabbard, moved[1]);
+    float now[16]{}, mixed[16]{};
+    if (draw.place >= 1.0f) {
+        WriteJoint(joints, nativesword::kProps[0], moved[0]);
+    } else if (draw.place > 0.0f &&
+               ReadFloats(joints + nativesword::kProps[0] * 0x40, now, 16) &&
+               nativedraw::Blend(now, moved[0], draw.place, mixed)) {
+        WriteJoint(joints, nativesword::kProps[0], mixed);
+    }
+    WriteJoint(joints, nativesword::kProps[1], moved[1]);
+    if (draw.moved) {
+        WriteJoint(joints, nativedraw::kScabbard, moved[1]);
+    }
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -1835,10 +2069,32 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         g_upright.store(0.0f, std::memory_order_relaxed);
         g_control.store(1.0f, std::memory_order_relaxed);
     }
+    nativedraw::SwordDraw::Output draw;
+    float scabbard[16]{};
     if (g_jinArms.load(std::memory_order_relaxed)) {
-        PoseJinArms(job, joints, count, frame);
+        PinScabbard(joints);
+        draw = PoseJinArms(job, joints, count, frame, scabbard);
+        // While the game has his arms (climbing or rolling), no button may draw it, and
+        // it stays where it was: in the scabbard unless the player drew it.
+        const int drawn = draw.state == nativedraw::State::Unknown &&
+                                  g_swordDraw.load(std::memory_order_relaxed)
+                              ? SwordDrawn()
+                              : -1;
+        if (drawn >= 0 &&
+            ReadFloats(joints + nativedraw::kScabbard * 0x40, scabbard, 16)) {
+            const bool out = g_swordOut.load(std::memory_order_relaxed);
+            draw.state = out          ? nativedraw::State::Held
+                         : drawn == 1 ? nativedraw::State::Sheathed
+                                      : nativedraw::State::Stored;
+            draw.place = !out && drawn == 1 ? 1.0f : 0.0f;
+            xr::SwordState buttons;
+            buttons.known = true;
+            buttons.stored = !out;
+            xr::SetSword(buttons);
+        }
     }
     HoldProps(joints, props);  // after everything that moves his hands
+    PlaceSword(joints, scabbard, draw);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -2223,6 +2479,26 @@ void OnSetFov(SafetyHookContext& ctx) {
     ctx.xmm1.f32[0] = g_fillView.load(std::memory_order_relaxed)
                           ? 2.0f * std::atan(needV)
                           : cameramath::CoverFov(needH, needV, aspect);
+}
+
+// The game's own timer for putting a drawn sword away. It stays the game's when the
+// player does not have the sword in hand.
+void OnSwordTimer(SafetyHookContext& ctx) {
+    const bool changed = nativedraw::HoldTimer(
+        ctx.xmm2.f32[0], g_swordDraw.load(std::memory_order_relaxed) &&
+                             g_swordInUse.load(std::memory_order_relaxed));
+    static std::atomic<uint64_t> calls{0}, held{0}, logged{0};
+    calls.fetch_add(1, std::memory_order_relaxed);
+    if (changed) {
+        held.fetch_add(1, std::memory_order_relaxed);
+    }
+    const uint64_t now = GetTickCount64();
+    uint64_t last = logged.load(std::memory_order_relaxed);
+    if (now - last >= 5000 && logged.compare_exchange_strong(last, now)) {
+        Log("draw: the game's put-away timer is %s (%llu checks, %llu held off)",
+            changed ? "OFF" : "its own", static_cast<unsigned long long>(calls.load()),
+            static_cast<unsigned long long>(held.load()));
+    }
 }
 
 void OnGrassTiles(SafetyHookContext& ctx) {
@@ -4004,6 +4280,12 @@ void ControlThread() {
         if (g_swordHold.exchange(swordOn) != swordOn) {
             Log("sword: holding %s", swordOn ? "on" : "off");
         }
+        // no_sword_draw.txt gives the sword's buttons back to the game.
+        const bool drawOn = GetFileAttributesW((g_dir + L"no_sword_draw.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_swordDraw.exchange(drawOn) != drawOn) {
+            Log("draw: by hand %s", drawOn ? "on" : "off");
+        }
         // no_horse_straight.txt lets the drawn horse curve with the game's.
         const bool straightOn =
             GetFileAttributesW((g_dir + L"no_horse_straight.txt").c_str()) ==
@@ -4269,6 +4551,14 @@ void Start(const std::wstring& moduleDir) {
         Log("grass: hooks NOT installed; grass_detail.txt does nothing");
     }
 
+    if (std::memcmp(base + nativedraw::kTimerOffset, nativedraw::kTimerBytes,
+                    sizeof(nativedraw::kTimerBytes)) == 0) {
+        g_swordTimerHook = safetyhook::create_mid(base + nativedraw::kTimerOffset,
+                                                  &OnSwordTimer);
+    }
+    Log("draw: put-away timer hook %s",
+        g_swordTimerHook ? "installed" : "NOT installed; the game still puts the sword away");
+
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
     // camera. They are research tools now, installed only on request.
@@ -4314,6 +4604,7 @@ void Stop() {
     g_modelPoseHook = {};
     g_grassTileHook = {};
     g_grassDrawHook = {};
+    g_swordTimerHook = {};
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

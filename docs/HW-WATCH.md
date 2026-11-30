@@ -48,6 +48,7 @@ rbx=caller
 | `expr+N` / `expr-N` | pointer arithmetic (hex constants) |
 | `0x203C90E81A0` | a plain absolute address |
 | `:N` | watch N bytes, 1..32 (default 8) |
+| `write=1` | trap writes only, and log each one (up to 60) with the new value, the registers and up to 16 return addresses (default `0`) |
 | `follow=1` | re-evaluate the expressions every 500 ms and re-arm when a pointer moves (default `0`) |
 
 `(...)` groups and the operators `+`/`-` are supported; numbers are hex.
@@ -75,8 +76,11 @@ Examples:
 - **Per thread.** Debug registers are architectural state of each thread, so
   the probe writes them on every thread of the process and rescans every 500 ms
   for threads created later.
-- **Read/Write.** `RWn = 11`, so both reads and writes trap. There is no
-  write-only mode; the log does not need one, the RIP tells the story.
+- **Read/Write.** `RWn = 11`, so both reads and writes trap. With `write=1` it is
+  `01`: only writes trap. Use that for a value that is read all the time and rarely
+  changed, where readers would use up the detailed lines. The return addresses come
+  from the exe's unwind data, starting at the code that did the write. The RIP is
+  the instruction after it.
 
 ## Log
 

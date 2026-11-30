@@ -6,6 +6,39 @@ has releases.
 
 ## [Unreleased]
 
+### Sword by hand
+
+- **Drawing:** hold the right grip on the handle and pull. The blade follows the real
+  distance between the hands, and is free after 70% of its length (60 cm). Hold the
+  scabbard's mouth with the left grip to start sooner. Clicking the left stick then
+  pushes the hilt up 8 cm, and the sword is free after 60% (52 cm). Letting go early
+  slides it back in.
+- **Putting it away:** hold the right grip, slide the blade into the mouth and let go
+  with at least 60% of it inside. It goes in on one straight line. A scabbard held
+  with the left grip can be moved up to 90 cm, and turns to the blade. With less
+  inside, the sword stays in the hand.
+- **The sword stays in Jin's hand** when the mod moves his arms (`NativeSword.h`).
+  `no_sword_hold.txt` turns this off.
+- **Only the player's own draw puts it in his hand.** X, Y, LB and automatic swings
+  cannot draw it, including while he rolls or climbs. A sword that the game draws is
+  shown in the scabbard. The game may still use these buttons for other things with
+  the sword put away, such as stealth attacks and standoffs. Those do not work from
+  there yet.
+- **No put-away animation:** after it is slid in, the game still has the sword drawn and
+  the mod shows it in the scabbard, so it can be drawn again at once. Cutscenes may
+  show it in his hand.
+- **The game no longer puts the sword away by itself** after 15 seconds while the player
+  holds it. The change is only installed when the game's code there is as expected.
+- **The scabbard stays in its holster** unless the left hand holds it. The game moved it
+  on his hips while the sword was drawn.
+- `no_sword_draw.txt` turns off drawing by hand, the holster, and the button and timer
+  changes. The logic is in `NativeDraw.h` and `SwordButtons.h`, and `native_draw_selftest`
+  checks it.
+- **Known problems:** it can be hard to get the blade to start going in, and a held
+  scabbard does not follow the left hand's angle.
+- **Hardware watch:** `write=1` in `hw.trigger` logs every write with the functions that
+  led to it. See [HW-WATCH.md](docs/HW-WATCH.md).
+
 ### Removed
 
 - **Local dev files:** raw bone logs, palette dumps, the generated `bone_map.json`,

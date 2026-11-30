@@ -1,0 +1,928 @@
+// Offline checks for drawing the sword by hand (src/game/NativeDraw.h), and for the
+// buttons it uses (src/xr/SwordButtons.h).
+//
+//   build\bin\native_draw_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+#include <limits>
+
+#include "game/NativeDraw.h"
+#include "xr/SwordButtons.h"
+
+using namespace tsv::nativedraw;
+using tsv::xr::SwordButtons;
+using tsv::xr::SwordState;
+using Pad = tsv::input::GamepadState;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float tolerance = 0.01f) {
+    return std::fabs(a - b) <= tolerance;
+}
+
+// A joint turned by `yaw` and then `pitch`, at a place (rows are its axes).
+void Joint(float yaw, float pitch, float x, float y, float z, float out[16]) {
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cp = std::cos(pitch), sp = std::sin(pitch);
+    const float m[16] = {cy * cp, sy * cp, -sp, 0.0f, -sy, cy, 0.0f, 0.0f,
+                         cy * sp, sy * sp, cp,  0.0f, x,   y,  z,    1.0f};
+    for (int i = 0; i < 16; ++i) {
+        out[i] = m[i];
+    }
+}
+
+void TestLocal() {
+    for (const float yaw : {-2.5f, -0.7f, 0.0f, 1.2f, 3.0f}) {
+        for (const float pitch : {-1.0f, 0.0f, 0.5f}) {
+            float joint[16], point[3], back[3];
+            Joint(yaw, pitch, 12.0f, -30.0f, 95.0f, joint);
+            const float local[3] = {4.0f, -7.0f, -23.7f};
+            ToModel(local, joint, point);
+            Check("local: reads", ToLocal(point, joint, back));
+            for (int i = 0; i < 3; ++i) {
+                Check("local: round trip", Near(back[i], local[i]));
+            }
+            float local16[16], whole[16];
+            Joint(0.4f, -0.3f, 4.0f, -7.0f, -23.7f, local16);
+            Compose(local16, joint, whole);
+            Check("compose: rigid", tsv::nativesword::Rigid(whole));
+            Check("compose: same place", Near(whole[12], point[0]) &&
+                                             Near(whole[13], point[1]) &&
+                                             Near(whole[14], point[2]));
+        }
+    }
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    float joint[16], out[3] = {5.0f, 6.0f, 7.0f};
+    Joint(0.3f, 0.2f, 0.0f, 0.0f, 0.0f, joint);
+    const float bad[3] = {0.0f, nan, 0.0f};
+    Check("local: unreadable point refused", !ToLocal(bad, joint, out));
+    joint[0] *= 2.0f;
+    const float good[3] = {1.0f, 2.0f, 3.0f};
+    Check("local: scaled joint refused", !ToLocal(good, joint, out));
+    Check("local: refusals leave out alone", out[0] == 5.0f && out[1] == 6.0f && out[2] == 7.0f);
+}
+
+void TestBlend() {
+    for (const float yaw : {-3.1f, -1.0f, 0.0f, 0.4f, 2.0f, 3.1f}) {
+        for (const float pitch : {-1.4f, 0.0f, 0.9f, 3.0f}) {
+            float a[16], b[16], out[16];
+            Joint(0.2f, -0.5f, 1.0f, 2.0f, 3.0f, a);
+            Joint(yaw, pitch, 11.0f, -8.0f, 43.0f, b);
+            bool start = Blend(a, b, 0.0f, out);
+            for (int i = 0; i < 16; ++i) {
+                start = start && Near(out[i], a[i], 0.002f);
+            }
+            Check("blend: starts at a", start);
+            bool end = Blend(a, b, 1.0f, out);
+            for (int i = 0; i < 16; ++i) {
+                end = end && Near(out[i], b[i], 0.002f);
+            }
+            Check("blend: ends at b", end);
+            float last[16];
+            Blend(a, b, 0.0f, last);
+            float biggest = 0.0f;
+            bool rigid = true;
+            for (int step = 1; step <= 50; ++step) {
+                rigid = rigid && Blend(a, b, step / 50.0f, out) && tsv::nativesword::Rigid(out);
+                for (int i = 0; i < 12; ++i) {
+                    biggest = std::fmax(biggest, std::fabs(out[i] - last[i]));
+                    last[i] = out[i];
+                }
+            }
+            Check("blend: rigid all the way", rigid);
+            Check("blend: never jumps", biggest < 0.08f);
+        }
+    }
+    float a[16], bad[16] = {}, out[16];
+    Joint(0, 0, 0, 0, 0, a);
+    Check("blend: collapsed joint refused", !Blend(a, bad, 0.5f, out) && !Blend(bad, a, 0.5f, out));
+}
+
+// Runs at 72 updates a second with a pretend game, which draws when LB is pressed.
+struct Player {
+    SwordDraw draw;
+    SwordDraw::Input in;
+    SwordDraw::Output out;
+    bool gameWorks = true;
+    int drawPresses = 0;
+    float biggestStep = 0.0f;  // of the sword, while it stays in the scabbard
+
+    Player() {
+        in.now = 100000;
+        in.dt = 1.0f / 72.0f;
+        in.drawn = 0;
+        in.valid[0] = in.valid[1] = true;
+        Rest();
+        Run(50);
+    }
+
+    void Rest() {
+        for (int side = 0; side < 2; ++side) {
+            for (int i = 0; i < 3; ++i) {
+                in.at[side][i] = kGrab[side][i];
+            }
+        }
+    }
+
+    void Once() {
+        in.now += 14;
+        const SwordDraw::Output before = out;
+        out = draw.Update(in);
+        if (before.state == State::Sliding && out.state == State::Sliding) {
+            biggestStep = std::fmax(biggestStep, std::fabs(out.travel - before.travel));
+        }
+        drawPresses += out.pressDraw && !before.pressDraw ? 1 : 0;
+        if (out.pressDraw && gameWorks) {
+            in.drawn = 1;
+        }
+    }
+
+    void Run(int ms) {
+        for (int t = 0; t < ms; t += 14) {
+            Once();
+        }
+    }
+
+    // Moves a hand along the scabbard over `ms`.
+    void Move(int side, float z, int ms) {
+        const int steps = ms / 14;
+        for (int i = 0; i < steps; ++i) {
+            in.at[side][2] += z / steps;
+            Once();
+        }
+    }
+};
+
+// The player's own draw with one hand. The grip stays held.
+void DrawIt(Player* p) {
+    p->in.grip[1] = true;
+    p->Run(50);
+    p->Move(1, -75.0f, 700);
+    p->Run(300);
+    Check("draw it: in his hand", p->out.state == State::Held && p->out.place == 0.0f);
+}
+
+void TestTwoHands() {
+    Player p;
+    Check("stored: both can be taken", p.out.state == State::Stored && p.out.inReach[0] && p.out.inReach[1]);
+    p.in.grip[0] = p.in.grip[1] = true;
+    p.Run(200);
+    Check("two hands: both held", p.out.hold[0] && p.out.hold[1]);
+    Check("two hands: wrists anchored", p.out.weight[0] == 1.0f && p.out.weight[1] == 1.0f);
+    Check("two hands: nothing pressed yet", p.drawPresses == 0 && p.out.state == State::Stored);
+    p.Move(1, -2.0f, 100);
+    Check("two hands: 2 cm is not a draw", p.drawPresses == 0 && p.out.travel == 0.0f);
+    p.Move(1, -3.0f, 100);
+    Check("two hands: 5 cm starts it", p.drawPresses == 1 && p.out.state == State::Sliding);
+    p.Run(300);
+    Check("two hands: the sword follows exactly", Near(p.out.travel, 5.0f, 0.05f));
+    Check("two hands: straight", Near(p.out.sword[10], 1.0f) && Near(p.out.sword[14], -5.0f, 0.05f));
+    p.Move(1, -30.0f, 400);
+    p.Move(0, 20.0f, 300);
+    p.Run(300);
+    Check("two hands: both follow", Near(p.out.travel, 55.0f, 0.05f) && Near(p.out.back, 20.0f, 0.05f));
+    Check("two hands: they add up", Near(p.out.pull, 55.0f, 0.05f) && p.out.state == State::Sliding);
+    Check("two hands: anchored on the handle",
+          Near(p.out.sword[14], -35.0f, 0.05f) && Near(p.out.anchor[1][0], kGrab[1][0]) && Near(p.out.anchor[1][2], kGrab[1][2] - 35.0f, 0.05f));
+    Check("two hands: anchored on the scabbard",
+          Near(p.out.anchor[0][2], kGrab[0][2] + 20.0f, 0.05f));
+    Check("two hands: in the scabbard until clear", p.out.place == 1.0f);
+    p.Move(1, -3.0f, 50);
+    Check("two hands: 58 cm is not out", p.out.state == State::Sliding);
+    p.Move(1, -4.0f, 50);
+    Check("two hands: out at 70%", p.out.state == State::Held && !p.out.hold[1]);
+    Check("two hands: the left hand keeps the scabbard", p.out.hold[0]);
+    Check("two hands: goes to the hand smoothly", p.out.place > 0.5f && p.out.place < 1.0f);
+    p.Run(400);
+    Check("two hands: in the hand", p.out.place == 0.0f && p.out.weight[1] == 0.0f);
+    Check("two hands: scabbard stays in the left hand", Near(p.out.back, 20.0f, 0.1f));
+    Check("two hands: one press", p.drawPresses == 1);
+    Check("two hands: never jumps", p.biggestStep < 3.0f);
+
+    // Letting go away from the scabbard keeps it in his hand.
+    p.in.grip[0] = p.in.grip[1] = false;
+    p.Run(700);
+    Check("held: never dropped", p.out.state == State::Held);
+    Check("held: the scabbard goes back to the holster", p.out.back < 0.1f && !p.out.moved);
+    // Near the scabbard, the grips are still the game's, and letting go does nothing.
+    p.Rest();
+    p.Run(50);
+    Check("held: only the scabbard can be taken", p.out.inReach[0] && !p.out.inReach[1]);
+    p.in.grip[1] = true;
+    p.Run(100);
+    p.in.grip[1] = false;
+    p.Run(300);
+    Check("held: only sliding it in puts it away", p.out.state == State::Held);
+}
+
+// The sword in his hand, on a line that passes the mouth. `out` cm are still outside it.
+void Blade(Player* p, float out, float tilt, float off) {
+    const float z[3] = {std::sin(tilt), 0.0f, std::cos(tilt)};
+    const float at[3] = {-z[0] * out, off, -z[2] * out};
+    Tilted(z, at, p->in.blade);
+    p->in.bladeValid = true;
+    for (int i = 0; i < 3; ++i) {
+        p->in.at[1][i] = at[i] + (i == 0 ? -3.0f : i == 1 ? -6.0f : 1.0f);
+    }
+}
+
+void TestInsert() {
+    for (const float tilt : {-0.8f, 0.0f, 0.5f, 0.9f}) {
+        Player p;
+        DrawIt(&p);
+        Blade(&p, 130.0f, tilt, 0.0f);
+        p.Run(200);
+        Check("insert: not from far away", p.out.state == State::Held);
+        Blade(&p, 80.0f, tilt, 0.0f);
+        p.Once();
+        Check("insert: starts", p.out.state == State::Sliding && p.out.inserting);
+        Check("insert: starts as far out as it is",
+              Near(p.out.travel, 80.0f * std::cos(tilt), 0.1f));
+        Check("insert: comes from his hand", p.out.place > 0.0f && p.out.place < 0.5f);
+        float most = 0.0f, last = p.out.travel;
+        bool scabbardMoved = false;
+        for (float out = 80.0f; out > 3.0f && p.out.state == State::Sliding; out -= 1.0f) {
+            Blade(&p, out, tilt, 0.0f);
+            p.Once();
+            scabbardMoved = scabbardMoved || p.out.moved;
+            if (p.out.state == State::Sliding) {
+                most = std::fmax(most, std::fabs(p.out.travel - last));
+                last = p.out.travel;
+            }
+        }
+        Check("insert: follows the hand smoothly", most < 1.5f);
+        Check("insert: not put away while it is gripped", p.out.state == State::Sliding);
+        p.in.grip[1] = false;
+        p.Once();
+        Check("insert: in", p.out.state == State::Sheathed && p.out.place == 1.0f);
+        Check("insert: the scabbard stayed in its holster", !scabbardMoved);
+        p.Run(400);
+        Check("insert: all the way in", p.out.travel < 0.1f);
+        Check("insert: in its holster", !p.out.moved);
+        // It can be drawn again at once, without asking the game.
+        p.in.bladeValid = false;
+        p.Rest();
+        p.Run(30);
+        p.in.grip[1] = true;
+        p.Move(1, -75.0f, 700);
+        Check("insert: drawn again at once", p.out.state == State::Held && p.drawPresses == 1);
+    }
+    for (const int wrong : {0, 1}) {
+        Player p;  // 25 cm beside the mouth, and then pointing too far across it
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(100);
+        Blade(&p, 80.0f, wrong ? 1.4f : 0.0f, wrong ? 0.0f : 25.0f);
+        p.Run(200);
+        Check("insert: must line up", p.out.state == State::Held);
+    }
+    {
+        Player p;  // pulled out again
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(100);
+        for (float out = 80.0f; out > 40.0f; out -= 1.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        Check("insert: half in", p.out.state == State::Sliding && Near(p.out.travel, 41.0f, 0.5f));
+        for (float out = 40.0f; out < 90.0f; out += 1.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        Check("insert: pulled out again", p.out.state == State::Held);
+        // Just out, it must leave the mouth before it can go back in.
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        p.Run(100);
+        Check("insert: not again by itself", p.out.state == State::Held);
+    }
+}
+
+// It goes in on one straight line, wherever the hand goes. In the headset it curved,
+// because the line was worked out from the hand again for every image.
+void TestStraight() {
+    for (const bool held : {false, true}) {
+        for (const float tilt : {-0.9f, 0.0f, 0.6f, 1.2f}) {
+            Player p;
+            DrawIt(&p);
+            Blade(&p, 130.0f, tilt, 0.0f);
+            p.Run(100);
+            if (held) {
+                p.in.grip[0] = true;
+                p.Run(300);
+                Check("straight: the scabbard is held", p.out.hold[0]);
+            }
+            const float start = 80.0f;
+            if (!held && tilt > 1.0f) {
+                Blade(&p, start, 1.4f, 0.0f);
+                p.Run(50);
+                Check("straight: too steep for the holster", p.out.state == State::Held);
+                continue;
+            }
+            Blade(&p, start, tilt, 0.0f);
+            p.Run(300);  // it comes to the line from his hand
+            Check("straight: entered", p.out.state == State::Sliding && p.out.place == 1.0f);
+            const float wantX = held ? std::sin(tilt) : 0.0f;
+            const float wantZ = held ? std::cos(tilt) : 1.0f;
+            Check("straight: on the right line", Near(p.out.sword[8], wantX, 0.01f) &&
+                                                     Near(p.out.sword[10], wantZ, 0.01f));
+            float turned = 0.0f, aside = 0.0f, apart = 0.0f;
+            for (int i = 0; i < 75; ++i) {
+                Blade(&p, start - i, tilt, 0.0f);
+                p.in.at[1][0] += 12.0f * std::sin(0.2f * i);  // a hand that wanders
+                p.in.at[1][1] += 15.0f * std::sin(0.13f * i);
+                p.Once();
+                if (p.out.state != State::Sliding) {
+                    break;
+                }
+                // Off the line through the mouth, and any turn of the blade.
+                const float* s = p.out.sword;
+                const float along = s[12] * wantX + s[14] * wantZ;
+                aside = std::fmax(aside, std::hypot(s[12] - along * wantX, s[13],
+                                                    s[14] - along * wantZ));
+                turned = std::fmax(turned, std::hypot(s[8] - wantX, s[9], s[10] - wantZ));
+                apart = std::fmax(apart, std::hypot(s[8] - p.out.scabbard[8],
+                                                    s[9] - p.out.scabbard[9],
+                                                    s[10] - p.out.scabbard[10]));
+            }
+            Check("straight: never turns", turned < 0.005f);
+            Check("straight: never leaves the line", aside < 0.05f);
+            Check("straight: the scabbard has the same line", apart < 0.005f);
+        }
+    }
+    // In front of him, 60 cm from the holster, with a held scabbard.
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(100);
+    p.in.grip[0] = true;
+    p.Run(200);
+    for (int i = 0; i < 60; ++i) {
+        p.in.at[0][1] += 1.0f;
+        p.Once();
+    }
+    p.Run(200);
+    Check("in front: the scabbard is there", Near(p.out.back, 60.0f, 0.2f));
+    const float z[3] = {1.0f, 0.0f, 0.0f};  // square to the holster
+    for (float out = 80.0f; out > 5.0f; out -= 1.0f) {
+        const float at[3] = {-out, 60.0f, 0.0f};
+        Tilted(z, at, p.in.blade);
+        for (int i = 0; i < 3; ++i) {
+            p.in.at[1][i] = at[i] + (i == 0 ? -3.0f : i == 1 ? -6.0f : 1.0f);
+        }
+        p.Once();
+    }
+    Check("in front: slides in", p.out.state == State::Sliding && p.out.travel < 10.0f);
+    p.in.grip[1] = false;
+    p.Once();
+    Check("in front: put away", p.out.state == State::Sheathed && p.drawPresses == 1);
+}
+
+void TestTimer() {
+    float limit = kTimer;
+    Check("timer: the game's own otherwise", !HoldTimer(limit, false) && limit == 15.0f);
+    Check("timer: held off in his hand", HoldTimer(limit, true) && limit == kNoTimer);
+    for (float other : {0.0f, 5.0f, 14.9f, kNoTimer, std::numeric_limits<float>::quiet_NaN()}) {
+        const float before = other;
+        Check("timer: another limit is left alone",
+              !HoldTimer(other, true) && (other == before || before != before));
+    }
+    // The check itself: is the clock inside a pair of times, with the limit either side?
+    const auto inside = [](int clock, int start, int end, double seconds) {
+        return clock + seconds * 1440.0 >= start && clock - seconds * 1440.0 <= end;
+    };
+    const int never = -14400;
+    for (const int clock : {0, 30000, 1440 * 3600 * 5}) {
+        Check("timer: the game's would end",
+              !inside(clock + 16 * 1440, clock, clock, kTimer));
+        Check("timer: ours does not, hours later",
+              inside(clock + 1440 * 3600 * 6, clock, clock, kNoTimer));
+        Check("timer: nor when it was never set", inside(clock, never, never, kNoTimer));
+    }
+    Check("timer: fits in the game's whole numbers", kNoTimer * 1440.0 < 2147483647.0 / 4);
+}
+
+// Only letting go of the right grip, with most of the blade inside, puts it away.
+void TestRelease() {
+    for (const float out : {70.0f, 40.0f, 33.0f, 10.0f}) {
+        Player p;
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.2f, 0.0f);
+        p.Run(100);
+        for (float at = 80.0f; at >= out; at -= 1.0f) {
+            Blade(&p, at, 0.2f, 0.0f);
+            p.Once();
+        }
+        p.Run(300);
+        Check("release: nothing while gripped", p.out.state == State::Sliding);
+        p.in.grip[1] = false;
+        p.Run(1000);
+        Check("release: 60% in is put away, and less is not",
+              p.out.state == (out < kDeep ? State::Sheathed : State::Held));
+        Check("release: shown there", p.out.place == (out < kDeep ? 1.0f : 0.0f));
+    }
+    {
+        Player p;  // without the right grip, not even with the scabbard moved onto it
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(100);
+        p.in.grip[1] = false;
+        p.Run(50);
+        Blade(&p, 100.0f, 0.0f, 0.0f);
+        p.Run(50);
+        Check("release: a grip there is not the game's", p.out.inReach[1]);
+        p.in.grip[0] = true;
+        p.Run(200);
+        Check("release: the scabbard is held", p.out.hold[0]);
+        p.Move(0, -25.0f, 400);
+        p.Run(300);
+        Check("release: the scabbard alone never puts it away",
+              p.out.state == State::Held && p.out.place == 0.0f);
+        Blade(&p, 60.0f, 0.0f, 0.0f);
+        p.Run(300);
+        Check("release: nor does the sword without its grip", p.out.state == State::Held);
+    }
+    {
+        Player p;  // losing the hand is not letting go
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(100);
+        for (float at = 80.0f; at >= 10.0f; at -= 1.0f) {
+            Blade(&p, at, 0.0f, 0.0f);
+            p.Once();
+        }
+        p.in.valid[1] = false;
+        p.Run(1000);
+        Check("release: a lost hand keeps it", p.out.state == State::Held);
+    }
+}
+
+// Nothing but the player's own draw puts it in his hand, or takes it out of it.
+void TestGate() {
+    {
+        Player p;
+        p.in.drawn = 1;  // a button, a roll or the game
+        for (int i = 0; i < 100; ++i) {
+            p.Once();
+            Check("gate: the game's draw stays in the scabbard",
+                  p.out.state == State::Sheathed && p.out.place == 1.0f && !p.out.pressDraw);
+        }
+        p.in.dt = 3.0f;
+        p.Once();
+        p.in.dt = 1.0f / 72.0f;
+        Check("gate: after a menu too", p.out.state == State::Sheathed && p.out.place == 1.0f);
+        DrawIt(&p);
+        Check("gate: then the player draws it", p.drawPresses == 0);
+    }
+    for (const bool menu : {true, false}) {
+        Player p;  // in his hand, it stays there through a menu or a moment of not knowing
+        DrawIt(&p);
+        p.in.dt = menu ? 3.0f : p.in.dt;
+        p.in.drawn = menu ? 1 : -1;
+        p.Once();
+        p.in.dt = 1.0f / 72.0f;
+        p.in.drawn = 1;
+        p.Run(50);
+        Check("gate: stays in his hand", p.out.state == State::Held && p.out.place == 0.0f);
+    }
+    {
+        Player p;  // the game puts it away by itself
+        DrawIt(&p);
+        p.Run(17000);
+        p.in.drawn = 0;
+        p.Once();
+        Check("gate: drawn again at once", p.out.pressDraw && p.out.redrawing);
+        p.Run(300);
+        Check("gate: still in his hand", p.out.state == State::Held && p.in.drawn == 1 &&
+                                             p.out.place == 0.0f && !p.out.redrawing);
+        p.in.drawn = 0;  // again straight away: the game wins
+        p.Run(300);
+        Check("gate: no back and forth",
+              p.out.state == State::Stored && p.drawPresses == 2 && !p.out.pressDraw);
+    }
+    {
+        Player p;  // in the middle of sliding
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.Move(1, -40.0f, 500);
+        p.in.drawn = 0;
+        p.Run(300);
+        Check("gate: sliding goes on", p.out.state == State::Sliding && p.out.hold[1] &&
+                                           Near(p.out.travel, 40.0f, 0.1f) && p.in.drawn == 1);
+    }
+    {
+        Player p;  // the player asked for it, and then the game refuses to draw
+        DrawIt(&p);
+        p.in.asked = true;
+        p.in.drawn = 0;
+        p.Run(50);
+        Check("gate: the player's own way still works",
+              p.out.state == State::Stored && p.drawPresses == 1);
+        Player q;
+        DrawIt(&q);
+        q.gameWorks = false;
+        q.in.drawn = 0;
+        q.Run(1500);
+        Check("gate: gives up if the game refuses",
+              q.out.state == State::Stored && q.drawPresses == 2 && !q.out.pressDraw);
+    }
+}
+
+// The scabbard stays in one place on his hips, whatever the game does with it.
+void TestHolster() {
+    Holster holster;
+    float hips[16], joint[16], local[16], out[16] = {};
+    Joint(0.0f, 0.4f, 19.6f, -15.5f, 20.9f, local);
+    Joint(0.3f, 0.1f, 2.0f, 5.0f, 95.0f, hips);
+    Compose(local, hips, joint);
+    Check("holster: nothing until it is known",
+          !holster.Update(false, 0.014f, hips, joint, out) && out[0] == 0.0f);
+    Check("holster: learned", holster.Update(true, 0.014f, hips, joint, out));
+    float worst = 0.0f;
+    for (int i = 0; i < 400; ++i) {
+        // He walks and turns, and the game swings a drawn sword's scabbard around.
+        float swung[16], wanted[16];
+        Joint(0.02f * i, 0.2f * std::sin(0.1f * i), 3.0f * i, -2.0f * i, 95.0f, hips);
+        Joint(0.8f * std::sin(0.2f * i), 1.0f, 30.0f, -5.0f, 30.0f, swung);
+        Compose(swung, hips, joint);
+        Compose(local, hips, wanted);
+        Check("holster: pinned", holster.Update(false, 0.014f, hips, joint, out));
+        for (int k = 0; k < 16; ++k) {
+            worst = std::fmax(worst, std::fabs(out[k] - wanted[k]));
+        }
+    }
+    Check("holster: does not move on his hips", worst < 0.02f);
+    // A short swing while it is stored barely changes it, but a new place is learned.
+    float swung[16], before[16];
+    for (int k = 0; k < 16; ++k) {
+        before[k] = out[k];
+    }
+    Joint(0.0f, 0.4f, 29.6f, -15.5f, 20.9f, swung);
+    Compose(swung, hips, joint);
+    for (int i = 0; i < 14; ++i) {
+        holster.Update(true, 0.014f, hips, joint, out);
+    }
+    Check("holster: a short swing barely counts", tsv::nativesword::Distance(before, out) < 1.0f);
+    for (int i = 0; i < 1500; ++i) {
+        holster.Update(true, 0.014f, hips, joint, out);
+    }
+    Check("holster: a new place is learned", tsv::nativesword::Distance(joint, out) < 0.1f);
+    Check("holster: rigid", tsv::nativesword::Rigid(out));
+    joint[0] = joint[1] = joint[2] = 0.0f;
+    Check("holster: collapsed joint refused", !holster.Update(true, 0.014f, hips, joint, out));
+}
+
+// The player's real pulls in the first headset test went up to 80 cm sideways.
+void TestSideways() {
+    for (const bool both : {false, true}) {
+        Player p;
+        p.in.grip[0] = both;
+        p.in.grip[1] = true;
+        p.Run(50);
+        // 45 left, 70 up and 63 out (one hand), which counted as 64 before.
+        const float far1[3] = {-45.0f, -70.0f, -63.0f};
+        const float far2[3] = {-30.0f, -45.0f, -50.0f};
+        const float* far = both ? far2 : far1;
+        float turned = 0.0f, gap = 0.0f;
+        float last[3] = {0.0f, 0.0f, 1.0f};
+        bool rigid = true, moved = false;
+        for (int i = 0; i < 120 && p.out.state != State::Held; ++i) {
+            for (int k = 0; k < 3; ++k) {
+                p.in.at[1][k] += far[k] / 120.0f;
+                p.in.at[0][k] += both ? (k == 2 ? 25.0f : 5.0f) / 120.0f : 0.0f;
+            }
+            p.Once();
+            rigid = rigid && tsv::nativesword::Rigid(p.out.sword) &&
+                    tsv::nativesword::Rigid(p.out.scabbard);
+            moved = moved || p.out.moved;
+            if (p.out.state == State::Sliding) {
+                float dot = 0.0f, apart = 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    dot += last[k] * p.out.sword[8 + k];
+                    last[k] = p.out.sword[8 + k];
+                    const float d = p.out.anchor[1][k] - p.in.at[1][k];
+                    apart += d * d;
+                }
+                turned = std::fmax(turned, std::acos(std::fmin(1.0f, dot)) * 57.3f);
+                gap = std::fmax(gap, i > 60 ? std::sqrt(apart) : 0.0f);
+            }
+        }
+        Check("sideways: comes out", p.out.state == State::Held);
+        Check("sideways: rigid", rigid);
+        Check("sideways: the scabbard only moves when it is held", moved == both);
+        Check("sideways: turns smoothly", turned < 6.0f);
+        Check("sideways: his hand stays with the player's", gap < 9.0f);
+        std::printf("  sideways, %s: turned up to %.1f degrees a frame, hand up to %.1f cm off\n",
+                    both ? "both hands" : "one hand", turned, gap);
+    }
+    Player p;  // straight across the scabbard is not a pull
+    p.in.grip[1] = true;
+    p.Run(50);
+    for (int i = 0; i < 50; ++i) {
+        p.in.at[1][1] -= 1.0f;
+        p.Once();
+    }
+    Check("sideways: across is not a pull", p.drawPresses == 0 && p.out.pull < 0.1f);
+}
+
+// Letting go of the scabbard in the middle of a draw must not make the pull jump.
+void TestDropScabbard() {
+    Player p;
+    p.in.grip[0] = p.in.grip[1] = true;
+    p.Run(50);
+    p.Move(1, -30.0f, 300);
+    p.Move(0, 25.0f, 300);
+    p.Run(300);
+    const float before = p.out.travel;
+    p.in.grip[0] = false;
+    float most = 0.0f, last = before;
+    for (int i = 0; i < 60; ++i) {
+        p.Once();
+        most = std::fmax(most, std::fabs(p.out.travel - last));
+        last = p.out.travel;
+    }
+    Check("scabbard let go: was both", Near(before, 55.0f, 0.1f));
+    Check("scabbard let go: no jump", most < 6.0f && Near(last, 30.0f, 0.2f));
+}
+
+void TestOneHand() {
+    Player p;
+    p.in.valid[0] = false;  // the other controller is not needed
+    p.in.grip[1] = true;
+    p.Move(1, -8.0f, 300);
+    Check("one hand: 8 cm is not a draw", p.out.hold[1] && p.drawPresses == 0);
+    p.Move(1, -4.0f, 150);
+    Check("one hand: 12 cm starts it", p.drawPresses == 1 && p.out.state == State::Sliding);
+    p.Move(1, -47.0f, 700);
+    Check("one hand: not out at 59 cm", p.out.state == State::Sliding);
+    p.Move(1, -2.0f, 100);
+    Check("one hand: out at 70%", p.out.state == State::Held);
+    Check("one hand: never jumps", p.biggestStep < 5.0f);
+}
+
+void TestThumb() {
+    Player p;
+    p.in.thumb = true;
+    p.Run(100);
+    Check("thumb: nothing without the scabbard", p.drawPresses == 0);
+    p.in.thumb = false;
+    p.in.grip[0] = true;
+    p.Run(100);
+    p.in.thumb = true;
+    p.Run(100);
+    p.in.thumb = false;
+    p.Run(500);
+    Check("thumb: raises the hilt", p.drawPresses == 1 && Near(p.out.travel, kThumb, 0.05f));
+    Check("thumb: stays up", p.out.state == State::Sliding);
+    p.in.grip[1] = true;
+    p.in.at[1][2] -= kThumb;  // where the raised handle is
+    p.Once();
+    p.Move(1, -(50.0f - kThumb), 700);
+    Check("thumb: not out at 50 cm", p.out.state == State::Sliding);
+    p.in.grip[0] = false;  // letting go of the scabbard does not lose the thumb push
+    p.Run(300);
+    p.Move(1, -2.0f, 50);
+    Check("thumb: out at 60%", p.out.state == State::Held && p.drawPresses == 1);
+
+    Player q;
+    q.in.grip[0] = true;
+    q.Run(100);
+    q.in.thumb = true;
+    q.Run(300);
+    q.in.grip[0] = false;
+    q.biggestStep = 0.0f;
+    q.Run(300);  // it slides back in, which takes about 0.2 s
+    Check("thumb: letting go puts it back", q.out.state == State::Sheathed);
+    Check("thumb: it slides back smoothly", q.biggestStep > 0.0f && q.biggestStep < 0.2f * kThumb);
+    q.Run(4000);
+    Check("thumb: and it stays", q.out.state == State::Sheathed && q.drawPresses == 1);
+}
+
+void TestLetGo() {
+    Player p;
+    p.in.grip[0] = p.in.grip[1] = true;
+    p.Run(50);
+    p.Move(1, -40.0f, 500);
+    p.in.grip[1] = false;
+    p.Run(50);
+    const float sliding = p.out.travel;
+    Check("let go: slides back in", p.out.state == State::Sliding && sliding > 1.0f && sliding < 40.0f);
+    // Taking hold again keeps going from there: the hand has to be near the handle.
+    p.Rest();
+    p.in.at[1][2] -= sliding;
+    p.in.grip[1] = true;
+    p.Once();
+    Check("let go: caught again without a jump",
+          p.out.hold[1] && Near(p.out.travel, sliding));
+    p.in.grip[1] = false;
+    p.Run(1000);
+    Check("let go: put away", p.out.state == State::Sheathed && p.out.place == 1.0f);
+    // A menu, or a moment when the game's sword cannot be read, does not take it out.
+    p.in.dt = 3.0f;
+    p.Once();
+    Check("let go: stays put away after a menu",
+          p.out.state == State::Sheathed && p.out.place == 1.0f);
+    p.in.dt = 1.0f / 72.0f;
+    p.in.drawn = -1;
+    p.Run(200);
+    Check("let go: unknown for now", p.out.state == State::Unknown && p.out.place == 0.0f);
+    p.in.drawn = 1;
+    p.Run(50);
+    Check("let go: and put away again",
+          p.out.state == State::Sheathed && p.out.place == 1.0f);
+    p.in.drawn = 0;
+    p.Run(50);
+    Check("let go: the game can put it away too",
+          p.out.state == State::Stored && p.out.place == 0.0f);
+
+    // A grip that was pressed elsewhere does not take hold when it gets there.
+    Player q;
+    q.in.at[1][2] = -60.0f;
+    q.Run(50);
+    q.in.grip[1] = true;
+    q.Run(50);
+    q.Rest();
+    q.Run(50);
+    Check("reach: must be pressed there", !q.out.hold[1] && q.out.inReach[1]);
+}
+
+void TestGame() {
+    // The game refuses to draw: no endless presses, and the hand has to take hold again.
+    Player p;
+    p.gameWorks = false;
+    p.in.grip[1] = true;
+    p.Run(50);
+    p.Move(1, -15.0f, 200);
+    p.Run(3000);
+    Check("refused: one press", p.drawPresses == 1 && p.out.state == State::Stored);
+    Check("refused: lets go", !p.out.hold[1] && p.out.travel == 0.0f && p.out.weight[1] == 0.0f);
+
+    Player q;
+    q.in.drawn = 1;
+    q.Run(50);
+    Check("game drew it", q.out.state == State::Sheathed && q.out.place == 1.0f);
+}
+
+void TestLost() {
+    // A hand lost for a moment keeps its place. For longer, it lets go.
+    Player p;
+    p.in.grip[1] = true;
+    p.Run(50);
+    p.Move(1, -40.0f, 500);
+    p.Run(200);
+    p.in.valid[1] = false;
+    p.Run(150);
+    Check("lost briefly: kept", p.out.hold[1] && Near(p.out.travel, 40.0f, 0.1f));
+    p.Run(400);
+    Check("lost: lets go", !p.out.hold[1]);
+
+    // Not known, or the pose stopped: nothing is changed, and no button stays pressed.
+    for (const bool unknown : {true, false}) {
+        Player q;
+        q.in.grip[0] = q.in.grip[1] = true;
+        q.Run(50);
+        q.Move(1, -40.0f, 500);
+        q.in.drawn = unknown ? -1 : 1;
+        q.in.dt = unknown ? 1.0f / 72.0f : 2.0f;
+        q.Once();
+        Check("reset: nothing is changed",
+              q.out.place == (unknown ? 0.0f : 1.0f) && q.out.travel == 0.0f &&
+                  q.out.back == 0.0f &&
+                  q.out.weight[0] == 0.0f && q.out.weight[1] == 0.0f && !q.out.pressDraw &&
+                  !q.out.hold[0] && !q.out.hold[1]);
+        q.in.drawn = 1;
+        q.in.dt = 1.0f / 72.0f;
+        q.Run(50);
+        Check("reset: then in the scabbard",
+              q.out.state == State::Sheathed && !q.out.hold[1]);
+    }
+}
+
+// Walking and turning move the hips and both hands together: not a pull.
+void TestMoving() {
+    Player p;
+    p.in.grip[0] = p.in.grip[1] = true;
+    float most = 0.0f;
+    for (int i = 0; i < 200; ++i) {
+        float joint[16], hand[3];
+        Joint(0.03f * i, 0.4f * std::sin(0.1f * i), 5.0f * i, -3.0f * i, 90.0f, joint);
+        for (int side = 0; side < 2; ++side) {
+            ToModel(kGrab[side], joint, hand);
+            Check("moving: readable", ToLocal(hand, joint, p.in.at[side]));
+        }
+        p.Once();
+        most = std::fmax(most, p.out.pull);
+    }
+    Check("moving: is not a pull", most < 0.1f && p.out.state == State::Stored && p.drawPresses == 0);
+}
+
+Pad AllPressed() {
+    Pad pad;
+    pad.a = pad.b = pad.x = pad.y = pad.leftShoulder = pad.rightShoulder = pad.leftThumb = true;
+    pad.leftTrigger = pad.rightTrigger = 1.0f;
+    return pad;
+}
+
+void TestButtons() {
+    {
+        SwordButtons buttons;
+        Pad pad = AllPressed();
+        SwordState off;
+        off.stored = off.moving = off.scabbard = off.draw = true;  // but not known
+        off.inReach[0] = off.inReach[1] = true;
+        buttons.Update(off, &pad);
+        Check("buttons: unknown changes nothing",
+              pad.x && pad.y && pad.leftShoulder && pad.rightShoulder && pad.leftThumb &&
+                  !pad.dpadRight);
+    }
+    {
+        SwordButtons buttons;
+        SwordState sword;
+        sword.known = sword.stored = true;
+        Pad pad = AllPressed();
+        buttons.Update(sword, &pad);
+        Check("buttons: stored cannot draw", !pad.x && !pad.y && !pad.leftShoulder);
+        Check("buttons: stored leaves the rest",
+              pad.a && pad.b && pad.rightShoulder && pad.leftThumb && pad.rightTrigger == 1.0f);
+        sword.draw = true;
+        pad = Pad();
+        buttons.Update(sword, &pad);
+        Check("buttons: the draw presses LB", pad.leftShoulder && !pad.x && !pad.y);
+        sword = {};
+        sword.known = true;
+        pad = AllPressed();
+        buttons.Update(sword, &pad);
+        Check("buttons: in his hand, all as before",
+              pad.x && pad.y && pad.leftShoulder && pad.rightShoulder && pad.leftThumb);
+        sword.moving = sword.scabbard = true;
+        pad = AllPressed();
+        pad.rightStickX = -1.0f;
+        pad.dpadLeft = true;
+        buttons.Update(sword, &pad);
+        Check("buttons: on its way",
+              !pad.rightShoulder && !pad.leftThumb && !pad.x && !pad.y && !pad.leftShoulder);
+        Check("buttons: the rest is the player's",
+              pad.dpadLeft && !pad.dpadRight && pad.rightStickX == -1.0f);
+    }
+    for (int side = 0; side < 2; ++side) {
+        SwordButtons buttons;
+        SwordState sword;
+        sword.known = true;
+        sword.inReach[side] = true;
+        const auto press = [&](bool down) {
+            Pad pad;
+            pad.leftShoulder = side == 0 && down;
+            pad.rightShoulder = side == 1 && down;
+            buttons.Update(sword, &pad);
+            return side == 0 ? pad.leftShoulder : pad.rightShoulder;
+        };
+        Check("grip: taken at once", !press(true));
+        sword.inReach[side] = false;
+        Check("grip: stays taken away from there", !press(true));
+        sword.known = false;
+        Check("grip: stays taken if the pose stops", !press(true));
+        sword.known = true;
+        Check("grip: let go", !press(false));
+        Check("grip: pressed elsewhere reaches the game", press(true));
+        sword.inReach[side] = true;
+        Check("grip: and keeps reaching it", press(true));
+    }
+}
+
+}  // namespace
+
+int main() {
+    TestLocal();
+    TestBlend();
+    TestTwoHands();
+    TestInsert();
+    TestStraight();
+    TestTimer();
+    TestRelease();
+    TestGate();
+    TestHolster();
+    TestSideways();
+    TestDropScabbard();
+    TestOneHand();
+    TestThumb();
+    TestLetGo();
+    TestGame();
+    TestLost();
+    TestMoving();
+    TestButtons();
+    std::printf("native_draw: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

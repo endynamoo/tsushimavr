@@ -162,6 +162,32 @@ point counts are not among the values it was seen to give the shader, so they ar
 probably built into it. Moving the first two together (hooks at `+0x798863` and
 `+0x79A0C2`) keeps detailed grass further away [screen].
 
+### The clock, and putting the sword away
+
+The game's clock is a whole number at `+0x1489DF4`, at 1440 a second (measured 1438). It
+stops when the game is paused [live]. -14400 (-10 s) is used as "not set" [static].
+
+The game starts to put a drawn sword away by itself 15.33 s after a draw, and it is stored
+1.75 s later (one recording). A write watch on a real one gave the calls [live]:
+
+- `+0x8FC57C` is the only direct call to `+0x9009A0` [static]. The object it is given is not Jin's
+  pawn, so its `+0xBA8`, `+0xBB0` and `+0xBD8` are not the pawn's.
+- `+0x900F47` loads 15.0 from `+0x1122150`, and `+0x900F51` calls `+0x8E7630`. That
+  checks whether the clock is inside a pair of times, with the limit on either side,
+  and keeps the sums within 32 bits. If it is, the sword is not put away [static].
+- After three more checks (5 s, 1 s and 5 s), `+0x900FCA` starts it. The check at
+  `+0x900F31` can skip all of them. What it is for is not known [static].
+
+The mod changes only `xmm2` at `+0x900F4F`, from 15 to a day, while the player holds
+the sword or slides it out or in. Bytes: `8B D3 E8 DA 66 FE FF`. The constant is not
+written, because other code may use it. It stayed in his hand for over 60 s [screen].
+To find it again after an update, watch writes to `+0x198` of Jin's block (below):
+it is 1 while the sword is being put away.
+
+`+0x2A0` of the block changes when the sword is drawn or put away, but it is a **count**: it
+went from 7 to 0 in one go when a save loaded [live]. What it counts is not known. No
+code was found that uses the list of names with `KatanaNoStow` and `KatanaNoRelax`.
+
 ### Carried objects
 
 Jin's carried objects are separate from his skeleton, with vtable `+0x11F6C90`. Each
@@ -179,7 +205,14 @@ follow the pose after the mod's edits [live].
   each). Its `+0x2B8` is the drawn sword, or 0 [live].
 - LB draws without a swing. X and Y draw and swing. The joint changes within about
   1/60 s of the press. Holding D-pad right for 0.8 to 1.1 s puts the sword away, and
-  the joint changes back 2.5 to 3 s after the press starts [live].
+  the joint changes back 2.5 to 3 s after the press starts [live]. The player also pushes
+  the right stick right. D-pad right alone, sent by the mod, never worked. With the
+  stick as well, it did [live].
+- **The scabbard moves on his hips:** against joint 3, joint 592 was typically 11 cm and 21
+  degrees from its stored place while the sword was drawn, and up to 96 degrees. Many of
+  those samples may be one paused pose [live].
+- **A real pull is not along the scabbard:** one-handed, the player's hand moved 96 cm, but
+  only 63 cm of it along +Z [live].
 
 **Not settled:** the enemy notes below say that actor `+0x9C8` leads to a 12-slot
 target ring. Both may be right for different kinds of actor, but that was not checked.
