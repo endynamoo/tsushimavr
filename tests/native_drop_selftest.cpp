@@ -94,6 +94,165 @@ void TestFall() {
     }
 }
 
+// A made-up ground, hit only from above, as the game's rays do.
+template <typename Height>
+GroundAnswer Cast(const GroundAsk& ask, Height height) {
+    GroundAnswer out{};
+    for (int i = 0; i < 3; ++i) {
+        const float x = ask.from[i][0], y = ask.from[i][1];
+        const float h = height(x, y);
+        out.hit[i] = h <= ask.from[i][2] && h >= ask.from[i][2] - kRayDown;
+        if (out.hit[i]) {
+            out.height[i] = h;
+            const float dx = (height(x + 0.5f, y) - height(x - 0.5f, y));
+            const float dy = (height(x, y + 0.5f) - height(x, y - 0.5f));
+            const float size = std::sqrt(dx * dx + dy * dy + 1.0f);
+            out.normal[i][0] = -dx / size;
+            out.normal[i][1] = -dy / size;
+            out.normal[i][2] = 1.0f / size;
+        }
+    }
+    return out;
+}
+
+// Lets it fall, with answers that come some images late. The first questions can be lost:
+// the mod only answers the newest one. Returns how far its lowest and highest checked
+// points are above the ground.
+template <typename Height>
+bool Land(Fallen& item, const Body& body, float rate, int late, Height height, float* low,
+          float* high, int lost = 0) {
+    GroundAsk asks[8]{};
+    bool asked[8]{};
+    for (int image = 0; image < 600 && !item.resting(); ++image) {
+        const int now = image % 8, then = (image + 8 - late) % 8;
+        asked[now] = item.Ask(&asks[now]);
+        if (image >= late + lost && asked[then]) {
+            item.Answer(asks[then], Cast(asks[then], height));
+        }
+        item.Update(1.0f / rate);
+    }
+    *low = 1.0e9f;
+    *high = -1.0e9f;
+    const float* p = item.place();
+    for (int i = 0; i <= 20; ++i) {
+        const float s = body.all.from + (body.all.to - body.all.from) * i / 20.0f;
+        const float gap = p[14] + p[10] * s - height(p[12] + p[8] * s, p[13] + p[9] * s);
+        *low = std::fmin(*low, gap);
+        *high = std::fmax(*high, gap);
+    }
+    return item.resting() && tsv::nativesword::Rigid(p);
+}
+
+void TestGround() {
+    float start[16], low = 0.0f, high = 0.0f;
+    for (const Body& body : {kKatana, kScabbard}) {
+        for (const float degrees : {0.0f, 10.0f, 25.0f, 40.0f}) {
+            for (const float yaw : {0.0f, 0.8f, 1.5707963f, 2.6f, 4.0f}) {
+                for (const float pitch : {-1.2f, 0.0f, 0.9f, 1.5707963f}) {
+                    for (const int late : {0, 1, 3}) {
+                        const float slope = std::tan(degrees / 57.29578f);
+                        auto hill = [slope](float x, float) { return slope * x; };
+                        Pose(yaw, pitch, 50.0f, -20.0f, slope * 50.0f + 110.0f, start);
+                        Fallen item;
+                        item.Drop(start, kStill, 0.0f, body);
+                        const bool ok = Land(item, body, 72.0f, late, hill, &low, &high);
+                        Check("ground: lands on a hill", ok);
+                        // Not in it, and all of it on it (3 cm away from a 40 degree hill
+                        // is 3.9 cm straight up).
+                        Check("ground: not inside the hill", low > 2.9f);
+                        Check("ground: all of it lies on the hill", high < 4.1f);
+                        // Its widest side is along the hill.
+                        const float* p = item.place();
+                        const float up = (-slope * p[0] + p[2]) / std::hypot(slope, 1.0f);
+                        Check("ground: lies on its side there", std::fabs(up) > 0.999f);
+                    }
+                }
+            }
+        }
+    }
+
+    // Thrown down as fast as it goes, with late answers: still not under the ground.
+    for (const int late : {1, 3, 6}) {
+        for (const float down : {-300.0f, -1200.0f}) {
+            const float velocity[3] = {0.0f, 0.0f, down};
+            auto hill = [](float x, float) { return 0.3f * x; };
+            Pose(0.4f, 0.2f, 0.0f, 0.0f, 60.0f, start);
+            Fallen item;
+            item.Drop(start, velocity, -500.0f);
+            Check("ground: a fast throw lands",
+                  Land(item, kKatana, 72.0f, late, hill, &low, &high));
+            Check("ground: a fast throw is not under it", low > 2.9f && high < 4.1f);
+        }
+    }
+
+    // The same when the first answers never come. At 72 images a second it is over 1 m
+    // under the hill by the first one, and still before it would use his feet's height.
+    for (const int lost : {4, 8}) {
+        const float velocity[3] = {0.0f, 0.0f, -1200.0f};
+        auto hill = [](float x, float) { return 0.3f * x; };
+        Pose(0.4f, 0.2f, 0.0f, 0.0f, 10.0f, start);
+        Fallen item;
+        item.Drop(start, velocity, -500.0f);
+        Check("ground: lost answers, it lands",
+              Land(item, kKatana, 72.0f, 1, hill, &low, &high, lost));
+        Check("ground: lost answers, not under it", low > 2.9f && high < 4.1f);
+    }
+
+    // Lower than his feet (down a slope or stairs): it lands there, not at his feet.
+    auto below = [](float, float) { return -60.0f; };
+    Pose(0.0f, 0.0f, 0.0f, 0.0f, -10.0f, start);
+    Fallen lower;
+    lower.Drop(start, kStill, 0.0f);
+    Check("ground: goes down to lower ground", Land(lower, kKatana, 72.0f, 1, below, &low, &high));
+    Check("ground: is on the lower ground", Near(low, kThickness, 0.1f));
+
+    // No ground anywhere: his feet's height, as before.
+    auto none = [](float, float) { return -1.0e6f; };
+    Pose(0.0f, 0.0f, 0.0f, 0.0f, 100.0f, start);
+    Fallen lost;
+    lost.Drop(start, kStill, 0.0f);
+    Land(lost, kKatana, 72.0f, 1, none, &low, &high);
+    Check("ground: without a hit, at his feet",
+          lost.resting() && Near(lost.place()[14], kThickness, 0.01f));
+}
+
+void TestRest() {
+    const float at[3] = {-20.0f, 30.0f, 80.0f};
+    auto rest = [&at](bool a, float ha, bool b, float hb, bool c, float hc, float balance,
+                      RestLine* out) {
+        GroundAnswer g{};
+        g.hit[0] = a;
+        g.hit[1] = b;
+        g.hit[2] = c;
+        g.height[0] = ha;
+        g.height[1] = hb;
+        g.height[2] = hc;
+        return FindRest(at, g, balance, out);
+    };
+    RestLine line;
+    Check("rest: a dip is bridged", rest(true, 0, true, -20, true, 0, 12.0f, &line) &&
+                                        Near(line.height, 0.0f, 0.01f) &&
+                                        Near(line.rise, 0.0f, 0.001f));
+    Check("rest: a hump tips to the heavy side",
+          rest(true, 0, true, 20, true, 0, 12.0f, &line) && Near(line.rise, 0.4f, 0.001f) &&
+              Near(line.height + 30.0f * line.rise, 20.0f, 0.01f));
+    Check("rest: and the other way", rest(true, 0, true, 20, true, 0, 60.0f, &line) &&
+                                         Near(line.rise, -0.4f, 0.001f));
+    Check("rest: the tip past an edge does not count",
+          rest(true, 5, true, 5, false, 0, 12.0f, &line) && Near(line.rise, 0.0f, 0.001f) &&
+              Near(line.height, 5.0f, 0.01f));
+    Check("rest: on one point, it is level",
+          rest(false, 0, true, 7, false, 0, 12.0f, &line) && Near(line.rise, 0.0f, 0.001f) &&
+              Near(line.height, 7.0f, 0.01f));
+    Check("rest: on a tall rock, not too steep",
+          rest(true, 0, true, 0, true, 300, 12.0f, &line) && Near(line.rise, kMostRise, 0.001f) &&
+              Near(line.height + 80.0f * line.rise, 300.0f, 0.05f));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    Check("rest: nothing hit", !rest(false, 0, false, 0, false, 0, 12.0f, &line));
+    Check("rest: an unreadable height is not a hit",
+          !rest(true, nan, false, 0, false, 0, 12.0f, &line));
+}
+
 void TestThrow() {
     float start[16];
     Pose(0.0f, 0.3f, 0.0f, 0.0f, 150.0f, start);
@@ -321,6 +480,8 @@ void TestTravel() {
 
 int main() {
     TestFall();
+    TestGround();
+    TestRest();
     TestThrow();
     TestBad();
     TestReach();

@@ -15,6 +15,7 @@ are only for tests and development are not listed.
 | Draw, put away and drop by hand | `no_sword_draw.txt` turns it off | on | on or off |
 | Force pull, or a realistic grab (within 45 cm) | `realistic_grab.txt` | force pull | either |
 | Force pull speed (cm/s) | `force_pull_speed.txt` | 290 | 20 to 1000 |
+| Dropped items lie along the ground | `no_ground_rays.txt` turns it off | on | on or off |
 | Blade weight | `sword_weight.txt` | 1 | 0 (off) to 2 |
 | Scabbard highlight | `no_highlight.txt` turns it off | on | on or off |
 | Keep the sword in the moved hand | `no_sword_hold.txt` turns it off | on | on or off |
@@ -40,6 +41,7 @@ These need a setting before the launcher can change them. Most are in
 | Scabbard let go: further than this from the hip, it falls | 25 cm | not changed |
 | Scabbard swivel on the hip: how far, and how quickly | 35 degrees, 0.06 s | 0.12 s was too slow |
 | Force pull range | 2 m | the scabbard's was 60 cm with the katana in hand |
+| Steepest that a dropped item lies | 50 degrees | not changed |
 | Blade weight: the most it trails | 15 degrees | confirmed |
 | Highlight: size, brightness and color | 2.1 cm, orange | 3.2 cm was too big and strong |
 | Vibration for grabbing, drawing and putting away (`HeadTracking.cpp`) | 0.6 to 1.0 | 0.3 to 0.7 was too weak |
