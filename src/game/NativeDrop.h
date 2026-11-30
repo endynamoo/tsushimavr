@@ -5,8 +5,9 @@
 //
 // Everything is in the game's world (cm, z up). His carried objects follow his joints, so
 // the caller turns the place into his space again for every image: then it stays where it
-// is when he walks away. The game's collision code has not been found, so the floor is
-// the height of his feet when it was let go. That is wrong on slopes and stairs.
+// is when he walks away. While it falls it asks for three rays straight down: under its
+// bottom, middle and top, where it would lie. Without an answer, the floor is the height of
+// his feet when it was let go.
 
 #include <cmath>
 #include <cstdint>
@@ -46,14 +47,82 @@ struct Part {
 inline constexpr Part kHandle{-23.7f, 0.0f};
 inline constexpr Part kScabbardBody{-15.4f, 88.5f};
 
+// All of an object along its Z, and about where it balances.
+struct Body {
+    Part all;
+    float balance;
+};
+inline constexpr Body kKatana{{-23.7f, 85.6f}, 12.0f};
+inline constexpr Body kScabbard{{-15.4f, 88.5f}, 36.5f};
+
+inline constexpr float kEndGap = 3.0f;       // cm from each end to its ray
+inline constexpr float kRayUp = 20.0f;       // a ray starts this far above, and 1 cm more
+                                             // for each cm along (a 45 degree slope)
+inline constexpr float kRayDown = 2000.0f;   // cm down from there
+inline constexpr float kAnswerWait = 0.15f;  // s without an answer, then his feet's height
+inline constexpr float kMostRise = 1.19f;    // it lies at 50 degrees at most
+
+// Where three rays straight down start, and the object's height then.
+struct GroundAsk {
+    float from[3][3];
+    float z;
+};
+
+struct GroundAnswer {
+    bool hit[3];
+    float height[3];
+    float normal[3][3];
+};
+
+// A line along the ground: its height at the object's origin, and how much it rises for
+// each cm. It rests on the two points that would hold it up, and goes under none.
+struct RestLine {
+    float height = 0.0f;
+    float rise = 0.0f;
+};
+inline bool FindRest(const float at[3], const GroundAnswer& ground, float balance,
+                     RestLine* out) {
+    int known[3];
+    int count = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (ground.hit[i] && std::isfinite(ground.height[i])) {
+            known[count++] = i;
+        }
+    }
+    if (count == 0) {
+        return false;
+    }
+    const float* h = ground.height;
+    int a = known[0];
+    int b = known[count - 1];
+    if (count == 3) {
+        const float straight = h[0] + (h[2] - h[0]) * (at[1] - at[0]) / (at[2] - at[0]);
+        if (h[1] > straight) {  // a hump: it tips over the middle, to its heavier side
+            a = balance < at[1] ? 0 : 1;
+            b = a + 1;
+        }
+    }
+    float rise = a == b ? 0.0f : (h[b] - h[a]) / (at[b] - at[a]);
+    rise = std::fmax(-kMostRise, std::fmin(kMostRise, rise));
+    float height = -1.0e30f;
+    for (int i = 0; i < count; ++i) {
+        height = std::fmax(height, h[known[i]] - rise * at[known[i]]);
+    }
+    *out = {height, rise};
+    return true;
+}
+
 class Fallen {
 public:
     bool active() const { return active_; }
     bool resting() const { return active_ && resting_; }
     const float* place() const { return place_; }
+    bool answered() const { return answered_; }  // by the rays
+    const RestLine& line() const { return line_; }
 
     // False, and nothing changes, unless everything can be read. The speed is limited.
-    bool Drop(const float place[16], const float velocity[3], float floor) {
+    bool Drop(const float place[16], const float velocity[3], float floor,
+              const Body& body = kKatana) {
         if (!nativesword::Rigid(place) || !std::isfinite(floor) ||
             !std::isfinite(velocity[0]) || !std::isfinite(velocity[1]) ||
             !std::isfinite(velocity[2])) {
@@ -65,10 +134,63 @@ public:
             velocity_[i] = velocity[i] * (speed > kMostSpeed ? kMostSpeed / speed : 1.0f);
         }
         floor_ = floor;
+        body_ = body;
+        line_ = {floor, 0.0f};
+        up_[0] = up_[1] = 0.0f;
+        up_[2] = 1.0f;
+        answered_ = false;
+        seen_ = place_[14];
+        age_ = 0.0f;
         active_ = true;
         resting_ = false;
         lying_ = 0.0f;
         return true;
+    }
+
+    // Which rays it needs now. False once it has landed.
+    bool Ask(GroundAsk* ask) const {
+        if (!active_ || lying_ > 0.0f) {
+            return false;
+        }
+        float along[2], at[3];
+        Heading(place_, along);
+        Points(at);
+        for (int i = 0; i < 3; ++i) {
+            ask->from[i][0] = place_[12] + along[0] * at[i];
+            ask->from[i][1] = place_[13] + along[1] * at[i];
+            // From its height at the last answer, if that is higher. Then it cannot get
+            // under the ground while it waits for the next one.
+            ask->from[i][2] = std::fmax(seen_, place_[14]) + kRayUp + std::fabs(at[i]);
+        }
+        ask->z = place_[14];
+        return true;
+    }
+
+    // The answer to one of its own questions. Without a hit, what it knew stays.
+    void Answer(const GroundAsk& ask, const GroundAnswer& ground) {
+        float at[3];
+        Points(at);
+        RestLine line;
+        if (!active_ || lying_ > 0.0f || !FindRest(at, ground, body_.balance, &line)) {
+            return;
+        }
+        line_ = line;
+        answered_ = true;
+        seen_ = ask.z;
+        float up[3] = {0.0f, 0.0f, 0.0f};
+        for (int i = 0; i < 3; ++i) {
+            const float* n = ground.normal[i];
+            if (ground.hit[i] && std::isfinite(n[0]) && std::isfinite(n[1]) && n[2] > 0.5f &&
+                n[2] < 1.01f) {  // not a wall
+                for (int k = 0; k < 3; ++k) {
+                    up[k] += n[k];
+                }
+            }
+        }
+        const float size = std::hypot(up[0], up[1], up[2]);
+        for (int k = 0; k < 3; ++k) {
+            up_[k] = size > 0.5f ? up[k] / size : k == 2 ? 1.0f : 0.0f;
+        }
     }
 
     void Clear() { *this = Fallen(); }
@@ -101,19 +223,23 @@ public:
 
 private:
     void Step(float dt) {
-        const float floor = floor_ + kThickness;
-        if (place_[14] > floor) {
+        float flat[16];
+        LieDown(flat);
+        const float floor = flat[14];
+        const bool ready = answered_ || age_ >= kAnswerWait || lying_ > 0.0f;
+        age_ += dt;
+        if (!ready || place_[14] > floor) {
             velocity_[2] -= kGravity * dt;
             for (int i = 0; i < 3; ++i) {
                 place_[12 + i] += velocity_[i] * dt;
             }
         }
-        if (place_[14] <= floor) {  // landed: stops there, and lies down
-            place_[14] = floor;
-            velocity_[0] = velocity_[1] = velocity_[2] = 0.0f;
+        if (lying_ > 0.0f || (ready && place_[14] <= floor)) {  // landed, and lies down
             if (lying_ == 0.0f) {
+                place_[14] = floor;
+                velocity_[0] = velocity_[1] = velocity_[2] = 0.0f;
                 std::memcpy(landed_, place_, sizeof(landed_));
-                LieDown(landed_, flat_);
+                LieDown(flat_);
             }
             lying_ = std::fmin(1.0f, lying_ + dt / 0.25f);
             nativedraw::Blend(landed_, flat_, lying_, place_);
@@ -121,27 +247,52 @@ private:
         }
     }
 
-    // The same place and direction, with the blade level.
-    static void LieDown(const float from[16], float out[16]) {
-        std::memcpy(out, from, 16 * sizeof(float));
-        float z[3] = {from[8], from[9], 0.0f};
-        float size = std::hypot(z[0], z[1]);
-        if (!(size > 0.1f)) {  // standing on its tip or handle: falls the way it faces
-            z[0] = from[0];
-            z[1] = from[1];
-            size = std::hypot(z[0], z[1]);
+    // Where its three rays are along it.
+    void Points(float at[3]) const {
+        at[0] = body_.all.from + kEndGap;
+        at[2] = body_.all.to - kEndGap;
+        at[1] = 0.5f * (at[0] + at[2]);
+    }
+
+    // Which way it would lie, seen from above.
+    static void Heading(const float from[16], float out[2]) {
+        float size = std::hypot(from[8], from[9]);
+        if (size > 0.1f) {
+            out[0] = from[8] / size;
+            out[1] = from[9] / size;
+            return;
         }
-        z[0] /= size;
-        z[1] /= size;
-        // X is the widest side: up or down, whichever is nearer, so it lies on its side.
-        const float up = from[2] < 0.0f ? -1.0f : 1.0f;
-        const float x[3] = {0.0f, 0.0f, up};
-        const float y[3] = {z[1] * x[2], -z[0] * x[2], 0.0f};
+        // Standing on its tip or handle: falls the way it faces.
+        size = std::hypot(from[0], from[1]);
+        out[0] = from[0] / size;
+        out[1] = from[1] / size;
+    }
+
+    // The same place and direction, with the blade along the ground.
+    void LieDown(float out[16]) const {
+        std::memcpy(out, place_, 16 * sizeof(float));
+        float along[2];
+        Heading(place_, along);
+        const float size = std::hypot(1.0f, line_.rise);
+        const float z[3] = {along[0] / size, along[1] / size, line_.rise / size};
+        // X is the widest side: out of the ground or into it, whichever is nearer, so it
+        // lies on its side.
+        const float dot = up_[0] * z[0] + up_[1] * z[1] + up_[2] * z[2];
+        float x[3] = {up_[0] - dot * z[0], up_[1] - dot * z[1], up_[2] - dot * z[2]};
+        const float length = std::hypot(x[0], x[1], x[2]);
+        const float side = place_[2] < 0.0f ? -1.0f : 1.0f;
+        const float lift = kThickness / std::fmax(0.5f, x[2] / length);
+        for (float& v : x) {
+            v *= side / length;
+        }
+        const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2],
+                            z[0] * x[1] - z[1] * x[0]};
         for (int i = 0; i < 3; ++i) {
             out[i] = x[i];
             out[4 + i] = y[i];
             out[8 + i] = z[i];
         }
+        out[14] = line_.height + lift;
     }
 
     bool active_ = false;
@@ -152,6 +303,12 @@ private:
     float velocity_[3] = {};
     float floor_ = 0.0f;
     float lying_ = 0.0f;
+    Body body_ = kKatana;
+    RestLine line_;
+    float up_[3] = {0.0f, 0.0f, 1.0f};  // out of the ground
+    bool answered_ = false;
+    float seen_ = 0.0f;  // its height when it asked what was last answered
+    float age_ = 0.0f;
 };
 
 // How fast a hand has moved over its last 0.1 s, for a throw.

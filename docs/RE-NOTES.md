@@ -630,8 +630,46 @@ Strongest lead for VR melee aiming: enemy world position from the palette root
 health float for hit confirmation. A damage hook is not required: the game
 applies its own damage when the virtual X attack connects.
 
+## Rays (2026-11-30)
 
+[static] is from reading the code, [live] is from the running game, and [screen] was seen
+in the headset.
 
+```
+bool Ray(world, start, end, filter, hit, normal, object, part, fraction)   +0x594F80
+```
 
-
-
+- `world` is the fixed object at `+0x1EDDCC0`. `start` and `end` are four floats in world
+  cm (Z is up; the mod sets the fourth to 1). Any output can be null [static].
+- `hit = start + fraction * (end - start)`, for the nearest hit. A miss has a fraction of
+  2, and the function returns `fraction < 1.5` [static]. In a test, the game cast 32,039
+  rays. Of the 12 logged in full, all 9 hits had an object and a normal 1.000 long that
+  faced the start. The 3 misses had neither [live]. It is not known what `part` is (one was
+  -1016957386).
+- **Filter:** a pointer to `{function, data}`. The nearby-object search (`+0x596350`) calls
+  `function(data, entry)`, and leaves the object out if it returns 0. If the function is
+  null, it keeps every object. The pointer to the pair cannot be null [static].
+- **Jin's own ground check** (`+0x9C1F10`) uses the filter `+0x594DC0`. Its data is
+  `[[Jin + 0x328] + 0x40]` (`+0x58D960`). `+0x595B90` leaves out objects that match it,
+  so it probably leaves Jin out [static].
+- **Threads:** the function uses its thread's own temporary memory [static]. Jin was posed
+  on 11 threads, and only one of them cast rays after it first posed him. In another
+  test, every camera update that tried the mod's ray was on one thread, where the game
+  also cast rays [live]. So the mod only casts in the camera update (`SetPose`), on a thread where
+  the game has cast a ray. A hook at `+0x5953A5`, inside the function, notes those threads
+  (bytes `48 8B 44 24 70`).
+- **The mod's own rays:** a ray down at Jin's feet took about 3 microseconds, and 14 at
+  most. While he moved on foot, 17 hits on slopes of 0 to 11 degrees were within 0.3 cm
+  of his feet [live]. Dropped things then lay along the ground in the headset [screen],
+  with slopes of 0 to 50 degrees (the mod's limit) in 30 landings [live].
+- **Water:** one test hit a flat surface 35 cm above his feet [live]. The player was
+  probably in shallow water then, and the katana landed on the surface of water
+  [screen]. People, horses and moving objects have not been checked.
+- **Likely relatives, all with the same `world`, and none tested [static]:** `+0x594770`
+  (a ray that only returns yes or no), `+0x593CF0` (several rays, with a list of hits),
+  `+0x595B30` (probably the ground under a point, through `+0x5954A0`), and `+0x596D20`
+  (queues rays for a background job, and returns a number for the answer).
+- **How it was found:** a write watch on the height at `+0x188` only found the code that copies
+  his matrix (`+0x93F8D0`). His own data had points above and below his feet at `+0xEB0`
+  and `+0xEC0`. A write watch on those found `+0x9C1F10`, which led to the rays [live]. The
+  `file.cpp:line` labels in the exe did not help.

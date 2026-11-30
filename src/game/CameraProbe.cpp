@@ -36,6 +36,7 @@
 #include "platform/Probe.h"
 #include "render/PoseTrace.h"
 #include "game/GrassDetail.h"
+#include "game/GroundRay.h"
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
@@ -483,6 +484,7 @@ std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
+std::atomic<bool> g_groundRays{true};      // no_ground_rays.txt
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
@@ -1501,7 +1503,26 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             in.giveBack = moved == nativedrop::Moved::Travelled;
         }
     }
-    fallen.Update(in.dt);
+    // The camera update casts the rays, so an answer comes about one image later.
+    static uint32_t drops[2] = {};
+    const auto fall = [&in](int item, nativedrop::Fallen& object, const char* name) {
+        nativedrop::GroundAsk ask;
+        nativedrop::GroundAnswer answer;
+        if (groundray::Take(item, drops[item], &ask, &answer) &&
+            g_groundRays.load(std::memory_order_relaxed)) {
+            object.Answer(ask, answer);
+        }
+        const bool want = g_groundRays.load(std::memory_order_relaxed) && object.Ask(&ask);
+        groundray::Post(item, drops[item], want ? &ask : nullptr);
+        const bool rested = object.resting();
+        object.Update(in.dt);
+        if (object.resting() && !rested) {
+            Log("drop: the %s LANDED %s, sloping %.1f deg", name,
+                object.answered() ? "on the ground (rays)" : "at foot height (no rays)",
+                std::atan(object.line().rise) * 57.29578f);
+        }
+    };
+    fall(0, fallen, "sword");
     in.busy = xr::LeftTriggerHeld();
     const bool realistic = g_realisticGrab.load(std::memory_order_relaxed);
     float distance = 0.0f;
@@ -1509,7 +1530,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         distance = fallen.Distance(hand, nativedrop::kHandle);
         in.canPickUp = distance <= nativedrop::PickUpReach(realistic);
     }
-    fallenScabbard.Update(in.dt);
+    fall(1, fallenScabbard, "scabbard");
     float leftDistance = 0.0f;
     if (fallenScabbard.active() && valid[0]) {
         leftDistance = fallenScabbard.Distance(leftAt, nativedrop::kScabbardBody);
@@ -1521,7 +1542,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(last.scabbard, scabbard, model);  // where it was shown last
         nativedraw::Compose(model, root, place);
         const float* v = leftSpeed.velocity();
-        const bool ok = fallenScabbard.Drop(place, v, root[14]);
+        const bool ok = fallenScabbard.Drop(place, v, root[14], nativedrop::kScabbard);
+        drops[1] += ok;
         Log("drop: the scabbard %s at %.0f cm/s, %.0f cm above his feet, %s",
             ok ? "FELL" : "could not fall", std::hypot(v[0], v[1], v[2]),
             place[14] - root[14],
@@ -1545,6 +1567,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(model, root, place);
         const float* v = speed.velocity();
         const bool ok = fallen.Drop(place, v, root[14]);
+        drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
     }
@@ -2646,6 +2669,19 @@ void OnSetPose(SafetyHookContext& ctx) {
         g_lockedView.store(0, std::memory_order_relaxed);
         RecordView(frame, capture::RenderedView{});
         return;
+    }
+
+    if (groundray::Waiting()) {
+        // [[Jin + 0x328] + 0x40] is what the game's own ground check for him ignores.
+        uintptr_t pawn = 0;
+        uintptr_t vtable = 0;
+        uintptr_t body = 0;
+        uintptr_t ignore = 0;
+        if (ReadPointer(view + kViewPawn, &pawn) && pawn && ReadPointer(pawn, &vtable) &&
+            vtable == g_mainImageBase + kHeroVtable && ReadPointer(pawn + 0x328, &body) &&
+            body && ReadPointer(body + 0x40, &ignore)) {
+            groundray::AnswerAll(ignore);
+        }
     }
 
     // Third-person boom to Jin's head: forward, left and up in the camera's axes.
@@ -4751,6 +4787,13 @@ void ControlThread() {
         if (g_swordDraw.exchange(drawOn) != drawOn) {
             Log("draw: by hand %s", drawOn ? "on" : "off");
         }
+        // no_ground_rays.txt lands dropped items at the height of his feet.
+        const bool groundRays =
+            GetFileAttributesW((g_dir + L"no_ground_rays.txt").c_str()) ==
+            INVALID_FILE_ATTRIBUTES;
+        if (g_groundRays.exchange(groundRays) != groundRays) {
+            Log("ground: rays for dropped items %s", groundRays ? "ON" : "off");
+        }
         // realistic_grab.txt picks things up only within reach, with no force pull.
         const bool realistic =
             GetFileAttributesW((g_dir + L"realistic_grab.txt").c_str()) !=
@@ -5031,6 +5074,9 @@ void Start(const std::wstring& moduleDir) {
     Log("draw: put-away timer hook %s",
         g_swordTimerHook ? "installed" : "NOT installed; the game still puts the sword away");
 
+    // Optional: without it, dropped items land at the height of Jin's feet.
+    groundray::Install(reinterpret_cast<uintptr_t>(base));
+
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
     // camera. They are research tools now, installed only on request.
@@ -5077,6 +5123,7 @@ void Stop() {
     g_grassTileHook = {};
     g_grassDrawHook = {};
     g_swordTimerHook = {};
+    groundray::Remove();
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

@@ -32,6 +32,12 @@ has releases.
   throws it, unless at least 60% of the blade is in the scabbard. A lost hand, or a grip
   let go in a menu, does not drop it. It stays where it lands, and cannot be drawn until
   it is picked up. While it is in the hand, RB does not reach the game.
+- **Landing:** dropped things lie along the ground, or on top of water. Three rays, cast
+  with the game's own ray function, find the ground under the bottom, middle and top. It
+  rests on the points that would hold it up, at no more than 50 degrees, and rolls to a
+  side slope. Without an answer, it lands at the height of Jin's feet.
+  `no_ground_rays.txt` always does that, and can be added or removed while playing. The
+  rays are in `GroundRay.cpp`.
 - **Picking it up:** press the right grip within 2 m of the handle, and it glides to the
   hand. `force_pull_speed.txt` sets how fast (20 to 1000 cm/s, normally 290), and can
   be changed while playing. `realistic_grab.txt` needs the hand within 45 cm instead.
@@ -73,8 +79,9 @@ has releases.
   model. It can be hard to get the blade to start going in, and with the
   scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
   pull, until the blade is free. Jin's fingers do not close
-  around the scabbard. Dropped things land at the height of his feet, so they can
-  float or sink on slopes. While the bow is out, a dropped katana shows on his hip (it
+  around the scabbard. After dying, the scabbard can be held in the wrong
+  place. Dropped things go through walls, and do not move with what they landed on.
+  While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).
 - **Settings for the launcher:** [LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md) lists
   every setting, and the adjusted values that need one.
