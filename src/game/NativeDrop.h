@@ -47,13 +47,28 @@ struct Part {
 inline constexpr Part kHandle{-23.7f, 0.0f};
 inline constexpr Part kScabbardBody{-15.4f, 88.5f};
 
-// All of an object along its Z, and about where it balances.
+// All of an object along its Z, about where it balances, and whether its far end is a
+// point that can stick in the ground.
 struct Body {
     Part all;
     float balance;
+    bool point;
 };
-inline constexpr Body kKatana{{-23.7f, 85.6f}, 12.0f};
-inline constexpr Body kScabbard{{-15.4f, 88.5f}, 36.5f};
+inline constexpr Body kKatana{{-23.7f, 85.6f}, 12.0f, true};
+inline constexpr Body kScabbard{{-15.4f, 88.5f}, 36.5f, false};
+
+// A point sticks in when it goes into the ground at least this fast, and within 45
+// degrees of straight in. Or when it was already in the ground, and let go slowly.
+inline constexpr float kStickCos = 0.7071f;
+inline constexpr float kStickSpeed = 150.0f;   // cm/s into the ground: it goes in least
+inline constexpr float kStickFast = 900.0f;    // and most
+inline constexpr float kStickLeast = 6.0f;     // cm in, along the point
+inline constexpr float kStickMost = 12.0f;
+inline constexpr float kPlantLeast = 3.0f;     // cm in the ground when it was let go
+inline constexpr float kPlantMost = 30.0f;
+inline constexpr float kPlantSpeed = 150.0f;   // cm/s at most, any way
+inline constexpr float kMostLate = 0.08f;      // s: an answer later than this is too late
+inline constexpr float kTipNear = 40.0f;       // cm: how far from the ray it can be used
 
 inline constexpr float kEndGap = 3.0f;       // cm from each end to its ray
 inline constexpr float kRayUp = 20.0f;       // a ray starts this far above, and 1 cm more
@@ -62,16 +77,20 @@ inline constexpr float kRayDown = 2000.0f;   // cm down from there
 inline constexpr float kAnswerWait = 0.15f;  // s without an answer, then his feet's height
 inline constexpr float kMostRise = 1.19f;    // it lies at 50 degrees at most
 
-// Where three rays straight down start, and the object's height then.
+// Where the rays straight down start, and the object's height then. The first three are
+// where it would lie. The last is at its point, if it could stick in.
+inline constexpr int kRays = 4;
+inline constexpr int kTip = 3;
 struct GroundAsk {
-    float from[3][3];
+    float from[kRays][3];
+    bool use[kRays];
     float z;
 };
 
 struct GroundAnswer {
-    bool hit[3];
-    float height[3];
-    float normal[3][3];
+    bool hit[kRays];
+    float height[kRays];
+    float normal[kRays][3];
 };
 
 // A line along the ground: its height at the object's origin, and how much it rises for
@@ -119,6 +138,8 @@ public:
     const float* place() const { return place_; }
     bool answered() const { return answered_; }  // by the rays
     const RestLine& line() const { return line_; }
+    bool stuck() const { return stuck_; }
+    float depth() const { return depth_; }  // cm in the ground, along its point
 
     // False, and nothing changes, unless everything can be read. The speed is limited.
     bool Drop(const float place[16], const float velocity[3], float floor,
@@ -141,6 +162,13 @@ public:
         answered_ = false;
         seen_ = place_[14];
         age_ = 0.0f;
+        std::memcpy(start_, place_, sizeof(start_));
+        slow_ = speed <= kPlantSpeed;
+        tipKnown_ = false;
+        tipAsked_ = false;
+        missed_ = false;
+        stuck_ = false;
+        depth_ = 0.0f;
         active_ = true;
         resting_ = false;
         lying_ = 0.0f;
@@ -149,7 +177,7 @@ public:
 
     // Which rays it needs now. False once it has landed.
     bool Ask(GroundAsk* ask) const {
-        if (!active_ || lying_ > 0.0f) {
+        if (!active_ || lying_ > 0.0f || stuck_) {
             return false;
         }
         float along[2], at[3];
@@ -161,7 +189,15 @@ public:
             // From its height at the last answer, if that is higher. Then it cannot get
             // under the ground while it waits for the next one.
             ask->from[i][2] = std::fmax(seen_, place_[14]) + kRayUp + std::fabs(at[i]);
+            ask->use[i] = true;
         }
+        // Its point is below its origin whenever it could stick in.
+        float tip[3], into[3];
+        Tip(place_, tip, into);
+        ask->from[kTip][0] = tip[0];
+        ask->from[kTip][1] = tip[1];
+        ask->from[kTip][2] = std::fmax(seen_, place_[14]) + kRayUp;
+        ask->use[kTip] = body_.point && into[2] < 0.0f;
         ask->z = place_[14];
         return true;
     }
@@ -171,7 +207,24 @@ public:
         float at[3];
         Points(at);
         RestLine line;
-        if (!active_ || lying_ > 0.0f || !FindRest(at, ground, body_.balance, &line)) {
+        if (!active_ || lying_ > 0.0f || stuck_) {
+            return;
+        }
+        const float* n = ground.normal[kTip];
+        tipKnown_ = ask.use[kTip] && ground.hit[kTip] &&
+                    std::isfinite(ground.height[kTip]) && std::isfinite(n[0]) &&
+                    std::isfinite(n[1]) && n[2] > 0.5f && n[2] < 1.01f;  // not a wall
+        if (tipKnown_) {
+            tipAt_[0] = ask.from[kTip][0];
+            tipAt_[1] = ask.from[kTip][1];
+            tipAt_[2] = ground.height[kTip];
+            std::memcpy(tipUp_, n, sizeof(tipUp_));
+            if (!tipAsked_ && Plant()) {
+                return;
+            }
+            tipAsked_ = true;
+        }
+        if (!FindRest(at, ground, body_.balance, &line)) {
             return;
         }
         line_ = line;
@@ -222,7 +275,103 @@ public:
     }
 
 private:
+    // Its point, and the way it goes in. The blade is curved, toward its +Y.
+    void Tip(const float place[16], float at[3], float into[3]) const {
+        const float end = body_.all.to;
+        const float past = end - nativedraw::kLevel;
+        const float local[3] = {0.0f, nativedraw::CurveY(end, nativedraw::kCurve), end};
+        const float lean =
+            past / std::sqrt(nativedraw::kCurve * nativedraw::kCurve - past * past);
+        const float size = std::hypot(1.0f, lean);
+        nativedraw::ToModel(local, place, at);
+        for (int i = 0; i < 3; ++i) {
+            into[i] = (lean * place[4 + i] + place[8 + i]) / size;
+        }
+    }
+
+    static float Dot(const float a[3], const float b[3]) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    }
+
+    // How far a point is out of the ground at its tip's ray. False if that is too far away.
+    bool Above(const float point[3], float* out) const {
+        if (!tipKnown_ ||
+            std::hypot(point[0] - tipAt_[0], point[1] - tipAt_[1]) > kTipNear) {
+            return false;
+        }
+        const float to[3] = {point[0] - tipAt_[0], point[1] - tipAt_[1],
+                             point[2] - tipAt_[2]};
+        *out = Dot(to, tipUp_);
+        return true;
+    }
+
+    // Pushed into the ground by hand, and let go there: it stays exactly there.
+    bool Plant() {
+        float tip[3], into[3], above = 0.0f;
+        Tip(start_, tip, into);
+        const float straight = -Dot(into, tipUp_);
+        if (!slow_ || straight < kStickCos || !Above(tip, &above)) {
+            return false;
+        }
+        const float depth = -above / straight;
+        if (depth < kPlantLeast || depth > kPlantMost) {
+            return false;
+        }
+        std::memcpy(place_, start_, sizeof(place_));
+        depth_ = depth;
+        stuck_ = resting_ = true;
+        return true;
+    }
+
+    // Point first and fast enough: goes back to where it touched the ground, and in.
+    bool Stick() {
+        float tip[3], into[3], above = 0.0f;
+        Tip(place_, tip, into);
+        if (!body_.point || missed_ || !Above(tip, &above) || above > 0.0f) {
+            return false;
+        }
+        // Only its speed when it touched the ground counts. It has one chance: it gets
+        // faster below the ground, and must not stick there instead.
+        missed_ = true;
+        const float now = -Dot(velocity_, tipUp_);
+        const float pull = kGravity * tipUp_[2];
+        const float square = now * now + 2.0f * pull * above;  // above is 0 or less
+        if (!(now > 0.0f) || !(square > 0.0f) || -Dot(into, tipUp_) < kStickCos) {
+            return false;
+        }
+        const float speed = std::sqrt(square);
+        const float back = (now - speed) / pull;  // s since it touched the ground
+        if (speed < kStickSpeed || back > kMostLate) {
+            return false;
+        }
+        const float share =
+            std::fmin(1.0f, (speed - kStickSpeed) / (kStickFast - kStickSpeed));
+        depth_ = kStickLeast + (kStickMost - kStickLeast) * share;
+        for (int i = 0; i < 3; ++i) {
+            place_[12 + i] -= velocity_[i] * back;
+            if (i == 2) {
+                place_[14] -= 0.5f * kGravity * back * back;
+            }
+            slideFrom_[i] = place_[12 + i];
+            slideWay_[i] = into[i];
+            velocity_[i] = 0.0f;
+        }
+        slideTime_ = std::fmax(0.03f, 2.0f * depth_ / speed);  // slows down evenly
+        slide_ = 0.0f;
+        stuck_ = true;
+        return true;
+    }
+
     void Step(float dt) {
+        if (stuck_) {
+            slide_ = std::fmin(1.0f, slide_ + dt / slideTime_);
+            const float in = depth_ * (1.0f - (1.0f - slide_) * (1.0f - slide_));
+            for (int i = 0; i < 3; ++i) {
+                place_[12 + i] = slideFrom_[i] + slideWay_[i] * in;
+            }
+            resting_ = slide_ >= 1.0f;
+            return;
+        }
         float flat[16];
         LieDown(flat);
         const float floor = flat[14];
@@ -233,6 +382,9 @@ private:
             for (int i = 0; i < 3; ++i) {
                 place_[12 + i] += velocity_[i] * dt;
             }
+        }
+        if (lying_ == 0.0f && Stick()) {
+            return;
         }
         if (lying_ > 0.0f || (ready && place_[14] <= floor)) {  // landed, and lies down
             if (lying_ == 0.0f) {
@@ -309,6 +461,19 @@ private:
     bool answered_ = false;
     float seen_ = 0.0f;  // its height when it asked what was last answered
     float age_ = 0.0f;
+    float start_[16] = {};  // where it was let go
+    bool slow_ = false;     // and how
+    bool tipKnown_ = false;
+    bool tipAsked_ = false;  // Plant has had its one chance
+    bool missed_ = false;    // and so has Stick
+    float tipAt_[3] = {};    // on the ground, under its point
+    float tipUp_[3] = {0.0f, 0.0f, 1.0f};
+    bool stuck_ = false;
+    float depth_ = 0.0f;
+    float slide_ = 0.0f;
+    float slideTime_ = 0.03f;
+    float slideFrom_[3] = {};
+    float slideWay_[3] = {};
 };
 
 // How fast a hand has moved over its last 0.1 s, for a throw.

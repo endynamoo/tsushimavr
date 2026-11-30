@@ -168,8 +168,9 @@ void AnswerAll(uintptr_t ignore) {
             id = slot.id;
         }
         nativedrop::GroundAnswer answer{};
-        for (int i = 0; i < 3; ++i) {
-            answer.hit[i] = Cast(ask.from[i], ignore, &answer.height[i], answer.normal[i]);
+        for (int i = 0; i < nativedrop::kRays; ++i) {
+            answer.hit[i] = ask.use[i] && Cast(ask.from[i], ignore, &answer.height[i],
+                                               answer.normal[i]);
         }
         std::lock_guard guard(g_lock);
         Slot& slot = g_slots[item];

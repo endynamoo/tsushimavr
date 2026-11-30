@@ -98,10 +98,10 @@ void TestFall() {
 template <typename Height>
 GroundAnswer Cast(const GroundAsk& ask, Height height) {
     GroundAnswer out{};
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kRays; ++i) {
         const float x = ask.from[i][0], y = ask.from[i][1];
         const float h = height(x, y);
-        out.hit[i] = h <= ask.from[i][2] && h >= ask.from[i][2] - kRayDown;
+        out.hit[i] = ask.use[i] && h <= ask.from[i][2] && h >= ask.from[i][2] - kRayDown;
         if (out.hit[i]) {
             out.height[i] = h;
             const float dx = (height(x + 0.5f, y) - height(x - 0.5f, y));
@@ -251,6 +251,149 @@ void TestRest() {
     Check("rest: nothing hit", !rest(false, 0, false, 0, false, 0, 12.0f, &line));
     Check("rest: an unreadable height is not a hit",
           !rest(true, nan, false, 0, false, 0, 12.0f, &line));
+}
+
+// The katana's real point, 3.8 cm toward its +Y, and the way it goes in.
+void RealTip(const float p[16], float at[3], float into[3]) {
+    const float y = tsv::nativedraw::CurveY(85.6f, 600.0f);
+    const float lean = 0.1168f;  // 6.7 degrees
+    for (int i = 0; i < 3; ++i) {
+        at[i] = p[12 + i] + p[4 + i] * y + p[8 + i] * 85.6f;
+        into[i] = (p[4 + i] * lean + p[8 + i]) / std::hypot(1.0f, lean);
+    }
+}
+
+void TestStick() {
+    const float pi = 3.1415927f;
+    float start[16], tip[3], into[3], low = 0.0f, high = 0.0f;
+    // Point down, leaning up to 30 degrees each way, on slopes up to 10 degrees.
+    for (const float degrees : {0.0f, 10.0f}) {
+        for (const float yaw : {0.0f, 0.9f, 2.2f, 4.5f}) {
+            for (const float lean : {-0.5f, 0.0f, 0.5f}) {
+                for (const int late : {0, 1, 3}) {
+                    const float slope = std::tan(degrees / 57.29578f);
+                    auto hill = [slope](float x, float) { return slope * x; };
+                    Pose(yaw, pi - lean, 0.0f, 0.0f, 150.0f, start);
+                    Fallen item;
+                    item.Drop(start, kStill, 0.0f);
+                    Check("stick: comes to rest",
+                          Land(item, kKatana, 72.0f, late, hill, &low, &high));
+                    Check("stick: point down, it sticks in", item.stuck());
+                    const float* p = item.place();
+                    RealTip(p, tip, into);
+                    const float up[3] = {-slope / std::hypot(1.0f, slope), 0.0f,
+                                         1.0f / std::hypot(1.0f, slope)};
+                    const float above = (tip[2] - slope * tip[0]) * up[2];
+                    const float straight =
+                        -(into[0] * up[0] + into[1] * up[1] + into[2] * up[2]);
+                    Check("stick: its real point is that far in",
+                          Near(-above / straight, item.depth(), 0.2f));
+                    Check("stick: a few inches", item.depth() >= kStickLeast - 0.01f &&
+                                                     item.depth() <= kStickMost + 0.01f);
+                    bool same = true;
+                    for (int i = 0; i < 11; ++i) {
+                        same = same && p[i] == start[i];
+                    }
+                    Check("stick: keeps its angle", same);
+                }
+            }
+        }
+    }
+
+    auto flat = [](float, float) { return 0.0f; };
+    // Too far over, the wrong way up, or too slow: it lies down.
+    for (const float pitch : {pi - 1.1f, 1.5707963f, 0.0f}) {
+        Pose(0.3f, pitch, 0.0f, 0.0f, 150.0f, start);
+        Fallen item;
+        item.Drop(start, kStill, 0.0f);
+        Check("stick: not point first, it lies down",
+              Land(item, kKatana, 72.0f, 1, flat, &low, &high) && !item.stuck() &&
+                  low > 2.9f && high < 4.1f);
+    }
+    Pose(0.0f, pi, 0.0f, 0.0f, 90.0f, start);  // its point 4 cm up: under 100 cm/s
+    Fallen gentle;
+    gentle.Drop(start, kStill, 0.0f);
+    Check("stick: too slow, it lies down",
+          Land(gentle, kKatana, 72.0f, 1, flat, &low, &high) && !gentle.stuck());
+
+    // Only the katana, and only when it is on.
+    Pose(0.0f, pi, 0.0f, 0.0f, 150.0f, start);
+    Fallen scabbard;
+    scabbard.Drop(start, kStill, 0.0f, kScabbard);
+    Check("stick: the scabbard never does",
+          Land(scabbard, kScabbard, 72.0f, 1, flat, &low, &high) && !scabbard.stuck());
+    Body off = kKatana;
+    off.point = false;
+    Fallen never;
+    never.Drop(start, kStill, 0.0f, off);
+    Check("stick: not when it is off",
+          Land(never, off, 72.0f, 1, flat, &low, &high) && !never.stuck());
+    auto none = [](float, float) { return -1.0e6f; };
+    Fallen nothing;
+    nothing.Drop(start, kStill, 0.0f);
+    Land(nothing, kKatana, 72.0f, 1, none, &low, &high);
+    Check("stick: not without a ray's answer", nothing.resting() && !nothing.stuck());
+
+    // Harder throws go further in. A late answer does not move where it goes in.
+    float last = 0.0f;
+    for (const float down : {-100.0f, -400.0f, -800.0f}) {
+        const float velocity[3] = {0.4f * -down, 0.0f, down};
+        float first[2] = {};
+        for (const int late : {0, 1, 3}) {
+            Pose(0.0f, pi - 0.3f, 0.0f, 0.0f, 180.0f, start);
+            Fallen item;
+            item.Drop(start, velocity, 0.0f);
+            Check("stick: a throw sticks in",
+                  Land(item, kKatana, 72.0f, late, flat, &low, &high) && item.stuck());
+            if (late == 0) {
+                first[0] = item.place()[12];
+                first[1] = item.depth();
+                Check("stick: faster is deeper", item.depth() > last + 0.5f);
+                last = item.depth();
+            }
+            Check("stick: late answers do not move it",
+                  Near(item.place()[12], first[0], 3.0f) &&
+                      Near(item.depth(), first[1], 0.5f));
+        }
+    }
+
+    // Pushed in by hand and let go: exactly where it was.
+    for (const int late : {1, 3}) {
+        for (const float in : {1.0f, 4.0f, 15.0f, 29.0f, 40.0f}) {
+            Pose(1.1f, pi - 0.2f, 10.0f, 20.0f, 0.0f, start);
+            RealTip(start, tip, into);
+            start[14] = -tip[2] + into[2] * in;
+            Fallen item;
+            item.Drop(start, kStill, 0.0f);
+            const bool ok = Land(item, kKatana, 72.0f, late, flat, &low, &high);
+            bool same = true;
+            for (int i = 0; i < 16; ++i) {
+                same = same && item.place()[i] == start[i];
+            }
+            if (in >= 4.0f && in <= 29.0f) {
+                Check("plant: stays exactly where it was let go", ok && item.stuck() && same);
+                Check("plant: knows how deep it is", Near(item.depth(), in, 0.1f));
+            } else {
+                Check("plant: too shallow or too deep, it lies down", ok && !item.stuck());
+            }
+        }
+    }
+    // Swung along the ground with its point in it, and let go: that is a throw.
+    Pose(0.0f, pi - 0.2f, 0.0f, 0.0f, 0.0f, start);
+    RealTip(start, tip, into);
+    start[14] = -tip[2] + into[2] * 10.0f;
+    const float along[3] = {600.0f, 0.0f, 0.0f};
+    Fallen swung;
+    swung.Drop(start, along, 0.0f);
+    Check("plant: not when it is thrown",
+          Land(swung, kKatana, 72.0f, 1, flat, &low, &high) && !swung.stuck());
+    Pose(0.0f, pi - 1.2f, 0.0f, 0.0f, 0.0f, start);
+    RealTip(start, tip, into);
+    start[14] = -tip[2] + into[2] * 10.0f;
+    Fallen over;
+    over.Drop(start, kStill, 0.0f);
+    Check("plant: too far over, it lies down",
+          Land(over, kKatana, 72.0f, 1, flat, &low, &high) && !over.stuck());
 }
 
 void TestThrow() {
@@ -482,6 +625,7 @@ int main() {
     TestFall();
     TestGround();
     TestRest();
+    TestStick();
     TestThrow();
     TestBad();
     TestReach();
