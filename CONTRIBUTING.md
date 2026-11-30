@@ -49,12 +49,24 @@ The CMake configure fetches the OpenXR loader (Apache-2.0) with FetchContent.
 Every change must keep these green:
 
 ```powershell
-.\build\bin\proxy_pose_selftest.exe
-.\build\bin\proxy_input_selftest.exe
+.\build\bin\camera_math_selftest.exe
+.\build\bin\native_arms_selftest.exe
+.\build\bin\native_spine_selftest.exe
+.\build\bin\native_legs_selftest.exe
+.\build\bin\native_turn_selftest.exe
+.\build\bin\native_hold_selftest.exe
+.\build\bin\native_posture_selftest.exe
+.\build\bin\native_climb_selftest.exe
+.\build\bin\native_horse_selftest.exe
+.\build\bin\native_sword_selftest.exe
 .\build\bin\native_draw_selftest.exe
+.\build\bin\native_drop_selftest.exe
 .\build\bin\highlight_selftest.exe
 .\build\bin\native_weight_selftest.exe
-.\build\bin\native_drop_selftest.exe
+.\build\bin\shadow_distance_selftest.exe
+.\build\bin\stick_shift_selftest.exe
+.\build\bin\proxy_input_selftest.exe
+.\build\bin\proxy_pose_selftest.exe
 ```
 
 and, in-game, the startup log lines:

@@ -14,12 +14,20 @@ physical steel, and a physical bow.
 one session, brightened and corrected to the headset's shape. One eye's view per
 frame, and the frame rate is far lower than in the headset.*
 
-> **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D and
-> Jin's real arms work on the development setup, but combat, menus and packaging
-> do not. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
+![Drawing the katana by hand, sticking it in the ground, dropping and pulling back both the katana and scabbard, and sliding the blade back in](assets/sword.gif)
+
+*The katana and scabbard, recorded from the game window on 2026-11-30, at normal
+speed. The four clips show drawing it, sticking it in the ground and pulling it out,
+dropping both and pulling them back, and sliding the blade in. They are from one
+session, brightened and corrected to the headset's shape, and show one eye's view.
+The scabbard's orange highlight is only drawn in the headset, so it is not here.*
+
+> **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D, Jin's
+> real arms, and drawing and handling the katana work on the development setup.
+> Combat, room scale, menus and packaging do not. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
 > tracked in [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
 
-**Working today** (checked in a headset on 2026-11-29: the pinned game build,
+**Working today** (checked in a headset on 2026-11-29 and 30: the pinned game build,
 Virtual Desktop's OpenXR runtime at 72 Hz and an RX 9070 XT; other headsets and
 runtimes are untested):
 
@@ -38,6 +46,19 @@ runtimes are untested):
   of him follows when you look more than 50 degrees away for half a second.
 - **Upright posture:** the game's running lean and sideways stance are removed on
   foot, and his body is kept centred under the camera. Your own lean bends his spine.
+- **Drawing the katana by hand:** hold the handle with the right grip and pull. The
+  curved blade follows your hands, and comes free after about 52 cm. Hold the
+  scabbard's mouth with the left grip to start sooner. Clicking the left stick then
+  pushes the hilt up, and the blade is free after about 43 cm. Slide it back in and let
+  go with at least 60% inside to put it away. An orange highlight shows where it goes.
+- **A katana with weight:** the blade trails your swings a little, but the handle stays
+  in your hand.
+- **Katana and scabbard as objects:** let go and they fall, or fly when thrown. The
+  scabbard comes off the hip. They lie along the ground or on water. Pull them back to
+  your hand from up to 2 m away. Fast travel gives them back.
+- **Sticking it in the ground:** thrown or dropped point first, the katana stays in the
+  ground. You can push it in by hand too. It lies down on water, rock and other hard
+  surfaces instead. It finds the ground with the game's own ray function.
 - **Riding:** the game's lean is removed in the saddle too. His spine keeps his
   shoulders under the camera, on slopes as well, while his hips and legs stay put.
 - **Backing up on the horse:** pull straight back to stop it, then keep holding to
@@ -66,7 +87,20 @@ runtimes are untested):
   between them. Jin and his horse are each drawn in one place for both. A full
   72 pairs per second needs about 144 fps. At 2560x1440 with the `-Stereo` graphics
   settings, a 20-second test averaged 151 fps and 71.5 pairs per second.
-- A small step looks the same as a lean, so Jin stays bent until you recenter. The
+- **The katana does no damage by hand yet.** Its buttons (X, Y and RB) are blocked while
+  you handle it by hand: X and Y while it is put away or dropped, and RB while you
+  hold it. Stealth kills and standoffs still need VR versions.
+- Hands, the blade and dropped items go through walls. Jin's fingers do not close
+  around the scabbard. The highlight is drawn over the image, so it shows through Jin.
+- Dropped items can lean too steeply, at up to 50 degrees, and do not move with what they
+  land on. After dying, the scabbard can be held in the wrong place. Only some surface
+  types have been seen in a test.
+- It can be hard to start sliding the blade in. In a sideways pull with the scabbard
+  held, Jin's right hand can be far from yours until the blade is free.
+- The bow is not built for VR. While it is out, a dropped katana shows on Jin's body.
+- Fast travel is recognised by the buttons pressed before it, which is provisional.
+- Room scale is not supported: Jin does not move when you walk around your room. A small
+  step looks the same as a lean, so he stays bent until you recenter. The
   neck pivot was fitted to one player (`neck_offset.txt` adjusts it).
 - Jin's hands can still stop short of the controllers at times. In the last session
   measured, a hand was more than 1 cm short in 2 of 82 readings, once by 24 cm.
@@ -108,8 +142,10 @@ runtimes are untested):
 
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
-- Weapons in hand, real sword and bow hits, blocking and parrying. Only early swing
-  and bow prototypes exist.
+- Room scale, which is the next step.
+- Real sword and bow hits, blocking and parrying. Only early swing and bow prototypes
+  exist.
+- Touching walls, people and Jin's armor, and gestures for sword styles.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
 - Foveated rendering, frame generation, FSR 4, an installer and long play tests.
 
@@ -118,12 +154,13 @@ runtimes are untested):
 This is a good moment to join: the architecture is written down, the probe and
 VR pipeline are proven, and the hard problems are well scoped.
 
-- **Reverse engineering:** collision queries, enemy hitboxes and the native damage
+- **Reverse engineering:** telling invisible walls from real ones with the game's rays,
+  enemy hitboxes and the native damage
   path, and a way to render a second view in the same game frame.
 - **D3D12 rendering:** a same-frame second eye, off-axis projection, depth capture
   and submission, per-eye upscalers.
 - **Animation/IK:** hip and leg tracking, arm reach, blending with the game's animations, and
-  weapons in hand. Jin's arms already use the drawn skeleton.
+  fingers that close around things. Jin's arms already use the drawn skeleton.
 - **QA:** scripted headset sessions, regression captures, patch-day validation.
 - **Docs:** keeping RE notes and the parity plan current.
 
@@ -168,7 +205,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 13 self-tests.
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 18 self-tests.
 All of them must pass:
 
 ```powershell
@@ -181,6 +218,11 @@ All of them must pass:
 .\build\bin\native_posture_selftest.exe
 .\build\bin\native_climb_selftest.exe
 .\build\bin\native_horse_selftest.exe
+.\build\bin\native_sword_selftest.exe
+.\build\bin\native_draw_selftest.exe
+.\build\bin\native_drop_selftest.exe
+.\build\bin\highlight_selftest.exe
+.\build\bin\native_weight_selftest.exe
 .\build\bin\shadow_distance_selftest.exe
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
@@ -217,7 +259,10 @@ install.
 | Left stick click | L3 (run, gallop) |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
-| Triggers / grips | LT, RT / LB, RB |
+| Triggers | LT, RT |
+| Right grip | Hold it to draw and keep hold of the katana. Let go to drop, throw or put it away. Near a dropped katana, pulls it to your hand. Otherwise RB |
+| Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
+| Left stick click, with the scabbard held | Push the hilt up with your thumb |
 
 ### Live settings
 
@@ -252,11 +297,23 @@ second, with no restart. Delete a file to return to the default.
 | `shadow_distance.txt` | How many times further the sun's shadows reach, `0.5` to `4` (default `2`; `1` is the game's own) |
 | `grass_detail.txt` | How many times further the detailed grass reaches, `1` to `4` (default `4`; `1` is the game's own) |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
+| `no_sword_draw.txt` | Give the sword and its buttons back to the game |
+| `no_sword_hold.txt` | Leave what he holds where the game puts it |
+| `no_sword_turn.txt` | Keep the katana and scabbard the way the game turns them |
+| `sword_curve.txt` | `<radius> <level>`: the blade's curve in cm (default `600 16`; `0` is straight) |
+| `sword_weight.txt` | The blade's weight, `0` (off) to `2` (default `1`) |
+| `force_pull_speed.txt` | How fast dropped items come to your hand, `20` to `1000` cm/s (default `290`) |
+| `realistic_grab.txt` | Pick things up only within 45 cm, with no force pull |
+| `no_highlight.txt` | Never light up the scabbard |
+| `no_ground_rays.txt` | Land dropped items level, at the height of Jin's feet |
+| `no_blade_stick.txt` | Never stick the katana in the ground |
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
 
 Other trigger files in the source are diagnostics.
+[docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md) lists what a future launcher
+should offer.
 
 ## Repository layout
 
@@ -284,8 +341,8 @@ res/            default ini
 |---|---|---|
 | **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
 | **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 6DoF and stereo work (eyes one frame apart); no VR HUD |
-| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and body follow the player, and climbs are left to the game; no holsters or foot tracking |
-| **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ prototype sweep only |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and body follow the player, and climbs are left to the game. The scabbard is on a holster; no room scale or foot tracking |
+| **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ the katana is drawn, thrown and put away by hand; hits are a prototype sweep only |
 | **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
 | **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |
 

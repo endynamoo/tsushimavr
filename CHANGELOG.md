@@ -88,9 +88,12 @@ has releases.
   scabbard held, Jin's right hand can be about 60 cm from the player's in a sideways
   pull, until the blade is free. Jin's fingers do not close
   around the scabbard. After dying, the scabbard can be held in the wrong
-  place. Dropped things go through walls, and do not move with what they landed on.
+  place. Dropped things can lean too steeply (up to 50 degrees) near walls and
+  rocks. They go through walls, and do not move with what they landed on.
   While the bow is out, a dropped katana shows on his hip (it
   cannot be drawn from there).
+- **README:** a GIF of the katana and scabbard (`assets/sword.gif`), and the sword's
+  features, controls, settings and known problems.
 - **Settings for the launcher:** [LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md) lists
   every setting, and the adjusted values that need one.
 - **Hardware watch:** `write=1` in `hw.trigger` logs every write with the functions that
