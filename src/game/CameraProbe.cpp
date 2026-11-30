@@ -1417,7 +1417,8 @@ bool ShowFallenScabbard(const float root[16], const float scabbard[16],
     }
     std::memcpy(draw->scabbard, local, sizeof(local));
     draw->moved = true;
-    if (draw->state == nativedraw::State::Sheathed) {
+    if (draw->state == nativedraw::State::Sheathed ||
+        draw->state == nativedraw::State::Stored) {
         std::memcpy(draw->sword, local, sizeof(local));
     }
     return true;
@@ -2233,8 +2234,8 @@ void PlaceSword(uintptr_t joints, const float scabbard[16],
         if (tick - lastLog >= 1000 && logged.compare_exchange_strong(lastLog, tick)) {
             Log("draw: scabbard in the hand, moved %.1f cm to the drawn one", size);
         }
-        const bool inside = draw.state == nativedraw::State::Sliding ||
-                            draw.state == nativedraw::State::Sheathed;
+        // Also while the last of the blade leaves it, on its way to his hand.
+        const bool inside = draw.state != nativedraw::State::Dropped && draw.place > 0.0f;
         for (int i = 0; i < 3 && size < 60.0f; ++i) {
             moved[1][12 + i] += shift[i];
             moved[0][12 + i] += inside ? shift[i] : 0.0f;
@@ -2289,7 +2290,8 @@ void PullItems(uintptr_t job, uintptr_t joints, nativedraw::State state) {
             nativesword::Carry(place, root, kIdentity, model)) {
             WriteJoint(joints, nativedraw::kScabbard, model);
             WriteJoint(joints, nativesword::kProps[1], model);
-            if (state == nativedraw::State::Sheathed) {
+            if (state == nativedraw::State::Sheathed ||
+                state == nativedraw::State::Stored) {
                 WriteJoint(joints, sword, model);
             }
         }
@@ -2372,7 +2374,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             draw.state = out          ? nativedraw::State::Held
                          : drawn == 1 ? nativedraw::State::Sheathed
                                       : nativedraw::State::Stored;
-            draw.place = !out && drawn == 1 ? 1.0f : 0.0f;
+            draw.place = !out ? 1.0f : 0.0f;
             float root[16]{};
             if (ReadFloats(job, root, 16)) {
                 ShowFallen(root, scabbard, &draw);  // or where it fell
