@@ -39,6 +39,17 @@ desktop.ini
 # Scan dumps and captures
 captures/
 scan*.txt
+bone_rel*.txt
+tools/bone_map.json
+tools/palette_dump_*.json
+*.pkl
+*.npy
+*.dmp
+
+# Local dev files: scripts and notes for one computer
+tools/blender/
+docs/VR-DEVELOPMENT.md
+.claude/
 
 # Local agent skills (kept out of the public repo)
 skills/**/SKILL.md
