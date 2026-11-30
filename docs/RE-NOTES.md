@@ -129,6 +129,61 @@ hooked on the second swapchain and recurses; 14 of 19 crash dumps show that loop
 [live]. Hook DXGI Present inline instead. Recreating the swapchain in game has not
 been retested since the change.
 
+### Horse
+
+Jin's mount is at pawn `+0xAE8`, and null on foot. The horse's vtable is `+0x125E700`.
+Its root and matrices are at the same offsets as Jin's, and it has 122 joints [live].
+`src/game/NativeHorse.h` has the joint map, from 560 samples of one horse.
+
+Jin turns and moves with the **drawn** horse: in a backup, with the drawn horse more
+than 30 cm away from the game's, he was 12 cm from the drawn saddle on average and
+117 cm from the game's [live]. So his speed is not the game horse's speed.
+
+### Sun shadows and grass
+
+| What | Where | Value |
+|---|---|---|
+| `CSM1_SHADOW_DISTANCE` | `+0x339E278` | 3000 cm [live] |
+| `CSM2_SHADOW_DISTANCE` | `+0x1498844` | 25000 in the exe [static], 20000 in play [live] |
+| `CSM3_SHADOW_DISTANCE` | `+0x1498848` | 10000 cm [live] |
+| `CSM1_RAIN_SHADOW_DISTANCE` | `+0x339E2B0` | 40 [live] |
+
+The game changes CSM2 itself [live]. It is used as the end of a range from 0, and two
+of the readers work out 90% of it [static]. Doubling it makes far shadows reach
+further, and near ones blurrier at shadow quality 2 [screen]. CSM3 is used to build a
+box for some shadow passes [static], so it was not changed. The quality setting is at
+settings `+0x58`, the value checked by "Changed shadow resolution" [static].
+
+Grass blades have 15 or 7 points, with 124 or 136 blades in a batch (tables at
+`+0x113A930` and `+0x113A938`). `+0x79882E` picks the detail level of each tile, and
+changes to 7 points past 1250 cm times a scale that was not traced. `+0x79A02B` gives
+the shader a range of 1000 to 1250 as well, and one of 500 to 2500 [static]. The
+point counts are not among the values it was seen to give the shader, so they are
+probably built into it. Moving the first two together (hooks at `+0x798863` and
+`+0x79A0C2`) keeps detailed grass further away [screen].
+
+### Carried objects
+
+Jin's carried objects are separate from his skeleton, with vtable `+0x11F6C90`. Each
+has its root matrix at `+0x150` and **the joint it is attached to at `+0xF0`** (32-bit).
+That number matched the recorded place in every stored and drawn sample. The objects
+follow the pose after the mod's edits [live].
+
+- **Sword:** joint 592 when stored, 637 when drawn [live]. Putting 637 back in his
+  edited right hand puts the sword there, at the game's own angle [screen].
+- **Scabbard (probably):** 592, and 639 for about two seconds in one recording [live].
+  A second pair on joint 594 may be the tanto and its sheath.
+- While stored, +Z of joint 592 points back and about 28 degrees down, along the
+  scabbard. The sword's box runs from -23.7 cm (handle) to +85.6 cm (tip) on Z [live].
+- Jin's `+0x9C8` leads to a block with the list of objects (from `+0x1E8`, 16 bytes
+  each). Its `+0x2B8` is the drawn sword, or 0 [live].
+- LB draws without a swing. X and Y draw and swing. The joint changes within about
+  1/60 s of the press. Holding D-pad right for 0.8 to 1.1 s puts the sword away, and
+  the joint changes back 2.5 to 3 s after the press starts [live].
+
+**Not settled:** the enemy notes below say that actor `+0x9C8` leads to a 12-slot
+target ring. Both may be right for different kinds of actor, but that was not checked.
+
 ### Settings
 
 `+0x462260` applies the quality presets; case 5 sets the highest values. The
@@ -156,8 +211,8 @@ was not reproduced and may have been user error, so nothing was changed.
 - **FSR 4:** AMD's per-process record listed only FSR 3 (`1.0.1.41314`) in the seven
   sessions checked, although the driver's `amdxcffx64.dll` was loaded [live]. The
   driver-side switch, native AA versus upscaling, and the ASI loader are unchecked.
-- **Separate gear objects** (vtable `+0x11F6C90`) exist near Jin [live]. Weapon
-  sockets have not been identified.
+- **Weapon sockets:** the sword's joints are known (see "Carried objects"). The bow's
+  and the other objects' are not.
 
 ## Probe (tsushimavr.asi) — what it observes
 
@@ -448,7 +503,7 @@ names and sources:
 | `dmgstepcurhp` | **float at actor `+0x1974`** (type gate below) |
 | `dmgstepcurblkp` | actor `+0x1980` |
 | `fKill` | `module+0x850460` lethal test |
-| `dmgab` | actor `+0x9C8` -> 12-slot target ring (see below) |
+| `dmgab` | actor `+0x9C8` -> 12-slot target ring (see below; not settled, see "Carried objects") |
 
 ### Health fields (build v1053.9.0623.1807)
 

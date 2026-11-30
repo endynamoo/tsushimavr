@@ -118,7 +118,7 @@ runtimes are untested):
 This is a good moment to join: the architecture is written down, the probe and
 VR pipeline are proven, and the hard problems are well scoped.
 
-- **Reverse engineering:** weapon sockets, enemy hitboxes and the native damage
+- **Reverse engineering:** collision queries, enemy hitboxes and the native damage
   path, and a way to render a second view in the same game frame.
 - **D3D12 rendering:** a same-frame second eye, off-axis projection, depth capture
   and submission, per-eye upscalers.

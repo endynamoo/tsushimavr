@@ -1,5 +1,9 @@
 # Alpha complete — 2026-11-21
 
+> **A record of 2026-11-21, not the current state.** Much of it has been replaced
+> since then, including the cyan and green debug body. See "Working today" in the
+> [README](../README.md) and the [changelog](../CHANGELOG.md).
+
 Alpha is complete as a **VR systems prototype**: every alpha subsystem exists and
 has in-build evidence. The remaining product-level work (first-person body and
 equipment, game-side weapon damage, full combat, in-game training ground) is

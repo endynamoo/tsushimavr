@@ -38,7 +38,7 @@ xr: submit result=0 layer=projection count=1 views=2 quad=0
     pose/FOV valid=11 rect=2688x2880,2688x2880 slices=1,1
 ```
 
-Use `Check()` or equivalent numeric logging, and inspect the actual structs with an OpenXR API layer. The reference API layer already records projection/quad counts, poses, FOVs, rectangles and array indices (`C:/Users/corte/Projects/_refs/cyberpunk-vr-port/tools/xr_probe/layer.cpp:886-982`).
+Use `Check()` or equivalent numeric logging, and inspect the actual structs with an OpenXR API layer. The reference API layer already records projection/quad counts, poses, FOVs, rectangles and array indices (`cyberpunk-vr-port/tools/xr_probe/layer.cpp:886-982`).
 
 - Non-success, especially layer/pose/swapchain validation errors: this hypothesis is confirmed; debug the dumped values, not Virtual Desktop settings.
 - Sixty consecutive `XR_SUCCESS` frames with one two-view projection and zero quads: rejection is ruled out; proceed to 1.2.
@@ -410,5 +410,5 @@ Rules:
 ## Reference notes
 
 - This repository already specifies the correct root/calibration policy: `docs/PROXY-BODY-PLAN.md:481-526` and `docs/IK-BODY-DESIGN.md:362-448`.
-- Cyberpunk's body solve uses absolute/reference targets and explicitly avoids accumulating a second body displacement (`C:/Users/corte/Projects/_refs/cyberpunk-vr-port/src/Anim/CharacterRig.cpp:3837-3868`), and distinguishes camera axes from skull-bone axes (`3947-3950`).
+- Cyberpunk's body solve uses absolute/reference targets and explicitly avoids accumulating a second body displacement (`cyberpunk-vr-port/src/Anim/CharacterRig.cpp:3837-3868`), and distinguishes camera axes from skull-bone axes (`3947-3950`).
 - Its OpenXR path checks the actual `xrEndFrame` result and invalidates cached submission state on failure (`src/Runtimes/OpenXRFrameLoop.cpp:2972-3004`). That is the missing evidence in the current rectangle diagnosis.
