@@ -1,0 +1,33 @@
+#pragma once
+
+#include <cstdint>
+
+// Room scale: moves Jin's real position. The logic is in RoomFollow.h.
+//
+// The game works out his next position (+0x220), and +0x93F600 copies it over his current
+// one (+0x120). The move is added to the next position just before that copy. It never
+// changes his height: the game keeps him on the ground, and pushes him out of walls.
+namespace tsv::roommove {
+
+// base: the game's image. If the game's code is not as expected, nothing is ever moved.
+void Install(uintptr_t base);
+void Remove();
+bool Ready();
+
+// Jin, or 0. The hook runs for other objects too, and leaves them alone.
+void SetJin(uintptr_t pawn);
+
+// How far he still has to go (cm in the world, X and Y), or zero. Without a new one, it
+// stops after 0.1 s.
+void Ask(const float left[2]);
+
+struct State {
+    double total[2];  // how far he has really been moved, without what the game undid
+    float added;      // cm, ever
+    float pushed;     // cm of that the game undid
+    bool blocked;     // by a wall
+    uint32_t thread;
+};
+State Read();
+
+}  // namespace tsv::roommove

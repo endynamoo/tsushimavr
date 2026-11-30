@@ -685,3 +685,17 @@ bool Ray(world, start, end, filter, hit, normal, object, part, fraction)   +0x59
   his matrix (`+0x93F8D0`). His own data had points above and below his feet at `+0xEB0`
   and `+0xEC0`. A write watch on those found `+0x9C1F10`, which led to the rays [live]. The
   `file.cpp:line` labels in the exe did not help.
+
+## Moving Jin (2026-11-30)
+
+- `+0x93F600` checks the next position at `+0x220`. If it is valid, it copies it over the
+  current one at `+0x120`, and `+0x200` and `+0x210` over `+0x1E0` and `+0x1F0` [static].
+  `+0x93F8D0` then updates the matrix at `+0x150` [live].
+- The mod hooks `+0x93F765`, after the checks and before the copy (`rbx` is the object,
+  bytes `0F 10 83 20 02 00 00`). It adds to X and Y of the next position, for Jin only.
+- In the first four of six 50 cm moves, he moved 49.9 to 50.1 cm and stayed there for at
+  least 2 s. The game's own movement along them was 0.0 cm. The mod never changes his
+  height, but it changed by 1 to 10 cm, so the game adjusts it [live]. In the sixth, the game
+  moved him 48 cm back. The player saw a wall stop him [screen], probably in that one.
+- With room scale, the camera update and this copy were on the same thread in all 36 log
+  lines. In the 60 readings while he rode, it did not move him [live].
