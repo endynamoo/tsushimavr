@@ -6,8 +6,8 @@
 // toward the tip, and the handle is toward -Z (cm, see "Carried objects" in RE-NOTES.md).
 // Hands are measured in that joint's frame, so walking or turning is not a pull.
 //
-// The player's choices: the blade follows both hands exactly, and is free after 70% of
-// its length, or 60% once the left stick click has pushed the hilt up. Holding the
+// The player's choices: the blade follows both hands exactly, and is free after 60% of
+// its length, or 50% once the left stick click has pushed the hilt up. Holding the
 // scabbard makes it start sooner, and the scabbard only moves while it is held. The sword
 // goes back by sliding the blade in with the right grip held, and letting go of it with
 // most of the blade inside. Letting go of the right grip anywhere else drops it, and it
@@ -43,12 +43,12 @@ inline constexpr uint32_t kScabbard = 592;
 // Where the wrists were when the player took hold (headset, 2026-11-30). The right one was
 // within 3 cm of this three times. The left one varied by 17 cm along the scabbard.
 inline constexpr float kGrab[2][3] = {{8.0f, -10.0f, 10.0f}, {-3.0f, -6.0f, 1.0f}};
-inline constexpr float kReach[2] = {22.0f, 18.0f};
+inline constexpr float kReach[2] = {24.2f, 19.8f};
 inline constexpr float kClear = 86.0f;      // the blade's length past the mouth
-inline constexpr float kFree = 0.7f * kClear;       // the pull that frees it
-inline constexpr float kFreeThumb = 0.6f * kClear;  // after the thumb push
-inline constexpr float kStartHeld = 3.0f;   // pull that starts a draw, scabbard held
-inline constexpr float kStartAlone = 10.0f;
+inline constexpr float kFree = 0.6f * kClear;       // the pull that frees it
+inline constexpr float kFreeThumb = 0.5f * kClear;  // after the thumb push
+inline constexpr float kStartHeld = 2.7f;   // pull that starts a draw, scabbard held
+inline constexpr float kStartAlone = 9.0f;
 inline constexpr float kThumb = 8.0f;       // how far the thumb pushes the hilt up
 inline constexpr float kHip = 25.0f;        // let go further away than this, it falls
 inline constexpr float kSwivel = 0.61f;     // rad (35 degrees) it may turn on the hip
@@ -56,7 +56,8 @@ inline constexpr float kSwivelTime = 0.06f;  // s (0.12 was too slow)
 inline constexpr float kSwivelFollow = 0.04f;
 inline constexpr float kOutside = kClear + 2.0f;  // the whole blade is out
 inline constexpr float kLineUp = 0.3f;      // s to line up before it goes in
-inline constexpr float kLeave = 0.4f;       // s from free to in his hand
+inline constexpr float kLeave = 0.36f;      // s from free to in his hand
+inline constexpr float kSlideOut = 0.58f;   // of that, for the rest of the blade to come out
 inline constexpr float kDeep = 0.4f * kClear;  // at most this much out: let go to sheathe
 
 // The game puts a drawn sword away by itself when it was not used for 15 s (measured: it
@@ -405,7 +406,7 @@ public:
         } else if (state_ == State::Held && leave_ < 1.0f) {
             leave_ = std::fmin(1.0f, leave_ + in.dt / kLeave);
             travel_ = leftAt_ + (std::fmax(kOutside, leftAt_) - leftAt_) *
-                                    SmoothStep(0.0f, 0.5f, leave_);
+                                    SmoothStep(0.0f, kSlideOut, leave_);
         } else {
             travel_ *= back;
         }
@@ -416,7 +417,7 @@ public:
         } else if (state_ == State::Sheathed) {
             place_ = 1.0f;
         } else if (state_ == State::Held) {  // once it is out, and gently
-            place_ = leave_ < 1.0f ? 1.0f - SmoothStep(0.5f, 1.0f, leave_) : 0.0f;
+            place_ = leave_ < 1.0f ? 1.0f - SmoothStep(kSlideOut, 1.0f, leave_) : 0.0f;
         } else {
             // The game has it in the scabbard. Its joint in the hand is put there too: the
             // game moves the sword to that joint the moment it draws it, which would show
@@ -640,8 +641,15 @@ private:
             return depth_ = std::fmax(0.0f, entered_ - (right_[2] - from_));
         }
         const float size = Length(pulled);
-        // Any direction counts in full, except sideways or further in.
-        return size > 1.0e-3f ? size * SmoothStep(0.0f, 0.3f, -pulled[2] / size) : 0.0f;
+        if (!(size > 1.0e-3f)) {
+            return 0.0f;
+        }
+        // Pushing it further in never counts. A small move to the side does not either,
+        // so that it cannot start a draw. A longer pull counts in full in any direction
+        // away from the scabbard: it used not to, and in the headset the hands were
+        // 82 cm further apart, 91 degrees off, while the sword did not move at all.
+        const float from = -0.6f * SmoothStep(5.0f, 20.0f, size);
+        return size * SmoothStep(from, from + 0.3f, -pulled[2] / size);
     }
 
     void Take(int side) {

@@ -46,6 +46,7 @@
 #include "game/NativeDraw.h"
 #include "game/NativeDrop.h"
 #include "game/NativeSword.h"
+#include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
 #include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
@@ -480,6 +481,7 @@ std::atomic<float> g_swordLevel{nativedraw::kLevel};  // its second number, cm
 std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
+std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
@@ -2303,6 +2305,55 @@ void PullItems(uintptr_t job, uintptr_t joints, nativedraw::State state) {
     }
 }
 
+// Lets the blade trail behind the hand, as if it had weight (see NativeWeight.h). Only
+// what is shown: g_blade already has where the sword really is, for everything else.
+void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
+                const nativedraw::SwordDraw::Output& draw) {
+    static std::mutex mutex;
+    static nativeweight::Blade blade;
+    static LARGE_INTEGER lastTime{};
+    static uint64_t logged = 0;
+    static float most = 0.0f;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    lastTime = time;
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const uint32_t sword = nativesword::kProps[0];
+    float root[16]{}, joint[16]{}, world[16]{}, shown[16]{}, model[16]{};
+    if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
+        !ReadFloats(joints + sword * 0x40, joint, 16) || !nativesword::Rigid(joint)) {
+        blade = nativeweight::Blade();
+        return;
+    }
+    bool pulled = false;
+    {
+        std::lock_guard other(g_bladeMutex);
+        pulled = g_forcePull.active();
+    }
+    // Not on its way to or from the scabbard, or to the hand, or near the scabbard.
+    const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled;
+    nativedraw::Compose(joint, root, world);
+    const bool moved = blade.Update(world, frame.turn,
+                                    g_swordWeight.load(std::memory_order_relaxed), on, dt, shown);
+    if (moved && nativesword::Carry(shown, root, kIdentity, model)) {
+        WriteJoint(joints, sword, model);
+    }
+    most = std::fmax(most, moved ? blade.trail() : 0.0f);
+    const uint64_t now = GetTickCount64();
+    if (now - logged >= 2000) {
+        if (most > 0.035f) {
+            Log("weight: trailed up to %.1f deg (weight %.2f)", most * 57.2957795f,
+                g_swordWeight.load(std::memory_order_relaxed));
+        }
+        logged = now;
+        most = 0.0f;
+    }
+}
+
 // Lights up the scabbard when the player is trying to put the sword away. Keeps where it
 // was drawn, in the world, for the camera update of the same image. Last of all: anything
 // else may still move the scabbard.
@@ -2441,6 +2492,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     PlaceSword(joints, scabbard, draw);
     if (draw.state != nativedraw::State::Unknown) {
         PullItems(job, joints, draw.state);
+    }
+    if (draw.state == nativedraw::State::Held) {
+        WeighBlade(job, joints, frame, draw);  // the last change to the sword
     }
     LightScabbard(job, joints, draw);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
@@ -4528,6 +4582,18 @@ void ControlThread() {
             const float oldLevel = g_swordLevel.exchange(level);
             if (g_swordCurve.exchange(radius) != radius || oldLevel != level) {
                 Log("draw: blade curve %.0f cm, level at %.0f cm", radius, level);
+            }
+        }
+        // sword_weight.txt: 0 (off) to 2. Without a number, it is 1.
+        {
+            float weight = 1.0f;
+            std::ifstream file(g_dir + L"sword_weight.txt");
+            if (!(file >> weight)) {
+                weight = 1.0f;
+            }
+            weight = nativeweight::ValidWeight(weight);
+            if (g_swordWeight.exchange(weight) != weight) {
+                Log("weight: %.2f", weight);
             }
         }
         // no_highlight.txt never lights up the scabbard.

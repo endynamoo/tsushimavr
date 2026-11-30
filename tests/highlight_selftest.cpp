@@ -6,6 +6,7 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -58,6 +59,13 @@ void TestProject() {
     Check("project: the corner is at the edges",
           Close(out.point[0][0], out.aspect, 1e-4f) && Close(out.point[0][1], 1, 1e-4f));
     Check("project: the size", Close(out.point[0][2], glow::kRadius / 100.0f, 1e-5f));
+    // Half the width of Jin's scabbard in its box is 2.5 cm, with its fittings.
+    Check("project: no thicker than the scabbard", glow::kRadius <= 2.5f);
+    bool fades = out.point[0][3] == 1.0f;
+    for (int i = 1; i < glow::kPoints; ++i) {
+        fades = fades && out.point[i][3] < out.point[i - 1][3] + 1e-6f && out.point[i][3] > 0.0f;
+    }
+    Check("project: brightest at the mouth, and never gone", fades);
 
     Check("project: nothing behind him",
           !glow::Project(LineAt(-100, 0, 0, 1, 0), kCamera, 1.2f, 1.0f, &out) &&
@@ -67,13 +75,13 @@ void TestProject() {
         half.point[i][0] = -50.0f;
     }
     Check("project: only the part in front",
-          glow::Project(half, kCamera, 1.2f, 1.0f, &out) && out.point[3][3] == 1.0f &&
+          glow::Project(half, kCamera, 1.2f, 1.0f, &out) && out.point[3][3] > 0.0f &&
               out.point[4][3] == 0.0f);
     glow::Line bad = LineAt(100, 0, 0, 1, 0);
     bad.point[2][1] = std::numeric_limits<float>::quiet_NaN();
     Check("project: an unreadable point is left out",
           glow::Project(bad, kCamera, 1.2f, 1.0f, &out) && out.point[2][3] == 0.0f &&
-              out.point[1][3] == 1.0f);
+              out.point[1][3] > 0.0f);
     glow::Line off = LineAt(100, 0, 0, 1, 0);
     off.strength = 0.0f;
     Check("project: off is off", !glow::Project(off, kCamera, 1.2f, 1.0f, &out));
@@ -298,7 +306,10 @@ void TestDraw() {
         };
         // (0.32, 0.32) is the middle of the line. Row 0 is the top of the image.
         const uint8_t* on = pixel(128 + 41, 127 - 41);
-        Check("draw: orange on the line", on[0] > 60 && on[0] > on[1] && on[2] < 250);
+        const uint8_t* mouthPixel = pixel(128 + 3, 127 - 3);
+        Check("draw: orange at the mouth", mouthPixel[0] > 20 && mouthPixel[0] > mouthPixel[1] &&
+                                               mouthPixel[2] < 250);
+        Check("draw: and still lit half way along", !plain(on) && on[0] > on[1]);
         Check("draw: not its mirror images", plain(pixel(128 - 41, 127 - 41)) &&
                                                  plain(pixel(128 + 41, 127 + 41)) &&
                                                  plain(pixel(128 - 41, 127 + 41)));
@@ -313,16 +324,40 @@ void TestDraw() {
                     continue;
                 }
                 ++changed;
-                // The line is x = y, from 0 to 0.64. The glow ends at 2.5 radiuses.
+                // The line is x = y, from 0 to 0.64. It wraps the scabbard, and its soft
+                // edge ends at 1.5 radiuses (it was 2.5, and too big).
                 const float u = (x + 0.5f) / 128.0f - 1.0f, v = 1.0f - (y + 0.5f) / 128.0f;
                 const float t = std::fmax(0.0f, std::fmin(0.64f, (u + v) / 2.0f));
-                wrong += std::hypot(u - t, v - t) > 2.5f * glow::kRadius / 100.0f + 0.02f;
+                wrong += std::hypot(u - t, v - t) > 1.5f * glow::kRadius / 100.0f + 0.01f;
                 wrong += p[3] != 255;  // the image's own alpha has to stay
             }
         }
         std::printf("  draw: %d of %d pixels changed, %d of them wrong\n", changed,
                     static_cast<int>(kWidth * kHeight), wrong);
-        Check("draw: a thin band only", changed > 500 && changed < 12000);
+        Check("draw: a thin band only", changed > 200 && changed < 1600);
+        // Brightest at the mouth (the first point), then fading along the scabbard, and
+        // never hiding what is under it. Blue is what shows through.
+        const auto strongest = [&pixel](float along) {
+            int most = 0;
+            const int cx = static_cast<int>(128.0f + along * 128.0f);
+            const int cy = static_cast<int>(127.0f - along * 128.0f);
+            for (int dy = -5; dy <= 5; ++dy) {
+                for (int dx = -5; dx <= 5; ++dx) {
+                    most = std::max(most, static_cast<int>(pixel(cx + dx, cy + dy)[0]));
+                }
+            }
+            return most;
+        };
+        const int mouth = strongest(0.03f), middle = strongest(0.32f), tip = strongest(0.60f);
+        int leastBlue = 255;
+        for (size_t i = 0; i + 3 < image.size(); i += 4) {
+            leastBlue = std::min(leastBlue, static_cast<int>(image[i + 2]));
+        }
+        std::printf("  draw: red %d at the mouth, %d in the middle, %d at the tip; blue %d or "
+                    "more\n", mouth, middle, tip, leastBlue);
+        Check("draw: brightest at the mouth", mouth > 1.4f * middle && middle >= tip);
+        Check("draw: still there along the scabbard", tip > 10);
+        Check("draw: never hides what is under it", leastBlue > 110);
         Check("draw: only near the line, and opaque", wrong == 0);
 
         glow::Glow off = glow;

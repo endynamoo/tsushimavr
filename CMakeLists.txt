@@ -310,6 +310,17 @@ set_target_properties(highlight_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the weight of the blade (header only). Run:
+#   build\bin\native_weight_selftest.exe
+add_executable(native_weight_selftest tests/native_weight_selftest.cpp)
+target_include_directories(native_weight_selftest PRIVATE src)
+target_compile_options(native_weight_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(native_weight_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sun shadow distance (header only). Run:
 #   build\bin\shadow_distance_selftest.exe
 add_executable(shadow_distance_selftest tests/shadow_distance_selftest.cpp)

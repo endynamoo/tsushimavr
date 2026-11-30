@@ -193,11 +193,11 @@ void TestTwoHands() {
     p.Run(300);
     Check("two hands: the sword follows exactly", Near(p.out.travel, 5.0f, 0.05f));
     Check("two hands: straight", Near(p.out.sword[10], 1.0f) && Near(p.out.sword[14], -5.0f, 0.05f));
-    p.Move(1, -30.0f, 400);
+    p.Move(1, -22.0f, 400);
     p.Move(0, 20.0f, 300);
     p.Run(300);
-    Check("two hands: both follow", Near(p.out.travel, 55.0f, 0.05f) && Near(p.out.back, 20.0f, 0.05f));
-    Check("two hands: they add up", Near(p.out.pull, 55.0f, 0.05f) && p.out.state == State::Sliding);
+    Check("two hands: both follow", Near(p.out.travel, 47.0f, 0.05f) && Near(p.out.back, 20.0f, 0.05f));
+    Check("two hands: they add up", Near(p.out.pull, 47.0f, 0.05f) && p.out.state == State::Sliding);
     float handle[3];
     ToModel(kGrab[1], p.out.sword, handle);
     Check("two hands: anchored on the handle",
@@ -206,9 +206,9 @@ void TestTwoHands() {
     Check("two hands: the scabbard went with the hand", Near(p.out.scabbard[14], 20.0f, 0.05f));
     Check("two hands: in the scabbard until clear", p.out.place == 1.0f);
     p.Move(1, -3.0f, 50);
-    Check("two hands: 58 cm is not out", p.out.state == State::Sliding);
+    Check("two hands: 50 cm is not out", p.out.state == State::Sliding);
     p.Move(1, -4.0f, 50);
-    Check("two hands: out at 70%", p.out.state == State::Held && !p.out.hold[1]);
+    Check("two hands: out at 60%", p.out.state == State::Held && !p.out.hold[1]);
     Check("two hands: the left hand keeps the scabbard", p.out.hold[0]);
     float lastPlace = p.out.place, change = 0.0f, biggest = 0.0f;
     Check("two hands: starts to leave from the scabbard", lastPlace > 0.99f);
@@ -1604,7 +1604,7 @@ void TestSwivel() {
         Player p;  // let go in the middle, it turns back with the sword
         p.in.grip[1] = true;
         p.Run(50);
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < 48; ++i) {
             p.in.at[1][1] -= 0.6f;
             p.in.at[1][2] -= 0.6f;
             p.Once();
@@ -1651,7 +1651,7 @@ void TestSideways() {
                     apart += d * d;
                 }
                 turned = std::fmax(turned, std::acos(std::fmin(1.0f, dot)) * 57.3f);
-                gap = std::fmax(gap, i > 60 ? std::sqrt(apart) : 0.0f);
+                gap = std::fmax(gap, i > 15 ? std::sqrt(apart) : 0.0f);
             }
         }
         Check("sideways: comes out", p.out.state == State::Held);
@@ -1666,14 +1666,49 @@ void TestSideways() {
         std::printf("  sideways, %s: turned up to %.1f degrees a frame, hand up to %.1f cm off\n",
                     both ? "both hands" : "one hand", turned, gap);
     }
-    Player p;  // straight across the scabbard is not a pull
-    p.in.grip[1] = true;
-    p.Run(50);
-    for (int i = 0; i < 50; ++i) {
-        p.in.at[1][1] -= 1.0f;
-        p.Once();
+    // It used to ignore a pull to the side. In the headset, the hands were 82 cm further
+    // apart, 91 degrees off, and none of it counted: the sword felt stuck.
+    for (const bool both : {false, true}) {
+        for (int way = 0; way < 12; ++way) {
+            for (const float off : {60.0f, 80.0f, 91.0f, 100.0f}) {  // degrees
+                Player p;
+                p.in.grip[0] = both;
+                p.in.grip[1] = true;
+                p.Run(100);
+                const float a = 0.5235988f * way, t = off * 0.0174533f;
+                float last = 0.0f, backward = 0.0f, jump = 0.0f;
+                for (int i = 0; i < 82 && p.out.state != State::Held; ++i) {
+                    p.in.at[1][0] += std::sin(t) * std::cos(a);
+                    p.in.at[1][1] += std::sin(t) * std::sin(a);
+                    p.in.at[1][2] -= std::cos(t);
+                    p.Once();
+                    if (p.out.state != State::Held) {
+                        backward = std::fmax(backward, last - p.out.pull);
+                        jump = std::fmax(jump, p.out.pull - last);
+                        last = p.out.pull;
+                    }
+                }
+                Check("not stuck: any pull away from the scabbard frees it",
+                      p.out.state == State::Held);
+                Check("not stuck: pulling further never counts as less", backward < 0.05f);
+                Check("not stuck: and does not jump", jump < 6.0f);
+            }
+        }
     }
-    Check("sideways: across is not a pull", p.drawPresses == 0 && p.out.pull < 0.1f);
+    for (const float off : {90.0f, 180.0f}) {
+        Player p;  // a small move to the side is not a draw, and nor is pushing it in
+        p.in.grip[1] = true;
+        p.Run(50);
+        const float t = off * 0.0174533f;
+        const int cm = off > 100.0f ? 50 : 5;
+        for (int i = 0; i < cm; ++i) {
+            p.in.at[1][1] -= std::sin(t);
+            p.in.at[1][2] -= std::cos(t);
+            p.Once();
+        }
+        Check("not stuck: not by accident, or by pushing it in",
+              p.drawPresses == 0 && p.out.pull < 0.5f);
+    }
 }
 
 // Letting go of the scabbard in the middle of a draw must not make the pull jump.
@@ -1681,8 +1716,8 @@ void TestDropScabbard() {
     Player p;
     p.in.grip[0] = p.in.grip[1] = true;
     p.Run(50);
-    p.Move(1, -30.0f, 300);
-    p.Move(0, 25.0f, 300);
+    p.Move(1, -25.0f, 300);
+    p.Move(0, 22.0f, 300);
     p.Run(300);
     const float before = p.out.travel;
     p.in.grip[0] = false;
@@ -1692,8 +1727,8 @@ void TestDropScabbard() {
         most = std::fmax(most, std::fabs(p.out.travel - last));
         last = p.out.travel;
     }
-    Check("scabbard let go: was both", Near(before, 55.0f, 0.1f));
-    Check("scabbard let go: no jump", most < 6.0f && Near(last, 30.0f, 0.2f));
+    Check("scabbard let go: was both", Near(before, 47.0f, 0.1f));
+    Check("scabbard let go: no jump", most < 6.0f && Near(last, 25.0f, 0.2f));
 }
 
 void TestOneHand() {
@@ -1704,10 +1739,10 @@ void TestOneHand() {
     Check("one hand: 8 cm is not a draw", p.out.hold[1] && p.drawPresses == 0);
     p.Move(1, -4.0f, 150);
     Check("one hand: 12 cm starts it", p.drawPresses == 1 && p.out.state == State::Sliding);
-    p.Move(1, -47.0f, 700);
-    Check("one hand: not out at 59 cm", p.out.state == State::Sliding);
+    p.Move(1, -38.0f, 700);
+    Check("one hand: not out at 50 cm", p.out.state == State::Sliding);
     p.Move(1, -2.0f, 100);
-    Check("one hand: out at 70%", p.out.state == State::Held);
+    Check("one hand: out at 60%", p.out.state == State::Held);
     Check("one hand: never jumps", p.biggestStep < 5.0f);
 }
 
@@ -1728,12 +1763,12 @@ void TestThumb() {
     p.in.grip[1] = true;
     p.in.at[1][2] -= kThumb;  // where the raised handle is
     p.Once();
-    p.Move(1, -(50.0f - kThumb), 700);
-    Check("thumb: not out at 50 cm", p.out.state == State::Sliding);
+    p.Move(1, -(42.0f - kThumb), 700);
+    Check("thumb: not out at 42 cm", p.out.state == State::Sliding);
     p.in.grip[0] = false;  // letting go of the scabbard does not lose the thumb push
     p.Run(300);
     p.Move(1, -2.0f, 50);
-    Check("thumb: out at 60%", p.out.state == State::Held && p.drawPresses == 1);
+    Check("thumb: out at 50%", p.out.state == State::Held && p.drawPresses == 1);
 
     Player q;
     q.in.grip[0] = true;

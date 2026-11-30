@@ -1,0 +1,87 @@
+# Settings for the launcher
+
+The launcher is the last thing to be built. This is the list of what it should offer, so
+that nothing is missed. **Add every new setting or adjusted value here, in the same
+commit.** The defaults and ranges come from the code.
+
+Until then, a setting is a file in the game folder, next to `tsushimavr.asi`. Most are
+read again while playing. An "off" file only has to exist, and can be empty. Files that
+are only for tests and development are not listed.
+
+## Sword and scabbard
+
+| Setting | File | Default | Range |
+|---|---|---|---|
+| Draw, put away and drop by hand | `no_sword_draw.txt` turns it off | on | on or off |
+| Force pull, or a realistic grab (within 45 cm) | `realistic_grab.txt` | force pull | either |
+| Force pull speed (cm/s) | `force_pull_speed.txt` | 290 | 20 to 1000 |
+| Blade weight | `sword_weight.txt` | 1 | 0 (off) to 2 |
+| Scabbard highlight | `no_highlight.txt` turns it off | on | on or off |
+| Keep the sword in the moved hand | `no_sword_hold.txt` turns it off | on | on or off |
+| Turn the sword and scabbard half way | `no_sword_turn.txt` turns it off | on | on or off |
+| Blade curve: radius (cm), then where it is level (cm from the guard) | `sword_curve.txt` | 600 16 | 0 (straight), or 150 to 10000 either way; -50 to 100 |
+
+The last three are mostly for fixing how it looks, so they could be under "Advanced".
+
+### Adjusted with the player, but still fixed in the code
+
+These need a setting before the launcher can change them. Most are in
+`src/game/NativeDraw.h` and `src/game/NativeDrop.h`.
+
+| Value | Now | Earlier, from the headset tests |
+|---|---|---|
+| Pull that frees the blade, as part of its length | 60% (52 cm) | 100%, 80% and 70% were too far |
+| The same after the thumb push | 50% (43 cm) | 70%, then 60% |
+| Pull before it starts to move: one hand / scabbard held | 9 / 2.7 cm | 10 / 3 cm |
+| Grab range: handle / scabbard | 19.8 / 24.2 cm | 18 / 22 cm |
+| Thumb push (left stick click) | 8 cm | 3 and 5 cm were too small |
+| From free to in the hand | 0.36 s | 0.2 s, then 0.4 s |
+| How much of the blade must be inside to put it away | 60% | confirmed |
+| Scabbard let go: further than this from the hip, it falls | 25 cm | not changed |
+| Scabbard swivel on the hip: how far, and how quickly | 35 degrees, 0.06 s | 0.12 s was too slow |
+| Force pull range | 2 m | the scabbard's was 60 cm with the katana in hand |
+| Blade weight: the most it trails | 15 degrees | confirmed |
+| Highlight: size, brightness and color | 2.1 cm, orange | 3.2 cm was too big and strong |
+| Vibration for grabbing, drawing and putting away (`HeadTracking.cpp`) | 0.6 to 1.0 | 0.3 to 0.7 was too weak |
+
+## Body
+
+| Setting | File | Default | Range |
+|---|---|---|---|
+| Jin's arms follow the player | `no_jin_arms.txt` turns it off | on | on or off |
+| Chest and spine follow | `no_body_follow.txt` turns it off | on | on or off |
+| Legs follow | `no_leg_follow.txt` turns it off | on | on or off |
+| His body turns with the player | `no_body_turn.txt` turns it off | on | on or off |
+| He turns toward where the player walks | `no_walk_turn.txt` turns it off | on | on or off |
+| His arms can stretch a little | `no_reach_buffer.txt` turns it off | on | on or off |
+| Hide his head (mask and helmet: see below) | `show_head.txt` shows it | hidden | hidden or shown |
+| Eyes from the head joint: forward and up (cm) | `eye_offset.txt` | 0 8 | -50 to 50 each |
+| Controller to wrist: length and depth (cm) | `hand_offset.txt` | 2 3 | -30 to 30 each |
+| Wrist bend that starts to raise the elbow, and fully raises it (degrees) | `elbow_lift.txt` | 25 80 | 0 to 180, at least 5 apart |
+
+Still to be built: showing Jin's mask and helmet when they are worn, with a choice to
+turn that off.
+
+## Comfort, riding and climbing
+
+| Setting | File | Default | Range |
+|---|---|---|---|
+| Keep him upright, with auto-centre | `no_upright.txt` turns it off | on | on or off |
+| Keep him upright on the horse | `no_riding_upright.txt` turns it off | on | on or off |
+| Pull back on the horse to walk it backward | `no_horse_back.txt` turns it off | on | on or off |
+| The game has his arms while climbing | `no_climb_release.txt` turns it off | on | on or off |
+| The game has his arms in a roll | `no_roll_release.txt` turns it off | on | on or off |
+| Hop off low thatched roofs | `no_thatch_hop.txt` turns it off | on | on or off |
+| Hold of the right stick click to recenter (`StickShift.h`, fixed) | none yet | 0.8 s | |
+
+## Picture
+
+| Setting | File | Default | Range |
+|---|---|---|---|
+| Stereo in matched pairs | `stereo_on.txt` turns it on | off | on or off |
+| Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
+| Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
+| Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
+
+`tools/vr_graphics.ps1` also changes the game's own graphics settings for VR. The
+launcher should offer that, with a way to put the old ones back.
