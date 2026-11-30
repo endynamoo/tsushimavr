@@ -165,7 +165,18 @@ probably built into it. Moving the first two together (hooks at `+0x798863` and
 ### The clock, and putting the sword away
 
 The game's clock is a whole number at `+0x1489DF4`, at 1440 a second (measured 1438). It
-stops when the game is paused [live]. -14400 (-10 s) is used as "not set" [static].
+stops when the game is paused, and **restarts when an area loads**: after fast travel, a
+death and loading a save [live]. -14400 (-10 s) is used as "not set" [static].
+
+`+0x831C30` gives the names of some restart flags [static]: 0x1 IgnoreTaskRules, 0x2
+MissionAbandoned, 0x4 LegendsMissionAbandoned, 0x8 UseHostPosForRequest, **0x10
+FastTravel**, 0x20 PostPolycut, 0x40 ForceLegendsTrainer, 0x80 NewGamePlus, 0x100
+SkipCutscene, 0x200 ReplayLegendsMission, 0x400 DisableSkipMovie, 0x800
+TriggerDevLoadout, 0x1000 ForceFullHp, 0x2000 ConsiderOnlyBreadcrumbs, 0x4000
+AllowReplayRespawn and 0x8000 BlockSessionInvite. Where the game keeps them was not found.
+`TRY_FAST_TRAVEL` (`+0xCEA770`, then `+0x8E7500`) only answers yes or no. For now, the mod
+tells fast travel by START in play, Y, and then a new clock. That was right for one
+fast travel, one death and one load [live].
 
 The game starts to put a drawn sword away by itself 15.33 s after a draw, and it is stored
 1.75 s later (one recording). A write watch on a real one gave the calls [live]:
@@ -211,6 +222,8 @@ follow the pose after the mod's edits [live].
 - **The scabbard moves on his hips:** against joint 3, joint 592 was typically 11 cm and 21
   degrees from its stored place while the sword was drawn, and up to 96 degrees. Many of
   those samples may be one paused pose [live].
+- **The bow:** while it is out, the game stores the sword and refuses to draw it, so it is
+  on joint 592 with the scabbard, and cannot be hidden alone [live].
 - **A real pull is not along the scabbard:** one-handed, the player's hand moved 96 cm, but
   only 63 cm of it along +Z [live].
 

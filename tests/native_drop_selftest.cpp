@@ -1,0 +1,311 @@
+// Offline checks for a dropped katana or scabbard (src/game/NativeDrop.h).
+//
+//   build\bin\native_drop_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+#include <limits>
+
+#include "game/NativeDrop.h"
+
+using namespace tsv::nativedrop;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+
+// Turned by `yaw` and then `pitch`, at a place (rows are its axes).
+void Pose(float yaw, float pitch, float x, float y, float z, float out[16]) {
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cp = std::cos(pitch), sp = std::sin(pitch);
+    const float m[16] = {cy * cp, sy * cp, -sp, 0.0f, -sy, cy, 0.0f, 0.0f,
+                         cy * sp, sy * sp, cp,  0.0f, x,   y,  z,    1.0f};
+    for (int i = 0; i < 16; ++i) {
+        out[i] = m[i];
+    }
+}
+
+const float kStill[3] = {0.0f, 0.0f, 0.0f};
+
+void TestFall() {
+    for (const float rate : {30.0f, 72.0f, 144.0f}) {
+        for (const float pitch : {-1.5707963f, -0.6f, 0.0f, 0.8f, 1.5707963f, 3.1f}) {
+            float start[16];
+            Pose(0.7f, pitch, -31000.0f, -656000.0f, 4800.0f, start);
+            Fallen item;
+            Check("fall: starts", item.Drop(start, kStill, 4700.0f) && item.active() &&
+                                      !item.resting());
+            float time = 0.0f, landed = -1.0f, turn = 0.0f;
+            bool rigid = true, above = true;
+            float last[16];
+            for (int i = 0; i < 16; ++i) {
+                last[i] = item.place()[i];
+            }
+            while (time < 3.0f && !item.resting()) {
+                item.Update(1.0f / rate);
+                time += 1.0f / rate;
+                const float* p = item.place();
+                rigid = rigid && tsv::nativesword::Rigid(p);
+                above = above && p[14] >= 4700.0f + kThickness - 0.01f;
+                if (landed < 0.0f && p[14] <= 4700.0f + kThickness + 0.01f) {
+                    landed = time;
+                }
+                for (int i = 0; i < 11; ++i) {
+                    turn = std::fmax(turn, std::fabs(p[i] - last[i]));
+                }
+                for (int i = 0; i < 16; ++i) {
+                    last[i] = p[i];
+                }
+            }
+            // 97 cm takes 0.445 s.
+            Check("fall: takes the right time", Near(landed, 0.445f, 1.1f / rate + 0.01f));
+            Check("fall: comes to rest", item.resting() && time < 1.0f);
+            Check("fall: rigid all the way", rigid);
+            Check("fall: never below the floor", above);
+            Check("fall: lies flat", Near(item.place()[10], 0.0f, 0.01f));
+            Check("fall: straight down", Near(item.place()[12], -31000.0f, 0.1f) &&
+                                             Near(item.place()[13], -656000.0f, 0.1f));
+            Check("fall: does not snap flat", turn < 12.0f / rate + 0.1f);
+            // It stays there.
+            for (int i = 0; i < 16; ++i) {
+                last[i] = item.place()[i];
+            }
+            for (int i = 0; i < 1000; ++i) {
+                item.Update(1.0f / rate);
+            }
+            bool same = true;
+            for (int i = 0; i < 16; ++i) {
+                same = same && item.place()[i] == last[i];
+            }
+            Check("fall: stays where it is", same);
+        }
+    }
+}
+
+void TestThrow() {
+    float start[16];
+    Pose(0.0f, 0.3f, 0.0f, 0.0f, 150.0f, start);
+    const float forward[3] = {300.0f, 0.0f, 200.0f};
+    Fallen item;
+    Check("throw: starts", item.Drop(start, forward, 0.0f));
+    float highest = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        item.Update(1.0f / 72.0f);
+        highest = std::fmax(highest, item.place()[14]);
+    }
+    // Up for 0.204 s (20.4 cm), then down 167.4 cm in 0.584 s: 0.788 s at 300 cm/s.
+    Check("throw: goes up first", Near(highest, 170.4f, 1.5f));
+    Check("throw: goes the right distance", Near(item.place()[12], 236.0f, 5.0f));
+    Check("throw: lands", item.resting() && Near(item.place()[14], kThickness, 0.01f));
+
+    const float wild[3] = {90000.0f, 0.0f, 0.0f};
+    Fallen fast;
+    fast.Drop(start, wild, 0.0f);
+    fast.Update(0.1f);
+    Check("throw: a bad speed is limited", Near(fast.place()[12], kMostSpeed * 0.1f, 1.0f));
+
+    // A long pause in the images does not put it through the floor, or far away.
+    Fallen paused;
+    paused.Drop(start, forward, 0.0f);
+    paused.Update(30.0f);
+    Check("throw: a long pause is short for it",
+          paused.place()[14] > kThickness && paused.place()[12] < 80.0f);
+
+    // Let go below the floor, such as on stairs: up to it, without falling.
+    Fallen low;
+    Pose(0.0f, 0.0f, 0.0f, 0.0f, -20.0f, start);
+    low.Drop(start, kStill, 0.0f);
+    for (int i = 0; i < 60; ++i) {
+        low.Update(1.0f / 72.0f);
+    }
+    Check("throw: below the floor comes up to it",
+          low.resting() && Near(low.place()[14], kThickness, 0.01f));
+}
+
+void TestBad() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    float start[16];
+    Pose(0.0f, 0.0f, 0.0f, 0.0f, 100.0f, start);
+    const float bad[3] = {0.0f, nan, 0.0f};
+    Fallen item;
+    Check("bad: speed refused", !item.Drop(start, bad, 0.0f) && !item.active());
+    Check("bad: floor refused", !item.Drop(start, kStill, nan) && !item.active());
+    start[0] = 0.0f;
+    Check("bad: collapsed refused", !item.Drop(start, kStill, 0.0f) && !item.active());
+    const float at[3] = {0.0f, 0.0f, 100.0f};
+    Check("bad: nothing to reach", item.Distance(at, kHandle) > 1.0e8f);
+    Pose(0.0f, 0.0f, 0.0f, 0.0f, 100.0f, start);
+    item.Drop(start, kStill, 0.0f);
+    Check("bad: a lost hand cannot reach", item.Distance(bad, kHandle) > 1.0e8f);
+    item.Update(nan);
+    Check("bad: an unreadable time does nothing", item.place()[14] == 100.0f);
+    item.Clear();
+    Check("bad: cleared", !item.active() && !item.resting());
+}
+
+void TestReach() {
+    float start[16];
+    Pose(0.0f, 1.5707963f, 1000.0f, 2000.0f, 50.0f, start);  // its Z is world X
+    Fallen item;
+    item.Drop(start, kStill, 0.0f);
+    const float handle[3] = {990.0f, 2000.0f, 60.0f};
+    Check("reach: at the handle", Near(item.Distance(handle, kHandle), 10.0f, 0.1f));
+    const float tip[3] = {1085.0f, 2000.0f, 50.0f};
+    Check("reach: not by the blade", item.Distance(tip, kHandle) > kReach);
+    Check("reach: anywhere on the scabbard", item.Distance(tip, kScabbardBody) < 1.0f);
+    const float past[3] = {1100.0f, 2000.0f, 50.0f};
+    Check("reach: past its end", Near(item.Distance(past, kScabbardBody), 11.5f, 0.1f));
+}
+
+void TestSpeed() {
+    HandSpeed hand;
+    float at[3] = {0.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 30; ++i) {
+        at[0] += 300.0f / 72.0f;
+        at[2] -= 100.0f / 72.0f;
+        hand.Add(at, 1.0f / 72.0f);
+    }
+    Check("speed: steady", Near(hand.velocity()[0], 300.0f, 2.0f) &&
+                               Near(hand.velocity()[2], -100.0f, 2.0f));
+    for (int i = 0; i < 15; ++i) {
+        hand.Add(at, 1.0f / 72.0f);
+    }
+    Check("speed: stopping first is not a throw", std::fabs(hand.velocity()[0]) < 5.0f);
+    at[0] += 5000.0f;
+    hand.Add(at, 2.0f);
+    Check("speed: a gap is not a throw", hand.velocity()[0] == 0.0f);
+    at[0] += 1.0f;
+    hand.Add(at, 1.0f / 72.0f);
+    Check("speed: starts again after it", hand.velocity()[0] == 0.0f);
+}
+
+void TestPull() {
+    float from[16], hand[16], out[16];
+    Pose(0.4f, 1.5f, -31000.0f, -656000.0f, 4700.0f, from);
+    for (const float distance : {0.0f, 100.0f, 200.0f, 5000.0f}) {
+        ForcePull pull;
+        Check("pull: nothing until it starts", !pull.Update(0.01f, from, out));
+        Check("pull: starts", pull.Start(from, distance) && pull.active());
+        float time = 0.0f, step = 0.0f, last[3] = {from[12], from[13], from[14]};
+        float first = -1.0f, end = 0.0f;
+        bool rigid = true;
+        for (int i = 0; i < 200; ++i) {
+            // The hand moves while it comes.
+            Pose(-0.8f + 0.01f * i, 0.2f, -30950.0f + 0.5f * i, -655900.0f, 4810.0f, hand);
+            time += 1.0f / 72.0f;
+            const bool going = pull.Update(1.0f / 72.0f, hand, out);
+            const float* now = going ? out : hand;
+            rigid = rigid && tsv::nativesword::Rigid(now);
+            const float moved =
+                std::hypot(now[12] - last[0], now[13] - last[1], now[14] - last[2]);
+            first = first < 0.0f ? moved : first;
+            step = std::fmax(step, moved);
+            for (int k = 0; k < 3; ++k) {
+                last[k] = now[12 + k];
+            }
+            if (!going) {
+                end = moved;
+                break;
+            }
+        }
+        const float wanted = std::fmax(0.15f, std::fmin(0.5f, distance / kPullSpeed));
+        Check("pull: takes the right time", Near(time, wanted, 2.0f / 72.0f));
+        Check("pull: rigid all the way", rigid);
+        Check("pull: starts and ends gently", first < 0.5f * step && end < 0.8f * step);
+        Check("pull: stops", !pull.active() && !pull.Update(0.01f, hand, out));
+    }
+    ForcePull pull;
+    const float bad[16] = {};
+    Check("pull: a collapsed start is refused", !pull.Start(bad, 10.0f) && !pull.active());
+    pull.Start(from, 100.0f);
+    Check("pull: a hand that cannot be read ends it",
+          !pull.Update(0.01f, bad, out) && !pull.active());
+}
+
+void TestTravel() {
+    // The real fast travel: START 9.35 s before it, Y 2.25 s before. The last image in
+    // play was just after START.
+    TravelWatch watch;
+    uint64_t now = 1000000;
+    int clock = 300000;
+    const auto play = [&](int ms, uint64_t start, uint64_t y) {
+        bool any = false;
+        for (int t = 0; t < ms; t += 14) {
+            now += 14;
+            clock += 20;
+            any = any || watch.Update(clock, now, start, y) != Moved::No;
+        }
+        return any;
+    };
+    Check("travel: playing is not one", !play(5000, 0, 0));
+    Check("travel: nor are START and Y in play", !play(3000, now, now + 500));
+    uint64_t start = now - 50;
+    now += 9300;
+    Check("travel: START, then Y, then a new clock",
+          watch.Update(121, now, start, start + 7100) == Moved::Travelled);
+    clock = 121;
+    Check("travel: only once", !play(5000, start, start + 7100));
+
+    // The probable death: no menu. Y was pressed on the screen after it.
+    now += 2500;
+    Check("travel: an old START and Y are not a fast travel",
+          watch.Update(82, now, start, start + 7100) == Moved::Loaded);
+    clock = 82;
+    play(5000, start, start + 7100);
+    const uint64_t died = now;
+    now += 2500;
+    Check("travel: Y after dying is not a fast travel",
+          watch.Update(60, now, start, died + 1000) == Moved::Loaded);
+    clock = 60;
+    play(5000, start, died + 1000);
+
+    // Loading a save: START, but no Y after it.
+    start = now - 50;
+    const uint64_t oldY = start - 3000;
+    now += 8000;
+    Check("travel: loading a save is not a fast travel",
+          watch.Update(40, now, start, oldY) == Moved::Loaded);
+    clock = 40;
+    play(3000, start, oldY);
+
+    // Opening the map, pressing Y and closing it again, then dying later.
+    start = now - 50;
+    const uint64_t y = now + 2000;
+    now += 4000;
+    Check("travel: closing the map is not one",
+          watch.Update(clock + 20, now, start, y) == Moved::No);
+    clock += 20;
+    play(6000, start, y);
+    now += 2500;
+    Check("travel: nor is dying after that", watch.Update(50, now, start, y) == Moved::Loaded);
+
+    TravelWatch fresh;
+    Check("travel: the first clock is not one",
+          fresh.Update(50, 5000, 4900, 4950) == Moved::No);
+}
+
+}  // namespace
+
+int main() {
+    TestFall();
+    TestThrow();
+    TestBad();
+    TestReach();
+    TestSpeed();
+    TestPull();
+    TestTravel();
+    std::printf("native_drop: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

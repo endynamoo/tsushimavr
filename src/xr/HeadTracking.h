@@ -22,6 +22,11 @@ bool GripHeld(int hand);
 bool LeftStickHeld();
 // True for 6 s after the player presses D-pad right, the game's way to put a weapon away.
 bool StowAsked();
+// GetTickCount64 when START or Y was last pressed, or 0.
+uint64_t StartPressTick();
+uint64_t YPressTick();
+// True while the player holds the left trigger (the bow). False if that is old.
+bool LeftTriggerHeld();
 // What the sword does to the buttons (see SwordButtons.h). It counts for 0.2 s, so the
 // buttons go back to normal if these stop.
 void SetSword(const SwordState& sword);
