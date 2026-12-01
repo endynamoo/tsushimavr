@@ -16,8 +16,10 @@ enum class Guard { None, Block, Soft, Perfect };
 inline constexpr float kPerfect = 10.0f;  // degrees from a right angle
 inline constexpr float kSoft = 25.0f;
 inline constexpr float kBlock = 45.0f;
-inline constexpr float kNear = 25.0f;     // cm between the blades: they meet
+inline constexpr float kNear = 40.0f;     // cm between the blades: they meet
 inline constexpr double kRecent = 0.25;   // s before the hit that count
+
+inline constexpr double kCover = 0.2;     // s that a met attack stays blocked
 
 inline const char* Name(Guard guard) {
     return guard == Guard::Perfect ? "perfect parry"
@@ -123,5 +125,22 @@ inline Guard Meet(const Recent& recent, double now, bool twoHands, Crossing* at)
     *at = recent.Nearest(now);
     return at->distance <= kNear ? Classify(at->off, twoHands) : Guard::None;
 }
+
+// After an attack was met, the rest of it is too: it can ask for its hit more than once. The
+// next attack of a series comes later than this (0.48 s at the least, in one recording).
+class Cover {
+public:
+    void Set(double now) {
+        since_ = now;
+        set_ = std::isfinite(now);
+    }
+    bool Covers(double now) const {
+        return set_ && now >= since_ && now - since_ <= kCover;
+    }
+
+private:
+    double since_ = 0.0;
+    bool set_ = false;
+};
 
 }  // namespace tsv::blade

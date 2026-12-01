@@ -130,16 +130,16 @@ void TestRecent() {
     Check("recent: nothing yet", Meet(recent, 10.0, true, &found) == Guard::None);
     recent.Add(10.00, at(60.0f, 70.0f));
     recent.Add(10.05, at(8.0f, 5.0f));
-    recent.Add(10.10, at(40.0f, 30.0f));
+    recent.Add(10.10, at(45.0f, 30.0f));
     Check("recent: where they were nearest",
           Meet(recent, 10.12, true, &found) == Guard::Perfect && found.distance == 8.0f);
     Check("recent: with one hand", Meet(recent, 10.12, false, &found) == Guard::Soft);
     Check("recent: still", Meet(recent, 10.29, true, &found) == Guard::Perfect);
     Check("recent: not for long", Meet(recent, 10.32, true, &found) == Guard::None);
     Check("recent: what it is now counts too, and not how it was",
-          (recent.Add(10.40, at(24.9f, 33.0f)), Meet(recent, 10.40, true, &found)) ==
+          (recent.Add(10.40, at(39.9f, 33.0f)), Meet(recent, 10.40, true, &found)) ==
               Guard::Block);
-    recent.Add(10.80, at(25.1f, 0.0f));
+    recent.Add(10.80, at(40.1f, 0.0f));
     Check("recent: too far away", Meet(recent, 10.80, true, &found) == Guard::None);
     recent.Add(11.20, at(1.0f, 60.0f));
     Check("recent: side by side", Meet(recent, 11.20, true, &found) == Guard::None);
@@ -170,12 +170,27 @@ void TestRecent() {
     Check("recent: cleared", Meet(many, 22.0, true, &found) == Guard::None);
 }
 
+void TestCover() {
+    Cover cover;
+    Check("cover: not before an attack was met", !cover.Covers(0.0) && !cover.Covers(5.0));
+    cover.Set(5.0);
+    Check("cover: the rest of the attack",
+          cover.Covers(5.0) && cover.Covers(5.16) && cover.Covers(5.199));
+    Check("cover: not the next one", !cover.Covers(5.21) && !cover.Covers(5.48));
+    Check("cover: not if time goes back", !cover.Covers(4.99));
+    cover.Set(6.0);
+    Check("cover: the next one that is met", cover.Covers(6.1) && !cover.Covers(5.1));
+    cover.Set(std::numeric_limits<double>::quiet_NaN());
+    Check("cover: not at an unreadable time", !cover.Covers(6.1));
+}
+
 }  // namespace
 
 int main() {
     TestClassify();
     TestCross();
     TestRecent();
+    TestCover();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

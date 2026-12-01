@@ -25,6 +25,7 @@ void Check(const char* name, bool ok) {
 }
 
 constexpr float kDt = 1.0f / 90.0f;
+constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 
 // A blade that turns round its hilt, as in a swing. The tip is 85 cm out.
 struct Blade {
@@ -131,6 +132,91 @@ void TestHit() {
         Check("hit: several", b.swing.Hit(t, kPoints - 1));
     }
     Check("hit: not without end", !b.swing.Hit(99, kPoints - 1));
+}
+
+// A straight blade that moves by `move` (cm/s) in Jin's space.
+struct Straightly {
+    Swing swing;
+    float points[kPoints][3] = {};
+    float at[3] = {0.0f, 0.0f, 120.0f};
+
+    void Move(const float move[3], int updates, int images = 1) {
+        for (int n = 0; n < updates; ++n) {
+            for (int k = 0; k < 3 && n % images == 0; ++k) {
+                at[k] += move[k] * kDt * static_cast<float>(images);
+            }
+            for (int i = 0; i < kPoints; ++i) {
+                points[i][0] = at[0] + 5.0f + 10.0f * static_cast<float>(i);  // points along X
+                points[i][1] = at[1];
+                points[i][2] = at[2];
+            }
+            swing.Update(points, kDt);
+        }
+    }
+};
+
+void TestThrust() {
+    const float none[3] = {}, forward[3] = {450.0f, 0.0f, 0.0f}, back[3] = {-450.0f, 0.0f, 0.0f};
+    for (const int images : {1, 2}) {
+        Straightly b;  // 5 cm an update
+        b.Move(none, 4);
+        b.Move(forward, 4, images);
+        Check("thrust: a poke is a thrust", b.swing.active() && b.swing.thrust());
+        Check("thrust: 20 cm is only a poke, however deep", !b.swing.MayHit(80.0f));
+        b.Move(forward, 4, images);
+        Check("thrust: how far it went", std::fabs(b.swing.travel() - 40.0f) < 0.5f);
+        Check("thrust: far enough and deep enough", b.swing.MayHit(15.1f));
+        Check("thrust: not deep enough", !b.swing.MayHit(14.9f) && !b.swing.MayHit(-60.0f) &&
+                                             !b.swing.MayHit(kNan));
+        b.Move(back, 4, images);
+        Check("thrust: not when it is pulled out",
+              b.swing.active() && b.swing.thrust() && b.swing.travel() == 0.0f &&
+                  !b.swing.MayHit(80.0f));
+        b.Move(forward, 4, images);
+        Check("thrust: the next one starts again", !b.swing.MayHit(80.0f));
+    }
+    Straightly edge;  // just before 30 cm, and just after
+    edge.Move(none, 4);
+    edge.Move(forward, 5);
+    Check("thrust: not at 25 cm", !edge.swing.MayHit(20.0f));
+    edge.Move(forward, 2);
+    Check("thrust: at 35 cm", edge.swing.MayHit(20.0f));
+    // Some to the side is still a thrust. More to the side than forward is a cut.
+    for (const float turn : {0.0f, 30.0f, 44.0f, 46.0f, 60.0f, 90.0f}) {
+        for (const float way : {1.0f, -1.0f}) {
+            const float r = turn / 57.29578f;
+            const float move[3] = {450.0f * std::cos(r) * way, 450.0f * std::sin(r), 0.0f};
+            Straightly b;
+            b.Move(none, 4);
+            b.Move(move, 4);
+            Check("thrust: up to 45 degrees, and cuts from there on",
+                  b.swing.thrust() == (turn < 45.0f));
+            Check("thrust: a cut may hit at once, with the long reach too",
+                  b.swing.MayHit(-60.0f) == (turn > 45.0f));
+        }
+    }
+    // A slash, as before, turns round the hilt: it is never a thrust.
+    Blade slash;
+    slash.Move(0.0f, 4);
+    bool cut = true;
+    for (int i = 0; i < 40; ++i) {
+        slash.Move(800.0f, 1);
+        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f);
+    }
+    Check("thrust: a slash is a cut", cut);
+    // After a rest, or when it is put away, the way before it does not count.
+    Straightly rest;
+    rest.Move(none, 4);
+    rest.Move(forward, 5);
+    rest.Move(none, 12);
+    Check("thrust: a rest ends it", rest.swing.travel() == 0.0f && !rest.swing.thrust());
+    rest.Move(forward, 3);
+    Check("thrust: 25 and 15 cm with a rest in between are two pokes",
+          !rest.swing.MayHit(80.0f));
+    rest.Move(forward, 5);
+    rest.swing.Stop();
+    Check("thrust: not after it was put away",
+          rest.swing.travel() == 0.0f && !rest.swing.thrust());
 }
 
 void TestJumps() {
@@ -357,6 +443,7 @@ int main() {
     TestStartAndEnd();
     TestPairs();
     TestHit();
+    TestThrust();
     TestJumps();
     TestBad();
     TestReach();
