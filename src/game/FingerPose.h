@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 #include "game/NativeArms.h"
 #include "game/NativeLegs.h"
@@ -165,6 +166,68 @@ float Avoid(const Finger& finger, int index, Distance distance) {
         }
     }
     return best;
+}
+
+// Fingers react from this far away (cm). They used to move only once they were in
+// something, which the player found too late.
+inline constexpr float kSoon = 2.0f;
+
+// How far a finger should be from what it would be `gap` from: the same from kSoon on, and
+// then smoothly less, down to touching it.
+inline float WantedGap(float gap) {
+    if (!(gap < kSoon)) {
+        return gap;
+    }
+    return gap > -kSoon ? (gap + kSoon) * (gap + kSoon) / (4.0f * kSoon) : 0.0f;
+}
+
+// Like Avoid, but it starts at kSoon. `last` is what it gave before: it changes between
+// bending and straightening only when the other is clearly better, so that it does not
+// flicker.
+template <typename Distance>
+float React(const Finger& finger, int index, float last, Distance distance) {
+    const float now = Gap(finger, index, 0.0f, distance);
+    if (!(now < kSoon)) {  // not a number, too
+        return 0.0f;
+    }
+    const float want = WantedGap(now);
+    float best = 0.0f, bestCost = 1.0e9f, most = 0.0f, mostGap = now;
+    for (const float way : {-1.0f, 1.0f}) {
+        const bool same = last * way > 0.0f;
+        for (int i = 1; i <= kSteps; ++i) {
+            const float share = way * static_cast<float>(i) / kSteps;
+            const float gap = Gap(finger, index, share, distance);
+            if (gap >= want) {
+                float in = way * static_cast<float>(i - 1) / kSteps, out = share;
+                for (int k = 0; k < 8; ++k) {
+                    const float middle = 0.5f * (in + out);
+                    (Gap(finger, index, middle, distance) >= want ? out : in) = middle;
+                }
+                const float cost = std::fabs(out) - (same ? 0.25f : 0.0f);
+                if (cost < bestCost) {
+                    bestCost = cost;
+                    best = out;
+                }
+                break;
+            }
+            if (gap > mostGap + (same ? 0.01f : 0.3f)) {
+                mostGap = gap;
+                most = share;
+            }
+        }
+    }
+    return bestCost < 1.0e8f ? best : most;
+}
+
+// How far a point is from the part of a surface round `at`. `out` points out of it. Beyond
+// kPatch to the side, it is as if the surface bent away: a post is not an endless wall.
+inline constexpr float kPatch = 3.0f;  // cm
+
+inline float ToPatch(const float p[3], const float at[3], const float out[3]) {
+    const float to[3] = {p[0] - at[0], p[1] - at[1], p[2] - at[2]};
+    const float high = nativearms::Dot(to, out);
+    const float flat = std::sqrt(std::fmax(0.0f, nativearms::Dot(to, to) - high * high));
+    return high + std::fmax(0.0f, flat - kPatch);
 }
 
 // Closes a finger from straight until it touches something. False, and `out` is 0, if
