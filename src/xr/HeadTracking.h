@@ -20,7 +20,7 @@ bool HandPose(int hand, float position[3], float orientation[4]);
 bool GripHeld(int hand);
 // The same for the left stick click.
 bool LeftStickHeld();
-// The same for a thumb that rests on the left stick, clicked or not.
+// The same for a thumb on the left stick (clicked or not) or on the left thumb rest.
 bool LeftStickTouched();
 // True for 6 s after the player presses D-pad right, the game's way to put a weapon away.
 bool StowAsked();

@@ -89,6 +89,7 @@ XrAction g_menuAction = XR_NULL_HANDLE;
 XrAction g_leftStickClickAction = XR_NULL_HANDLE;
 XrAction g_rightStickClickAction = XR_NULL_HANDLE;
 XrAction g_leftStickTouchAction = XR_NULL_HANDLE;
+XrAction g_leftRestTouchAction = XR_NULL_HANDLE;
 XrAction g_triggerAction = XR_NULL_HANDLE;
 XrAction g_gripAction = XR_NULL_HANDLE;
 XrAction g_stickAction = XR_NULL_HANDLE;
@@ -342,6 +343,8 @@ bool CreateActions() {
                       &g_rightStickClickAction) ||
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "lsticktouch", "Left Stick Touch",
                       &g_leftStickTouchAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "lresttouch", "Left Thumb Rest Touch",
+                      &g_leftRestTouchAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", &g_triggerAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip", &g_gripAction) ||
         !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction) ||
@@ -359,6 +362,7 @@ bool CreateActions() {
         {g_leftStickClickAction, Path("/user/hand/left/input/thumbstick/click")},
         {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
         {g_leftStickTouchAction, Path("/user/hand/left/input/thumbstick/touch")},
+        {g_leftRestTouchAction, Path("/user/hand/left/input/thumbrest/touch")},
         {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
         {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
         {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
@@ -411,6 +415,41 @@ bool BoolState(XrAction action, XrPath hand) {
         return false;
     }
     return state.isActive && state.currentState;
+}
+
+// A thumb that rests on the left stick or the thumb rest. Says in the log what each of
+// them reports, when that changes: -1 is not there at all, then 0 and 1. A click is not
+// a touch here.
+bool LeftThumbRests(bool click) {
+    const XrAction actions[2] = {g_leftStickTouchAction, g_leftRestTouchAction};
+    int now[2] = {-1, -1};
+    for (int i = 0; i < 2; ++i) {
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = actions[i];
+        info.subactionPath = g_handPaths[0];
+        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+        if (XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive) {
+            now[i] = state.currentState ? 1 : 0;
+        }
+    }
+    static int last[3] = {-2, -2, -2};
+    if (now[0] != last[0] || now[1] != last[1] || (click ? 1 : 0) != last[2]) {
+        last[0] = now[0];
+        last[1] = now[1];
+        last[2] = click ? 1 : 0;
+        char name[XR_MAX_PATH_LENGTH] = "not known";
+        XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};
+        uint32_t size = 0;
+        if (XR_SUCCEEDED(xrGetCurrentInteractionProfile(g_session, g_handPaths[0], &profile)) &&
+            profile.interactionProfile != XR_NULL_PATH &&
+            XR_FAILED(xrPathToString(g_instance, profile.interactionProfile, sizeof(name), &size,
+                                     name))) {
+            std::snprintf(name, sizeof(name), "not readable");
+        }
+        Log("thumb sensors: stick touch=%d, thumb rest=%d, stick click=%d (-1 is not there), "
+            "left controller %s", now[0], now[1], last[2], name);
+    }
+    return now[0] == 1 || now[1] == 1;
 }
 
 float FloatState(XrAction action, XrPath hand) {
@@ -477,10 +516,9 @@ void PollActions(XrTime time) {
         g_leftTriggerTick.store(pad.leftTrigger > 0.2f ? now : 0, std::memory_order_relaxed);
     }
     g_stickClickTick.store(pad.leftThumb ? GetTickCount64() : 0, std::memory_order_relaxed);
-    g_stickTouchTick.store(
-        pad.leftThumb || BoolState(g_leftStickTouchAction, g_handPaths[0]) ? GetTickCount64()
-                                                                           : 0,
-        std::memory_order_relaxed);
+    const bool rests = LeftThumbRests(pad.leftThumb);
+    g_stickTouchTick.store(pad.leftThumb || rests ? GetTickCount64() : 0,
+                           std::memory_order_relaxed);
     const XrVector2f left = VectorState(g_stickAction, g_handPaths[0]);
     const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
     pad.leftStickX = left.x;
