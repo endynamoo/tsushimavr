@@ -90,12 +90,14 @@ setting:
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
-| How close to the blade's line a thrust is, how far forward it has to go, and how deep | `kAlong`, `kThrust` and `kDeep` in `Swing.h` | 45 degrees, 30 and 15 cm | not confirmed |
-| Physical blocks (they miss good blocks) | `physical_blocks.txt` turns it on | off | on or off |
-| How far the tip moves before a cut counts | `kCut` in `Swing.h` | 40 cm | too little when it shakes |
+| How close to the blade's line a thrust is, how far forward it has to go, and how deep | `kAlong`, `kThrust` and `kDeep` in `Swing.h` | 45 degrees, 30 and 15 cm | 3 times as much (90 and 45 cm) is wanted |
+| Physical blocks (no sparks or reactions yet) | `physical_blocks.txt` turns it on | off | on or off |
+| How far the tip and the hand move before a cut counts | `kCut` and `kHand` in `Swing.h` | 60 and 15 cm | twice as much is wanted |
+| How long before the same enemy can be hit again | `kAgain` in `Swing.h` | 0.4 s | not confirmed |
+| How slow the enemy's blade is when only the angle between the blades counts | `kMoving` in `BladeBlock.h` | 100 cm/s | not confirmed |
 | How long a met attack stays blocked, and its attacker is not hit | `kCover` and `kClash` in `BladeBlock.h` | 0.2 and 0.4 s | not confirmed |
 | Degrees from a right angle for a perfect parry, a soft one and a block | `kPerfect`, `kSoft` and `kBlock` in `BladeBlock.h` | 10, 25 and 45 | the player's own |
-| How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 40 cm and 0.25 s | not confirmed |
+| How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 60 cm and 0.25 s | blocks trigger now |
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
 | How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 90 and 20 cm | confirmed in the headset |
 | How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | shaking still hits |

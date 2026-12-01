@@ -149,16 +149,20 @@ has releases.
   katana (confirmed in the headset).
 - A move within 45 degrees of the blade's line is a thrust. It needs 30 cm forward, and 15 cm
   of the drawn blade past the hit. Pulling it out never counts.
-- A cut needs 40 cm of movement at the tip first. A blade that meets an attack does not hit
+- A cut needs 60 cm of movement at the tip and 15 cm at the hand, in a straight line. A turn
+  of more than 90 degrees starts a new stroke, and the same enemy cannot be hit again for
+  0.4 s. So shaking does not add up. A blade that meets an attack does not hit
   the attacker for 0.4 s, or during the attack while the blades are near each other.
-- **Known problems:** shaking the controller can still kill, as its way back and forth adds up.
+- **Known problems:** hits can still be cheated. The player wants thrusts to need 3 times as
+  much, and cuts twice as much.
   Hits go through shields, and the blade goes through the surroundings. How fast a swing is does not change the
   damage. See below for blocks.
 
-### Physical blocks (they stop the damage, but miss good blocks)
+### Physical blocks (they stop the damage, but with no reaction)
 
 - `physical_blocks.txt` (off by default) finds where the real blade meets an enemy's attack,
-  within 40 cm in the last 0.25 s. From a right angle between the blades, up to 10 degrees
+  within 60 cm in the last 0.25 s. From a right angle between the player's blade and the way
+  the enemy's moves there (or the two blades, below 100 cm/s), up to 10 degrees
   is a perfect parry with both hands, up to 25 a soft one, and up to 45 a block. With one
   hand, the best is a soft parry. Each has its own pulse. The left hand never steers the
   blade, and on the hilt it is not the game's block while this is on.
@@ -168,8 +172,10 @@ has releases.
   skipped the game's sword hit, but physics contacts ask for the same hit. Both ask in one
   place, so that is where the mod now leaves the attack out, and for 0.2 s after that.
 - In the headset, the 6 attacks that it met cost no health, and the 7 others did.
-- **Known problem:** it misses good blocks. Only one that the player meant to make worked.
-  There are no reactions yet, and no slow motion after a perfect parry.
+- In a recorded fight, it met 15 of 18 attacks, and none of the 15 cost health. The other 3
+  did. At first, it used the angle between the two blades, and missed more good blocks.
+- **Known problem:** nothing shows that a block worked, apart from the pulse. The player wants
+  big sparks, and the force to move the blade. There is no slow motion after a perfect parry.
 
 ### Other changes
 

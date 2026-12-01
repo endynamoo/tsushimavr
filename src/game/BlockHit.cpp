@@ -35,6 +35,7 @@ struct Weapon {
     uintptr_t weapon = 0;
     ULONGLONG tick = 0;
     blade::Recent recent;
+    blade::Motion motion;
     blade::Cover cover;
     uint32_t id = kNoId;  // the last attack that was looked at
 };
@@ -103,9 +104,11 @@ void Look(Weapon* weapon, double now) {
     if (!(size > 0.5f && size < 2.0f)) {
         return;
     }
-    const float tip[3] = {m[12] + m[8] / size * kLength, m[13] + m[9] / size * kLength,
-                          m[14] + m[10] / size * kLength};
-    weapon->recent.Add(now, blade::Cross(m + 12, tip, g_hilt, g_tip));
+    const float way[3] = {m[8] / size, m[9] / size, m[10] / size};
+    const float tip[3] = {m[12] + way[0] * kLength, m[13] + way[1] * kLength,
+                          m[14] + way[2] * kLength};
+    weapon->motion.Add(now, m + 12, way);
+    weapon->recent.Add(now, blade::Cross(weapon->motion, m + 12, tip, g_hilt, g_tip));
 }
 
 // The one to follow it with: its own, or the one that was not used for longest.
@@ -123,6 +126,7 @@ Weapon* Follow(uintptr_t address) {
     use->weapon = address;
     use->tick = GetTickCount64();
     use->recent.Clear();
+    use->motion = blade::Motion();
     use->cover = blade::Cover();
     use->id = kNoId;
     return use;
@@ -162,9 +166,10 @@ bool Meets(uintptr_t request) {
     g_before = Health();
     g_checkTick = GetTickCount64();
     g_rest = 0;
-    Log("block: an attack by %llX: %s (%.1f cm apart, %.1f deg from a right angle, %s), "
-        "health %.1f",
+    Log("block: an attack by %llX: %s (%.1f cm apart, %.1f deg from a right angle to the "
+        "attack, %.1f between the blades, %s), health %.1f",
         static_cast<unsigned long long>(owner), blade::Name(guard), at.distance, at.off,
+        at.blades,
         !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before);
     if (guard == blade::Guard::None) {
         return false;

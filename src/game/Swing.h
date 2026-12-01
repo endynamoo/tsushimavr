@@ -20,7 +20,12 @@ inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less
 // thrust, and not a cut. It only counts after this much forward, and this deep.
 inline constexpr float kAlong = 0.7071f;
 inline constexpr float kThrust = 30.0f;  // cm
-inline constexpr float kCut = 40.0f;     // cm that the tip moves in a swing before a cut counts
+// A cut counts once the tip is this far from where the stroke started, and the hand too.
+// In a straight line, so shaking does not add up, and nor does turning only the wrist.
+inline constexpr float kCut = 60.0f;   // cm
+inline constexpr float kHand = 15.0f;  // cm
+inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
+inline constexpr int kLately = 16;     // targets that this is kept for
 inline constexpr float kDeep = 15.0f;    // cm of the drawn blade past where it goes in
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
@@ -40,12 +45,13 @@ public:
     bool thrust() const { return thrust_; }
     float travel() const { return travel_; }  // cm forward in this thrust
 
-    float swept() const { return swept_; }  // cm that the tip moved in this swing
+    float swept() const { return swept_; }  // cm: the furthest that the tip got in it
+    float hand() const { return hand_; }    // and the hand
 
     // A flick or a poke may not hit, and nor may pulling it back out. `deep` is how much of
     // the drawn blade is past the place where it met someone (cm).
     bool MayHit(float deep) const {
-        return thrust_ ? travel_ >= kThrust && deep >= kDeep : swept_ >= kCut;
+        return thrust_ ? travel_ >= kThrust && deep >= kDeep : swept_ >= kCut && hand_ >= kHand;
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the
@@ -63,6 +69,7 @@ public:
             return;
         }
         since_ += dt;
+        clock_ += dt;
         if (!known_) {
             Keep(points);
             return;
@@ -81,6 +88,7 @@ public:
                 active_ = false;
                 thrust_ = false;
                 travel_ = 0.0f;
+                std::memset(way_, 0, sizeof(way_));
             }
             return;
         }
@@ -103,17 +111,32 @@ public:
         along = size > 1.0f ? along / std::sqrt(size) : 0.0f;
         thrust_ = std::fabs(along) >= kAlong * moved[kPoints - 1];
         travel_ = thrust_ && along > 0.0f ? travel_ + along : 0.0f;
+        // More than 90 degrees from the way it went: the stroke is over, however fast it is.
+        float same = 0.0f, tipWas[3], handWas[3];
+        for (int k = 0; k < 3; ++k) {
+            const float way = points[kPoints - 1][k] - last_[kPoints - 1][k];
+            same += way * way_[k];
+            way_[k] = way;
+            tipWas[k] = last_[kPoints - 1][k];
+            handWas[k] = last_[0][k];
+        }
         Keep(points);
         const float tip = speed_[kPoints - 1];
+        if (active_ && (tip < kEnd || same < 0.0f)) {
+            active_ = false;
+        }
         if (!active_ && tip >= kStart) {
             active_ = true;
             targets_ = 0;
-            swept_ = 0.0f;
+            swept_ = hand_ = 0.0f;
+            std::memcpy(tipFrom_, tipWas, sizeof(tipFrom_));
+            std::memcpy(handFrom_, handWas, sizeof(handFrom_));
             ++number_;
-        } else if (active_ && tip < kEnd) {
-            active_ = false;
         }
-        swept_ += active_ ? moved[kPoints - 1] : 0.0f;
+        if (active_) {
+            swept_ = std::fmax(swept_, Apart(points[kPoints - 1], tipFrom_));
+            hand_ = std::fmax(hand_, Apart(points[0], handFrom_));
+        }
     }
 
     // True once for each target in each swing, if `point` is fast enough there.
@@ -129,6 +152,21 @@ public:
         if (targets_ >= kMostTargets) {
             return false;
         }
+        Lately* use = &lately_[0];
+        for (Lately& hit : lately_) {
+            if (hit.target == target) {
+                if (clock_ - hit.time < kAgain) {
+                    return false;
+                }
+                use = &hit;
+                break;
+            }
+            if (hit.time < use->time) {
+                use = &hit;
+            }
+        }
+        use->target = target;
+        use->time = clock_;
         target_[targets_++] = target;
         return true;
     }
@@ -141,11 +179,22 @@ public:
         targets_ = 0;
         thrust_ = false;
         travel_ = 0.0f;
-        swept_ = 0.0f;
+        swept_ = hand_ = 0.0f;
+        std::memset(way_, 0, sizeof(way_));
         std::memset(speed_, 0, sizeof(speed_));
     }
 
 private:
+    struct Lately {
+        uintptr_t target = 0;
+        double time = -1.0e9;
+    };
+
+    static float Apart(const float a[3], const float b[3]) {
+        const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+        return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    }
+
     void Keep(const float points[kPoints][3]) {
         std::memcpy(last_, points, sizeof(last_));
         known_ = true;
@@ -157,6 +206,12 @@ private:
     bool thrust_ = false;
     float travel_ = 0.0f;
     float swept_ = 0.0f;
+    float hand_ = 0.0f;
+    float way_[3] = {};  // the tip's last move
+    float tipFrom_[3] = {};  // where the stroke started
+    float handFrom_[3] = {};
+    double clock_ = 0.0;
+    Lately lately_[kLately];
     uint32_t number_ = 0;
     float since_ = 0.0f;  // s since last_
     float last_[kPoints][3] = {};

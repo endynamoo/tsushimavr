@@ -320,6 +320,21 @@ uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* par
                : 0;
 }
 
+// What somebody carries, such as a shield, does not stop the blade yet. Only logged.
+void LogCarried(uintptr_t jin, uintptr_t ignore, uintptr_t target, const float hilt[3],
+                const float at[3]) {
+    groundray::BladeHit ray;
+    uintptr_t parts = 0, thing = 0, vtable = 0;
+    int32_t type = 0;
+    if (groundray::CastCarried(hilt, at, ignore, jin, &ray) && ray.part &&
+        ReadValue(ray.part + 0x10, &parts) && ReadValue(parts + 0x10, &thing) &&
+        ReadValue(thing, &vtable) && vtable == g_base + kWeaponVtable &&
+        TypeOf(thing, &type)) {
+        Log("real hit: through a carried thing of type %d (%s)", type,
+            OwnerOfWeapon(thing) == target ? "the target's own" : "somebody else's");
+    }
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -348,8 +363,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 500) {
             logged = GetTickCount64();
-            Log("real hit: none, only a %s (%.0f cm swept, %.0f cm forward, %.0f cm deep)",
-                g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.travel(), deep);
+            Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward, "
+                "%.0f deep)",
+                g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
+                g_swing.travel(), deep);
         }
         return false;
     }
@@ -429,10 +446,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     g_before = Health(target);
     g_followTick = GetTickCount64();
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
-        "%s (%.0f cm swept, %.0f cm forward, %.0f cm deep)",
+        "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
-        g_swing.swept(), g_swing.travel(), deep);
+        g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
+    LogCarried(jin, ignore, target, hilt, ray.at);
     if (!MakeHit(hit)) {
         return false;
     }

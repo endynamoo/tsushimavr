@@ -45,5 +45,8 @@ struct BladeHit {
     uintptr_t part = 0;
 };
 bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out);
+// The same, and also what others than Jin carry: shields, for example.
+bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintptr_t jin,
+                 BladeHit* out);
 
 }  // namespace tsv::groundray
