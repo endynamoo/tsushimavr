@@ -91,7 +91,8 @@ setting:
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
-| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 62.5, 30 and 37.5 cm/s | not confirmed: hits still do not connect |
+| How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 60 and 15 cm | more reach is wanted |
+| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 62.5, 30 and 37.5 cm/s | a touch with the tip does damage: a threshold of force is wanted |
 | Empty hands stop at Jin's body, each other, the hilt and the scabbard | `self_touch.txt` turns it on | off | on or off |
 | How thick his torso, head, thighs and shins are for that (radius) | `AddBody` in `CameraProbe.cpp` | 10, 8, 8 and 5.5 cm | estimates |
 | How thick his other arm and palm, the hilt and the scabbard are (radius) | `KeepOthers` in `CameraProbe.cpp` | 5, 4, 1.3, 1.2 and 2.3 cm | estimates |

@@ -2,9 +2,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <limits>
 
+#include "game/BladeReach.h"
 #include "game/Swing.h"
 
 using namespace tsv::swing;
@@ -224,6 +226,131 @@ void TestBad() {
     }
 }
 
+float Length(const float a[3], const float b[3]) {
+    const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+// From the hilt along `way`, 5 to 85 cm, as the mod gives it.
+void Straight(const float hilt[3], const float way[3], float out[kPoints][3]) {
+    for (int i = 0; i < kPoints; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            out[i][k] = hilt[k] + way[k] * (5.0f + 10.0f * static_cast<float>(i));
+        }
+    }
+}
+
+// Whether any ray passes within `radius` of a point.
+bool Meets(const Ray* rays, int count, const float at[3], float radius) {
+    for (int n = 0; n < count; ++n) {
+        float d[3], to[3], size = 0.0f, dot = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            d[k] = rays[n].to[k] - rays[n].from[k];
+            to[k] = at[k] - rays[n].from[k];
+            size += d[k] * d[k];
+            dot += d[k] * to[k];
+        }
+        const float t = size > 1.0e-6f ? std::fmax(0.0f, std::fmin(1.0f, dot / size)) : 0.0f;
+        const float near_[3] = {rays[n].from[0] + d[0] * t, rays[n].from[1] + d[1] * t,
+                                rays[n].from[2] + d[2] * t};
+        if (Length(near_, at) <= radius) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void TestReach() {
+    const float hilt[3] = {100.0f, 200.0f, 120.0f}, forward[3] = {1.0f, 0.0f, 0.0f};
+    float now[kPoints][3], extended[kReach][3];
+    Straight(hilt, forward, now);
+    Check("reach: can be extended", Extend(now, extended));
+    Check("reach: the drawn part stays the same", std::memcmp(extended, now, sizeof(now)) == 0);
+    Check("reach: 60 cm further", std::fabs(extended[kReach - 1][0] - (185.0f + 60.0f)) < 0.01f &&
+                                       std::fabs(extended[kReach - 1][1] - 200.0f) < 0.01f);
+    for (int i = 1; i < kReach; ++i) {
+        Check("reach: without a big gap", Length(extended[i], extended[i - 1]) < 15.1f);
+    }
+    // A cut to the left, one down, one askew, and a thrust.
+    const float moves[4][3] = {{0, 20, 0}, {0, 0, -20}, {3, 14, -14}, {20, 0, 0}};
+    for (int m = 0; m < 4; ++m) {
+        const bool thrust = m == 3;
+        float last[kPoints][3];
+        Straight(hilt, forward, now);
+        for (int i = 0; i < kPoints; ++i) {
+            for (int k = 0; k < 3; ++k) {
+                last[i][k] = now[i][k] - moves[m][k];
+            }
+        }
+        Ray rays[kMostRays];
+        const int count = Rays(last, now, rays);
+        Check("rays: all of them", count == kMostRays);
+        bool good = true;
+        for (int n = 0; n < count; ++n) {
+            for (int k = 0; k < 3; ++k) {
+                good = good && std::isfinite(rays[n].from[k] + rays[n].to[k]);
+            }
+            good = good && rays[n].point >= 0 && rays[n].point < kPoints;
+        }
+        Check("rays: readable, and from the drawn blade", good);
+        Check("rays: the tip first", rays[0].point == kPoints - 1 &&
+                                         std::fabs(rays[0].to[0] - 245.0f) < 0.01f);
+        Check("rays: the last ones for the swept part are at the hilt",
+              rays[3 * kReach - 1].point == 0);
+        // In the middle of what it passed, also past the tip.
+        for (const float x : {150.0f, 230.0f}) {
+            const float middle[3] = {x - 0.5f * moves[m][0], 200.0f - 0.5f * moves[m][1],
+                                     120.0f - 0.5f * moves[m][2]};
+            Check("rays: meet what it passed", Meets(rays, count, middle, 8.0f));
+        }
+        const float far_[3] = {262.0f, 200.0f, 120.0f};
+        Check("rays: not further than that", !Meets(rays, count, far_, 10.0f));
+        // 15 cm to each side, across the move. For a thrust, to all four sides.
+        const float flatten = std::hypot(moves[m][1], moves[m][2]);
+        const float y = thrust ? 0.0f : -moves[m][2] / flatten;
+        const float z = thrust ? 1.0f : moves[m][1] / flatten;
+        for (const float way : {1.0f, -1.0f}) {
+            // Where it was is out of reach of the rays along where it is now. Between two
+            // points, the swept rays are up to 7.5 cm away, so these are at points.
+            for (const float x : {135.0f, 245.0f}) {
+                const float was[3] = {x - moves[m][0], 200.0f - moves[m][1],
+                                      120.0f - moves[m][2]};
+                const float beside[3] = {was[0], was[1] + y * way * 15.0f,
+                                         was[2] + z * way * 15.0f};
+                Check("rays: from where it was", thrust || Meets(rays, count, was, 1.0f));
+                Check("rays: and to both sides of that",
+                      thrust || Meets(rays, count, beside, 1.0f));
+            }
+            for (const float x : {140.0f, 235.0f}) {
+                const float side[3] = {x, 200.0f + y * way * 15.0f, 120.0f + z * way * 15.0f};
+                const float out[3] = {x, 200.0f + y * way * 27.0f, 120.0f + z * way * 27.0f};
+                Check("rays: 15 cm to each side", Meets(rays, count, side, 1.0f));
+                Check("rays: and no wider", !Meets(rays, count, out, 11.0f));
+            }
+            if (thrust) {
+                const float other[3] = {160.0f, 200.0f + way * 15.0f, 120.0f};
+                Check("rays: to all four sides in a thrust", Meets(rays, count, other, 1.0f));
+            }
+        }
+    }
+    // A blade without a length, or unreadable.
+    float none[kPoints][3] = {}, bad[kPoints][3];
+    Ray rays[kMostRays];
+    Check("rays: none without a blade", Rays(none, now, rays) == 0 && Rays(now, none, rays) == 0);
+    Straight(hilt, forward, bad);
+    bad[kPoints - 1][1] = std::numeric_limits<float>::quiet_NaN();
+    Check("rays: none for an unreadable one", Rays(now, bad, rays) == 0);
+    bad[kPoints - 1][1] = std::numeric_limits<float>::infinity();
+    Check("rays: none for one without an end", Rays(now, bad, rays) == 0);
+    // One that does not move still has the rays along it.
+    Check("rays: one that does not move", Rays(now, now, rays) == kMostRays);
+    const float along[3] = {212.0f, 200.0f, 120.0f};
+    Check("rays: along it, past the tip", Meets(rays, kMostRays, along, 1.0f));
+    const float at[3] = {171.0f, 203.0f, 118.0f}, past[3] = {240.0f, 200.0f, 120.0f};
+    Check("nearest: on the blade", Nearest(now, at) == 7);
+    Check("nearest: past the tip it is the tip", Nearest(now, past) == kPoints - 1);
+}
+
 }  // namespace
 
 int main() {
@@ -232,6 +359,7 @@ int main() {
     TestHit();
     TestJumps();
     TestBad();
+    TestReach();
     std::printf("swing: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
