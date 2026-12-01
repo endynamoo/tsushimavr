@@ -77,6 +77,9 @@ setting:
 |---|---|---|---|
 | Hands stop at solid things | `hand_touch.txt` turns it on | off | on or off |
 | Right hand uses the game's grip on the hilt | `anchors.txt` turns it on | off | on or off |
+| How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
+| How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
+| How long after both grips are let go the game may put the sword away | `PutAwayWait::kWait` in `NativeDraw.h` | 3 s | not set yet |
 | Fingers bend round things (unfinished) | `fingers.txt` turns it on | off | on or off |
 
 These are in `src/game/HandTouch.h`, and still need a setting:
