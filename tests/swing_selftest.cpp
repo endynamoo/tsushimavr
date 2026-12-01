@@ -31,11 +31,12 @@ constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 struct Blade {
     Swing swing;
     float angle = 0.0f;
+    float arm = 0.0f;  // cm from what it turns round to the hilt: 0 is only the wrist
     float points[kPoints][3] = {};
 
     void Place() {
         for (int i = 0; i < kPoints; ++i) {
-            const float r = 5.0f + 10.0f * static_cast<float>(i);
+            const float r = arm + 5.0f + 10.0f * static_cast<float>(i);
             points[i][0] = r * std::cos(angle);
             points[i][1] = r * std::sin(angle);
             points[i][2] = 100.0f;
@@ -45,7 +46,7 @@ struct Blade {
     void Move(float tip, int updates, int images = 1, float dt = kDt) {
         for (int n = 0; n < updates; ++n) {
             if (n % images == 0) {
-                angle += tip * dt * static_cast<float>(images) / 85.0f;
+                angle += tip * dt * static_cast<float>(images) / (arm + 85.0f);
             }
             Place();
             swing.Update(points, dt);
@@ -127,7 +128,10 @@ void TestHit() {
     b.Move(100.0f, 5);
     Check("hit: not when it rests on someone", !b.swing.Hit(9, kPoints - 1));
     b.Move(-600.0f, 10);
-    Check("hit: again in the next swing", b.swing.Hit(7, kPoints - 1));
+    Check("hit: not again so soon, also in the next swing",
+          b.swing.active() && !b.swing.Hit(7, kPoints - 1));
+    b.Move(-600.0f, 18);
+    Check("hit: again after 0.4 s", b.swing.active() && b.swing.Hit(7, kPoints - 1));
     for (uintptr_t t = 20; t < 20 + kMostTargets - 1; ++t) {
         Check("hit: several", b.swing.Hit(t, kPoints - 1));
     }
@@ -197,25 +201,29 @@ void TestThrust() {
             b.Move(move, 4);
             Check("cut: so is 35 cm", std::fabs(b.swing.swept() - 35.0f) < 0.1f &&
                                           !b.swing.MayHit(-60.0f));
+            b.Move(move, 4);
+            Check("cut: and 55 cm", std::fabs(b.swing.swept() - 55.0f) < 0.1f &&
+                                        !b.swing.MayHit(-60.0f));
             b.Move(move, 2);
-            Check("cut: 45 cm may hit, with the long reach too, and a thrust may not",
+            Check("cut: 65 cm may hit, with the long reach too, and a thrust may not",
                   b.swing.MayHit(-60.0f) == (turn > 45.0f));
         }
     }
     // A slash, as before, turns round the hilt: it is never a thrust.
     Blade slash;
+    slash.arm = 45.0f;
     slash.Move(0.0f, 4);
     bool cut = true;
     for (int i = 1; i <= 40; ++i) {  // 8.9 cm an update, and the swing starts at the second
         slash.Move(800.0f, 1);
-        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f) == (i >= 6);
+        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f) == (i >= 8);
     }
-    Check("cut: a slash is one, from 40 cm on", cut);
+    Check("cut: a slash is one, from 60 cm on", cut);
     slash.Move(0.0f, 12);
-    slash.Move(-800.0f, 4);
-    Check("cut: the swing back needs its own 40 cm",
+    slash.Move(-800.0f, 7);
+    Check("cut: the swing back needs its own 60 cm",
           slash.swing.active() && !slash.swing.MayHit(0.0f));
-    slash.Move(-800.0f, 2);
+    slash.Move(-800.0f, 1);
     Check("cut: and then it may", slash.swing.MayHit(0.0f));
     Blade slow;  // too slow for a swing, and then a flick
     slow.Move(0.0f, 4);
@@ -239,6 +247,112 @@ void TestThrust() {
     rest.swing.Stop();
     Check("thrust: not after it was put away",
           rest.swing.travel() == 0.0f && !rest.swing.thrust());
+}
+
+// Shaking the controller, however fast and however long, is not a cut.
+void TestShake() {
+    for (const int images : {1, 2}) {
+        for (const float tip : {700.0f, 2000.0f, 3500.0f}) {
+            // Only the wrist: up to 78 cm at the tip each way, and 5 cm at the hand.
+            Blade wrist;
+            wrist.Move(0.0f, 4);
+            bool may = false, active = false;
+            for (int n = 0; n < 60; ++n) {
+                wrist.Move(n % 2 == 0 ? tip : -tip, 2 * images, images);
+                may = may || wrist.swing.MayHit(80.0f) || wrist.swing.MayHit(-60.0f);
+                active = active || wrist.swing.active();
+            }
+            Check("shake: the wrist is fast enough for a swing", active);
+            Check("shake: the wrist never hits", !may);
+            Check("shake: each way is a stroke of its own", wrist.swing.number() > 40);
+        }
+        // All of the hand, 40 cm each way.
+        const float side[3] = {0.0f, 1800.0f, 0.0f}, back[3] = {0.0f, -1800.0f, 0.0f};
+        Straightly hand;
+        bool may = false;
+        for (int n = 0; n < 60; ++n) {
+            hand.Move(n % 2 == 0 ? side : back, 2, images);
+            may = may || hand.swing.MayHit(-60.0f);
+        }
+        Check("shake: 40 cm each way never adds up", !may && hand.swing.swept() < 41.0f);
+    }
+    // The wrist, far enough for one cut: it needs the hand.
+    Blade wrist;
+    wrist.Move(0.0f, 4);
+    wrist.Move(900.0f, 9);
+    Check("shake: 70 cm by the wrist alone is not a cut",
+          wrist.swing.swept() > 65.0f && wrist.swing.hand() < 10.0f &&
+              !wrist.swing.MayHit(0.0f));
+    Blade arm;
+    arm.arm = 45.0f;
+    arm.Move(0.0f, 4);
+    arm.Move(900.0f, 9);
+    Check("shake: with the arm it is one", arm.swing.hand() > 15.0f && arm.swing.MayHit(0.0f));
+    // All the way round is still one stroke, and it keeps how far it got.
+    Blade round;
+    round.arm = 45.0f;
+    round.Move(0.0f, 4);
+    round.Move(1500.0f, 60);
+    Check("shake: a circle is one stroke", round.swing.number() == 1 && round.swing.MayHit(0.0f));
+    // Nearly back where it started (833 cm of the 817 cm round): what it reached still counts.
+    Blade closed;
+    closed.arm = 45.0f;
+    closed.Move(0.0f, 4);
+    closed.Move(1500.0f, 50);
+    Check("shake: a whole circle keeps how far it got",
+          closed.swing.number() == 1 && closed.swing.swept() > 250.0f &&
+              closed.swing.MayHit(0.0f));
+    // One swing hits each target once, also when it lasts longer than the pause.
+    Blade longer;
+    longer.arm = 45.0f;
+    longer.Move(0.0f, 4);
+    longer.Move(1500.0f, 8);
+    Check("again: a long swing hits", longer.swing.Hit(7, kPoints - 1));
+    longer.Move(1500.0f, 45);  // 0.5 s
+    Check("again: and only once",
+          longer.swing.number() == 1 && !longer.swing.Hit(7, kPoints - 1) &&
+              longer.swing.Hit(8, kPoints - 1));
+    // Small circles with all of the hand: no turn is sharp, so it is one stroke. It is fast,
+    // and goes a long way, but never gets further than 40 cm.
+    for (const float speed : {450.0f, 900.0f}) {
+        Straightly small;
+        bool may = false;
+        float angle = 0.0f;
+        for (int n = 0; n < 200; ++n) {
+            angle += speed * kDt / 20.0f;
+            const float move[3] = {0.0f, speed * std::cos(angle), speed * std::sin(angle)};
+            small.Move(move, 1);
+            may = may || small.swing.MayHit(-60.0f);
+        }
+        Check("shake: small circles are one stroke",
+              small.swing.active() && small.swing.number() == 1);
+        Check("shake: and never a cut", !may && small.swing.swept() < 45.0f);
+    }
+    // A turn of less than 90 degrees is too. More than that is not.
+    for (const float turn : {80.0f, 100.0f}) {
+        const float r = turn / 57.29578f;
+        const float first[3] = {0.0f, 900.0f, 0.0f};
+        const float then[3] = {0.0f, 900.0f * std::cos(r), 900.0f * std::sin(r)};
+        Straightly b;
+        b.Move(first, 8);
+        b.Move(then, 1);
+        Check("shake: a turn of more than 90 degrees is a new stroke",
+              b.swing.active() && b.swing.number() == (turn < 90.0f ? 1u : 2u) &&
+                  b.swing.MayHit(-60.0f) == (turn < 90.0f));
+    }
+    // Many targets: the pause is for each of them, and the oldest is forgotten first.
+    Straightly many;
+    const float side[3] = {0.0f, 900.0f, 0.0f};
+    many.Move(side, 8);
+    Check("again: one", many.swing.Hit(1, 8) && !many.swing.Hit(1, 8));
+    many.swing.Stop();
+    many.Move(side, 4);
+    Check("again: not in a new swing", many.swing.active() && !many.swing.Hit(1, 8));
+    Check("again: another one at once", many.swing.Hit(2, 8));
+    many.Move(side, 33);
+    many.swing.Stop();
+    many.Move(side, 4);
+    Check("again: after 0.4 s", many.swing.Hit(1, 8) && many.swing.Hit(2, 8));
 }
 
 void TestJumps() {
@@ -311,7 +425,8 @@ void TestJumps() {
     stop.Move(0.0f, 1);
     Check("jump: not when it is drawn again", !stop.swing.active());
     stop.Move(600.0f, 10);
-    Check("jump: the next number", stop.swing.number() == 2 && stop.swing.Hit(7, kPoints - 1));
+    Check("jump: the next number", stop.swing.number() == 2 && !stop.swing.Hit(7, kPoints - 1) &&
+                                           stop.swing.Hit(9, kPoints - 1));
 }
 
 void TestBad() {
@@ -466,6 +581,7 @@ int main() {
     TestPairs();
     TestHit();
     TestThrust();
+    TestShake();
     TestJumps();
     TestBad();
     TestReach();

@@ -108,6 +108,7 @@ constexpr uint32_t kTouchFlag = 0x2;
 struct TouchFilter {
     uint32_t mask;
     uintptr_t ignore;
+    uintptr_t jin;  // 0: nothing that anybody carries. Otherwise, only nothing of Jin's.
 };
 
 uintptr_t At(uintptr_t address) { return *reinterpret_cast<const uintptr_t*>(address); }
@@ -127,8 +128,12 @@ bool OnTouchFilter(const TouchFilter* filter, uintptr_t entry) {
     if (!owner) {
         return true;
     }
+    if (At(owner) == g_base + kCarriedVtable) {
+        const uintptr_t holder = filter->jin ? At(owner + 0x5A8) : 0;
+        return holder && At(holder + 0x28) != filter->jin;
+    }
     const uintptr_t body = At(owner + 0x328);
-    return At(owner) != g_base + kCarriedVtable && owner != filter->ignore &&
+    return owner != filter->ignore &&
            !(body && At(body + 0x40) == filter->ignore);
 }
 
@@ -245,7 +250,7 @@ bool CanCast() {
 namespace {
 
 bool CastAt(const float from[3], const float to[3], uintptr_t ignore, float at[3],
-            float normal[3], void** object) {
+            float normal[3], void** object, uintptr_t jin) {
     if (!CanCast() || !ignore) {
         return false;
     }
@@ -258,7 +263,7 @@ bool CastAt(const float from[3], const float to[3], uintptr_t ignore, float at[3
     alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
     alignas(16) float hit[4]{};
     alignas(16) float direction[4]{};
-    const TouchFilter data{kTouchFlag, ignore};
+    const TouchFilter data{kTouchFlag, ignore, jin};
     const Filter filter{reinterpret_cast<uintptr_t>(&OnTouchFilter),
                         reinterpret_cast<uintptr_t>(&data)};
     t_ours = true;
@@ -275,13 +280,18 @@ bool CastAt(const float from[3], const float to[3], uintptr_t ignore, float at[3
 
 bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float at[3],
                float normal[3]) {
-    return CastAt(from, to, ignore, at, normal, nullptr);
+    return CastAt(from, to, ignore, at, normal, nullptr, 0);
 }
 
 bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out) {
+    return CastCarried(from, to, ignore, 0, out);
+}
+
+bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintptr_t jin,
+                 BladeHit* out) {
     *out = {};
     void* object = nullptr;
-    if (!CastAt(from, to, ignore, out->at, out->normal, &object)) {
+    if (!CastAt(from, to, ignore, out->at, out->normal, &object, jin)) {
         return false;
     }
     out->part = reinterpret_cast<uintptr_t>(object);

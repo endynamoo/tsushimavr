@@ -3,8 +3,10 @@
 // Physical blocks: how the player's blade meets an enemy's. No game code here, so it can be
 // tested on its own (block_selftest).
 //
-// The player's rule is how far the blades are from crossing at a right angle: up to 10
-// degrees is a perfect parry (with both hands), up to 25 a soft one, and up to 45 a block.
+// The player's rule is how far the blade is from a right angle to the attack, which is the
+// way the enemy's blade moves there: up to 10 degrees is a perfect parry (with both hands),
+// up to 25 a soft one, and up to 45 a block. If it hardly moves, it is the angle between the
+// two blades.
 // The left hand never steers the blade: it only counts as the second hand.
 
 #include <cmath>
@@ -16,7 +18,8 @@ enum class Guard { None, Block, Soft, Perfect };
 inline constexpr float kPerfect = 10.0f;  // degrees from a right angle
 inline constexpr float kSoft = 25.0f;
 inline constexpr float kBlock = 45.0f;
-inline constexpr float kNear = 40.0f;     // cm between the blades: they meet
+inline constexpr float kNear = 60.0f;     // cm between the blades: they meet
+inline constexpr float kMoving = 100.0f;  // cm/s of the enemy's blade there
 inline constexpr double kRecent = 0.25;   // s before the hit that count
 
 inline constexpr double kCover = 0.2;     // s that a met attack stays blocked
@@ -43,7 +46,80 @@ inline Guard Classify(float off, bool twoHands) {
 
 struct Crossing {
     float distance = 1.0e9f;  // cm, between the two blades
-    float off = 90.0f;        // degrees from a right angle; 90 is side by side
+    float off = 90.0f;        // degrees from a right angle to the attack
+    float blades = 90.0f;     // the same for the two blades; 90 is side by side
+    float along = 0.0f;       // where on the first blade: 0 its hilt, 1 its tip
+};
+
+// How far a blade is from a right angle to a move (degrees), or 90 if either is unreadable.
+inline float OffMove(const float move[3], const float hilt[3], const float tip[3]) {
+    float dot = 0.0f, a = 0.0f, b = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float way = tip[k] - hilt[k];
+        dot += move[k] * way;
+        a += move[k] * move[k];
+        b += way * way;
+    }
+    if (!(a > 1.0e-6f && b > 1.0e-6f) || !std::isfinite(a + b + dot)) {
+        return 90.0f;
+    }
+    return std::asin(std::fmin(1.0f, std::fabs(dot) / std::sqrt(a * b))) * 57.29578f;
+}
+
+// How an enemy's blade moves.
+class Motion {
+public:
+    // Its hilt, and the way it points (1 long).
+    void Add(double time, const float hilt[3], const float way[3]) {
+        const float sum = hilt[0] + hilt[1] + hilt[2] + way[0] + way[1] + way[2];
+        if (!std::isfinite(time) || !std::isfinite(sum)) {
+            return;
+        }
+        if (count_ > 0 && time < places_[next_].time) {
+            count_ = 0;  // time went back
+        }
+        next_ = (next_ + 1) % kPlaces;
+        places_[next_].time = time;
+        for (int k = 0; k < 3; ++k) {
+            places_[next_].hilt[k] = hilt[k];
+            places_[next_].way[k] = way[k];
+        }
+        count_ = count_ < kPlaces ? count_ + 1 : kPlaces;
+    }
+
+    // The speed (cm/s) at `at` cm along it. From 0.008 to 0.05 s, as long as it can be, so
+    // that images with the same place do not count as a stop. False if it is not known.
+    bool At(float at, float out[3]) const {
+        out[0] = out[1] = out[2] = 0.0f;
+        const Place& now = places_[next_];
+        const Place* was = nullptr;
+        for (int i = 1; i < count_; ++i) {
+            const Place& place = places_[(next_ - i + kPlaces) % kPlaces];
+            if (now.time - place.time > 0.05) {
+                break;
+            }
+            was = &place;
+        }
+        if (!was || now.time - was->time < 0.008) {
+            return false;
+        }
+        const float time = static_cast<float>(now.time - was->time);
+        for (int k = 0; k < 3; ++k) {
+            out[k] = (now.hilt[k] + now.way[k] * at - was->hilt[k] - was->way[k] * at) / time;
+        }
+        return true;
+    }
+
+private:
+    struct Place {
+        double time = 0.0;
+        float hilt[3] = {};
+        float way[3] = {};
+    };
+    static constexpr int kPlaces = 16;
+    Place places_[kPlaces];
+    int next_ = 0;
+    int count_ = 0;
 };
 
 // Two blades, each from its hilt to its tip.
@@ -77,7 +153,26 @@ inline Crossing Cross(const float a0[3], const float a1[3], const float b0[3],
     }
     out.distance = std::sqrt(size);
     const float cosine = std::fmin(1.0f, std::fabs(b) / std::sqrt(a * c));
-    out.off = std::asin(cosine) * 57.29578f;  // which way the blades point does not matter
+    out.blades = std::asin(cosine) * 57.29578f;  // which way they point does not matter
+    out.off = out.blades;
+    out.along = s;
+    return out;
+}
+
+// The enemy's blade (the first one) and the player's, with how the enemy's moves.
+inline Crossing Cross(const Motion& motion, const float a0[3], const float a1[3],
+                      const float b0[3], const float b1[3]) {
+    Crossing out = Cross(a0, a1, b0, b1);
+    float length = 0.0f, speed = 0.0f, move[3];
+    for (int k = 0; k < 3; ++k) {
+        length += (a1[k] - a0[k]) * (a1[k] - a0[k]);
+    }
+    if (out.distance < 1.0e8f && motion.At(out.along * std::sqrt(length), move)) {
+        speed = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]);
+        if (speed >= kMoving) {
+            out.off = OffMove(move, b0, b1);
+        }
+    }
     return out;
 }
 

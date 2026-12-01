@@ -201,8 +201,8 @@ runtimes are untested):
   go through each other. It needs grab anchors and an open hand as its default pose.
 - The game's walking animation when Jin follows you around the room (on hold).
 - Physical blocking and parrying, and real bow hits. Real swings of the katana damage
-  enemies (`real_hits.txt`, off by default), but also when it shakes, and through shields.
-  Physical blocks (`physical_blocks.txt`) stop the damage, but miss good blocks.
+  enemies (`real_hits.txt`, off by default), but too easily, and through shields.
+  Physical blocks (`physical_blocks.txt`) stop the damage, but with no sparks or reactions yet.
 - Touching Jin's armor, and gestures for sword styles.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
 - Foveated rendering, frame generation, FSR 4, an installer and long play tests.
@@ -340,7 +340,7 @@ second, with no restart. Delete a file to return to the default.
 | `stereo_on.txt` | Stereo 3D |
 | `room_scale.txt` | Jin follows your steps |
 | `hand_touch.txt` | Jin's hands stop at solid things |
-| `physical_blocks.txt` | Unfinished: the real blade blocks, but it misses good blocks |
+| `physical_blocks.txt` | Unfinished: the real blade blocks, with no sparks or reactions yet |
 | `real_hits.txt` | Real swings of the katana hit enemies |
 | `self_touch.txt` | Stop empty hands at Jin's body, each other, the hilt and the scabbard |
 | `no_touch_haptics.txt` | No buzz when a hand is near or touches something |

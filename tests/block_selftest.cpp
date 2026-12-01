@@ -130,16 +130,16 @@ void TestRecent() {
     Check("recent: nothing yet", Meet(recent, 10.0, true, &found) == Guard::None);
     recent.Add(10.00, at(60.0f, 70.0f));
     recent.Add(10.05, at(8.0f, 5.0f));
-    recent.Add(10.10, at(45.0f, 30.0f));
+    recent.Add(10.10, at(65.0f, 30.0f));
     Check("recent: where they were nearest",
           Meet(recent, 10.12, true, &found) == Guard::Perfect && found.distance == 8.0f);
     Check("recent: with one hand", Meet(recent, 10.12, false, &found) == Guard::Soft);
     Check("recent: still", Meet(recent, 10.29, true, &found) == Guard::Perfect);
     Check("recent: not for long", Meet(recent, 10.32, true, &found) == Guard::None);
     Check("recent: what it is now counts too, and not how it was",
-          (recent.Add(10.40, at(39.9f, 33.0f)), Meet(recent, 10.40, true, &found)) ==
+          (recent.Add(10.40, at(59.9f, 33.0f)), Meet(recent, 10.40, true, &found)) ==
               Guard::Block);
-    recent.Add(10.80, at(40.1f, 0.0f));
+    recent.Add(10.80, at(60.1f, 0.0f));
     Check("recent: too far away", Meet(recent, 10.80, true, &found) == Guard::None);
     recent.Add(11.20, at(1.0f, 60.0f));
     Check("recent: side by side", Meet(recent, 11.20, true, &found) == Guard::None);
@@ -170,6 +170,123 @@ void TestRecent() {
     Check("recent: cleared", Meet(many, 22.0, true, &found) == Guard::None);
 }
 
+void TestOffMove() {
+    const float hilt[3] = {10.0f, 20.0f, 30.0f};
+    for (const float turn : {0.0f, 9.0f, 30.0f, 60.0f, 90.0f}) {
+        const float r = turn / 57.29578f;
+        const float tip[3] = {10.0f + 80.0f * std::sin(r), 20.0f + 80.0f * std::cos(r), 30.0f};
+        for (const float speed : {150.0f, -4000.0f}) {
+            const float move[3] = {speed, 0.0f, 0.0f};
+            Check("move: how far from a right angle, either way and however fast",
+                  std::fabs(OffMove(move, hilt, tip) - turn) < 0.1f);
+        }
+    }
+    const float none[3] = {}, bad[3] = {kNan, 1.0f, 0.0f}, move[3] = {500.0f, 0.0f, 0.0f};
+    Check("move: none, or an unreadable one, is never a block",
+          OffMove(none, hilt, move) == 90.0f && OffMove(bad, hilt, move) == 90.0f &&
+              OffMove(move, hilt, hilt) == 90.0f && OffMove(move, bad, hilt) == 90.0f);
+}
+
+// An enemy's blade points at Jin (along -X), and comes down, as an overhead cut does.
+void TestAttack() {
+    const float way[3] = {-1.0f, 0.0f, 0.0f};
+    float v[3];
+    for (const float rate : {72.0f, 90.0f, 240.0f}) {
+        for (const int images : {1, 2}) {  // both images of a pair can have the same place
+            Motion motion;
+            Check("attack: not known at first", !motion.At(0.0f, v));
+            float hilt[3] = {100.0f, 0.0f, 250.0f}, tip[3] = {0.0f, 0.0f, 250.0f};
+            for (int i = 0; i < 24; ++i) {
+                const double time = 5.0 + i / static_cast<double>(rate);
+                const float z = 250.0f - 2000.0f * static_cast<float>(i / images * images) / rate;
+                hilt[2] = tip[2] = z;
+                motion.Add(time, hilt, way);
+                if (i == 0) {
+                    Check("attack: nor from one place", !motion.At(50.0f, v));
+                }
+            }
+            Check("attack: how it moves", motion.At(50.0f, v) && v[2] < -1000.0f &&
+                                              v[2] > -3500.0f && std::fabs(v[0]) < 1.0f);
+            // Blades across it, from side to side, at the enemy's, and straight up.
+            struct Case {
+                float way[3];
+                float off;
+                float blades;
+            };
+            const Case cases[] = {{{0, 1, 0}, 0.0f, 0.0f},
+                                  {{1, 0, 0}, 0.0f, 90.0f},
+                                  {{0, 0, 1}, 90.0f, 0.0f},
+                                  {{0, 0.7071f, 0.7071f}, 45.0f, 0.0f}};
+            for (const Case& c : cases) {
+                float b0[3], b1[3];
+                for (int k = 0; k < 3; ++k) {
+                    const float middle = k == 0 ? 50.0f : k == 2 ? hilt[2] - 10.0f : 0.0f;
+                    b0[k] = middle - 40.0f * c.way[k];
+                    b1[k] = middle + 40.0f * c.way[k];
+                }
+                const Crossing x = Cross(motion, hilt, tip, b0, b1);
+                Check("attack: against the way it moves", std::fabs(x.off - c.off) < 0.2f);
+                Check("attack: and the blades are kept too", std::fabs(x.blades - c.blades) < 0.2f);
+            }
+        }
+    }
+    // It turns round its hilt: each place along it moves its own way.
+    Motion turns;
+    for (int i = 0; i < 6; ++i) {
+        const float angle = 0.1f * static_cast<float>(i - 5);
+        const float hilt[3] = {}, point[3] = {std::cos(angle), std::sin(angle), 0.0f};
+        turns.Add(1.0 + i * 0.01, hilt, point);
+    }
+    float tip[3], middle[3], still[3];
+    Check("attack: more at the tip, and nothing at the hilt",
+          turns.At(100.0f, tip) && turns.At(50.0f, middle) && turns.At(0.0f, still) &&
+              std::fabs(tip[1] - 2.0f * middle[1]) < 1.0f && tip[1] > 850.0f &&
+              tip[1] < 1050.0f && std::fabs(still[1]) < 0.01f);
+    const float h[3] = {}, t[3] = {100.0f, 0.0f, 0.0f};
+    const float low[3] = {98.0f, 0.0f, -40.0f}, high[3] = {98.0f, 0.0f, 40.0f};
+    const float aside[3] = {98.0f, -40.0f, 3.0f}, over[3] = {98.0f, 40.0f, 3.0f};
+    Check("attack: where on it they are nearest",
+          std::fabs(Cross(turns, h, t, low, high).along - 0.98f) < 0.01f);
+    Check("attack: upright meets a cut from the side, and level does not",
+          Cross(turns, h, t, low, high).off < 5.0f && Cross(turns, h, t, aside, over).off > 70.0f);
+    // Too slow, and with nothing known yet, it is the angle between the blades.
+    for (const float speed : {95.0f, 105.0f}) {
+        Motion slow;
+        float hilt[3] = {100.0f, 0.0f, 0.0f}, end[3] = {};
+        for (int i = 0; i < 6; ++i) {
+            hilt[2] = end[2] = -speed * 0.01f * static_cast<float>(i);
+            slow.Add(1.0 + i * 0.01, hilt, way);
+        }
+        const float b0[3] = {50.0f, 0.0f, hilt[2] - 60.0f}, b1[3] = {50.0f, 0.0f, hilt[2] - 5.0f};
+        const Crossing x = Cross(slow, hilt, end, b0, b1);
+        Check("attack: below 100 cm/s, it is between the blades",
+              std::fabs(x.off - (speed < 100.0f ? 0.0f : 90.0f)) < 0.5f);
+        Check("attack: and with no motion",
+              std::fabs(Cross(Motion(), hilt, end, b0, b1).off) < 0.5f);
+    }
+    // Old places, time that goes back, and unreadable ones do not count.
+    const float a[3] = {0.0f, 0.0f, 100.0f}, b[3] = {0.0f, 0.0f, 80.0f}, bad[3] = {kNan, 0, 0};
+    Motion old;
+    old.Add(1.0, a, way);
+    old.Add(1.06, b, way);
+    Check("attack: not from an old place", !old.At(0.0f, v));
+    old.Add(1.065, b, way);
+    Check("attack: nor from one that is too new", !old.At(0.0f, v) && v[2] == 0.0f);
+    old.Add(1.08, a, way);
+    Check("attack: 20 cm in 0.02 s", old.At(0.0f, v) && std::fabs(v[2] - 1000.0f) < 1.0f);
+    old.Add(1.09, bad, way);
+    old.Add(std::numeric_limits<double>::quiet_NaN(), b, way);
+    Check("attack: unreadable ones are left out",
+          old.At(0.0f, v) && std::fabs(v[2] - 1000.0f) < 1.0f);
+    old.Add(0.5, b, way);
+    Check("attack: not when time goes back", !old.At(0.0f, v));
+    old.Add(0.52, a, way);
+    Check("attack: and then it starts again", old.At(0.0f, v) && std::fabs(v[2] - 1000.0f) < 1.0f);
+    Check("attack: no blade is still far away",
+          Cross(turns, h, h, low, high).distance > 1000.0f &&
+              Cross(turns, h, t, bad, high).distance > 1000.0f);
+}
+
 void TestCover() {
     Cover cover;
     Check("cover: not before an attack was met", !cover.Covers(0.0) && !cover.Covers(5.0) &&
@@ -193,6 +310,8 @@ int main() {
     TestClassify();
     TestCross();
     TestRecent();
+    TestOffMove();
+    TestAttack();
     TestCover();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
