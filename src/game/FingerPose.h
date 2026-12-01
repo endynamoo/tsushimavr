@@ -29,7 +29,7 @@ inline constexpr float kMostBend[2][3] = {{1.40f, 1.70f, 1.10f},   // rad, a fin
                                           {0.50f, 0.60f, 0.70f}};  // and the thumb
 // How far each joint bends back past straight (rad), as it does in a hand that presses on
 // something. An open hand is nearly straight: without this, it had nowhere to go.
-inline constexpr float kMostBack[2][3] = {{0.52f, 0.0f, 0.10f},  // a finger: 30, 0 and 6 deg
+inline constexpr float kMostBack[2][3] = {{0.52f, 0.0f, 0.21f},  // a finger: 30, 0 and 12 deg
                                           {0.17f, 0.10f, 0.17f}};
 inline constexpr int kSteps = 24;        // places tried each way
 inline constexpr int kPoints = 5;        // checked along a finger
@@ -129,17 +129,31 @@ inline void TurnsFor(const Finger& finger, int index, float share, float out[3])
     }
 }
 
+// The same, with a share of its own for the last joint.
+inline void TurnsFor(const Finger& finger, int index, float share, float tip, float out[3]) {
+    float last[3];
+    TurnsFor(finger, index, share, out);
+    TurnsFor(finger, index, tip, last);
+    out[2] = last[2];
+}
+
 // How far the nearest point is from anything. `distance(point)` is below 0 inside it.
 template <typename Distance>
-float Gap(const Finger& finger, int index, float share, Distance distance) {
-    float turn[3], points[kPoints][3];
-    TurnsFor(finger, index, share, turn);
+float GapOf(const Finger& finger, const float turn[3], Distance distance) {
+    float points[kPoints][3];
     Points(finger, turn, points);
     float least = 1.0e9f;
     for (const float* point : points) {
         least = std::fmin(least, distance(point) - kRadius);
     }
     return least;
+}
+
+template <typename Distance>
+float Gap(const Finger& finger, int index, float share, Distance distance) {
+    float turn[3];
+    TurnsFor(finger, index, share, turn);
+    return GapOf(finger, turn, distance);
 }
 
 // The smallest change that keeps a finger out of things: 0 if it is already out. If
@@ -199,6 +213,7 @@ float Solve(const Finger& finger, int index, float last, float want, Distance di
     float best = 0.0f, bestCost = 1.0e9f, most = 0.0f, mostGap = now;
     for (const float way : {-1.0f, 1.0f}) {
         const bool same = last * way > 0.0f;
+        float far_ = 0.0f, farGap = now;  // the best that this way can do
         for (int i = 1; i <= kSteps; ++i) {
             const float share = way * static_cast<float>(i) / kSteps;
             const float gap = Gap(finger, index, share, distance);
@@ -215,10 +230,15 @@ float Solve(const Finger& finger, int index, float last, float want, Distance di
                 }
                 break;
             }
-            if (gap > mostGap + (same ? 0.01f : 0.3f)) {
-                mostGap = gap;
-                most = share;
+            if (gap > farGap + 0.001f) {
+                farGap = gap;
+                far_ = share;
             }
+        }
+        const float worth = farGap + (same ? 0.3f : 0.0f);
+        if (far_ != 0.0f && worth > mostGap) {
+            mostGap = worth;
+            most = far_;
         }
     }
     return bestCost < 1.0e8f ? best : most;
@@ -234,22 +254,40 @@ float React(const Finger& finger, int index, float last, Distance distance) {
 // A finger gets ready for a surface from this far away (cm, for the hand and not the
 // finger). 2 cm for the finger was too late: at 1 m/s, that is 0.02 s.
 inline constexpr float kReady = 10.0f;
+// The last joint starts from twice as far (the player wanted more, only for the tips).
+inline constexpr float kReadyTip = 20.0f;
+
+// How far it has got ready: 0 from `range` on, and 1 once the hand is there.
+inline float Readiness(float clear, float range) {
+    const float u = std::fmax(0.0f, std::fmin(1.0f, clear / range));
+    return 1.0f - u * u * (3.0f - 2.0f * u);
+}
 
 // The change for surfaces. `clear` is how much closer the hand can still get to them before
 // it stops. `there(point)` is the distance to them once it has, and `now(point)` is the
 // distance now. The finger is already as it has to be when the hand gets there, so it does
-// not snap, and does not stay away from what it touches either.
+// not snap, and does not stay away from what it touches either. `tip` gets the share for
+// its last joint, which is ahead of the rest, unless that would put it in something.
 template <typename There, typename Now>
-float Prepare(const Finger& finger, int index, float last, float clear, There there, Now now) {
+float Prepare(const Finger& finger, int index, float last, float clear, There there, Now now,
+              float* tip) {
     float share = 0.0f;
-    if (clear < kReady) {  // not NAN
-        const float u = std::fmax(0.0f, clear) / kReady;
-        share = Solve(finger, index, last, 0.0f, there) * (1.0f - u * u * (3.0f - 2.0f * u));
+    *tip = 0.0f;
+    if (clear < kReadyTip) {  // not NAN
+        const float touching = Solve(finger, index, last, 0.0f, there);
+        share = touching * Readiness(clear, kReady);
+        *tip = touching * Readiness(clear, kReadyTip);
     }
     // Whatever the hand does, it is not in them now, if it can be helped.
     if (Gap(finger, index, share, now) < 0.0f) {
         const float out = Solve(finger, index, share != 0.0f ? share : last, 0.0f, now);
         share = out * share >= 0.0f && std::fabs(out) < std::fabs(share) ? share : out;
+        *tip = share;
+    }
+    float turn[3];
+    TurnsFor(finger, index, share, *tip, turn);
+    if (GapOf(finger, turn, now) < std::fmin(0.0f, Gap(finger, index, share, now))) {
+        *tip = share;
     }
     return share;
 }

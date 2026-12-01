@@ -116,11 +116,11 @@ void TestBend() {
             }
             Check("bend: the knuckle stays where it is",
                   std::memcmp(bent.joint[1], straight.joint[1], sizeof(bent.joint[1])) == 0);
-            // All the way back, a little past straight: 30, 0 and 6 degrees.
+            // All the way back, a little past straight: 30, 0 and 12 degrees.
             Apply(s.m.data(), side, f, bent, -1.0f);
             const Finger back = s.Get(side, f);
             if (f != kThumb) {
-                const float want[3] = {-30.0f, 0.0f, -6.0f};
+                const float want[3] = {-30.0f, 0.0f, -12.0f};
                 for (int i = 0; i < 3; ++i) {
                     Check("bend: back past straight, and no further",
                           std::fabs(back.bend[i] * 57.29578f - want[i]) < 0.5f);
@@ -346,6 +346,19 @@ void TestReact() {
     }
     Check("react: between two good ways, it keeps to the last one",
           decided > 0 && wrong == 0);
+    // The same when neither way gets it out: a ball that is too big.
+    decided = wrong = 0;
+    for (float up = -10.0f; up <= 8.0f; up += 0.05f) {
+        const auto ball = [&finger, up](const float p[3]) {
+            return std::hypot(p[0] - finger.tip[0], p[1] - finger.tip[1] - up,
+                              p[2] - finger.tip[2]) - 25.0f;
+        };
+        const float straighter = React(finger, 1, -0.3f, ball);
+        const float closer = React(finger, 1, 0.3f, ball);
+        decided += straighter < 0.0f && closer > 0.0f;
+        wrong += straighter > 0.0f && closer < 0.0f;
+    }
+    Check("react: also when neither gets it out", decided > 0 && wrong == 0);
 }
 
 // A hand that comes to a wall with its palm and stops there, as the hand does in the mod:
@@ -358,18 +371,34 @@ void TestPrepare() {
             const float none[kGripCount] = {};
             PoseHand(s.m.data(), side, 1.0f, none);
             const Finger open = s.Get(side, f);
+            float tip = 0.0f;
             // The wall is `high` from the hand's middle line, on the palm's side.
             const auto run = [&](float high, float last, bool ready) {
                 const float clear = high - 3.0f;
                 const float stop = std::fmin(high, 3.0f);
                 const auto there = [palm, stop](const float p[3]) { return stop - p[1] * palm; };
                 const auto now = [palm, high](const float p[3]) { return high - p[1] * palm; };
-                return Prepare(open, f, last, ready ? clear : 1.0e6f, there, now);
+                return Prepare(open, f, last, ready ? clear : 1.0e6f, there, now, &tip);
             };
             float share = 0.0f, step = 0.0f, first = -1.0f, half = 0.0f;
-            bool out = true, grows = true;
-            for (float high = 16.0f; high >= 3.0f; high -= 0.1f) {
+            float tipFirst = -1.0f, tipHalf = 0.0f, tipStep = 0.0f, tipLast = 0.0f;
+            bool out = true, grows = true, ahead = true;
+            for (float high = 26.0f; high >= 3.0f; high -= 0.1f) {
                 const float next = run(high, share, true);
+                float turn[3];
+                TurnsFor(open, f, next, tip, turn);
+                tipStep = std::fmax(tipStep, std::fabs(tip - tipLast));
+                tipLast = tip;
+                ahead = ahead && tip <= next + 0.001f &&
+                        GapOf(open, turn, [palm, high](const float p[3]) {
+                            return high - p[1] * palm;
+                        }) > -0.01f;
+                if (tip < -0.001f && tipFirst < 0.0f) {
+                    tipFirst = high - 3.0f;
+                }
+                if (high > 12.95f && high < 13.05f) {
+                    tipHalf = tip;
+                }
                 const auto now = [palm, high](const float p[3]) { return high - p[1] * palm; };
                 step = std::fmax(step, std::fabs(next - share));
                 out = out && Gap(open, f, next, now) > -0.01f;
@@ -389,11 +418,17 @@ void TestPrepare() {
             if (need < -0.01f) {
                 Check("prepare: starts well before that", first > 8.0f && first <= 10.0f);
                 Check("prepare: half of it half way", std::fabs(half / need - 0.5f) < 0.06f);
+                Check("prepare: the tip starts from twice as far",
+                      tipFirst > 16.0f && tipFirst <= 20.0f &&
+                          std::fabs(tipHalf / need - 0.5f) < 0.06f);
+                Check("prepare: the tip ends with the rest", std::fabs(tipLast - share) < 0.02f);
                 Check("prepare: and it touches, and does not stay away",
                       Gap(open, f, share, wall) < 0.05f);
             }
             Check("prepare: never in it, steadily, and without a jump",
                   out && grows && step < 0.04f);
+            Check("prepare: the tip is ahead, never in it, and does not jump",
+                  ahead && tipStep < 0.04f);
             Check("prepare: not when it cannot get closer",
                   run(40.0f, 0.0f, true) == 0.0f);
             // A hand that did not stop, such as after it was let go.
@@ -404,10 +439,30 @@ void TestPrepare() {
                   Gap(open, f, run(1.0f, 0.0f, false), in) > -0.01f);
             Check("prepare: unreadable changes nothing",
                   Prepare(open, f, 0.0f, std::numeric_limits<float>::quiet_NaN(), wall,
-                          [](const float*) { return 50.0f; }) == 0.0f);
+                          [](const float*) { return 50.0f; }, &tip) == 0.0f && tip == 0.0f);
             Check("prepare: what it would do there, when it can be read",
                   need == 0.0f || Prepare(open, f, 0.0f, 0.0f, wall,
-                                          [](const float*) { return 50.0f; }) < 0.0f);
+                                          [](const float*) { return 50.0f; }, &tip) < 0.0f);
+            // Something that only a tip on its way would be in: it waits for the rest.
+            const auto fine = [](const float*) { return 50.0f; };
+            Prepare(open, f, 0.0f, 12.0f, wall, fine, &tip);
+            if (tip < -0.02f) {
+                float turn[3], points[kPoints][3];
+                TurnsFor(open, f, 0.0f, tip, turn);
+                Points(open, turn, points);
+                const float at[3] = {points[4][0], points[4][1], points[4][2]};
+                float still[kPoints][3];
+                const float none_[3] = {};
+                Points(open, none_, still);
+                const float moved = std::hypot(at[0] - still[4][0], at[1] - still[4][1],
+                                               at[2] - still[4][2]);
+                const auto bead = [&at, moved](const float p[3]) {
+                    return std::hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) - 0.5f * moved +
+                           kRadius;
+                };
+                const float rest = Prepare(open, f, 0.0f, 12.0f, wall, bead, &tip);
+                Check("prepare: the tip does not go into something to be ahead", tip == rest);
+            }
 
             // Bent back, as far as it can go: 30 degrees at the knuckle, and not more.
             float turn[3];

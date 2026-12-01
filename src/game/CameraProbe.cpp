@@ -2987,6 +2987,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
     static std::mutex mutex;
     static std::vector<float> m;
     static fingers::Ease ease[2][fingers::kFingers];
+    static fingers::Ease tipEase[2][fingers::kFingers];
     static LARGE_INTEGER last{};
     static uint64_t logTick = 0;
     static unsigned bends = 0, images = 0;
@@ -3000,9 +3001,9 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
         !g_jinArms.load(std::memory_order_relaxed) ||
         count <= fingers::kHands[1] + kEach || !ReadFloats(job, world, 16) ||
         !nativesword::Rigid(world)) {
-        for (auto& side : ease) {
-            for (fingers::Ease& one : side) {
-                one = fingers::Ease();
+        for (int side = 0; side < 2; ++side) {
+            for (int i = 0; i < fingers::kFingers; ++i) {
+                ease[side][i] = tipEase[side][i] = fingers::Ease();
             }
         }
         std::memset(before, 0, sizeof(before));
@@ -3107,7 +3108,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
             fingers::Finger finger;
             if (!fingers::Read(m.data(), side, i, &finger)) {
                 all = false;
-                ease[side][i] = fingers::Ease();
+                ease[side][i] = tipEase[side][i] = fingers::Ease();
                 continue;
             }
             // How much closer the hand can get to what is near this finger.
@@ -3159,22 +3160,27 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
             const auto everything = [&](const float p[3]) {
                 return std::fmin(solid(p, 0.0f), things(p));
             };
-            float share = 0.0f;
+            float share = 0.0f, tip = 0.0f;
             if (free > 0.0f) {
                 share = fingers::Prepare(
                     finger, i, before[side][i], clear,
                     [&](const float p[3]) { return solid(p, nearer); },
-                    [&](const float p[3]) { return solid(p, 0.0f); });
+                    [&](const float p[3]) { return solid(p, 0.0f); }, &tip);
                 const float other_ = fingers::React(finger, i, before[side][i], things);
                 if (std::fabs(other_) > std::fabs(share)) {
-                    share = other_;
+                    share = tip = other_;
+                }
+                float turn[3];
+                fingers::TurnsFor(finger, i, share, tip, turn);
+                if (fingers::GapOf(finger, turn, things) < 0.0f) {
+                    tip = share;  // ahead of the rest, it would be in something else
                 }
                 // One of them may have moved it into the other.
                 const float left = fingers::Gap(finger, i, share, everything);
                 if (left < -0.05f) {
                     const float both = fingers::Solve(finger, i, share, 0.0f, everything);
                     if (fingers::Gap(finger, i, both, everything) > left) {
-                        share = both;
+                        share = tip = both;
                     }
                 }
                 nearest = std::fmin(nearest, fingers::Gap(finger, i, 0.0f, everything));
@@ -3185,8 +3191,11 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
             before[side][i] = share;
             bends += share != 0.0f;
             const float eased = ease[side][i].Update(share, dt) * free;
-            if (eased != 0.0f) {
-                fingers::Apply(m.data(), side, i, finger, eased);
+            const float easedTip = tipEase[side][i].Update(tip, dt) * free;
+            if (eased != 0.0f || easedTip != 0.0f) {
+                float turn[3];
+                fingers::TurnsFor(finger, i, eased, easedTip, turn);
+                fingers::ApplyTurns(m.data(), side, i, finger, turn);
                 for (int k = 1; k < 4; ++k) {
                     const uint32_t joint = hand + fingers::kChain[i][k];
                     WriteJoint(joints, joint, m.data() + joint * 16);
@@ -3470,8 +3479,8 @@ void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
 // Finds what is on the palm's side of each finger, and what is in front of it.
 void TouchFingers(uintptr_t ignore, uint64_t now) {
     constexpr float kBehind = 5.0f;  // cm, from the back of the hand
-    constexpr float kOut = fingers::kReady + 6.0f;    // cm out of the palm
-    constexpr float kAhead = fingers::kReady + 2.0f;  // cm past the fingertip
+    constexpr float kOut = fingers::kReadyTip + 6.0f;    // cm out of the palm
+    constexpr float kAhead = fingers::kReadyTip + 2.0f;  // cm past the fingertip
     float points[2][fingers::kFingers][kFingerRays][3], palm[2][3];
     bool fresh[2];
     {

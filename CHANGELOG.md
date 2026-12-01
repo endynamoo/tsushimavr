@@ -98,9 +98,11 @@ has releases.
   ahead of its tip. They no longer close on things: only the anchors do that.
   - From 10 cm before the hand would stop at a surface, they go to the shape that they need
     there. At the other hand, the hilt and the scabbard, they start 2 cm away.
-  - They can bend back past straight, by up to 30 degrees at the knuckle.
-- **Known problems:** the fingertips still react too late or too little. The hands can go
-  through the hilt, Jin's body and each other, as nothing stops the hands themselves there.
+  - They can bend back past straight, by up to 30 degrees at the knuckle and 12 at the tip.
+    The last joint is ahead of the rest, and starts from 20 cm.
+- **Known problem:** the hands can go through the hilt, Jin's body and each other, as nothing
+  stops the hands themselves there. The player wants the palms to collide before the
+  fingertips can be judged.
 - At the end of a climb, the fingers come back with the arms. They used to wait until the
   arms were all the way back, 0.8 s later, while the game still moved them.
 
