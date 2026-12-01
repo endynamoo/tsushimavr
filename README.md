@@ -8,6 +8,8 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC) — not a ca
 hack bolted onto a flat game, but a rework built around tracked hands, a real body,
 physical steel, and a physical bow.
 
+**An open alpha is planned for Friday, 2026-12-04.**
+
 **The next update is at the end of the day on 2026-12-01, at about 4 PM EST.**
 
 **Total working hours so far: 30** (2026-12-01).
