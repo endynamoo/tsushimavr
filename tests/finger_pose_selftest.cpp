@@ -318,11 +318,10 @@ void TestGripPoses() {
     const float want[kGripCount][kFingers][3] = {
         {{41, 46, 86}, {63, 81, 40}, {70, 71, 35}, {80, 57, 33}, {18, 34, 37}},
         {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
-        {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {3, -20, -11}}};
-    // The base of the left thumb, in the hand's space. The scabbard's is the recorded
-    // one, turned out by 8 degrees around its hinge.
-    const float along[2][3] = {{0.789f, 0.570f, -0.230f}, {0.928f, 0.183f, -0.326f}};
-    const float hinge[2][3] = {{0.614f, -0.721f, 0.322f}, {0.261f, -0.942f, 0.213f}};
+        {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {0, 20, 40}}};
+    // The base of the left thumb, in the hand's space. The scabbard's is wrapped.
+    const float along[2][3] = {{0.789f, 0.570f, -0.230f}, {0.731f, 0.564f, -0.385f}};
+    const float hinge[2][3] = {{0.614f, -0.721f, 0.322f}, {0.628f, -0.776f, 0.055f}};
     const int sides[kGripCount] = {1, 0, 0};
     for (int g = 0; g < kGripCount; ++g) {
         const int side = sides[g];
@@ -355,8 +354,8 @@ void TestGripPoses() {
                         y[k] = first[4 + k];
                     }
                     tsv::nativearms::Normalize(a);
-                    tsv::nativespine::RotateAround(hinge[g - 1], g == 2 ? -8.0f * kDegree : 0.0f,
-                                                   along[g - 1], expect);
+                    std::memcpy(expect, along[g - 1], sizeof(expect));
+                    tsv::nativearms::Normalize(expect);
                     Check("grip pose: the base of the thumb points as measured",
                           std::acos(std::fmin(1.0f, tsv::nativearms::Dot(a, expect))) <
                               0.5f * kDegree * 2.0f);
@@ -450,6 +449,89 @@ void TestGripPoses() {
           std::fabs(s.Get(1, 0).bend[0] * 57.29578f - 25.0f) < 0.1f);
 }
 
+// The thumb on the scabbard: wrapped, ready, flat, and what is between them.
+void TestThumb() {
+    const float bends[3][2] = {{20, 40}, {40, 50}, {-10, -10}};
+    const float along[3][3] = {
+        {0.731f, 0.564f, -0.385f}, {0.425f, 0.043f, -0.904f}, {0.827f, 0.104f, -0.553f}};
+    const float grip[kGripCount] = {0.0f, 0.0f, 1.0f};
+    for (int level = 0; level < 3; ++level) {
+        Skeleton s;
+        PoseHand(s.m.data(), 0, 1.0f, grip, static_cast<float>(level));
+        const Finger thumb = s.Get(0, kThumb);
+        float a[3], expect[3];
+        for (int k = 0; k < 3; ++k) {
+            a[k] = thumb.joint[2][k] - thumb.joint[1][k];
+            expect[k] = along[level][k];
+        }
+        tsv::nativearms::Normalize(a);
+        tsv::nativearms::Normalize(expect);
+        Check("thumb: its base", tsv::nativearms::Dot(a, expect) > 0.9998f);
+        Check("thumb: its bends", std::fabs(thumb.bend[1] * 57.29578f - bends[level][0]) < 0.1f &&
+                                      std::fabs(thumb.bend[2] * 57.29578f - bends[level][1]) <
+                                          0.1f);
+    }
+    // Smooth all the way, the other fingers stay, and the hilt's thumb is not changed.
+    Skeleton first;
+    PoseHand(first.m.data(), 0, 1.0f, grip, 0.0f);
+    float last[3] = {}, step = 0.0f;
+    bool still = true;
+    for (int n = 0; n <= 80; ++n) {
+        Skeleton s;
+        PoseHand(s.m.data(), 0, 1.0f, grip, n / 40.0f);
+        const Finger thumb = s.Get(0, kThumb);
+        float moved = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            moved += (thumb.tip[k] - last[k]) * (thumb.tip[k] - last[k]);
+            last[k] = thumb.tip[k];
+        }
+        step = n > 0 ? std::fmax(step, std::sqrt(moved)) : 0.0f;
+        for (int f = 0; f < kThumb; ++f) {
+            const Finger was = first.Get(0, f), now = s.Get(0, f);
+            still = still && std::fabs(was.tip[0] - now.tip[0]) < 0.001f &&
+                    std::fabs(was.tip[1] - now.tip[1]) < 0.001f;
+        }
+    }
+    Check("thumb: smooth", step < 0.4f);
+    Check("thumb: the other fingers stay", still);
+    const float hilt[kGripCount] = {0.0f, 1.0f, 0.0f};
+    Skeleton a, b;
+    PoseHand(a.m.data(), 0, 1.0f, hilt, 0.0f);
+    PoseHand(b.m.data(), 0, 1.0f, hilt, 2.0f);
+    Check("thumb: only on the scabbard", a.m == b.m);
+    Skeleton c, e;
+    PoseHand(c.m.data(), 0, 1.0f, grip, std::numeric_limits<float>::quiet_NaN());
+    PoseHand(e.m.data(), 0, 1.0f, grip, 9.0f);
+    Skeleton flat;
+    PoseHand(flat.m.data(), 0, 1.0f, grip, 2.0f);
+    Check("thumb: unreadable is wrapped, and it goes no further than flat",
+          c.m == first.m && e.m == flat.m);
+
+    Check("thumb goal: wrapped, ready and flat",
+          ThumbGoal(false, 0.0f, false, false) == 0.0f &&
+              ThumbGoal(false, 0.0f, false, true) == 1.0f &&
+              ThumbGoal(false, 0.0f, true, true) == 2.0f);
+    Check("thumb goal: it goes with the guard, whatever the stick does",
+          ThumbGoal(true, 1.0f, false, false) == 2.0f &&
+              ThumbGoal(true, 0.25f, true, true) == 1.25f);
+    Check("thumb goal: a click that is still held does not hold a guard that went down",
+          ThumbGoal(true, 0.0f, true, true) == 1.0f &&
+              ThumbGoal(true, 0.0f, false, false) == 0.0f);
+    ThumbEase ease;
+    float value = 0.0f, time = 0.0f;
+    bool ready = false;
+    while (value < 1.95f && time < 1.0f) {
+        const float now = ease.Update(2.0f, 1.0f / 72.0f);
+        ready = ready || (now > 0.75f && now < 1.25f);
+        value = now;
+        time += 1.0f / 72.0f;
+    }
+    Check("thumb ease: a quick kick, through the ready pose", ready && time > 0.06f && time < 0.2f);
+    Check("thumb ease: what cannot be read changes nothing",
+          ease.Update(std::numeric_limits<float>::quiet_NaN(), 0.01f) == value &&
+              ease.Update(0.0f, 9.0f) == value);
+}
+
 void TestEase() {
     Ease ease;
     float value = 0.0f, most = 0.0f;
@@ -491,6 +573,7 @@ int main() {
     TestEachOther();
     TestOpen();
     TestGripPoses();
+    TestThumb();
     TestEase();
     TestBad();
     std::printf("finger_pose: %d checks, %d failures\n", g_checks, g_failures);

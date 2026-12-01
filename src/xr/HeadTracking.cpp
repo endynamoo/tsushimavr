@@ -88,6 +88,7 @@ XrAction g_yAction = XR_NULL_HANDLE;
 XrAction g_menuAction = XR_NULL_HANDLE;
 XrAction g_leftStickClickAction = XR_NULL_HANDLE;
 XrAction g_rightStickClickAction = XR_NULL_HANDLE;
+XrAction g_leftStickTouchAction = XR_NULL_HANDLE;
 XrAction g_triggerAction = XR_NULL_HANDLE;
 XrAction g_gripAction = XR_NULL_HANDLE;
 XrAction g_stickAction = XR_NULL_HANDLE;
@@ -109,6 +110,7 @@ cameramath::HeadSample g_headSample;
 std::atomic<bool> g_immersive{false};
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
 std::atomic<uint64_t> g_stickClickTick{0};
+std::atomic<uint64_t> g_stickTouchTick{0};
 std::atomic<uint64_t> g_stowTick{0};
 std::atomic<uint64_t> g_startPress{0};
 std::atomic<uint64_t> g_yPress{0};
@@ -338,6 +340,8 @@ bool CreateActions() {
                       &g_leftStickClickAction) ||
         !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "rstick", "Right Stick Click",
                       &g_rightStickClickAction) ||
+        !createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "lsticktouch", "Left Stick Touch",
+                      &g_leftStickTouchAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", &g_triggerAction) ||
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip", &g_gripAction) ||
         !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction) ||
@@ -354,6 +358,7 @@ bool CreateActions() {
         {g_menuAction, Path("/user/hand/left/input/menu/click")},
         {g_leftStickClickAction, Path("/user/hand/left/input/thumbstick/click")},
         {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
+        {g_leftStickTouchAction, Path("/user/hand/left/input/thumbstick/touch")},
         {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
         {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
         {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
@@ -472,6 +477,10 @@ void PollActions(XrTime time) {
         g_leftTriggerTick.store(pad.leftTrigger > 0.2f ? now : 0, std::memory_order_relaxed);
     }
     g_stickClickTick.store(pad.leftThumb ? GetTickCount64() : 0, std::memory_order_relaxed);
+    g_stickTouchTick.store(
+        pad.leftThumb || BoolState(g_leftStickTouchAction, g_handPaths[0]) ? GetTickCount64()
+                                                                           : 0,
+        std::memory_order_relaxed);
     const XrVector2f left = VectorState(g_stickAction, g_handPaths[0]);
     const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
     pad.leftStickX = left.x;
@@ -2860,6 +2869,11 @@ bool GripHeld(int hand) {
 
 bool LeftStickHeld() {
     const uint64_t tick = g_stickClickTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool LeftStickTouched() {
+    const uint64_t tick = g_stickTouchTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
 }
 

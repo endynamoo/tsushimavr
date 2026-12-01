@@ -94,7 +94,9 @@ setting:
 | How far each joint of an open hand is bent | `kOpen` in `FingerPose.h` | 5 to 26 degrees | confirmed |
 | How long a hand takes to open, to close on a grip, and to go back | `OpenEase::kTime` in `FingerPose.h` | 0.15 s | confirmed |
 | How far each joint is bent in each grip | `kGripPoses` in `FingerPose.h` | the game's own | confirmed |
-| How far the thumb on the scabbard is turned out | `kGripPoses` in `FingerPose.h` | 8 degrees | confirmed |
+| The thumb on the scabbard: wrapped, ready and flat | `kThumbPoses` in `FingerPose.h` | searched for | wrapped and flat confirmed |
+| How fast that thumb moves | `ThumbEase::kTime` in `FingerPose.h` | 0.04 s | confirmed, without ready |
+| How far the right hand pushes a raised hilt before it goes down | `kPushFree` in `NativeDraw.h` | 2 cm | not confirmed |
 | Fingers bend round things (unfinished) | `fingers.txt` turns it on | off | on or off |
 
 These are in `src/game/HandTouch.h`, and still need a setting:

@@ -72,8 +72,15 @@ has releases.
   crosses the hand as far along the fingers as the sword does in the same hand.
 - **The fingers close on the hilt and the scabbard,** but only through these anchors. They
   have the bends that were recorded in the game, and change over 0.15 s. The left thumb's
-  base is turned too, as bends alone left its tip up to 3.5 cm off. On the scabbard, the
-  thumb is turned out by 8 degrees, as it was 0.9 cm in it.
+  base is turned too, as bends alone left its tip up to 3.5 cm off.
+- **The left thumb on the scabbard** is wrapped round it, ready when the player's thumb rests
+  on the left stick, and flat as it pushes the guard up with a click. It goes with the
+  guard. Its poses were searched for, so that none of them is in the scabbard.
+- **A raised hilt can be pushed back down** with the right hand, after the first 2 cm. All the
+  way in, the thumb lets go, and the shorter pull is over.
+- **Known problems:**
+  - The ready pose does not work: only a click is seen, and not a thumb at rest.
+  - After a stick click with the sword out, it stops 8 cm before it is in.
 
 ### Open hands
 
