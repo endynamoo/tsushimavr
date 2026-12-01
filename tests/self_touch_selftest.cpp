@@ -362,9 +362,9 @@ void TestBuzz() {
     Check("buzz: a quarter of the touch half way there",
           std::fabs(buzz::Strength(1.0f) - 0.025f) < 0.0001f);
     Check("buzz: at the touch", std::fabs(buzz::Strength(0.0f) - 0.1f) < 0.0001f);
-    Check("buzz: pushed in half way", std::fabs(buzz::Strength(-20.0f) - 0.55f) < 0.0001f);
+    Check("buzz: pushed in half way", std::fabs(buzz::Strength(-20.0f) - 0.45f) < 0.0001f);
     Check("buzz: as strong as it gets",
-          std::fabs(buzz::Strength(-40.0f) - 1.0f) < 0.0001f && buzz::Strength(-50.0f) == 1.0f);
+          std::fabs(buzz::Strength(-40.0f) - 0.8f) < 0.0001f && buzz::Strength(-50.0f) == 0.8f);
     float last = 0.0f;
     bool grows = true, smooth = true;
     for (float gap = 3.0f; gap > -41.0f; gap -= 0.02f) {

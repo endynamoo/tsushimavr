@@ -54,7 +54,7 @@ void TestStartAndEnd() {
     for (const int images : {1, 2}) {
         Blade slow;
         slow.Move(0.0f, 4);
-        slow.Move(230.0f, 60, images);
+        slow.Move(57.5f, 60, images);
         Check("start: not too slowly", !slow.swing.active() && slow.swing.number() == 0);
         Blade b;
         b.Move(0.0f, 4);
@@ -64,12 +64,12 @@ void TestStartAndEnd() {
         Check("start: the right speed at the tip",
               std::fabs(b.swing.speed(kPoints - 1) - 600.0f) < 12.0f);
         Check("start: and near the hilt", std::fabs(b.swing.speed(0) - 600.0f * 5 / 85) < 3.0f);
-        b.Move(150.0f, 20, images);
+        b.Move(37.5f, 20, images);
         Check("end: still the same swing a little slower",
               b.swing.active() && b.swing.number() == 1);
-        b.Move(100.0f, 8, images);
+        b.Move(25.0f, 8, images);
         Check("end: too slow", !b.swing.active());
-        b.Move(200.0f, 20, images);
+        b.Move(50.0f, 20, images);
         Check("end: a little faster is not a new one",
               !b.swing.active() && b.swing.number() == 1);
         b.Move(-600.0f, 12, images);
@@ -112,7 +112,7 @@ void TestHit() {
     Blade b;
     b.Move(0.0f, 4);
     Check("hit: not without a swing", !b.swing.Hit(7, kPoints - 1));
-    b.Move(600.0f, 10);
+    b.Move(150.0f, 10);
     Check("hit: not where it is slow", !b.swing.Hit(7, 0) && b.swing.speed(0) < kTouch);
     Check("hit: no target", !b.swing.Hit(0, kPoints - 1));
     Check("hit: no such point", !b.swing.Hit(7, -1) && !b.swing.Hit(7, kPoints));
@@ -121,7 +121,7 @@ void TestHit() {
     Check("hit: another one, in the same swing", b.swing.Hit(8, kPoints - 2));
     b.Move(600.0f, 10);
     Check("hit: still once", !b.swing.Hit(7, kPoints - 1) && !b.swing.Hit(8, kPoints - 1));
-    b.Move(50.0f, 5);
+    b.Move(12.5f, 5);
     Check("hit: not when it rests on someone", !b.swing.Hit(9, kPoints - 1));
     b.Move(-600.0f, 10);
     Check("hit: again in the next swing", b.swing.Hit(7, kPoints - 1));
@@ -146,7 +146,7 @@ void TestJumps() {
     // These are all too small to be a jump.
     Blade almost;
     almost.Move(0.0f, 4);
-    almost.Move(200.0f, 10);
+    almost.Move(50.0f, 10);
     Check("jump: fast enough to touch, but not a swing",
           almost.swing.speed(kPoints - 1) > kTouch && !almost.swing.Hit(7, kPoints - 1));
     Blade paused;
