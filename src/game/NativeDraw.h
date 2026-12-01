@@ -433,7 +433,12 @@ public:
         anchorsOn_ = in.anchors;
         Hands(in);
         scabDropped_ = scabDropped_ && !in.giveBack;
-        const bool thumbed = in.thumb && !thumbWas_ && hold_[0];
+        // Only a sword in the scabbard can be pushed up. A click with it out used to wait, and
+        // then kept the next one 8 cm from all the way in.
+        const bool inside = state_ == State::Stored || state_ == State::Sheathed ||
+                            state_ == State::Drawing ||
+                            (state_ == State::Sliding && !inserting_);
+        const bool thumbed = in.thumb && !thumbWas_ && hold_[0] && inside;
         thumbWas_ = in.thumb;
         const bool wasInserting = inserting_;
         const bool letGo = hold_[1] && was_[1] && !in.grip[1];
@@ -1139,6 +1144,7 @@ private:
     // Starts as far out as the sword is (`blade_`), on the scabbard's line.
     void Insert() {
         state_ = State::Sliding;
+        thumb_ = loose_ = pushedIn_ = false;  // nothing may hold it up on its way in
         inserting_ = hold_[1] = true;
         entered_ = std::fmax(0.0f, std::fmin(kClear - 1.0f, -blade_[14]));
         from_ = right_[2];

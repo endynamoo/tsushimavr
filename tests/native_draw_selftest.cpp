@@ -2453,6 +2453,56 @@ void TestPushDown() {
                                 Near(off.out.travel, kThumb, 0.1f));
 }
 
+// A click with the sword out, or on its way in, must not keep it from going in.
+void TestClickOut() {
+    for (const bool anchors : {false, true}) {
+        for (const int when : {0, 1, 2}) {  // never, with the sword out, and on its way in
+            Player p;
+            p.in.anchors = anchors;
+            DrawIt(&p);
+            p.in.at[0][0] = kGrab[0][0];
+            p.in.grip[0] = true;
+            p.Run(800);
+            Check("click out: the scabbard is held, and the sword is out",
+                  p.out.hold[0] && p.out.state == State::Held);
+            const auto click = [&p] {
+                p.in.thumb = true;
+                p.Run(100);
+                p.in.thumb = false;
+                p.Run(100);
+            };
+            if (when == 1) {
+                click();
+                Check("click out: it holds nothing up", p.out.thumbUp == 0.0f);
+            }
+            Blade(&p, 130.0f, 0.0f, 50.0f);
+            p.Run(300);
+            Blade(&p, 70.0f, 0.0f, 0.0f);
+            p.Run(30);
+            Check("click out: on its way in", p.out.inserting);
+            if (when == 2) {
+                click();
+            }
+            for (float out = 70.0f; out > 0.5f; out -= 1.0f) {
+                Blade(&p, out, 0.0f, 0.0f);
+                p.Once();
+            }
+            p.Run(700);
+            Check("click out: it goes all the way in, with the handle still held",
+                  p.out.inserting && p.out.travel < 1.5f && p.out.thumbUp == 0.0f);
+            p.in.grip[1] = false;
+            p.Run(800);
+            Check("click out: put away", p.out.state == State::Sheathed && p.out.travel < 0.1f);
+            // And a click still raises it once it is in.
+            p.in.bladeValid = false;
+            click();
+            p.Run(400);
+            Check("click out: a click in the scabbard still raises it",
+                  p.out.state == State::Sliding && Near(p.out.travel, kThumb, 0.1f));
+        }
+    }
+}
+
 void TestLetGo() {
     Player p;
     p.in.grip[0] = p.in.grip[1] = true;
@@ -2683,6 +2733,7 @@ int main() {
     TestOneHand();
     TestThumb();
     TestPushDown();
+    TestClickOut();
     TestLetGo();
     TestGame();
     TestLost();

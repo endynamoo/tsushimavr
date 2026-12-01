@@ -78,9 +78,11 @@ has releases.
   guard. Its poses were searched for, so that none of them is in the scabbard.
 - **A raised hilt can be pushed back down** with the right hand, after the first 2 cm. All the
   way in, the thumb lets go, and the shorter pull is over.
-- **Known problems:**
-  - The ready pose does not work: only a click is seen, and not a thumb at rest.
-  - After a stick click with the sword out, it stops 8 cm before it is in.
+- **A stick click only raises a sword that is in the scabbard.** One with the sword out used
+  to stop it 8 cm before it was in again, also without `anchors.txt`.
+- **Known problem:** the ready pose works with a thumb on the thumb rest, and not on the stick,
+  where the player wants it. Through Virtual Desktop, the touch of the stick was never
+  reported, not even with a click.
 
 ### Open hands
 

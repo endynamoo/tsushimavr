@@ -756,3 +756,11 @@ X, Y and Z there.
 - The scabbard's mouth was marked at 8.0 and 7.4 [screen]. But the marks of its far end were
   5.9 cm apart, and 18 cm from the edge of its box. So its place is not proven, and the
   mod still uses 0.
+
+## Touch sensors of the left controller (2026-12-01)
+
+Through Virtual Desktop's OpenXR runtime, with the `oculus/touch_controller` profile:
+- `thumbrest/touch` changes when the player's thumb is on the thumb rest [live].
+- `thumbstick/touch` is active, but was 0 in all ten clicks of one session, when a thumb
+  has to be on the stick [live]. The runtime's public code reads it from the same
+  `Touches` bits as the thumb rest (`mappings.cpp`). Why it stays 0 is not known.
