@@ -33,12 +33,6 @@ dropping both and pulling them back, and sliding the blade in. They are from one
 session, brightened and corrected to the headset's shape, and show one eye's view.
 The scabbard's orange highlight is only drawn in the headset, so it is not here.*
 
-![Looking around and down at Jin's tracked hands and body, in first person](assets/gameplay.gif)
-
-*Recorded from the game window on 2026-11-29, at normal speed: two short clips from
-one session, brightened and corrected to the headset's shape. One eye's view per
-frame, and the frame rate is far lower than in the headset.*
-
 > **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D, Jin's
 > real arms, and drawing and handling the katana work on the development setup.
 > Room scale works, with stepping legs, but is off by default. Combat, menus and packaging

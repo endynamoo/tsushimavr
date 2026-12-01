@@ -8,6 +8,11 @@ has releases.
 
 ### README
 
+- **Steadier GIFs,** made again from their original recordings. The window shows the left
+  and the right eye in turn. Some frames were from the wrong eye, and some were picked at
+  the wrong time. In the same measurement, near things in the sword GIF shake sideways by
+  1.35 px, and no longer by 6.31.
+- **The first gameplay GIF is gone.** Its recording had too few frames to fix it.
 - **A GIF of the latest work** (`assets/progress.gif`): a two-handed draw, both hands on the
   hilt, putting the sword away, real steps, a hand on a wall, and riding. The newest GIF
   now comes first. The README also has the time of the next update, and the total
