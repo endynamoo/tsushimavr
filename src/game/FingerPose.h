@@ -266,6 +266,120 @@ inline float ToSegment(const float p[3], const float a[3], const float b[3]) {
     return std::sqrt(nativearms::Dot(d, d));
 }
 
+// The game's own fingers in each grip of the anchors, from the same recording as those
+// (2026-12-01): how far each joint is bent, in degrees.
+enum Grips { kRightHilt, kLeftHilt, kLeftScabbard, kGripCount };
+struct GripPose {
+    int side;
+    float bend[kFingers][3];
+    // A thumb also swings at its base, which a bend cannot do. This is the way that its
+    // first bone points, and its hinge, in the hand's space. With bends alone, the tip was
+    // 3.5 cm off on the hilt and 1.5 on the scabbard, and now 0.7 and 0.3. The right one
+    // was closer without this (0.5 cm, and 0.9 with it).
+    bool base;
+    float along[3];
+    float hinge[3];
+};
+inline constexpr GripPose kGripPoses[kGripCount] = {
+    {1, {{41, 46, 86}, {63, 81, 40}, {70, 71, 35}, {80, 57, 33}, {18, 34, 37}},
+     false, {0, 0, 0}, {0, 0, 0}},
+    {0, {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
+     true, {0.789f, 0.570f, -0.230f}, {0.614f, -0.721f, 0.322f}},
+    // The scabbard is 2.4 cm deeper in the palm than in the recording, which puts the four
+    // fingers within 0.5 cm of it. The thumb was 0.9 cm in it, so it is turned out by 8
+    // degrees around its hinge (it was (0.928, 0.183, -0.326)).
+    {0, {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {3, -20, -11}},
+     true, {0.882f, 0.142f, -0.451f}, {0.261f, -0.942f, 0.213f}}};
+
+// Poses a hand's fingers: the game's pose, the open hand (`open`, 0 to 1), and each grip
+// (`grip`, 0 to 1). The grips come before the open hand. Those of the other hand are
+// left out. Changes nothing with all of them at 0, and returns whether it changed any.
+inline bool PoseHand(float* joints, int side, float open, const float grip[kGripCount]) {
+    float share[kGripCount] = {}, all = 0.0f, based = 0.0f;
+    for (int g = 0; g < kGripCount; ++g) {
+        if (kGripPoses[g].side == side && grip[g] > 0.0f) {  // not NAN
+            share[g] = std::fmin(1.0f, grip[g]);
+            all += share[g];
+        }
+    }
+    for (float& one : share) {
+        one /= std::fmax(1.0f, all);
+    }
+    all = std::fmin(1.0f, all);
+    const float opened = (open > 0.0f ? std::fmin(1.0f, open) : 0.0f) * (1.0f - all);
+    if (!(all > 0.0f) && !(opened > 0.0f)) {
+        return false;
+    }
+    bool changed = false;
+    for (int i = 0; i < kFingers; ++i) {
+        Finger finger;
+        if (!Read(joints, side, i, &finger)) {
+            continue;
+        }
+        float turn[3];
+        for (int k = 0; k < 3; ++k) {
+            turn[k] = (kOpen[i][k] - finger.bend[k]) * opened;
+            for (int g = 0; g < kGripCount; ++g) {
+                if (i != kThumb || k > 0 || !kGripPoses[g].base) {
+                    turn[k] += (kGripPoses[g].bend[i][k] * kDegree - finger.bend[k]) * share[g];
+                }
+            }
+        }
+        ApplyTurns(joints, side, i, finger, turn);
+        changed = true;
+    }
+    // The base of the thumb, with the rest of it.
+    for (int g = 0; g < kGripCount; ++g) {
+        based += kGripPoses[g].base ? share[g] : 0.0f;
+    }
+    if (!(based > 0.0f)) {
+        return changed;
+    }
+    const float* hand = joints + kHands[side] * 16;
+    float* first = joints + (kHands[side] + kChain[kThumb][1]) * 16;
+    const float* second = joints + (kHands[side] + kChain[kThumb][2]) * 16;
+    float along[3], hinge[3], toAlong[3], toHinge[3];
+    for (int k = 0; k < 3; ++k) {
+        along[k] = second[12 + k] - first[12 + k];
+        hinge[k] = first[4 + k];
+    }
+    if (!nativearms::Normalize(along)) {
+        return changed;
+    }
+    for (int k = 0; k < 3; ++k) {
+        toAlong[k] = along[k] * (1.0f - based);
+        toHinge[k] = hinge[k] * (1.0f - based);
+        for (int g = 0; g < kGripCount; ++g) {
+            for (int row = 0; row < 3 && kGripPoses[g].base; ++row) {
+                toAlong[k] += kGripPoses[g].along[row] * hand[row * 4 + k] * share[g];
+                toHinge[k] += kGripPoses[g].hinge[row] * hand[row * 4 + k] * share[g];
+            }
+        }
+    }
+    nativearms::Basis from, to;
+    if (!nativearms::MakeBasis(along, hinge, &from) ||
+        !nativearms::MakeBasis(toAlong, toHinge, &to)) {
+        return changed;  // opposite ways meet at nothing: the bends alone, for an image
+    }
+    const float pivot[3] = {first[12], first[13], first[14]};
+    for (int i = 1; i < 4; ++i) {
+        float* m = joints + (kHands[side] + kChain[kThumb][i]) * 16;
+        const float offset[3] = {m[12] - pivot[0], m[13] - pivot[1], m[14] - pivot[2]};
+        float turned[4][3];
+        for (int row = 0; row < 3; ++row) {
+            nativearms::Turn(from, to, m + row * 4, turned[row]);
+        }
+        nativearms::Turn(from, to, offset, turned[3]);
+        for (int k = 0; k < 3; ++k) {
+            for (int row = 0; row < 3; ++row) {
+                m[row * 4 + k] = turned[row][k];
+            }
+            m[12 + k] = pivot[k] + turned[3][k];
+        }
+    }
+    return changed;
+}
+
 // Smooths a finger's share. It gets out of things quickly, and goes back slowly.
 class Ease {
 public:

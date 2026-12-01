@@ -2867,14 +2867,18 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
     g_glowTick = GetTickCount64();
 }
 
-// Opens his empty hands. A hand that holds something keeps the game's pose, and so do
-// both on the horse, with the bow, and while the game has his arms.
-void OpenHands(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::Output& draw) {
+// Opens his empty hands (open_hand.txt), and closes them on the hilt and the scabbard, but
+// only through their anchors (anchors.txt). Both follow the blend of his arms, so that
+// after a climb they come back together: the fingers used to wait until the arms were
+// back, 0.8 s later. Otherwise, on the horse and with the bow, they are the game's. The
+// horse is to wait for rein physics (the player).
+void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::Output& draw) {
     using nativedraw::State;
     constexpr uint32_t kEach = 25;  // joints in a hand
     static std::mutex mutex;
     static std::vector<float> m;
-    static fingers::OpenEase ease[2];
+    static fingers::OpenEase openEase[2];
+    static fingers::OpenEase gripEase[fingers::kGripCount];
     static LARGE_INTEGER last{};
     static int logged[2] = {-1, -1};
     std::lock_guard lock(mutex);
@@ -2887,38 +2891,59 @@ void OpenHands(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::Ou
     if (count <= fingers::kHands[1] + kEach) {
         return;
     }
-    const bool may = g_openHand.load(std::memory_order_relaxed) &&
-                     g_jinArms.load(std::memory_order_relaxed) &&
-                     g_control.load(std::memory_order_relaxed) >= 1.0f &&
-                     draw.state != State::Unknown && HeroRiding() != 1 &&
-                     !xr::LeftTriggerHeld();
-    const bool holds[2] = {
-        draw.hold[0] || g_leftOnHilt.load(std::memory_order_relaxed),
-        draw.hold[1] || draw.state == State::Held};
+    const float control =
+        g_jinArms.load(std::memory_order_relaxed)
+            ? std::fmax(0.0f, std::fmin(1.0f, g_control.load(std::memory_order_relaxed)))
+            : 0.0f;
+    bool pulled[2] = {};  // still on its way to the hand
+    {
+        std::lock_guard other(g_bladeMutex);
+        pulled[0] = g_scabbardPull.active();
+        pulled[1] = g_forcePull.active();
+    }
+    // While the game has his arms, what he held still counts: `draw` says nothing then.
+    const bool known = draw.state != State::Unknown;
+    const bool anchors = g_anchors.load(std::memory_order_relaxed) && known;
+    const bool onHilt = g_leftOnHilt.load(std::memory_order_relaxed);
+    const bool holds[2] = {draw.hold[0] || onHilt,
+                           (draw.hold[1] || draw.state == State::Held) && !pulled[1]};
+    const bool grips[fingers::kGripCount] = {anchors && holds[1], anchors && onHilt,
+                                             anchors && draw.hold[0] && !pulled[0]};
+    float share[fingers::kGripCount];
+    for (int g = 0; g < fingers::kGripCount; ++g) {
+        share[g] = gripEase[g].Update(grips[g], dt) * control;
+    }
+    const bool may = g_openHand.load(std::memory_order_relaxed) && known &&
+                     HeroRiding() != 1 && !xr::LeftTriggerHeld();
     m.resize((fingers::kHands[1] + kEach) * 16);
     for (int side = 0; side < 2; ++side) {
-        const bool open = may && !holds[side];
-        const float amount = ease[side].Update(open, dt);
-        if (logged[side] != (open ? 1 : 0)) {
-            logged[side] = open ? 1 : 0;
-            Log("fingers: the %s hand %s", side == 0 ? "left" : "right",
-                open ? "OPENS" : "has the game's pose");
+        // With anchors, the open hand stays under the grip, and they blend.
+        const bool open = may && (anchors || !holds[side]);
+        const float amount = openEase[side].Update(open, dt) * control;
+        const int now = side == 1 ? (grips[fingers::kRightHilt] ? 2 : open ? 1 : 0)
+                        : grips[fingers::kLeftHilt]     ? 2
+                        : grips[fingers::kLeftScabbard] ? 3
+                                                        : (open ? 1 : 0);
+        if (logged[side] != now) {
+            static const char* const kPoses[] = {"has the game's pose", "OPENS",
+                                                 "CLOSES on the hilt", "CLOSES on the scabbard"};
+            logged[side] = now;
+            Log("fingers: the %s hand %s (arms %.0f%% the player's)",
+                side == 0 ? "left" : "right", kPoses[now], control * 100.0f);
         }
         const uint32_t hand = fingers::kHands[side];
-        if (!(amount > 0.0f) ||
-            !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16)) {
+        bool wanted = amount > 0.0f;
+        for (int g = 0; g < fingers::kGripCount; ++g) {
+            wanted = wanted || (fingers::kGripPoses[g].side == side && share[g] > 0.0f);
+        }
+        if (!wanted ||
+            !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
+            !fingers::PoseHand(m.data(), side, amount, share)) {
             continue;
         }
-        for (int i = 0; i < fingers::kFingers; ++i) {
-            fingers::Finger finger;
-            if (!fingers::Read(m.data(), side, i, &finger)) {
-                continue;
-            }
-            float turn[3];
-            fingers::OpenTurns(finger, i, amount, turn);
-            fingers::ApplyTurns(m.data(), side, i, finger, turn);
+        for (const auto& chain : fingers::kChain) {
             for (int k = 1; k < 4; ++k) {
-                const uint32_t joint = hand + fingers::kChain[i][k];
+                const uint32_t joint = hand + chain[k];
                 WriteJoint(joints, joint, m.data() + joint * 16);
             }
         }
@@ -3232,7 +3257,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
     LightScabbard(job, joints, draw);
-    OpenHands(joints, count, draw);
+    PoseFingers(joints, count, draw);
     BendFingers(job, joints, count, draw);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&

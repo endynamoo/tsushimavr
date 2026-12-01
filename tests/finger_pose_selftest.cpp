@@ -312,6 +312,144 @@ void TestOpen() {
     Check("open: and back again", last == 0.0f);
 }
 
+// The same bends and thumb as were measured, from any pose, and smooth between them.
+void TestGripPoses() {
+    // Degrees, as they were measured in the game.
+    const float want[kGripCount][kFingers][3] = {
+        {{41, 46, 86}, {63, 81, 40}, {70, 71, 35}, {80, 57, 33}, {18, 34, 37}},
+        {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
+        {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {3, -20, -11}}};
+    // The base of the left thumb, in the hand's space. The scabbard's is the recorded
+    // one, turned out by 8 degrees around its hinge.
+    const float along[2][3] = {{0.789f, 0.570f, -0.230f}, {0.928f, 0.183f, -0.326f}};
+    const float hinge[2][3] = {{0.614f, -0.721f, 0.322f}, {0.261f, -0.942f, 0.213f}};
+    const int sides[kGripCount] = {1, 0, 0};
+    for (int g = 0; g < kGripCount; ++g) {
+        const int side = sides[g];
+        for (const float start : {0.0f, 0.5f, 1.0f}) {
+            for (const float open : {0.0f, 1.0f}) {  // the open hand must not show through
+                Skeleton s;
+                for (int f = 0; f < kFingers; ++f) {
+                    Apply(s.m.data(), side, f, s.Get(side, f), start);
+                }
+                const std::vector<float> before = s.m;
+                float grip[kGripCount] = {};
+                grip[g] = 1.0f;
+                Check("grip pose: changes the hand", PoseHand(s.m.data(), side, open, grip));
+                for (int f = 0; f < kFingers; ++f) {
+                    const Finger after = s.Get(side, f);
+                    for (int i = 0; i < 3; ++i) {
+                        if (f == kThumb && i == 0 && side == 0) {
+                            continue;  // its base is checked below
+                        }
+                        Check("grip pose: bent as it was measured",
+                              std::fabs(after.bend[i] * 57.29578f - want[g][f][i]) < 0.1f);
+                    }
+                }
+                if (side == 0) {
+                    float a[3], y[3], expect[3];
+                    const float* first = s.At(side, kChain[kThumb][1]);
+                    const float* second = s.At(side, kChain[kThumb][2]);
+                    for (int k = 0; k < 3; ++k) {  // the skeleton's hand is not turned
+                        a[k] = second[12 + k] - first[12 + k];
+                        y[k] = first[4 + k];
+                    }
+                    tsv::nativearms::Normalize(a);
+                    tsv::nativespine::RotateAround(hinge[g - 1], g == 2 ? -8.0f * kDegree : 0.0f,
+                                                   along[g - 1], expect);
+                    Check("grip pose: the base of the thumb points as measured",
+                          std::acos(std::fmin(1.0f, tsv::nativearms::Dot(a, expect))) <
+                              0.5f * kDegree * 2.0f);
+                    Check("grip pose: and so does its hinge",
+                          tsv::nativearms::Dot(y, hinge[g - 1]) > 0.999f);
+                }
+                for (int f = 0; f < kFingers; ++f) {
+                    for (int i = 1; i < 3; ++i) {
+                        const uint32_t p = (kHands[side] + kChain[f][i]) * 16;
+                        const uint32_t q = (kHands[side] + kChain[f][i + 1]) * 16;
+                        float was = 0.0f, is = 0.0f;
+                        for (int k = 12; k < 15; ++k) {
+                            was += (before[q + k] - before[p + k]) * (before[q + k] - before[p + k]);
+                            is += (s.m[q + k] - s.m[p + k]) * (s.m[q + k] - s.m[p + k]);
+                        }
+                        Check("grip pose: the bones keep their length",
+                              std::fabs(std::sqrt(was) - std::sqrt(is)) < 0.01f);
+                    }
+                    const uint32_t knuckle = (kHands[side] + kChain[f][1]) * 16;
+                    Check("grip pose: the knuckles stay in their places",
+                          std::fabs(before[knuckle + 12] - s.m[knuckle + 12]) < 0.001f &&
+                              std::fabs(before[knuckle + 14] - s.m[knuckle + 14]) < 0.001f);
+                }
+                // The other hand has not been touched, and nor has the hand itself.
+                bool same = true;
+                for (uint32_t k = kHands[1 - side] * 16; k < (kHands[1 - side] + 25) * 16; ++k) {
+                    same = same && s.m[k] == before[k];
+                }
+                for (uint32_t k = kHands[side] * 16; k < (kHands[side] + 1) * 16; ++k) {
+                    same = same && s.m[k] == before[k];
+                }
+                Check("grip pose: nothing else moves", same);
+            }
+        }
+    }
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (int side = 0; side < 2; ++side) {  // nothing, what cannot be read, the other hand's
+        for (const int how : {0, 1, 2}) {
+            Skeleton s;
+            const std::vector<float> before = s.m;
+            float grip[kGripCount] = {};
+            for (int g = 0; g < kGripCount; ++g) {
+                grip[g] = how == 1 ? nan : how == 2 && sides[g] != side ? 1.0f : 0.0f;
+            }
+            Check("grip pose: and then nothing changes",
+                  !PoseHand(s.m.data(), side, how == 1 ? nan : 0.0f, grip) && s.m == before);
+        }
+    }
+    // From open to each grip, and from one grip of the left hand to the other.
+    for (const int how : {0, 1, 2, 3}) {
+        const int side = how == 0 ? 1 : 0;
+        float last[kFingers][3] = {}, step = 0.0f;
+        for (int n = 0; n <= 40; ++n) {
+            Skeleton s;
+            const float u = static_cast<float>(n) / 40.0f;
+            float grip[kGripCount] = {};
+            if (how == 3) {
+                grip[kLeftHilt] = 1.0f - u;
+                grip[kLeftScabbard] = u;
+            } else {
+                grip[how] = u;
+            }
+            PoseHand(s.m.data(), side, 1.0f, grip);
+            for (int f = 0; f < kFingers; ++f) {
+                const Finger now = s.Get(side, f);
+                float moved = 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    moved += (now.tip[k] - last[f][k]) * (now.tip[k] - last[f][k]);
+                    last[f][k] = now.tip[k];
+                }
+                step = n > 0 ? std::fmax(step, std::sqrt(moved)) : 0.0f;
+            }
+        }
+        Check("grip pose: never a jump", step < 0.8f);
+    }
+    // Two grips at once never add up to more than one.
+    Skeleton both, one;
+    const float two[kGripCount] = {0.0f, 1.0f, 1.0f}, halves[kGripCount] = {0.0f, 0.5f, 0.5f};
+    PoseHand(both.m.data(), 0, 1.0f, two);
+    PoseHand(one.m.data(), 0, 1.0f, halves);
+    float apart = 0.0f;
+    for (size_t k = 0; k < both.m.size(); ++k) {
+        apart = std::fmax(apart, std::fabs(both.m[k] - one.m[k]));
+    }
+    Check("grip pose: two grips share the hand", apart < 0.001f);
+    // Half way to a grip from open is between the two, and not from the game's pose.
+    Skeleton s;
+    const float half[kGripCount] = {0.5f, 0.0f, 0.0f};
+    PoseHand(s.m.data(), 1, 1.0f, half);
+    Check("grip pose: half way from the open hand",
+          std::fabs(s.Get(1, 0).bend[0] * 57.29578f - 25.0f) < 0.1f);
+}
+
 void TestEase() {
     Ease ease;
     float value = 0.0f, most = 0.0f;
@@ -352,6 +490,7 @@ int main() {
     TestGrip();
     TestEachOther();
     TestOpen();
+    TestGripPoses();
     TestEase();
     TestBad();
     std::printf("finger_pose: %d checks, %d failures\n", g_checks, g_failures);

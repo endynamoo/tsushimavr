@@ -741,6 +741,14 @@ X, Y and Z there.
     was turned by 21 degrees (39 samples).
   - Another place near 592, (4.24, -4.57, 9.35), was probably while riding (227 samples).
     What the hand holds there is not known.
+- **The fingers in each grip,** as the bends of the knuckle, the middle and the tip joint (in
+  degrees, around each joint's own Y, for the index, middle, ring, little finger and thumb):
+  - Right hand on the sword: 41/46/86, 63/81/40, 70/71/35, 80/57/33, 18/34/37.
+  - Left hand on the sword: 61/61/50, 74/51/51, 82/40/51, 79/17/59, 16/52/60.
+  - Left hand on the scabbard: 23/50/55, 31/69/33, 34/59/33, 42/31/24, 3/-20/-11.
+  - 95% of the right hand's samples are within 1.8 degrees of these, and the left's
+    within 16. The straightest hands in the recording are the skeleton's default pose, where
+    almost every bend is 0.
 - **Z 0 of the sword is not the guard.** The fingers reach +5.3. With a ring that followed
   the left hand, the player marked the guard at 8.2 and 8.0 [screen]. The marks of the hilt's
   bottom and the blade's tip were 3.7 and 2.2 cm from the edges of the object's box, which
