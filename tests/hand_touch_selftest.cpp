@@ -93,11 +93,24 @@ struct Player {
     bool known = false;
     float lastWrist[3] = {};
 
+    float thumb[3] = {0.0f, 0.0f, 0.0f};  // 0: across the fingers, and as level as it can be
+
     void Update(const float wrist[3], const float fingers[3], bool active = true,
                 float dt = 1.0f / 72.0f) {
+        float across[3] = {thumb[0], thumb[1], thumb[2]};
+        if (Dot(across, across) == 0.0f) {
+            across[0] = -fingers[1];
+            across[1] = fingers[0];
+            if (Dot(across, across) < 0.01f) {
+                across[1] = 1.0f;  // the fingers point up
+            }
+            const float length = std::sqrt(Dot(across, across));
+            across[0] /= length;
+            across[1] /= length;
+        }
         for (int i = 0; i < kPoints; ++i) {
             for (int k = 0; k < 3; ++k) {
-                points[i][k] = wrist[k] + fingers[k] * kAlong[i];
+                points[i][k] = wrist[k] + fingers[k] * kAlong[i] + across[k] * kAcross[i];
             }
         }
         hand.Update(anchor, points, active, dt,
@@ -221,6 +234,32 @@ void TestWall() {
     Check("wall: a newer place stays out too", newer[0][0] + off[0] <= 46.1f);
 }
 
+// With the edge of the palm first, the edge stops it, and not the middle.
+void TestEdge() {
+    for (const float way : {1.0f, -1.0f}) {  // the thumb's side, and the other one
+        for (const int updates : {4, 20, 100}) {
+            Player p;
+            p.world.boxes = {kWall};
+            p.thumb[0] = way;
+            const float start[3] = {15.0f, 0.0f, 0.0f}, end[3] = {65.0f, 0.0f, 0.0f};
+            p.Go(start, end, kUp, updates);
+            Check("edge: its edge is against the wall",
+                  std::fabs(50.0f - p.drawn[0][0] - 3.6f - 1.8f) < 0.1f && p.deepest <= 0.0f);
+            p.jump = 0.0f;
+            p.Go(end, start, kUp, 60);
+            Check("edge: comes out again", p.Off() < 0.01f && p.jump < 0.5f);
+        }
+    }
+    // A post that is beside the middle of the palm, and not beside its edge.
+    Player post;
+    post.world.boxes = {{{40.0f, 3.0f, -200.0f}, {50.0f, 4.2f, 200.0f}}};
+    post.thumb[1] = 1.0f;
+    const float from[3] = {15.0f, 0.0f, 0.0f}, to[3] = {60.0f, 0.0f, 0.0f};
+    post.Go(from, to, kUp, 60);
+    Check("edge: a post that only its edge meets stops it",
+          post.drawn[0][0] < 39.0f && post.deepest <= 0.0f);
+}
+
 void TestCorner() {
     Player p;
     p.world.boxes = {kWall, {{-500.0f, 30.0f, -500.0f}, {500.0f, 60.0f, 500.0f}},
@@ -228,7 +267,9 @@ void TestCorner() {
     const float a[3] = {10.0f, 0.0f, 0.0f}, b[3] = {65.0f, 45.0f, -45.0f};
     p.Go(a, b, kForward, 50);
     Check("corner: never inside", p.deepest <= 0.0f);
-    Check("corner: in the corner", p.drawn[2][0] > 47.0f && p.drawn[0][1] > 25.0f &&
+    // The edge of the palm is against the wall at 30: 3.6 cm to the side, and 1.8 thick.
+    Check("corner: in the corner", p.drawn[2][0] > 47.0f &&
+                                       std::fabs(p.drawn[0][1] - 24.6f) < 0.15f &&
                                        p.drawn[0][2] < -25.0f);
     p.jump = 0.0f;
     p.Go(b, a, kForward, 50);
@@ -313,7 +354,8 @@ void TestBad() {
     Check("bad: an unreadable hand does nothing", p.hand.contact().count == 0);
     // Surfaces that cannot be read are left out.
     Hand hand;
-    float points[kPoints][3] = {{30, 0, 0}, {30, 0, 9}, {30, 0, 17}};
+    float points[kPoints][3] = {
+        {30, 0, 0}, {30, 0, 9}, {30, 0, 17}, {30, 3.6f, 8.5f}, {30, -3.6f, 8.5f}};
     const float anchor[3] = {0.0f, 0.0f, 0.0f};
     hand.Update(anchor, points, true, 0.01f,
                 [nan](const float*, const float*, float* at, float* out) {
@@ -337,6 +379,7 @@ void TestBad() {
 
 int main() {
     TestWall();
+    TestEdge();
     TestCorner();
     TestPost();
     TestLetGo();

@@ -354,6 +354,17 @@ set_target_properties(hilt_anchor_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for hands that stop at Jin's own body. Run:
+#   build\bin\self_touch_selftest.exe
+add_executable(self_touch_selftest tests/self_touch_selftest.cpp)
+target_include_directories(self_touch_selftest PRIVATE src)
+target_compile_options(self_touch_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(self_touch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the scabbard's highlight, drawn on the software device. Run:
 #   build\bin\highlight_selftest.exe
 add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp)
