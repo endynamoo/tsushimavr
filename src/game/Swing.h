@@ -13,9 +13,9 @@
 namespace tsv::swing {
 
 inline constexpr int kPoints = 9;         // along the blade, the tip last
-inline constexpr float kStart = 62.5f;    // cm/s at the tip: a swing starts
-inline constexpr float kEnd = 30.0f;      // and ends, so that the next one can hit again
-inline constexpr float kTouch = 37.5f;    // cm/s where it meets something: less is no hit
+inline constexpr float kStart = 300.0f;   // cm/s at the tip: a swing starts
+inline constexpr float kEnd = 120.0f;     // and ends, so that the next one can hit again
+inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less is no hit
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
 inline constexpr float kFastest = 6000.0f;  // cm/s: more is a jump, and not a swing

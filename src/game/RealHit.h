@@ -20,6 +20,10 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
 
 // The camera update only: the game makes its own hits on that thread. `ignore` is what
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.
-void Update(uintptr_t jin, uintptr_t ignore);
+// twoHands: for physical blocks, which get the same blade.
+void Update(uintptr_t jin, uintptr_t ignore, bool twoHands);
+
+// Any thread: Jin has no health left. He hits nobody, and lets go of the katana.
+bool JinIsDead();
 
 }  // namespace tsv::realhit
