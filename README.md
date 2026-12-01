@@ -8,11 +8,20 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC) — not a ca
 hack bolted onto a flat game, but a rework built around tracked hands, a real body,
 physical steel, and a physical bow.
 
-![Looking around and down at Jin's tracked hands and body, in first person](assets/gameplay.gif)
+**The next update is at the end of the day on 2026-12-01, at about 4 PM EST.**
 
-*Recorded from the game window on 2026-11-29, at normal speed: two short clips from
-one session, brightened and corrected to the headset's shape. One eye's view per
-frame, and the frame rate is far lower than in the headset.*
+**Total working hours so far: 30** (2026-12-01).
+
+Newest clip first:
+
+![Drawing the katana with both hands, holding its hilt with both, sliding it back into the scabbard, taking real steps, touching a wall and riding](assets/progress.gif)
+
+*Recorded from the game window on 2026-12-01, at normal speed. The six clips show a
+two-handed draw, both hands on the hilt, putting the katana away with the scabbard in
+the left hand, real steps with room scale, a hand on a wall, and riding. They are from
+one session, slightly brightened and corrected to the headset's shape, and show one
+eye's view. Jin's armor hides most of his legs. His fingers do not close around things
+yet. Room scale, hands on surfaces and the new grips are off by default.*
 
 ![Drawing the katana by hand, sticking it in the ground, dropping and pulling back both the katana and scabbard, and sliding the blade back in](assets/sword.gif)
 
@@ -21,6 +30,12 @@ speed. The four clips show drawing it, sticking it in the ground and pulling it 
 dropping both and pulling them back, and sliding the blade in. They are from one
 session, brightened and corrected to the headset's shape, and show one eye's view.
 The scabbard's orange highlight is only drawn in the headset, so it is not here.*
+
+![Looking around and down at Jin's tracked hands and body, in first person](assets/gameplay.gif)
+
+*Recorded from the game window on 2026-11-29, at normal speed: two short clips from
+one session, brightened and corrected to the headset's shape. One eye's view per
+frame, and the frame rate is far lower than in the headset.*
 
 > **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D, Jin's
 > real arms, and drawing and handling the katana work on the development setup.

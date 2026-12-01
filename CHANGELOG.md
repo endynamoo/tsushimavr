@@ -6,6 +6,13 @@ has releases.
 
 ## [Unreleased]
 
+### README
+
+- **A GIF of the latest work** (`assets/progress.gif`): a two-handed draw, both hands on the
+  hilt, putting the sword away, real steps, a hand on a wall, and riding. The newest GIF
+  now comes first. The README also has the time of the next update, and the total
+  working hours.
+
 ### Grab anchors
 
 - **The right hand on the hilt** (`anchors.txt` turns it on, and can be added or removed
