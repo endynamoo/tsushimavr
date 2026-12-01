@@ -82,27 +82,20 @@ inline bool HoldTimer(float& limit, bool inHand) {
     return true;
 }
 
-// Whether to hold that timer off after the sword was put back by hand. The game still has
-// it drawn then, and the time may have run out long ago: given back at once, the game put
-// it away 1.85 to 2.2 s later, with its sound, in the middle of the next draw.
-class PutAwayWait {
+// Whether to hold that timer off. Also after the sword was put back by hand, for as long
+// as it is there: the game still has it drawn, and would put it away again, with its
+// sound. Giving the timer back after a while only made that later (seen in the headset:
+// 1.8 s after that, or 17.1 s after the draw). The game's other checks still can.
+class PutAwayHold {
 public:
-    static constexpr float kWait = 3.0f;  // s with both grips let go
-
     // `out`: in his hand, sliding or on the ground. `sheathed`: only shown in the scabbard.
-    bool Update(bool out, bool sheathed, bool holding, float dt) {
-        if (out || (sheathed && holding)) {
-            left_ = kWait;
-        } else if (!sheathed) {
-            left_ = 0.0f;  // the game has put it away
-        } else if (dt >= 0.0f) {  // not NAN
-            left_ = std::fmax(0.0f, left_ - dt);
-        }
-        return left_ > 0.0f;
+    bool Update(bool out, bool sheathed) {
+        held_ = out || (held_ && sheathed);
+        return held_;
     }
 
 private:
-    float left_ = 0.0f;
+    bool held_ = false;
 };
 
 // `point` in the joint's own frame. False, and `out` untouched, for a joint that is not

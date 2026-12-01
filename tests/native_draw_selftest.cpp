@@ -2195,26 +2195,43 @@ void TestScabbardPickUp() {
     }
 }
 
-void TestPutAwayWait() {
-    const float dt = 1.0f / 72.0f;
-    PutAwayWait wait;
-    Check("wait: not before it was out", !wait.Update(false, true, false, dt));
-    Check("wait: held off while it is out", wait.Update(true, false, false, dt));
+void TestPutAwayHold() {
+    PutAwayHold hold;
+    Check("hold: not when the game drew it", !hold.Update(false, true));
+    Check("hold: while it is out", hold.Update(true, false));
     bool kept = true;
-    for (int i = 0; i < 72 * 20; ++i) {
-        kept = kept && wait.Update(false, true, true, dt);
+    for (int i = 0; i < 72 * 120; ++i) {
+        kept = kept && hold.Update(false, true);
     }
-    Check("wait: and while it is sheathed and held", kept);
-    float time = 0.0f;
-    while (time < 10.0f && wait.Update(false, true, false, dt)) {
-        time += dt;
+    Check("hold: for as long as it is sheathed by hand", kept);
+    Check("hold: out again", hold.Update(true, false) && hold.Update(false, true));
+    Check("hold: not once the game has put it away", !hold.Update(false, false));
+    Check("hold: and not when the game draws it after that", !hold.Update(false, true));
+}
+
+// The scabbard and the sword come back with it, and nothing else changes.
+void TestGiveBack() {
+    for (const bool withSword : {false, true}) {
+        Player p;
+        if (!withSword) {
+            DrawIt(&p);
+        }
+        p.in.grip[0] = true;
+        p.Run(50);
+        p.Move(0, 60.0f, 400);
+        p.in.grip[0] = false;
+        p.Run(50);
+        Check("give back: the scabbard is on the ground", p.out.scabbardDropped);
+        p.in.drawn = -1;  // a death, and then the game has it put away
+        p.Run(50);
+        p.in.drawn = 0;
+        p.in.giveBack = true;
+        p.Once();
+        p.in.giveBack = false;
+        p.Run(500);
+        Check("give back: both are there again",
+              !p.out.scabbardDropped && p.out.state == State::Stored && p.out.place == 1.0f);
     }
-    Check("wait: then the game has it again", Near(time, PutAwayWait::kWait, 0.05f));
-    wait.Update(true, false, false, dt);
-    wait.Update(false, true, false, 2.0f);
-    Check("wait: holding it again starts over",
-          wait.Update(false, true, true, dt) && wait.Update(false, true, false, 2.0f));
-    Check("wait: not once the game has put it away", !wait.Update(false, false, true, dt));
 }
 
 void TestOneHand() {
@@ -2495,7 +2512,8 @@ int main() {
     TestDeath();
     TestScabbardPickUp();
     TestLeftAtHilt();
-    TestPutAwayWait();
+    TestPutAwayHold();
+    TestGiveBack();
     TestOneHand();
     TestThumb();
     TestLetGo();

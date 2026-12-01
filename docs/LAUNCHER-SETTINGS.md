@@ -81,15 +81,14 @@ setting:
 | How near the left hand has to be to take the hilt | `LeftHold::kReach` in `HiltAnchor.h` | 20 cm | not set yet |
 | How far away the left hand lets go of it | `LeftHold::kLetGo` in `HiltAnchor.h` | 40 cm | not set yet |
 | How long the left hand takes to glide there, and back | `kTake` and `kLeave` of `LeftHold` | 0.15 s and 0.25 s | not set yet |
-| Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | shakes like a spring, not confirmed |
-| What gives dropped things back | not a setting yet | a fast travel | for now, a death should too |
+| Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | confirmed |
+| What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |
 | Find the dropped sword and scabbard yourself, with markers for them | not built | for harder difficulties | the player's idea, after the markers exist |
 | How long the left hand takes to glide to the scabbard, and both to the player's hand | `kHoldTake` and `kHoldMove` in `NativeDraw.h` | 0.15 s and 0.25 s | not set yet |
 | A left hand on the hilt keeps LG from the game | `kPhysicalBlocks` in `CameraProbe.cpp` | off | after physical blocks exist |
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
-| How long after both grips are let go the game may put the sword away | `PutAwayWait::kWait` in `NativeDraw.h` | 3 s | not set yet |
 | Fingers bend round things (unfinished) | `fingers.txt` turns it on | off | on or off |
 
 These are in `src/game/HandTouch.h`, and still need a setting:

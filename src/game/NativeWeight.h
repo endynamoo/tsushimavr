@@ -89,8 +89,9 @@ public:
     // the stick changes it, and must not swing the blade. `on` is false near the
     // scabbard, or when it is not in his hand. Returns false, and leaves `out` alone, when
     // the sword is shown where it is. `pivotZ` is where the hand holds it, along it.
+    // Without `swings`, it trails as far at a steady turn, but never passes the middle.
     bool Update(const float sword[16], float heading, float weight, bool on, float dt,
-                float out[16], float pivotZ = kPivot[2]) {
+                float out[16], float pivotZ = kPivot[2], bool swings = true) {
         weight = ValidWeight(weight);
         if (!nativesword::Rigid(sword) || !std::isfinite(heading) ||
             !(dt >= 0.0f && dt <= 0.1f) || weight == 0.0f) {
@@ -108,7 +109,7 @@ public:
         }
         amount_ = on ? std::fmin(1.0f, amount_ + dt / kEase)
                      : std::fmax(0.0f, amount_ - dt / kEase);
-        Swing(goal, weight, dt);
+        Swing(goal, weight, dt, swings);
         std::memcpy(goal_, goal, sizeof(goal_));
         if (!(amount_ > 0.0f)) {
             return false;
@@ -147,7 +148,7 @@ public:
 private:
     // The goal moves evenly from where it was to where it is. Moving it all at once would
     // make the swing depend on the frame rate.
-    void Swing(const float goal[3], float weight, float dt) {
+    void Swing(const float goal[3], float weight, float dt, bool swings) {
         const int steps = static_cast<int>(std::ceil(dt / kStep));
         if (steps <= 0) {
             return;
@@ -169,8 +170,14 @@ private:
             // A very light blade has a very stiff spring, which this step would overshoot.
             const float pull = std::fmin(spring, 400.0f);
             for (int i = 0; i < 3; ++i) {
-                spin_[i] += (pull * pull * error[i] - 2.0f * kDamping * pull * spin_[i]) * h;
-                move[i] = spin_[i] * h;
+                if (swings) {
+                    spin_[i] +=
+                        (pull * pull * error[i] - 2.0f * kDamping * pull * spin_[i]) * h;
+                    move[i] = spin_[i] * h;
+                } else {  // a share of the rest of the way: no speed that could pass it
+                    spin_[i] = 0.0f;
+                    move[i] = error[i] * (1.0f - std::exp(-h * pull / (2.0f * kDamping)));
+                }
             }
             Turn(move, line_);
             Between(target, line_, error);

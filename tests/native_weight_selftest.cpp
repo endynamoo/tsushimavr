@@ -271,6 +271,56 @@ void TestBad() {
 
 }  // namespace
 
+// Turned quickly and stopped. Returns how far it trailed, and how far it passed the end.
+void QuickStop(bool swings, float speed, float rate, float* trailed, float* passed) {
+    tsv::nativeweight::Blade blade;
+    *trailed = *passed = 0.0f;
+    const float dt = 1.0f / rate, end = 1.2f;
+    for (float time = 0.0f; time < 2.0f; time += dt) {
+        const float a = std::fmin(end, std::fmax(0.0f, (time - 0.5f) * speed));
+        const float c = std::cos(a), s = std::sin(a);
+        const float m[16] = {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1};
+        float out[16];
+        if (blade.Update(m, 0.0f, 0.5f, true, dt, out, 18.2f, swings)) {
+            const float shown = std::atan2(out[8], out[10]);
+            *trailed = std::fmax(*trailed, a - shown);
+            *passed = std::fmax(*passed, shown - end);
+        }
+    }
+}
+
+void TestNoSwing() {
+    float trailed = 0.0f, passed = 0.0f;
+    for (const float rate : {60.0f, 72.0f, 144.0f}) {
+        for (const float speed : {1.0f, 4.0f, 10.0f, 30.0f}) {
+            QuickStop(false, speed, rate, &trailed, &passed);
+            Check("no swing: it never passes the end", passed < 0.0005f);
+            Check("no swing: it still trails", trailed > 0.015f && trailed < 0.1325f);
+        }
+    }
+    float slow[2], none;
+    QuickStop(false, 1.0f, 72.0f, &slow[0], &none);
+    QuickStop(true, 1.0f, 72.0f, &slow[1], &none);
+    Check("no swing: as far behind as the sword's way", std::fabs(slow[0] - slow[1]) < 0.01f);
+    QuickStop(true, 10.0f, 72.0f, &trailed, &passed);
+    Check("no swing: the sword's way does pass it", passed > 0.005f);
+    // And the sword's way is what it does when nothing is asked for.
+    tsv::nativeweight::Blade asked, plain;
+    float apart = 0.0f;
+    for (int i = 0; i < 100; ++i) {
+        const float a = std::fmin(1.2f, std::fmax(0.0f, (i - 30) * 0.14f));
+        const float c = std::cos(a), n = std::sin(a);
+        const float m[16] = {c, 0, -n, 0, 0, 1, 0, 0, n, 0, c, 0, 0, 0, 0, 1};
+        float out[2][16] = {};
+        asked.Update(m, 0.0f, 0.5f, true, 1.0f / 72.0f, out[0], 18.2f, true);
+        plain.Update(m, 0.0f, 0.5f, true, 1.0f / 72.0f, out[1], 18.2f);
+        for (int k = 0; k < 16; ++k) {
+            apart = std::fmax(apart, std::fabs(out[0][k] - out[1][k]));
+        }
+    }
+    Check("no swing: the sword swings unless it is turned off", apart == 0.0f);
+}
+
 // Both hands are lighter than one, the setting scales both, and 0 is off.
 void TestWeightFor() {
     using tsv::nativeweight::WeightFor;
@@ -300,6 +350,7 @@ void TestWeightFor() {
 }
 
 int main() {
+    TestNoSwing();
     TestWeightFor();
     TestSwing();
     TestWeight();
