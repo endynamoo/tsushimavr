@@ -16,6 +16,24 @@ physical steel, and a physical bow.
 
 Newest clip first:
 
+![Blocks, soft parries and perfect parries with a katana, with a flash and sparks where the blades meet](assets/sparks.gif)
+
+*Blocks with sparks, recorded from the game window on 2026-12-01, at normal speed. The
+three clips show 13 blocks and parries, with one and with both hands. The mod draws the
+flash and the sparks where the blades meet, and pushes the blade back. Better blocks
+make bigger sparks. They are normally only drawn in the headset. For this recording, the
+mod drew them in the window too, as it happened. In this fight, it met 37 attacks: 7
+perfect parries, 12 soft parries and 18 blocks. None of the 37 cost any health. It did not
+meet 15 others. Enemies do not react to a block yet. **This is a preview: the combat
+code is not in this repository yet.** The clips are from one session, slightly
+brightened and corrected to the headset's shape, and show one eye's view.*
+
+![Jin is hit and dies. The katana falls from his hand and lies in yellow leaves as the enemy walks up](assets/death.gif)
+
+*From the same fight: when Jin dies, his hand lets go of the katana. It falls, and lies
+where it landed. It comes back after the load. The red flash and the text are the game's
+own. Brightened and corrected in the same way.*
+
 ![Real swings of the katana hitting enemies, a perfect parry and a soft parry with both hands, three blocks with one hand, and three cuts that finish an enemy](assets/combat.gif)
 
 *Physical combat, recorded from the game window on 2026-12-01, at normal speed. It
