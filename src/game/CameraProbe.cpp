@@ -39,6 +39,7 @@
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
 #include "game/HandTouch.h"
+#include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
@@ -490,6 +491,8 @@ std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
+std::atomic<bool> g_anchors{false};        // anchors.txt turns it on
+std::atomic<float> g_hiltSlide{0.0f};      // cm along the hilt (see HiltAnchor.h)
 std::atomic<bool> g_fingers{false};        // fingers.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
@@ -1702,6 +1705,15 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             out.state == State::Held ? "PICKED UP" : in.giveBack ? "fast travel" : "by the game",
             distance, realistic ? ", realistic grab" : "");
         if (out.state == State::Held) {
+            float local[3]{};
+            const float slide = distance <= nativedrop::kReach &&
+                                        nativedraw::ToLocal(hand, fallen.place(), local)
+                                    ? hilt::SlideFor(local[2])
+                                    : 0.0f;
+            g_hiltSlide.store(slide, std::memory_order_relaxed);
+            if (g_anchors.load(std::memory_order_relaxed)) {
+                Log("anchor: picked up, %.1f cm along the hilt", slide);
+            }
             std::lock_guard blade(g_bladeMutex);
             g_forcePull.Start(fallen.place(), distance,
                               realistic ? nativedrop::kRealisticSpeed
@@ -1716,6 +1728,17 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         g_fallenScabbard = fallenScabbard.active();
         std::memcpy(g_fallenScabbardPlace, fallenScabbard.place(),
                     sizeof(g_fallenScabbardPlace));
+    }
+    if (out.hold[1] && out.state != State::Held) {
+        const float slide = hilt::SlideFor(out.grab);
+        const float before = g_hiltSlide.exchange(slide, std::memory_order_relaxed);
+        if (g_anchors.load(std::memory_order_relaxed) &&
+            (!last.hold[1] || std::fabs(slide - before) > 0.5f)) {
+            Log("anchor: right hand takes the hilt, its wrist at Z %.1f, %.1f cm along it",
+                out.grab, slide);
+        }
+    } else if (out.state == State::Stored || out.state == State::Sheathed) {
+        g_hiltSlide.store(0.0f, std::memory_order_relaxed);
     }
     if (out.state == State::Dropped && read) {
         ShowFallen(root, scabbard, &out);
@@ -1938,7 +1961,32 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             continue;
         }
         nativearms::HandTarget target = targets[side];
-        if (side == 1 && draw.weight > 0.0f) {  // keeps his hand on the handle
+        bool anchored = false;
+        if (side == 1) {
+            // The last grip is kept while it lets go, after the sword has left it.
+            static std::mutex gripMutex;
+            static nativearms::HandTarget grip;  // in the scabbard's space
+            static bool known = false;
+            std::lock_guard lock(gripMutex);
+            if (!g_anchors.load(std::memory_order_relaxed) || !(draw.weight > 0.0f)) {
+                known = false;
+            } else if (draw.hold[1]) {
+                known = hilt::Grip(draw.sword, hilt::SlideFor(draw.grab), &grip);
+            }
+            nativearms::HandTarget model{};
+            if (known && nativesword::Rigid(scabbard)) {
+                nativedraw::ToModel(grip.wrist, scabbard, model.wrist);
+                for (int k = 0; k < 3; ++k) {
+                    for (int row = 0; row < 3; ++row) {
+                        model.fingers[k] += grip.fingers[row] * scabbard[row * 4 + k];
+                        model.thumb[k] += grip.thumb[row] * scabbard[row * 4 + k];
+                    }
+                }
+                hilt::Glide(model, draw.weight, &target);
+                anchored = true;
+            }
+        }
+        if (side == 1 && !anchored && draw.weight > 0.0f) {  // keeps his hand on the handle
             float held[3];
             nativedraw::ToModel(draw.anchor, scabbard, held);
             for (int i = 0; i < 3; ++i) {
@@ -2862,6 +2910,15 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         }
     }
     HoldProps(joints, props);  // after everything that moves his hands
+    if (g_anchors.load(std::memory_order_relaxed) &&
+        draw.state == nativedraw::State::Held) {
+        const uint32_t sword = nativesword::kProps[0];
+        float joint[16]{};
+        if (ReadFloats(joints + sword * 0x40, joint, 16) &&
+            hilt::SlideSword(g_hiltSlide.load(std::memory_order_relaxed), joint)) {
+            WriteJoint(joints, sword, joint);
+        }
+    }
     PlaceSword(joints, scabbard, draw);
     if (draw.state != nativedraw::State::Unknown) {
         PullItems(job, joints, draw.state);
@@ -5253,6 +5310,12 @@ void ControlThread() {
             if (oldForward != eyeForward || oldUp != eyeUp) {
                 Log("camlock: eye offset forward=%.1f up=%.1f cm", eyeForward, eyeUp);
             }
+        }
+        // anchors.txt holds the hilt with the game's own grip.
+        const bool anchors = GetFileAttributesW((g_dir + L"anchors.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES;
+        if (g_anchors.exchange(anchors) != anchors) {
+            Log("anchor: the hilt %s", anchors ? "ON" : "off");
         }
         // fingers.txt bends his fingers round the hilt, surfaces and each other.
         const bool fingersOn = GetFileAttributesW((g_dir + L"fingers.txt").c_str()) !=

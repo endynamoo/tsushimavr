@@ -315,6 +315,7 @@ public:
         // goes with it.
         float weight = 0.0f;
         float anchor[3] = {};
+        float grab = 0.0f;  // where along the sword (its Z) the right wrist took hold
         float sword[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         float scabbard[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         float leftWrist[3] = {};  // what `scabbard` is attached to, while it is held
@@ -441,6 +442,7 @@ public:
         out.lined = inserting_ ? lined_ : 1.0f;
         out.weight = SmoothStep(0.0f, 1.0f, weight_);
         std::memcpy(out.anchor, anchor_, sizeof(out.anchor));
+        out.grab = offset_[2];
         std::memcpy(out.sword, sword_, sizeof(out.sword));
         std::memcpy(out.scabbard, base_, sizeof(out.scabbard));
         std::memcpy(out.leftWrist, hand_ + 12, sizeof(out.leftWrist));

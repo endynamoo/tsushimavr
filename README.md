@@ -151,7 +151,9 @@ runtimes are untested):
 
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
-- Grab anchors for the sword, scabbard and other things, which are the next step.
+- Grab anchors. A first one, for the right hand on the hilt (`anchors.txt`), is off by
+  default. The sword shakes too much, and leaves the hand for a moment in a draw. The left
+  hand, the scabbard and other things come next.
 - Fingers that close on things, rest on surfaces and touch each other. A first version
   (`fingers.txt`) is off by default: it looks unnatural, reacts too late, and lets fingers
   go through each other. It needs grab anchors and an open hand as its default pose.
@@ -218,7 +220,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 22 self-tests.
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 23 self-tests.
 All of them must pass:
 
 ```powershell
@@ -240,6 +242,7 @@ All of them must pass:
 .\build\bin\native_step_selftest.exe
 .\build\bin\hand_touch_selftest.exe
 .\build\bin\finger_pose_selftest.exe
+.\build\bin\hilt_anchor_selftest.exe
 .\build\bin\shadow_distance_selftest.exe
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
@@ -291,6 +294,7 @@ second, with no restart. Delete a file to return to the default.
 | `stereo_on.txt` | Stereo 3D |
 | `room_scale.txt` | Jin follows your steps |
 | `hand_touch.txt` | Jin's hands stop at solid things |
+| `anchors.txt` | Hold the hilt with the game's own grip |
 | `fingers.txt` | Unfinished: fingers that bend round things |
 | `no_room_steps.txt` | Let his feet slide when he does |
 | `recenter.txt` | Recenter once (the file is deleted) |

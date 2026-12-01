@@ -76,6 +76,7 @@ setting:
 | Setting | File | Default | Range |
 |---|---|---|---|
 | Hands stop at solid things | `hand_touch.txt` turns it on | off | on or off |
+| Right hand uses the game's grip on the hilt | `anchors.txt` turns it on | off | on or off |
 | Fingers bend round things (unfinished) | `fingers.txt` turns it on | off | on or off |
 
 These are in `src/game/HandTouch.h`, and still need a setting:
@@ -84,6 +85,9 @@ These are in `src/game/HandTouch.h`, and still need a setting:
 |---|---|
 | Thickness at the wrist / knuckles / fingertips | 4 / 3 / 1.5 cm |
 | How far from the player's hand it lets go | 60 cm |
+
+For a tutorial or tips: players may not know that holding the hilt near the guard
+makes swings easier.
 
 ## Body
 
