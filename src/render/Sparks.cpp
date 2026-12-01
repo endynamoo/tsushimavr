@@ -7,8 +7,7 @@
 namespace tsv::sparks {
 namespace {
 
-ID3D12RootSignature* g_root = nullptr;
-ID3D12PipelineState* g_pso = nullptr;
+Painter g_headset;
 
 // A root signature has room for 64 values, so each draw has 8 of the sparks.
 constexpr int kEach = 8;
@@ -68,7 +67,9 @@ float4 PSMain(VSOut i) : SV_TARGET {
 }
 )";
 
-bool Fail(Error* error, const char* step, HRESULT result) {
+}  // namespace
+
+bool Painter::Fail(Error* error, const char* step, HRESULT result) {
     if (error) {
         error->step = step;
         error->result = result;
@@ -77,9 +78,7 @@ bool Fail(Error* error, const char* step, HRESULT result) {
     return false;
 }
 
-}  // namespace
-
-bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
+bool Painter::Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
     Stop();
     if (!device || format == DXGI_FORMAT_UNKNOWN) {
         return Fail(error, "device or format", E_INVALIDARG);
@@ -99,7 +98,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
         return Fail(error, "root signature description", hr);
     }
     hr = device->CreateRootSignature(0, signature->GetBufferPointer(),
-                                     signature->GetBufferSize(), IID_PPV_ARGS(&g_root));
+                                     signature->GetBufferSize(), IID_PPV_ARGS(&root_));
     signature->Release();
     if (FAILED(hr)) {
         return Fail(error, "root signature", hr);
@@ -120,7 +119,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
     }
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
-    pso.pRootSignature = g_root;
+    pso.pRootSignature = root_;
     pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
     pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     // Light is added. The image's own alpha stays.
@@ -142,7 +141,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
     pso.NumRenderTargets = 1;
     pso.RTVFormats[0] = format;
     pso.SampleDesc = {1, 0};
-    hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_pso));
+    hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pso_));
     vs->Release();
     ps->Release();
     if (FAILED(hr)) {
@@ -154,12 +153,12 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
     return true;
 }
 
-void Draw(ID3D12GraphicsCommandList* list, const Shown& shown) {
-    if (!list || !g_pso || !(shown.strength > 0.0f)) {
+void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown) const {
+    if (!list || !pso_ || !(shown.strength > 0.0f)) {
         return;
     }
-    list->SetGraphicsRootSignature(g_root);
-    list->SetPipelineState(g_pso);
+    list->SetGraphicsRootSignature(root_);
+    list->SetPipelineState(pso_);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     for (int first = 0; first < kSparks; first += kEach) {
         Constants constants{};
@@ -177,15 +176,23 @@ void Draw(ID3D12GraphicsCommandList* list, const Shown& shown) {
     }
 }
 
-void Stop() {
-    if (g_pso) {
-        g_pso->Release();
-        g_pso = nullptr;
+void Painter::Stop() {
+    if (pso_) {
+        pso_->Release();
+        pso_ = nullptr;
     }
-    if (g_root) {
-        g_root->Release();
-        g_root = nullptr;
+    if (root_) {
+        root_->Release();
+        root_ = nullptr;
     }
 }
+
+bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
+    return g_headset.Initialize(device, format, error);
+}
+
+void Draw(ID3D12GraphicsCommandList* list, const Shown& shown) { g_headset.Draw(list, shown); }
+
+void Stop() { g_headset.Stop(); }
 
 }  // namespace tsv::sparks

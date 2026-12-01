@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "game/BladeBlock.h"
+#include "game/Clash.h"
 #include "game/Recoil.h"
 
 using namespace tsv::blade;
@@ -424,6 +425,62 @@ void TestRecoil() {
     Check("push: it stays a sword", tsv::nativesword::Rigid(sword));
 }
 
+void TestClash() {
+    using namespace tsv::clash;
+    const Guard all[3] = {Guard::Block, Guard::Soft, Guard::Perfect};
+    float lastLong = 0.0f, lastSum = 0.0f;
+    for (const Guard guard : all) {
+        Check("clash: a hard hit at once, at full strength",
+              Strength(0.0f, guard) == 1.0f && Strength(0.019f, guard) == 1.0f);
+        Check("clash: and then weaker", Strength(0.021f, guard) < 0.9f &&
+                                             Strength(0.021f, guard) > 0.4f);
+        float sum = 0.0f, longest = 0.0f, most = 0.0f, before = 1.0f;
+        int rises = 0;
+        bool rising = false;
+        for (float age = 0.0f; age < 1.0f; age += 0.001f) {
+            const float now = Strength(age, guard);
+            Check("clash: from 0 to 1", now >= 0.0f && now <= 1.0f);
+            sum += now * 0.001f;
+            longest = now > 0.0f ? age : longest;
+            most = age > 0.1f ? std::fmax(most, now) : most;
+            if (now > before && !rising) {
+                ++rises;
+            }
+            rising = now > before;
+            before = now;
+        }
+        Check("clash: it rings, and beats more than once", rises >= 2);
+        Check("clash: it fades", most < 0.5f);
+        Check("clash: longer for a better one", longest > lastLong + 0.05f &&
+                                                    sum > 1.3f * lastSum);
+        lastLong = longest;
+        lastSum = sum;
+        // Each beat is strongest again after 1/18 s, by how much it has faded.
+        const Ring ring = RingFor(guard);
+        const float beat = 1.0f / kBeat;
+        Check("clash: how it fades",
+              std::fabs(Strength(kHit + beat, guard) - ring.strength * std::exp(-beat / ring.fade)) <
+                  0.001f);
+        Check("clash: weaker between two beats",
+              std::fabs(Strength(kHit + 0.5f * beat, guard) -
+                        (1.0f - kDepth) * ring.strength * std::exp(-0.5f * beat / ring.fade)) <
+                  0.001f);
+        // At the controllers' 90 updates a second, some land on and some between the beats.
+        float high = 0.0f, low = 1.0f;
+        for (int i = 2; i < 8; ++i) {
+            const float now = Strength(static_cast<float>(i) / 90.0f, guard) *
+                              std::exp((static_cast<float>(i) / 90.0f - kHit) / ring.fade);
+            high = std::fmax(high, now);
+            low = std::fmin(low, now);
+        }
+        Check("clash: the beat can be felt", high > 2.0f * low);
+    }
+    Check("clash: a perfect one lasts 0.4 to 0.6 s", lastLong > 0.4f && lastLong < 0.6f);
+    Check("clash: nothing without a block, before it, or at an unreadable time",
+          Strength(0.0f, Guard::None) == 0.0f && Strength(-0.01f, Guard::Perfect) == 0.0f &&
+              Strength(kNan, Guard::Perfect) == 0.0f && Strength(5.0f, Guard::Perfect) == 0.0f);
+}
+
 void TestCover() {
     Cover cover;
     Check("cover: not before an attack was met", !cover.Covers(0.0) && !cover.Covers(5.0) &&
@@ -451,6 +508,7 @@ int main() {
     TestAttack();
     TestBest();
     TestRecoil();
+    TestClash();
     TestCover();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

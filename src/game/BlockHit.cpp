@@ -189,9 +189,7 @@ bool Meets(uintptr_t request) {
         std::memcpy(g_met.move, at.move, sizeof(g_met.move));
         g_metTime = now;
     }
-    xr::HitPulse(guard == blade::Guard::Perfect ? 1.0f
-                 : guard == blade::Guard::Soft  ? 0.7f
-                                                : 0.45f);
+    xr::Clash(guard, g_twoHands);
     return true;
 }
 

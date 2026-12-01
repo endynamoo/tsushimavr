@@ -4,10 +4,14 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 
+#include <atomic>
+#include <cmath>
 #include <mutex>
 
 #include "common/Log.h"
+#include "game/CameraMath.h"
 #include "render/PoseTrace.h"
+#include "render/Sparks.h"
 
 namespace tsv::capture {
 namespace {
@@ -32,7 +36,16 @@ struct State {
     Slot slots[kSlots];
     int held[2] = {-1, -1};  // owned by the XR thread until its next Acquire
     Stats stats;
+
+    // The sparks in the window.
+    sparks::Painter painter;
+    ID3D12Device* painterDevice = nullptr;  // only to compare
+    DXGI_FORMAT painterFormat = DXGI_FORMAT_UNKNOWN;
+    bool painterReady = false;
+    ComPtr<ID3D12DescriptorHeap> targets;  // one, written again for each image
 };
+
+std::atomic<bool> g_windowSparks{false};
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
 State& GetState() {
@@ -210,7 +223,69 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     return barrier;
 }
 
+// For this device and format. A new format is never used: the old pipeline could still be
+// in use, and recordings are the only reason for this.
+bool PreparePainter(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (s.painterFormat == DXGI_FORMAT_UNKNOWN) {
+        s.painterDevice = device;
+        s.painterFormat = format;
+        sparks::Error error;
+        D3D12_DESCRIPTOR_HEAP_DESC heap{};
+        heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heap.NumDescriptors = 1;
+        const HRESULT hr = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
+        s.painterReady = SUCCEEDED(hr) && s.painter.Initialize(device, format, &error);
+        if (s.painterReady) {
+            Log("sparks: also in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("sparks: NOT in the window, %s failed (0x%08X)",
+                FAILED(hr) ? "the descriptor heap" : error.step,
+                static_cast<unsigned>(FAILED(hr) ? hr : error.result));
+        }
+    }
+    return s.painterReady && s.painterDevice == device && s.painterFormat == format;
+}
+
+// Draws them where the 3D view is. The backbuffer has to be a render target.
+void DrawWindowSparks(State& s, ID3D12Device* device, ID3D12GraphicsCommandList* list,
+                      ID3D12Resource* backbuffer, const float region[4],
+                      const sparks::Shown& shown) {
+    const D3D12_CPU_DESCRIPTOR_HANDLE target = s.targets->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(backbuffer, nullptr, target);
+    const D3D12_VIEWPORT viewport{region[0], region[1], region[2], region[3], 0.0f, 1.0f};
+    const D3D12_RECT scissor{static_cast<LONG>(std::floor(region[0])),
+                             static_cast<LONG>(std::floor(region[1])),
+                             static_cast<LONG>(std::ceil(region[0] + region[2])),
+                             static_cast<LONG>(std::ceil(region[1] + region[3]))};
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+    s.painter.Draw(list, shown);
+}
+
+// Whether there is anything to draw in the window, and where.
+bool WindowSparks(State& s, ID3D12Device* device, const D3D12_RESOURCE_DESC& source,
+                  const RenderedView& view, float region[4]) {
+    if (!g_windowSparks.load(std::memory_order_relaxed) || !view.vr ||
+        !(view.sparks.strength > 0.0f) || source.SampleDesc.Count != 1 ||
+        !(source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+        return false;
+    }
+    const float width = static_cast<float>(source.Width);
+    const float height = static_cast<float>(source.Height);
+    float tanH = 0.0f, tanV = 0.0f;
+    cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
+    return sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, region) &&
+           PreparePainter(s, device, source.Format);
+}
+
 }  // namespace
+
+void SetWindowSparks(bool on) {
+    if (g_windowSparks.exchange(on) != on) {
+        Log("sparks: in the window, for recordings: %s", on ? "ON" : "off");
+    }
+}
 
 void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             const RenderedView& view, uint64_t presentFrame) {
@@ -264,8 +339,18 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.list->ResourceBarrier(2, begin);
     slot.list->CopyResource(slot.texture.Get(), backbuffer);
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
+    // After the copy: the headset draws its own.
+    D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    float region[4];
+    if (WindowSparks(s, device.Get(), source, view, region)) {
+        const D3D12_RESOURCE_BARRIER target =
+            Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        slot.list->ResourceBarrier(1, &target);
+        last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        DrawWindowSparks(s, device.Get(), slot.list.Get(), backbuffer, region, view.sparks);
+    }
     D3D12_RESOURCE_BARRIER end[2] = {
-        Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT),
+        Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                    D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);

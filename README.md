@@ -342,6 +342,7 @@ second, with no restart. Delete a file to return to the default.
 | `room_scale.txt` | Jin follows your steps |
 | `hand_touch.txt` | Jin's hands stop at solid things |
 | `physical_blocks.txt` | Unfinished: the real blade blocks, but the enemies do not react yet |
+| `window_sparks.txt` | Draw the sparks in the game's window too, for recordings |
 | `no_block_effects.txt` | No sparks and no push when the blade blocks |
 | `real_hits.txt` | Real swings of the katana hit enemies |
 | `self_touch.txt` | Stop empty hands at Jin's body, each other, the hilt and the scabbard |
