@@ -14,11 +14,15 @@
 namespace tsv::blockhit {
 namespace {
 
-// (weapon, target, kind): a weapon meets somebody. It makes the hit. Nobody uses what it
-// returns.
-constexpr uintptr_t kSword = 0x8750A0;
-constexpr uint8_t kSwordBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
-                                     0x57, 0x48, 0x8D, 0xAC, 0x24, 0x30};
+// (request, mode): where every hit is asked for. Who asks also cleans up, and nobody uses
+// what it returns. Real hits check these bytes too, before this hook is there.
+constexpr uintptr_t kSubmit = 0x85A5D0;
+constexpr uint8_t kSubmitBytes[12] = {0x48, 0x89, 0x74, 0x24, 0x10, 0x57,
+                                      0x48, 0x83, 0xEC, 0x20, 0x83, 0x79};
+constexpr uintptr_t kId = 0x04;  // in a request: the attack's id, or -1
+constexpr uintptr_t kTarget = 0x18;
+constexpr uintptr_t kBy = 0x30;  // the weapon
+constexpr uint32_t kNoId = 0xFFFFFFFF;
 constexpr uintptr_t kWeaponVtable = 0x11F6C90;
 constexpr uintptr_t kWindow = 0x778;   // in a weapon: 1 while its attack can hit
 constexpr uintptr_t kMatrix = 0x150;   // its place: rows X, Y, Z and the position
@@ -32,6 +36,7 @@ struct Weapon {
     ULONGLONG tick = 0;
     blade::Recent recent;
     blade::Cover cover;
+    uint32_t id = kNoId;  // the last attack that was looked at
 };
 
 SafetyHookInline g_hook;
@@ -47,6 +52,7 @@ Weapon g_weapons[kWeapons];
 LARGE_INTEGER g_frequency{};
 float g_before = 0.0f;  // Jin's health at the last hit that could have been met
 ULONGLONG g_checkTick = 0;
+int g_rest = 0;  // requests of the same attack that were left out after the first
 
 // No C++ objects in here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -118,14 +124,18 @@ Weapon* Follow(uintptr_t address) {
     use->tick = GetTickCount64();
     use->recent.Clear();
     use->cover = blade::Cover();
+    use->id = kNoId;
     return use;
 }
 
-// Whether the real blade meets this attack.
-bool Meets(uintptr_t address, uintptr_t target, int kind) {
+// Whether the real blade meets the attack that this request is for.
+bool Meets(uintptr_t request) {
+    uintptr_t target = 0, address = 0;
+    uint32_t id = kNoId;
     if (!g_on.load(std::memory_order_relaxed) ||
         GetCurrentThreadId() != g_thread.load(std::memory_order_relaxed) || !g_jin ||
-        target != g_jin) {
+        !ReadValue(request + kTarget, &target) || target != g_jin ||
+        !ReadValue(request + kBy, &address) || !ReadValue(request + kId, &id) || id == kNoId) {
         return false;
     }
     const uintptr_t owner = OwnerOf(address);
@@ -135,14 +145,13 @@ bool Meets(uintptr_t address, uintptr_t target, int kind) {
     Weapon* weapon = Follow(address);
     const double now = Now();
     if (weapon->cover.Covers(now)) {
-        Log("block: the rest of that attack is blocked too (kind %d)", kind);
+        ++g_rest;
         return true;
     }
-    uint8_t open = 0;
-    // With a closed window, the game only remembers Jin, and comes back when it opens.
-    if (kind != 0 || !ReadValue(address + kWindow, &open) || open != 1) {
-        return false;
+    if (weapon->id == id) {
+        return false;  // it hit Jin the first time, so it is too late to meet it
     }
+    weapon->id = id;
     const bool held = HasBlade();
     blade::Crossing at;
     blade::Guard guard = blade::Guard::None;
@@ -152,6 +161,7 @@ bool Meets(uintptr_t address, uintptr_t target, int kind) {
     }
     g_before = Health();
     g_checkTick = GetTickCount64();
+    g_rest = 0;
     Log("block: an attack by %llX: %s (%.1f cm apart, %.1f deg from a right angle, %s), "
         "health %.1f",
         static_cast<unsigned long long>(owner), blade::Name(guard), at.distance, at.off,
@@ -166,8 +176,8 @@ bool Meets(uintptr_t address, uintptr_t target, int kind) {
     return true;
 }
 
-uintptr_t OnSword(uintptr_t weapon, uintptr_t target, int kind) {
-    return Meets(weapon, target, kind) ? 0 : g_hook.call<uintptr_t>(weapon, target, kind);
+uintptr_t OnSubmit(uintptr_t request, int mode) {
+    return Meets(request) ? 0 : g_hook.call<uintptr_t>(request, mode);
 }
 
 }  // namespace
@@ -175,10 +185,10 @@ uintptr_t OnSword(uintptr_t weapon, uintptr_t target, int kind) {
 void Install(uintptr_t base) {
     g_base = base;
     QueryPerformanceFrequency(&g_frequency);
-    if (std::memcmp(reinterpret_cast<const void*>(base + kSword), kSwordBytes,
-                    sizeof(kSwordBytes)) == 0) {
-        g_hook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSword),
-                                           reinterpret_cast<void*>(&OnSword));
+    if (std::memcmp(reinterpret_cast<const void*>(base + kSubmit), kSubmitBytes,
+                    sizeof(kSubmitBytes)) == 0) {
+        g_hook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSubmit),
+                                           reinterpret_cast<void*>(&OnSubmit));
     }
     g_ready.store(static_cast<bool>(g_hook));
     Log("block: %s", g_hook ? "ready (physical_blocks.txt turns it on)" : "NOT ready");
@@ -198,6 +208,25 @@ void SetOn(bool on) {
 
 bool On() { return g_on.load(std::memory_order_relaxed); }
 
+bool Clashes(uintptr_t person) {
+    if (!On() || !person) {
+        return false;
+    }
+    const double now = Now();
+    for (const Weapon& weapon : g_weapons) {
+        if (!weapon.weapon || OwnerOf(weapon.weapon) != person) {
+            continue;
+        }
+        uint8_t open = 0;
+        if (weapon.cover.Clashes(now) ||
+            (ReadValue(weapon.weapon + kWindow, &open) && open == 1 &&
+             weapon.recent.Nearest(now).distance <= blade::kNear)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     if (jin != g_jin) {  // after a load, for example
@@ -213,7 +242,8 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     }
     const ULONGLONG tick = GetTickCount64();
     if (g_checkTick != 0 && tick - g_checkTick >= 300) {
-        Log("block: 0.3 s later, health %.1f (it was %.1f)", Health(), g_before);
+        Log("block: 0.3 s later, health %.1f (it was %.1f), %d more requests left out", Health(),
+            g_before, g_rest);
         g_checkTick = 0;
     }
     if (!hilt || !tip) {

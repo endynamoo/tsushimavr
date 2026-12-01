@@ -172,16 +172,19 @@ void TestRecent() {
 
 void TestCover() {
     Cover cover;
-    Check("cover: not before an attack was met", !cover.Covers(0.0) && !cover.Covers(5.0));
+    Check("cover: not before an attack was met", !cover.Covers(0.0) && !cover.Covers(5.0) &&
+                                                     !cover.Clashes(0.0));
     cover.Set(5.0);
     Check("cover: the rest of the attack",
           cover.Covers(5.0) && cover.Covers(5.16) && cover.Covers(5.199));
     Check("cover: not the next one", !cover.Covers(5.21) && !cover.Covers(5.48));
-    Check("cover: not if time goes back", !cover.Covers(4.99));
+    Check("cover: not if time goes back", !cover.Covers(4.99) && !cover.Clashes(4.99));
+    Check("cover: the attacker is not hit for longer",
+          cover.Clashes(5.0) && cover.Clashes(5.399) && !cover.Clashes(5.41));
     cover.Set(6.0);
     Check("cover: the next one that is met", cover.Covers(6.1) && !cover.Covers(5.1));
     cover.Set(std::numeric_limits<double>::quiet_NaN());
-    Check("cover: not at an unreadable time", !cover.Covers(6.1));
+    Check("cover: not at an unreadable time", !cover.Covers(6.1) && !cover.Clashes(6.1));
 }
 
 }  // namespace

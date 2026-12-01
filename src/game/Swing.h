@@ -20,6 +20,7 @@ inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less
 // thrust, and not a cut. It only counts after this much forward, and this deep.
 inline constexpr float kAlong = 0.7071f;
 inline constexpr float kThrust = 30.0f;  // cm
+inline constexpr float kCut = 40.0f;     // cm that the tip moves in a swing before a cut counts
 inline constexpr float kDeep = 15.0f;    // cm of the drawn blade past where it goes in
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
@@ -39,10 +40,12 @@ public:
     bool thrust() const { return thrust_; }
     float travel() const { return travel_; }  // cm forward in this thrust
 
-    // Cuts always may. A poke may not, and nor may pulling it back out. `deep` is how much of
+    float swept() const { return swept_; }  // cm that the tip moved in this swing
+
+    // A flick or a poke may not hit, and nor may pulling it back out. `deep` is how much of
     // the drawn blade is past the place where it met someone (cm).
     bool MayHit(float deep) const {
-        return !thrust_ || (travel_ >= kThrust && deep >= kDeep);
+        return thrust_ ? travel_ >= kThrust && deep >= kDeep : swept_ >= kCut;
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the
@@ -105,10 +108,12 @@ public:
         if (!active_ && tip >= kStart) {
             active_ = true;
             targets_ = 0;
+            swept_ = 0.0f;
             ++number_;
         } else if (active_ && tip < kEnd) {
             active_ = false;
         }
+        swept_ += active_ ? moved[kPoints - 1] : 0.0f;
     }
 
     // True once for each target in each swing, if `point` is fast enough there.
@@ -136,6 +141,7 @@ public:
         targets_ = 0;
         thrust_ = false;
         travel_ = 0.0f;
+        swept_ = 0.0f;
         std::memset(speed_, 0, sizeof(speed_));
     }
 
@@ -150,6 +156,7 @@ private:
     bool active_ = false;
     bool thrust_ = false;
     float travel_ = 0.0f;
+    float swept_ = 0.0f;
     uint32_t number_ = 0;
     float since_ = 0.0f;  // s since last_
     float last_[kPoints][3] = {};
