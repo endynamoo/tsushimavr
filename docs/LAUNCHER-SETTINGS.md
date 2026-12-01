@@ -17,7 +17,8 @@ are only for tests and development are not listed.
 | Force pull speed (cm/s) | `force_pull_speed.txt` | 290 | 20 to 1000 |
 | Dropped items lie along the ground | `no_ground_rays.txt` turns it off | on | on or off |
 | The katana can stick in the ground | `no_blade_stick.txt` turns it off | on | on or off |
-| Blade weight | `sword_weight.txt` | 1 | 0 (off) to 2 |
+| Blade weight (1 is the lighter one that the player chose) | `sword_weight.txt` | 1 | 0 (off) to 2 |
+| Blade weight with both hands, as a share of that | `kBothHands` in `NativeWeight.h` | 0.6 | confirmed |
 | Scabbard highlight | `no_highlight.txt` turns it off | on | on or off |
 | Keep the sword in the moved hand | `no_sword_hold.txt` turns it off | on | on or off |
 | Turn the sword and scabbard half way | `no_sword_turn.txt` turns it off | on | on or off |
@@ -47,7 +48,7 @@ These need a setting before the launcher can change them. Most are in
 | Sticking in: how deep (slow to fast) | 6 to 12 cm | confirmed (6.6 to 8.3 in the log) |
 | Where it lies down instead of sticking in (`CanStick`) | water, puddle, stone, river rock, metal, ice, tile, body | confirmed as a list |
 | Pushing it in by hand: how deep / the most speed | 3 to 30 cm / 150 cm/s | confirmed |
-| Blade weight: the most it trails | 15 degrees | confirmed |
+| Blade weight: the most it trails, with one hand / with both | 10.5 / 6.3 degrees | confirmed, after 15 was too heavy |
 | Highlight: size, brightness and color | 2.1 cm, orange | 3.2 cm was too big and strong |
 | Vibration for grabbing, drawing and putting away (`HeadTracking.cpp`) | 0.6 to 1.0 | 0.3 to 0.7 was too weak |
 
@@ -80,6 +81,7 @@ setting:
 | How near the left hand has to be to take the hilt | `LeftHold::kReach` in `HiltAnchor.h` | 20 cm | not set yet |
 | How far away the left hand lets go of it | `LeftHold::kLetGo` in `HiltAnchor.h` | 40 cm | not set yet |
 | How long the left hand takes to glide there, and back | `kTake` and `kLeave` of `LeftHold` | 0.15 s and 0.25 s | not set yet |
+| How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
 | How long after both grips are let go the game may put the sword away | `PutAwayWait::kWait` in `NativeDraw.h` | 3 s | not set yet |

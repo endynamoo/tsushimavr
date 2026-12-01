@@ -27,6 +27,17 @@ inline float ValidWeight(float weight) {
     return weight >= 0.0f && weight <= 2.0f ? weight : 1.0f;
 }
 
+// The player wanted 30% less than at first, and less again with both hands on the hilt.
+inline constexpr float kNormal = 0.7f;
+inline constexpr float kBothHands = 0.6f;  // of that
+
+// The weight for Blade: `setting` is the player's (1 is normal), and `both` is how far
+// the left hand is on the hilt as well, 0 to 1.
+inline float WeightFor(float setting, float both) {
+    const float share = both > 0.0f ? std::fmin(1.0f, both) : 0.0f;  // not NAN
+    return ValidWeight(setting) * kNormal * (1.0f + (kBothHands - 1.0f) * share);
+}
+
 inline float Dot(const float a[3], const float b[3]) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }

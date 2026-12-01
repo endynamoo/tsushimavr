@@ -36,11 +36,13 @@ has releases.
     with LG, without the sword, or when the player's hand is more than 40 cm away.
   - Only the right hand moves the sword. The left arm is posed after the sword's last
     change, so the hand goes with its weight as well.
-- **Known problems:**
-  - The left wrist bends too far on the hilt: its hand does not turn with the wrist.
-  - LG still reaches the game there, so the game also blocks.
-  - The blade is too heavy, and no lighter with two hands.
-  - The scabbard has no anchor yet, and the fingers do not use these ones.
+  - Its grip turns around the hilt with the player's hand, and keeps its tilt. From one
+    side only, the wrist had to bend too far.
+  - LG pressed there does not reach the game, so the game does not block. This is to wait
+    for physical blocks and parries, so it will be turned off until then.
+- **A lighter blade:** 30% less weight, and 40% less again with both hands on the hilt. A
+  weight setting of 1 is the new normal.
+- **Known problem:** the scabbard has no anchor yet, and the fingers do not use these ones.
 
 ### Hands that touch things
 

@@ -85,18 +85,53 @@ inline float LeftSlideFor(float wristZ, float right) {
     return best;
 }
 
+// Turns `v` by `turn` (rad) around the hilt, which is the sword's Z.
+inline void AroundHilt(const float v[3], float turn, float out[3]) {
+    const float c = std::cos(turn), s = std::sin(turn);
+    const float x = v[0] * c - v[1] * s, y = v[0] * s + v[1] * c;
+    out[0] = x;
+    out[1] = y;
+    out[2] = v[2];
+}
+
+// How far to turn the left grip around the hilt (rad), so that the hand is turned as much
+// like the player's as it can be. From one side only, the wrist had to bend for it. Pointing
+// along the hilt, a hand says nothing about that, and `last` is kept.
+inline float LeftTurnFor(const float sword[16], const nativearms::HandTarget& hand,
+                         float last) {
+    const float keep = std::isfinite(last) ? last : 0.0f;
+    if (!nativesword::Rigid(sword)) {
+        return keep;
+    }
+    float c = 0.0f, s = 0.0f;
+    const float* const own[2] = {kLeftFingers, kLeftThumb};
+    const float* const real[2] = {hand.fingers, hand.thumb};
+    for (int i = 0; i < 2; ++i) {
+        const float x = nativearms::Dot(real[i], sword);
+        const float y = nativearms::Dot(real[i], sword + 4);
+        c += own[i][0] * x + own[i][1] * y;
+        s += own[i][0] * y - own[i][1] * x;
+    }
+    return std::hypot(c, s) > 0.25f ? std::atan2(s, c) : keep;  // not NAN
+}
+
 // The left hand in the same space as `sword`. False for a sword that is not rigid.
-inline bool LeftGrip(const float sword[16], float slide, nativearms::HandTarget* out) {
-    if (!nativesword::Rigid(sword) || !std::isfinite(slide)) {
+inline bool LeftGrip(const float sword[16], float slide, float turn,
+                     nativearms::HandTarget* out) {
+    if (!nativesword::Rigid(sword) || !std::isfinite(slide) || !std::isfinite(turn)) {
         return false;
     }
-    const float wrist[3] = {kLeftWrist[0], kLeftWrist[1], kLeftWrist[2] + slide};
+    float wrist[3], fingers[3], thumb[3];
+    AroundHilt(kLeftWrist, turn, wrist);
+    AroundHilt(kLeftFingers, turn, fingers);
+    AroundHilt(kLeftThumb, turn, thumb);
+    wrist[2] += slide;
     nativedraw::ToModel(wrist, sword, out->wrist);
     for (int k = 0; k < 3; ++k) {
-        out->fingers[k] = kLeftFingers[0] * sword[k] + kLeftFingers[1] * sword[4 + k] +
-                          kLeftFingers[2] * sword[8 + k];
-        out->thumb[k] = kLeftThumb[0] * sword[k] + kLeftThumb[1] * sword[4 + k] +
-                        kLeftThumb[2] * sword[8 + k];
+        out->fingers[k] = fingers[0] * sword[k] + fingers[1] * sword[4 + k] +
+                          fingers[2] * sword[8 + k];
+        out->thumb[k] = thumb[0] * sword[k] + thumb[1] * sword[4 + k] +
+                        thumb[2] * sword[8 + k];
     }
     return nativearms::Normalize(out->fingers) && nativearms::Normalize(out->thumb);
 }
@@ -109,10 +144,18 @@ public:
     static constexpr float kLetGo = 40.0f;   // further than this, it lets go
     static constexpr float kTake = 0.15f;    // s to glide there
     static constexpr float kLeave = 0.25f;   // and back
+    static constexpr float kTurn = 0.06f;    // s to turn around the hilt with the player
 
     // `free`: the sword is in his right hand, and his left is free to hold it. `wrist` is
-    // the player's own, in the sword's space. `right` is where the right hand holds it.
-    void Update(bool free, bool grip, const float wrist[3], float right, float dt) {
+    // the player's own, in the sword's space. `right` is where the right hand holds it,
+    // and `turn` is from LeftTurnFor.
+    void Update(bool free, bool grip, const float wrist[3], float right, float turn, float dt) {
+        if (std::isfinite(turn)) {
+            const float by = std::remainder(turn - turn_, 6.2831853f);  // the short way
+            const float share =
+                time_ > 0.0f ? (dt >= 0.0f ? 1.0f - std::exp(-dt / kTurn) : 0.0f) : 1.0f;
+            turn_ = std::remainder(turn_ + by * share, 6.2831853f);
+        }
         const bool known = std::isfinite(wrist[0]) && std::isfinite(wrist[1]) &&
                            std::isfinite(wrist[2]);
         const bool pressed = grip && !was_;
@@ -134,18 +177,22 @@ public:
     static constexpr float kNone = 1.0e9f;
     bool hold() const { return hold_; }
     float slide() const { return slide_; }
+    float turn() const { return turn_; }
+    float away(const float wrist[3]) const { return Away(wrist, slide_); }
     float distance() const { return distance_; }  // from where it would take hold
     float weight() const { return nativedraw::SmoothStep(0.0f, 1.0f, time_); }
 
 private:
-    static float Away(const float wrist[3], float slide) {
-        return std::hypot(wrist[0] - kLeftWrist[0], wrist[1] - kLeftWrist[1],
-                          wrist[2] - kLeftWrist[2] - slide);
+    float Away(const float wrist[3], float slide) const {
+        float at[3];
+        AroundHilt(kLeftWrist, turn_, at);
+        return std::hypot(wrist[0] - at[0], wrist[1] - at[1], wrist[2] - at[2] - slide);
     }
 
     bool was_ = true;  // a grip that is already held takes nothing
     bool hold_ = false;
     float slide_ = 0.0f;
+    float turn_ = 0.0f;
     float distance_ = kNone;
     float time_ = 0.0f;
 };

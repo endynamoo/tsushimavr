@@ -271,7 +271,29 @@ void TestBad() {
 
 }  // namespace
 
+// Both hands are lighter than one, the setting scales both, and 0 is off.
+void TestWeightFor() {
+    using tsv::nativeweight::WeightFor;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    Check("weight for: 30% less than at first", std::fabs(WeightFor(1.0f, 0.0f) - 0.7f) < 1e-5f);
+    Check("weight for: less again with both", std::fabs(WeightFor(1.0f, 1.0f) - 0.42f) < 1e-5f);
+    bool falls = true;
+    for (float both = 0.1f; both <= 1.0f; both += 0.1f) {
+        const float by = WeightFor(1.0f, both - 0.1f) - WeightFor(1.0f, both);
+        falls = falls && by > 0.0f && by < 0.05f;
+    }
+    Check("weight for: changes smoothly", falls);
+    Check("weight for: the setting still counts",
+          std::fabs(WeightFor(2.0f, 1.0f) - 0.84f) < 1e-5f && WeightFor(0.0f, 0.0f) == 0.0f &&
+              WeightFor(0.0f, 1.0f) == 0.0f);
+    Check("weight for: what makes no sense is normal",
+          WeightFor(nan, nan) == WeightFor(1.0f, 0.0f) &&
+              WeightFor(1.0f, 5.0f) == WeightFor(1.0f, 1.0f) &&
+              WeightFor(1.0f, -5.0f) == WeightFor(1.0f, 0.0f));
+}
+
 int main() {
+    TestWeightFor();
     TestSwing();
     TestWeight();
     TestStill();

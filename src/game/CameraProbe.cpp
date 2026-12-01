@@ -495,7 +495,7 @@ std::atomic<bool> g_anchors{false};        // anchors.txt turns it on
 std::atomic<float> g_hiltSlide{0.0f};      // cm along the hilt (see HiltAnchor.h)
 std::atomic<float> g_leftToHilt{hilt::LeftHold::kNone};  // cm, one image ago
 std::atomic<bool> g_leftOnHilt{false};
-std::atomic<bool> g_leftArmLeaving{false};  // on the hilt, or on its way back from it
+std::atomic<float> g_leftShare{0.0f};  // how far it is on the hilt: 0 to 1
 std::atomic<bool> g_fingers{false};        // fingers.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
@@ -1762,7 +1762,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                      out.state == State::Dropped;
     buttons.scabbard = out.hold[0];
     buttons.handle = out.hold[1];
-    buttons.inReach[0] = out.inReach[0];
+    // A left hand on the hilt is not the game's block.
+    buttons.inReach[0] = out.inReach[0] ||
+                         (out.state == State::Held &&
+                          (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach));
     buttons.inReach[1] = out.inReach[1];
     buttons.draw = out.pressDraw;
     xr::SetSword(buttons);
@@ -2008,7 +2011,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] &&
                   (draw.state == nativedraw::State::Held ||
-                   g_leftArmLeaving.load(std::memory_order_relaxed));
+                   g_leftShare.load(std::memory_order_relaxed) > 0.0f);
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -2622,8 +2625,10 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     // Not on its way to or from the scabbard, or to the hand, or near the scabbard.
     const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled;
     nativedraw::Compose(joint, root, world);
-    const bool moved = blade.Update(world, frame.turn,
-                                    g_swordWeight.load(std::memory_order_relaxed), on, dt, shown,
+    const float weight =
+        nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed),
+                                g_leftShare.load(std::memory_order_relaxed));
+    const bool moved = blade.Update(world, frame.turn, weight, on, dt, shown,
                                     g_anchors.load(std::memory_order_relaxed)
                                         ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
                                         : nativeweight::kPivot[2]);
@@ -2634,8 +2639,8 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     const uint64_t now = GetTickCount64();
     if (now - logged >= 2000) {
         if (most > 0.035f) {
-            Log("weight: trailed up to %.1f deg (weight %.2f)", most * 57.2957795f,
-                g_swordWeight.load(std::memory_order_relaxed));
+            Log("weight: trailed up to %.1f deg (weight %.2f now, the setting is %.2f)",
+                most * 57.2957795f, weight, g_swordWeight.load(std::memory_order_relaxed));
         }
         logged = now;
         most = 0.0f;
@@ -2677,11 +2682,12 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
                           ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
                           nativedraw::ToLocal(late.target.wrist, sword, wrist);
         hold.Update(held, xr::GripHeld(0), wrist,
-                    g_hiltSlide.load(std::memory_order_relaxed), dt);
+                    g_hiltSlide.load(std::memory_order_relaxed),
+                    held ? hilt::LeftTurnFor(sword, late.target, hold.turn()) : NAN, dt);
         nativearms::HandTarget target = late.target;
         if (hold.weight() > 0.0f) {
             if (held) {
-                known = hilt::LeftGrip(sword, hold.slide(), &grip);
+                known = hilt::LeftGrip(sword, hold.slide(), hold.turn(), &grip);
             }
             if (known) {
                 hilt::Glide(grip, hold.weight(), &target);
@@ -2692,22 +2698,35 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         TouchHand(0, late.world, late.control >= 1.0f && !known, &target);
         float error = 0.0f, lift = 0.0f;
         PoseOneArm(joints, count, 0, late.control, late.torso, target, &error, &lift);
+        // How far the drawn wrist bends, and how far it would without the turn (with the
+        // same forearm, so this one is only close).
+        static float bent = 0.0f, unturned = 0.0f;
+        float forearm[16]{}, hand[16]{};
+        nativearms::HandTarget plain{};
+        if (hold.hold() && hold.weight() >= 1.0f && hilt::LeftGrip(sword, hold.slide(), 0.0f, &plain) &&
+            ReadFloats(joints + nativearms::kArms[0].forearm * 0x40, forearm, 16) &&
+            ReadFloats(joints + nativearms::kArms[0].hand * 0x40, hand, 16)) {
+            const float along[3] = {hand[12] - forearm[12], hand[13] - forearm[13],
+                                    hand[14] - forearm[14]};
+            bent = std::fmax(bent, nativearms::AngleBetween(along, hand));
+            unturned = std::fmax(unturned, nativearms::AngleBetween(along, plain.fingers));
+        }
         static uint64_t logged = 0;
         const uint64_t now = GetTickCount64();
         if (hold.hold() != was || (hold.hold() && now - logged >= 1000)) {
             logged = now;
             Log("anchor: the left hand %s the hilt, %.1f cm along it (the right one %.1f), "
-                "the player's %.1f cm away, the arm %.1f cm short",
+                "turned %.0f deg, the player's %.1f cm away, the arm %.1f cm short, the wrist "
+                "bent up to %.0f deg (about %.0f without the turn)",
                 hold.hold() ? (was ? "holds" : "TAKES") : "LETS GO of", hold.slide(),
-                g_hiltSlide.load(std::memory_order_relaxed),
-                std::hypot(wrist[0] - hilt::kLeftWrist[0], wrist[1] - hilt::kLeftWrist[1],
-                           wrist[2] - hilt::kLeftWrist[2] - hold.slide()),
-                error);
+                g_hiltSlide.load(std::memory_order_relaxed), hold.turn() * 57.29578f,
+                hold.away(wrist), error, bent * 57.29578f, unturned * 57.29578f);
+            bent = unturned = 0.0f;
         }
     }
     g_leftToHilt.store(hold.distance(), std::memory_order_relaxed);
     g_leftOnHilt.store(hold.hold(), std::memory_order_relaxed);
-    g_leftArmLeaving.store(hold.weight() > 0.0f, std::memory_order_relaxed);
+    g_leftShare.store(hold.weight(), std::memory_order_relaxed);
 }
 
 // Lights up the scabbard when the player is trying to put the sword away. Keeps where it
