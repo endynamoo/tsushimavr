@@ -417,9 +417,9 @@ bool BoolState(XrAction action, XrPath hand) {
     return state.isActive && state.currentState;
 }
 
-// A thumb that rests on the left stick or the thumb rest. Says in the log what each of
-// them reports, when that changes: -1 is not there at all, then 0 and 1. A click is not
-// a touch here.
+// A thumb that rests on the left stick. Says in the log what that and the thumb rest
+// report, when it changes: -1 is not there at all, then 0 and 1. A click is not a touch
+// here, and nor is the thumb rest (the player wants only the stick).
 bool LeftThumbRests(bool click) {
     const XrAction actions[2] = {g_leftStickTouchAction, g_leftRestTouchAction};
     int now[2] = {-1, -1};
@@ -449,7 +449,7 @@ bool LeftThumbRests(bool click) {
         Log("thumb sensors: stick touch=%d, thumb rest=%d, stick click=%d (-1 is not there), "
             "left controller %s", now[0], now[1], last[2], name);
     }
-    return now[0] == 1 || now[1] == 1;
+    return now[0] == 1;
 }
 
 float FloatState(XrAction action, XrPath hand) {

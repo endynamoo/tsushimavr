@@ -761,6 +761,14 @@ X, Y and Z there.
 
 Through Virtual Desktop's OpenXR runtime, with the `oculus/touch_controller` profile:
 - `thumbrest/touch` changes when the player's thumb is on the thumb rest [live].
-- `thumbstick/touch` is active, but was 0 in all ten clicks of one session, when a thumb
-  has to be on the stick [live]. The runtime's public code reads it from the same
-  `Touches` bits as the thumb rest (`mappings.cpp`). Why it stays 0 is not known.
+- The left `thumbstick/touch` is active, and the runtime says that the action is bound to it.
+  But it stayed 0 with a thumb on the stick, also when the stick was clicked or moved by
+  up to 0.84 [live]. A second action for both sticks gave the same.
+- The right stick's touch, the left X and Y touches and both thumb rests do change [live].
+  No other sensor changed instead of the left stick's. A thumb at rest did not move the
+  stick: its position was exactly (0, 0).
+- SteamVR's controller test, without the mod, also shows only the right stick's touch. So
+  it is lost before the mod: in Virtual Desktop, or in this left controller. Which one is
+  not known. It has not been tested on the headset alone.
+- The runtime's public code reads both from the same `Touches` bits (`mappings.cpp` in
+  mbucchia/VirtualDesktop-OpenXR).

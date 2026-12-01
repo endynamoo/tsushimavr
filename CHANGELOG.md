@@ -80,9 +80,9 @@ has releases.
   way in, the thumb lets go, and the shorter pull is over.
 - **A stick click only raises a sword that is in the scabbard.** One with the sword out used
   to stop it 8 cm before it was in again, also without `anchors.txt`.
-- **Known problem:** the ready pose works with a thumb on the thumb rest, and not on the stick,
-  where the player wants it. Through Virtual Desktop, the touch of the stick was never
-  reported, not even with a click.
+- **Known problem:** on the development setup, the ready pose does not appear, as it is only for
+  a touch of the left stick, and that is never reported there. The right stick's is. It is
+  the same in SteamVR's controller test, without the mod.
 
 ### Open hands
 
