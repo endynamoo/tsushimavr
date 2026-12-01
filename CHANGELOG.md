@@ -100,9 +100,24 @@ has releases.
     there. At the other hand, the hilt and the scabbard, they start 2 cm away.
   - They can bend back past straight, by up to 30 degrees at the knuckle and 12 at the tip.
     The last joint is ahead of the rest, and starts from 20 cm.
-- **Known problem:** the hands can go through the hilt, Jin's body and each other, as nothing
-  stops the hands themselves there. The player wants the palms to collide before the
-  fingertips can be judged.
+
+### Palm and body collisions
+
+- **Empty hands stop at Jin himself** (`self_touch.txt` turns it on, and can be added or
+  removed while playing): his torso, head and legs, his other arm and palm, the hilt and the
+  scabbard. The game's rays leave these out, so the mod uses simple capsules. Their sizes
+  are estimates. A hand goes toward the player's in steps of 0.8 cm at most, so it slides
+  round things. It is let go after 35 cm, or once the player's hand is free for 0.25 s.
+- Grabbing still uses the player's own hands. A hand on its way to an anchor is not stopped,
+  and nor are hands on the horse or with the bow.
+- **Palms have a width** at walls and other surfaces (`hand_touch.txt`): both edges stop too.
+- `self_touch_selftest` checks the logic.
+- **Known problems:** a hand can still go through some things. Touching them has no haptic
+  feedback. The knuckles and middle joints of the fingers may need to react as much as the
+  tips.
+
+### Other changes
+
 - At the end of a climb, the fingers come back with the arms. They used to wait until the
   arms were all the way back, 0.8 s later, while the game still moved them.
 

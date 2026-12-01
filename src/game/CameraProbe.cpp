@@ -55,6 +55,7 @@
 #include "game/NativeStep.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
+#include "game/SelfTouch.h"
 #include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
@@ -499,6 +500,8 @@ std::atomic<float> g_leftShare{0.0f};  // how far it is on the hilt: 0 to 1
 std::atomic<bool> g_fingers{false};        // fingers.txt turns it on
 std::atomic<bool> g_openHand{false};       // open_hand.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
+std::atomic<bool> g_selfTouch{false};      // self_touch.txt turns it on
+std::atomic<float> g_handEmpty[2] = {0.0f, 0.0f};  // how far each hand holds nothing, 0 to 1
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
 std::atomic<bool> g_groundRays{true};      // no_ground_rays.txt
@@ -1862,6 +1865,198 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     return out;
 }
 
+// What an empty hand stops at, apart from Jin's own body: his other arm and palm, the hilt
+// and the scabbard, as they were drawn one image ago. They are known only after his arms.
+constexpr int kMostOthers = 10;
+constexpr int kMostThings = kMostOthers + 8;
+struct OtherThings {
+    uint64_t tick = 0;
+    int count = 0;
+    selftouch::Capsule things[kMostOthers];
+};
+std::mutex g_othersMutex;
+OtherThings g_others[2];  // for the left hand, and for the right one
+
+bool ReadPlace(uintptr_t joints, uint32_t joint, float out[3]) {
+    return ReadFloats(joints + joint * 0x40 + 0x30, out, 3) &&
+           std::isfinite(out[0] + out[1] + out[2]);
+}
+
+void AddThing(const float a[3], const float b[3], float radius, selftouch::Capsule* out,
+              int* count) {
+    std::memcpy(out[*count].a, a, sizeof(out->a));
+    std::memcpy(out[*count].b, b, sizeof(out->b));
+    out[*count].radius = radius;
+    ++*count;
+}
+
+// Jin's torso, head and legs, in his own space. They are posed before his arms. The sizes
+// are estimates, with some armour. Returns how many there are: 7, or 0 if any is not known.
+int AddBody(uintptr_t joints, selftouch::Capsule* out) {
+    float hips[3], neck[3], head[3], leg[2][3][3];
+    if (!ReadPlace(joints, nativelegs::kHips, hips) ||
+        !ReadPlace(joints, nativespine::kNeckBase, neck) ||
+        !ReadPlace(joints, nativeposture::kHead, head)) {
+        return 0;
+    }
+    for (int side = 0; side < 2; ++side) {
+        const nativelegs::LegJoints& joint = nativelegs::kLegs[side];
+        if (!ReadPlace(joints, joint.hip, leg[side][0]) ||
+            !ReadPlace(joints, joint.knee, leg[side][1]) ||
+            !ReadPlace(joints, joint.ankle, leg[side][2])) {
+            return 0;
+        }
+    }
+    float across[3], up[3];
+    for (int k = 0; k < 3; ++k) {
+        across[k] = leg[0][0][k] - leg[1][0][k];
+        up[k] = neck[k] - hips[k];
+    }
+    if (!nativearms::Normalize(across) || !nativearms::Normalize(up)) {
+        return 0;
+    }
+    int count = 0;
+    for (const float way : {6.5f, -6.5f}) {  // wider than it is deep
+        float a[3], b[3];
+        for (int k = 0; k < 3; ++k) {
+            a[k] = hips[k] + across[k] * way;
+            b[k] = neck[k] + across[k] * way - up[k] * 9.0f;
+        }
+        AddThing(a, b, 10.0f, out, &count);
+    }
+    AddThing(neck, head, 8.0f, out, &count);
+    for (const auto& one : leg) {
+        AddThing(one[0], one[1], 8.0f, out, &count);
+        AddThing(one[1], one[2], 5.5f, out, &count);
+    }
+    return count;
+}
+
+// After everything else: keeps what the next image's hands stop at.
+void KeepOthers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::Output& draw) {
+    if (!g_selfTouch.load(std::memory_order_relaxed) || count <= fingers::kHands[1] + 25) {
+        return;
+    }
+    OtherThings next[2];
+    const uint64_t now = GetTickCount64();
+    selftouch::Capsule held[kMostOthers];
+    int heldCount = 0;
+    float joint[16]{};
+    if (draw.state != nativedraw::State::Unknown &&
+        ReadFloats(joints + nativesword::kProps[0] * 0x40, joint, 16) &&
+        nativesword::Rigid(joint)) {
+        const float ends[2][3] = {{0.0f, 0.0f, hilt::kBottom}, {0.0f, 0.0f, hilt::kRightHigh}};
+        float a[3], b[3];
+        nativedraw::ToModel(ends[0], joint, a);
+        nativedraw::ToModel(ends[1], joint, b);
+        AddThing(a, b, 1.2f, held, &heldCount);
+    }
+    if (draw.state != nativedraw::State::Unknown &&
+        ReadFloats(joints + nativesword::kProps[1] * 0x40, joint, 16) &&
+        nativesword::Rigid(joint)) {
+        constexpr int kParts = 3;
+        float before[3] = {};
+        for (int i = 0; i <= kParts; ++i) {
+            const float z = nativedrop::kScabbardBody.to * static_cast<float>(i) / kParts;
+            const float at[3] = {0.0f,
+                                 nativedraw::CurveY(z, g_swordCurve.load(std::memory_order_relaxed),
+                                                    g_swordLevel.load(std::memory_order_relaxed)),
+                                 z};
+            float place[3];
+            nativedraw::ToModel(at, joint, place);
+            if (i > 0) {
+                AddThing(before, place, 2.3f, held, &heldCount);
+            }
+            std::memcpy(before, place, sizeof(before));
+        }
+    }
+    for (int side = 0; side < 2; ++side) {
+        OtherThings& out = next[side];
+        const int other = 1 - side;
+        const nativearms::ArmJoints& arm = nativearms::kArms[other];
+        float upper[3], elbow[3], wrist[3], index[3], little[3];
+        if (ReadPlace(joints, arm.upper, upper) && ReadPlace(joints, arm.forearm, elbow) &&
+            ReadPlace(joints, arm.hand, wrist) &&
+            ReadPlace(joints, fingers::kHands[other] + fingers::kChain[0][1], index) &&
+            ReadPlace(joints, fingers::kHands[other] + fingers::kChain[3][1], little)) {
+            AddThing(upper, elbow, 5.0f, out.things, &out.count);
+            AddThing(elbow, wrist, 4.0f, out.things, &out.count);
+            AddThing(wrist, index, 1.3f, out.things, &out.count);
+            AddThing(wrist, little, 1.3f, out.things, &out.count);
+        }
+        for (int i = 0; i < heldCount && out.count < kMostOthers; ++i) {
+            out.things[out.count++] = held[i];
+        }
+        out.tick = now;
+    }
+    std::lock_guard lock(g_othersMutex);
+    g_others[0] = next[0];
+    g_others[1] = next[1];
+}
+
+// Keeps an empty, drawn hand out of Jin himself, his other hand, the hilt and the
+// scabbard. `anchored` is how far it is on an anchor, which must not be stopped.
+void StopAtSelf(int side, uintptr_t joints, float control, float anchored,
+                nativearms::HandTarget* target) {
+    static std::mutex mutex;
+    static selftouch::Hand hands[2];
+    static LARGE_INTEGER last[2] = {};
+    static uint64_t logged = 0;
+    static float most[2] = {};
+    static unsigned released[2] = {};
+    static double slowest = 0.0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{}, done{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt =
+        static_cast<float>(static_cast<double>(time.QuadPart - last[side].QuadPart) /
+                           static_cast<double>(frequency.QuadPart));
+    last[side] = time;
+    if (!g_selfTouch.load(std::memory_order_relaxed)) {
+        hands[side] = selftouch::Hand();
+        return;
+    }
+    const float share = g_handEmpty[side].load(std::memory_order_relaxed) *
+                        std::fmax(0.0f, std::fmin(1.0f, control)) *
+                        (1.0f - std::fmax(0.0f, std::fmin(1.0f, anchored)));
+    selftouch::Capsule things[kMostThings];
+    int count = AddBody(joints, things);
+    {
+        std::lock_guard others(g_othersMutex);
+        const OtherThings& other = g_others[side];
+        if (other.tick != 0 && GetTickCount64() - other.tick <= 100) {
+            for (int i = 0; i < other.count && count < kMostThings; ++i) {
+                things[count++] = other.things[i];
+            }
+        }
+    }
+    float balls[selftouch::kBalls][3], off[3];
+    selftouch::Balls(target->wrist, target->fingers, target->thumb, balls);
+    hands[side].Update(balls, things, count, share, dt, off);
+    for (int k = 0; k < 3; ++k) {
+        target->wrist[k] += off[k];
+    }
+    QueryPerformanceCounter(&done);
+    slowest = std::fmax(slowest, 1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
+                                     static_cast<double>(frequency.QuadPart));
+    most[side] = std::fmax(most[side], std::sqrt(nativearms::Dot(off, off)));
+    const uint64_t now = GetTickCount64();
+    if (now - logged >= 1000) {
+        const unsigned let[2] = {hands[0].released(), hands[1].released()};
+        if (most[0] > 0.1f || most[1] > 0.1f) {
+            Log("self: left up to %.1f cm, right up to %.1f cm from the player's hands, let go "
+                "%u/%u times, %d things, %.0f us at most", most[0], most[1],
+                let[0] - released[0], let[1] - released[1], count, slowest);
+        }
+        released[0] = let[0];
+        released[1] = let[1];
+        most[0] = most[1] = 0.0f;
+        slowest = 0.0;
+        logged = now;
+    }
+}
+
 // Moves a drawn hand out of what it touches, and says where the player's is.
 void TouchHand(int side, const float world[16], bool active, nativearms::HandTarget* target) {
     if (!g_handTouch.load(std::memory_order_relaxed)) {
@@ -1871,7 +2066,8 @@ void TouchHand(int side, const float world[16], bool active, nativearms::HandTar
     for (int i = 0; i < handtouch::kPoints; ++i) {
         float model[3];
         for (int k = 0; k < 3; ++k) {
-            model[k] = target->wrist[k] + target->fingers[k] * handtouch::kAlong[i];
+            model[k] = target->wrist[k] + target->fingers[k] * handtouch::kAlong[i] +
+                       target->thumb[k] * handtouch::kAcross[i];
         }
         nativedraw::ToModel(model, world, points[i]);
     }
@@ -2087,6 +2283,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             }
         }
         // Only the drawn hand stops. The sword has used the player's own above.
+        StopAtSelf(side, joints, control,
+                   side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight, &target);
         TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
                                    !(side == 1 && (anchored || draw.weight > 0.0f)), &target);
         posed[side] = PoseOneArm(joints, count, side, control, torso, target, &error[side],
@@ -2788,6 +2986,7 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         } else {
             known = false;
         }
+        StopAtSelf(0, joints, late.control, std::fmax(hold.weight(), draw.leftShare), &target);
         TouchHand(0, late.world, late.control >= 1.0f && !known, &target);
         float error = 0.0f, lift = 0.0f;
         PoseOneArm(joints, count, 0, late.control, late.torso, target, &error, &lift);
@@ -2879,6 +3078,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     static std::mutex mutex;
     static std::vector<float> m;
     static fingers::OpenEase openEase[2];
+    static fingers::OpenEase emptyEase[2];
     static fingers::OpenEase gripEase[fingers::kGripCount];
     static fingers::ThumbEase thumbEase;
     static int thumbLogged = -1;
@@ -2934,6 +3134,8 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                      HeroRiding() != 1 && !xr::LeftTriggerHeld();
     m.resize((fingers::kHands[1] + kEach) * 16);
     for (int side = 0; side < 2; ++side) {
+        const bool empty = known && !holds[side] && HeroRiding() != 1 && !xr::LeftTriggerHeld();
+        g_handEmpty[side].store(emptyEase[side].Update(empty, dt), std::memory_order_relaxed);
         // With anchors, the open hand stays under the grip, and they blend.
         const bool open = may && (anchors || !holds[side]);
         const float amount = openEase[side].Update(open, dt) * control;
@@ -3100,8 +3302,9 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
         for (int j = 0; j < handtouch::kPoints; ++j) {
             const float* own = m.data() + hand * 16;
             const float along = (side == 0 ? 1.0f : -1.0f) * handtouch::kAlong[j];
+            const float across = (side == 0 ? -1.0f : 1.0f) * handtouch::kAcross[j];
             for (int k = 0; k < 3; ++k) {
-                body[j][k] = own[12 + k] + own[k] * along;
+                body[j][k] = own[12 + k] + own[k] * along + own[8 + k] * across;
             }
         }
         for (int i = 0; i < fingers::kFingers; ++i) {
@@ -3351,6 +3554,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     LightScabbard(job, joints, draw);
     PoseFingers(joints, count, draw);
     BendFingers(job, joints, count, draw);
+    KeepOthers(joints, count, draw);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -5761,6 +5965,12 @@ void ControlThread() {
                                INVALID_FILE_ATTRIBUTES;
         if (g_fingers.exchange(fingersOn) != fingersOn) {
             Log("fingers: %s", fingersOn ? "ON" : "off");
+        }
+        // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
+        const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES;
+        if (g_selfTouch.exchange(selfTouch) != selfTouch) {
+            Log("self: hands stop at Jin himself: %s", selfTouch ? "ON" : "off");
         }
         // hand_touch.txt makes his drawn hands stop at solid things.
         const bool handTouch = GetFileAttributesW((g_dir + L"hand_touch.txt").c_str()) !=

@@ -3,8 +3,8 @@
 // Keeps a drawn hand out of walls and other solid things. No game code here, so it can be
 // tested on its own (hand_touch_selftest).
 //
-// Everything is in the game's world (cm). A hand is three points: the wrist, the knuckles
-// and the fingertips. Each one goes to where the player has it, from the last place where
+// Everything is in the game's world (cm). A hand is five points: the wrist, the knuckles,
+// the fingertips, and both edges of the palm. Each one goes to where the player has it, from the last place where
 // it was free, and stays out of what it meets on the way. The hand moves as one piece, so
 // it slides along a wall. Going from the last free place lets it reach round a post.
 
@@ -13,10 +13,11 @@
 
 namespace tsv::handtouch {
 
-inline constexpr int kPoints = 3;
-inline constexpr float kRadius[kPoints] = {4.0f, 3.0f, 1.5f};  // cm
-inline constexpr float kAlong[kPoints] = {0.0f, 9.0f, 17.0f};  // cm from the wrist
-inline constexpr int kPlanes = 9;          // at most
+inline constexpr int kPoints = 5;
+inline constexpr float kRadius[kPoints] = {4.0f, 3.0f, 1.5f, 1.8f, 1.8f};  // cm
+inline constexpr float kAlong[kPoints] = {0.0f, 9.0f, 17.0f, 8.5f, 8.5f};  // from the wrist
+inline constexpr float kAcross[kPoints] = {0.0f, 0.0f, 0.0f, 3.6f, -3.6f};  // to the thumb
+inline constexpr int kPlanes = 15;         // at most
 inline constexpr float kAhead = 8.0f;      // cm that a ray goes past its point
 inline constexpr float kMost = 60.0f;      // cm from the player's hand: lets go
 inline constexpr float kRound = 12.0f;     // cm: further than its own thickness, so
@@ -229,7 +230,12 @@ private:
                 return false;
             }
         }
-        return !cast(points[1], points[0], at, out) && !cast(points[1], points[2], at, out);
+        for (int i = 0; i < kPoints; ++i) {
+            if (i != 1 && cast(points[1], points[i], at, out)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // From where it is drawn now, it glides to the player's hand.
