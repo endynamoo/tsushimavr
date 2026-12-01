@@ -96,7 +96,7 @@ setting:
 | How far from the player's hand such a hand is let go | `selftouch::kMost` in `SelfTouch.h` | 35 cm | not set yet |
 | How far the palm's edges are from its middle, and their thickness | `kAcross` and `kRadius` in `HandTouch.h` | 3.6 and 1.8 cm | not confirmed |
 | A buzz that ramps up when a hand is near or touches something | `no_touch_haptics.txt` turns them off | on | on or off |
-| How near it starts, its strength at the touch, and the push for the strongest | `kFrom`, `kTouch` and `kPress` in `TouchBuzz.h` | 5 cm, 0.45 and 8 cm | start and push: 2.5 times longer is wanted |
+| How near it starts, its strength at the touch, and the push for the strongest | `kFrom`, `kTouch` and `kPress` in `TouchBuzz.h` | 2 cm, 0.45 and 20 cm | 0.1 at the touch and 40 cm are wanted |
 | Empty hands are open | `open_hand.txt` turns it on | off | on or off |
 | How far each joint of an open hand is bent | `kOpen` in `FingerPose.h` | 5 to 26 degrees | confirmed |
 | How far from stopping the hand is when its fingers / their last joints get ready for a surface | `kReady` / `kReadyTip` in `FingerPose.h` | 20 / 20 cm | confirmed in the headset |

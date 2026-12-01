@@ -8,9 +8,9 @@
 
 namespace tsv::touchbuzz {
 
-inline constexpr float kFrom = 5.0f;    // cm away: it starts
+inline constexpr float kFrom = 2.0f;    // cm away: it starts
 inline constexpr float kTouch = 0.45f;  // how strong it is at the touch
-inline constexpr float kPress = 8.0f;   // cm that the hand is pushed in: as strong as it gets
+inline constexpr float kPress = 20.0f;  // cm that the hand is pushed in: as strong as it gets
 inline constexpr float kSmooth = 0.03f;  // s
 inline constexpr float kLeast = 0.02f;  // less than this is nothing
 
