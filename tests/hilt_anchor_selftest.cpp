@@ -156,7 +156,7 @@ void TestRecorded() {
 void TestLeft() {
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     HandTarget grip{};
-    Check("left: a grip", hilt::LeftGrip(kIdentity, 0.0f, &grip));
+    Check("left: a grip", hilt::LeftGrip(kIdentity, 0.0f, 0.0f, &grip));
     const float x[3] = {-0.73f, 0.07f, 0.68f}, z[3] = {-0.65f, 0.24f, -0.72f};
     const float at[3] = {5.97f, -3.13f, -15.91f};
     const float thumb[3] = {-grip.thumb[0], -grip.thumb[1], -grip.thumb[2]};
@@ -190,11 +190,11 @@ void TestLeft() {
     Pose(0.7f, 0.4f, 10.0f, 20.0f, 100.0f, turned);
     float local[3];
     const float want[3] = {5.97f, -3.13f, -18.91f};
-    Check("left: goes with the sword", hilt::LeftGrip(turned, -3.0f, &grip) &&
+    Check("left: goes with the sword", hilt::LeftGrip(turned, -3.0f, 0.0f, &grip) &&
                                            nativedraw::ToLocal(grip.wrist, turned, local) &&
                                            Apart(local, want) < 0.01f);
     turned[0] = 5.0f;
-    Check("left: not for a sword that is not rigid", !hilt::LeftGrip(turned, 0.0f, &grip));
+    Check("left: not for a sword that is not rigid", !hilt::LeftGrip(turned, 0.0f, 0.0f, &grip));
 }
 
 void TestLeftHold() {
@@ -204,48 +204,129 @@ void TestLeftHold() {
     const float lost[3] = {60.0f, -3.0f, -16.0f};
     const float unknown[3] = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
     hilt::LeftHold hold;
-    hold.Update(true, true, at, 0.0f, dt);
+    hold.Update(true, true, at, 0.0f, 0.0f, dt);
     Check("hold: not a grip that was already held", !hold.hold() && hold.weight() == 0.0f);
-    hold.Update(true, false, near_, 0.0f, dt);
+    hold.Update(true, false, near_, 0.0f, 0.0f, dt);
     Check("hold: knows how far it is",
           Near(hold.distance(), std::hypot(12.03f, 4.87f, 0.0f), 0.05f));
-    hold.Update(true, true, away, 0.0f, dt);
+    hold.Update(true, true, away, 0.0f, 0.0f, dt);
     Check("hold: not from too far", !hold.hold());
-    hold.Update(true, true, at, 0.0f, dt);
+    hold.Update(true, true, at, 0.0f, 0.0f, dt);
     Check("hold: it has to be pressed there", !hold.hold());
-    hold.Update(true, false, near_, 0.0f, dt);
-    hold.Update(true, true, near_, 0.0f, dt);
+    hold.Update(true, false, near_, 0.0f, 0.0f, dt);
+    hold.Update(true, true, near_, 0.0f, 0.0f, dt);
     Check("hold: takes it", hold.hold() && Near(hold.slide(), -2.09f, 0.01f));
     float last = hold.weight(), step = 0.0f, time = dt;
     while (hold.weight() < 1.0f && time < 2.0f) {
-        hold.Update(true, true, near_, 0.0f, dt);
+        hold.Update(true, true, near_, 0.0f, 0.0f, dt);
         step = std::fmax(step, hold.weight() - last);
         last = hold.weight();
         time += dt;
     }
     Check("hold: glides there in about 0.15 s", step < 0.2f && Near(time, 0.15f, 0.03f));
-    hold.Update(true, true, away, 0.0f, dt);
+    hold.Update(true, true, away, 0.0f, 0.0f, dt);
     Check("hold: the place does not change, and it keeps holding from further away",
           hold.hold() && Near(hold.slide(), -2.09f, 0.01f));
-    hold.Update(true, true, lost, 0.0f, dt);
+    hold.Update(true, true, lost, 0.0f, 0.0f, dt);
     Check("hold: lets go when the hand is too far", !hold.hold() && hold.weight() > 0.8f);
-    hold.Update(true, true, at, 0.0f, dt);
+    hold.Update(true, true, at, 0.0f, 0.0f, dt);
     Check("hold: and does not take it again by itself", !hold.hold());
     for (int i = 0; i < 25; ++i) {
-        hold.Update(true, false, at, 0.0f, dt);
+        hold.Update(true, false, at, 0.0f, 0.0f, dt);
     }
     Check("hold: back at the player's hand", hold.weight() == 0.0f);
     for (const int why : {0, 1, 2}) {
-        hold.Update(true, false, at, 0.0f, dt);
-        hold.Update(true, true, at, 0.0f, dt);
+        hold.Update(true, false, at, 0.0f, 0.0f, dt);
+        hold.Update(true, true, at, 0.0f, 0.0f, dt);
         Check("hold: takes it again", hold.hold());
-        hold.Update(why != 0, why != 1, why == 2 ? unknown : at, 0.0f, dt);
+        hold.Update(why != 0, why != 1, why == 2 ? unknown : at, 0.0f, 0.0f, dt);
         Check("hold: ends without the sword, the grip or the hand", !hold.hold());
     }
-    hold.Update(false, false, at, 0.0f, dt);
-    hold.Update(false, true, at, 0.0f, dt);
+    hold.Update(false, false, at, 0.0f, 0.0f, dt);
+    hold.Update(false, true, at, 0.0f, 0.0f, dt);
     Check("hold: not without the sword",
           !hold.hold() && hold.distance() == hilt::LeftHold::kNone);
+}
+
+// The left hand turns around the hilt with the player's, and stays the same grip.
+void TestLeftTurn() {
+    for (const float yaw : {0.0f, 1.1f, -2.4f}) {
+        float sword[16];
+        Pose(yaw, 0.6f, 5.0f, 40.0f, 110.0f, sword);
+        HandTarget plain{};
+        hilt::LeftGrip(sword, -2.0f, 0.0f, &plain);
+        for (float turn = -3.0f; turn <= 3.0f; turn += 0.5f) {
+            HandTarget grip{};
+            Check("turn: a grip", hilt::LeftGrip(sword, -2.0f, turn, &grip));
+            // A hand turned like the grip asks for that turn, wherever its wrist is.
+            HandTarget real = grip;
+            real.wrist[0] += 20.0f;
+            Check("turn: as the player's hand", Near(hilt::LeftTurnFor(sword, real, 0.0f), turn,
+                                                     0.02f));
+            float p[3], q[3];
+            nativedraw::ToLocal(plain.wrist, sword, p);
+            nativedraw::ToLocal(grip.wrist, sword, q);
+            Check("turn: only around the hilt",
+                  Near(p[2], q[2], 0.01f) &&
+                      Near(std::hypot(p[0], p[1]), std::hypot(q[0], q[1]), 0.01f) &&
+                      Near(std::remainder(std::atan2(q[1], q[0]) - std::atan2(p[1], p[0]) - turn,
+                                          6.2831853f),
+                           0.0f, 0.01f));
+            Check("turn: the same tilt",
+                  Near(nativearms::Dot(grip.fingers, sword + 8),
+                       nativearms::Dot(plain.fingers, sword + 8), 0.001f) &&
+                      Near(nativearms::Dot(grip.thumb, sword + 8),
+                           nativearms::Dot(plain.thumb, sword + 8), 0.001f) &&
+                      Near(nativearms::Dot(grip.thumb, grip.fingers),
+                           nativearms::Dot(plain.thumb, plain.fingers), 0.001f));
+            // No other turn brings it nearer to a hand that cannot be matched.
+            HandTarget other = grip;
+            other.fingers[0] += 0.5f;
+            nativearms::Normalize(other.fingers);
+            const float best = hilt::LeftTurnFor(sword, other, 0.0f);
+            const auto fit = [&](float by) {
+                HandTarget g{};
+                hilt::LeftGrip(sword, -2.0f, by, &g);
+                return nativearms::Dot(g.fingers, other.fingers) +
+                       nativearms::Dot(g.thumb, other.thumb);
+            };
+            Check("turn: the nearest one",
+                  fit(best) >= fit(best + 0.1f) && fit(best) >= fit(best - 0.1f));
+        }
+        HandTarget along{};
+        for (int k = 0; k < 3; ++k) {
+            along.fingers[k] = along.thumb[k] = sword[8 + k];
+        }
+        Check("turn: along the hilt, the last one stays",
+              hilt::LeftTurnFor(sword, along, 0.7f) == 0.7f);
+        along.fingers[0] = std::numeric_limits<float>::quiet_NaN();
+        Check("turn: and for an unreadable hand", hilt::LeftTurnFor(sword, along, 0.7f) == 0.7f);
+        HandTarget none{};
+        Check("turn: not an unreadable one",
+              !hilt::LeftGrip(sword, 0.0f, std::numeric_limits<float>::quiet_NaN(), &none));
+    }
+
+    const float dt = 1.0f / 72.0f;
+    hilt::LeftHold hold;
+    float at[3], across[3];
+    const float place[3] = {5.97f, -3.13f, -15.91f};
+    hilt::AroundHilt(place, 3.0f, at);
+    hilt::AroundHilt(place, -3.0f, across);
+    hold.Update(true, false, at, 0.0f, 3.0f, dt);
+    Check("turn: it can be taken from any side", hold.distance() < 0.1f);
+    hold.Update(true, true, at, 0.0f, 3.0f, dt);
+    Check("turn: taken there", hold.hold() && Near(hold.turn(), 3.0f, 0.001f));
+    float step = 0.0f, last = hold.turn(), furthest = 3.2f;
+    for (int i = 0; i < 40; ++i) {  // 16 degrees the short way, and not 344 the long way
+        hold.Update(true, true, across, 0.0f, -3.0f, dt);
+        step = std::fmax(step, std::fabs(std::remainder(hold.turn() - last, 6.2831853f)));
+        last = hold.turn();
+        furthest = std::fmin(furthest, std::fabs(last));
+    }
+    Check("turn: the short way, and smoothly",
+          Near(hold.turn(), -3.0f, 0.01f) && step < 0.1f && furthest > 2.9f);
+    hold.Update(true, true, across, 0.0f, std::numeric_limits<float>::quiet_NaN(), dt);
+    Check("turn: stays without one", Near(hold.turn(), -3.0f, 0.01f) && hold.hold());
 }
 
 // The weight turns the blade where the hand holds it, so the hilt stays in the fingers.
@@ -378,6 +459,7 @@ int main() {
     TestRecorded();
     TestLeft();
     TestLeftHold();
+    TestLeftTurn();
     TestWeight();
     TestLeave();
     TestGlide();

@@ -152,7 +152,7 @@ runtimes are untested):
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
 - Grab anchors. The first ones, for both hands on the hilt (`anchors.txt`), are off by
-  default. The left wrist bends too far there. The scabbard and other things come next.
+  default. The scabbard and other things come next.
 - Fingers that close on things, rest on surfaces and touch each other. A first version
   (`fingers.txt`) is off by default: it looks unnatural, reacts too late, and lets fingers
   go through each other. It needs grab anchors and an open hand as its default pose.
