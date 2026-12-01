@@ -5,11 +5,18 @@
 #include "game/CameraMath.h"
 #include "xr/SwordButtons.h"
 
+namespace tsv::blade {
+enum class Guard;
+}
+
 namespace tsv::xr {
 
 // Starts a headless OpenXR session on a background thread and exposes the HMD
 // orientation. Requires the game's D3D12 device/queue (probe::Device/Queue).
 void Start();
+// What the controllers do when the blade meets an attack (Clash.h): the right one, and with
+// both hands on the hilt the left one too.
+void Clash(blade::Guard guard, bool twoHands);
 // One pulse for the right hand, when its blade hits somebody, 0 to 1.
 void HitPulse(float strength);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each

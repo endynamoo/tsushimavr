@@ -183,10 +183,15 @@ has releases.
   is a block, and never a parry. On an older recording, that meets 17 of 20 attacks, and
   not 16.
 - `sparks_selftest` checks where the sparks go, and draws them on Windows' software device.
+- **A clash in the controllers** instead of one pulse: a hard hit, and then a ring that beats
+  and fades. A block is short and dull, and a perfect parry rings for up to 0.6 s. A left hand
+  on the hilt feels 0.7 of it. It is made up, as a block has no sound yet. In the headset, it
+  "feels like a clash".
+- **The sparks can be in the game's window too, for recordings** (`window_sparks.txt`, off by
+  default). They are drawn after the image is copied for the headset. A recorded fight had
+  them, and met 37 attacks with no damage. It did not meet 15 others.
 - **Known problems:** the enemies do not react to a block, and there is no sound and no slow
-  motion after a perfect parry. Like the highlight, the sparks are only drawn in the headset,
-  so they are not in recordings of the game's window. The pulse should feel more like two
-  blades that meet.
+  motion after a perfect parry.
 
 ### Other changes
 

@@ -36,6 +36,7 @@
 #include "game/MeshRenderer.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
+#include "game/Clash.h"
 #include "render/Highlight.h"
 #include "render/Sparks.h"
 #include "platform/PatternScan.h"
@@ -204,6 +205,11 @@ void PulseHand(int hand, float amplitude, uint64_t durationNs) {
     Vibrate(hand, amplitude, durationNs);
 }
 
+std::mutex g_clashMutex;
+blade::Guard g_clashGuard = blade::Guard::None;
+bool g_clashBoth = false;
+LARGE_INTEGER g_clashStart{};  // 0: none
+
 std::atomic<float> g_hitPulse{0.0f};
 std::atomic<float> g_touchBuzz[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
@@ -213,6 +219,28 @@ void BuzzHands() {
     const float hit = g_hitPulse.exchange(0.0f, std::memory_order_relaxed);
     if (hit > 0.0f) {
         PulseHand(1, std::min(1.0f, hit), 60000000);
+    }
+    {
+        // Over everything else in the hands that hold the hilt. Each part lasts until after
+        // the next update, and keeps the touches waiting.
+        std::lock_guard lock(g_clashMutex);
+        if (g_clashStart.QuadPart != 0) {
+            LARGE_INTEGER time{}, frequency{};
+            QueryPerformanceCounter(&time);
+            QueryPerformanceFrequency(&frequency);
+            const float age =
+                static_cast<float>(static_cast<double>(time.QuadPart - g_clashStart.QuadPart) /
+                                   static_cast<double>(frequency.QuadPart));
+            const float strength = clash::Strength(age, g_clashGuard);
+            if (strength > 0.0f) {
+                PulseHand(1, strength, 25000000);
+                if (g_clashBoth) {
+                    PulseHand(0, strength * clash::kLeft, 25000000);
+                }
+            } else {
+                g_clashStart.QuadPart = 0;
+            }
+        }
     }
     const uint64_t now = GetTickCount64();
     for (int hand = 0; hand < 2; ++hand) {
@@ -2755,6 +2783,13 @@ void ThreadMain() {
 }
 
 }  // namespace
+
+void Clash(blade::Guard guard, bool twoHands) {
+    std::lock_guard lock(g_clashMutex);
+    g_clashGuard = guard;
+    g_clashBoth = twoHands;
+    QueryPerformanceCounter(&g_clashStart);
+}
 
 void HitPulse(float strength) { g_hitPulse.store(strength, std::memory_order_relaxed); }
 

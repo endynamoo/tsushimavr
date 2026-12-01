@@ -43,6 +43,10 @@ inline constexpr int kSlots = 8;
 void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             const RenderedView& view, uint64_t presentFrame);
 
+// Any thread. On, Submit also draws the sparks of a block in the window itself, after the
+// copy, so that recordings of the window have them, and the headset has them only once.
+void SetWindowSparks(bool on);
+
 // XR thread. Returns the newest finished image for each eye (0 left, 1 right) and
 // holds those slots until the next call. A mono image fills both entries. A stereo
 // image is returned only with its partner from the same pair, so the eyes never

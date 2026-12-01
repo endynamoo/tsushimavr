@@ -91,6 +91,8 @@ setting:
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
 | How close to the blade's line a thrust is, how far forward it has to go, and how deep | `kAlong`, `kThrust` and `kDeep` in `Swing.h` | 45 degrees, 90 and 45 cm | confirmed in the headset |
+| The sparks in the game's window too, for recordings | `window_sparks.txt` turns it on | off | on or off |
+| How strong, how long and how fast the clash of a block is in the controllers | `RingFor`, `kHit`, `kBeat`, `kDepth` and `kLeft` in `Clash.h` | 0.6, 0.42 or 0.26 s, 18 Hz, and 0.7 for the left hand | confirmed in the headset |
 | Sparks and a push when the blade blocks | `no_block_effects.txt` turns them off | on | on or off |
 | How far a block, a soft parry and a perfect parry push the blade, and with both hands | `AngleFor` and `kBothHands` in `Recoil.h` | 18, 12 and 5 degrees, and 0.6 of that | confirmed in the headset |
 | How many sparks there are, how fast and how long, and how big the flash is | `kSparks`, `kSlowest`, `kFastest`, `kLongest` and `kFlash` in `SparkMath.h` | 48, 2.5 to 9 m/s, 0.6 s and 26 cm | confirmed in the headset |

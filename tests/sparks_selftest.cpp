@@ -232,6 +232,38 @@ void TestBox() {
     Check("box: not an unreadable one", !sparks::Box(shown, 8, 8, false, box));
 }
 
+void TestRegion() {
+    struct Case {
+        float tanH, tanV, aspect, width, height;
+        float out[4];
+    };
+    const Case cases[] = {
+        {1.376f, 1.428f, 2560.0f / 1440.0f, 2560, 1440, {0, 0, 2560, 1440}},  // filled
+        {1.0f, 1.0f, 1.0f, 1600, 900, {350, 0, 900, 900}},                    // bars at the sides
+        {2.0f, 1.0f, 2.0f, 1600, 1000, {0, 100, 1600, 800}},                  // above and below
+        {1.2f, 1.5f, 1.0f, 1600, 900, {350, 0, 900, 900}},  // pixels that are not square
+    };
+    for (const Case& c : cases) {
+        float tanH = 0.0f, tanV = 0.0f, out[4];
+        cameramath::ImageTangents(c.tanH, c.tanV, c.aspect, c.width, c.height, &tanH, &tanV);
+        bool same = sparks::Region(c.tanH, c.tanV, tanH, tanV, c.width, c.height, out);
+        for (int k = 0; k < 4; ++k) {
+            same = same && std::fabs(out[k] - c.out[k]) < 0.1f;
+        }
+        Check("region: where the view is in the window", same);
+    }
+    float out[4];
+    Check("region: none if it is unreadable",
+          !sparks::Region(0.0f, 1.0f, 1.0f, 1.0f, 100, 100, out) &&
+              !sparks::Region(kNan, 1.0f, 1.0f, 1.0f, 100, 100, out) &&
+              !sparks::Region(1.0f, 1.0f, 1.0f, 1.0f, 0, 100, out) &&
+              !sparks::Region(1.0f, 1.0f, std::numeric_limits<float>::infinity(), 1.0f, 100, 100,
+                              out));
+    Check("region: never more than the window",
+          !sparks::Region(1.0f, 1.0f, 0.5f, 1.0f, 100, 100, out) &&
+              !sparks::Region(1.0f, 1.0f, 1.0f, 0.5f, 100, 100, out));
+}
+
 void TestPair() {
     sparks::ForPair pair;
     Check("pair: nothing at first", pair.age() < 0.0f && pair.burst().power == 0.0f);
@@ -539,15 +571,63 @@ void TestDraw() {
               error.step[0] != 0 && FAILED(error.result));
 }
 
+// The window's painter has its own pipeline, for its own format. Using one, or stopping it,
+// must not change the other one.
+void TestTwoPainters() {
+    IDXGIFactory4* factory = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    ID3D12Device* device = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) ||
+        FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+        Check("two: a software device", false);
+        return;
+    }
+    sparks::Shown shown;
+    sparks::Project(At(80.0f, 1.0f, 3), 0.06f, kCamera, 1.0f, 1.0f, &shown);
+    sparks::Painter window;
+    sparks::Error error;
+    const auto draw = [&] {
+        ID3D12CommandAllocator* allocator = nullptr;
+        ID3D12GraphicsCommandList* list = nullptr;
+        if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                  IID_PPV_ARGS(&allocator))) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                             nullptr, IID_PPV_ARGS(&list)))) {
+            return false;
+        }
+        window.Draw(list, shown);
+        return SUCCEEDED(list->Close());
+    };
+    Check("two: nothing before it is ready", draw());
+    Check("two: the window's is ready",
+          window.Initialize(device, DXGI_FORMAT_R10G10B10A2_UNORM, &error) &&
+              error.step[0] == 0);
+    Check("two: a wrong format is refused",
+          !sparks::Painter().Initialize(device, DXGI_FORMAT_UNKNOWN, &error) &&
+              error.step[0] != 0);
+    // Render starts and stops the headset's, for another format.
+    std::vector<uint8_t> image;
+    Check("two: the headset's draws", Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, &image));
+    Check("two: and the window's still works after that", draw());
+    window.Stop();
+    Check("two: nothing after it was stopped", draw());
+    std::vector<uint8_t> again;
+    Check("two: the headset's draws the same without it",
+          Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, &again) && image == again);
+}
+
 }  // namespace
 
 int main() {
     TestPlace();
     TestProject();
     TestBox();
+    TestRegion();
     TestPair();
     TestAgainstHeadset();
     TestDraw();
+    TestTwoPainters();
     std::printf("sparks: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

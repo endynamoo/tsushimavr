@@ -175,6 +175,23 @@ inline bool Box(const Shown& shown, int first, int count, bool flash, float out[
     return any && out[0] < out[2] && out[1] < out[3];
 }
 
+// Where the 3D view is in a window (left, top, width, height, in pixels): all of it, apart from
+// bars at the sides or at the top. `image` is the whole window's frustum
+// (cameramath::ImageTangents). False if any of it is unreadable.
+inline bool Region(float viewTanH, float viewTanV, float imageTanH, float imageTanV, float width,
+                   float height, float out[4]) {
+    if (!(viewTanH > 0.01f && viewTanV > 0.01f && width >= 1.0f && height >= 1.0f) ||
+        !(imageTanH >= viewTanH && imageTanV >= viewTanV) ||
+        !std::isfinite(imageTanH + imageTanV + width + height)) {
+        return false;
+    }
+    out[2] = width * viewTanH / imageTanH;
+    out[3] = height * viewTanV / imageTanV;
+    out[0] = 0.5f * (width - out[2]);
+    out[1] = 0.5f * (height - out[3]);
+    return true;
+}
+
 // Keeps the burst and its age for the second image of a stereo pair. `pair` is 0 without one.
 class ForPair {
 public:

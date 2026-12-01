@@ -6073,6 +6073,9 @@ void ControlThread() {
         g_blockEffects.store(GetFileAttributesW((g_dir + L"no_block_effects.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES,
                              std::memory_order_relaxed);
+        // window_sparks.txt: the sparks are in the window too, for recordings.
+        capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
+                                 INVALID_FILE_ATTRIBUTES);
         // no_highlight.txt never lights up the scabbard.
         const bool highlightOn = GetFileAttributesW((g_dir + L"no_highlight.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES;
