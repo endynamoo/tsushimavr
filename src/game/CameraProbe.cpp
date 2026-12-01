@@ -1494,7 +1494,8 @@ uint64_t g_touchTick[2] = {};
 handtouch::Contact g_touchContact[2];
 uint64_t g_contactTick = 0;
 // The same for each finger: two points along it, and what is on the palm's side of them.
-constexpr int kFingerRays = 2;
+constexpr int kFingerRays = 3;  // out of the palm at two joints, and along the finger
+std::atomic<float> g_fingerFree[2] = {0.0f, 0.0f};  // how far each hand is open and empty
 struct FingerSurface {
     bool known = false;
     float at[3] = {};
@@ -2948,6 +2949,12 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);
         }
         const uint32_t hand = fingers::kHands[side];
+        float gripped = 0.0f;
+        for (int g = 0; g < fingers::kGripCount; ++g) {
+            gripped += fingers::kGripPoses[g].side == side ? share[g] : 0.0f;
+        }
+        g_fingerFree[side].store(amount * (1.0f - std::fmin(1.0f, gripped)),
+                                 std::memory_order_relaxed);
         bool wanted = amount > 0.0f;
         for (int g = 0; g < fingers::kGripCount; ++g) {
             wanted = wanted || (fingers::kGripPoses[g].side == side && share[g] > 0.0f);
@@ -2966,13 +2973,15 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     }
 }
 
-// Bends his fingers round the hilt and the scabbard, and out of surfaces and the other
-// hand's fingers. After everything that moves his hands, the sword or the scabbard.
+// Bends the fingers of his open, empty hands at surfaces, the other hand, the hilt and the
+// scabbard (fingers.txt, with open_hand.txt). Not in a grip, which only the anchors make.
+// After everything that moves his hands, the sword or the scabbard.
 void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
                  const nativedraw::SwordDraw::Output& draw) {
     constexpr uint32_t kEach = 25;             // joints in a hand
-    constexpr float kHandle = 1.7f;            // cm thick, a guess
-    constexpr float kSheath = 2.1f;            // the same as the highlight
+    constexpr float kHandle = 1.0f;            // cm thick: the game's fingers are this close
+    constexpr float kSheath = 2.5f;            // its box is 5 cm wide
+    constexpr float kPalm = 1.2f;              // half of how thick a palm is
     constexpr int kParts = 4;                  // of the curved scabbard
     constexpr float kOtherHand = 30.0f;        // cm: closer than this, it counts
     static std::mutex mutex;
@@ -2980,7 +2989,9 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
     static fingers::Ease ease[2][fingers::kFingers];
     static LARGE_INTEGER last{};
     static uint64_t logTick = 0;
-    static unsigned grips = 0, bends = 0, images = 0;
+    static unsigned bends = 0, images = 0;
+    static float before[2][fingers::kFingers] = {};
+    static float nearest = 1.0e6f, furthest = 0.0f;
     static double slowest = 0.0;
     std::lock_guard lock(mutex);
     float world[16]{}, sword[16]{}, sheath[16]{};
@@ -2994,6 +3005,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
                 one = fingers::Ease();
             }
         }
+        std::memset(before, 0, sizeof(before));
         return;
     }
     LARGE_INTEGER time{}, frequency{}, done{};
@@ -3018,8 +3030,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
                             ReadFloats(joints + nativesword::kProps[1] * 0x40, sheath, 16) &&
                             nativesword::Rigid(sheath);
     float hilt[2][3] = {}, line[kParts + 1][3] = {};
-    const float ends[2][3] = {{0.0f, 0.0f, nativedrop::kHandle.from + 1.0f},
-                              {0.0f, 0.0f, -1.0f}};
+    const float ends[2][3] = {{0.0f, 0.0f, hilt::kBottom}, {0.0f, 0.0f, hilt::kRightHigh}};
     nativedraw::ToModel(ends[0], sword, hilt[0]);
     nativedraw::ToModel(ends[1], sword, hilt[1]);
     for (int i = 0; i <= kParts; ++i) {
@@ -3072,9 +3083,15 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
         for (int i = 0; i < fingers::kFingers; ++i) {
             haveOther[i] = together && fingers::Read(m.data(), 1 - side, i, &other[i]);
         }
-        const bool gripping = xr::GripHeld(side) || (side == 0 && draw.hold[0]) ||
-                              (side == 1 && (draw.hold[1] ||
-                                             draw.state == nativedraw::State::Held));
+        const float free = g_fingerFree[side].load(std::memory_order_relaxed);
+        float palm[4][2][3] = {};  // the other hand's, from its wrist to each knuckle
+        for (int i = 0; i < 4 && together; ++i) {
+            const float* wrist = m.data() + fingers::kHands[1 - side] * 16 + 12;
+            const float* knuckle =
+                m.data() + (fingers::kHands[1 - side] + fingers::kChain[i][1]) * 16 + 12;
+            std::memcpy(palm[i][0], wrist, sizeof(palm[i][0]));
+            std::memcpy(palm[i][1], knuckle, sizeof(palm[i][1]));
+        }
         float points[fingers::kFingers][kFingerRays][3] = {};
         bool all = true;
         for (int i = 0; i < fingers::kFingers; ++i) {
@@ -3086,14 +3103,17 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
             }
             nativedraw::ToModel(finger.joint[2], world, points[i][0]);
             nativedraw::ToModel(finger.tip, world, points[i][1]);
+            nativedraw::ToModel(finger.joint[1], world, points[i][2]);
             const auto around = [&](const float p[3]) {
                 float least = 1.0e6f;
                 for (const FingerSurface& one : surfaces[side][i]) {
                     if (one.known) {
-                        const float to[3] = {p[0] - one.at[0], p[1] - one.at[1],
-                                             p[2] - one.at[2]};
-                        least = std::fmin(least, nativearms::Dot(to, one.out));
+                        least = std::fmin(least, fingers::ToPatch(p, one.at, one.out));
                     }
+                }
+                for (int j = 0; j < 4 && together; ++j) {
+                    least = std::fmin(least, fingers::ToSegment(p, palm[j][0], palm[j][1]) -
+                                                 kPalm);
                 }
                 for (int j = 0; j < fingers::kFingers; ++j) {
                     if (haveOther[j]) {
@@ -3108,18 +3128,18 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
                 }
                 return least;
             };
-            float share = 0.0f;
-            if (gripping && fingers::Grip(finger, i, held, &share)) {
-                ++grips;
-            } else if (gripping) {
-                share = fingers::Avoid(finger, i, around);  // the game's own grip is kept
-            } else {
-                share = fingers::Avoid(finger, i, [&](const float p[3]) {
-                    return std::fmin(around(p), held(p));
-                });
+            const auto everything = [&](const float p[3]) {
+                return std::fmin(around(p), held(p));
+            };
+            const float share =
+                free > 0.0f ? fingers::React(finger, i, before[side][i], everything) : 0.0f;
+            before[side][i] = share;
+            if (free > 0.0f) {
+                nearest = std::fmin(nearest, fingers::Gap(finger, i, 0.0f, everything));
+                furthest = std::fmax(furthest, std::fabs(share));
             }
             bends += share != 0.0f;
-            const float eased = ease[side][i].Update(share, dt);
+            const float eased = ease[side][i].Update(share, dt) * free;
             if (eased != 0.0f) {
                 fingers::Apply(m.data(), side, i, finger, eased);
                 for (int k = 1; k < 4; ++k) {
@@ -3142,14 +3162,15 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
                                      static_cast<double>(frequency.QuadPart));
     ++images;
     if (now - logTick >= 1000) {
-        if (grips + bends > 0) {
-            Log("fingers: %.1f closed on something and %.1f bent an image, hands %s, %.0f us "
-                "at most", static_cast<double>(grips) / images,
-                static_cast<double>(bends) / images, together ? "together" : "apart",
-                slowest);
+        if (bends > 0) {
+            Log("fingers: %.1f bent an image by up to %.0f%%, the nearest thing %.1f cm away "
+                "before that, hands %s, %.0f us at most", static_cast<double>(bends) / images,
+                furthest * 100.0f, nearest, together ? "together" : "apart", slowest);
         }
-        grips = bends = images = 0;
+        bends = images = 0;
         slowest = 0.0;
+        nearest = 1.0e6f;
+        furthest = 0.0f;
         logTick = now;
     }
 }
@@ -3400,9 +3421,10 @@ void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
 
 // View::SetPose only copies from rdx, so it gets a private matrix. The game's own
 // camera state is never written and cannot integrate the VR pose.
-// Finds what is on the palm's side of each finger.
+// Finds what is on the palm's side of each finger, and what is in front of it.
 void TouchFingers(uintptr_t ignore, uint64_t now) {
     constexpr float kEachWay = 5.0f;  // cm
+    constexpr float kAhead = 4.0f;    // cm past the fingertip
     float points[2][fingers::kFingers][kFingerRays][3], palm[2][3];
     bool fresh[2];
     {
@@ -3417,16 +3439,24 @@ void TouchFingers(uintptr_t ignore, uint64_t now) {
     for (int side = 0; side < 2; ++side) {
         for (int finger = 0; finger < fingers::kFingers && fresh[side]; ++finger) {
             for (int i = 0; i < kFingerRays; ++i) {
-                float from[3], to[3];
+                float from[3], to[3], way[3];
+                for (int k = 0; k < 3; ++k) {  // the last ray: from the knuckle past the tip
+                    way[k] = i < 2 ? palm[side][k]
+                                   : points[side][finger][1][k] - points[side][finger][2][k];
+                }
+                if (!nativearms::Normalize(way)) {
+                    continue;
+                }
                 for (int k = 0; k < 3; ++k) {
-                    from[k] = points[side][finger][i][k] - palm[side][k] * kEachWay;
-                    to[k] = points[side][finger][i][k] + palm[side][k] * kEachWay;
+                    from[k] = points[side][finger][i][k] - (i < 2 ? way[k] * kEachWay : 0.0f);
+                    to[k] = i < 2 ? points[side][finger][i][k] + way[k] * kEachWay
+                                  : points[side][finger][1][k] + way[k] * kAhead;
                 }
                 FingerSurface& surface = found[side][finger][i];
                 surface.known =
                     groundray::CastTouch(from, to, ignore, surface.at, surface.out) &&
                     std::fabs(nativearms::Dot(surface.out, surface.out) - 1.0f) < 0.1f &&
-                    nativearms::Dot(surface.out, palm[side]) < 0.0f &&
+                    nativearms::Dot(surface.out, way) < 0.0f &&
                     std::isfinite(surface.at[0] + surface.at[1] + surface.at[2]);
             }
         }

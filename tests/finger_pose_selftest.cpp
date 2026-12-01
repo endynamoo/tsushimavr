@@ -222,6 +222,141 @@ void TestGrip() {
     }
 }
 
+// A hand that comes closer to a wall, from far away to 3 cm in it.
+void TestReact() {
+    Check("react: far away, the same", WantedGap(2.0f) == 2.0f && WantedGap(7.0f) == 7.0f);
+    Check("react: far in it, touching", WantedGap(-2.0f) == 0.0f && WantedGap(-9.0f) == 0.0f);
+    float last = WantedGap(-3.0f);
+    bool rises = true, smooth = true;
+    for (float g = -3.0f; g <= 3.0f; g += 0.05f) {
+        const float w = WantedGap(g);
+        rises = rises && w >= last - 1.0e-5f && w >= std::fmax(0.0f, g) - 1.0e-5f;
+        smooth = smooth && w - last < 0.0501f;
+        last = w;
+    }
+    Check("react: never in it, and smooth", rises && smooth);
+
+    for (int side = 0; side < 2; ++side) {
+        const float palm = PalmY(side);
+        for (int f = 0; f < kThumb; ++f) {
+            Skeleton s;  // an open hand, as it is when it reacts
+            const float none[kGripCount] = {};
+            PoseHand(s.m.data(), side, 1.0f, none);
+            const Finger open = s.Get(side, f);
+            float depth = 0.0f;  // where the wall just touches the finger
+            {
+                const auto at0 = [palm](const float p[3]) { return -p[1] * palm; };
+                depth = -Gap(open, f, 0.0f, at0);
+            }
+            float share = 0.0f, step = 0.0f, start = -99.0f;
+            bool straight = true, out = true, enough = true;
+            for (float gap = 4.0f; gap >= -1.0f; gap -= 0.05f) {
+                const auto wall = [palm, depth, gap](const float p[3]) {
+                    return depth + gap - p[1] * palm;
+                };
+                const float now = React(open, f, share, wall);
+                step = std::fmax(step, std::fabs(now - share));
+                straight = straight && now <= 0.0f;
+                if (now != 0.0f && start < -90.0f) {
+                    start = gap;
+                }
+                // What a straight finger cannot get out of is for the hand itself.
+                const float best = Gap(open, f, -1.0f, wall);
+                out = out && Gap(open, f, now, wall) > std::fmin(WantedGap(gap), best) - 0.02f;
+                if (now != 0.0f && best > WantedGap(gap) + 0.05f) {
+                    enough = enough && Gap(open, f, now, wall) < WantedGap(gap) + 0.01f;
+                }
+                share = now;
+            }
+            Check("react: starts about 2 cm away", start > 1.7f && start <= 2.0f);
+            Check("react: straightens, and does not close", straight);
+            Check("react: as far out as it should be", out);
+            Check("react: and no further than that", enough);
+            Check("react: without a jump", step < 0.12f);
+            // Much too deep to get out of: as far out as it can be, and not left as it is.
+            const auto deep = [palm, depth](const float p[3]) {
+                return depth - 6.0f - p[1] * palm;
+            };
+            const float most = React(open, f, 0.0f, deep);
+            Check("react: no way out is still as good as it can be",
+                  most < -0.9f && Gap(open, f, most, deep) > Gap(open, f, 0.0f, deep) + 0.5f);
+            Check("react: more the closer it is", share < -0.1f);
+            Check("react: nothing near", React(open, f, 0.0f, [](const float*) {
+                      return 50.0f;
+                  }) == 0.0f);
+            Check("react: unreadable", React(open, f, 0.0f, [](const float*) {
+                      return std::numeric_limits<float>::quiet_NaN();
+                  }) == 0.0f);
+            // Poked with the fingertip: it bends, which makes it shorter.
+            const float sign = side == 0 ? 1.0f : -1.0f;
+            const float tip = open.tip[0] * sign;
+            const auto ahead = [sign, tip](const float p[3]) {
+                return tip + 0.3f - p[0] * sign;
+            };
+            const float poke = React(open, f, 0.0f, ahead);
+            Check("react: a poked finger bends", poke > 0.0f);
+            Check("react: out of what it poked",
+                  Gap(open, f, poke, ahead) > WantedGap(Gap(open, f, 0.0f, ahead)) - 0.02f);
+        }
+    }
+    // Something beside the finger that either way gets out of: it keeps to one of them.
+    Skeleton s;
+    Apply(s.m.data(), 0, 1, s.Get(0, 1), 0.5f);
+    const Finger finger = s.Get(0, 1);
+    float way[2] = {};
+    int changes = 0;
+    for (const int from : {0, 1}) {
+        float share = from ? 0.3f : -0.3f, first = 0.0f;
+        for (int i = 0; i < 40; ++i) {
+            const float wobble = 0.05f * std::sin(1.7f * static_cast<float>(i));
+            const auto rod = [&finger, wobble](const float p[3]) {
+                const float a[3] = {finger.tip[0] + wobble, finger.tip[1], finger.tip[2] - 5.0f};
+                const float b[3] = {finger.tip[0] + wobble, finger.tip[1], finger.tip[2] + 5.0f};
+                return ToSegment(p, a, b) - kRadius;
+            };
+            const float now = React(finger, 1, share, rod);
+            changes += i > 0 && now * share < 0.0f;
+            first = i == 0 ? now : first;
+            share = now;
+        }
+        way[from] = first;
+    }
+    Check("react: it does not flicker", changes == 0 && way[0] != 0.0f && way[1] != 0.0f);
+    // Somewhere, both ways are about as good. There, the one from before decides.
+    int decided = 0, wrong = 0;
+    for (float aside = -2.0f; aside <= 2.0f; aside += 0.05f) {
+        const auto rod = [&finger, aside](const float p[3]) {
+            const float a[3] = {finger.tip[0] + aside, finger.tip[1], finger.tip[2] - 5.0f};
+            const float b[3] = {finger.tip[0] + aside, finger.tip[1], finger.tip[2] + 5.0f};
+            return ToSegment(p, a, b) - kRadius;
+        };
+        const float straighter = React(finger, 1, -0.3f, rod);
+        const float closer = React(finger, 1, 0.3f, rod);
+        decided += straighter < 0.0f && closer > 0.0f;
+        wrong += straighter > 0.0f && closer < 0.0f;
+    }
+    Check("react: between two good ways, it keeps to the last one",
+          decided > 0 && wrong == 0);
+}
+
+void TestPatch() {
+    const float at[3] = {1.0f, 2.0f, 3.0f}, out[3] = {0.0f, 1.0f, 0.0f};
+    const float above[3] = {1.0f, 6.0f, 3.0f}, inside[3] = {2.0f, 1.0f, 3.0f};
+    const float aside[3] = {11.0f, 2.0f, 3.0f}, deep[3] = {11.0f, -3.0f, 3.0f};
+    Check("patch: above it", std::fabs(ToPatch(above, at, out) - 4.0f) < 0.001f);
+    Check("patch: in it", std::fabs(ToPatch(inside, at, out) + 1.0f) < 0.001f);
+    Check("patch: beside it, it is not an endless wall",
+          std::fabs(ToPatch(aside, at, out) - 7.0f) < 0.001f && ToPatch(deep, at, out) > 0.0f);
+    float last = ToPatch(inside, at, out), step = 0.0f;
+    for (float x = 2.0f; x < 12.0f; x += 0.05f) {
+        const float p[3] = {x, 1.0f, 3.0f};
+        const float now = ToPatch(p, at, out);
+        step = std::fmax(step, std::fabs(now - last));
+        last = now;
+    }
+    Check("patch: without a jump at its edge", step < 0.06f);
+}
+
 void TestEachOther() {
     // The other hand's finger is in the way of a curled one.
     Skeleton s;
@@ -570,6 +705,8 @@ int main() {
     TestBend();
     TestSurface();
     TestGrip();
+    TestReact();
+    TestPatch();
     TestEachOther();
     TestOpen();
     TestGripPoses();
