@@ -116,11 +116,11 @@ void TestBend() {
             }
             Check("bend: the knuckle stays where it is",
                   std::memcmp(bent.joint[1], straight.joint[1], sizeof(bent.joint[1])) == 0);
-            // All the way back, a little past straight: 30, 0 and 12 degrees.
+            // All the way back, past straight: 60, 0 and 12 degrees.
             Apply(s.m.data(), side, f, bent, -1.0f);
             const Finger back = s.Get(side, f);
             if (f != kThumb) {
-                const float want[3] = {-30.0f, 0.0f, -12.0f};
+                const float want[3] = {-60.0f, 0.0f, -12.0f};
                 for (int i = 0; i < 3; ++i) {
                     Check("bend: back past straight, and no further",
                           std::fabs(back.bend[i] * 57.29578f - want[i]) < 0.5f);
@@ -289,7 +289,11 @@ void TestReact() {
             const float most = React(open, f, 0.0f, deep);
             Check("react: no way out is still as good as it can be",
                   most < -0.9f && Gap(open, f, most, deep) > Gap(open, f, 0.0f, deep) + 0.5f);
-            Check("react: more the closer it is", share < -0.1f);
+            // By the knuckle's angle, as its range changed: 0.1 of the first one, 0.52.
+            float closest[3];
+            TurnsFor(open, f, share, closest);
+            Check("react: more the closer it is",
+                  closest[0] < -0.1f * (open.bend[0] + 0.52f));
             Check("react: nothing near", React(open, f, 0.0f, [](const float*) {
                       return 50.0f;
                   }) == 0.0f);
@@ -383,6 +387,7 @@ void TestPrepare() {
             float share = 0.0f, step = 0.0f, first = -1.0f, half = 0.0f;
             float tipFirst = -1.0f, tipHalf = 0.0f, tipStep = 0.0f, tipLast = 0.0f;
             bool out = true, grows = true, ahead = true;
+            int halves = 0;
             for (float high = 26.0f; high >= 3.0f; high -= 0.1f) {
                 const float next = run(high, share, true);
                 float turn[3];
@@ -406,7 +411,8 @@ void TestPrepare() {
                 if (next < -0.001f && first < 0.0f) {
                     first = high - 3.0f;
                 }
-                if (high > 7.95f && high < 8.05f) {
+                if (high > 12.95f && high < 13.05f) {
+                    ++halves;
                     half = next;
                 }
                 share = next;
@@ -416,9 +422,10 @@ void TestPrepare() {
             Check("prepare: it is as it has to be when the hand stops",
                   std::fabs(share - need) < 0.02f && Gap(open, f, share, wall) > -0.01f);
             if (need < -0.01f) {
-                Check("prepare: starts well before that", first > 8.0f && first <= 10.0f);
-                Check("prepare: half of it half way", std::fabs(half / need - 0.5f) < 0.06f);
-                Check("prepare: the tip starts from twice as far",
+                Check("prepare: starts well before that", first > 16.0f && first <= 20.0f);
+                Check("prepare: half of it half way",
+                      halves == 1 && std::fabs(half / need - 0.5f) < 0.06f);
+                Check("prepare: the tip starts from as far",
                       tipFirst > 16.0f && tipFirst <= 20.0f &&
                           std::fabs(tipHalf / need - 0.5f) < 0.06f);
                 Check("prepare: the tip ends with the rest", std::fabs(tipLast - share) < 0.02f);
@@ -464,14 +471,14 @@ void TestPrepare() {
                 Check("prepare: the tip does not go into something to be ahead", tip == rest);
             }
 
-            // Bent back, as far as it can go: 30 degrees at the knuckle, and not more.
+            // Bent back, as far as it can go: 60 degrees at the knuckle, and not more.
             float turn[3];
             TurnsFor(open, f, -1.0f, turn);
             Skeleton back = s;
             ApplyTurns(back.m.data(), side, f, open, turn);
             const Finger bent = back.Get(side, f);
-            Check("prepare: the knuckle bends back 30 degrees",
-                  std::fabs(bent.bend[0] * 57.29578f + 30.0f) < 1.0f &&
+            Check("prepare: the knuckle bends back 60 degrees",
+                  std::fabs(bent.bend[0] * 57.29578f + 60.0f) < 1.0f &&
                       std::fabs(bent.bend[1]) < 0.01f);
             Check("prepare: the tip is then behind the hand", (bent.tip[1]) * palm < -2.0f);
         }

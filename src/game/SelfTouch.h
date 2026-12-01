@@ -29,8 +29,10 @@ inline constexpr float kRadius[kBalls] = {2.5f, 1.6f, 1.5f, 1.5f, 1.5f, 0.8f};
 
 inline constexpr float kStep = 0.8f;    // cm: less than the thinnest thing and a ball
 inline constexpr float kSlide = 250.0f;  // cm/s that it may catch up, beyond the player's move
-inline constexpr float kMost = 35.0f;   // cm from the player's hand: lets go
-inline constexpr float kClear = 0.25f;  // s that the player's hand is free: lets go
+// cm from the player's hand: lets go. Only this does. A hand whose way is clear gets to the
+// player's by itself, so one that does not has something in between. Letting go because the
+// player's hand was free behind a thin thing let it go through that.
+inline constexpr float kMost = 35.0f;
 inline constexpr float kFade = 0.12f;   // s to glide back after that
 inline constexpr float kJump = 60.0f;   // cm in one update: not a move
 
@@ -194,8 +196,7 @@ private:
             std::memcpy(off, next, sizeof(off));
         }
         std::memcpy(off_, off, sizeof(off_));
-        clear_ = isFree && touching() ? clear_ + dt : 0.0f;
-        if (Length(off_) > kMost || clear_ > kClear) {
+        if (Length(off_) > kMost) {
             LetGo();
             waits_ = !isFree;
             ++released_;
@@ -208,7 +209,6 @@ private:
             glide_[k] += off_[k];
             off_[k] = 0.0f;
         }
-        clear_ = 0.0f;
         started_ = false;
     }
 
@@ -218,7 +218,6 @@ private:
     float real_[kBalls][3] = {};  // the player's hand
     float off_[3] = {};
     float glide_[3] = {};
-    float clear_ = 0.0f;
     unsigned released_ = 0;
 };
 

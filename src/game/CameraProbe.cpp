@@ -56,6 +56,7 @@
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
+#include "game/TouchBuzz.h"
 #include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
@@ -501,6 +502,7 @@ std::atomic<bool> g_fingers{false};        // fingers.txt turns it on
 std::atomic<bool> g_openHand{false};       // open_hand.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
 std::atomic<bool> g_selfTouch{false};      // self_touch.txt turns it on
+std::atomic<bool> g_touchHaptics{true};    // no_touch_haptics.txt turns it off
 std::atomic<float> g_handEmpty[2] = {0.0f, 0.0f};  // how far each hand holds nothing, 0 to 1
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
@@ -2090,6 +2092,26 @@ void TouchHand(int side, const float world[16], bool active, nativearms::HandTar
     }
 }
 
+// A pulse when the drawn hand starts to be kept from the player's, whatever stops it.
+void FeelTouch(int side, const float real[3], const float drawn[3]) {
+    static std::mutex mutex;
+    static touchbuzz::Hand hands[2];
+    static LARGE_INTEGER last[2] = {};
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt =
+        static_cast<float>(static_cast<double>(time.QuadPart - last[side].QuadPart) /
+                           static_cast<double>(frequency.QuadPart));
+    last[side] = time;
+    const float strength = hands[side].Update(real, drawn, dt);
+    if (strength > 0.0f && g_touchHaptics.load(std::memory_order_relaxed)) {
+        xr::TouchPulse(side, strength);
+        Log("touch: pulse, %s hand, %.2f", side == 0 ? "left" : "right", strength);
+    }
+}
+
 // Poses one arm. False if it could not be.
 bool PoseOneArm(uintptr_t joints, uint32_t count, int side, float control,
                 const nativespine::Torso& torso, nativearms::HandTarget target, float* error,
@@ -2283,10 +2305,12 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             }
         }
         // Only the drawn hand stops. The sword has used the player's own above.
+        const float real[3] = {target.wrist[0], target.wrist[1], target.wrist[2]};
         StopAtSelf(side, joints, control,
                    side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight, &target);
         TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
                                    !(side == 1 && (anchored || draw.weight > 0.0f)), &target);
+        FeelTouch(side, real, target.wrist);
         posed[side] = PoseOneArm(joints, count, side, control, torso, target, &error[side],
                                  &lift[side])
                           ? 1
@@ -2986,8 +3010,10 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         } else {
             known = false;
         }
+        const float real[3] = {target.wrist[0], target.wrist[1], target.wrist[2]};
         StopAtSelf(0, joints, late.control, std::fmax(hold.weight(), draw.leftShare), &target);
         TouchHand(0, late.world, late.control >= 1.0f && !known, &target);
+        FeelTouch(0, real, target.wrist);
         float error = 0.0f, lift = 0.0f;
         PoseOneArm(joints, count, 0, late.control, late.torso, target, &error, &lift);
         // How far the drawn wrist bends, and how far it would without the turn (with the
@@ -5966,6 +5992,9 @@ void ControlThread() {
         if (g_fingers.exchange(fingersOn) != fingersOn) {
             Log("fingers: %s", fingersOn ? "ON" : "off");
         }
+        g_touchHaptics.store(GetFileAttributesW((g_dir + L"no_touch_haptics.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES,
+                             std::memory_order_relaxed);
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
         const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES;
