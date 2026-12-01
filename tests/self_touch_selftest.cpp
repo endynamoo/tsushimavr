@@ -354,91 +354,51 @@ void TestHeld() {
 
 void TestBuzz() {
     namespace buzz = tsv::touchbuzz;
-    // Moves toward a wall at x = 0, presses 3 cm into it, and stays with some noise.
-    const auto touch = [](float speed, int* count) {
-        buzz::Hand hand;
-        float strength = 0.0f;
-        *count = 0;
-        float x = -30.0f;
-        for (int i = 0; i < 20; ++i) {  // it is free for long enough first
-            const float still[3] = {x, 0.0f, 0.0f};
-            *count += hand.Update(still, still, kDt) > 0.0f ? 1 : 0;
-        }
-        for (int i = 0; i < 400; ++i) {
-            x = std::min(3.0f, x + speed * kDt);
-            const float real[3] = {x + 0.1f * static_cast<float>(i % 3 - 1), 0.0f, 0.0f};
-            const float drawn[3] = {std::min(real[0], 0.0f), 0.0f, 0.0f};
-            const float now = hand.Update(real, drawn, kDt);
-            if (now > 0.0f) {
-                strength = now;
-                ++*count;
-            }
-        }
-        return strength;
-    };
-    int slow = 0, medium = 0, fast = 0;
-    const float a = touch(10.0f, &slow), b = touch(80.0f, &medium), c = touch(300.0f, &fast);
-    Check("buzz: one pulse, however long it presses", slow == 1 && medium == 1 && fast == 1);
-    Check("buzz: stronger when it is faster", a >= buzz::kLeast && a < b && b < c);
-    Check("buzz: as strong as it gets", std::fabs(c - 1.0f) < 0.001f);
-
-    // Right at the surface, its noise makes one pulse. After a real pause, there is another.
-    buzz::Hand edge;
-    int pulses = 0;
-    const auto at = [&](float x, float dt = kDt) {
-        const float real[3] = {x, 0.0f, 0.0f};
-        const float drawn[3] = {std::min(x, 0.0f), 0.0f, 0.0f};
-        pulses += edge.Update(real, drawn, dt) > 0.0f ? 1 : 0;
-    };
-    for (int i = 0; i < 30; ++i) {
-        at(-1.0f);
-    }
-    for (int i = 0; i < 200; ++i) {
-        at(i % 2 == 0 ? 0.6f : 0.05f);
-    }
-    Check("buzz: no buzzing at the surface", pulses == 1);
-    for (int i = 0; i < 30; ++i) {
-        at(-1.0f);
-    }
-    at(1.0f);
-    Check("buzz: again after a pause", pulses == 2);
-
-    // Nothing for a jump, the first update, or something unreadable.
     const float nan = std::numeric_limits<float>::quiet_NaN();
-    pulses = 0;
-    edge = buzz::Hand();
-    at(5.0f);
-    Check("buzz: not at the first update", pulses == 0);
-    edge = buzz::Hand();
+    Check("buzz: nothing from 5 cm away on",
+          buzz::Strength(5.0f) == 0.0f && buzz::Strength(1.0e9f) == 0.0f);
+    Check("buzz: gently at first",
+          buzz::Strength(4.0f) > 0.0f && buzz::Strength(4.0f) < 0.03f);
+    Check("buzz: a quarter of the touch half way there",
+          std::fabs(buzz::Strength(2.5f) - 0.1125f) < 0.0001f);
+    Check("buzz: at the touch", std::fabs(buzz::Strength(0.0f) - 0.45f) < 0.0001f);
+    Check("buzz: pushed in half way", std::fabs(buzz::Strength(-4.0f) - 0.725f) < 0.0001f);
+    Check("buzz: as strong as it gets",
+          std::fabs(buzz::Strength(-8.0f) - 1.0f) < 0.0001f && buzz::Strength(-30.0f) == 1.0f);
+    float last = 0.0f;
+    bool grows = true, smooth = true;
+    for (float gap = 6.0f; gap > -9.0f; gap -= 0.05f) {
+        const float now = buzz::Strength(gap);
+        grows = grows && now >= last && (gap > 4.95f || gap < -7.95f || now > last);
+        smooth = smooth && now - last < 0.012f;
+        last = now;
+    }
+    Check("buzz: always stronger the closer it is", grows);
+    Check("buzz: without a step, also at the touch", smooth);
+    Check("buzz: unreadable is nothing", buzz::Strength(nan) == 0.0f);
+
+    buzz::Hand hand;
+    float level = hand.Update(1.0f, kDt);
+    Check("buzz: not all at once", level > 0.2f && level < 0.6f);
+    for (int i = 0; i < 15; ++i) {
+        level = hand.Update(1.0f, kDt);
+    }
+    Check("buzz: soon all of it", level > 0.99f && level <= 1.0f);
+    for (int i = 0; i < 15; ++i) {
+        level = hand.Update(0.0f, kDt);
+    }
+    Check("buzz: and then it stops", level == 0.0f);
+    hand.Update(1.0f, kDt);
+    Check("buzz: unreadable stops it", hand.Update(nan, kDt) == 0.0f);
+    level = hand.Update(0.5f, kDt);
+    Check("buzz: it works again after that", level > 0.1f && level < 0.5f);
+    Check("buzz: nor with a wrong time", hand.Update(1.0f, nan) == 0.0f &&
+                                             hand.Update(1.0f, -1.0f) == 0.0f &&
+                                             hand.Update(1.0f, 2.0f) == 0.0f);
     for (int i = 0; i < 30; ++i) {
-        at(-100.0f);
+        level = hand.Update(9.0f, kDt);
     }
-    at(5.0f);
-    Check("buzz: not for a jump", pulses == 0);
-    edge = buzz::Hand();
-    for (int i = 0; i < 30; ++i) {
-        at(-1.0f);
-    }
-    at(nan);
-    at(1.0f, nan);
-    Check("buzz: not for something unreadable", pulses == 0);
-    for (int i = 0; i < 30; ++i) {
-        at(-30.0f + static_cast<float>(i));
-    }
-    at(1.0f);
-    Check("buzz: it works again after that", pulses == 1);
-    // And it is not at full strength, as it would be if it kept a wrong speed.
-    buzz::Hand after;
-    const float bad[3] = {nan, 0.0f, 0.0f}, still[3] = {-1.0f, 0.0f, 0.0f};
-    after.Update(bad, bad, kDt);
-    for (int i = 0; i < 60; ++i) {
-        after.Update(still, still, kDt);
-    }
-    const float in[3] = {0.5f, 0.0f, 0.0f}, wall[3] = {0.0f, 0.0f, 0.0f};
-    const float strength = after.Update(in, wall, kDt);
-    Check("buzz: with the right strength",
-          std::fabs(strength - (buzz::kLeast + (1.0f - buzz::kLeast) * 108.0f / buzz::kFull)) <
-              0.01f);
+    Check("buzz: never more than 1", level <= 1.0f && level > 0.99f);
 }
 
 void TestBad() {

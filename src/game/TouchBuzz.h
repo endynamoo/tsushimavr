@@ -1,64 +1,47 @@
 #pragma once
 
-// One short pulse when a drawn hand starts to touch something. No game code here, so it can
-// be tested on its own (self_touch_selftest).
+// How strongly a controller buzzes near what its hand can touch. It starts gently, and gets
+// stronger up to the touch and then with the push. No game code here, so it can be tested
+// on its own (self_touch_selftest).
 
 #include <cmath>
 
 namespace tsv::touchbuzz {
 
-inline constexpr float kStart = 0.4f;   // cm that the drawn hand is kept from the player's
-inline constexpr float kEnd = 0.15f;    // cm: it does not touch any more
-inline constexpr float kApart = 0.15f;  // s without a touch before the next pulse
-inline constexpr float kLeast = 0.2f;   // the strength of a slow touch
-inline constexpr float kFull = 150.0f;  // cm/s: as strong as it gets (1)
-inline constexpr float kJump = 60.0f;   // cm in one update: not a move
+inline constexpr float kFrom = 5.0f;    // cm away: it starts
+inline constexpr float kTouch = 0.45f;  // how strong it is at the touch
+inline constexpr float kPress = 8.0f;   // cm that the hand is pushed in: as strong as it gets
+inline constexpr float kSmooth = 0.03f;  // s
+inline constexpr float kLeast = 0.02f;  // less than this is nothing
 
+// `gap` is how far the hand is from the nearest thing (cm). Once it is stopped, it is below
+// 0: how far the player's hand is pushed in.
+inline float Strength(float gap) {
+    if (!(gap < kFrom)) {  // not a number, too
+        return 0.0f;
+    }
+    if (gap > 0.0f) {
+        const float u = 1.0f - gap / kFrom;
+        return kTouch * u * u;
+    }
+    return kTouch + (1.0f - kTouch) * std::fmin(1.0f, -gap / kPress);
+}
+
+// Without the small steps of the tracking.
 class Hand {
 public:
-    // `real` is the player's hand, and `drawn` the one that was stopped, both in Jin's own
-    // space (cm). Returns the strength of a new pulse, or 0.
-    float Update(const float real[3], const float drawn[3], float dt) {
-        float move = 0.0f, off = 0.0f;
-        for (int k = 0; k < 3; ++k) {
-            move += (real[k] - last_[k]) * (real[k] - last_[k]);
-            off += (real[k] - drawn[k]) * (real[k] - drawn[k]);
-        }
-        move = std::sqrt(move);
-        off = std::sqrt(off);
-        if (!(dt > 0.0f && dt <= 0.5f) || !std::isfinite(move + off)) {
-            *this = Hand();
+    float Update(float strength, float dt) {
+        if (!(dt > 0.0f && dt <= 0.5f) || !std::isfinite(strength)) {
+            level_ = 0.0f;
             return 0.0f;
         }
-        const bool moved = known_ && move <= kJump;
-        for (int k = 0; k < 3; ++k) {
-            last_[k] = real[k];
-        }
-        known_ = true;
-        // The fastest of the last few images: the one that meets it may be a slow one.
-        speed_ = moved ? std::fmax(move / dt, speed_ * std::exp(-dt / 0.05f)) : 0.0f;
-        if (off < kEnd) {
-            touching_ = false;
-        }
-        if (touching_ || off <= kStart) {
-            apart_ = touching_ ? 0.0f : apart_ + dt;
-            return 0.0f;
-        }
-        const bool again = apart_ >= kApart;
-        touching_ = true;
-        apart_ = 0.0f;
-        if (!again || !moved) {
-            return 0.0f;
-        }
-        return kLeast + (1.0f - kLeast) * std::fmin(1.0f, speed_ / kFull);
+        const float goal = std::fmax(0.0f, std::fmin(1.0f, strength));
+        level_ += (goal - level_) * (1.0f - std::exp(-dt / kSmooth));
+        return level_ < kLeast ? 0.0f : level_;
     }
 
 private:
-    bool known_ = false;
-    bool touching_ = false;
-    float apart_ = 0.0f;
-    float speed_ = 0.0f;
-    float last_[3] = {};
+    float level_ = 0.0f;
 };
 
 }  // namespace tsv::touchbuzz

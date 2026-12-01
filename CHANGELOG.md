@@ -112,13 +112,14 @@ has releases.
 - Grabbing still uses the player's own hands. A hand on its way to an anchor is not stopped,
   and nor are hands on the horse or with the bow.
 - **Palms have a width** at walls and other surfaces (`hand_touch.txt`): both edges stop too.
-- **Touches have haptic feedback** (`no_touch_haptics.txt` turns it off): one short pulse,
-  stronger for a faster touch.
+- **Touches have haptic feedback** (`no_touch_haptics.txt` turns it off). It starts gently
+  near something, and gets stronger up to the touch and then with the push. Other pulses,
+  such as the sword's, go first.
 - **Fingers react sooner and further:** whole fingers get ready from 20 cm away and not 10,
   and the knuckles bend back up to 60 degrees and not 30.
-- `self_touch_selftest` checks the hands and the pulses.
-- **Known problem:** in the headset, the pulses have the wrong strength and timing. They
-  should start gently near something and get stronger the closer the hand is.
+- `self_touch_selftest` checks the hands and how strong the buzz is.
+- **Known problem:** in the headset, the buzz starts too soon (from 5 cm) and gets strong too
+  soon (8 cm pushed in). The player wants both to take 2.5 times longer.
 
 ### Other changes
 
