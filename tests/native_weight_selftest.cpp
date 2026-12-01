@@ -286,6 +286,13 @@ void TestWeightFor() {
     Check("weight for: the setting still counts",
           std::fabs(WeightFor(2.0f, 1.0f) - 0.84f) < 1e-5f && WeightFor(0.0f, 0.0f) == 0.0f &&
               WeightFor(0.0f, 1.0f) == 0.0f);
+    using tsv::nativeweight::ScabbardWeight;
+    Check("weight for: the scabbard has a little, and more with the sword in it",
+          ScabbardWeight(1.0f, false) > 0.0f &&
+              ScabbardWeight(1.0f, false) < ScabbardWeight(1.0f, true) &&
+              ScabbardWeight(1.0f, true) < WeightFor(1.0f, 0.0f) &&
+              ScabbardWeight(0.0f, true) == 0.0f &&
+              ScabbardWeight(2.0f, true) == 2.0f * ScabbardWeight(1.0f, true));
     Check("weight for: what makes no sense is normal",
           WeightFor(nan, nan) == WeightFor(1.0f, 0.0f) &&
               WeightFor(1.0f, 5.0f) == WeightFor(1.0f, 1.0f) &&

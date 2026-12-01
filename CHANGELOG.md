@@ -43,14 +43,22 @@ has releases.
 - **A lighter blade:** 30% less weight, and 40% less again with both hands on the hilt. A
   weight setting of 1 is the new normal.
 - **The left hand on the scabbard** (with `anchors.txt`): the drawn hand glides into the
-  game's own grip, and goes with the scabbard as that turns in a draw. With the sword out
-  and the scabbard off the hip, both then glide to the player's hand. A scabbard that is
-  picked up is always in that grip, and not in one from before.
+  game's own grip, and goes with the scabbard as that turns in a draw. Both then glide to
+  the player's hand, wherever the scabbard was grabbed, with the sword in it or not.
+  - They wait while the right hand holds the hilt. In a simulation, gliding then took a
+    pull from 20 cm to 49, and 52 frees the blade.
+  - The glide alone cannot take the scabbard far enough from the hip to drop it.
+  - A scabbard that is picked up is always in that grip, and not in one from before.
+- **Some weight for a held scabbard** (with `anchors.txt`), and more with the sword in it.
+  There is none in a draw or near the mouth.
+- **After dying with the sword in the hand and the scabbard on the ground,** the sword
+  stays in the hand. The game puts it away as it loads, and the mod showed it in the
+  scabbard, far away. The mod now draws it again, and keeps trying.
 - **Known problems:**
-  - The scabbard is held where it was grabbed, and with the sword in it, away from the
-    player's hand. It should always be centred in the hand. It also has no weight.
-  - After dying with the sword in the hand and the scabbard on the ground, both are gone
-    until a fast travel.
+  - The scabbard is still off-centre in the hand, and shakes like a spring when it is
+    turned quickly and stopped.
+  - After dying, things that were dropped only come back with a fast travel. The player
+    wants a death to give them back too, for now.
   - The fingers do not use these anchors.
 
 ### Hands that touch things

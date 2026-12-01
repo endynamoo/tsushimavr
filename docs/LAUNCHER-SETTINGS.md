@@ -81,6 +81,9 @@ setting:
 | How near the left hand has to be to take the hilt | `LeftHold::kReach` in `HiltAnchor.h` | 20 cm | not set yet |
 | How far away the left hand lets go of it | `LeftHold::kLetGo` in `HiltAnchor.h` | 40 cm | not set yet |
 | How long the left hand takes to glide there, and back | `kTake` and `kLeave` of `LeftHold` | 0.15 s and 0.25 s | not set yet |
+| Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | shakes like a spring, not confirmed |
+| What gives dropped things back | not a setting yet | a fast travel | for now, a death should too |
+| Find the dropped sword and scabbard yourself, with markers for them | not built | for harder difficulties | the player's idea, after the markers exist |
 | How long the left hand takes to glide to the scabbard, and both to the player's hand | `kHoldTake` and `kHoldMove` in `NativeDraw.h` | 0.15 s and 0.25 s | not set yet |
 | A left hand on the hilt keeps LG from the game | `kPhysicalBlocks` in `CameraProbe.cpp` | off | after physical blocks exist |
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
