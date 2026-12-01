@@ -239,6 +239,79 @@ void TestEachOther() {
     Check("each other: by a little", std::fabs(share) < 0.7f);
 }
 
+// Whatever pose the game has, an open hand ends at the same relaxed one.
+void TestOpen() {
+    // Degrees, as they were chosen: knuckle, middle and tip.
+    const float want[kFingers][3] = {
+        {9, 14, 8}, {11, 18, 9}, {13, 22, 10}, {15, 26, 11}, {14, 5, 12}};
+    for (int side = 0; side < 2; ++side) {
+        for (int f = 0; f < kFingers; ++f) {
+            for (const float start : {0.0f, 0.5f, 1.0f}) {  // straight, half and closed
+                Skeleton s;
+                Apply(s.m.data(), side, f, s.Get(side, f), start);
+                const Finger before = s.Get(side, f);
+                float turn[3];
+                OpenTurns(before, f, 0.0f, turn);
+                Check("open: 0 changes nothing",
+                      turn[0] == 0.0f && turn[1] == 0.0f && turn[2] == 0.0f);
+                OpenTurns(before, f, 0.5f, turn);
+                Skeleton half = s;
+                ApplyTurns(half.m.data(), side, f, before, turn);
+                const Finger middle = half.Get(side, f);
+                OpenTurns(before, f, 1.0f, turn);
+                ApplyTurns(s.m.data(), side, f, before, turn);
+                const Finger after = s.Get(side, f);
+                for (int i = 0; i < 3; ++i) {
+                    Check("open: bent as it was chosen",
+                          std::fabs(after.bend[i] * 57.29578f - want[f][i]) < 0.1f);
+                    Check("open: half way between",
+                          std::fabs(middle.bend[i] -
+                                    0.5f * (before.bend[i] + after.bend[i])) < 0.002f);
+                    float a = 0.0f, b = 0.0f;
+                    for (int k = 0; k < 3; ++k) {
+                        const float p = before.joint[i + 1][k] - before.joint[i][k];
+                        const float q = after.joint[i + 1][k] - after.joint[i][k];
+                        a += p * p;
+                        b += q * q;
+                    }
+                    Check("open: the bones keep their length",
+                          std::fabs(std::sqrt(a) - std::sqrt(b)) < 0.01f);
+                }
+                Check("open: the first knuckle stays in its place",
+                      std::fabs(after.joint[1][0] - before.joint[1][0]) < 0.001f &&
+                          std::fabs(after.joint[1][1] - before.joint[1][1]) < 0.001f &&
+                          std::fabs(after.joint[1][2] - before.joint[1][2]) < 0.001f);
+                if (f != kThumb) {
+                    const float* palm = s.At(side, 0);
+                    Check("open: a little toward the palm, and not back",
+                          (after.tip[1] - palm[13]) * PalmY(side) > 0.5f);
+                }
+            }
+        }
+    }
+    Skeleton s;
+    float turn[3] = {1.0f, 1.0f, 1.0f};
+    OpenTurns(s.Get(0, 0), 0, std::numeric_limits<float>::quiet_NaN(), turn);
+    Check("open: not a number changes nothing",
+          turn[0] == 0.0f && turn[1] == 0.0f && turn[2] == 0.0f);
+
+    OpenEase ease;
+    float last = 0.0f, step = 0.0f, time = 0.0f;
+    Check("open: starts as the game has it", ease.Update(false, 0.01f) == 0.0f);
+    while (last < 1.0f && time < 1.0f) {
+        const float now = ease.Update(true, 1.0f / 72.0f);
+        step = std::fmax(step, now - last);
+        last = now;
+        time += 1.0f / 72.0f;
+    }
+    Check("open: smoothly, in about 0.15 s", step < 0.2f && std::fabs(time - 0.15f) < 0.03f);
+    Check("open: a long gap changes nothing", ease.Update(false, 9.0f) == 1.0f);
+    for (int i = 0; i < 12; ++i) {
+        last = ease.Update(false, 1.0f / 72.0f);
+    }
+    Check("open: and back again", last == 0.0f);
+}
+
 void TestEase() {
     Ease ease;
     float value = 0.0f, most = 0.0f;
@@ -278,6 +351,7 @@ int main() {
     TestSurface();
     TestGrip();
     TestEachOther();
+    TestOpen();
     TestEase();
     TestBad();
     std::printf("finger_pose: %d checks, %d failures\n", g_checks, g_failures);

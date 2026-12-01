@@ -90,6 +90,9 @@ setting:
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
+| Empty hands are open | `open_hand.txt` turns it on | off | on or off |
+| How far each joint of an open hand is bent | `kOpen` in `FingerPose.h` | 5 to 26 degrees | confirmed |
+| How long a hand takes to open, and to go back | `OpenEase::kTime` in `FingerPose.h` | 0.15 s | not confirmed yet (see the climbing problem) |
 | Fingers bend round things (unfinished) | `fingers.txt` turns it on | off | on or off |
 
 These are in `src/game/HandTouch.h`, and still need a setting:

@@ -497,6 +497,7 @@ std::atomic<float> g_leftToHilt{hilt::LeftHold::kNone};  // cm, one image ago
 std::atomic<bool> g_leftOnHilt{false};
 std::atomic<float> g_leftShare{0.0f};  // how far it is on the hilt: 0 to 1
 std::atomic<bool> g_fingers{false};        // fingers.txt turns it on
+std::atomic<bool> g_openHand{false};       // open_hand.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
@@ -2866,6 +2867,64 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
     g_glowTick = GetTickCount64();
 }
 
+// Opens his empty hands. A hand that holds something keeps the game's pose, and so do
+// both on the horse, with the bow, and while the game has his arms.
+void OpenHands(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::Output& draw) {
+    using nativedraw::State;
+    constexpr uint32_t kEach = 25;  // joints in a hand
+    static std::mutex mutex;
+    static std::vector<float> m;
+    static fingers::OpenEase ease[2];
+    static LARGE_INTEGER last{};
+    static int logged[2] = {-1, -1};
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    if (count <= fingers::kHands[1] + kEach) {
+        return;
+    }
+    const bool may = g_openHand.load(std::memory_order_relaxed) &&
+                     g_jinArms.load(std::memory_order_relaxed) &&
+                     g_control.load(std::memory_order_relaxed) >= 1.0f &&
+                     draw.state != State::Unknown && HeroRiding() != 1 &&
+                     !xr::LeftTriggerHeld();
+    const bool holds[2] = {
+        draw.hold[0] || g_leftOnHilt.load(std::memory_order_relaxed),
+        draw.hold[1] || draw.state == State::Held};
+    m.resize((fingers::kHands[1] + kEach) * 16);
+    for (int side = 0; side < 2; ++side) {
+        const bool open = may && !holds[side];
+        const float amount = ease[side].Update(open, dt);
+        if (logged[side] != (open ? 1 : 0)) {
+            logged[side] = open ? 1 : 0;
+            Log("fingers: the %s hand %s", side == 0 ? "left" : "right",
+                open ? "OPENS" : "has the game's pose");
+        }
+        const uint32_t hand = fingers::kHands[side];
+        if (!(amount > 0.0f) ||
+            !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16)) {
+            continue;
+        }
+        for (int i = 0; i < fingers::kFingers; ++i) {
+            fingers::Finger finger;
+            if (!fingers::Read(m.data(), side, i, &finger)) {
+                continue;
+            }
+            float turn[3];
+            fingers::OpenTurns(finger, i, amount, turn);
+            fingers::ApplyTurns(m.data(), side, i, finger, turn);
+            for (int k = 1; k < 4; ++k) {
+                const uint32_t joint = hand + fingers::kChain[i][k];
+                WriteJoint(joints, joint, m.data() + joint * 16);
+            }
+        }
+    }
+}
+
 // Bends his fingers round the hilt and the scabbard, and out of surfaces and the other
 // hand's fingers. After everything that moves his hands, the sword or the scabbard.
 void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -3173,6 +3232,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
     LightScabbard(job, joints, draw);
+    OpenHands(joints, count, draw);
     BendFingers(job, joints, count, draw);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
@@ -5562,6 +5622,12 @@ void ControlThread() {
                              INVALID_FILE_ATTRIBUTES;
         if (g_anchors.exchange(anchors) != anchors) {
             Log("anchor: the hilt %s", anchors ? "ON" : "off");
+        }
+        // open_hand.txt opens his empty hands.
+        const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES;
+        if (g_openHand.exchange(openHand) != openHand) {
+            Log("fingers: open hands %s", openHand ? "ON" : "off");
         }
         // fingers.txt bends his fingers round the hilt, surfaces and each other.
         const bool fingersOn = GetFileAttributesW((g_dir + L"fingers.txt").c_str()) !=

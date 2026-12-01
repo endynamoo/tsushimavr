@@ -192,10 +192,46 @@ bool Grip(const Finger& finger, int index, Distance distance, float* out) {
     return false;
 }
 
-// Turns a finger's joints. Read it again afterwards.
-inline void Apply(float* joints, int side, int index, const Finger& finger, float share) {
-    float turn[3];
-    TurnsFor(finger, index, share, turn);
+// A relaxed, open hand: how far each joint is bent (rad). The game's most open hands (5% of
+// 2,666 samples, 2026-12-01) bend more toward the little finger, and these follow that,
+// but are more open. Its straightest ones are 0 almost everywhere: the skeleton's stiff
+// default pose, and not a hand at rest. How far the fingers are spread stays the game's.
+inline constexpr float kDegree = 0.0174532925f;
+inline constexpr float kOpen[kFingers][3] = {
+    {9.0f * kDegree, 14.0f * kDegree, 8.0f * kDegree},
+    {11.0f * kDegree, 18.0f * kDegree, 9.0f * kDegree},
+    {13.0f * kDegree, 22.0f * kDegree, 10.0f * kDegree},
+    {15.0f * kDegree, 26.0f * kDegree, 11.0f * kDegree},
+    {14.0f * kDegree, 5.0f * kDegree, 12.0f * kDegree}};
+
+// From as it is (amount 0) to open (1).
+inline void OpenTurns(const Finger& finger, int index, float amount, float out[3]) {
+    const float share = amount > 0.0f ? std::fmin(1.0f, amount) : 0.0f;  // not NAN
+    for (int i = 0; i < 3; ++i) {
+        out[i] = (kOpen[index][i] - finger.bend[i]) * share;
+    }
+}
+
+// How far a hand is open, changing smoothly.
+class OpenEase {
+public:
+    static constexpr float kTime = 0.15f;  // s to open, and to go back
+
+    float Update(bool open, float dt) {
+        if (dt >= 0.0f && dt <= 0.5f) {  // not NAN
+            time_ = open ? std::fmin(1.0f, time_ + dt / kTime)
+                         : std::fmax(0.0f, time_ - dt / kTime);
+        }
+        return time_ * time_ * (3.0f - 2.0f * time_);
+    }
+
+private:
+    float time_ = 0.0f;
+};
+
+// Turns a finger's joints by `turn`. Read it again afterwards.
+inline void ApplyTurns(float* joints, int side, int index, const Finger& finger,
+                       const float turn[3]) {
     const uint32_t hand = kHands[side];
     // From the fingertip back, so that each axis is still where it was read.
     for (int i = 2; i >= 0; --i) {
@@ -204,6 +240,12 @@ inline void Apply(float* joints, int side, int index, const Finger& finger, floa
                               turn[i], finger.joint[i + 1], finger.joint[i + 1]);
         }
     }
+}
+
+inline void Apply(float* joints, int side, int index, const Finger& finger, float share) {
+    float turn[3];
+    TurnsFor(finger, index, share, turn);
+    ApplyTurns(joints, side, index, finger, turn);
 }
 
 // How far a point is from a line between two others.
