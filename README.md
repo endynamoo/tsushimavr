@@ -334,6 +334,7 @@ second, with no restart. Delete a file to return to the default.
 | `stereo_on.txt` | Stereo 3D |
 | `room_scale.txt` | Jin follows your steps |
 | `hand_touch.txt` | Jin's hands stop at solid things |
+| `open_hand.txt` | Open Jin's empty hands |
 | `anchors.txt` | Hold the hilt with the game's own grip |
 | `fingers.txt` | Unfinished: fingers that bend round things |
 | `no_room_steps.txt` | Let his feet slide when he does |

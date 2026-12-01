@@ -72,6 +72,17 @@ has releases.
   crosses the hand as far along the fingers as the sword does in the same hand.
 - **Known problem:** the fingers do not use these anchors.
 
+### Open hands
+
+- **Jin's empty hands are open and relaxed** (`open_hand.txt` turns it on, and can be added
+  or removed while playing), whatever the game's animation does. Each joint has its own
+  bend, which changes over 0.15 s. How far the fingers are spread stays the game's.
+- A hand that holds the hilt or the scabbard keeps the game's pose. Both do on the horse,
+  with the bow, and while the game has his arms. The player wants the horse to wait for
+  rein physics.
+- **Known problem:** at the end of a climb, the hands change between poses for about a
+  second.
+
 ### Hands that touch things
 
 - **Jin's hands stop at solid things** (`hand_touch.txt` turns it on, and can be added or
