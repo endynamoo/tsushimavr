@@ -21,13 +21,16 @@ has releases.
   that. The weight turns the blade where the fingers hold it.
 - **The sword stays in the hand in a draw:** the drawn hand stays on the hilt until the blade
   is out, and then they go to the player's hand together.
-- **Known problems:**
-  - The right hand shakes a lot in fast two-handed movement.
-  - Draws from the middle or the bottom of the hilt are still a bit sticky and uneven at
-    the end.
-  - A sword that is only partly put back gets stuck until it is pushed all the way in. The
-    game's put-away sound can play after that.
-  - The left hand and the scabbard have no anchors yet, and the fingers do not use this one.
+- **Steady two-handed draws** (with `anchors.txt`): a held scabbard turns toward the right
+  hand in a draw, up to 35 degrees, as on the hip. Its line came only from the left hand's
+  angle: in a simulation, turning that 10 degrees each way moved the drawn right hand
+  18.8 cm, and now 0.2 cm.
+- **A sword that is partly put back can be pulled out again,** 15 cm or more, once it is as far
+  out as a draw needs. It used to need 94 cm, and only along the scabbard.
+- **No put-away sound in a quick redraw:** the game's put-away timer stays held off after the
+  sword is put back, until both grips have been let go for 3 s.
+- **Known problem:** the left hand and the scabbard have no anchors yet, and the fingers do
+  not use this one.
 
 ### Hands that touch things
 

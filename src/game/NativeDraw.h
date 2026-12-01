@@ -54,6 +54,8 @@ inline constexpr float kHip = 25.0f;        // let go further away than this, it
 inline constexpr float kSwivel = 0.61f;     // rad (35 degrees) it may turn on the hip
 inline constexpr float kSwivelTime = 0.06f;  // s (0.12 was too slow)
 inline constexpr float kSwivelFollow = 0.04f;
+inline constexpr float kAimTime = 0.12f;    // s to start turning a held scabbard
+inline constexpr float kPullBack = 15.0f;   // pulled back out this far, it can come free
 inline constexpr float kOutside = kClear + 2.0f;  // the whole blade is out
 inline constexpr float kLineUp = 0.3f;      // s to line up before it goes in
 inline constexpr float kLeave = 0.36f;      // s from free to in his hand
@@ -79,6 +81,29 @@ inline bool HoldTimer(float& limit, bool inHand) {
     limit = kNoTimer;
     return true;
 }
+
+// Whether to hold that timer off after the sword was put back by hand. The game still has
+// it drawn then, and the time may have run out long ago: given back at once, the game put
+// it away 1.85 to 2.2 s later, with its sound, in the middle of the next draw.
+class PutAwayWait {
+public:
+    static constexpr float kWait = 3.0f;  // s with both grips let go
+
+    // `out`: in his hand, sliding or on the ground. `sheathed`: only shown in the scabbard.
+    bool Update(bool out, bool sheathed, bool holding, float dt) {
+        if (out || (sheathed && holding)) {
+            left_ = kWait;
+        } else if (!sheathed) {
+            left_ = 0.0f;  // the game has put it away
+        } else if (dt >= 0.0f) {  // not NAN
+            left_ = std::fmax(0.0f, left_ - dt);
+        }
+        return left_ > 0.0f;
+    }
+
+private:
+    float left_ = 0.0f;
+};
 
 // `point` in the joint's own frame. False, and `out` untouched, for a joint that is not
 // rigid or a point that cannot be read.
@@ -306,6 +331,7 @@ public:
         float curve = kCurve;    // the blade's radius, see ValidCurve
         float level = kLevel;    // where that is level
         bool turned = false;     // the scabbard joint is turned half way (TurnHalf)
+        bool aim = false;        // a held scabbard turns toward the right hand in a draw
     };
     struct Output {
         State state = State::Unknown;
@@ -345,6 +371,7 @@ public:
         curve_ = in.curve;
         level_ = in.level;
         turned_ = in.turned;
+        aimOn_ = in.aim;
         Hands(in);
         scabDropped_ = scabDropped_ && !in.giveBack;
         const bool thumbed = in.thumb && !thumbWas_ && hold_[0];
@@ -535,9 +562,11 @@ private:
     void MoveScabbard(float dt, float back) {
         if (hold_[0]) {
             Compose(grip_, hand_, base_);
+            Aim(dt);
             swivel_[0] = swivel_[1] = 0.0f;
             swivel_[2] = 1.0f;
         } else {
+            aimed_ = aim_[0] = aim_[1] = aim_[2] = 0.0f;
             Swivel(dt);
             const float mouth[3] = {0.0f, 0.0f, 0.0f};
             float home[16];
@@ -554,6 +583,76 @@ private:
             }
         }
         ToLocal(at_[1], base_, right_);  // walking, turning or moving it is not a pull
+    }
+
+    // In a draw, a held scabbard turns toward the right hand. Its line would otherwise come
+    // only from the left hand's angle: 10 degrees of that moved the drawn right hand 19 cm.
+    // `base_` is where the left hand has it, and is turned here. `aim_` is the axis times
+    // the angle, in the space of that scabbard, around the place where it is held.
+    void Aim(float dt) {
+        float held[3], hand[3], rest[3], goal[3] = {0.0f, 0.0f, 0.0f};
+        ToLocal(hand_ + 12, base_, held);
+        const float pivot[3] = {0.0f, 0.0f, std::fmax(0.0f, std::fmin(40.0f, held[2]))};
+        const bool draws = aimOn_ && state_ == State::Sliding && hold_[1] && !inserting_;
+        if (draws) {
+            float along[16];
+            AlongCurve(travel_, curve_, along, level_);
+            ToModel(offset_, along, rest);  // where the hand is on the sword now
+            ToLocal(at_[1], base_, hand);
+            for (int i = 0; i < 3; ++i) {
+                rest[i] -= pivot[i];
+                hand[i] -= pivot[i];
+            }
+            const float axis[3] = {rest[1] * hand[2] - rest[2] * hand[1],
+                                   rest[2] * hand[0] - rest[0] * hand[2],
+                                   rest[0] * hand[1] - rest[1] * hand[0]};
+            const float sine = Length(axis);
+            if (sine > 1.0e-3f) {
+                const float angle = std::atan2(
+                    sine, rest[0] * hand[0] + rest[1] * hand[1] + rest[2] * hand[2]);
+                // Behind it there is no short way round, and so no turn.
+                const float turn = std::fmin(kSwivel, angle) *
+                                   (1.0f - SmoothStep(1.57f, 2.6f, angle)) *
+                                   SmoothStep(2.0f, 15.0f, travel_);
+                for (int i = 0; i < 3; ++i) {
+                    goal[i] = axis[i] / sine * turn;
+                }
+            }
+            aimed_ = std::fmin(1.0f, aimed_ + dt / kAimTime);
+        } else {
+            aimed_ = 0.0f;
+        }
+        // Once it has started, at once: a delay would let the left hand shake it again.
+        // After a draw, it stays until the blade has left, as on the hip.
+        const bool keeps = state_ == State::Held && leave_ < 0.6f;
+        const float share = draws ? aimed_ : keeps ? 0.0f : 1.0f - std::exp(-dt / kSwivelTime);
+        for (int i = 0; i < 3; ++i) {
+            aim_[i] += (goal[i] - aim_[i]) * share;
+        }
+        const float angle = Length(aim_);
+        if (!(angle > 1.0e-5f)) {
+            return;
+        }
+        const float n[3] = {aim_[0] / angle, aim_[1] / angle, aim_[2] / angle};
+        const float c = std::cos(angle), s = std::sin(angle);
+        float turn[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        for (int row = 0; row < 3; ++row) {
+            for (int k = 0; k < 3; ++k) {
+                turn[row * 4 + k] = (row == k ? c : 0.0f) + n[row] * n[k] * (1.0f - c);
+            }
+        }
+        turn[1] += n[2] * s;
+        turn[2] -= n[1] * s;
+        turn[4] -= n[2] * s;
+        turn[6] += n[0] * s;
+        turn[8] += n[1] * s;
+        turn[9] -= n[0] * s;
+        for (int k = 0; k < 3; ++k) {
+            turn[12 + k] = pivot[k] - pivot[2] * turn[8 + k];
+        }
+        float turned[16];
+        Compose(turn, base_, turned);
+        std::memcpy(base_, turned, sizeof(base_));
     }
 
     // Which way the scabbard points on the hip: toward the hand, in the same way for a draw
@@ -640,8 +739,32 @@ private:
             return 0.0f;
         }
         if (inserting_) {  // only along the scabbard, so it goes in straight
-            return depth_ = std::fmax(0.0f, entered_ - (right_[2] - from_));
+            depth_ = std::fmax(0.0f, entered_ - (right_[2] - from_));
+            if (depth_ <= deepest_ || lined_ < 1.0f) {
+                deepest_ = depth_;
+                std::memcpy(deepestAt_, right_, sizeof(deepestAt_));
+            }
+            return depth_;
         }
+        return Outward(pulled);
+    }
+
+    // Whether a sword on its way in was pulled back out, and is now as far out as a draw
+    // needs, measured in the same way. It used to need 94 cm, and only along the
+    // scabbard: it was stuck after 63 cm in the headset. Not while it lines up, and not
+    // by a hand that mostly moves sideways, which the swivel on the hip also looks like.
+    bool PulledBack() const {
+        const float back[3] = {right_[0] - deepestAt_[0], right_[1] - deepestAt_[1],
+                               right_[2] - deepestAt_[2]};
+        // From where the hand is with the sword all the way in, like `start_`.
+        const float pulled[3] = {right_[0] - offset_[0], right_[1] - offset_[1],
+                                 right_[2] - offset_[2]};
+        return lined_ >= 1.0f && Outward(back) >= kPullBack &&
+               -back[2] >= 0.3f * Length(back) &&
+               Outward(pulled) >= (loose_ ? kFreeThumb : kFree);
+    }
+
+    static float Outward(const float pulled[3]) {
         const float size = Length(pulled);
         if (!(size > 1.0e-3f)) {
             return 0.0f;
@@ -814,7 +937,8 @@ private:
                     Hold();
                     letGo_ = letGo;
                 }
-            } else if (hold_[1] && pull >= (inserting_ ? kClear + 8.0f : loose_ ? kFreeThumb : kFree)) {
+            } else if (hold_[1] && (inserting_ ? pull >= kClear + 8.0f || PulledBack()
+                                               : pull >= (loose_ ? kFreeThumb : kFree))) {
                 Hold();
             } else if (!hold_[1] && !thumb_ && travel_ < 0.5f) {
                 state_ = State::Sheathed;  // let go before it was out
@@ -851,6 +975,8 @@ private:
         inserting_ = hold_[1] = true;
         entered_ = std::fmax(0.0f, std::fmin(kClear - 1.0f, -blade_[14]));
         from_ = right_[2];
+        deepest_ = entered_;
+        std::memcpy(deepestAt_, right_, sizeof(deepestAt_));
         travel_ = entered_;
         lag_ = 0.0f;
         // It starts exactly where it is, and his hand stays where it is on the handle.
@@ -893,6 +1019,11 @@ private:
     bool scabDropped_ = false;
     bool haveGrip_ = false;
     bool turned_ = false;
+    bool aimOn_ = false;
+    float aim_[3] = {};       // how a held scabbard is turned (see Aim)
+    float aimed_ = 0.0f;      // how far that has started in this draw
+    float deepest_ = 0.0f;    // on its way in: the least that was still out
+    float deepestAt_[3] = {};  // and where the right hand was, on the scabbard
     bool nearMouth_ = false;
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
     int miss_ = 0;

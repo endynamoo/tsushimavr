@@ -111,6 +111,8 @@ void TestBlend() {
     Check("blend: collapsed joint refused", !Blend(a, bad, 0.5f, out) && !Blend(bad, a, 0.5f, out));
 }
 
+constexpr float kHomeJoint[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
 // Runs at 72 updates a second with a pretend game, which draws when LB is pressed.
 struct Player {
     SwordDraw draw;
@@ -1731,6 +1733,182 @@ void TestDropScabbard() {
     Check("scabbard let go: no jump", most < 6.0f && Near(last, 25.0f, 0.2f));
 }
 
+// The right wrist's place while only the left hand turns, 45 cm into a draw.
+void WobbleLeft(bool aim, float degrees, float* moved, float* step, bool* sliding) {
+    Player p;
+    p.in.aim = aim;
+    p.in.grip[0] = p.in.grip[1] = true;
+    p.Run(200);
+    p.Move(1, -45.0f, 800);
+    p.Run(500);
+    float low[3], high[3], last[3];
+    std::memcpy(low, p.out.anchor, sizeof(low));
+    std::memcpy(high, low, sizeof(high));
+    std::memcpy(last, low, sizeof(last));
+    *step = 0.0f;
+    for (int i = 0; i < 144; ++i) {
+        p.pitch = degrees * 0.0174533f * std::sin(6.2831853f * 4.0f * i / 72.0f);
+        p.yaw = 0.5f * p.pitch;
+        p.Once();
+        *step = std::fmax(*step, std::hypot(p.out.anchor[0] - last[0], p.out.anchor[1] - last[1],
+                                            p.out.anchor[2] - last[2]));
+        for (int k = 0; k < 3; ++k) {
+            low[k] = std::fmin(low[k], p.out.anchor[k]);
+            high[k] = std::fmax(high[k], p.out.anchor[k]);
+        }
+        std::memcpy(last, p.out.anchor, sizeof(last));
+    }
+    *moved = std::hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]);
+    *sliding = p.out.state == State::Sliding;
+}
+
+void TestAim() {
+    float moved = 0.0f, step = 0.0f;
+    bool sliding = false;
+    for (const float degrees : {3.0f, 10.0f, 20.0f}) {
+        WobbleLeft(true, degrees, &moved, &step, &sliding);
+        Check("aim: the left hand does not shake the right one",
+              sliding && moved < 1.5f && step < 0.4f);
+    }
+    WobbleLeft(false, 10.0f, &moved, &step, &sliding);
+    Check("aim: without it, it did", sliding && moved > 12.0f);
+
+    // Pulling to the side: the drawn hand stays at the player's, and nothing jumps.
+    for (const float side : {-25.0f, 25.0f}) {
+        Player p;
+        p.in.aim = true;
+        p.in.grip[0] = p.in.grip[1] = true;
+        p.Run(200);
+        float jump = 0.0f, last[16];
+        std::memcpy(last, p.out.scabbard, sizeof(last));
+        const auto watch = [&] {
+            jump = std::fmax(jump, std::hypot(p.out.scabbard[8] - last[8],
+                                              p.out.scabbard[9] - last[9],
+                                              p.out.scabbard[10] - last[10]));
+            std::memcpy(last, p.out.scabbard, sizeof(last));
+        };
+        for (int i = 0; i < 60; ++i) {
+            p.in.at[1][0] += side / 60.0f;
+            p.in.at[1][2] -= 40.0f / 60.0f;
+            p.Once();
+            watch();
+        }
+        p.Run(300);
+        watch();
+        Check("aim: still in the scabbard", p.out.state == State::Sliding);
+        Check("aim: the drawn hand is at the player's",
+              std::hypot(p.out.anchor[0] - p.in.at[1][0], p.out.anchor[1] - p.in.at[1][1],
+                         p.out.anchor[2] - p.in.at[1][2]) < 3.0f);
+        Check("aim: the scabbard turned to it", p.out.scabbard[8] * side < -0.2f * 25.0f);
+        Check("aim: it stays rigid", tsv::nativesword::Rigid(p.out.scabbard));
+        float relative[16];
+        Check("aim: the blade never turns in the scabbard",
+              tsv::nativesword::Carry(p.out.sword, p.out.scabbard, kHomeJoint, relative) &&
+                  std::fabs(relative[8]) < 0.001f);
+        for (int i = 0; i < 200; ++i) {  // out, and back to where the left hand has it
+            p.in.at[1][2] -= i < 30 ? 1.0f : 0.0f;
+            p.Once();
+            watch();
+        }
+        Check("aim: then it goes back", p.out.state == State::Held && p.out.scabbard[10] > 0.999f);
+        Check("aim: without a jump", jump < 0.16f);
+    }
+    // Never further than on the hip, even for a hand far to the side.
+    Player p;
+    p.in.aim = true;
+    p.in.grip[0] = p.in.grip[1] = true;
+    p.Run(200);
+    p.Move(1, -20.0f, 300);
+    for (int i = 0; i < 30; ++i) {
+        p.in.at[1][0] += 1.2f;
+        p.Once();
+    }
+    Check("aim: only so far", p.out.state == State::Sliding &&
+                                  p.out.scabbard[10] > std::cos(kSwivel) - 0.002f &&
+                                  p.out.scabbard[10] < std::cos(kSwivel) + 0.05f);
+}
+
+// Draws it, puts its tip in, pushes it in until `depth` is out, and pulls it back out.
+// Returns how far that was, or -1 if it did not come free.
+float PullBack(float depth, float tilt, bool* started) {
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 130.0f, 0.0f, 50.0f);
+    p.Run(300);
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(30);
+    *started = p.out.inserting;
+    p.Move(1, 70.0f - depth, 500);
+    p.Run(500);
+    *started = *started && p.out.inserting;
+    for (int i = 1; i <= 130; ++i) {
+        p.in.at[1][0] += std::sin(tilt);
+        p.in.at[1][2] -= std::cos(tilt);
+        p.Once();
+        if (p.out.state == State::Held) {
+            // It must not go straight back in, or fall.
+            p.Run(700);
+            return p.out.state == State::Held ? static_cast<float>(i) : -2.0f;
+        }
+    }
+    return -1.0f;
+}
+
+void TestPullBack() {
+    for (const float depth : {50.0f, 30.0f, 10.0f}) {
+        for (const float tilt : {0.0f, 0.7f, 1.2f}) {
+            bool started = false;
+            const float out = PullBack(depth, tilt, &started);
+            Check("pull back: it was on its way in", started);
+            // How far the hand was then from where it is with the blade all the way in:
+            // as in a draw, and at least a clear pull from where it had got to.
+            const float far_ = std::hypot(out * std::sin(tilt), depth + out * std::cos(tilt));
+            Check("pull back: free as in a draw",
+                  out > 0.0f && far_ >= kFree - 0.5f &&
+                      far_ <= std::fmax(kFree, depth + kPullBack) + 2.5f);
+        }
+    }
+    // A hand that wavers on the way in does not pull it out.
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 130.0f, 0.0f, 50.0f);
+    p.Run(300);
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(30);
+    p.Move(1, 15.0f, 300);
+    for (int i = 0; i < 4; ++i) {
+        p.Move(1, -12.0f, 150);
+        p.Move(1, 12.0f, 150);
+    }
+    Check("pull back: wavering does not free it", p.out.inserting);
+    p.Move(1, 60.0f, 500);
+    p.in.grip[1] = false;
+    p.Run(100);
+    Check("pull back: it can still be put away", p.out.state == State::Sheathed);
+}
+
+void TestPutAwayWait() {
+    const float dt = 1.0f / 72.0f;
+    PutAwayWait wait;
+    Check("wait: not before it was out", !wait.Update(false, true, false, dt));
+    Check("wait: held off while it is out", wait.Update(true, false, false, dt));
+    bool kept = true;
+    for (int i = 0; i < 72 * 20; ++i) {
+        kept = kept && wait.Update(false, true, true, dt);
+    }
+    Check("wait: and while it is sheathed and held", kept);
+    float time = 0.0f;
+    while (time < 10.0f && wait.Update(false, true, false, dt)) {
+        time += dt;
+    }
+    Check("wait: then the game has it again", Near(time, PutAwayWait::kWait, 0.05f));
+    wait.Update(true, false, false, dt);
+    wait.Update(false, true, false, 2.0f);
+    Check("wait: holding it again starts over",
+          wait.Update(false, true, true, dt) && wait.Update(false, true, false, 2.0f));
+    Check("wait: not once the game has put it away", !wait.Update(false, false, true, dt));
+}
+
 void TestOneHand() {
     Player p;
     p.in.valid[0] = false;  // the other controller is not needed
@@ -2000,6 +2178,9 @@ int main() {
     TestHolster();
     TestSideways();
     TestDropScabbard();
+    TestAim();
+    TestPullBack();
+    TestPutAwayWait();
     TestOneHand();
     TestThumb();
     TestLetGo();

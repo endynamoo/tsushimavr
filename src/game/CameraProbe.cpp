@@ -1588,6 +1588,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.thumb = xr::LeftStickHeld();
     in.asked = xr::StowAsked();
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
+    in.aim = g_anchors.load(std::memory_order_relaxed);
     in.level = g_swordLevel.load(std::memory_order_relaxed);
     in.turned = g_holsterTurned.load(std::memory_order_relaxed);
     {
@@ -1760,9 +1761,14 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     xr::SetSword(buttons);
     if (out.state != State::Unknown) {
         g_swordOut.store(out.state == State::Held, std::memory_order_relaxed);
-        g_swordInUse.store(out.state == State::Held || out.state == State::Sliding ||
-                               out.state == State::Dropped,
-                           std::memory_order_relaxed);
+        static nativedraw::PutAwayWait wait;
+        const bool inUse = wait.Update(out.state == State::Held || out.state == State::Sliding ||
+                                           out.state == State::Dropped,
+                                       out.state == State::Sheathed, out.hold[0] || out.hold[1],
+                                       in.dt);
+        if (g_swordInUse.exchange(inUse, std::memory_order_relaxed) != inUse) {
+            Log("draw: the put-away timer is %s", inUse ? "held off" : "the game's again");
+        }
     }
 
     static const char* const kNames[] = {"not known", "STORED",  "DRAWING",
