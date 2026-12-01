@@ -10,11 +10,23 @@ physical steel, and a physical bow.
 
 **An open alpha is planned for Friday, 2026-12-04.**
 
-**The next update is at the end of the day on 2026-12-01, at about 4 PM EST.**
+**The next update is at the end of the day on 2026-12-01, at about 6 PM EST.**
 
 **Total working hours so far: 30** (2026-12-01).
 
 Newest clip first:
+
+![Real swings of the katana hitting enemies, a perfect parry and a soft parry with both hands, three blocks with one hand, and three cuts that finish an enemy](assets/combat.gif)
+
+*Physical combat, recorded from the game window on 2026-12-01, at normal speed. It
+shows the game's blood. The four clips show real cuts, a perfect and a soft parry
+with both hands, three blocks with one hand, and three more cuts. A real swing of the
+katana hits an enemy through the game's own damage system, with no attack button. A
+block compares the blade with the way the attack moves. In this fight, the mod met 15
+of 18 attacks, and none of the 15 cost any health. Those blocks have no sparks or
+reactions yet, hits are still too easy, and they go through shields. **This is a
+preview: the combat code is not in this repository yet.** The clips are from one
+session, brightened and corrected to the headset's shape, and show one eye's view.*
 
 ![Drawing the katana with both hands, holding its hilt with both, sliding it back into the scabbard, taking real steps, touching a wall and riding](assets/progress.gif)
 
