@@ -14,7 +14,8 @@
 namespace tsv::blockhit {
 namespace {
 
-// (weapon, target, kind): a weapon meets somebody. rcx, rdx and r8d.
+// (weapon, target, kind): a weapon meets somebody. It makes the hit. Nobody uses what it
+// returns.
 constexpr uintptr_t kSword = 0x8750A0;
 constexpr uint8_t kSwordBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
                                      0x57, 0x48, 0x8D, 0xAC, 0x24, 0x30};
@@ -22,7 +23,6 @@ constexpr uintptr_t kWeaponVtable = 0x11F6C90;
 constexpr uintptr_t kWindow = 0x778;   // in a weapon: 1 while its attack can hit
 constexpr uintptr_t kMatrix = 0x150;   // its place: rows X, Y, Z and the position
 constexpr float kLength = 100.0f;      // cm along its Z, as the game itself uses
-constexpr uint64_t kBlocked = 1;       // the kind
 constexpr int kWeapons = 16;
 constexpr ULONGLONG kFollowMs = 60000;
 constexpr ULONGLONG kFreshMs = 100;
@@ -31,9 +31,10 @@ struct Weapon {
     uintptr_t weapon = 0;
     ULONGLONG tick = 0;
     blade::Recent recent;
+    blade::Cover cover;
 };
 
-SafetyHookMid g_hook;
+SafetyHookInline g_hook;
 uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_on{false};
@@ -116,27 +117,33 @@ Weapon* Follow(uintptr_t address) {
     use->weapon = address;
     use->tick = GetTickCount64();
     use->recent.Clear();
+    use->cover = blade::Cover();
     return use;
 }
 
-void OnSword(SafetyHookContext& ctx) {
+// Whether the real blade meets this attack.
+bool Meets(uintptr_t address, uintptr_t target, int kind) {
     if (!g_on.load(std::memory_order_relaxed) ||
         GetCurrentThreadId() != g_thread.load(std::memory_order_relaxed) || !g_jin ||
-        ctx.rdx != g_jin) {
-        return;
+        target != g_jin) {
+        return false;
     }
-    const uintptr_t owner = OwnerOf(ctx.rcx);
+    const uintptr_t owner = OwnerOf(address);
     if (!owner || owner == g_jin) {
-        return;
+        return false;
     }
-    Weapon* weapon = Follow(ctx.rcx);
+    Weapon* weapon = Follow(address);
+    const double now = Now();
+    if (weapon->cover.Covers(now)) {
+        Log("block: the rest of that attack is blocked too (kind %d)", kind);
+        return true;
+    }
     uint8_t open = 0;
     // With a closed window, the game only remembers Jin, and comes back when it opens.
-    if (static_cast<uint32_t>(ctx.r8) != 0 || !ReadValue(ctx.rcx + kWindow, &open) || open != 1) {
-        return;
+    if (kind != 0 || !ReadValue(address + kWindow, &open) || open != 1) {
+        return false;
     }
     const bool held = HasBlade();
-    const double now = Now();
     blade::Crossing at;
     blade::Guard guard = blade::Guard::None;
     if (held) {
@@ -150,12 +157,17 @@ void OnSword(SafetyHookContext& ctx) {
         static_cast<unsigned long long>(owner), blade::Name(guard), at.distance, at.off,
         !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before);
     if (guard == blade::Guard::None) {
-        return;
+        return false;
     }
-    ctx.r8 = kBlocked;
+    weapon->cover.Set(now);
     xr::HitPulse(guard == blade::Guard::Perfect ? 1.0f
                  : guard == blade::Guard::Soft  ? 0.7f
                                                 : 0.45f);
+    return true;
+}
+
+uintptr_t OnSword(uintptr_t weapon, uintptr_t target, int kind) {
+    return Meets(weapon, target, kind) ? 0 : g_hook.call<uintptr_t>(weapon, target, kind);
 }
 
 }  // namespace
@@ -165,7 +177,8 @@ void Install(uintptr_t base) {
     QueryPerformanceFrequency(&g_frequency);
     if (std::memcmp(reinterpret_cast<const void*>(base + kSword), kSwordBytes,
                     sizeof(kSwordBytes)) == 0) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSword), &OnSword);
+        g_hook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSword),
+                                           reinterpret_cast<void*>(&OnSword));
     }
     g_ready.store(static_cast<bool>(g_hook));
     Log("block: %s", g_hook ? "ready (physical_blocks.txt turns it on)" : "NOT ready");

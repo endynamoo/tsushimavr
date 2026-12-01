@@ -145,23 +145,29 @@ has releases.
 - `swing_selftest` checks what counts as a swing. No self-test covers the calls into the game.
 - The speed that the game gets is 1287 cm/s at most, as in its own hits that were recorded.
   The stagger felt good with it, but it is not proven to be the reason.
-- When Jin has no health left, his swings hit nobody, and his right hand should let go of the
-  katana. The player has not said whether that works.
-- **Known problems:** a poke can still damage or interrupt enemies. Only a deep thrust should.
+- When Jin has no health left, his swings hit nobody, and his right hand lets go of the
+  katana (confirmed in the headset).
+- A move within 45 degrees of the blade's line is a thrust. It needs 30 cm forward, and 15 cm
+  of the drawn blade past the hit. Pulling it out never counts.
+- **Known problems:** pokes still hit, as small flicks of the wrist count as cuts. A move to
+  block can also hit the attacker.
   Hits go through shields, and the blade goes through the surroundings. How fast a swing is does not change the
   damage. See below for blocks.
 
 ### Physical blocks (they do not work yet)
 
 - `physical_blocks.txt` (off by default) finds where the real blade meets an enemy's attack,
-  within 25 cm in the last 0.25 s. From a right angle between the blades, up to 10 degrees
+  within 40 cm in the last 0.25 s. From a right angle between the blades, up to 10 degrees
   is a perfect parry with both hands, up to 25 a soft one, and up to 45 a block. With one
   hand, the best is a soft parry. Each has its own pulse. The left hand never steers the
   blade, and on the hilt it is not the game's block while this is on.
 - `block_selftest` checks these rules, and how far apart the blades are.
-- **Known problem: do not use it.** It found 11 of 18 attacks as blocks or soft parries, but
-  giving them to the game as hits of kind 1 does not block them. Of the 11, 9 did 10 damage
-  and 2 did 5. The 7 that it left alone did 5.
+- At first, the mod gave these attacks to the game as hits of kind 1. That does not block
+  them: of 11, 9 did 10 damage and 2 did 5. The 7 that it left alone did 5. Now it skips the
+  game's sword hit, and for the same weapon for 0.2 s after that.
+- **Known problem: it still does not stop the damage.** After 5 of the 6 that it found, Jin
+  still lost health. The sword hit was not called again, so there seems to be a second way
+  to hit him. The sixth came right after a hit on the attacker, so it proves nothing.
 
 ### Other changes
 

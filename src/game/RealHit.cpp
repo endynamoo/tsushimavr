@@ -323,7 +323,7 @@ uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* par
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
-          const float from[3], const float to[3], const float hilt[3]) {
+          const float from[3], const float to[3], const float hilt[3], const float tip[3]) {
     uintptr_t parts = 0;
     const uintptr_t vtable = g_base + kPersonVtable;
     const uintptr_t target = PersonIn(jin, ray, &parts);
@@ -336,6 +336,21 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     if (!(Health(target) > 0.0f)) {
         Why("no health", target, vtable);
+        return false;
+    }
+    float deep = 0.0f, length = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        deep += (tip[k] - ray.at[k]) * (tip[k] - hilt[k]);
+        length += (tip[k] - hilt[k]) * (tip[k] - hilt[k]);
+    }
+    deep /= std::fmax(1.0f, std::sqrt(length));
+    if (!g_swing.MayHit(deep)) {
+        static ULONGLONG logged = 0;
+        if (GetTickCount64() - logged >= 500) {
+            logged = GetTickCount64();
+            Log("real hit: none, only a poke (%.0f cm forward, %.0f cm deep)", g_swing.travel(),
+                deep);
+        }
         return false;
     }
     groundray::BladeHit between;
@@ -409,9 +424,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     g_followed = target;
     g_before = Health(target);
     g_followTick = GetTickCount64();
-    Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f",
+    Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
+        "%s (%.0f cm forward, %.0f cm deep)",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
-        g_swing.speed(point), hit.amount);
+        g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
+        g_swing.travel(), deep);
     if (!MakeHit(hit)) {
         return false;
     }
@@ -517,7 +534,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 groundray::CastBlade(rays[i].from, rays[i].to, ignore, &ray)) {
                 const int point = i < 3 * swing::kReach ? rays[i].point
                                                         : swing::Nearest(world, ray.at);
-                hit = Meet(jin, ignore, ray, point, g_last[point], world[point], world[0]);
+                hit = Meet(jin, ignore, ray, point, g_last[point], world[point], world[0],
+                           world[swing::kPoints - 1]);
             }
         }
         LARGE_INTEGER done{};

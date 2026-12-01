@@ -16,6 +16,11 @@ inline constexpr int kPoints = 9;         // along the blade, the tip last
 inline constexpr float kStart = 300.0f;   // cm/s at the tip: a swing starts
 inline constexpr float kEnd = 120.0f;     // and ends, so that the next one can hit again
 inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less is no hit
+// The tip moves at most 45 degrees from where the blade points, or from the way back: a
+// thrust, and not a cut. It only counts after this much forward, and this deep.
+inline constexpr float kAlong = 0.7071f;
+inline constexpr float kThrust = 30.0f;  // cm
+inline constexpr float kDeep = 15.0f;    // cm of the drawn blade past where it goes in
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
 inline constexpr float kFastest = 6000.0f;  // cm/s: more is a jump, and not a swing
@@ -29,6 +34,15 @@ public:
     // How fast a point of the blade moves (cm/s).
     float speed(int point) const {
         return point >= 0 && point < kPoints ? speed_[point] : 0.0f;
+    }
+
+    bool thrust() const { return thrust_; }
+    float travel() const { return travel_; }  // cm forward in this thrust
+
+    // Cuts always may. A poke may not, and nor may pulling it back out. `deep` is how much of
+    // the drawn blade is past the place where it met someone (cm).
+    bool MayHit(float deep) const {
+        return !thrust_ || (travel_ >= kThrust && deep >= kDeep);
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the
@@ -62,6 +76,8 @@ public:
             if (since_ > kStill) {
                 std::memset(speed_, 0, sizeof(speed_));
                 active_ = false;
+                thrust_ = false;
+                travel_ = 0.0f;
             }
             return;
         }
@@ -75,6 +91,15 @@ public:
         for (int i = 0; i < kPoints; ++i) {
             speed_[i] = moved[i] / time;
         }
+        float along = 0.0f, size = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            const float way = points[kPoints - 1][k] - points[0][k];
+            along += (points[kPoints - 1][k] - last_[kPoints - 1][k]) * way;
+            size += way * way;
+        }
+        along = size > 1.0f ? along / std::sqrt(size) : 0.0f;
+        thrust_ = std::fabs(along) >= kAlong * moved[kPoints - 1];
+        travel_ = thrust_ && along > 0.0f ? travel_ + along : 0.0f;
         Keep(points);
         const float tip = speed_[kPoints - 1];
         if (!active_ && tip >= kStart) {
@@ -109,6 +134,8 @@ public:
         active_ = false;
         since_ = 0.0f;
         targets_ = 0;
+        thrust_ = false;
+        travel_ = 0.0f;
         std::memset(speed_, 0, sizeof(speed_));
     }
 
@@ -121,6 +148,8 @@ private:
 
     bool known_ = false;
     bool active_ = false;
+    bool thrust_ = false;
+    float travel_ = 0.0f;
     uint32_t number_ = 0;
     float since_ = 0.0f;  // s since last_
     float last_[kPoints][3] = {};

@@ -834,6 +834,9 @@ camera update.
   while the 7 that it left alone did 5 [live]. Its id is -1, which skips the check for a hit
   that was already made [static]. That is probably why it can count twice. The earlier ones
   without damage were probably because the player held LG.
+- **There seems to be a second way to hit:** the mod then skipped `+0x8750A0` for 6 attacks on
+  Jin. After 5 of them, he still lost health once, and it was not called for the same weapon
+  in the 0.2 s after [live].
 
 ### A sword's request, as `+0x8750A0` builds it
 

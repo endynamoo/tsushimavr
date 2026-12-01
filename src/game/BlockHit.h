@@ -1,8 +1,7 @@
 #pragma once
 
-// Physical blocks: an enemy's hit on Jin, met by the real blade, is given to the game as the
-// other kind of hit, which seems to be its own blocked one. See "Physical blocks" in
-// RE-NOTES.md.
+// Physical blocks: when the real blade meets an enemy's attack on Jin, the game is never
+// asked for its hit. See "Kind 1 is not a block" in RE-NOTES.md for what did not work.
 
 #include <cstdint>
 

@@ -90,12 +90,13 @@ setting:
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
+| How close to the blade's line a thrust is, how far forward it has to go, and how deep | `kAlong`, `kThrust` and `kDeep` in `Swing.h` | 45 degrees, 30 and 15 cm | not confirmed |
 | Physical blocks (they do not work yet) | `physical_blocks.txt` turns it on | off | on or off |
 | Degrees from a right angle for a perfect parry, a soft one and a block | `kPerfect`, `kSoft` and `kBlock` in `BladeBlock.h` | 10, 25 and 45 | the player's own |
-| How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 25 cm and 0.25 s | not confirmed |
+| How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 40 cm and 0.25 s | not confirmed |
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
 | How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 90 and 20 cm | confirmed in the headset |
-| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | pokes still hit: only a deep thrust should |
+| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | pokes still hit, as cuts |
 | Empty hands stop at Jin's body, each other, the hilt and the scabbard | `self_touch.txt` turns it on | off | on or off |
 | How thick his torso, head, thighs and shins are for that (radius) | `AddBody` in `CameraProbe.cpp` | 10, 8, 8 and 5.5 cm | estimates |
 | How thick his other arm and palm, the hilt and the scabbard are (radius) | `KeepOthers` in `CameraProbe.cpp` | 5, 4, 1.3, 1.2 and 2.3 cm | estimates |

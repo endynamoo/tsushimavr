@@ -340,7 +340,7 @@ second, with no restart. Delete a file to return to the default.
 | `stereo_on.txt` | Stereo 3D |
 | `room_scale.txt` | Jin follows your steps |
 | `hand_touch.txt` | Jin's hands stop at solid things |
-| `physical_blocks.txt` | Unfinished: do not use it. It can double the damage |
+| `physical_blocks.txt` | Unfinished: it finds blocks, but does not stop the damage |
 | `real_hits.txt` | Real swings of the katana hit enemies |
 | `self_touch.txt` | Stop empty hands at Jin's body, each other, the hilt and the scabbard |
 | `no_touch_haptics.txt` | No buzz when a hand is near or touches something |
