@@ -4,6 +4,7 @@
 
 #include "game/CameraMath.h"
 #include "render/GlowMath.h"
+#include "render/SparkMath.h"
 
 struct ID3D12CommandQueue;
 struct ID3D12DescriptorHeap;
@@ -23,6 +24,7 @@ struct RenderedView {
     uint64_t pair = 0;    // stereo pair number, 0 = mono
     int eye = 0;          // 0 left, 1 right; only meaningful when pair != 0
     glow::Glow scabbard;  // its highlight, where it is in this image
+    sparks::Shown sparks;  // of the last block, where they are in this image
 };
 
 struct Frame {

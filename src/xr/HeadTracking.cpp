@@ -37,6 +37,7 @@
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
 #include "render/Highlight.h"
+#include "render/Sparks.h"
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
@@ -1792,6 +1793,13 @@ bool CreateSwapchain() {
         Log("highlight: NOT available, %s failed (0x%08X)", highlightError.step,
             static_cast<unsigned>(highlightError.result));
     }
+    sparks::Error sparksError;  // the same: only the sparks of a block need it
+    if (sparks::Initialize(g_device, g_swapchainFormat, &sparksError)) {
+        Log("sparks: ready");
+    } else {
+        Log("sparks: NOT available, %s failed (0x%08X)", sparksError.step,
+            static_cast<unsigned>(sparksError.result));
+    }
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     createInfo.usageFlags =
@@ -2208,6 +2216,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             const capture::RenderedView& shown = g_frames[stereo ? eye : 1].view;
             if (shown.vr) {
                 highlight::Draw(g_list, shown.scabbard);
+                sparks::Draw(g_list, shown.sparks);
             }
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};

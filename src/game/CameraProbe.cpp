@@ -55,6 +55,7 @@
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
 #include "game/RealHit.h"
+#include "game/Recoil.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
@@ -492,6 +493,7 @@ std::atomic<float> g_swordLevel{nativedraw::kLevel};  // its second number, cm
 std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
+std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
@@ -2074,13 +2076,12 @@ float StopAtSelf(int side, uintptr_t joints, float control, float anchored,
     return buzz;
 }
 
-// Where the drawn blade is, for real hits. After everything that moves it.
-void ShowBlade(uintptr_t job, uintptr_t joints, bool held) {
-    float root[16]{}, sword[16]{};
+// Where the drawn blade is, for real hits and blocks. `sword` is after everything that
+// moves it but KickBlade, or null.
+void ShowBlade(uintptr_t job, const float* sword) {
+    float root[16]{};
     float model[swing::kPoints][3], world[swing::kPoints][3];
-    if (!held || !ReadFloats(job, root, 16) ||
-        !ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) ||
-        !nativesword::Rigid(sword)) {
+    if (!sword || !ReadFloats(job, root, 16) || !nativesword::Rigid(sword)) {
         realhit::SetBlade(nullptr, nullptr);
         return;
     }
@@ -2959,6 +2960,55 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     }
 }
 
+// Pushes the drawn blade when it meets an attack. Only what is shown: real hits and blocks
+// use the blade from before this (ShowBlade), so that the push itself is no swing.
+void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
+    static std::mutex mutex;
+    static recoil::Recoil push;
+    static LARGE_INTEGER lastTime{};
+    static uint32_t seen = 0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    lastTime = time;
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const uint32_t sword = nativesword::kProps[0];
+    float root[16]{}, joint[16]{}, world[16]{}, model[16]{}, turn[3]{};
+    blockhit::Met met;
+    float age = 0.0f;
+    const bool any = blockhit::Last(&met, &age);
+    const bool fresh = any && met.number != seen;
+    seen = any ? met.number : seen;
+    if (!held || !g_blockEffects.load(std::memory_order_relaxed) ||
+        !ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
+        !ReadFloats(joints + sword * 0x40, joint, 16) || !nativesword::Rigid(joint)) {
+        push = recoil::Recoil();
+        return;
+    }
+    nativedraw::Compose(joint, root, world);
+    float kicked = 0.0f;
+    if (fresh && age < 0.2f) {
+        kicked = recoil::AngleFor(met.guard, met.twoHands);
+        const bool pushed = push.Push(world + 8, met.move, kicked);
+        Log("block: the blade is pushed up to %.0f deg%s", kicked * 57.2957795f,
+            pushed ? "" : ", but not this way");
+    }
+    if (!push.Update(dt, turn)) {
+        return;
+    }
+    recoil::Apply(turn,
+                  g_anchors.load(std::memory_order_relaxed)
+                      ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
+                      : nativeweight::kPivot[2],
+                  world);
+    if (nativesword::Carry(world, root, kIdentity, model)) {
+        WriteJoint(joints, sword, model);
+    }
+}
+
 // Lets a scabbard that his left hand holds trail a little, with the sword if that is in
 // it. Only what is shown. Not while the sword goes out or in, or is about to go in.
 void WeighScabbard(uintptr_t job, uintptr_t joints, const HandFrame& frame,
@@ -3638,15 +3688,20 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         PullItems(job, joints, draw.state);
     }
     if (draw.state == nativedraw::State::Held) {
-        WeighBlade(job, joints, frame, draw);  // the last change to the sword
+        WeighBlade(job, joints, frame, draw);
     }
+    float unpushed[16]{};
+    const bool bladeHeld =
+        draw.state == nativedraw::State::Held &&
+        ReadFloats(joints + nativesword::kProps[0] * 0x40, unpushed, 16);
+    KickBlade(job, joints, bladeHeld);  // the last change to the sword
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
     LightScabbard(job, joints, draw);
     PoseFingers(joints, count, draw);
     BendFingers(job, joints, count, draw);
     KeepOthers(joints, count, draw);
-    ShowBlade(job, joints, draw.state == nativedraw::State::Held);
+    ShowBlade(job, bladeHeld ? unpushed : nullptr);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -4235,6 +4290,33 @@ void OnSetPose(SafetyHookContext& ctx) {
                 }
             }
             glow::Project(line, t_pose, tangents[0], tangents[1], &rendered.scabbard);
+
+            blockhit::Met met;
+            float age = 0.0f;
+            sparks::Burst burst;
+            if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age)) {
+                // Away from the attack, and up.
+                float speed = 0.0f;
+                for (float v : met.move) {
+                    speed += v * v;
+                }
+                speed = std::sqrt(speed);
+                for (int k = 0; k < 3; ++k) {
+                    burst.at[k] = met.at[k];
+                    burst.away[k] = (speed > 1.0f ? -met.move[k] / speed : 0.0f) +
+                                    (k == 2 ? 0.6f : 0.0f);
+                }
+                burst.power = met.guard == blade::Guard::Perfect ? 1.0f
+                              : met.guard == blade::Guard::Soft  ? 0.8f
+                                                                 : 0.6f;
+                burst.seed = met.number;
+            }
+            static std::mutex sparksMutex;
+            static sparks::ForPair forPair;
+            std::lock_guard sparksLock(sparksMutex);
+            forPair.Update(rendered.pair, burst, age);
+            sparks::Project(forPair.burst(), forPair.age(), t_pose, tangents[0], tangents[1],
+                            &rendered.sparks);
         }
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
@@ -5987,6 +6069,10 @@ void ControlThread() {
                 Log("weight: %.2f", weight);
             }
         }
+        // no_block_effects.txt: no sparks, and no push, when the blade meets an attack.
+        g_blockEffects.store(GetFileAttributesW((g_dir + L"no_block_effects.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES,
+                             std::memory_order_relaxed);
         // no_highlight.txt never lights up the scabbard.
         const bool highlightOn = GetFileAttributesW((g_dir + L"no_highlight.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES;

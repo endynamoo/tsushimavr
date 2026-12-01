@@ -49,6 +49,8 @@ struct Crossing {
     float off = 90.0f;        // degrees from a right angle to the attack
     float blades = 90.0f;     // the same for the two blades; 90 is side by side
     float along = 0.0f;       // where on the first blade: 0 its hilt, 1 its tip
+    float at[3] = {};         // in the middle between their nearest places
+    float move[3] = {};       // how the first blade moves there (cm/s), or 0
 };
 
 // How far a blade is from a right angle to a move (degrees), or 90 if either is unreadable.
@@ -150,6 +152,7 @@ inline Crossing Cross(const float a0[3], const float a1[3], const float b0[3],
     for (int k = 0; k < 3; ++k) {
         const float apart = w[k] + u[k] * s - v[k] * t;
         size += apart * apart;
+        out.at[k] = 0.5f * (a0[k] + u[k] * s + b0[k] + v[k] * t);
     }
     out.distance = std::sqrt(size);
     const float cosine = std::fmin(1.0f, std::fabs(b) / std::sqrt(a * c));
@@ -169,6 +172,9 @@ inline Crossing Cross(const Motion& motion, const float a0[3], const float a1[3]
     }
     if (out.distance < 1.0e8f && motion.At(out.along * std::sqrt(length), move)) {
         speed = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]);
+        for (int k = 0; k < 3; ++k) {
+            out.move[k] = move[k];
+        }
         if (speed >= kMoving) {
             out.off = OffMove(move, b0, b1);
         }
@@ -206,6 +212,20 @@ public:
         return best;
     }
 
+    // Where the angle was best in that time, of the places near enough to meet.
+    Crossing Best(double now) const {
+        Crossing best;
+        for (int i = 0; i < count_; ++i) {
+            const int at = (next_ - i + kSamples) % kSamples;
+            const double age = now - time_[at];
+            if (age >= 0.0 && age <= kRecent && crossing_[at].distance <= kNear &&
+                crossing_[at].off < best.off) {
+                best = crossing_[at];
+            }
+        }
+        return best;
+    }
+
     void Clear() { count_ = 0; }
 
 private:
@@ -217,10 +237,23 @@ private:
     int count_ = 0;
 };
 
-// What the player's blade makes of an attack now.
+// What the player's blade makes of an attack now. If the angle is wrong where they were
+// nearest, but was right just before, that is a block. It is never a parry.
 inline Guard Meet(const Recent& recent, double now, bool twoHands, Crossing* at) {
     *at = recent.Nearest(now);
-    return at->distance <= kNear ? Classify(at->off, twoHands) : Guard::None;
+    if (!(at->distance <= kNear)) {
+        return Guard::None;
+    }
+    const Guard guard = Classify(at->off, twoHands);
+    if (guard != Guard::None) {
+        return guard;
+    }
+    const Crossing best = recent.Best(now);
+    if (Classify(best.off, twoHands) == Guard::None) {
+        return Guard::None;
+    }
+    *at = best;
+    return Guard::Block;
 }
 
 // After an attack was met, the rest of it is too: it asks for its hit many times. The

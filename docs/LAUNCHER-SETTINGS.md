@@ -90,9 +90,12 @@ setting:
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
-| How close to the blade's line a thrust is, how far forward it has to go, and how deep | `kAlong`, `kThrust` and `kDeep` in `Swing.h` | 45 degrees, 30 and 15 cm | 3 times as much (90 and 45 cm) is wanted |
-| Physical blocks (no sparks or reactions yet) | `physical_blocks.txt` turns it on | off | on or off |
-| How far the tip and the hand move before a cut counts | `kCut` and `kHand` in `Swing.h` | 60 and 15 cm | twice as much is wanted |
+| How close to the blade's line a thrust is, how far forward it has to go, and how deep | `kAlong`, `kThrust` and `kDeep` in `Swing.h` | 45 degrees, 90 and 45 cm | confirmed in the headset |
+| Sparks and a push when the blade blocks | `no_block_effects.txt` turns them off | on | on or off |
+| How far a block, a soft parry and a perfect parry push the blade, and with both hands | `AngleFor` and `kBothHands` in `Recoil.h` | 18, 12 and 5 degrees, and 0.6 of that | confirmed in the headset |
+| How many sparks there are, how fast and how long, and how big the flash is | `kSparks`, `kSlowest`, `kFastest`, `kLongest` and `kFlash` in `SparkMath.h` | 48, 2.5 to 9 m/s, 0.6 s and 26 cm | confirmed in the headset |
+| Physical blocks (the enemies do not react yet) | `physical_blocks.txt` turns it on | off | on or off |
+| How far the tip and the hand move before a cut counts | `kCut` and `kHand` in `Swing.h` | 120 and 30 cm | confirmed in the headset |
 | How long before the same enemy can be hit again | `kAgain` in `Swing.h` | 0.4 s | not confirmed |
 | How slow the enemy's blade is when only the angle between the blades counts | `kMoving` in `BladeBlock.h` | 100 cm/s | not confirmed |
 | How long a met attack stays blocked, and its attacker is not hit | `kCover` and `kClash` in `BladeBlock.h` | 0.2 and 0.4 s | not confirmed |
@@ -100,7 +103,7 @@ setting:
 | How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 60 cm and 0.25 s | blocks trigger now |
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
 | How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 90 and 20 cm | confirmed in the headset |
-| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | shaking still hits |
+| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | confirmed in the headset, with the limits for cuts and thrusts |
 | Empty hands stop at Jin's body, each other, the hilt and the scabbard | `self_touch.txt` turns it on | off | on or off |
 | How thick his torso, head, thighs and shins are for that (radius) | `AddBody` in `CameraProbe.cpp` | 10, 8, 8 and 5.5 cm | estimates |
 | How thick his other arm and palm, the hilt and the scabbard are (radius) | `KeepOthers` in `CameraProbe.cpp` | 5, 4, 1.3, 1.2 and 2.3 cm | estimates |

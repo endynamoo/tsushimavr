@@ -36,6 +36,7 @@ add_library(tsushimavr SHARED
     src/platform/Probe.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
+    src/render/Sparks.cpp
     src/render/PoseTrace.cpp
     src/platform/MemoryScan.cpp
     src/platform/PageGuard.cpp
@@ -373,6 +374,19 @@ add_executable(swing_selftest tests/swing_selftest.cpp)
 target_include_directories(swing_selftest PRIVATE src)
 target_compile_options(swing_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(swing_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the sparks of a block, drawn on the software device. Run:
+#   build\bin\sparks_selftest.exe
+add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp)
+target_include_directories(sparks_selftest PRIVATE src)
+target_compile_definitions(sparks_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(sparks_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(sparks_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(sparks_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

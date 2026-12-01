@@ -167,10 +167,10 @@ void TestThrust() {
         b.Move(forward, 4, images);
         Check("thrust: a poke is a thrust", b.swing.active() && b.swing.thrust());
         Check("thrust: 20 cm is only a poke, however deep", !b.swing.MayHit(80.0f));
-        b.Move(forward, 4, images);
-        Check("thrust: how far it went", std::fabs(b.swing.travel() - 40.0f) < 0.5f);
-        Check("thrust: far enough and deep enough", b.swing.MayHit(15.1f));
-        Check("thrust: not deep enough", !b.swing.MayHit(14.9f) && !b.swing.MayHit(-60.0f) &&
+        b.Move(forward, 16, images);
+        Check("thrust: how far it went", std::fabs(b.swing.travel() - 100.0f) < 0.5f);
+        Check("thrust: far enough and deep enough", b.swing.MayHit(45.1f));
+        Check("thrust: not deep enough", !b.swing.MayHit(44.9f) && !b.swing.MayHit(-60.0f) &&
                                              !b.swing.MayHit(kNan));
         b.Move(back, 4, images);
         Check("thrust: not when it is pulled out",
@@ -179,12 +179,12 @@ void TestThrust() {
         b.Move(forward, 4, images);
         Check("thrust: the next one starts again", !b.swing.MayHit(80.0f));
     }
-    Straightly edge;  // just before 30 cm, and just after
+    Straightly edge;  // just before 90 cm, and just after
     edge.Move(none, 4);
-    edge.Move(forward, 5);
-    Check("thrust: not at 25 cm", !edge.swing.MayHit(20.0f));
+    edge.Move(forward, 17);
+    Check("thrust: not at 85 cm", !edge.swing.MayHit(50.0f));
     edge.Move(forward, 2);
-    Check("thrust: at 35 cm", edge.swing.MayHit(20.0f));
+    Check("thrust: at 95 cm", edge.swing.MayHit(50.0f));
     // Some to the side is still a thrust. More to the side than forward is a cut.
     for (const float turn : {0.0f, 30.0f, 44.0f, 46.0f, 60.0f, 90.0f}) {
         for (const float way : {1.0f, -1.0f}) {
@@ -201,11 +201,11 @@ void TestThrust() {
             b.Move(move, 4);
             Check("cut: so is 35 cm", std::fabs(b.swing.swept() - 35.0f) < 0.1f &&
                                           !b.swing.MayHit(-60.0f));
-            b.Move(move, 4);
-            Check("cut: and 55 cm", std::fabs(b.swing.swept() - 55.0f) < 0.1f &&
-                                        !b.swing.MayHit(-60.0f));
+            b.Move(move, 16);
+            Check("cut: and 115 cm", std::fabs(b.swing.swept() - 115.0f) < 0.1f &&
+                                         !b.swing.MayHit(-60.0f));
             b.Move(move, 2);
-            Check("cut: 65 cm may hit, with the long reach too, and a thrust may not",
+            Check("cut: 125 cm may hit, with the long reach too, and a thrust may not",
                   b.swing.MayHit(-60.0f) == (turn > 45.0f));
         }
     }
@@ -216,12 +216,12 @@ void TestThrust() {
     bool cut = true;
     for (int i = 1; i <= 40; ++i) {  // 8.9 cm an update, and the swing starts at the second
         slash.Move(800.0f, 1);
-        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f) == (i >= 8);
+        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f) == (i >= 16);
     }
-    Check("cut: a slash is one, from 60 cm on", cut);
+    Check("cut: a slash is one, from 120 cm on", cut);
     slash.Move(0.0f, 12);
-    slash.Move(-800.0f, 7);
-    Check("cut: the swing back needs its own 60 cm",
+    slash.Move(-800.0f, 15);
+    Check("cut: the swing back needs its own 120 cm",
           slash.swing.active() && !slash.swing.MayHit(0.0f));
     slash.Move(-800.0f, 1);
     Check("cut: and then it may", slash.swing.MayHit(0.0f));
@@ -237,11 +237,11 @@ void TestThrust() {
     // After a rest, or when it is put away, the way before it does not count.
     Straightly rest;
     rest.Move(none, 4);
-    rest.Move(forward, 5);
+    rest.Move(forward, 17);
     rest.Move(none, 12);
     Check("thrust: a rest ends it", rest.swing.travel() == 0.0f && !rest.swing.thrust());
     rest.Move(forward, 3);
-    Check("thrust: 25 and 15 cm with a rest in between are two pokes",
+    Check("thrust: 85 and 15 cm with a rest in between are two pokes",
           !rest.swing.MayHit(80.0f));
     rest.Move(forward, 5);
     rest.swing.Stop();
@@ -279,15 +279,15 @@ void TestShake() {
     // The wrist, far enough for one cut: it needs the hand.
     Blade wrist;
     wrist.Move(0.0f, 4);
-    wrist.Move(900.0f, 9);
-    Check("shake: 70 cm by the wrist alone is not a cut",
-          wrist.swing.swept() > 65.0f && wrist.swing.hand() < 10.0f &&
+    wrist.Move(900.0f, 18);
+    Check("shake: 140 cm by the wrist alone is not a cut",
+          wrist.swing.swept() > 135.0f && wrist.swing.hand() < 10.0f &&
               !wrist.swing.MayHit(0.0f));
     Blade arm;
     arm.arm = 45.0f;
     arm.Move(0.0f, 4);
-    arm.Move(900.0f, 9);
-    Check("shake: with the arm it is one", arm.swing.hand() > 15.0f && arm.swing.MayHit(0.0f));
+    arm.Move(900.0f, 18);
+    Check("shake: with the arm it is one", arm.swing.hand() > 30.0f && arm.swing.MayHit(0.0f));
     // All the way round is still one stroke, and it keeps how far it got.
     Blade round;
     round.arm = 45.0f;
@@ -334,7 +334,7 @@ void TestShake() {
         const float first[3] = {0.0f, 900.0f, 0.0f};
         const float then[3] = {0.0f, 900.0f * std::cos(r), 900.0f * std::sin(r)};
         Straightly b;
-        b.Move(first, 8);
+        b.Move(first, 14);
         b.Move(then, 1);
         Check("shake: a turn of more than 90 degrees is a new stroke",
               b.swing.active() && b.swing.number() == (turn < 90.0f ? 1u : 2u) &&
