@@ -151,8 +151,9 @@ runtimes are untested):
 
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
-- Grab anchors. The first ones, for both hands on the hilt (`anchors.txt`), are off by
-  default. The scabbard and other things come next.
+- Grab anchors (`anchors.txt`, off by default), for both hands on the hilt and the left
+  hand on the scabbard. The scabbard is not centred in the hand yet. Dying with the sword
+  in the hand and the scabbard on the ground loses both until a fast travel.
 - Fingers that close on things, rest on surfaces and touch each other. A first version
   (`fingers.txt`) is off by default: it looks unnatural, reacts too late, and lets fingers
   go through each other. It needs grab anchors and an open hand as its default pose.

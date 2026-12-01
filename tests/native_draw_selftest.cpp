@@ -1913,6 +1913,145 @@ void TestLeftAtHilt() {
     Check("at the hilt: not while it is stored", p.out.hold[0]);
 }
 
+float Apart(const float a[3], const float b[3]) {
+    return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+// The biggest difference between two joints' directions.
+float Turned(const float a[16], const float b[16]) {
+    return std::fmax(Apart(a, b), std::fmax(Apart(a + 4, b + 4), Apart(a + 8, b + 8)));
+}
+
+void TestHoldHand() {
+    float hand[16];
+    HoldHand(0.0f, 0.0f, hand);
+    // As it was recorded, all three directions.
+    const float recorded[16] = {-0.42f, 0.67f, -0.61f, 0, -0.90f, -0.39f, 0.19f, 0,
+                                -0.11f, 0.63f, 0.77f,  0, 7.66f,  -6.43f, 20.86f, 1};
+    Check("hold hand: as recorded",
+          Turned(hand, recorded) < 0.03f && Apart(hand + 12, recorded + 12) < 0.01f);
+    for (float turn = -3.0f; turn <= 3.0f; turn += 0.5f) {
+        HoldHand(5.0f, turn, hand);
+        Check("hold hand: rigid", tsv::nativesword::Rigid(hand));
+        Check("hold hand: asks for its own turn", Near(HoldTurn(hand, 9.0f), turn, 0.01f));
+        Check("hold hand: only around it and along it",
+              Near(hand[14], 25.86f) && Near(std::hypot(hand[12], hand[13]),
+                                             std::hypot(7.66f, 6.43f)) &&
+                  Near(hand[10], 0.77f, 0.02f));
+    }
+    Check("hold hand: along it, the usual turn", HoldTurn(kHomeJoint, 2.0f) != 2.0f);
+    const float flat[16] = {0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Check("hold hand: says nothing, the usual turn", HoldTurn(flat, 2.0f) == 2.0f);
+    Check("hold slide: limits", HoldSlide(-50.0f) == kHoldLow && HoldSlide(90.0f) == kHoldHigh &&
+                                    Near(HoldSlide(23.86f), 3.0f) &&
+                                    HoldSlide(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+}
+
+// The sword in his hand or not, and the left hand takes the scabbard, some way off.
+void TestScabbardAnchor() {
+    for (const bool empty : {false, true}) {
+        Player p;
+        p.in.anchors = true;
+        if (empty) {
+            DrawIt(&p);
+        }
+        p.yaw = 0.4f;
+        p.pitch = -0.3f;
+        p.in.at[0][0] += 8.0f;
+        p.in.at[0][2] += 6.0f;
+        p.Run(50);
+        Check("anchor: not before", p.out.leftShare == 0.0f);
+        p.in.grip[0] = true;
+        p.Once();
+        Check("anchor: taken", p.out.hold[0] && p.out.leftShare < 0.1f && p.out.back < 0.01f);
+        const float slide = p.out.leftSlide, turn = p.out.leftTurn;
+        Check("anchor: where it was taken", Near(slide, 16.0f - kHoldWrist[2], 0.01f));
+        p.Run(300);
+        Check("anchor: on the hip, only his hand moves",
+              p.out.leftShare == 1.0f && p.out.back < 0.01f && p.out.leftGap > 3.0f);
+        float own[16], on[16];
+        HoldHand(slide, turn, own);
+        Compose(own, p.out.scabbard, on);
+        Check("anchor: in the game's grip", Turned(on, p.out.leftHand) < 0.001f &&
+                                                Apart(on + 12, p.out.leftHand + 12) < 0.01f);
+        const float gap = p.out.leftGap;
+        float jump = 0.0f, last[3] = {p.out.scabbard[12], p.out.scabbard[13],
+                                      p.out.scabbard[14]};
+        const auto watch = [&] {
+            p.Once();
+            jump = std::fmax(jump, Apart(p.out.scabbard + 12, last));
+            std::memcpy(last, p.out.scabbard + 12, sizeof(last));
+            Check("anchor: the drawn wrist is where the scabbard expects it",
+                  Apart(p.out.leftWrist, p.out.leftHand + 12) < 0.01f);
+        };
+        for (int i = 0; i < 60; ++i) {
+            p.in.at[0][0] += 0.5f;
+            watch();
+        }
+        for (int i = 0; i < 60; ++i) {
+            watch();
+        }
+        Check("anchor: never a jump", jump < 3.5f);
+        Check("anchor: the same place and turn while it is held",
+              p.out.leftSlide == slide && p.out.leftTurn == turn);
+        if (empty) {
+            Check("anchor: empty, both come to the player's hand",
+                  p.out.leftGap < 0.05f && Turned(p.out.leftHand, p.in.leftHand) < 0.01f);
+        } else {
+            Check("anchor: not with the sword in it", Near(p.out.leftGap, gap, 0.01f));
+        }
+        p.in.grip[0] = false;
+        p.Once();
+        const float from[3] = {p.out.leftHand[12], p.out.leftHand[13], p.out.leftHand[14]};
+        Check("anchor: lets go", !p.out.hold[0] && p.out.leftShare > 0.8f);
+        p.Run(100);
+        Check("anchor: his hand does not go back with the scabbard",
+              Apart(p.out.leftHand + 12, from) < 0.01f);
+        p.Run(300);
+        Check("anchor: and is the player's again", p.out.leftShare == 0.0f);
+    }
+    Player off;  // without anchors, nothing changes
+    off.in.grip[0] = true;
+    off.Run(400);
+    Check("anchor: off", off.out.hold[0] && off.out.leftShare == 0.0f &&
+                             Apart(off.out.leftWrist, off.in.at[0]) < 0.01f);
+}
+
+// Picked up after a bad grip and a death, it is always in the game's grip.
+void TestScabbardPickUp() {
+    for (const bool turned : {false, true}) {
+        Player p;
+        p.in.anchors = true;
+        p.in.turned = turned;
+        DrawIt(&p);
+        p.in.at[0][0] = (turned ? -kGrab[0][0] : kGrab[0][0]) + 15.0f;  // an odd grip
+        p.in.at[0][1] = turned ? -kGrab[0][1] : kGrab[0][1];
+        p.yaw = 1.2f;
+        p.in.grip[0] = true;
+        p.Run(50);
+        Check("pick up: held", p.out.hold[0]);
+        p.in.at[0][0] += 60.0f;
+        p.Run(20);
+        p.in.grip[0] = false;
+        p.Run(50);
+        Check("pick up: dropped", p.out.scabbardDropped);
+        p.in.drawn = -1;  // a death
+        p.Run(50);
+        p.in.drawn = 1;
+        p.Run(50);
+        Check("pick up: still dropped", p.out.scabbardDropped);
+        p.in.canPickScabbard = true;
+        p.in.grip[0] = true;
+        p.Run(250);
+        float own[16], on[16];
+        HoldHand(0.0f, turned ? 3.1415927f : 0.0f, own);
+        Compose(own, p.out.scabbard, on);
+        Check("pick up: in the game's grip, at the player's hand",
+              p.out.hold[0] && Apart(on + 12, p.in.at[0]) < 0.05f &&
+                  Turned(on, p.in.leftHand) < 0.01f);
+    }
+}
+
 void TestPutAwayWait() {
     const float dt = 1.0f / 72.0f;
     PutAwayWait wait;
@@ -2206,6 +2345,9 @@ int main() {
     TestDropScabbard();
     TestAim();
     TestPullBack();
+    TestHoldHand();
+    TestScabbardAnchor();
+    TestScabbardPickUp();
     TestLeftAtHilt();
     TestPutAwayWait();
     TestOneHand();

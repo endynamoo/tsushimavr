@@ -38,11 +38,20 @@ has releases.
     change, so the hand goes with its weight as well.
   - Its grip turns around the hilt with the player's hand, and keeps its tilt. From one
     side only, the wrist had to bend too far.
-  - LG pressed there does not reach the game, so the game does not block. This is to wait
-    for physical blocks and parries, so it will be turned off until then.
+  - LG still makes the game block there. `kPhysicalBlocks` turns that off, and is off
+    itself until there are physical blocks and parries.
 - **A lighter blade:** 30% less weight, and 40% less again with both hands on the hilt. A
   weight setting of 1 is the new normal.
-- **Known problem:** the scabbard has no anchor yet, and the fingers do not use these ones.
+- **The left hand on the scabbard** (with `anchors.txt`): the drawn hand glides into the
+  game's own grip, and goes with the scabbard as that turns in a draw. With the sword out
+  and the scabbard off the hip, both then glide to the player's hand. A scabbard that is
+  picked up is always in that grip, and not in one from before.
+- **Known problems:**
+  - The scabbard is held where it was grabbed, and with the sword in it, away from the
+    player's hand. It should always be centred in the hand. It also has no weight.
+  - After dying with the sword in the hand and the scabbard on the ground, both are gone
+    until a fast travel.
+  - The fingers do not use these anchors.
 
 ### Hands that touch things
 

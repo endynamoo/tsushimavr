@@ -734,9 +734,13 @@ X, Y and Z there.
 - **Left hand on the sword, for two hands:** wrist at (5.97, -3.13, -15.91), X (-.73, .07,
   .68), Y (.21, .97, .12), Z (-.65, .24, -.72), in 208 samples. Its fingers are at Z -15.1 to
   -9.2.
-- **Left hand on the scabbard:** not settled. Near joint 592 with the sword put away, the
-  wrist was at (7.66, -6.43, 20.86) in 115 samples, and (4.24, -4.57, 9.35) in 226,
-  probably while riding. What it holds in the second is not known.
+- **Left hand on the scabbard (joint 592, the sword put away):** wrist at (7.66, -6.43,
+  20.86), X (-.42, .67, -.61), Y (-.90, -.39, .19), Z (-.11, .63, .77), in 113 samples, 95%
+  within 0.9 cm and 1.8 degrees. Its fingers are at Z 15.5 to 20.9. The mod uses this one.
+  - Near joint 639 with the sword drawn, the wrist was 2.6 cm from there, and the hand
+    was turned by 21 degrees (39 samples).
+  - Another place near 592, (4.24, -4.57, 9.35), was probably while riding (227 samples).
+    What the hand holds there is not known.
 - **Z 0 of the sword is not the guard.** The fingers reach +5.3. With a ring that followed
   the left hand, the player marked the guard at 8.2 and 8.0 [screen]. The marks of the hilt's
   bottom and the blade's tip were 3.7 and 2.2 cm from the edges of the object's box, which

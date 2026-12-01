@@ -1592,6 +1592,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.asked = xr::StowAsked();
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
     in.aim = g_anchors.load(std::memory_order_relaxed);
+    in.anchors = g_anchors.load(std::memory_order_relaxed);
     in.leftOnHilt = g_leftOnHilt.load(std::memory_order_relaxed);
     const float toHilt = g_leftToHilt.load(std::memory_order_relaxed);
     in.leftToHilt = toHilt <= hilt::LeftHold::kReach ? toHilt : hilt::LeftHold::kNone;
@@ -1762,9 +1763,11 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                      out.state == State::Dropped;
     buttons.scabbard = out.hold[0];
     buttons.handle = out.hold[1];
-    // A left hand on the hilt is not the game's block.
+    // With physical blocks, a left hand on the hilt is not the game's block. Until they
+    // exist, the player wants the game's there.
+    constexpr bool kPhysicalBlocks = false;
     buttons.inReach[0] = out.inReach[0] ||
-                         (out.state == State::Held &&
+                         (kPhysicalBlocks && out.state == State::Held &&
                           (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach));
     buttons.inReach[1] = out.inReach[1];
     buttons.draw = out.pressDraw;
@@ -1787,6 +1790,15 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     const bool changed = out.state != last.state || out.hold[0] != last.hold[0] ||
                          out.hold[1] != last.hold[1];
     const bool holding = out.hold[0] || out.hold[1];
+    static uint64_t leftLogged = 0;
+    if (in.anchors && (out.hold[0] != last.hold[0] ||
+                       (out.hold[0] && in.now - leftLogged >= 1000))) {
+        leftLogged = in.now;
+        Log("anchor: the left hand %s the scabbard, %.1f cm along it, turned %.0f deg, "
+            "the player's %.1f cm away, %.0f cm off the hip",
+            !out.hold[0] ? "LETS GO of" : last.hold[0] ? "holds" : "TAKES", out.leftSlide,
+            out.leftTurn * 57.29578f, out.leftGap, out.back);
+    }
     if (out.redrawing != last.redrawing) {
         Log("draw: the game put the sword away by itself: %s",
             out.redrawing ? "drawing it again" : in.drawn == 1 ? "drawn again" : "gave up");
@@ -1913,7 +1925,8 @@ struct LateArm {
     float control = 0.0f;
     float world[16] = {};  // Jin's root
     nativespine::Torso torso;
-    nativearms::HandTarget target{};
+    nativearms::HandTarget real{};    // the player's
+    nativearms::HandTarget target{};  // and where the drawn one starts from
 };
 
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
@@ -2017,8 +2030,20 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             continue;
         }
         nativearms::HandTarget target = targets[side];
+        if (side == 0 && draw.leftShare > 0.0f && nativesword::Rigid(scabbard)) {
+            float hand[16];  // on the scabbard, or on its way back from it
+            nativedraw::Compose(draw.leftHand, scabbard, hand);
+            nativearms::HandTarget grip{};
+            for (int k = 0; k < 3; ++k) {
+                grip.wrist[k] = hand[12 + k];
+                grip.fingers[k] = hand[k];
+                grip.thumb[k] = -hand[8 + k];
+            }
+            hilt::Glide(grip, draw.leftShare, &target);
+        }
         if (side == 0 && late->waits) {
             late->seen = true;
+            late->real = targets[0];
             late->control = control;
             std::memcpy(late->world, world, sizeof(late->world));
             late->torso = torso;
@@ -2680,10 +2705,10 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         const bool held = draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
                           !pulled && late.control >= 1.0f &&
                           ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
-                          nativedraw::ToLocal(late.target.wrist, sword, wrist);
+                          nativedraw::ToLocal(late.real.wrist, sword, wrist);
         hold.Update(held, xr::GripHeld(0), wrist,
                     g_hiltSlide.load(std::memory_order_relaxed),
-                    held ? hilt::LeftTurnFor(sword, late.target, hold.turn()) : NAN, dt);
+                    held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, dt);
         nativearms::HandTarget target = late.target;
         if (hold.weight() > 0.0f) {
             if (held) {
