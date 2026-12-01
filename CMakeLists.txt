@@ -343,6 +343,17 @@ set_target_properties(finger_pose_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the right hand on the hilt. Run:
+#   build\bin\hilt_anchor_selftest.exe
+add_executable(hilt_anchor_selftest tests/hilt_anchor_selftest.cpp)
+target_include_directories(hilt_anchor_selftest PRIVATE src)
+target_compile_options(hilt_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hilt_anchor_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the scabbard's highlight, drawn on the software device. Run:
 #   build\bin\highlight_selftest.exe
 add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp)

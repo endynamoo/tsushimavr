@@ -720,3 +720,27 @@ bool Ray(world, start, end, filter, hit, normal, object, part, fraction)   +0x59
   moved him 48 cm back. The player saw a wall stop him [screen], probably in that one.
 - With room scale, the camera update and this copy were on the same thread in all 36 log
   lines. In the 60 readings while he rode, it did not move him [live].
+
+## How the game holds the sword (2026-12-01)
+
+From 2,666 samples of the game's own pose, before any edit by the mod [live]. Places
+are in the space of the object's joint, in cm. The directions are the hand joint's own
+X, Y and Z there.
+
+- **Right hand on the sword (joint 637):** wrist at (-3.13, 6.89, -2.98), X (-.01, .64,
+  -.77), Y (-1, -.01, 0), Z (-.01, .77, .64). In 867 of 1,360 samples with the sword
+  drawn, 95% were within 0.44 cm and 3.8 degrees. Its four fingers are round the hilt
+  from Z -1.8 to +5.3. A second grip, in 265 samples, had the wrist at (-3.19, 8.64, 1.32).
+- **Left hand on the sword, for two hands:** wrist at (5.97, -3.13, -15.91), X (-.73, .07,
+  .68), Y (.21, .97, .12), Z (-.65, .24, -.72), in 208 samples. Its fingers are at Z -15.1 to
+  -9.2.
+- **Left hand on the scabbard:** not settled. Near joint 592 with the sword put away, the
+  wrist was at (7.66, -6.43, 20.86) in 115 samples, and (4.24, -4.57, 9.35) in 226,
+  probably while riding. What it holds in the second is not known.
+- **Z 0 of the sword is not the guard.** The fingers reach +5.3. With a ring that followed
+  the left hand, the player marked the guard at 8.2 and 8.0 [screen]. The marks of the hilt's
+  bottom and the blade's tip were 3.7 and 2.2 cm from the edges of the object's box, which
+  can be bigger than what is seen. The guard is probably at 6 to 8.
+- The scabbard's mouth was marked at 8.0 and 7.4 [screen]. But the marks of its far end were
+  5.9 cm apart, and 18 cm from the edge of its box. So its place is not proven, and the
+  mod still uses 0.

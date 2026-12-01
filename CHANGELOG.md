@@ -6,6 +6,20 @@ has releases.
 
 ## [Unreleased]
 
+### Grab anchors
+
+- **The right hand on the hilt** (`anchors.txt` turns it on, and can be added or removed
+  while playing): when the player grabs the hilt in the scabbard, Jin's drawn hand glides
+  into the game's own grip, with its place and angle. The grip comes from a recording of the
+  game's pose before any edit.
+  - The hand can be anywhere from the game's place down to the bottom of the hilt, and
+    stays there once the sword is drawn. A pick up within 45 cm keeps its place along the
+    hilt too, and a longer force pull uses the game's.
+  - The logic is in `HiltAnchor.h`, and `hilt_anchor_selftest` checks it.
+- **Known problems:** the sword shakes too much in the hand. During a draw, it leaves the
+  hand and floats back in. The left hand and the scabbard have no anchors yet, and the
+  fingers do not use this one.
+
 ### Hands that touch things
 
 - **Jin's hands stop at solid things** (`hand_touch.txt` turns it on, and can be added or
