@@ -19,14 +19,14 @@ inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
 // thrust, and not a cut. It only counts after this much forward, and this deep.
 inline constexpr float kAlong = 0.7071f;
-inline constexpr float kThrust = 30.0f;  // cm
+inline constexpr float kThrust = 90.0f;  // cm
 // A cut counts once the tip is this far from where the stroke started, and the hand too.
 // In a straight line, so shaking does not add up, and nor does turning only the wrist.
-inline constexpr float kCut = 60.0f;   // cm
-inline constexpr float kHand = 15.0f;  // cm
+inline constexpr float kCut = 120.0f;  // cm
+inline constexpr float kHand = 30.0f;  // cm
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
-inline constexpr float kDeep = 15.0f;    // cm of the drawn blade past where it goes in
+inline constexpr float kDeep = 45.0f;    // cm of the drawn blade past where it goes in
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
 inline constexpr float kFastest = 6000.0f;  // cm/s: more is a jump, and not a swing

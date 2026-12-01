@@ -6,6 +6,8 @@
 
 #include <cstdint>
 
+#include "game/BladeBlock.h"
+
 namespace tsv::blockhit {
 
 // base: the game's image. If the game's code is not as expected, nothing is ever blocked.
@@ -17,6 +19,17 @@ bool On();  // it is on, and ready: the game's own block can be left out
 // The camera update only, which is on the thread of the game's hits. `hilt` and `tip` are the
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
+
+// The last attack that was met. Any thread.
+struct Met {
+    uint32_t number = 0;  // from 1, and a new one for each
+    blade::Guard guard = blade::Guard::None;
+    bool twoHands = false;
+    float at[3] = {};    // in the world (cm)
+    float move[3] = {};  // how the enemy's blade moved there (cm/s), or 0
+};
+// `age` is in seconds. False if there was none.
+bool Last(Met* met, float* age);
 
 // The camera update only: the blade is meeting this person's attack, or just did, so it
 // does not hit them.

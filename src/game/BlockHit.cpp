@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <mutex>
 
 #include <safetyhook.hpp>
 
@@ -54,6 +55,10 @@ LARGE_INTEGER g_frequency{};
 float g_before = 0.0f;  // Jin's health at the last hit that could have been met
 ULONGLONG g_checkTick = 0;
 int g_rest = 0;  // requests of the same attack that were left out after the first
+
+std::mutex g_metMutex;
+Met g_met;
+double g_metTime = 0.0;
 
 // No C++ objects in here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -175,6 +180,15 @@ bool Meets(uintptr_t request) {
         return false;
     }
     weapon->cover.Set(now);
+    {
+        std::lock_guard lock(g_metMutex);
+        ++g_met.number;
+        g_met.guard = guard;
+        g_met.twoHands = g_twoHands;
+        std::memcpy(g_met.at, at.at, sizeof(g_met.at));
+        std::memcpy(g_met.move, at.move, sizeof(g_met.move));
+        g_metTime = now;
+    }
     xr::HitPulse(guard == blade::Guard::Perfect ? 1.0f
                  : guard == blade::Guard::Soft  ? 0.7f
                                                 : 0.45f);
@@ -212,6 +226,16 @@ void SetOn(bool on) {
 }
 
 bool On() { return g_on.load(std::memory_order_relaxed); }
+
+bool Last(Met* met, float* age) {
+    std::lock_guard lock(g_metMutex);
+    if (g_met.number == 0) {
+        return false;
+    }
+    *met = g_met;
+    *age = static_cast<float>(Now() - g_metTime);
+    return true;
+}
 
 bool Clashes(uintptr_t person) {
     if (!On() || !person) {

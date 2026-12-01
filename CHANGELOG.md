@@ -147,18 +147,18 @@ has releases.
   The stagger felt good with it, but it is not proven to be the reason.
 - When Jin has no health left, his swings hit nobody, and his right hand lets go of the
   katana (confirmed in the headset).
-- A move within 45 degrees of the blade's line is a thrust. It needs 30 cm forward, and 15 cm
+- A move within 45 degrees of the blade's line is a thrust. It needs 90 cm forward, and 45 cm
   of the drawn blade past the hit. Pulling it out never counts.
-- A cut needs 60 cm of movement at the tip and 15 cm at the hand, in a straight line. A turn
+- A cut needs 120 cm of movement at the tip and 30 cm at the hand, in a straight line. A turn
   of more than 90 degrees starts a new stroke, and the same enemy cannot be hit again for
   0.4 s. So shaking does not add up. A blade that meets an attack does not hit
   the attacker for 0.4 s, or during the attack while the blades are near each other.
-- **Known problems:** hits can still be cheated. The player wants thrusts to need 3 times as
-  much, and cuts twice as much.
-  Hits go through shields, and the blade goes through the surroundings. How fast a swing is does not change the
-  damage. See below for blocks.
+- In the headset, pokes and shaking do not hit any more, and real swings do ("Swings are
+  right").
+- **Known problems:** hits go through shields, and the blade goes through the
+  surroundings. How fast a swing is does not change the damage. See below for blocks.
 
-### Physical blocks (they stop the damage, but with no reaction)
+### Physical blocks
 
 - `physical_blocks.txt` (off by default) finds where the real blade meets an enemy's attack,
   within 60 cm in the last 0.25 s. From a right angle between the player's blade and the way
@@ -174,8 +174,19 @@ has releases.
 - In the headset, the 6 attacks that it met cost no health, and the 7 others did.
 - In a recorded fight, it met 15 of 18 attacks, and none of the 15 cost health. The other 3
   did. At first, it used the angle between the two blades, and missed more good blocks.
-- **Known problem:** nothing shows that a block worked, apart from the pulse. The player wants
-  big sparks, and the force to move the blade. There is no slow motion after a perfect parry.
+- **Sparks and a push** (`no_block_effects.txt` turns both off). A block makes a flash and 48
+  sparks where the blades meet, bigger for a better block. The attack pushes the drawn blade
+  by 18 degrees for a block, 12 for a soft parry and 5 for a perfect one, or 0.6 of that with
+  both hands. It comes back round the grip. Real hits and blocks use the blade from
+  before the push, so it is no swing. In the headset, both feel great.
+- If the angle is wrong where the blades are nearest, but was right in the 0.25 s before, it
+  is a block, and never a parry. On an older recording, that meets 17 of 20 attacks, and
+  not 16.
+- `sparks_selftest` checks where the sparks go, and draws them on Windows' software device.
+- **Known problems:** the enemies do not react to a block, and there is no sound and no slow
+  motion after a perfect parry. Like the highlight, the sparks are only drawn in the headset,
+  so they are not in recordings of the game's window. The pulse should feel more like two
+  blades that meet.
 
 ### Other changes
 

@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "game/BladeBlock.h"
+#include "game/Recoil.h"
 
 using namespace tsv::blade;
 
@@ -287,6 +288,142 @@ void TestAttack() {
               Cross(turns, h, t, bad, high).distance > 1000.0f);
 }
 
+// A wrong angle where they are nearest, and a right one just before: a block, not a parry.
+void TestBest() {
+    const auto at = [](float distance, float off) {
+        Crossing c;
+        c.distance = distance;
+        c.off = off;
+        return c;
+    };
+    Crossing found;
+    Recent recent;
+    recent.Add(5.00, at(30.0f, 4.0f));
+    recent.Add(5.05, at(20.0f, 30.0f));
+    recent.Add(5.10, at(8.0f, 50.0f));
+    Check("best: a block, also with both hands",
+          Meet(recent, 5.12, true, &found) == Guard::Block && found.off == 4.0f &&
+              found.distance == 30.0f);
+    Check("best: only while it is recent", Meet(recent, 5.28, true, &found) == Guard::Block &&
+                                               found.off == 30.0f);
+    Check("best: and then not", Meet(recent, 5.31, true, &found) == Guard::None &&
+                                    found.off == 50.0f && found.distance == 8.0f);
+    Recent away;
+    away.Add(5.00, at(60.1f, 4.0f));
+    away.Add(5.10, at(8.0f, 50.0f));
+    Check("best: not from too far away", Meet(away, 5.12, true, &found) == Guard::None);
+    Recent parry;
+    parry.Add(5.00, at(30.0f, 4.0f));
+    parry.Add(5.10, at(8.0f, 20.0f));
+    Check("best: a good nearest one is not made better",
+          Meet(parry, 5.12, true, &found) == Guard::Soft && found.off == 20.0f);
+    Check("best: nor one that comes later", Meet(recent, 5.04, true, &found) == Guard::Perfect &&
+                                                found.off == 4.0f);
+    // Where they met, and how the enemy's blade moved there.
+    const float e0[3] = {0, 0, 200}, e1[3] = {0, 0, 100};
+    const float p0[3] = {-40, 12, 150}, p1[3] = {40, 12, 150};
+    const Crossing c = Cross(e0, e1, p0, p1);
+    Check("best: where they met", std::fabs(c.at[0]) < 0.01f && std::fabs(c.at[1] - 6.0f) < 0.01f &&
+                                      std::fabs(c.at[2] - 150.0f) < 0.01f);
+    Motion motion;
+    const float way[3] = {0, 0, -1};
+    for (int i = 0; i < 6; ++i) {
+        const float hilt[3] = {0.0f, 8.0f * static_cast<float>(i - 5), 200.0f};
+        motion.Add(1.0 + i * 0.01, hilt, way);
+    }
+    const Crossing moving = Cross(motion, e0, e1, p0, p1);
+    Check("best: and how it moved", std::fabs(moving.move[1] - 800.0f) < 2.0f &&
+                                        std::fabs(moving.move[0]) < 1.0f && c.move[1] == 0.0f);
+}
+
+void TestRecoil() {
+    using namespace tsv::recoil;
+    const float degree = 0.01745329f;
+    Check("push: stronger for a worse block",
+          std::fabs(AngleFor(Guard::Block, false) - 18 * degree) < 1e-5f &&
+              std::fabs(AngleFor(Guard::Soft, false) - 12 * degree) < 1e-5f &&
+              std::fabs(AngleFor(Guard::Perfect, false) - 5 * degree) < 1e-5f &&
+              AngleFor(Guard::None, false) == 0.0f);
+    Check("push: less with both hands",
+          std::fabs(AngleFor(Guard::Block, true) - 10.8f * degree) < 1e-5f);
+    const float way[3] = {0, 0, 1}, move[3] = {2500, 0, 0};
+    float turn[3];
+    for (const float rate : {72.0f, 90.0f, 240.0f}) {
+        for (const float angle : {5 * degree, 18 * degree}) {
+            Recoil r;
+            Check("push: none at first", !r.Update(1.0f / rate, turn) && turn[0] == 0.0f);
+            Check("push: can be", r.Push(way, move, angle));
+            float most = 0.0f, back = 0.0f, when = 0.0f;
+            bool ended = false;
+            for (int i = 1; i <= static_cast<int>(1.5f * rate); ++i) {
+                ended = !r.Update(1.0f / rate, turn);
+                float blade[3] = {0, 0, 1};
+                tsv::nativeweight::Turn(turn, blade);
+                const float lean = std::atan2(blade[0], blade[2]);  // the way it was pushed
+                if (lean > most) {
+                    most = lean;
+                    when = static_cast<float>(i) / rate;
+                }
+                back = std::fmin(back, lean);
+                Check("push: only that way", std::fabs(blade[1]) < 1e-5f);
+            }
+            Check("push: as far as it should", std::fabs(most - angle) < 0.06f * angle);
+            Check("push: soon", when > 0.02f && when < 0.09f);
+            Check("push: hardly past the middle on its way back", back > -0.04f * angle);
+            Check("push: and then it is over", ended && turn[0] == 0.0f && turn[1] == 0.0f);
+        }
+    }
+    Recoil many;
+    float most = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        many.Push(way, move, 18 * degree);
+        many.Update(1.0f / 90.0f, turn);
+        most = std::fmax(most, std::sqrt(tsv::nativeweight::Dot(turn, turn)));
+    }
+    Check("push: many of them have an end", most <= kMost + 1e-4f && most > 0.9f * kMost);
+    int until = 0;
+    while (many.Update(1.0f / 90.0f, turn) && until < 200) {
+        ++until;
+    }
+    Check("push: also those come back", until > 10 && until < 100);
+    Recoil r;
+    const float none[3] = {}, along[3] = {0, 0, -900}, nearly[3] = {20, 0, -900};
+    const float bad[3] = {kNan, 0, 1};
+    Check("push: not along the blade, or by nothing",
+          !r.Push(way, along, 0.2f) && !r.Push(way, nearly, 0.2f) && !r.Push(way, none, 0.2f) &&
+              !r.Push(none, move, 0.2f));
+    Check("push: nor by something unreadable, or too far",
+          !r.Push(way, bad, 0.2f) && !r.Push(bad, move, 0.2f) && !r.Push(way, move, kNan) &&
+              !r.Push(way, move, 0.0f) && !r.Push(way, move, 3.0f));
+    Check("push: so nothing moved", !r.Update(0.01f, turn));
+    r.Push(way, move, 0.2f);
+    r.Update(0.02f, turn);
+    Check("push: a gap ends it", !r.Update(2.0f, turn) && !r.Update(0.01f, turn));
+    r.Push(way, move, 0.2f);
+    Check("push: and so does an unreadable time", !r.Update(kNan, turn) && !r.Update(0.01f, turn));
+
+    // The grip stays where the hand is, and the sword stays a sword.
+    float sword[16] = {0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 40, -70, 130, 1};
+    const float before[16] = {0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 40, -70, 130, 1};
+    const float grip[3] = {0, 0, -14}, tip[3] = {0, 0, 85};
+    float held[3], now[3], tipWas[3], tipNow[3];
+    tsv::nativedraw::ToModel(grip, before, held);
+    tsv::nativedraw::ToModel(tip, before, tipWas);
+    const float kick[3] = {0, 0, 0.3f};
+    Apply(kick, -14.0f, sword);
+    tsv::nativedraw::ToModel(grip, sword, now);
+    tsv::nativedraw::ToModel(tip, sword, tipNow);
+    float moved = 0.0f, gripMoved = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        moved += (tipNow[k] - tipWas[k]) * (tipNow[k] - tipWas[k]);
+        gripMoved += std::fabs(now[k] - held[k]);
+    }
+    Check("push: the grip stays in the hand", gripMoved < 0.001f);
+    Check("push: the tip moves as far as it should",
+          std::fabs(std::sqrt(moved) - 2.0f * 99.0f * std::sin(0.15f)) < 0.01f);
+    Check("push: it stays a sword", tsv::nativesword::Rigid(sword));
+}
+
 void TestCover() {
     Cover cover;
     Check("cover: not before an attack was met", !cover.Covers(0.0) && !cover.Covers(5.0) &&
@@ -312,6 +449,8 @@ int main() {
     TestRecent();
     TestOffMove();
     TestAttack();
+    TestBest();
+    TestRecoil();
     TestCover();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

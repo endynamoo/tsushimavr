@@ -69,6 +69,7 @@ Every change must keep these green:
 .\build\bin\self_touch_selftest.exe
 .\build\bin\swing_selftest.exe
 .\build\bin\block_selftest.exe
+.\build\bin\sparks_selftest.exe
 .\build\bin\finger_pose_selftest.exe
 .\build\bin\hilt_anchor_selftest.exe
 .\build\bin\shadow_distance_selftest.exe
