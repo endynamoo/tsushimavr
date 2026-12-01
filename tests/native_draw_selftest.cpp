@@ -2307,6 +2307,152 @@ void TestThumb() {
     Check("thumb: and it stays", q.out.state == State::Sheathed && q.drawPresses == 1);
 }
 
+// With anchors, a hilt that the thumb has raised can be pushed down again.
+void Along(Player* p, float out, int ms) {  // the right hand, out of the scabbard or in
+    const int steps = ms / 14 > 0 ? ms / 14 : 1;
+    for (int i = 0; i < steps; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            p->in.at[1][k] -= p->out.scabbard[8 + k] * out / steps;
+        }
+        p->Once();
+    }
+}
+
+void Raise(Player* p, bool anchors) {
+    p->in.anchors = anchors;
+    p->in.grip[0] = true;
+    p->Run(600);
+    p->in.thumb = true;
+    p->Run(100);
+    p->in.thumb = false;
+    p->Run(500);
+    Check("push down: raised", p->out.state == State::Sliding &&
+                                   Near(p->out.travel, kThumb, 0.1f));
+    ToModel(kGrab[1], p->out.sword, p->in.at[1]);  // where the raised handle really is
+    p->in.grip[1] = true;
+    p->Run(200);
+    Check("push down: the right hand has the handle",
+          p->out.hold[1] && Near(p->out.pull, kThumb, 0.1f) &&
+              Near(p->out.travel, kThumb, 0.1f));
+}
+
+void TestPushDown() {
+    {
+        Player p;  // a small push does nothing, and then it goes down with the hand
+        Raise(&p, true);
+        Check("push down: his thumb holds it up", p.out.thumbUp > 0.98f);
+        Along(&p, -1.5f, 100);
+        p.Run(200);
+        Check("push down: not for a small push",
+              Near(p.out.travel, kThumb, 0.1f) && p.out.thumbUp > 0.98f);
+        float step = 0.0f, last = p.out.travel, up = p.out.thumbUp;
+        bool together = true;
+        for (int i = 0; i < 30; ++i) {
+            Along(&p, -0.4f, 14);
+            step = std::fmax(step, std::fabs(p.out.travel - last));
+            together = together && p.out.thumbUp <= up + 0.001f &&
+                       Near(p.out.thumbUp, std::fmin(1.0f, p.out.travel / kThumb), 0.02f);
+            last = p.out.travel;
+            up = p.out.thumbUp;
+        }
+        p.Run(300);
+        Check("push down: smoothly", step < 1.0f);
+        Check("push down: his thumb goes with the guard", together);
+        Check("push down: all the way in, and his thumb has let go",
+              p.out.travel < 0.1f && p.out.thumbUp == 0.0f &&
+                  p.out.state == State::Sliding && p.out.hold[1]);
+        // It needs the usual pull again, and not the shorter one after the thumb.
+        // The hand is 5.5 cm further in than where it is with the sword all the way in.
+        Along(&p, 5.5f + kFreeThumb + 4.0f, 700);
+        Check("push down: the shorter pull is over", p.out.state == State::Sliding);
+        Along(&p, 6.0f, 200);
+        Check("push down: and the usual one frees it", p.out.state == State::Held);
+    }
+    {
+        Player p;  // half way down and out again, and then letting go of the handle
+        Raise(&p, true);
+        Along(&p, -5.0f, 200);
+        p.Run(200);
+        const float half = p.out.travel;
+        Check("push down: half way", half > 4.0f && half < 6.0f);
+        Along(&p, 5.0f, 200);
+        p.Run(200);
+        Check("push down: back up with the hand", Near(p.out.travel, kThumb, 0.2f));
+        // The thumb came up too, and not only the hand: it stays when that lets go.
+        p.in.grip[1] = false;
+        p.Run(400);
+        Check("push down: and his thumb holds it up there",
+              Near(p.out.travel, kThumb, 0.2f) && p.out.thumbUp > 0.97f);
+        ToModel(kGrab[1], p.out.sword, p.in.at[1]);
+        p.in.grip[1] = true;
+        p.Run(200);
+        Check("push down: taken again", p.out.hold[1]);
+        Along(&p, -5.0f, 200);
+        p.Run(200);
+        p.in.grip[1] = false;
+        p.Run(400);
+        Check("push down: it stays where it was pushed to",
+              p.out.state == State::Sliding && Near(p.out.travel, half, 0.3f));
+        p.in.thumb = true;  // another click takes it up again, without a jump
+        float step = 0.0f, last = p.out.travel;
+        for (int i = 0; i < 40; ++i) {
+            p.Once();
+            step = std::fmax(step, std::fabs(p.out.travel - last));
+            last = p.out.travel;
+        }
+        Check("push down: another click", Near(p.out.travel, kThumb, 0.1f) && step < 2.0f);
+    }
+    {
+        Player p;  // another click while the right hand has pushed it down
+        Raise(&p, true);
+        Along(&p, -6.0f, 300);
+        p.Run(300);
+        const float low = p.out.travel;
+        Check("push down: low, and still held", low > 3.0f && low < 5.0f && p.out.hold[1]);
+        p.in.thumb = true;
+        float step = 0.0f, last = p.out.travel;
+        for (int i = 0; i < 40; ++i) {
+            p.Once();
+            step = std::fmax(step, std::fabs(p.out.travel - last));
+            last = p.out.travel;
+        }
+        Check("push down: a click raises it in the hand, without a jump",
+              Near(p.out.travel, kThumb, 0.1f) && step < 2.0f);
+    }
+    {
+        Player p;  // pushed all the way in and let go, it is just put away
+        Raise(&p, true);
+        Along(&p, -14.0f, 400);
+        p.Run(200);
+        p.in.grip[1] = false;
+        p.Run(400);
+        Check("push down: put away",
+              p.out.state == State::Sheathed && p.out.thumbUp == 0.0f);
+        p.in.thumb = true;
+        p.Run(400);
+        Check("push down: and it can be raised again",
+              p.out.state == State::Sliding && Near(p.out.travel, kThumb, 0.1f));
+    }
+    {
+        Player p;  // a draw is as it was, and the thumb lets go when the blade is out
+        Raise(&p, true);
+        Along(&p, 14.0f, 300);
+        p.Run(100);
+        Check("push down: the thumb has let go by 22 cm",
+              Near(p.out.travel, 22.0f, 0.3f) && p.out.thumbUp == 0.0f);
+        Along(&p, 19.0f, 400);
+        Check("push down: not out at 41 cm", p.out.state == State::Sliding);
+        Along(&p, 3.0f, 100);
+        Check("push down: out after the shorter pull", p.out.state == State::Held);
+    }
+    Player off;  // without anchors, it cannot be pushed down, as before
+    Raise(&off, false);
+    Along(&off, -14.0f, 400);
+    off.Run(300);
+    Check("push down: off", off.out.state == State::Sliding &&
+                                Near(off.out.travel, kThumb, 0.1f));
+}
+
 void TestLetGo() {
     Player p;
     p.in.grip[0] = p.in.grip[1] = true;
@@ -2536,6 +2682,7 @@ int main() {
     TestGiveBack();
     TestOneHand();
     TestThumb();
+    TestPushDown();
     TestLetGo();
     TestGame();
     TestLost();

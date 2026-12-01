@@ -2879,6 +2879,8 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     static std::vector<float> m;
     static fingers::OpenEase openEase[2];
     static fingers::OpenEase gripEase[fingers::kGripCount];
+    static fingers::ThumbEase thumbEase;
+    static int thumbLogged = -1;
     static LARGE_INTEGER last{};
     static int logged[2] = {-1, -1};
     std::lock_guard lock(mutex);
@@ -2913,6 +2915,20 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     for (int g = 0; g < fingers::kGripCount; ++g) {
         share[g] = gripEase[g].Update(grips[g], dt) * control;
     }
+    const bool touched = xr::LeftStickTouched();
+    const float goal = fingers::ThumbGoal(draw.state == State::Sliding, draw.thumbUp,
+                                          xr::LeftStickHeld(), touched);
+    const float thumb = thumbEase.Update(grips[fingers::kLeftScabbard] ? goal : 0.0f, dt);
+    const int state = !grips[fingers::kLeftScabbard] ? -1
+                      : goal > 1.0f                  ? 2
+                      : goal > 0.0f                  ? 1
+                                                     : 0;
+    if (state != thumbLogged) {
+        static const char* const kStates[] = {"off the scabbard", "WRAPPED", "READY", "FLAT"};
+        thumbLogged = state;
+        Log("thumb: %s (stick touched=%d, the sword is %.1f cm out, the guard up %.0f%%)",
+            kStates[state + 1], touched ? 1 : 0, draw.travel, draw.thumbUp * 100.0f);
+    }
     const bool may = g_openHand.load(std::memory_order_relaxed) && known &&
                      HeroRiding() != 1 && !xr::LeftTriggerHeld();
     m.resize((fingers::kHands[1] + kEach) * 16);
@@ -2938,7 +2954,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         }
         if (!wanted ||
             !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
-            !fingers::PoseHand(m.data(), side, amount, share)) {
+            !fingers::PoseHand(m.data(), side, amount, share, thumb)) {
             continue;
         }
         for (const auto& chain : fingers::kChain) {

@@ -286,18 +286,83 @@ inline constexpr GripPose kGripPoses[kGripCount] = {
     {0, {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
      true, {0.789f, 0.570f, -0.230f}, {0.614f, -0.721f, 0.322f}},
     // The scabbard is 2.4 cm deeper in the palm than in the recording, which puts the four
-    // fingers within 0.5 cm of it. The thumb was 0.9 cm in it, so it is turned out by 8
-    // degrees around its hinge (it was (0.928, 0.183, -0.326)).
-    {0, {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {3, -20, -11}},
-     true, {0.882f, 0.142f, -0.451f}, {0.261f, -0.942f, 0.213f}}};
+    // fingers within 0.5 cm of it. The thumb is in kThumbPoses.
+    {0, {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {0, 0, 0}},
+     true, {0, 0, 0}, {0, 0, 0}}};
+
+// The thumb on the scabbard: wrapped round it (73 degrees), ready to push, and flat with
+// its tip beside the guard, as it pushes that up. The recorded thumb is near the flat one.
+// They were searched for (2026-12-01): none is in the scabbard, 5 cm thick. It
+// goes from one to the next, as straight from wrapped to flat it would be 0.7 cm in it.
+struct ThumbPose {
+    float bend[2];  // degrees, its last two joints. The base has its whole direction.
+    float along[3];
+    float hinge[3];
+};
+inline constexpr ThumbPose kThumbPoses[3] = {
+    {{20, 40}, {0.731f, 0.564f, -0.385f}, {0.628f, -0.776f, 0.055f}},
+    {{40, 50}, {0.425f, 0.043f, -0.904f}, {0.418f, -0.896f, 0.153f}},
+    {{-10, -10}, {0.827f, 0.104f, -0.553f}, {0.261f, -0.942f, 0.213f}}};
+
+// `level` is 0 (wrapped), 1 (ready) to 2 (flat).
+inline void ScabbardThumb(float level, GripPose* pose) {
+    const float at = level > 0.0f ? std::fmin(2.0f, level) : 0.0f;  // not NAN
+    const int from = at >= 1.0f ? 1 : 0;
+    const float u = at - static_cast<float>(from);
+    const ThumbPose& a = kThumbPoses[from];
+    const ThumbPose& b = kThumbPoses[from + 1];
+    for (int k = 0; k < 3; ++k) {  // these are turned square again when they are used
+        pose->along[k] = a.along[k] * (1.0f - u) + b.along[k] * u;
+        pose->hinge[k] = a.hinge[k] * (1.0f - u) + b.hinge[k] * u;
+    }
+    nativearms::Normalize(pose->along);
+    nativearms::Normalize(pose->hinge);
+    for (int k = 0; k < 2; ++k) {
+        pose->bend[kThumb][k + 1] = a.bend[k] * (1.0f - u) + b.bend[k] * u;
+    }
+}
+
+// Where the thumb should be. A guard that it holds up (`up`, 0 to 1) has it at least
+// ready, and as flat as that is up. Otherwise a click (`clicked`) is flat, and only
+// resting on the stick (`touched`) is ready.
+inline float ThumbGoal(bool sliding, float up, bool clicked, bool touched) {
+    if (up > 0.0f) {  // not NAN
+        return 1.0f + std::fmin(1.0f, up);
+    }
+    return clicked && !sliding ? 2.0f : clicked || touched ? 1.0f : 0.0f;
+}
+
+// Quick enough for a kick, and it never skips the ready pose.
+class ThumbEase {
+public:
+    static constexpr float kTime = 0.04f;  // s
+    static constexpr float kMost = 25.0f;  // poses a second
+
+    float Update(float goal, float dt) {
+        if (std::isfinite(goal) && dt >= 0.0f && dt <= 0.5f) {
+            const float by = (goal - value_) * (1.0f - std::exp(-dt / kTime));
+            const float most = kMost * dt;
+            value_ += std::fmax(-most, std::fmin(most, by));
+        }
+        return value_;
+    }
+
+private:
+    float value_ = 0.0f;
+};
 
 // Poses a hand's fingers: the game's pose, the open hand (`open`, 0 to 1), and each grip
 // (`grip`, 0 to 1). The grips come before the open hand. Those of the other hand are
 // left out. Changes nothing with all of them at 0, and returns whether it changed any.
-inline bool PoseHand(float* joints, int side, float open, const float grip[kGripCount]) {
+// `thumb` is for the scabbard (see ScabbardThumb).
+inline bool PoseHand(float* joints, int side, float open, const float grip[kGripCount],
+                     float thumb = 0.0f) {
+    GripPose poses[kGripCount];
+    std::memcpy(poses, kGripPoses, sizeof(poses));
+    ScabbardThumb(thumb, &poses[kLeftScabbard]);
     float share[kGripCount] = {}, all = 0.0f, based = 0.0f;
     for (int g = 0; g < kGripCount; ++g) {
-        if (kGripPoses[g].side == side && grip[g] > 0.0f) {  // not NAN
+        if (poses[g].side == side && grip[g] > 0.0f) {  // not NAN
             share[g] = std::fmin(1.0f, grip[g]);
             all += share[g];
         }
@@ -320,8 +385,8 @@ inline bool PoseHand(float* joints, int side, float open, const float grip[kGrip
         for (int k = 0; k < 3; ++k) {
             turn[k] = (kOpen[i][k] - finger.bend[k]) * opened;
             for (int g = 0; g < kGripCount; ++g) {
-                if (i != kThumb || k > 0 || !kGripPoses[g].base) {
-                    turn[k] += (kGripPoses[g].bend[i][k] * kDegree - finger.bend[k]) * share[g];
+                if (i != kThumb || k > 0 || !poses[g].base) {
+                    turn[k] += (poses[g].bend[i][k] * kDegree - finger.bend[k]) * share[g];
                 }
             }
         }
@@ -330,7 +395,7 @@ inline bool PoseHand(float* joints, int side, float open, const float grip[kGrip
     }
     // The base of the thumb, with the rest of it.
     for (int g = 0; g < kGripCount; ++g) {
-        based += kGripPoses[g].base ? share[g] : 0.0f;
+        based += poses[g].base ? share[g] : 0.0f;
     }
     if (!(based > 0.0f)) {
         return changed;
@@ -350,9 +415,9 @@ inline bool PoseHand(float* joints, int side, float open, const float grip[kGrip
         toAlong[k] = along[k] * (1.0f - based);
         toHinge[k] = hinge[k] * (1.0f - based);
         for (int g = 0; g < kGripCount; ++g) {
-            for (int row = 0; row < 3 && kGripPoses[g].base; ++row) {
-                toAlong[k] += kGripPoses[g].along[row] * hand[row * 4 + k] * share[g];
-                toHinge[k] += kGripPoses[g].hinge[row] * hand[row * 4 + k] * share[g];
+            for (int row = 0; row < 3 && poses[g].base; ++row) {
+                toAlong[k] += poses[g].along[row] * hand[row * 4 + k] * share[g];
+                toHinge[k] += poses[g].hinge[row] * hand[row * 4 + k] * share[g];
             }
         }
     }

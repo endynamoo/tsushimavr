@@ -50,6 +50,7 @@ inline constexpr float kFreeThumb = 0.5f * kClear;  // after the thumb push
 inline constexpr float kStartHeld = 2.7f;   // pull that starts a draw, scabbard held
 inline constexpr float kStartAlone = 9.0f;
 inline constexpr float kThumb = 8.0f;       // how far the thumb pushes the hilt up
+inline constexpr float kPushFree = 2.0f;    // pushed down this far, the hilt goes back in
 inline constexpr float kHip = 25.0f;        // let go further away than this, it falls
 inline constexpr float kSwivel = 0.61f;     // rad (35 degrees) it may turn on the hip
 inline constexpr float kSwivelTime = 0.06f;  // s (0.12 was too slow)
@@ -401,6 +402,7 @@ public:
         float leftShare = 0.0f;
         float leftHand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         float leftGap = 0.0f;  // cm from the player's hand to it
+        float thumbUp = 0.0f;  // how far his thumb holds the guard up, 0 to 1
         bool moved = false;    // the scabbard is not where the game has it
         float place = 0.0f;    // 1: the sword is in the scabbard, 0: in his hand
         float travel = 0.0f;   // cm the sword is out
@@ -458,6 +460,11 @@ public:
         inserting_ = inserting_ && hold_[1];
         thumb_ = hold_[0] && (thumb_ || thumbed);
         loose_ = loose_ || thumbed;  // for the rest of this draw
+        const bool pushedAgain = thumbed && state_ == State::Sliding && !inserting_;
+        if (thumbed) {
+            lift_ = liftFrom_ = kThumb;
+            peak_ = -1.0e6f;  // from where the hand is now
+        }
 
         const float back = std::exp(-in.dt / 0.08f);
         MoveScabbard(in.dt, back);
@@ -470,7 +477,11 @@ public:
         }
 
         const bool slides = state_ == State::Sliding;
-        const float floor = thumb_ ? kThumb : 0.0f;
+        PushDown();
+        const float floor = thumb_ ? lift_ : 0.0f;
+        if (slides && wasSliding && pushedAgain && anchorsOn_) {  // no jump up
+            lag_ = travel_ - std::fmax(pull, floor);
+        }
         if (slides) {
             if (!wasSliding && !inserting_) {  // catches up with the hands smoothly
                 lag_ = -std::fmax(pull, floor);
@@ -494,6 +505,9 @@ public:
                                     SmoothStep(0.0f, kSlideOut, leave_);
         } else {
             travel_ *= back;
+        }
+        if (slides && pushedIn_ && travel_ < 0.5f) {
+            pushedIn_ = loose_ = false;  // all the way in: it needs the thumb again
         }
         Pose();
 
@@ -534,6 +548,11 @@ public:
         const float gap[3] = {leftHand_[12] - hand_[12], leftHand_[13] - hand_[13],
                               leftHand_[14] - hand_[14]};
         out.leftGap = out.leftShare > 0.0f ? Length(gap) : 0.0f;
+        // With the guard, and not once the blade is further out than a thumb can reach.
+        out.thumbUp = slides && thumb_ && !inserting_
+                          ? std::fmax(0.0f, std::fmin(1.0f, travel_ / kThumb)) *
+                                (1.0f - SmoothStep(kThumb + 2.0f, kThumb + 8.0f, travel_))
+                          : 0.0f;
         for (int i = 0; i < 3; ++i) {
             out.leftWrist[i] =
                 hand_[12 + i] + (out.leftShare > 0.0f ? gap[i] * out.leftShare : 0.0f);
@@ -671,6 +690,27 @@ private:
         }
         Compose(gripFrom_, hand_, taken);
         return std::fmin(away, Length(taken + 12));
+    }
+
+    // The right hand can push a hilt that the thumb has raised back down. The thumb goes
+    // with it, and has let go once it is all the way in. A hand that comes back out takes it
+    // up again. Pushes are measured from the furthest out, so a small one does nothing.
+    void PushDown() {
+        if (!anchorsOn_ || !thumb_ || state_ != State::Sliding || inserting_) {
+            return;
+        }
+        if (!hold_[1]) {
+            liftFrom_ = lift_;  // it stays where it was pushed to
+            peak_ = -1.0e6f;
+            return;
+        }
+        const float out = start_[2] - right_[2];
+        peak_ = std::fmax(peak_, out);
+        lift_ = std::fmax(0.0f, liftFrom_ - std::fmax(0.0f, peak_ - out - kPushFree));
+        if (lift_ <= 0.0f) {
+            thumb_ = false;
+            pushedIn_ = true;
+        }
     }
 
     // First his hand goes to the scabbard, and then both go to the player's hand. Not
@@ -1126,7 +1166,7 @@ private:
 
     // Lets go of the handle. The left hand keeps the scabbard while its grip is held.
     void Let() {
-        hold_[1] = thumb_ = loose_ = inserting_ = letGo_ = false;
+        hold_[1] = thumb_ = loose_ = inserting_ = letGo_ = pushedIn_ = false;
     }
 
     State state_ = State::Unknown;
@@ -1141,6 +1181,10 @@ private:
     bool hold_[2] = {};
     bool thumb_ = false;      // the thumb has pushed the hilt up
     bool loose_ = false;      // it has been pushed up in this draw
+    bool pushedIn_ = false;   // and the right hand has pushed it down again
+    float lift_ = 0.0f;       // how far the thumb holds it up (cm)
+    float liftFrom_ = 0.0f;   // and how far it did before this push down
+    float peak_ = 0.0f;       // the furthest out that the hand was since then
     bool inserting_ = false;  // sliding in from his hand
     bool letGo_ = false;      // the right grip was let go, and it has to fall
     bool scabDropped_ = false;
