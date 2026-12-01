@@ -785,3 +785,66 @@ past them, once for each of the 32 object flags. It left out Jin and what he car
   all gave the same place [live].
 - The rocks and carriages with the empty air round them were not found again, so they are
   not measured.
+
+## Real hits (2026-12-01)
+
+[static], [live] and [screen] are as in "Rays". Two recordings of button fights only read
+memory. The mod then made hits of its own.
+
+### How the game makes a hit
+
+| Step | Function | What it does |
+|---|---|---|
+| 1 | `+0x85A5D0(request, mode)` | Copies a request into a damage record (the request is the record from `+0x30` on). Skips it if its id has already hit the target. 19 places call it. |
+| 2 | `+0x84CEA0`, `+0x8504D0` | Makes the hit, and lets the weapon fill in who attacked (`+0x86F280`) |
+| 3 | `+0x850880` | Very probably works out the damage (26 KB, not read in full) |
+| 4 | `+0x85A4F0`, `+0x85A770` | Applies each hit, and the ones after it at `+0x1F8` |
+| 5 | `+0x694080(target, hit)` | The damage function of people and Jin: slot `+0x1D8` of their vtables |
+
+These are [static]. Steps 1 and 4 were also seen [live], all on one thread. In another
+recording, that was also the thread of the camera update. So the mod makes its hits in the
+camera update.
+
+- **Hit:** `+0x28` state, `+0x2C` id, `+0x30` target, `+0x48` attacker, `+0x90` flags, `+0x94`
+  health and `+0x98` block. Health goes from 70 to 28 with -42, for example. A killing blow
+  is -3.4e38 [live].
+- **Jin** is the pointer at `+0x34C6F20` (vtable `+0x1202ED0`) [live]. The enemies had vtable
+  `+0x112DBC0` [live].
+- **A weapon** (vtable `+0x11F6C90`): `[[weapon + 0x5A8] + 0x28]` is its owner, for Jin and
+  for enemies [live]. `+0x778` is 1 during an attack's hit window, about 0.1 to 0.16 s. `+0x87C000(weapon,
+  open)` changes it [live].
+- **A sword's hit:** `+0x8750A0(weapon, target, kind)`. With kind 0 and a closed window, it
+  only keeps the target in `weapon + 0x780`. When the window opens, it is called again and
+  makes the hit [live]. Other kinds use the id -1. Most of them did no damage, so they are
+  probably blocked [live, inferred].
+- **Collision parts:** the parts of an object (stride `0x28`) are in a list at its `+0x318`,
+  and each has its attack's id at `+0x24`, or -1 [static]. A ray's `object` output is such a
+  part. Its `+0x10` is the address `0x300` into the object it belongs to, for people [live].
+
+### A sword's request, as `+0x8750A0` builds it
+
+The order of the calls is the game's [static], and the mod uses the same one [live]:
+
+1. `+0x84B600(request, id)` sets it up. `+0x84DA50()` gives a new id.
+2. `+0x859C60(request, target, part)`, then `+0x859AA0(request, weapon, part, -1)`.
+3. `+0x859730(request, position, speed, direction)`, four floats each: the world, cm and cm/s.
+   The direction has to be 1 long, or all three are left out [static]. In 4 of the 5 checked,
+   it was against the motion, so the mod uses the normal of its ray. That these are a speed
+   and a normal is inferred.
+4. `+0x858FB0(request, amount)`, with the 12 low bits of the number at `+0xA6` of the
+   weapon part's data, then `+0x859540(request, tags)` with the list at `+0x90` and its count
+   at `+0x98`.
+5. `+0x8597C0(request, 1)`, then `+0x85A5D0(request, 0)`.
+6. **Always clean up:** `+0x4BE470` with the pointer at `+0xC0`. Then, for `+0x48`, `+0x30`,
+   `+0x28` and `+0x18`, `+0x842420(object + 0x10, address of the reference)`. The objects keep
+   the addresses of these references, so the mod's request is never on the stack.
+
+The weapon's part is the one at `+0x4` of `+0x58D380(weapon, [[weapon + 0x28] + 0x348])`. The
+number at `+0x6` has to be one more. `+0x846990(+0x847980(weapon), +0x847910(target))` says
+whether it may hit.
+
+In the headset, the mod's 11 hits all worked, with an amount of 25. The 9 with a health
+reading before and after did 25 or 35 damage [live] (there was no button attack then, and the
+mod does not hit while one has its hit window open). Enemies took damage and one died
+[screen]. It is not known why some did 35, whether enemies block these hits, and what the
+game does with the speed and the direction.

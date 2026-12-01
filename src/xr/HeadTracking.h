@@ -10,6 +10,8 @@ namespace tsv::xr {
 // Starts a headless OpenXR session on a background thread and exposes the HMD
 // orientation. Requires the game's D3D12 device/queue (probe::Device/Queue).
 void Start();
+// One pulse for the right hand, when its blade hits somebody, 0 to 1.
+void HitPulse(float strength);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each
 // image: it stops by itself.
 void TouchBuzz(int hand, float strength);

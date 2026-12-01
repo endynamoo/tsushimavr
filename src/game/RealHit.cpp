@@ -1,0 +1,462 @@
+#include "game/RealHit.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+
+#include <safetyhook.hpp>
+
+#include "common/Log.h"
+#include "game/GroundRay.h"
+#include "xr/HeadTracking.h"
+
+namespace tsv::realhit {
+namespace {
+
+// The game's own steps for a sword's hit, in the order that +0x8750A0 uses them.
+struct Code {
+    uintptr_t offset;
+    uint8_t bytes[12];
+};
+constexpr Code kSetup{0x84B600, {0x33, 0xC0, 0x89, 0x51, 0x04, 0x48, 0x89, 0x41, 0x18, 0x0F, 0x57, 0xC0}};
+constexpr Code kTarget{0x859C60, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x57, 0x48}};
+constexpr Code kWeapon{0x859AA0, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89}};
+constexpr Code kPlace{0x859730, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x4A, 0x41, 0x0F}};
+constexpr Code kAmount{0x858FB0, {0x83, 0x79, 0x08, 0x01, 0x77, 0x13, 0x8B, 0x01, 0x84, 0xC0, 0x78, 0x0D}};
+constexpr Code kTags{0x859540, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
+constexpr Code kFlag{0x8597C0, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x03, 0x88, 0x51}};
+constexpr Code kSubmit{0x85A5D0, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
+constexpr Code kRelease{0x842420, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
+constexpr Code kFreeTags{0x4BE470, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x62, 0x62}};
+constexpr Code kSideOfTarget{0x847910, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xB9, 0xB8, 0x00, 0x00}};
+constexpr Code kSideOfWeapon{0x847980, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0x48, 0x85, 0xC9}};
+constexpr Code kAllowed{0x846990, {0x48, 0x63, 0xC1, 0x48, 0x8D, 0x0C, 0x40, 0x48, 0x63, 0xC2, 0x48, 0x8D}};
+constexpr Code kPart{0x58D380, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x81, 0x80, 0x05, 0x00}};
+constexpr Code kNewId{0x84DA50, {0x8B, 0x05, 0x52, 0x80, 0xFA, 0x00, 0xFF, 0xC0, 0x89, 0x05, 0x4A, 0x80}};
+// (weapon, open): an attack's hit window. The mod only reads the weapon there.
+constexpr Code kWindow{0x87C000, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x0F, 0xB6, 0xC2, 0x48, 0x8B}};
+
+using SetupFn = void* (*)(void* request, uint32_t id);
+using TargetFn = void (*)(void* request, uintptr_t target, uintptr_t part);
+using WeaponFn = void (*)(void* request, uintptr_t weapon, uintptr_t part, int64_t joint);
+using PlaceFn = void (*)(void* request, const float* at, const float* speed, const float* out);
+using AmountFn = void (*)(void* request, float amount);
+struct TagList {
+    uintptr_t tags;
+    int32_t count;
+    int32_t unused;
+};
+using TagsFn = void (*)(void* request, const TagList* tags);
+using FlagFn = void (*)(void* request, bool flag);
+using SubmitFn = void (*)(void* request, int mode);
+using ReleaseFn = void (*)(uintptr_t references, void* slot);
+using FreeTagsFn = void (*)(uintptr_t tags);
+using SideFn = int (*)(uintptr_t object);
+using AllowedFn = bool (*)(int weapon, int target);
+using PartFn = uintptr_t (*)(uintptr_t weapon, int64_t which);
+using NewIdFn = uint32_t (*)();
+
+constexpr uintptr_t kWeaponVtable = 0x11F6C90;
+constexpr uintptr_t kPersonVtable = 0x112DBC0;  // enemies and other people on foot
+constexpr uintptr_t kHealth = 0x1974;
+constexpr uintptr_t kPartsOf = 0x300;  // in an object: its collision parts
+constexpr size_t kRequestSize = 0x140;  // the game's is less than 0x120
+
+SafetyHookMid g_hook;
+uintptr_t g_base = 0;
+std::atomic<bool> g_ready{false};
+std::atomic<bool> g_on{false};
+std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
+std::atomic<uintptr_t> g_jin{0};
+std::atomic<uintptr_t> g_seen{0};   // the newest weapon that Jin attacked with
+
+std::mutex g_lock;  // the blade
+float g_model[swing::kPoints][3] = {};
+float g_world[swing::kPoints][3] = {};
+ULONGLONG g_tick = 0;
+
+// What a request refers to keeps the address of the reference. So it is never on the stack,
+// and is always released.
+alignas(16) uint8_t g_request[kRequestSize];
+
+template <typename T>
+T Function(const Code& code) {
+    return reinterpret_cast<T>(g_base + code.offset);
+}
+
+// No C++ objects in the functions with __try: they must not need unwinding.
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+template <typename T>
+bool ReadValue(uintptr_t address, T* out) {
+    return Read(address, out, sizeof(T));
+}
+
+// A weapon that is in somebody's hands, and whose hands.
+uintptr_t OwnerOfWeapon(uintptr_t weapon) {
+    uintptr_t vtable = 0, holder = 0, owner = 0;
+    return ReadValue(weapon, &vtable) && vtable == g_base + kWeaponVtable &&
+                   ReadValue(weapon + 0x5A8, &holder) && ReadValue(holder + 0x28, &owner)
+               ? owner
+               : 0;
+}
+
+void OnWindow(SafetyHookContext& ctx) {
+    // Enemies' weapons come here too. Whose it is, is checked again for each hit.
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    if (jin && OwnerOfWeapon(ctx.rcx) == jin &&
+        g_seen.exchange(ctx.rcx, std::memory_order_relaxed) != ctx.rcx) {
+        Log("real hit: Jin's weapon is %llX", static_cast<unsigned long long>(ctx.rcx));
+    }
+}
+
+struct Hit {
+    uintptr_t weapon = 0;
+    uintptr_t weaponPart = 0;
+    uintptr_t target = 0;
+    uintptr_t targetPart = 0;
+    uint32_t id = 0;
+    float amount = 0.0f;
+    TagList tags{};
+    alignas(16) float at[4] = {};
+    alignas(16) float speed[4] = {};
+    alignas(16) float out[4] = {};
+};
+
+// The weapon's own data, as +0x8750A0 reads it. Why not, or null.
+const char* ReadWeapon(uintptr_t weapon, Hit* hit) {
+    uintptr_t data = 0, parts = 0, info = 0;
+    int32_t kind = 0, count = 0;
+    int64_t which = -1;
+    uint8_t window = 1;
+    if (!ReadValue(weapon + 0x778, &window) || window != 0) {
+        return "a button attack is running";
+    }
+    if (!ReadValue(weapon + 0x28, &data) || !ReadValue(data + 0x330, &kind) || kind == 5 ||
+        !ReadValue(data + 0x348, &which) || which == -1) {
+        return "the weapon has no blade of its own";
+    }
+    uintptr_t entry = 0;
+    __try {
+        entry = Function<PartFn>(kPart)(weapon, which);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+        return "finding its blade FAILED";
+    }
+    uint16_t first = 0, end = 0, amount = 0;
+    if (!ReadValue(entry + 4, &first) || !ReadValue(entry + 6, &end) || end != first + 1 ||
+        !ReadValue(weapon + 0x318, &parts) || !ReadValue(weapon + 0x320, &count) ||
+        first >= count) {
+        return "the weapon's blade is not one part";
+    }
+    hit->weapon = weapon;
+    hit->weaponPart = parts + first * uintptr_t{0x28};
+    if (!ReadValue(hit->weaponPart, &info) || !ReadValue(info + 0xA6, &amount) ||
+        !ReadValue(info + 0x90, &hit->tags.tags) || !ReadValue(info + 0x98, &hit->tags.count)) {
+        return "the blade's data cannot be read";
+    }
+    hit->amount = static_cast<float>(amount & 0xFFF);
+    return nullptr;
+}
+
+bool MayHit(uintptr_t weapon, uintptr_t target, bool* may) {
+    __try {
+        *may = Function<AllowedFn>(kAllowed)(Function<SideFn>(kSideOfWeapon)(weapon),
+                                             Function<SideFn>(kSideOfTarget)(target));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool Ask(const Hit& hit) {
+    __try {
+        Function<SetupFn>(kSetup)(g_request, hit.id);
+        Function<TargetFn>(kTarget)(g_request, hit.target, hit.targetPart);
+        Function<WeaponFn>(kWeapon)(g_request, hit.weapon, hit.weaponPart, -1);
+        Function<PlaceFn>(kPlace)(g_request, hit.at, hit.speed, hit.out);
+        Function<AmountFn>(kAmount)(g_request, hit.amount);
+        Function<TagsFn>(kTags)(g_request, &hit.tags);
+        Function<FlagFn>(kFlag)(g_request, true);
+        Function<SubmitFn>(kSubmit)(g_request, 0);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// As the game does after it has asked, in its order.
+bool CleanUp() {
+    __try {
+        uintptr_t tags = 0;
+        std::memcpy(&tags, g_request + 0xC0, sizeof(tags));
+        Function<FreeTagsFn>(kFreeTags)(tags);
+        for (const size_t slot : {0x48, 0x30, 0x28, 0x18}) {
+            uintptr_t object = 0;
+            std::memcpy(&object, g_request + slot, sizeof(object));
+            if (object) {
+                Function<ReleaseFn>(kRelease)(object + 0x10, g_request + slot);
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool MakeHit(const Hit& hit) {
+    std::memset(g_request, 0, sizeof(g_request));  // so that CleanUp is safe after any step
+    const bool asked = Ask(hit);
+    const bool cleaned = CleanUp();
+    if (!asked || !cleaned) {
+        g_failed.store(true);
+        Log("real hit: FAILED (asked %d, cleaned up %d): OFF until the game restarts", asked,
+            cleaned);
+    }
+    return asked && cleaned;
+}
+
+void Why(const char* why, uintptr_t target, uintptr_t vtable) {
+    static ULONGLONG logged = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - logged >= 500) {
+        logged = now;
+        Log("real hit: none, %s (target %llX, vtable +0x%llX)", why,
+            static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(vtable > g_base ? vtable - g_base : 0));
+    }
+}
+
+float Health(uintptr_t target) {
+    float health = 0.0f;
+    return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
+}
+
+// The camera update's own.
+swing::Swing g_swing;
+float g_last[swing::kPoints][3] = {};  // in the world
+bool g_lastKnown = false;
+float g_since = 0.0f;  // s since g_last
+uint32_t g_swingNumber = 0;
+uint32_t g_attackId = 0;
+uintptr_t g_followed = 0;  // its health is logged a little later
+float g_before = 0.0f;
+ULONGLONG g_followTick = 0;
+
+void Stop() {
+    g_swing.Stop();
+    g_lastKnown = false;
+    g_since = 0.0f;
+}
+
+void Follow(ULONGLONG now) {
+    if (g_followed && now - g_followTick >= 300) {
+        uintptr_t vtable = 0;
+        if (ReadValue(g_followed, &vtable) && vtable == g_base + kPersonVtable) {
+            Log("real hit: %llX went from %.2f to %.2f health",
+                static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+        }
+        g_followed = 0;
+    }
+}
+
+// Something is in the blade's way at `point`. True if it was a hit.
+bool Meet(uintptr_t jin, const groundray::BladeHit& ray, int point, const float from[3],
+          const float to[3]) {
+    uintptr_t parts = 0, target = 0, vtable = 0;
+    if (!ray.part || !ReadValue(ray.part + 0x10, &parts) ||
+        !ReadValue(parts + 0x10, &target) || target == jin || !ReadValue(target, &vtable) ||
+        vtable != g_base + kPersonVtable) {
+        return false;  // a wall or a tree, for example
+    }
+    if (parts != target + kPartsOf) {
+        Why("the part is not the target's", target, vtable);
+        return false;
+    }
+    if (!(Health(target) > 0.0f)) {
+        Why("no health", target, vtable);
+        return false;
+    }
+    const uintptr_t weapon = g_seen.load(std::memory_order_relaxed);
+    if (!weapon || OwnerOfWeapon(weapon) != jin) {
+        Why("Jin's weapon is not known: attack once with a button", target, vtable);
+        return false;
+    }
+    Hit hit;
+    if (const char* why = ReadWeapon(weapon, &hit)) {
+        Why(why, target, vtable);
+        return false;
+    }
+    bool may = false;
+    if (!MayHit(weapon, target, &may)) {
+        g_failed.store(true);
+        Log("real hit: asking whether it may hit FAILED: OFF until the game restarts");
+        return false;
+    }
+    if (!may) {
+        Why("the game does not allow it", target, vtable);
+        return false;
+    }
+    float normal = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        hit.at[k] = ray.at[k];
+        hit.speed[k] = (to[k] - from[k]) / std::fmax(0.002f, g_since);
+        normal += ray.normal[k] * ray.normal[k];
+    }
+    normal = std::sqrt(normal);
+    if (!(normal > 0.9f && normal < 1.1f) ||
+        !std::isfinite(hit.speed[0] + hit.speed[1] + hit.speed[2])) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        hit.out[k] = ray.normal[k] / normal;
+    }
+    hit.at[3] = 1.0f;
+    hit.speed[3] = 3.0f;  // as in every hit that was recorded
+    hit.target = target;
+    hit.targetPart = ray.part;
+    if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
+        return false;
+    }
+    if (g_swingNumber != g_swing.number()) {
+        g_swingNumber = g_swing.number();
+        g_attackId = Function<NewIdFn>(kNewId)();
+    }
+    hit.id = g_attackId;
+    g_followed = target;
+    g_before = Health(target);
+    g_followTick = GetTickCount64();
+    Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f",
+        g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
+        g_swing.speed(point), hit.amount);
+    if (!MakeHit(hit)) {
+        return false;
+    }
+    xr::HitPulse(1.0f);
+    return true;
+}
+
+}  // namespace
+
+void Install(uintptr_t base) {
+    g_base = base;
+    for (const Code* code :
+         {&kSetup, &kTarget, &kWeapon, &kPlace, &kAmount, &kTags, &kFlag, &kSubmit, &kRelease,
+          &kFreeTags, &kSideOfTarget, &kSideOfWeapon, &kAllowed, &kPart, &kNewId, &kWindow}) {
+        if (std::memcmp(reinterpret_cast<const void*>(base + code->offset), code->bytes,
+                        sizeof(code->bytes)) != 0) {
+            Log("real hit: NOT ready, +0x%llX is not as expected",
+                static_cast<unsigned long long>(code->offset));
+            return;
+        }
+    }
+    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
+    g_ready.store(static_cast<bool>(g_hook));
+    Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
+}
+
+void Remove() {
+    g_ready.store(false);
+    g_hook = {};
+}
+
+void SetOn(bool on) {
+    if (g_on.exchange(on) != on) {
+        Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]) {
+    std::lock_guard guard(g_lock);
+    g_tick = model && world ? GetTickCount64() : 0;
+    if (g_tick != 0) {
+        std::memcpy(g_model, model, sizeof(g_model));
+        std::memcpy(g_world, world, sizeof(g_world));
+    }
+}
+
+void Update(uintptr_t jin, uintptr_t ignore) {
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    if (jin && g_jin.exchange(jin, std::memory_order_relaxed) != jin) {
+        g_seen.store(0, std::memory_order_relaxed);  // after a load, for example
+        g_followed = 0;
+    }
+    const ULONGLONG now = GetTickCount64();
+    float model[swing::kPoints][3], world[swing::kPoints][3];
+    bool known = false;
+    {
+        std::lock_guard guard(g_lock);
+        known = g_tick != 0 && now - g_tick <= 100;
+        std::memcpy(model, g_model, sizeof(model));
+        std::memcpy(world, g_world, sizeof(world));
+    }
+    if (!g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
+        g_failed.load() || !jin || !ignore || !known || !groundray::CanCast()) {
+        Stop();
+        return;
+    }
+    Follow(now);
+    g_swing.Update(model, dt);
+    g_since = std::fmin(g_since + dt, swing::kStill);
+    float most = 0.0f;
+    for (int i = 0; i < swing::kPoints && g_lastKnown; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            most = std::fmax(most, std::fabs(world[i][k] - g_last[i][k]));
+        }
+    }
+    if (g_lastKnown && most < 0.001f) {
+        return;  // the other image of a stereo pair
+    }
+    if (g_lastKnown && g_swing.active() && most <= swing::kFarthest) {
+        // Where each part of the blade went, from the tip, and then along the blade.
+        bool hit = false;
+        for (int i = swing::kPoints - 1; i >= 0 && !hit && !g_failed.load(); --i) {
+            groundray::BladeHit ray;
+            if (g_swing.speed(i) >= swing::kTouch &&
+                groundray::CastBlade(g_last[i], world[i], ignore, &ray)) {
+                hit = Meet(jin, ray, i, g_last[i], world[i]);
+            }
+        }
+        groundray::BladeHit ray;
+        if (!hit && !g_failed.load() &&
+            groundray::CastBlade(world[0], world[swing::kPoints - 1], ignore, &ray)) {
+            int nearest = 0;
+            float least = 1.0e18f;
+            for (int i = 0; i < swing::kPoints; ++i) {
+                float d = 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    d += (world[i][k] - ray.at[k]) * (world[i][k] - ray.at[k]);
+                }
+                if (d < least) {
+                    least = d;
+                    nearest = i;
+                }
+            }
+            Meet(jin, ray, nearest, g_last[nearest], world[nearest]);
+        }
+    }
+    std::memcpy(g_last, world, sizeof(g_last));
+    g_lastKnown = true;
+    g_since = 0.0f;
+}
+
+}  // namespace tsv::realhit

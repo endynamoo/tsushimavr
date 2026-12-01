@@ -53,6 +53,7 @@
 #include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
+#include "game/RealHit.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
@@ -2072,6 +2073,27 @@ float StopAtSelf(int side, uintptr_t joints, float control, float anchored,
     return buzz;
 }
 
+// Where the drawn blade is, for real hits. After everything that moves it.
+void ShowBlade(uintptr_t job, uintptr_t joints, bool held) {
+    float root[16]{}, sword[16]{};
+    float model[swing::kPoints][3], world[swing::kPoints][3];
+    if (!held || !ReadFloats(job, root, 16) ||
+        !ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) ||
+        !nativesword::Rigid(sword)) {
+        realhit::SetBlade(nullptr, nullptr);
+        return;
+    }
+    const float radius = g_swordCurve.load(std::memory_order_relaxed);
+    const float level = g_swordLevel.load(std::memory_order_relaxed);
+    for (int i = 0; i < swing::kPoints; ++i) {
+        const float z = 5.0f + 10.0f * static_cast<float>(i);  // up to 85: the tip is at 85.6
+        const float at[3] = {0.0f, nativedraw::CurveY(z, radius, level), z};
+        nativedraw::ToModel(at, sword, model[i]);
+        nativedraw::ToModel(model[i], root, world[i]);
+    }
+    realhit::SetBlade(model, world);
+}
+
 // Moves a drawn hand out of what it touches, and says where the player's is. Returns how
 // strongly its controller should buzz.
 float TouchHand(int side, const float world[16], bool active, nativearms::HandTarget* target) {
@@ -3623,6 +3645,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     PoseFingers(joints, count, draw);
     BendFingers(job, joints, count, draw);
     KeepOthers(joints, count, draw);
+    ShowBlade(job, joints, draw.state == nativedraw::State::Held);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -3796,6 +3819,14 @@ void TouchFingers(uintptr_t ignore, uint64_t now) {
 
 // Finds what the player's hands touch. `view` is 0 when Jin cannot be read. Once a second
 // while something is touched, it logs how far the drawn hands are from the player's.
+// Jin, and what leaves him out of rays, when he is the one to show.
+bool ReadJin(uintptr_t view, uintptr_t* jin, uintptr_t* ignore) {
+    uintptr_t vtable = 0, body = 0;
+    return view && ReadPointer(view + kViewPawn, jin) && *jin && ReadPointer(*jin, &vtable) &&
+           vtable == g_mainImageBase + kHeroVtable && ReadPointer(*jin + 0x328, &body) &&
+           body && ReadPointer(body + 0x40, ignore) && *ignore;
+}
+
 void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
     static std::mutex mutex;
     static handtouch::Hand hands[2];
@@ -4134,6 +4165,9 @@ void OnSetPose(SafetyHookContext& ctx) {
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
         TouchHands(onHero ? view : 0, centre, now);
+        uintptr_t jin = 0, ignore = 0;
+        const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
+        realhit::Update(jinKnown ? jin : 0, ignore);
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
         const float halfIpd = xr::HalfIpdMetres();
@@ -6037,6 +6071,9 @@ void ControlThread() {
         g_touchHaptics.store(GetFileAttributesW((g_dir + L"no_touch_haptics.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES,
                              std::memory_order_relaxed);
+        // real_hits.txt makes real swings hit enemies.
+        realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
+                       INVALID_FILE_ATTRIBUTES);
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
         const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES;
@@ -6450,6 +6487,7 @@ void Start(const std::wstring& moduleDir) {
 
     // Optional: without it, Jin does not follow the player's steps.
     roommove::Install(reinterpret_cast<uintptr_t>(base));
+    realhit::Install(reinterpret_cast<uintptr_t>(base));
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
@@ -6499,6 +6537,7 @@ void Stop() {
     g_swordTimerHook = {};
     groundray::Remove();
     roommove::Remove();
+    realhit::Remove();
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

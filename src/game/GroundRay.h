@@ -38,4 +38,12 @@ bool CanCast();
 bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float at[3],
                float normal[3]);
 
+// The same for the blade, and the collision part that it was, or 0.
+struct BladeHit {
+    float at[3] = {};
+    float normal[3] = {};
+    uintptr_t part = 0;
+};
+bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out);
+
 }  // namespace tsv::groundray

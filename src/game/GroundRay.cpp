@@ -242,8 +242,10 @@ bool CanCast() {
     return g_ready.load(std::memory_order_relaxed) && t_game;
 }
 
-bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float at[3],
-               float normal[3]) {
+namespace {
+
+bool CastAt(const float from[3], const float to[3], uintptr_t ignore, float at[3],
+            float normal[3], void** object) {
     if (!CanCast() || !ignore) {
         return false;
     }
@@ -261,12 +263,29 @@ bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float a
                         reinterpret_cast<uintptr_t>(&data)};
     t_ours = true;
     const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
-        reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, nullptr,
+        reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, object,
         nullptr, nullptr);
     t_ours = false;
     std::memcpy(at, hit, 3 * sizeof(float));
     std::memcpy(normal, direction, 3 * sizeof(float));
     return found;
+}
+
+}  // namespace
+
+bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float at[3],
+               float normal[3]) {
+    return CastAt(from, to, ignore, at, normal, nullptr);
+}
+
+bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out) {
+    *out = {};
+    void* object = nullptr;
+    if (!CastAt(from, to, ignore, out->at, out->normal, &object)) {
+        return false;
+    }
+    out->part = reinterpret_cast<uintptr_t>(object);
+    return true;
 }
 
 }  // namespace tsv::groundray
