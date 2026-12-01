@@ -332,6 +332,8 @@ public:
         float level = kLevel;    // where that is level
         bool turned = false;     // the scabbard joint is turned half way (TurnHalf)
         bool aim = false;        // a held scabbard turns toward the right hand in a draw
+        float leftToHilt = 1.0e9f;  // cm from the left hand to its place on the drawn hilt
+        bool leftOnHilt = false;    // it holds that: it cannot take the scabbard
     };
     struct Output {
         State state = State::Unknown;
@@ -836,10 +838,14 @@ private:
             float grab[3], target[3];  // where the sword or the scabbard is now
             Grab(side, grab);
             ToModel(grab, side == 1 ? sword_ : base_, target);
-            inReach_[side] = known_[side] && std::hypot(at_[side][0] - target[0],
-                                                        at_[side][1] - target[1],
-                                                        at_[side][2] - target[2]) <=
-                                                 kReach[side];
+            const float distance = std::hypot(at_[side][0] - target[0],
+                                              at_[side][1] - target[1],
+                                              at_[side][2] - target[2]);
+            inReach_[side] = known_[side] && distance <= kReach[side];
+            if (side == 0 && state_ == State::Held &&
+                (in.leftOnHilt || in.leftToHilt < distance)) {
+                inReach_[0] = false;  // the grip is for the hilt
+            }
         }
     }
 

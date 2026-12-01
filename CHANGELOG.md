@@ -29,8 +29,18 @@ has releases.
   out as a draw needs. It used to need 94 cm, and only along the scabbard.
 - **No put-away sound in a quick redraw:** the game's put-away timer stays held off after the
   sword is put back, until both grips have been let go for 3 s.
-- **Known problem:** the left hand and the scabbard have no anchors yet, and the fingers do
-  not use this one.
+- **The left hand on the hilt, for two hands** (with `anchors.txt`): with the sword in the
+  right hand, LG within 20 cm of its place on the hilt takes it. The drawn left hand glides
+  into the game's own grip, below the right hand, or above it when that is far enough down.
+  - The grip is for the hilt or the scabbard, whichever is nearer. The drawn hand lets go
+    with LG, without the sword, or when the player's hand is more than 40 cm away.
+  - Only the right hand moves the sword. The left arm is posed after the sword's last
+    change, so the hand goes with its weight as well.
+- **Known problems:**
+  - The left wrist bends too far on the hilt: its hand does not turn with the wrist.
+  - LG still reaches the game there, so the game also blocks.
+  - The blade is too heavy, and no lighter with two hands.
+  - The scabbard has no anchor yet, and the fingers do not use these ones.
 
 ### Hands that touch things
 

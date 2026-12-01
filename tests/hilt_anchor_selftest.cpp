@@ -151,6 +151,103 @@ void TestRecorded() {
     Check("recorded: the sword is in the same place", Apart(sword + 12, kIdentity + 12) < 0.5f);
 }
 
+// The left hand, next to the right one, as it was recorded: its fingers are from -15.1 to
+// -9.2, and the right hand's from -1.8 to +5.3. Each is 1.6 cm thick.
+void TestLeft() {
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    HandTarget grip{};
+    Check("left: a grip", hilt::LeftGrip(kIdentity, 0.0f, &grip));
+    const float x[3] = {-0.73f, 0.07f, 0.68f}, z[3] = {-0.65f, 0.24f, -0.72f};
+    const float at[3] = {5.97f, -3.13f, -15.91f};
+    const float thumb[3] = {-grip.thumb[0], -grip.thumb[1], -grip.thumb[2]};
+    Check("left: as recorded", Apart(grip.wrist, at) < 0.01f &&
+                                   Apart(grip.fingers, x) < 0.03f && Apart(thumb, z) < 0.03f);
+    bool below = false, above = false;
+    for (float right = 0.0f; right > -17.5f; right -= 0.25f) {
+        for (float wrist = -60.0f; wrist < 40.0f; wrist += 1.0f) {
+            const float r = std::fmax(right, hilt::kLowest);
+            const float slide = hilt::LeftSlideFor(wrist, r);
+            const float left[2] = {-15.9f + slide, -8.4f + slide};
+            const float other[2] = {-2.6f + r, 6.1f + r};
+            Check("left: the fingers never overlap",
+                  left[1] <= other[0] + 0.01f || left[0] >= other[1] - 0.01f);
+            Check("left: never off the hilt", left[0] >= -20.01f && left[1] <= 6.11f);
+            below = below || left[1] <= other[0] + 0.01f;
+            above = above || left[0] >= other[1] - 0.01f;
+        }
+    }
+    Check("left: both below and above", below && above);
+    Check("left: the game's place, with the hand there",
+          Near(hilt::LeftSlideFor(-15.91f, 0.0f), 0.0f, 0.001f));
+    Check("left: nearest to the hand", Near(hilt::LeftSlideFor(-13.91f, 0.0f), 2.0f, 0.001f));
+    // Half way down there is room on both sides: the player's hand chooses.
+    Check("left: the hand chooses the side", hilt::LeftSlideFor(-30.0f, -9.0f) < 0.0f &&
+                                                 hilt::LeftSlideFor(10.0f, -9.0f) > 12.0f);
+    Check("left: unreadable is still on the hilt",
+          std::isfinite(hilt::LeftSlideFor(std::numeric_limits<float>::quiet_NaN(),
+                                           std::numeric_limits<float>::quiet_NaN())));
+    float turned[16];
+    Pose(0.7f, 0.4f, 10.0f, 20.0f, 100.0f, turned);
+    float local[3];
+    const float want[3] = {5.97f, -3.13f, -18.91f};
+    Check("left: goes with the sword", hilt::LeftGrip(turned, -3.0f, &grip) &&
+                                           nativedraw::ToLocal(grip.wrist, turned, local) &&
+                                           Apart(local, want) < 0.01f);
+    turned[0] = 5.0f;
+    Check("left: not for a sword that is not rigid", !hilt::LeftGrip(turned, 0.0f, &grip));
+}
+
+void TestLeftHold() {
+    const float dt = 1.0f / 72.0f;
+    const float at[3] = {5.97f, -3.13f, -15.91f};
+    const float near_[3] = {18.0f, -8.0f, -18.0f}, away[3] = {30.0f, -3.0f, -16.0f};
+    const float lost[3] = {60.0f, -3.0f, -16.0f};
+    const float unknown[3] = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    hilt::LeftHold hold;
+    hold.Update(true, true, at, 0.0f, dt);
+    Check("hold: not a grip that was already held", !hold.hold() && hold.weight() == 0.0f);
+    hold.Update(true, false, near_, 0.0f, dt);
+    Check("hold: knows how far it is",
+          Near(hold.distance(), std::hypot(12.03f, 4.87f, 0.0f), 0.05f));
+    hold.Update(true, true, away, 0.0f, dt);
+    Check("hold: not from too far", !hold.hold());
+    hold.Update(true, true, at, 0.0f, dt);
+    Check("hold: it has to be pressed there", !hold.hold());
+    hold.Update(true, false, near_, 0.0f, dt);
+    hold.Update(true, true, near_, 0.0f, dt);
+    Check("hold: takes it", hold.hold() && Near(hold.slide(), -2.09f, 0.01f));
+    float last = hold.weight(), step = 0.0f, time = dt;
+    while (hold.weight() < 1.0f && time < 2.0f) {
+        hold.Update(true, true, near_, 0.0f, dt);
+        step = std::fmax(step, hold.weight() - last);
+        last = hold.weight();
+        time += dt;
+    }
+    Check("hold: glides there in about 0.15 s", step < 0.2f && Near(time, 0.15f, 0.03f));
+    hold.Update(true, true, away, 0.0f, dt);
+    Check("hold: the place does not change, and it keeps holding from further away",
+          hold.hold() && Near(hold.slide(), -2.09f, 0.01f));
+    hold.Update(true, true, lost, 0.0f, dt);
+    Check("hold: lets go when the hand is too far", !hold.hold() && hold.weight() > 0.8f);
+    hold.Update(true, true, at, 0.0f, dt);
+    Check("hold: and does not take it again by itself", !hold.hold());
+    for (int i = 0; i < 25; ++i) {
+        hold.Update(true, false, at, 0.0f, dt);
+    }
+    Check("hold: back at the player's hand", hold.weight() == 0.0f);
+    for (const int why : {0, 1, 2}) {
+        hold.Update(true, false, at, 0.0f, dt);
+        hold.Update(true, true, at, 0.0f, dt);
+        Check("hold: takes it again", hold.hold());
+        hold.Update(why != 0, why != 1, why == 2 ? unknown : at, 0.0f, dt);
+        Check("hold: ends without the sword, the grip or the hand", !hold.hold());
+    }
+    hold.Update(false, false, at, 0.0f, dt);
+    hold.Update(false, true, at, 0.0f, dt);
+    Check("hold: not without the sword",
+          !hold.hold() && hold.distance() == hilt::LeftHold::kNone);
+}
+
 // The weight turns the blade where the hand holds it, so the hilt stays in the fingers.
 void TestWeight() {
     for (const float slide : {0.0f, -8.0f, hilt::kLowest}) {
@@ -279,6 +376,8 @@ int main() {
     TestGrip();
     TestSword();
     TestRecorded();
+    TestLeft();
+    TestLeftHold();
     TestWeight();
     TestLeave();
     TestGlide();

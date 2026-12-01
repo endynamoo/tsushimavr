@@ -76,7 +76,10 @@ setting:
 | Setting | File | Default | Range |
 |---|---|---|---|
 | Hands stop at solid things | `hand_touch.txt` turns it on | off | on or off |
-| Right hand uses the game's grip on the hilt | `anchors.txt` turns it on | off | on or off |
+| Hands use the game's grips on the hilt | `anchors.txt` turns it on | off | on or off |
+| How near the left hand has to be to take the hilt | `LeftHold::kReach` in `HiltAnchor.h` | 20 cm | not set yet |
+| How far away the left hand lets go of it | `LeftHold::kLetGo` in `HiltAnchor.h` | 40 cm | not set yet |
+| How long the left hand takes to glide there, and back | `kTake` and `kLeave` of `LeftHold` | 0.15 s and 0.25 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
 | How long after both grips are let go the game may put the sword away | `PutAwayWait::kWait` in `NativeDraw.h` | 3 s | not set yet |

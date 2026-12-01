@@ -1887,6 +1887,32 @@ void TestPullBack() {
     Check("pull back: it can still be put away", p.out.state == State::Sheathed);
 }
 
+// The left grip is for whichever is nearer: the scabbard, or the hilt in his right hand.
+void TestLeftAtHilt() {
+    for (const int how : {0, 1, 2, 3}) {
+        Player p;
+        DrawIt(&p);
+        p.in.at[0][0] += 10.0f;  // 10 cm from the scabbard
+        p.in.leftToHilt = how == 1 ? 5.0f : how == 2 ? 15.0f : 1.0e9f;
+        p.in.leftOnHilt = how == 3;
+        p.Run(50);
+        p.in.grip[0] = true;
+        p.Run(50);
+        Check("at the hilt: only the nearer one", p.out.hold[0] == (how == 0 || how == 2));
+        if (how == 0) {  // once held, the scabbard stays in the hand
+            p.in.leftToHilt = 1.0f;
+            p.Run(100);
+            Check("at the hilt: a held scabbard stays", p.out.hold[0]);
+        }
+    }
+    Player p;  // the hilt only counts while it is in his hand, even when it is nearer
+    p.in.at[0][0] += 10.0f;
+    p.in.leftToHilt = 1.0f;
+    p.in.grip[0] = true;
+    p.Run(50);
+    Check("at the hilt: not while it is stored", p.out.hold[0]);
+}
+
 void TestPutAwayWait() {
     const float dt = 1.0f / 72.0f;
     PutAwayWait wait;
@@ -2180,6 +2206,7 @@ int main() {
     TestDropScabbard();
     TestAim();
     TestPullBack();
+    TestLeftAtHilt();
     TestPutAwayWait();
     TestOneHand();
     TestThumb();
