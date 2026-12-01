@@ -27,6 +27,10 @@ inline constexpr float kTip = 2.0f;      // cm from the last joint to the finger
 inline constexpr float kRadius = 0.8f;   // cm: a finger's own thickness
 inline constexpr float kMostBend[2][3] = {{1.40f, 1.70f, 1.10f},   // rad, a finger
                                           {0.50f, 0.60f, 0.70f}};  // and the thumb
+// How far each joint bends back past straight (rad), as it does in a hand that presses on
+// something. An open hand is nearly straight: without this, it had nowhere to go.
+inline constexpr float kMostBack[2][3] = {{0.52f, 0.0f, 0.10f},  // a finger: 30, 0 and 6 deg
+                                          {0.17f, 0.10f, 0.17f}};
 inline constexpr int kSteps = 24;        // places tried each way
 inline constexpr int kPoints = 5;        // checked along a finger
 
@@ -115,11 +119,12 @@ inline void Points(const Finger& finger, const float turn[3], float out[kPoints]
     }
 }
 
-// `share` from -1 (straight) through 0 (as it is) to 1 (closed).
+// `share` from -1 (bent back) through 0 (as it is) to 1 (closed).
 inline void TurnsFor(const Finger& finger, int index, float share, float out[3]) {
     for (int i = 0; i < 3; ++i) {
         const float most = kMostBend[index == kThumb ? 1 : 0][i];
-        out[i] = share < 0.0f ? share * std::fmax(0.0f, finger.bend[i])
+        const float back = kMostBack[index == kThumb ? 1 : 0][i];
+        out[i] = share < 0.0f ? share * std::fmax(0.0f, finger.bend[i] + back)
                               : share * std::fmax(0.0f, most - finger.bend[i]);
     }
 }
@@ -181,16 +186,16 @@ inline float WantedGap(float gap) {
     return gap > -kSoon ? (gap + kSoon) * (gap + kSoon) / (4.0f * kSoon) : 0.0f;
 }
 
-// Like Avoid, but it starts at kSoon. `last` is what it gave before: it changes between
-// bending and straightening only when the other is clearly better, so that it does not
-// flicker.
+// The smallest change that keeps a finger `want` from things: 0 if it already is. If
+// nothing does, the one that comes nearest. `last` is what it gave before: it changes
+// between bending and straightening only when the other is clearly better, so that it
+// does not flicker.
 template <typename Distance>
-float React(const Finger& finger, int index, float last, Distance distance) {
+float Solve(const Finger& finger, int index, float last, float want, Distance distance) {
     const float now = Gap(finger, index, 0.0f, distance);
-    if (!(now < kSoon)) {  // not a number, too
+    if (!(now < want)) {  // not a number, too
         return 0.0f;
     }
-    const float want = WantedGap(now);
     float best = 0.0f, bestCost = 1.0e9f, most = 0.0f, mostGap = now;
     for (const float way : {-1.0f, 1.0f}) {
         const bool same = last * way > 0.0f;
@@ -217,6 +222,36 @@ float React(const Finger& finger, int index, float last, Distance distance) {
         }
     }
     return bestCost < 1.0e8f ? best : most;
+}
+
+// Like Avoid, but it starts at kSoon.
+template <typename Distance>
+float React(const Finger& finger, int index, float last, Distance distance) {
+    const float now = Gap(finger, index, 0.0f, distance);
+    return now < kSoon ? Solve(finger, index, last, WantedGap(now), distance) : 0.0f;
+}
+
+// A finger gets ready for a surface from this far away (cm, for the hand and not the
+// finger). 2 cm for the finger was too late: at 1 m/s, that is 0.02 s.
+inline constexpr float kReady = 10.0f;
+
+// The change for surfaces. `clear` is how much closer the hand can still get to them before
+// it stops. `there(point)` is the distance to them once it has, and `now(point)` is the
+// distance now. The finger is already as it has to be when the hand gets there, so it does
+// not snap, and does not stay away from what it touches either.
+template <typename There, typename Now>
+float Prepare(const Finger& finger, int index, float last, float clear, There there, Now now) {
+    float share = 0.0f;
+    if (clear < kReady) {  // not NAN
+        const float u = std::fmax(0.0f, clear) / kReady;
+        share = Solve(finger, index, last, 0.0f, there) * (1.0f - u * u * (3.0f - 2.0f * u));
+    }
+    // Whatever the hand does, it is not in them now, if it can be helped.
+    if (Gap(finger, index, share, now) < 0.0f) {
+        const float out = Solve(finger, index, share != 0.0f ? share : last, 0.0f, now);
+        share = out * share >= 0.0f && std::fabs(out) < std::fabs(share) ? share : out;
+    }
+    return share;
 }
 
 // How far a point is from the part of a surface round `at`. `out` points out of it. Beyond
@@ -518,7 +553,7 @@ public:
         if (!(dt > 0.0f) || dt > 0.5f) {
             return value_ = goal;
         }
-        const float time = std::fabs(goal) > std::fabs(value_) ? 0.02f : 0.10f;
+        const float time = std::fabs(goal) > std::fabs(value_) ? 0.03f : 0.18f;
         value_ += (goal - value_) * (1.0f - std::exp(-dt / time));
         if (std::fabs(value_) < 0.001f && goal == 0.0f) {
             value_ = 0.0f;

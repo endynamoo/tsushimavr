@@ -2991,7 +2991,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
     static uint64_t logTick = 0;
     static unsigned bends = 0, images = 0;
     static float before[2][fingers::kFingers] = {};
-    static float nearest = 1.0e6f, furthest = 0.0f;
+    static float nearest = 1.0e6f, furthest = 0.0f, worst = 1.0e6f, closest = 1.0e6f;
     static double slowest = 0.0;
     std::lock_guard lock(mutex);
     float world[16]{}, sword[16]{}, sheath[16]{};
@@ -3094,6 +3094,15 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
         }
         float points[fingers::kFingers][kFingerRays][3] = {};
         bool all = true;
+        // The same points that stop the hand (see HandTouch.h).
+        float body[handtouch::kPoints][3];
+        for (int j = 0; j < handtouch::kPoints; ++j) {
+            const float* own = m.data() + hand * 16;
+            const float along = (side == 0 ? 1.0f : -1.0f) * handtouch::kAlong[j];
+            for (int k = 0; k < 3; ++k) {
+                body[j][k] = own[12 + k] + own[k] * along;
+            }
+        }
         for (int i = 0; i < fingers::kFingers; ++i) {
             fingers::Finger finger;
             if (!fingers::Read(m.data(), side, i, &finger)) {
@@ -3101,16 +3110,34 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
                 ease[side][i] = fingers::Ease();
                 continue;
             }
+            // How much closer the hand can get to what is near this finger.
+            float clear = 1.0e6f;
+            for (const FingerSurface& one : surfaces[side][i]) {
+                float least = 1.0e6f;
+                for (int j = 0; j < handtouch::kPoints && one.known; ++j) {
+                    least = std::fmin(least, fingers::ToPatch(body[j], one.at, one.out) -
+                                                 handtouch::kRadius[j]);
+                }
+                clear = std::fmin(clear, least);
+            }
+            const float nearer = std::fmax(0.0f, clear);
             nativedraw::ToModel(finger.joint[2], world, points[i][0]);
             nativedraw::ToModel(finger.tip, world, points[i][1]);
             nativedraw::ToModel(finger.joint[1], world, points[i][2]);
-            const auto around = [&](const float p[3]) {
+            const auto solid = [&](const float p[3], float moved) {
                 float least = 1.0e6f;
                 for (const FingerSurface& one : surfaces[side][i]) {
                     if (one.known) {
-                        least = std::fmin(least, fingers::ToPatch(p, one.at, one.out));
+                        const float at[3] = {one.at[0] + one.out[0] * moved,
+                                             one.at[1] + one.out[1] * moved,
+                                             one.at[2] + one.out[2] * moved};
+                        least = std::fmin(least, fingers::ToPatch(p, at, one.out));
                     }
                 }
+                return least;
+            };
+            const auto around = [&](const float p[3]) {
+                float least = 1.0e6f;
                 for (int j = 0; j < 4 && together; ++j) {
                     least = std::fmin(least, fingers::ToSegment(p, palm[j][0], palm[j][1]) -
                                                  kPalm);
@@ -3128,16 +3155,34 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
                 }
                 return least;
             };
+            const auto things = [&](const float p[3]) { return std::fmin(around(p), held(p)); };
             const auto everything = [&](const float p[3]) {
-                return std::fmin(around(p), held(p));
+                return std::fmin(solid(p, 0.0f), things(p));
             };
-            const float share =
-                free > 0.0f ? fingers::React(finger, i, before[side][i], everything) : 0.0f;
-            before[side][i] = share;
+            float share = 0.0f;
             if (free > 0.0f) {
+                share = fingers::Prepare(
+                    finger, i, before[side][i], clear,
+                    [&](const float p[3]) { return solid(p, nearer); },
+                    [&](const float p[3]) { return solid(p, 0.0f); });
+                const float other_ = fingers::React(finger, i, before[side][i], things);
+                if (std::fabs(other_) > std::fabs(share)) {
+                    share = other_;
+                }
+                // One of them may have moved it into the other.
+                const float left = fingers::Gap(finger, i, share, everything);
+                if (left < -0.05f) {
+                    const float both = fingers::Solve(finger, i, share, 0.0f, everything);
+                    if (fingers::Gap(finger, i, both, everything) > left) {
+                        share = both;
+                    }
+                }
                 nearest = std::fmin(nearest, fingers::Gap(finger, i, 0.0f, everything));
+                worst = std::fmin(worst, fingers::Gap(finger, i, share, everything));
+                closest = std::fmin(closest, clear);
                 furthest = std::fmax(furthest, std::fabs(share));
             }
+            before[side][i] = share;
             bends += share != 0.0f;
             const float eased = ease[side][i].Update(share, dt) * free;
             if (eased != 0.0f) {
@@ -3164,12 +3209,13 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
     if (now - logTick >= 1000) {
         if (bends > 0) {
             Log("fingers: %.1f bent an image by up to %.0f%%, the nearest thing %.1f cm away "
-                "before that, hands %s, %.0f us at most", static_cast<double>(bends) / images,
-                furthest * 100.0f, nearest, together ? "together" : "apart", slowest);
+                "before that and %.1f after, the hand %.1f cm from stopping, hands %s, %.0f us "
+                "at most", static_cast<double>(bends) / images, furthest * 100.0f, nearest,
+                worst, std::fmin(closest, 99.0f), together ? "together" : "apart", slowest);
         }
         bends = images = 0;
         slowest = 0.0;
-        nearest = 1.0e6f;
+        nearest = worst = closest = 1.0e6f;
         furthest = 0.0f;
         logTick = now;
     }
@@ -3423,8 +3469,9 @@ void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
 // camera state is never written and cannot integrate the VR pose.
 // Finds what is on the palm's side of each finger, and what is in front of it.
 void TouchFingers(uintptr_t ignore, uint64_t now) {
-    constexpr float kEachWay = 5.0f;  // cm
-    constexpr float kAhead = 4.0f;    // cm past the fingertip
+    constexpr float kBehind = 5.0f;  // cm, from the back of the hand
+    constexpr float kOut = fingers::kReady + 6.0f;    // cm out of the palm
+    constexpr float kAhead = fingers::kReady + 2.0f;  // cm past the fingertip
     float points[2][fingers::kFingers][kFingerRays][3], palm[2][3];
     bool fresh[2];
     {
@@ -3448,8 +3495,8 @@ void TouchFingers(uintptr_t ignore, uint64_t now) {
                     continue;
                 }
                 for (int k = 0; k < 3; ++k) {
-                    from[k] = points[side][finger][i][k] - (i < 2 ? way[k] * kEachWay : 0.0f);
-                    to[k] = i < 2 ? points[side][finger][i][k] + way[k] * kEachWay
+                    from[k] = points[side][finger][i][k] - (i < 2 ? way[k] * kBehind : 0.0f);
+                    to[k] = i < 2 ? points[side][finger][i][k] + way[k] * kOut
                                   : points[side][finger][1][k] + way[k] * kAhead;
                 }
                 FingerSurface& surface = found[side][finger][i];

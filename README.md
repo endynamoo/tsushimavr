@@ -193,9 +193,9 @@ runtimes are untested):
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
 - Grab anchors (`anchors.txt`, off by default), for both hands on the hilt and the left
-  hand on the scabbard. With them, the fingers close on both. Open fingers react to
-  surfaces and each other (`fingers.txt`), but too late, and they still go through the
-  other hand.
+  hand on the scabbard. With them, the fingers close on both. Open fingers get ready
+  for surfaces (`fingers.txt`), but the tips still react too late. The hands can go through
+  the hilt, Jin's body and each other.
 - Fingers that close on things, rest on surfaces and touch each other. A first version
   (`fingers.txt`) is off by default: it looks unnatural, reacts too late, and lets fingers
   go through each other. It needs grab anchors and an open hand as its default pose.
