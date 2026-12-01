@@ -291,7 +291,12 @@ inline constexpr float kHoldX[3] = {-0.42f, 0.67f, -0.61f};
 inline constexpr float kHoldZ[3] = {-0.11f, 0.63f, 0.77f};
 inline constexpr float kHoldTake = 0.15f;  // s for his hand to glide to it
 inline constexpr float kHoldMove = 0.25f;  // s for both to glide to the player's hand
-inline constexpr float kHoldMiddle = 18.2f;  // the middle of its fingers (Z)
+// How much deeper in the palm than that (cm): the hand is moved along its fingers (its X).
+// In the headset, the scabbard was too near the fingertips. It now crosses the hand 9.0 cm
+// along them, like the sword in the same hand, and no longer 11.4.
+inline constexpr float kHoldDeeper = 2.4f;
+// The middle of its fingers (Z), which were at 18.2.
+inline constexpr float kHoldMiddle = 18.2f + kHoldX[2] * kHoldDeeper;
 
 // That hand in the scabbard's space, turned by `turn` around it. There is only this one
 // place, so that the scabbard is always in the middle of the hand.
@@ -305,7 +310,10 @@ inline void HoldHand(float turn, float out[16]) {
     float x[3], z[3], y[3];
     around(kHoldX, x);
     around(kHoldZ, z);
-    around(kHoldWrist, out + 12);
+    const float wrist[3] = {kHoldWrist[0] + kHoldX[0] * kHoldDeeper,
+                            kHoldWrist[1] + kHoldX[1] * kHoldDeeper,
+                            kHoldWrist[2] + kHoldX[2] * kHoldDeeper};
+    around(wrist, out + 12);
     const float size = std::hypot(x[0], x[1], x[2]);
     for (float& v : x) {
         v /= size;
