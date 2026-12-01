@@ -1,5 +1,9 @@
 # VR training scenario
 
+> **Older than the current code, and it cannot be completed now.** The sword part (the
+> target, its pip and its log lines) was an early prototype, and it was removed on
+> 2026-12-01. Real hits (`real_hits.txt`) replace it, but are not part of this.
+
 Create `training_mode.txt` next to `GhostOfTsushima.exe`.
 
 ## What it does
