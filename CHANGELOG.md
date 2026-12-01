@@ -70,18 +70,21 @@ has releases.
   find them later.
 - **The scabbard is centred in the palm:** it is 2.4 cm deeper than in the game's grip. It
   crosses the hand as far along the fingers as the sword does in the same hand.
-- **Known problem:** the fingers do not use these anchors.
+- **The fingers close on the hilt and the scabbard,** but only through these anchors. They
+  have the bends that were recorded in the game, and change over 0.15 s. The left thumb's
+  base is turned too, as bends alone left its tip up to 3.5 cm off. On the scabbard, the
+  thumb is turned out by 8 degrees, as it was 0.9 cm in it.
 
 ### Open hands
 
 - **Jin's empty hands are open and relaxed** (`open_hand.txt` turns it on, and can be added
   or removed while playing), whatever the game's animation does. Each joint has its own
   bend, which changes over 0.15 s. How far the fingers are spread stays the game's.
-- A hand that holds the hilt or the scabbard keeps the game's pose. Both do on the horse,
-  with the bow, and while the game has his arms. The player wants the horse to wait for
-  rein physics.
-- **Known problem:** at the end of a climb, the hands change between poses for about a
-  second.
+- Without `anchors.txt`, a hand that holds the hilt or the scabbard keeps the game's pose.
+  Both do on the horse, with the bow, and while the game has his arms. The player wants the
+  horse to wait for rein physics.
+- At the end of a climb, the fingers come back with the arms. They used to wait until the
+  arms were all the way back, 0.8 s later, while the game still moved them.
 
 ### Hands that touch things
 
