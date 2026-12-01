@@ -348,9 +348,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 500) {
             logged = GetTickCount64();
-            Log("real hit: none, only a poke (%.0f cm forward, %.0f cm deep)", g_swing.travel(),
-                deep);
+            Log("real hit: none, only a %s (%.0f cm swept, %.0f cm forward, %.0f cm deep)",
+                g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.travel(), deep);
         }
+        return false;
+    }
+    if (blockhit::Clashes(target)) {
+        Why("the blades clash", target, vtable);
         return false;
     }
     groundray::BladeHit between;
@@ -425,10 +429,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     g_before = Health(target);
     g_followTick = GetTickCount64();
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
-        "%s (%.0f cm forward, %.0f cm deep)",
+        "%s (%.0f cm swept, %.0f cm forward, %.0f cm deep)",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
-        g_swing.travel(), deep);
+        g_swing.swept(), g_swing.travel(), deep);
     if (!MakeHit(hit)) {
         return false;
     }

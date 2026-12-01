@@ -834,9 +834,13 @@ camera update.
   while the 7 that it left alone did 5 [live]. Its id is -1, which skips the check for a hit
   that was already made [static]. That is probably why it can count twice. The earlier ones
   without damage were probably because the player held LG.
-- **There seems to be a second way to hit:** the mod then skipped `+0x8750A0` for 6 attacks on
-  Jin. After 5 of them, he still lost health once, and it was not called for the same weapon
-  in the 0.2 s after [live].
+- **There are two ways to hit:** the mod then skipped `+0x8750A0` for 6 attacks on Jin. After 5
+  of them, he still lost health once. In the recordings, the physics contacts (`+0xAB5600`)
+  ask for the same weapon's hit with the same id, many times. Both go through `+0x85A5D0`,
+  and the check for the id normally lets only one through. The mod now leaves them out
+  there: 6 attacks that it met cost no health, and up to 153 more requests for one attack
+  were left out [live]. Arrows are probably a third way, from `+0xBAD010`, with no id. The mod
+  does not block those.
 
 ### A sword's request, as `+0x8750A0` builds it
 

@@ -21,6 +21,8 @@ inline constexpr double kRecent = 0.25;   // s before the hit that count
 
 inline constexpr double kCover = 0.2;     // s that a met attack stays blocked
 
+inline constexpr double kClash = 0.4;     // s after it that the attacker is not hit
+
 inline const char* Name(Guard guard) {
     return guard == Guard::Perfect ? "perfect parry"
            : guard == Guard::Soft  ? "soft parry"
@@ -126,7 +128,7 @@ inline Guard Meet(const Recent& recent, double now, bool twoHands, Crossing* at)
     return at->distance <= kNear ? Classify(at->off, twoHands) : Guard::None;
 }
 
-// After an attack was met, the rest of it is too: it can ask for its hit more than once. The
+// After an attack was met, the rest of it is too: it asks for its hit many times. The
 // next attack of a series comes later than this (0.48 s at the least, in one recording).
 class Cover {
 public:
@@ -135,10 +137,15 @@ public:
         set_ = std::isfinite(now);
     }
     bool Covers(double now) const {
-        return set_ && now >= since_ && now - since_ <= kCover;
+        return Within(now, kCover);
     }
+    // The block's own move is not a swing at the attacker.
+    bool Clashes(double now) const { return Within(now, kClash); }
 
 private:
+    bool Within(double now, double time) const {
+        return set_ && now >= since_ && now - since_ <= time;
+    }
     double since_ = 0.0;
     bool set_ = false;
 };

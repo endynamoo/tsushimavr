@@ -191,7 +191,14 @@ void TestThrust() {
             b.Move(move, 4);
             Check("thrust: up to 45 degrees, and cuts from there on",
                   b.swing.thrust() == (turn < 45.0f));
-            Check("thrust: a cut may hit at once, with the long reach too",
+            // After a rest, the first place looks too slow: the swing starts at the second.
+            Check("cut: 15 cm is only a flick", std::fabs(b.swing.swept() - 15.0f) < 0.1f &&
+                                                    !b.swing.MayHit(-60.0f));
+            b.Move(move, 4);
+            Check("cut: so is 35 cm", std::fabs(b.swing.swept() - 35.0f) < 0.1f &&
+                                          !b.swing.MayHit(-60.0f));
+            b.Move(move, 2);
+            Check("cut: 45 cm may hit, with the long reach too, and a thrust may not",
                   b.swing.MayHit(-60.0f) == (turn > 45.0f));
         }
     }
@@ -199,11 +206,26 @@ void TestThrust() {
     Blade slash;
     slash.Move(0.0f, 4);
     bool cut = true;
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 1; i <= 40; ++i) {  // 8.9 cm an update, and the swing starts at the second
         slash.Move(800.0f, 1);
-        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f);
+        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f) == (i >= 6);
     }
-    Check("thrust: a slash is a cut", cut);
+    Check("cut: a slash is one, from 40 cm on", cut);
+    slash.Move(0.0f, 12);
+    slash.Move(-800.0f, 4);
+    Check("cut: the swing back needs its own 40 cm",
+          slash.swing.active() && !slash.swing.MayHit(0.0f));
+    slash.Move(-800.0f, 2);
+    Check("cut: and then it may", slash.swing.MayHit(0.0f));
+    Blade slow;  // too slow for a swing, and then a flick
+    slow.Move(0.0f, 4);
+    slow.Move(250.0f, 60);
+    Check("cut: what is too slow for a swing does not count", slow.swing.swept() == 0.0f);
+    slow.Move(450.0f, 4);
+    Check("cut: so a flick after it is still a flick",
+          slow.swing.active() && !slow.swing.MayHit(0.0f));
+    slow.swing.Stop();
+    Check("cut: not after it was put away", slow.swing.swept() == 0.0f);
     // After a rest, or when it is put away, the way before it does not count.
     Straightly rest;
     rest.Move(none, 4);

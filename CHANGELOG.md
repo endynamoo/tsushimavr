@@ -149,12 +149,13 @@ has releases.
   katana (confirmed in the headset).
 - A move within 45 degrees of the blade's line is a thrust. It needs 30 cm forward, and 15 cm
   of the drawn blade past the hit. Pulling it out never counts.
-- **Known problems:** pokes still hit, as small flicks of the wrist count as cuts. A move to
-  block can also hit the attacker.
+- A cut needs 40 cm of movement at the tip first. A blade that meets an attack does not hit
+  the attacker for 0.4 s, or during the attack while the blades are near each other.
+- **Known problems:** shaking the controller can still kill, as its way back and forth adds up.
   Hits go through shields, and the blade goes through the surroundings. How fast a swing is does not change the
   damage. See below for blocks.
 
-### Physical blocks (they do not work yet)
+### Physical blocks (they stop the damage, but miss good blocks)
 
 - `physical_blocks.txt` (off by default) finds where the real blade meets an enemy's attack,
   within 40 cm in the last 0.25 s. From a right angle between the blades, up to 10 degrees
@@ -163,11 +164,12 @@ has releases.
   blade, and on the hilt it is not the game's block while this is on.
 - `block_selftest` checks these rules, and how far apart the blades are.
 - At first, the mod gave these attacks to the game as hits of kind 1. That does not block
-  them: of 11, 9 did 10 damage and 2 did 5. The 7 that it left alone did 5. Now it skips the
-  game's sword hit, and for the same weapon for 0.2 s after that.
-- **Known problem: it still does not stop the damage.** After 5 of the 6 that it found, Jin
-  still lost health. The sword hit was not called again, so there seems to be a second way
-  to hit him. The sixth came right after a hit on the attacker, so it proves nothing.
+  them: of 11, 9 did 10 damage and 2 did 5. The 7 that it left alone did 5. Then it
+  skipped the game's sword hit, but physics contacts ask for the same hit. Both ask in one
+  place, so that is where the mod now leaves the attack out, and for 0.2 s after that.
+- In the headset, the 6 attacks that it met cost no health, and the 7 others did.
+- **Known problem:** it misses good blocks. Only one that the player meant to make worked.
+  There are no reactions yet, and no slow motion after a perfect parry.
 
 ### Other changes
 
