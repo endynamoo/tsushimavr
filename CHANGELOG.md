@@ -119,7 +119,7 @@ has releases.
   and the knuckles bend back up to 60 degrees and not 30.
 - `self_touch_selftest` checks the hands and how strong the buzz is.
 - The buzz starts from 2 cm away and not 5. It is 0.1 at the touch, and needs 40 cm of push to
-  be as strong as it gets. **Known problem:** its most is 20% too strong.
+  be as strong as it gets (0.8).
 - **Swings do not press attack any more.** An old prototype did that when the controller
   crossed a fixed place in front of the player, with no enemy there. The game's buttons
   still attack.
@@ -130,18 +130,18 @@ has releases.
 - **Real swings of the katana damage enemies** (`real_hits.txt` turns it on, and can be added
   or removed while playing). The mod casts rays where the drawn blade moved, and asks the
   game's own damage system for a hit. The game works out the damage, and it can kill.
-- A swing starts at 250 cm/s at the tip and ends below 120, and the blade has to move at 150
-  where it hits. These are in Jin's own space, so running into someone is not a swing. Each
+- A swing starts at 62.5 cm/s at the tip and ends below 30, and the blade has to move at
+  37.5 where it hits (at first, 250, 120 and 150). These are in Jin's own space, so running into someone is not a swing. Each
   swing can hit each enemy once. A hit gives the right controller a strong pulse.
 - The mod learns which weapon is Jin's from one button attack (a miss is enough) after each
   start, and again when Jin changes, probably after a load. It only hits people on foot who
   are alive, only if the game allows it, and not during a button attack. It checks the bytes
   of all 16 game functions first. If a call fails, it stays off until a restart.
-- In the headset, all 11 hits worked. The 9 with a health reading before and after did 25 or
+- In the first headset test, all 11 hits worked. The 9 with a health reading before and after did 25 or
   35 damage, and one enemy was killed with real swings only.
 - `swing_selftest` checks what counts as a swing. No self-test covers the calls into the game.
-- **Known problems:** swings are not sensitive enough (the player wants the speeds 4 times
-  lower), and it is hard to connect with enemies. How fast a swing is does not change the
+- **Known problems:** it is still hard to connect with enemies. The player wants what the
+  blade can touch to reach much further. How fast a swing is does not change the
   damage. There is no physical blocking or parrying.
 
 ### Other changes

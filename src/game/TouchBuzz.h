@@ -10,6 +10,7 @@ namespace tsv::touchbuzz {
 
 inline constexpr float kFrom = 2.0f;    // cm away: it starts
 inline constexpr float kTouch = 0.1f;   // how strong it is at the touch
+inline constexpr float kMost = 0.8f;    // as strong as it gets
 inline constexpr float kPress = 40.0f;  // cm that the hand is pushed in: as strong as it gets
 inline constexpr float kSmooth = 0.03f;  // s
 inline constexpr float kLeast = 0.005f;  // less than this is nothing
@@ -24,7 +25,7 @@ inline float Strength(float gap) {
         const float u = 1.0f - gap / kFrom;
         return kTouch * u * u;
     }
-    return kTouch + (1.0f - kTouch) * std::fmin(1.0f, -gap / kPress);
+    return kTouch + (kMost - kTouch) * std::fmin(1.0f, -gap / kPress);
 }
 
 // Without the small steps of the tracking.
