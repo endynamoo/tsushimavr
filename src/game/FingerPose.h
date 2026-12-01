@@ -29,7 +29,7 @@ inline constexpr float kMostBend[2][3] = {{1.40f, 1.70f, 1.10f},   // rad, a fin
                                           {0.50f, 0.60f, 0.70f}};  // and the thumb
 // How far each joint bends back past straight (rad), as it does in a hand that presses on
 // something. An open hand is nearly straight: without this, it had nowhere to go.
-inline constexpr float kMostBack[2][3] = {{0.52f, 0.0f, 0.21f},  // a finger: 30, 0 and 12 deg
+inline constexpr float kMostBack[2][3] = {{1.05f, 0.0f, 0.21f},  // a finger: 60, 0 and 12 deg
                                           {0.17f, 0.10f, 0.17f}};
 inline constexpr int kSteps = 24;        // places tried each way
 inline constexpr int kPoints = 5;        // checked along a finger
@@ -253,8 +253,8 @@ float React(const Finger& finger, int index, float last, Distance distance) {
 
 // A finger gets ready for a surface from this far away (cm, for the hand and not the
 // finger). 2 cm for the finger was too late: at 1 m/s, that is 0.02 s.
-inline constexpr float kReady = 10.0f;
-// The last joint starts from twice as far (the player wanted more, only for the tips).
+inline constexpr float kReady = 20.0f;
+// The last joint has its own. The player wanted 20 for it first, and then for all of them.
 inline constexpr float kReadyTip = 20.0f;
 
 // How far it has got ready: 0 from `range` on, and 1 once the hand is there.

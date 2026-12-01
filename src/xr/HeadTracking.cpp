@@ -198,6 +198,8 @@ void PulseHand(int hand, float amplitude, uint64_t durationNs) {
                           reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
 }
 
+std::atomic<float> g_touchPulse[2] = {0.0f, 0.0f};
+
 void RotateVector(const float q[4], const float v[3], float out[3]) {
     const float x = q[0];
     const float y = q[1];
@@ -633,6 +635,13 @@ void PollActions(XrTime time) {
     static SwordButtons swordButtons;
     static SwordState lastSword;
     swordButtons.Update(sword, &pad);
+    // Touches first: a pulse of the sword's replaces them.
+    for (int hand = 0; hand < 2; ++hand) {
+        const float strength = g_touchPulse[hand].exchange(0.0f, std::memory_order_relaxed);
+        if (strength > 0.0f) {
+            PulseHand(hand, std::min(1.0f, strength), 25000000);
+        }
+    }
     if (sword.known && lastSword.known) {
         if (sword.scabbard && !lastSword.scabbard) {
             PulseHand(0, 0.6f, 40000000);
@@ -2755,6 +2764,12 @@ void ThreadMain() {
 }
 
 }  // namespace
+
+void TouchPulse(int hand, float strength) {
+    if (hand >= 0 && hand < 2) {
+        g_touchPulse[hand].store(strength, std::memory_order_relaxed);
+    }
+}
 
 void Start() {
     if (g_running.exchange(true)) {

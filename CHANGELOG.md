@@ -107,14 +107,18 @@ has releases.
   removed while playing): his torso, head and legs, his other arm and palm, the hilt and the
   scabbard. The game's rays leave these out, so the mod uses simple capsules. Their sizes
   are estimates. A hand goes toward the player's in steps of 0.8 cm at most, so it slides
-  round things. It is let go after 35 cm, or once the player's hand is free for 0.25 s.
+  round things. It is let go only after 35 cm. It was also let go once the player's hand was
+  free for 0.25 s, which let it through anything thin in about 0.3 s.
 - Grabbing still uses the player's own hands. A hand on its way to an anchor is not stopped,
   and nor are hands on the horse or with the bow.
 - **Palms have a width** at walls and other surfaces (`hand_touch.txt`): both edges stop too.
-- `self_touch_selftest` checks the logic.
-- **Known problems:** a hand can still go through some things. Touching them has no haptic
-  feedback. The knuckles and middle joints of the fingers may need to react as much as the
-  tips.
+- **Touches have haptic feedback** (`no_touch_haptics.txt` turns it off): one short pulse,
+  stronger for a faster touch.
+- **Fingers react sooner and further:** whole fingers get ready from 20 cm away and not 10,
+  and the knuckles bend back up to 60 degrees and not 30.
+- `self_touch_selftest` checks the hands and the pulses.
+- **Known problem:** in the headset, the pulses have the wrong strength and timing. They
+  should start gently near something and get stronger the closer the hand is.
 
 ### Other changes
 

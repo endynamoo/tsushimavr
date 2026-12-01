@@ -10,6 +10,8 @@ namespace tsv::xr {
 // Starts a headless OpenXR session on a background thread and exposes the HMD
 // orientation. Requires the game's D3D12 device/queue (probe::Device/Queue).
 void Start();
+// One short pulse for a hand (0 left, 1 right) that starts to touch something, 0 to 1.
+void TouchPulse(int hand, float strength);
 void Stop();
 
 bool Active();
