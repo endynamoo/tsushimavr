@@ -27,8 +27,9 @@ has releases.
   18.8 cm, and now 0.2 cm.
 - **A sword that is partly put back can be pulled out again,** 15 cm or more, once it is as far
   out as a draw needs. It used to need 94 cm, and only along the scabbard.
-- **No put-away sound in a quick redraw:** the game's put-away timer stays held off after the
-  sword is put back, until both grips have been let go for 3 s.
+- **No put-away by the game's timer:** it stays held off for as long as the sword is put
+  back by hand. The game still has it drawn then, and would put it away again, with its
+  sound. Giving the timer back after 3 s only made that later.
 - **The left hand on the hilt, for two hands** (with `anchors.txt`): with the sword in the
   right hand, LG within 20 cm of its place on the hilt takes it. The drawn left hand glides
   into the game's own grip, below the right hand, or above it when that is far enough down.
@@ -50,15 +51,13 @@ has releases.
   - The glide alone cannot take the scabbard far enough from the hip to drop it.
   - A scabbard that is picked up is always in that grip, and not in one from before.
 - **Some weight for a held scabbard** (with `anchors.txt`), and more with the sword in it.
-  There is none in a draw or near the mouth.
-- **After dying with the sword in the hand and the scabbard on the ground,** the sword
-  stays in the hand. The game puts it away as it loads, and the mod showed it in the
-  scabbard, far away. The mod now draws it again, and keeps trying.
+  There is none in a draw or near the mouth. It eases toward the hand and cannot swing
+  past it, as that looked like a spring.
+- **A death or a load gives dropped things back,** as a fast travel does. Before, the sword
+  could be shown in a scabbard that was far away. Harder difficulties may make the player
+  find them later.
 - **Known problems:**
-  - The scabbard is still off-centre in the hand, and shakes like a spring when it is
-    turned quickly and stopped.
-  - After dying, things that were dropped only come back with a fast travel. The player
-    wants a death to give them back too, for now.
+  - The scabbard is too near the fingertips.
   - The fingers do not use these anchors.
 
 ### Hands that touch things

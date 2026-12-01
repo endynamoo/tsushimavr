@@ -1628,7 +1628,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 start ? static_cast<double>(in.now - start) / 1000.0 : 0.0,
                 y ? static_cast<double>(in.now - y) / 1000.0 : 0.0,
                 fallen.active() ? ", with the sword dropped" : "");
-            in.giveBack = moved == nativedrop::Moved::Travelled;
+            in.giveBack = true;  // for now. Later, harder difficulties may not (the player)
         }
     }
     // The camera update casts the rays, so an answer comes about one image later.
@@ -1688,7 +1688,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     }
     if (!out.scabbardDropped && fallenScabbard.active()) {
         Log("drop: the scabbard is back (%s, %.0f cm from the hand)",
-            in.giveBack ? "fast travel" : "PICKED UP", leftDistance);
+            in.giveBack ? "given back" : "PICKED UP", leftDistance);
         if (!in.giveBack) {
             std::lock_guard blade(g_bladeMutex);
             g_scabbardPull.Start(fallenScabbard.place(), leftDistance,
@@ -1711,7 +1711,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     }
     if (out.state != State::Dropped && out.state != State::Unknown && fallen.active()) {
         Log("drop: the sword is back (%s, %.0f cm from the hand%s)",
-            out.state == State::Held ? "PICKED UP" : in.giveBack ? "fast travel" : "by the game",
+            out.state == State::Held ? "PICKED UP" : in.giveBack ? "given back" : "by the game",
             distance, realistic ? ", realistic grab" : "");
         if (out.state == State::Held) {
             float local[3]{};
@@ -1774,11 +1774,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     xr::SetSword(buttons);
     if (out.state != State::Unknown) {
         g_swordOut.store(out.state == State::Held, std::memory_order_relaxed);
-        static nativedraw::PutAwayWait wait;
-        const bool inUse = wait.Update(out.state == State::Held || out.state == State::Sliding ||
+        static nativedraw::PutAwayHold hold;
+        const bool inUse = hold.Update(out.state == State::Held || out.state == State::Sliding ||
                                            out.state == State::Dropped,
-                                       out.state == State::Sheathed, out.hold[0] || out.hold[1],
-                                       in.dt);
+                                       out.state == State::Sheathed);
         if (g_swordInUse.exchange(inUse, std::memory_order_relaxed) != inUse) {
             Log("draw: the put-away timer is %s", inUse ? "held off" : "the game's again");
         }
@@ -2715,7 +2714,7 @@ void WeighScabbard(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     const bool moved = scabbard.Update(
         world, frame.turn,
         nativeweight::ScabbardWeight(g_swordWeight.load(std::memory_order_relaxed), full), on,
-        dt, shown, nativedraw::kHoldMiddle);
+        dt, shown, nativedraw::kHoldMiddle, false);
     if (moved && nativesword::Carry(shown, root, kIdentity, model)) {
         float with[16]{};
         if (full && ReadFloats(joints + sword * 0x40, blade, 16) &&
