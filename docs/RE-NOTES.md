@@ -821,6 +821,17 @@ camera update.
   and each has its attack's id at `+0x24`, or -1 [static]. A ray's `object` output is such a
   part. Its `+0x10` is the address `0x300` into the object it belongs to, for people [live].
 
+- **Jin's things:** `[Jin + 0x9C8]` is their holder, the same as `weapon + 0x5A8`. Its `+0x28`
+  is Jin, `+0x40` is a list of pointers to them, and `+0x48` is how many there are (19). The
+  number at `+0x330` of `[thing + 0x28]` is its type: 7 is the katana (amount 25), and 6 is
+  probably the tanto (amount 20) [live, in one session]. The mod found the katana like this
+  at a start and after a death [screen].
+- **A weapon's place** is the matrix at its `+0x150` (its position is at `+0x180`). `+0x8750A0`
+  puts (0, 0, 0) and (0, 0, 100) through it, so a blade is along its Z. Jin's katana follows
+  the drawn one: a point on it was 0.1 cm away in the middle, and 6.5 cm at most [live].
+- **Other kinds of hit:** 7 of 9 calls on Jin with kind 1 did no damage, and 2 did 42.5
+  [live]. It is probably the game's blocked hit. That is not proven.
+
 ### A sword's request, as `+0x8750A0` builds it
 
 The order of the calls is the game's [static], and the mod uses the same one [live]:

@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/BladeReach.h"
 #include "game/GroundRay.h"
 #include "xr/HeadTracking.h"
 
@@ -62,6 +63,12 @@ using NewIdFn = uint32_t (*)();
 constexpr uintptr_t kWeaponVtable = 0x11F6C90;
 constexpr uintptr_t kPersonVtable = 0x112DBC0;  // enemies and other people on foot
 constexpr uintptr_t kHealth = 0x1974;
+// Jin's things: [Jin + kHolder] has a list of them at kItems, and how many at kItemCount.
+constexpr uintptr_t kHolder = 0x9C8;
+constexpr uintptr_t kItems = 0x40;
+constexpr uintptr_t kItemCount = 0x48;
+constexpr int32_t kMostItems = 64;
+constexpr int32_t kKatana = 7;  // the type of thing
 constexpr uintptr_t kPartsOf = 0x300;  // in an object: its collision parts
 constexpr size_t kRequestSize = 0x140;  // the game's is less than 0x120
 
@@ -112,6 +119,31 @@ uintptr_t OwnerOfWeapon(uintptr_t weapon) {
                    ReadValue(weapon + 0x5A8, &holder) && ReadValue(holder + 0x28, &owner)
                ? owner
                : 0;
+}
+
+bool TypeOf(uintptr_t weapon, int32_t* type) {
+    uintptr_t data = 0;
+    return ReadValue(weapon + 0x28, &data) && ReadValue(data + 0x330, type);
+}
+
+// Jin's katana, from the list of his things, or 0.
+uintptr_t FindKatana(uintptr_t jin) {
+    uintptr_t holder = 0, owner = 0, items = 0;
+    int32_t count = 0;
+    if (!ReadValue(jin + kHolder, &holder) || !ReadValue(holder + 0x28, &owner) ||
+        owner != jin || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems) {
+        return 0;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0;
+        int32_t type = 0;
+        if (ReadValue(items + i * sizeof(item), &item) && OwnerOfWeapon(item) == jin &&
+            TypeOf(item, &type) && type == kKatana) {
+            return item;
+        }
+    }
+    return 0;
 }
 
 void OnWindow(SafetyHookContext& ctx) {
@@ -255,6 +287,8 @@ uint32_t g_attackId = 0;
 uintptr_t g_followed = 0;  // its health is logged a little later
 float g_before = 0.0f;
 ULONGLONG g_followTick = 0;
+double g_slowest = 0.0;  // microseconds
+ULONGLONG g_slowTick = 0;
 
 void Stop() {
     g_swing.Stop();
@@ -273,14 +307,25 @@ void Follow(ULONGLONG now) {
     }
 }
 
-// Something is in the blade's way at `point`. True if it was a hit.
-bool Meet(uintptr_t jin, const groundray::BladeHit& ray, int point, const float from[3],
-          const float to[3]) {
-    uintptr_t parts = 0, target = 0, vtable = 0;
-    if (!ray.part || !ReadValue(ray.part + 0x10, &parts) ||
-        !ReadValue(parts + 0x10, &target) || target == jin || !ReadValue(target, &vtable) ||
-        vtable != g_base + kPersonVtable) {
-        return false;  // a wall or a tree, for example
+// The person that a ray met, or 0: for a wall or a tree, for example.
+uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* parts) {
+    uintptr_t target = 0, vtable = 0;
+    return ray.part && ReadValue(ray.part + 0x10, parts) && ReadValue(*parts + 0x10, &target) &&
+                   target != jin && ReadValue(target, &vtable) &&
+                   vtable == g_base + kPersonVtable
+               ? target
+               : 0;
+}
+
+// Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
+// drawn blade starts: it reaches further than that blade, but not through walls.
+bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
+          const float from[3], const float to[3], const float hilt[3]) {
+    uintptr_t parts = 0;
+    const uintptr_t vtable = g_base + kPersonVtable;
+    const uintptr_t target = PersonIn(jin, ray, &parts);
+    if (!target) {
+        return false;
     }
     if (parts != target + kPartsOf) {
         Why("the part is not the target's", target, vtable);
@@ -290,10 +335,25 @@ bool Meet(uintptr_t jin, const groundray::BladeHit& ray, int point, const float 
         Why("no health", target, vtable);
         return false;
     }
-    const uintptr_t weapon = g_seen.load(std::memory_order_relaxed);
-    if (!weapon || OwnerOfWeapon(weapon) != jin) {
-        Why("Jin's weapon is not known: attack once with a button", target, vtable);
+    groundray::BladeHit between;
+    uintptr_t other = 0;
+    if (groundray::CastBlade(hilt, ray.at, ignore, &between) &&
+        !PersonIn(jin, between, &other)) {
+        Why("something is in between", target, vtable);
         return false;
+    }
+    uintptr_t weapon = FindKatana(jin);
+    if (!weapon) {  // or the one of the last button attack
+        weapon = g_seen.load(std::memory_order_relaxed);
+        if (!weapon || OwnerOfWeapon(weapon) != jin) {
+            Why("Jin's katana is not known: attack once with a button", target, vtable);
+            return false;
+        }
+    }
+    static uintptr_t used = 0;
+    if (used != weapon) {
+        used = weapon;
+        Log("real hit: uses Jin's weapon %llX", static_cast<unsigned long long>(weapon));
     }
     Hit hit;
     if (const char* why = ReadWeapon(weapon, &hit)) {
@@ -427,31 +487,28 @@ void Update(uintptr_t jin, uintptr_t ignore) {
         return;  // the other image of a stereo pair
     }
     if (g_lastKnown && g_swing.active() && most <= swing::kFarthest) {
-        // Where each part of the blade went, from the tip, and then along the blade.
+        // Where the blade went, and where it is now: more than the drawn one (BladeReach.h).
+        swing::Ray rays[swing::kMostRays];
+        const int count = swing::Rays(g_last, world, rays);
         bool hit = false;
-        for (int i = swing::kPoints - 1; i >= 0 && !hit && !g_failed.load(); --i) {
+        for (int i = 0; i < count && !hit && !g_failed.load(); ++i) {
             groundray::BladeHit ray;
-            if (g_swing.speed(i) >= swing::kTouch &&
-                groundray::CastBlade(g_last[i], world[i], ignore, &ray)) {
-                hit = Meet(jin, ray, i, g_last[i], world[i]);
+            if (g_swing.speed(rays[i].point) >= swing::kTouch &&
+                groundray::CastBlade(rays[i].from, rays[i].to, ignore, &ray)) {
+                const int point = i < 3 * swing::kReach ? rays[i].point
+                                                        : swing::Nearest(world, ray.at);
+                hit = Meet(jin, ignore, ray, point, g_last[point], world[point], world[0]);
             }
         }
-        groundray::BladeHit ray;
-        if (!hit && !g_failed.load() &&
-            groundray::CastBlade(world[0], world[swing::kPoints - 1], ignore, &ray)) {
-            int nearest = 0;
-            float least = 1.0e18f;
-            for (int i = 0; i < swing::kPoints; ++i) {
-                float d = 0.0f;
-                for (int k = 0; k < 3; ++k) {
-                    d += (world[i][k] - ray.at[k]) * (world[i][k] - ray.at[k]);
-                }
-                if (d < least) {
-                    least = d;
-                    nearest = i;
-                }
-            }
-            Meet(jin, ray, nearest, g_last[nearest], world[nearest]);
+        LARGE_INTEGER done{};
+        QueryPerformanceCounter(&done);
+        g_slowest = std::fmax(g_slowest,
+                              1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
+                                  static_cast<double>(frequency.QuadPart));
+        if (now - g_slowTick >= 5000) {
+            g_slowTick = now;
+            Log("real hit: %d rays a swing image, %.0f us at most", count, g_slowest);
+            g_slowest = 0.0;
         }
     }
     std::memcpy(g_last, world, sizeof(g_last));

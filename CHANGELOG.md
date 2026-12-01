@@ -133,15 +133,20 @@ has releases.
 - A swing starts at 62.5 cm/s at the tip and ends below 30, and the blade has to move at
   37.5 where it hits (at first, 250, 120 and 150). These are in Jin's own space, so running into someone is not a swing. Each
   swing can hit each enemy once. A hit gives the right controller a strong pulse.
-- The mod learns which weapon is Jin's from one button attack (a miss is enough) after each
-  start, and again when Jin changes, probably after a load. It only hits people on foot who
+- For hits, the blade reaches 60 cm past its tip and 15 cm to each side. The drawn one
+  stays the same. Nothing but people may be between the hilt and the hit.
+- The mod finds Jin's katana in the list of his things, so no button attack is needed, also
+  after a death. If it is not there, it uses the weapon of his last button attack. It only
+  hits people on foot who
   are alive, only if the game allows it, and not during a button attack. It checks the bytes
   of all 16 game functions first. If a call fails, it stays off until a restart.
 - In the first headset test, all 11 hits worked. The 9 with a health reading before and after did 25 or
   35 damage, and one enemy was killed with real swings only.
 - `swing_selftest` checks what counts as a swing. No self-test covers the calls into the game.
-- **Known problems:** it is still hard to connect with enemies. The player wants what the
-  blade can touch to reach much further. How fast a swing is does not change the
+- **Known problems:** hits stagger enemies too much. Touching someone with the tip is enough
+  to damage them, so a hit needs a threshold of force. Hits go through shields, and the blade
+  goes through the surroundings. It should reach further. The sword does not drop
+  when Jin dies. How fast a swing is does not change the
   damage. There is no physical blocking or parrying.
 
 ### Other changes
