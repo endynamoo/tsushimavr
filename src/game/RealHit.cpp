@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "game/BladeReach.h"
+#include "game/BlockHit.h"
 #include "game/GroundRay.h"
 #include "xr/HeadTracking.h"
 
@@ -63,6 +64,7 @@ using NewIdFn = uint32_t (*)();
 constexpr uintptr_t kWeaponVtable = 0x11F6C90;
 constexpr uintptr_t kPersonVtable = 0x112DBC0;  // enemies and other people on foot
 constexpr uintptr_t kHealth = 0x1974;
+constexpr float kFastest = 1287.0f;  // cm/s: the most in 34 of the game's own hits
 // Jin's things: [Jin + kHolder] has a list of them at kItems, and how many at kItemCount.
 constexpr uintptr_t kHolder = 0x9C8;
 constexpr uintptr_t kItems = 0x40;
@@ -78,6 +80,7 @@ std::atomic<bool> g_ready{false};
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
 std::atomic<uintptr_t> g_jin{0};
+std::atomic<bool> g_dead{false};
 std::atomic<uintptr_t> g_seen{0};   // the newest weapon that Jin attacked with
 
 std::mutex g_lock;  // the blade
@@ -384,6 +387,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     for (int k = 0; k < 3; ++k) {
         hit.out[k] = ray.normal[k] / normal;
     }
+    const float speed = std::sqrt(hit.speed[0] * hit.speed[0] + hit.speed[1] * hit.speed[1] +
+                                  hit.speed[2] * hit.speed[2]);
+    if (speed > kFastest) {
+        for (int k = 0; k < 3; ++k) {
+            hit.speed[k] *= kFastest / speed;
+        }
+    }
     hit.at[3] = 1.0f;
     hit.speed[3] = 3.0f;  // as in every hit that was recorded
     hit.target = target;
@@ -439,6 +449,8 @@ void SetOn(bool on) {
     }
 }
 
+bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
+
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]) {
     std::lock_guard guard(g_lock);
     g_tick = model && world ? GetTickCount64() : 0;
@@ -448,7 +460,7 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
     }
 }
 
-void Update(uintptr_t jin, uintptr_t ignore) {
+void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -460,6 +472,11 @@ void Update(uintptr_t jin, uintptr_t ignore) {
         g_seen.store(0, std::memory_order_relaxed);  // after a load, for example
         g_followed = 0;
     }
+    float health = 1.0f;
+    const bool dead = jin && ReadValue(jin + kHealth, &health) && health <= 0.0f;
+    if (g_dead.exchange(dead, std::memory_order_relaxed) != dead) {
+        Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
+    }
     const ULONGLONG now = GetTickCount64();
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
@@ -469,7 +486,10 @@ void Update(uintptr_t jin, uintptr_t ignore) {
         std::memcpy(model, g_model, sizeof(model));
         std::memcpy(world, g_world, sizeof(world));
     }
-    if (!g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
+    const bool blade = known && !dead;
+    blockhit::Update(jin, blade ? world[0] : nullptr,
+                     blade ? world[swing::kPoints - 1] : nullptr, twoHands);
+    if (dead || !g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
         g_failed.load() || !jin || !ignore || !known || !groundray::CanCast()) {
         Stop();
         return;

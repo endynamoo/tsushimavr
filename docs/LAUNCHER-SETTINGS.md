@@ -86,13 +86,16 @@ setting:
 | What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |
 | Find the dropped sword and scabbard yourself, with markers for them | not built | for harder difficulties | the player's idea, after the markers exist |
 | How long the left hand takes to glide to the scabbard, and both to the player's hand | `kHoldTake` and `kHoldMove` in `NativeDraw.h` | 0.15 s and 0.25 s | not set yet |
-| A left hand on the hilt keeps LG from the game | `kPhysicalBlocks` in `CameraProbe.cpp` | off | after physical blocks exist |
+| A left hand on the hilt keeps LG from the game | on with `physical_blocks.txt` | off | after physical blocks work |
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
+| Physical blocks (they do not work yet) | `physical_blocks.txt` turns it on | off | on or off |
+| Degrees from a right angle for a perfect parry, a soft one and a block | `kPerfect`, `kSoft` and `kBlock` in `BladeBlock.h` | 10, 25 and 45 | the player's own |
+| How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 25 cm and 0.25 s | not confirmed |
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
-| How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 60 and 15 cm | more reach is wanted |
-| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 62.5, 30 and 37.5 cm/s | a touch with the tip does damage: a threshold of force is wanted |
+| How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 90 and 20 cm | confirmed in the headset |
+| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | pokes still hit: only a deep thrust should |
 | Empty hands stop at Jin's body, each other, the hilt and the scabbard | `self_touch.txt` turns it on | off | on or off |
 | How thick his torso, head, thighs and shins are for that (radius) | `AddBody` in `CameraProbe.cpp` | 10, 8, 8 and 5.5 cm | estimates |
 | How thick his other arm and palm, the hilt and the scabbard are (radius) | `KeepOthers` in `CameraProbe.cpp` | 5, 4, 1.3, 1.2 and 2.3 cm | estimates |

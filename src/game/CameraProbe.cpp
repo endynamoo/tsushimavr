@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "game/BlockHit.h"
 
 #include <windows.h>
 
@@ -1591,7 +1592,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     for (int side = 0; side < 2; ++side) {
         in.valid[side] =
             read && valid[side] && nativedraw::ToLocal(wrists[side], scabbard, in.at[side]);
-        in.grip[side] = xr::GripHeld(side);
+        in.grip[side] = xr::GripHeld(side) && !(side == 1 && realhit::JinIsDead());
     }
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     in.valid[0] =
@@ -1771,11 +1772,11 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                      out.state == State::Dropped;
     buttons.scabbard = out.hold[0];
     buttons.handle = out.hold[1];
-    // With physical blocks, a left hand on the hilt is not the game's block. Until they
-    // exist, the player wants the game's there.
-    constexpr bool kPhysicalBlocks = false;
+    // With physical blocks, a left hand on the hilt is not the game's block. Without them,
+    // the player wants the game's there.
+    const bool physicalBlocks = blockhit::On();
     buttons.inReach[0] = out.inReach[0] ||
-                         (kPhysicalBlocks && out.state == State::Held &&
+                         (physicalBlocks && out.state == State::Held &&
                           (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach));
     buttons.inReach[1] = out.inReach[1];
     buttons.draw = out.pressDraw;
@@ -4167,7 +4168,8 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchHands(onHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
-        realhit::Update(jinKnown ? jin : 0, ignore);
+        realhit::Update(jinKnown ? jin : 0, ignore,
+                        g_leftOnHilt.load(std::memory_order_relaxed));
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
         const float halfIpd = xr::HalfIpdMetres();
@@ -6071,6 +6073,9 @@ void ControlThread() {
         g_touchHaptics.store(GetFileAttributesW((g_dir + L"no_touch_haptics.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES,
                              std::memory_order_relaxed);
+        // physical_blocks.txt makes the real blade block.
+        blockhit::SetOn(GetFileAttributesW((g_dir + L"physical_blocks.txt").c_str()) !=
+                        INVALID_FILE_ATTRIBUTES);
         // real_hits.txt makes real swings hit enemies.
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
@@ -6488,6 +6493,7 @@ void Start(const std::wstring& moduleDir) {
     // Optional: without it, Jin does not follow the player's steps.
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
+    blockhit::Install(reinterpret_cast<uintptr_t>(base));
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
@@ -6538,6 +6544,7 @@ void Stop() {
     groundray::Remove();
     roommove::Remove();
     realhit::Remove();
+    blockhit::Remove();
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

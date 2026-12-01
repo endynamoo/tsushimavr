@@ -10,9 +10,9 @@
 
 namespace tsv::swing {
 
-inline constexpr float kLonger = 60.0f;  // cm past the tip
-inline constexpr float kWider = 15.0f;   // cm to each side
-inline constexpr int kExtra = 4;         // points past the tip
+inline constexpr float kLonger = 90.0f;  // cm past the tip
+inline constexpr float kWider = 20.0f;   // cm to each side
+inline constexpr int kExtra = 6;         // points past the tip
 inline constexpr int kReach = kPoints + kExtra;
 inline constexpr int kMostRays = 3 * kReach + 5;
 

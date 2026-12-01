@@ -56,7 +56,7 @@ void TestStartAndEnd() {
     for (const int images : {1, 2}) {
         Blade slow;
         slow.Move(0.0f, 4);
-        slow.Move(57.5f, 60, images);
+        slow.Move(290.0f, 60, images);
         Check("start: not too slowly", !slow.swing.active() && slow.swing.number() == 0);
         Blade b;
         b.Move(0.0f, 4);
@@ -66,12 +66,12 @@ void TestStartAndEnd() {
         Check("start: the right speed at the tip",
               std::fabs(b.swing.speed(kPoints - 1) - 600.0f) < 12.0f);
         Check("start: and near the hilt", std::fabs(b.swing.speed(0) - 600.0f * 5 / 85) < 3.0f);
-        b.Move(37.5f, 20, images);
+        b.Move(150.0f, 20, images);
         Check("end: still the same swing a little slower",
               b.swing.active() && b.swing.number() == 1);
-        b.Move(25.0f, 8, images);
+        b.Move(110.0f, 8, images);
         Check("end: too slow", !b.swing.active());
-        b.Move(50.0f, 20, images);
+        b.Move(280.0f, 20, images);
         Check("end: a little faster is not a new one",
               !b.swing.active() && b.swing.number() == 1);
         b.Move(-600.0f, 12, images);
@@ -114,7 +114,7 @@ void TestHit() {
     Blade b;
     b.Move(0.0f, 4);
     Check("hit: not without a swing", !b.swing.Hit(7, kPoints - 1));
-    b.Move(150.0f, 10);
+    b.Move(600.0f, 10);
     Check("hit: not where it is slow", !b.swing.Hit(7, 0) && b.swing.speed(0) < kTouch);
     Check("hit: no target", !b.swing.Hit(0, kPoints - 1));
     Check("hit: no such point", !b.swing.Hit(7, -1) && !b.swing.Hit(7, kPoints));
@@ -123,7 +123,7 @@ void TestHit() {
     Check("hit: another one, in the same swing", b.swing.Hit(8, kPoints - 2));
     b.Move(600.0f, 10);
     Check("hit: still once", !b.swing.Hit(7, kPoints - 1) && !b.swing.Hit(8, kPoints - 1));
-    b.Move(12.5f, 5);
+    b.Move(100.0f, 5);
     Check("hit: not when it rests on someone", !b.swing.Hit(9, kPoints - 1));
     b.Move(-600.0f, 10);
     Check("hit: again in the next swing", b.swing.Hit(7, kPoints - 1));
@@ -148,7 +148,7 @@ void TestJumps() {
     // These are all too small to be a jump.
     Blade almost;
     almost.Move(0.0f, 4);
-    almost.Move(50.0f, 10);
+    almost.Move(290.0f, 10);
     Check("jump: fast enough to touch, but not a swing",
           almost.swing.speed(kPoints - 1) > kTouch && !almost.swing.Hit(7, kPoints - 1));
     Blade paused;
@@ -266,7 +266,7 @@ void TestReach() {
     Straight(hilt, forward, now);
     Check("reach: can be extended", Extend(now, extended));
     Check("reach: the drawn part stays the same", std::memcmp(extended, now, sizeof(now)) == 0);
-    Check("reach: 60 cm further", std::fabs(extended[kReach - 1][0] - (185.0f + 60.0f)) < 0.01f &&
+    Check("reach: 90 cm further", std::fabs(extended[kReach - 1][0] - (185.0f + 90.0f)) < 0.01f &&
                                        std::fabs(extended[kReach - 1][1] - 200.0f) < 0.01f);
     for (int i = 1; i < kReach; ++i) {
         Check("reach: without a big gap", Length(extended[i], extended[i - 1]) < 15.1f);
@@ -294,41 +294,41 @@ void TestReach() {
         }
         Check("rays: readable, and from the drawn blade", good);
         Check("rays: the tip first", rays[0].point == kPoints - 1 &&
-                                         std::fabs(rays[0].to[0] - 245.0f) < 0.01f);
+                                         std::fabs(rays[0].to[0] - 275.0f) < 0.01f);
         Check("rays: the last ones for the swept part are at the hilt",
               rays[3 * kReach - 1].point == 0);
         // In the middle of what it passed, also past the tip.
-        for (const float x : {150.0f, 230.0f}) {
+        for (const float x : {150.0f, 260.0f}) {
             const float middle[3] = {x - 0.5f * moves[m][0], 200.0f - 0.5f * moves[m][1],
                                      120.0f - 0.5f * moves[m][2]};
             Check("rays: meet what it passed", Meets(rays, count, middle, 8.0f));
         }
-        const float far_[3] = {262.0f, 200.0f, 120.0f};
+        const float far_[3] = {292.0f, 200.0f, 120.0f};
         Check("rays: not further than that", !Meets(rays, count, far_, 10.0f));
-        // 15 cm to each side, across the move. For a thrust, to all four sides.
+        // 20 cm to each side, across the move. For a thrust, to all four sides.
         const float flatten = std::hypot(moves[m][1], moves[m][2]);
         const float y = thrust ? 0.0f : -moves[m][2] / flatten;
         const float z = thrust ? 1.0f : moves[m][1] / flatten;
         for (const float way : {1.0f, -1.0f}) {
             // Where it was is out of reach of the rays along where it is now. Between two
             // points, the swept rays are up to 7.5 cm away, so these are at points.
-            for (const float x : {135.0f, 245.0f}) {
+            for (const float x : {135.0f, 275.0f}) {
                 const float was[3] = {x - moves[m][0], 200.0f - moves[m][1],
                                       120.0f - moves[m][2]};
-                const float beside[3] = {was[0], was[1] + y * way * 15.0f,
-                                         was[2] + z * way * 15.0f};
+                const float beside[3] = {was[0], was[1] + y * way * 20.0f,
+                                         was[2] + z * way * 20.0f};
                 Check("rays: from where it was", thrust || Meets(rays, count, was, 1.0f));
                 Check("rays: and to both sides of that",
                       thrust || Meets(rays, count, beside, 1.0f));
             }
-            for (const float x : {140.0f, 235.0f}) {
-                const float side[3] = {x, 200.0f + y * way * 15.0f, 120.0f + z * way * 15.0f};
-                const float out[3] = {x, 200.0f + y * way * 27.0f, 120.0f + z * way * 27.0f};
-                Check("rays: 15 cm to each side", Meets(rays, count, side, 1.0f));
+            for (const float x : {140.0f, 265.0f}) {
+                const float side[3] = {x, 200.0f + y * way * 20.0f, 120.0f + z * way * 20.0f};
+                const float out[3] = {x, 200.0f + y * way * 32.0f, 120.0f + z * way * 32.0f};
+                Check("rays: 20 cm to each side", Meets(rays, count, side, 1.0f));
                 Check("rays: and no wider", !Meets(rays, count, out, 11.0f));
             }
             if (thrust) {
-                const float other[3] = {160.0f, 200.0f + way * 15.0f, 120.0f};
+                const float other[3] = {160.0f, 200.0f + way * 20.0f, 120.0f};
                 Check("rays: to all four sides in a thrust", Meets(rays, count, other, 1.0f));
             }
         }

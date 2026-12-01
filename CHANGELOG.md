@@ -130,10 +130,10 @@ has releases.
 - **Real swings of the katana damage enemies** (`real_hits.txt` turns it on, and can be added
   or removed while playing). The mod casts rays where the drawn blade moved, and asks the
   game's own damage system for a hit. The game works out the damage, and it can kill.
-- A swing starts at 62.5 cm/s at the tip and ends below 30, and the blade has to move at
-  37.5 where it hits (at first, 250, 120 and 150). These are in Jin's own space, so running into someone is not a swing. Each
+- A swing starts at 300 cm/s at the tip and ends below 120, and the blade has to move at
+  250 where it hits, so that a light touch does nothing. These are in Jin's own space, so running into someone is not a swing. Each
   swing can hit each enemy once. A hit gives the right controller a strong pulse.
-- For hits, the blade reaches 60 cm past its tip and 15 cm to each side. The drawn one
+- For hits, the blade reaches 90 cm past its tip and 20 cm to each side. The drawn one
   stays the same. Nothing but people may be between the hilt and the hit.
 - The mod finds Jin's katana in the list of his things, so no button attack is needed, also
   after a death. If it is not there, it uses the weapon of his last button attack. It only
@@ -143,11 +143,25 @@ has releases.
 - In the first headset test, all 11 hits worked. The 9 with a health reading before and after did 25 or
   35 damage, and one enemy was killed with real swings only.
 - `swing_selftest` checks what counts as a swing. No self-test covers the calls into the game.
-- **Known problems:** hits stagger enemies too much. Touching someone with the tip is enough
-  to damage them, so a hit needs a threshold of force. Hits go through shields, and the blade
-  goes through the surroundings. It should reach further. The sword does not drop
-  when Jin dies. How fast a swing is does not change the
-  damage. There is no physical blocking or parrying.
+- The speed that the game gets is 1287 cm/s at most, as in its own hits that were recorded.
+  The stagger felt good with it, but it is not proven to be the reason.
+- When Jin has no health left, his swings hit nobody, and his right hand should let go of the
+  katana. The player has not said whether that works.
+- **Known problems:** a poke can still damage or interrupt enemies. Only a deep thrust should.
+  Hits go through shields, and the blade goes through the surroundings. How fast a swing is does not change the
+  damage. See below for blocks.
+
+### Physical blocks (they do not work yet)
+
+- `physical_blocks.txt` (off by default) finds where the real blade meets an enemy's attack,
+  within 25 cm in the last 0.25 s. From a right angle between the blades, up to 10 degrees
+  is a perfect parry with both hands, up to 25 a soft one, and up to 45 a block. With one
+  hand, the best is a soft parry. Each has its own pulse. The left hand never steers the
+  blade, and on the hilt it is not the game's block while this is on.
+- `block_selftest` checks these rules, and how far apart the blades are.
+- **Known problem: do not use it.** It found 11 of 18 attacks as blocks or soft parries, but
+  giving them to the game as hits of kind 1 does not block them. Of the 11, 9 did 10 damage
+  and 2 did 5. The 7 that it left alone did 5.
 
 ### Other changes
 

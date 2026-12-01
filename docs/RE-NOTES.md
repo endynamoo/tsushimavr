@@ -829,8 +829,11 @@ camera update.
 - **A weapon's place** is the matrix at its `+0x150` (its position is at `+0x180`). `+0x8750A0`
   puts (0, 0, 0) and (0, 0, 100) through it, so a blade is along its Z. Jin's katana follows
   the drawn one: a point on it was 0.1 cm away in the middle, and 6.5 cm at most [live].
-- **Other kinds of hit:** 7 of 9 calls on Jin with kind 1 did no damage, and 2 did 42.5
-  [live]. It is probably the game's blocked hit. That is not proven.
+- **Kind 1 is not a block:** 7 of 9 of the game's own calls on Jin with it did no damage, and 2
+  did 42.5. The mod then changed 11 calls from kind 0 to 1. 9 did 10 damage and 2 did 5,
+  while the 7 that it left alone did 5 [live]. Its id is -1, which skips the check for a hit
+  that was already made [static]. That is probably why it can count twice. The earlier ones
+  without damage were probably because the player held LG.
 
 ### A sword's request, as `+0x8750A0` builds it
 

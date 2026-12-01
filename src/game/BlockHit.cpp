@@ -1,0 +1,233 @@
+#include "game/BlockHit.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+
+#include <safetyhook.hpp>
+
+#include "common/Log.h"
+#include "game/BladeBlock.h"
+#include "xr/HeadTracking.h"
+
+namespace tsv::blockhit {
+namespace {
+
+// (weapon, target, kind): a weapon meets somebody. rcx, rdx and r8d.
+constexpr uintptr_t kSword = 0x8750A0;
+constexpr uint8_t kSwordBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
+                                     0x57, 0x48, 0x8D, 0xAC, 0x24, 0x30};
+constexpr uintptr_t kWeaponVtable = 0x11F6C90;
+constexpr uintptr_t kWindow = 0x778;   // in a weapon: 1 while its attack can hit
+constexpr uintptr_t kMatrix = 0x150;   // its place: rows X, Y, Z and the position
+constexpr float kLength = 100.0f;      // cm along its Z, as the game itself uses
+constexpr uint64_t kBlocked = 1;       // the kind
+constexpr int kWeapons = 16;
+constexpr ULONGLONG kFollowMs = 60000;
+constexpr ULONGLONG kFreshMs = 100;
+
+struct Weapon {
+    uintptr_t weapon = 0;
+    ULONGLONG tick = 0;
+    blade::Recent recent;
+};
+
+SafetyHookMid g_hook;
+uintptr_t g_base = 0;
+std::atomic<bool> g_ready{false};
+std::atomic<bool> g_on{false};
+std::atomic<DWORD> g_thread{0};  // the camera update's. The rest is only used on it.
+uintptr_t g_jin = 0;
+bool g_twoHands = false;
+float g_hilt[3] = {}, g_tip[3] = {};
+ULONGLONG g_bladeTick = 0;
+Weapon g_weapons[kWeapons];
+LARGE_INTEGER g_frequency{};
+float g_before = 0.0f;  // Jin's health at the last hit that could have been met
+ULONGLONG g_checkTick = 0;
+
+// No C++ objects in here: it must not need unwinding.
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+template <typename T>
+bool ReadValue(uintptr_t address, T* out) {
+    return Read(address, out, sizeof(T));
+}
+
+uintptr_t OwnerOf(uintptr_t weapon) {
+    uintptr_t vtable = 0, holder = 0, owner = 0;
+    return ReadValue(weapon, &vtable) && vtable == g_base + kWeaponVtable &&
+                   ReadValue(weapon + 0x5A8, &holder) && ReadValue(holder + 0x28, &owner)
+               ? owner
+               : 0;
+}
+
+double Now() {
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    return static_cast<double>(time.QuadPart) / static_cast<double>(g_frequency.QuadPart);
+}
+
+float Health() {
+    float health = 0.0f;
+    ReadValue(g_jin + 0x1974, &health);
+    return health;
+}
+
+bool HasBlade() { return g_bladeTick != 0 && GetTickCount64() - g_bladeTick <= kFreshMs; }
+
+void Look(Weapon* weapon, double now) {
+    float m[16];
+    if (!Read(weapon->weapon + kMatrix, m, sizeof(m))) {
+        return;
+    }
+    const float size = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+    if (!(size > 0.5f && size < 2.0f)) {
+        return;
+    }
+    const float tip[3] = {m[12] + m[8] / size * kLength, m[13] + m[9] / size * kLength,
+                          m[14] + m[10] / size * kLength};
+    weapon->recent.Add(now, blade::Cross(m + 12, tip, g_hilt, g_tip));
+}
+
+// The one to follow it with: its own, or the one that was not used for longest.
+Weapon* Follow(uintptr_t address) {
+    Weapon* use = &g_weapons[0];
+    for (Weapon& weapon : g_weapons) {
+        if (weapon.weapon == address) {
+            weapon.tick = GetTickCount64();
+            return &weapon;
+        }
+        if (weapon.tick < use->tick) {
+            use = &weapon;
+        }
+    }
+    use->weapon = address;
+    use->tick = GetTickCount64();
+    use->recent.Clear();
+    return use;
+}
+
+void OnSword(SafetyHookContext& ctx) {
+    if (!g_on.load(std::memory_order_relaxed) ||
+        GetCurrentThreadId() != g_thread.load(std::memory_order_relaxed) || !g_jin ||
+        ctx.rdx != g_jin) {
+        return;
+    }
+    const uintptr_t owner = OwnerOf(ctx.rcx);
+    if (!owner || owner == g_jin) {
+        return;
+    }
+    Weapon* weapon = Follow(ctx.rcx);
+    uint8_t open = 0;
+    // With a closed window, the game only remembers Jin, and comes back when it opens.
+    if (static_cast<uint32_t>(ctx.r8) != 0 || !ReadValue(ctx.rcx + kWindow, &open) || open != 1) {
+        return;
+    }
+    const bool held = HasBlade();
+    const double now = Now();
+    blade::Crossing at;
+    blade::Guard guard = blade::Guard::None;
+    if (held) {
+        Look(weapon, now);
+        guard = blade::Meet(weapon->recent, now, g_twoHands, &at);
+    }
+    g_before = Health();
+    g_checkTick = GetTickCount64();
+    Log("block: an attack by %llX: %s (%.1f cm apart, %.1f deg from a right angle, %s), "
+        "health %.1f",
+        static_cast<unsigned long long>(owner), blade::Name(guard), at.distance, at.off,
+        !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before);
+    if (guard == blade::Guard::None) {
+        return;
+    }
+    ctx.r8 = kBlocked;
+    xr::HitPulse(guard == blade::Guard::Perfect ? 1.0f
+                 : guard == blade::Guard::Soft  ? 0.7f
+                                                : 0.45f);
+}
+
+}  // namespace
+
+void Install(uintptr_t base) {
+    g_base = base;
+    QueryPerformanceFrequency(&g_frequency);
+    if (std::memcmp(reinterpret_cast<const void*>(base + kSword), kSwordBytes,
+                    sizeof(kSwordBytes)) == 0) {
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSword), &OnSword);
+    }
+    g_ready.store(static_cast<bool>(g_hook));
+    Log("block: %s", g_hook ? "ready (physical_blocks.txt turns it on)" : "NOT ready");
+}
+
+void Remove() {
+    g_ready.store(false);
+    g_hook = {};
+}
+
+void SetOn(bool on) {
+    const bool use = on && g_ready.load(std::memory_order_relaxed);
+    if (g_on.exchange(use) != use) {
+        Log("block: physical blocks: %s", use ? "ON" : "off");
+    }
+}
+
+bool On() { return g_on.load(std::memory_order_relaxed); }
+
+void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
+    g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    if (jin != g_jin) {  // after a load, for example
+        for (Weapon& weapon : g_weapons) {
+            weapon = Weapon();
+        }
+        g_checkTick = 0;
+        g_jin = jin;
+    }
+    if (!jin || !On()) {
+        g_bladeTick = 0;
+        return;
+    }
+    const ULONGLONG tick = GetTickCount64();
+    if (g_checkTick != 0 && tick - g_checkTick >= 300) {
+        Log("block: 0.3 s later, health %.1f (it was %.1f)", Health(), g_before);
+        g_checkTick = 0;
+    }
+    if (!hilt || !tip) {
+        if (g_bladeTick != 0) {
+            for (Weapon& weapon : g_weapons) {
+                weapon.recent.Clear();  // what it was before does not count when it is back
+            }
+        }
+        g_bladeTick = 0;
+        return;
+    }
+    std::memcpy(g_hilt, hilt, sizeof(g_hilt));
+    std::memcpy(g_tip, tip, sizeof(g_tip));
+    g_bladeTick = tick;
+    g_twoHands = twoHands;
+    const double now = Now();
+    for (Weapon& weapon : g_weapons) {
+        if (!weapon.weapon) {
+            continue;
+        }
+        const uintptr_t owner = OwnerOf(weapon.weapon);
+        if (tick - weapon.tick > kFollowMs || !owner || owner == jin) {
+            weapon = Weapon();
+        } else {
+            Look(&weapon, now);
+        }
+    }
+}
+
+}  // namespace tsv::blockhit

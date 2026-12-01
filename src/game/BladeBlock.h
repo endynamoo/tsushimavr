@@ -1,0 +1,127 @@
+#pragma once
+
+// Physical blocks: how the player's blade meets an enemy's. No game code here, so it can be
+// tested on its own (block_selftest).
+//
+// The player's rule is how far the blades are from crossing at a right angle: up to 10
+// degrees is a perfect parry (with both hands), up to 25 a soft one, and up to 45 a block.
+// The left hand never steers the blade: it only counts as the second hand.
+
+#include <cmath>
+
+namespace tsv::blade {
+
+enum class Guard { None, Block, Soft, Perfect };
+
+inline constexpr float kPerfect = 10.0f;  // degrees from a right angle
+inline constexpr float kSoft = 25.0f;
+inline constexpr float kBlock = 45.0f;
+inline constexpr float kNear = 25.0f;     // cm between the blades: they meet
+inline constexpr double kRecent = 0.25;   // s before the hit that count
+
+inline const char* Name(Guard guard) {
+    return guard == Guard::Perfect ? "perfect parry"
+           : guard == Guard::Soft  ? "soft parry"
+           : guard == Guard::Block ? "block"
+                                   : "none";
+}
+
+// `off` is in degrees from a right angle. With one hand, the best is a soft parry.
+inline Guard Classify(float off, bool twoHands) {
+    if (!(off >= 0.0f && off <= kBlock)) {  // not a number, too
+        return Guard::None;
+    }
+    if (off > kSoft) {
+        return Guard::Block;
+    }
+    return off <= kPerfect && twoHands ? Guard::Perfect : Guard::Soft;
+}
+
+struct Crossing {
+    float distance = 1.0e9f;  // cm, between the two blades
+    float off = 90.0f;        // degrees from a right angle; 90 is side by side
+};
+
+// Two blades, each from its hilt to its tip.
+inline Crossing Cross(const float a0[3], const float a1[3], const float b0[3],
+                      const float b1[3]) {
+    float u[3], v[3], w[3];
+    float a = 0.0f, b = 0.0f, c = 0.0f, d = 0.0f, e = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        u[k] = a1[k] - a0[k];
+        v[k] = b1[k] - b0[k];
+        w[k] = a0[k] - b0[k];
+        a += u[k] * u[k];
+        b += u[k] * v[k];
+        c += v[k] * v[k];
+        d += u[k] * w[k];
+        e += v[k] * w[k];
+    }
+    Crossing out;
+    if (!(a > 1.0f && c > 1.0f) || !std::isfinite(a + b + c + d + e)) {
+        return out;  // no blade
+    }
+    const auto clamp = [](float x) { return std::fmax(0.0f, std::fmin(1.0f, x)); };
+    const float same = a * c - b * b;  // near 0: side by side, and any place will do
+    float s = same > 1.0e-4f * a * c ? clamp((b * e - c * d) / same) : 0.0f;
+    const float t = clamp((b * s + e) / c);
+    s = clamp((b * t - d) / a);
+    float size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float apart = w[k] + u[k] * s - v[k] * t;
+        size += apart * apart;
+    }
+    out.distance = std::sqrt(size);
+    const float cosine = std::fmin(1.0f, std::fabs(b) / std::sqrt(a * c));
+    out.off = std::asin(cosine) * 57.29578f;  // which way the blades point does not matter
+    return out;
+}
+
+// How one enemy's blade and the player's have been just now.
+class Recent {
+public:
+    void Add(double time, const Crossing& crossing) {
+        if (!std::isfinite(time) || !std::isfinite(crossing.distance + crossing.off)) {
+            return;
+        }
+        if (count_ > 0 && time < last_) {
+            Clear();  // time went back
+        }
+        last_ = time;
+        next_ = (next_ + 1) % kSamples;
+        time_[next_] = time;
+        crossing_[next_] = crossing;
+        count_ = count_ < kSamples ? count_ + 1 : kSamples;
+    }
+
+    // Where they were nearest, in the last kRecent seconds.
+    Crossing Nearest(double now) const {
+        Crossing best;
+        for (int i = 0; i < count_; ++i) {
+            const int at = (next_ - i + kSamples) % kSamples;
+            const double age = now - time_[at];
+            if (age >= 0.0 && age <= kRecent && crossing_[at].distance < best.distance) {
+                best = crossing_[at];
+            }
+        }
+        return best;
+    }
+
+    void Clear() { count_ = 0; }
+
+private:
+    static constexpr int kSamples = 64;  // 0.25 s at up to 256 a second
+    double time_[kSamples] = {};
+    Crossing crossing_[kSamples];
+    double last_ = 0.0;
+    int next_ = 0;
+    int count_ = 0;
+};
+
+// What the player's blade makes of an attack now.
+inline Guard Meet(const Recent& recent, double now, bool twoHands, Crossing* at) {
+    *at = recent.Nearest(now);
+    return at->distance <= kNear ? Classify(at->off, twoHands) : Guard::None;
+}
+
+}  // namespace tsv::blade
