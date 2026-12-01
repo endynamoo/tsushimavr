@@ -8,6 +8,13 @@ has releases.
 
 ### README
 
+- **Up to date with the code at the end of 2026-12-01:** what was there when the day's goal
+  started, what is there now, and 40 working hours in all. The combat clips' captions, the
+  status, the known limits and the roadmap now include physical combat.
+- **New alpha criteria** for Friday, 2026-12-04, in place of those of 2026-11-21. The training guide says
+  that it cannot be completed without the old sword prototype.
+- **Clips of physical combat** (`assets/combat.gif`), of blocks with sparks
+  (`assets/sparks.gif`), and of Jin dropping the katana when he dies (`assets/death.gif`).
 - **Steadier GIFs,** made again from their original recordings. The window shows the left
   and the right eye in turn. Some frames were from the wrong eye, and some were picked at
   the wrong time. In the same measurement, near things in the sword GIF shake sideways by
@@ -214,8 +221,8 @@ has releases.
   surface, and metal ornaments on railings do not stop them. A hand can go a little into
   some flat objects: only its wrist, knuckles and fingertips are checked. The blade still
   goes through walls.
-- **Fingers (unfinished, off by default):** `fingers.txt` turns on a first version, and can
-  be added or removed while playing. Fingers close on the hilt and scabbard, and bend out
+- **Fingers (the first version, since replaced: see "Open hands" above):** `fingers.txt`
+  turned it on. Fingers closed on the hilt and scabbard, and bend out
   of surfaces and the other hand's fingers. The logic is in `FingerPose.h`, and
   `finger_pose_selftest` checks it. Headset test:
   - Closing on the hilt and scabbard should only happen through grab anchors, which are

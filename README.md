@@ -10,9 +10,34 @@ physical steel, and a physical bow.
 
 **An open alpha is planned for Friday, 2026-12-04.**
 
-**The next update is at the end of the day on 2026-12-01, at about 6 PM EST.**
+**Last update: the end of the day on 2026-12-01.**
 
-**Total working hours so far: 30** (2026-12-01).
+**Total working hours so far: 40** (2026-12-01).
+
+## Progress on 2026-12-01
+
+The day's goal was to continue the mod, starting at 8:11 AM EST. "At the start" is what
+`main` had then (`9d1caec`). Most of what is new is off by default. It was tested in one
+headset on one computer.
+
+| | At the start | Now |
+|---|---|---|
+| **Moving** | Jin did not follow your real steps | Room scale: Jin follows your steps, and his feet step too |
+| **Hands** | They went through everything, and did not close on the hilt or scabbard | They stop at solid things, at Jin himself and at each other. They close on the hilt and the scabbard, and touches buzz |
+| **Katana** | Drawn, put away, dropped, thrown and stuck in the ground | Also a steady grip for one or both hands, a lighter blade, and it drops when Jin dies |
+| **Attacks** | Only with buttons | Real swings also do damage, through the game's own damage system. Pokes and shaking do not |
+| **Blocks** | Only the game's own, with a button | Also with the real blade: blocks, soft parries and perfect parries, with sparks, a push and a clash in the controllers |
+| **Self-tests** | 18 | 27 |
+
+Room scale, hands that stop at solid things, and a first version of the fingers were made
+on 2026-11-30. They were added to `main` after the start.
+
+**Next for the alpha:** enemies that guard, damage by how hard a swing is and where it
+hits, reactions to parries, sword physics, staying in range of enemies, the hand
+problems listed below, VR interactions, cutscenes, the intro mission and the open
+world. See the [alpha criteria](docs/ALPHA-CRITERIA.md).
+
+## Clips
 
 Newest clip first:
 
@@ -24,8 +49,8 @@ flash and the sparks where the blades meet, and pushes the blade back. Better bl
 make bigger sparks. They are normally only drawn in the headset. For this recording, the
 mod drew them in the window too, as it happened. In this fight, it met 37 attacks: 7
 perfect parries, 12 soft parries and 18 blocks. None of the 37 cost any health. It did not
-meet 15 others. Enemies do not react to a block yet. **This is a preview: the combat
-code is not in this repository yet.** The clips are from one session, slightly
+meet 15 others. Enemies do not react to a block yet. Physical combat is unfinished,
+and off by default. The clips are from one session, slightly
 brightened and corrected to the headset's shape, and show one eye's view.*
 
 ![Jin is hit and dies. The katana falls from his hand and lies in yellow leaves as the enemy walks up](assets/death.gif)
@@ -41,9 +66,9 @@ shows the game's blood. The four clips show real cuts, a perfect and a soft parr
 with both hands, three blocks with one hand, and three more cuts. A real swing of the
 katana hits an enemy through the game's own damage system, with no attack button. A
 block compares the blade with the way the attack moves. In this fight, the mod met 15
-of 18 attacks, and none of the 15 cost any health. Those blocks have no sparks or
-reactions yet, hits are still too easy, and they go through shields. **This is a
-preview: the combat code is not in this repository yet.** The clips are from one
+of 18 attacks, and none of the 15 cost any health. This is an earlier build, from
+before the sparks and the push, and when hits were too easy. Hits still go through
+shields. The clips are from one
 session, brightened and corrected to the headset's shape, and show one eye's view.*
 
 ![Drawing the katana with both hands, holding its hilt with both, sliding it back into the scabbard, taking real steps, touching a wall and riding](assets/progress.gif)
@@ -52,8 +77,8 @@ session, brightened and corrected to the headset's shape, and show one eye's vie
 two-handed draw, both hands on the hilt, putting the katana away with the scabbard in
 the left hand, real steps with room scale, a hand on a wall, and riding. They are from
 one session, slightly brightened and corrected to the headset's shape, and show one
-eye's view. Jin's armor hides most of his legs. His fingers do not close around things
-yet. Room scale, hands on surfaces and the new grips are off by default.*
+eye's view. Jin's armor hides most of his legs. In this build, his fingers
+did not close around things yet. Room scale, hands on surfaces and the new grips are off by default.*
 
 ![Drawing the katana by hand, sticking it in the ground, dropping and pulling back both the katana and scabbard, and sliding the blade back in](assets/sword.gif)
 
@@ -65,12 +90,12 @@ The scabbard's orange highlight is only drawn in the headset, so it is not here.
 
 > **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D, Jin's
 > real arms, and drawing and handling the katana work on the development setup.
-> Room scale works, with stepping legs, but is off by default. Combat, menus and packaging
-> do not work. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
+> Room scale works, with stepping legs, but is off by default. Physical combat with the
+> katana is unfinished, and off by default too. VR menus and packaging do not work. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
 > tracked in [docs/CYBERPUNK-PARITY-PLAN.md](docs/CYBERPUNK-PARITY-PLAN.md).
 
-**Working today** (checked in a headset on 2026-11-29 and 30: the pinned game build,
-Virtual Desktop's OpenXR runtime at 72 Hz and an RX 9070 XT; other headsets and
+**Working today** (checked in a headset from 2026-11-29 to 2026-12-01: the pinned game
+build, Virtual Desktop's OpenXR runtime at 72 or about 90 Hz, and an RX 9070 XT; other headsets and
 runtimes are untested):
 
 - **Head tracking:** first-person 6DoF from Jin's head, life-size, with 1:1 leaning
@@ -97,7 +122,8 @@ runtimes are untested):
   in your hand.
 - **Katana and scabbard as objects:** let go and they fall, or fly when thrown. The
   scabbard comes off the hip. They lie along the ground or on water. Pull them back to
-  your hand from up to 2 m away. Fast travel gives them back.
+  your hand from up to 2 m away. Jin lets go of the katana when he dies. Fast travel and
+  a load, such as after a death, give them back.
 - **Sticking it in the ground:** thrown or dropped point first, the katana stays in the
   ground. You can push it in by hand too. It lies down on water, rock and other hard
   surfaces instead. It finds the ground with the game's own ray function.
@@ -115,6 +141,21 @@ runtimes are untested):
   while you use a stick, ride, climb or roll.
 - **Hands that touch things:** Jin's hands stop at walls, rocks, trees, posts, people and
   horses, slide along them, and reach round posts. Off by default (`hand_touch.txt`).
+- **Hands that stop at Jin:** empty hands also stop at his body, each other, the hilt and
+  the scabbard (`self_touch.txt`). With that or `hand_touch.txt` on, the controllers buzz
+  more the closer a hand gets and the harder it pushes (`no_touch_haptics.txt` turns the
+  buzz off). Off by default.
+- **Grips:** Jin's hands glide into the game's own grips on the hilt, for one or both hands,
+  and on the scabbard, and the fingers close. The left hand makes the blade lighter, but
+  never steers it. Off by default (`anchors.txt`). His empty hands can be open too
+  (`open_hand.txt`).
+- **Real hits:** real swings of the katana damage enemies on foot, through the game's own
+  damage system. Pokes, flicks and shaking do not. Off by default (`real_hits.txt`).
+- **Physical blocks:** put the blade across an enemy's attack. Up to 10 degrees from a right
+  angle to the attack is a perfect parry (with both hands), up to 25 a soft parry, and up to
+  45 a block. With one hand, the best is a soft parry. An attack that is met does no damage,
+  with sparks, a push on the blade and a clash in the controllers. Off by default
+  (`physical_blocks.txt`).
 - **Crouching:** when you crouch while Jin stands still on foot, his body goes down
   and his knees bend over planted feet. This is off while riding.
 - **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
@@ -134,13 +175,17 @@ runtimes are untested):
   between them. Jin and his horse are each drawn in one place for both. A full
   72 pairs per second needs about 144 fps. At 2560x1440 with the `-Stereo` graphics
   settings, a 20-second test averaged 151 fps and 71.5 pairs per second.
-- **The katana does no damage by hand yet.** Its buttons (X, Y and RB) are blocked while
-  you handle it by hand: X and Y while it is put away or dropped, and RB while you
+- **Physical combat is unfinished.** Hits go through shields, and the blade goes through
+  things around you. How hard a swing is does not change its damage. Enemies do not
+  guard against real swings, or react to your blocks. Blocks have no sound, and perfect
+  parries with the real blade have no slow motion. Some attacks are not met, and arrows cannot be blocked.
+  With `real_hits.txt` off, the katana does no damage by hand.
+- The katana's buttons (X, Y and RB) are blocked while you handle it by hand: X and Y while it is put away or dropped, and RB while you
   hold it. Stealth kills and standoffs still need VR versions.
 - The blade and dropped items go through walls, and so do hands with `hand_touch.txt` off.
   With it on, big rocks and carriages stop the hands too early, and railing ornaments do
-  not stop them. A hand can go a little into some flat objects. Jin's fingers do not close
-  around the scabbard. The highlight is drawn over the image, so it shows through Jin.
+  not stop them. A hand can go a little into some flat objects. Jin's fingers only close
+  around the hilt and the scabbard with `anchors.txt` on. The highlight is drawn over the image, so it shows through Jin.
 - Dropped items can lean too steeply, at up to 50 degrees, and do not move with what they
   land on. After dying, the scabbard can be held in the wrong place. Only some surface
   types have been seen in a test.
@@ -192,17 +237,13 @@ runtimes are untested):
 
 - Both eyes rendered in the same game frame.
 - Real foot tracking, and showing equipped headgear.
-- Grab anchors (`anchors.txt`, off by default), for both hands on the hilt and the left
-  hand on the scabbard. With them, the fingers close on both. Open fingers get ready
-  for surfaces (`fingers.txt`). Empty hands stop at Jin's body, each other, the hilt and
-  the scabbard (`self_touch.txt`). Touches buzz, but too soon and too strongly.
-- Fingers that close on things, rest on surfaces and touch each other. A first version
-  (`fingers.txt`) is off by default: it looks unnatural, reacts too late, and lets fingers
-  go through each other. It needs grab anchors and an open hand as its default pose.
+- Polished hands. Open fingers get ready for surfaces (`fingers.txt` with
+  `open_hand.txt`, off by default), and their bends looked right in the last test. Polish,
+  such as for the elbows, is planned for the beta. On the development setup, the left
+  thumb's ready pose does not appear, as the touch of that stick is never reported.
 - The game's walking animation when Jin follows you around the room (on hold).
-- Physical blocking and parrying, and real bow hits. Real swings of the katana damage
-  enemies (`real_hits.txt`, off by default), but through shields.
-  Physical blocks (`physical_blocks.txt`) stop the damage, with sparks and a push, but the enemies do not react yet.
+- Finished physical combat (see the known limits above), sword physics, armor,
+  dismemberment and disarming, and real bow hits.
 - Touching Jin's armor, and gestures for sword styles.
 - VR menus and HUD, comfort options, in-headset settings and a training area.
 - Foveated rendering, frame generation, FSR 4, an installer and long play tests.
@@ -421,7 +462,7 @@ res/            default ini
 | **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
 | **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 6DoF and stereo work (eyes one frame apart); no VR HUD |
 | **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and body follow the player, and climbs are left to the game. The scabbard is on a holster. Room scale works, with stepping legs; no foot tracking |
-| **G3** | Sword combat: swing intent, block/parry/intercept, duels | ⬜ the katana is drawn, thrown and put away by hand; hits are a prototype sweep only |
+| **G3** | Sword combat: swing intent, block/parry/intercept, duels | 🟡 the katana is drawn, thrown and put away by hand. Real swings do damage, and the real blade blocks and parries (off by default). Enemies do not guard or react yet |
 | **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
 | **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |
 
