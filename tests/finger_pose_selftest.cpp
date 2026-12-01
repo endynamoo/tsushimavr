@@ -116,10 +116,19 @@ void TestBend() {
             }
             Check("bend: the knuckle stays where it is",
                   std::memcmp(bent.joint[1], straight.joint[1], sizeof(bent.joint[1])) == 0);
-            // And straight again.
+            // All the way back, a little past straight: 30, 0 and 6 degrees.
             Apply(s.m.data(), side, f, bent, -1.0f);
-            const Finger again = s.Get(side, f);
+            const Finger back = s.Get(side, f);
             if (f != kThumb) {
+                const float want[3] = {-30.0f, 0.0f, -6.0f};
+                for (int i = 0; i < 3; ++i) {
+                    Check("bend: back past straight, and no further",
+                          std::fabs(back.bend[i] * 57.29578f - want[i]) < 0.5f);
+                }
+                // And straight again.
+                const float undo[3] = {-back.bend[0], -back.bend[1], -back.bend[2]};
+                ApplyTurns(s.m.data(), side, f, back, undo);
+                const Finger again = s.Get(side, f);
                 Check("bend: and straight again",
                       std::hypot(again.tip[0] - before[0], again.tip[1] - before[1],
                                  again.tip[2] - before[2]) < 0.01f);
@@ -337,6 +346,81 @@ void TestReact() {
     }
     Check("react: between two good ways, it keeps to the last one",
           decided > 0 && wrong == 0);
+}
+
+// A hand that comes to a wall with its palm and stops there, as the hand does in the mod:
+// where its knuckles are 3 cm from it, and a straight fingertip 1.5.
+void TestPrepare() {
+    for (int side = 0; side < 2; ++side) {
+        const float palm = PalmY(side);
+        for (int f = 0; f < kThumb; ++f) {
+            Skeleton s;
+            const float none[kGripCount] = {};
+            PoseHand(s.m.data(), side, 1.0f, none);
+            const Finger open = s.Get(side, f);
+            // The wall is `high` from the hand's middle line, on the palm's side.
+            const auto run = [&](float high, float last, bool ready) {
+                const float clear = high - 3.0f;
+                const float stop = std::fmin(high, 3.0f);
+                const auto there = [palm, stop](const float p[3]) { return stop - p[1] * palm; };
+                const auto now = [palm, high](const float p[3]) { return high - p[1] * palm; };
+                return Prepare(open, f, last, ready ? clear : 1.0e6f, there, now);
+            };
+            float share = 0.0f, step = 0.0f, first = -1.0f, half = 0.0f;
+            bool out = true, grows = true;
+            for (float high = 16.0f; high >= 3.0f; high -= 0.1f) {
+                const float next = run(high, share, true);
+                const auto now = [palm, high](const float p[3]) { return high - p[1] * palm; };
+                step = std::fmax(step, std::fabs(next - share));
+                out = out && Gap(open, f, next, now) > -0.01f;
+                grows = grows && next <= share + 0.001f;
+                if (next < -0.001f && first < 0.0f) {
+                    first = high - 3.0f;
+                }
+                if (high > 7.95f && high < 8.05f) {
+                    half = next;
+                }
+                share = next;
+            }
+            const auto wall = [palm](const float p[3]) { return 3.0f - p[1] * palm; };
+            const float need = Solve(open, f, 0.0f, 0.0f, wall);
+            Check("prepare: it is as it has to be when the hand stops",
+                  std::fabs(share - need) < 0.02f && Gap(open, f, share, wall) > -0.01f);
+            if (need < -0.01f) {
+                Check("prepare: starts well before that", first > 8.0f && first <= 10.0f);
+                Check("prepare: half of it half way", std::fabs(half / need - 0.5f) < 0.06f);
+                Check("prepare: and it touches, and does not stay away",
+                      Gap(open, f, share, wall) < 0.05f);
+            }
+            Check("prepare: never in it, steadily, and without a jump",
+                  out && grows && step < 0.04f);
+            Check("prepare: not when it cannot get closer",
+                  run(40.0f, 0.0f, true) == 0.0f);
+            // A hand that did not stop, such as after it was let go.
+            const float deep = run(1.0f, 0.0f, true);
+            const auto in = [palm](const float p[3]) { return 1.0f - p[1] * palm; };
+            Check("prepare: out of it now, however the hand is", Gap(open, f, deep, in) > -0.01f);
+            Check("prepare: also without a warning",
+                  Gap(open, f, run(1.0f, 0.0f, false), in) > -0.01f);
+            Check("prepare: unreadable changes nothing",
+                  Prepare(open, f, 0.0f, std::numeric_limits<float>::quiet_NaN(), wall,
+                          [](const float*) { return 50.0f; }) == 0.0f);
+            Check("prepare: what it would do there, when it can be read",
+                  need == 0.0f || Prepare(open, f, 0.0f, 0.0f, wall,
+                                          [](const float*) { return 50.0f; }) < 0.0f);
+
+            // Bent back, as far as it can go: 30 degrees at the knuckle, and not more.
+            float turn[3];
+            TurnsFor(open, f, -1.0f, turn);
+            Skeleton back = s;
+            ApplyTurns(back.m.data(), side, f, open, turn);
+            const Finger bent = back.Get(side, f);
+            Check("prepare: the knuckle bends back 30 degrees",
+                  std::fabs(bent.bend[0] * 57.29578f + 30.0f) < 1.0f &&
+                      std::fabs(bent.bend[1]) < 0.01f);
+            Check("prepare: the tip is then behind the hand", (bent.tip[1]) * palm < -2.0f);
+        }
+    }
 }
 
 void TestPatch() {
@@ -706,6 +790,7 @@ int main() {
     TestSurface();
     TestGrip();
     TestReact();
+    TestPrepare();
     TestPatch();
     TestEachOther();
     TestOpen();

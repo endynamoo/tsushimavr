@@ -93,11 +93,14 @@ has releases.
   Both do on the horse, with the bow, and while the game has his arms. The player wants the
   horse to wait for rein physics.
 - **The fingers of open, empty hands react** to surfaces, the other hand, the hilt and the
-  scabbard (`fingers.txt`, with `open_hand.txt`). They start 2 cm away, and keep to one
-  direction. Only 3 cm round each place that a ray hits counts, and not an endless plane. Each
-  finger also looks ahead of its tip. They no longer close on things: only the anchors do that.
-- **Known problems:** the fingers react too late and too briefly. They still go through the
-  other hand, and the hands do not stop each other.
+  scabbard (`fingers.txt`, with `open_hand.txt`). They keep to one direction. Only 3 cm
+  round each place that a ray hits counts, and not an endless plane. Each finger also looks
+  ahead of its tip. They no longer close on things: only the anchors do that.
+  - From 10 cm before the hand would stop at a surface, they go to the shape that they need
+    there. At the other hand, the hilt and the scabbard, they start 2 cm away.
+  - They can bend back past straight, by up to 30 degrees at the knuckle.
+- **Known problems:** the fingertips still react too late or too little. The hands can go
+  through the hilt, Jin's body and each other, as nothing stops the hands themselves there.
 - At the end of a climb, the fingers come back with the arms. They used to wait until the
   arms were all the way back, 0.8 s later, while the game still moved them.
 
