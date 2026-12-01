@@ -183,7 +183,14 @@ void UpdateTrainingChecklist() {
     }
 }
 
-void PulseHand(int hand, float amplitude, uint64_t durationNs) {
+uint64_t g_pulseEnd[2] = {};  // until then, a touch must not replace another pulse
+
+void KeepPulse(int hand, uint64_t durationNs) {
+    g_pulseEnd[hand] =
+        std::max(g_pulseEnd[hand], GetTickCount64() + durationNs / 1000000 + 10);
+}
+
+void Vibrate(int hand, float amplitude, uint64_t durationNs) {
     if (g_hapticAction == XR_NULL_HANDLE || g_session == XR_NULL_HANDLE) {
         return;
     }
@@ -198,7 +205,25 @@ void PulseHand(int hand, float amplitude, uint64_t durationNs) {
                           reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
 }
 
-std::atomic<float> g_touchPulse[2] = {0.0f, 0.0f};
+void PulseHand(int hand, float amplitude, uint64_t durationNs) {
+    KeepPulse(hand, durationNs);
+    Vibrate(hand, amplitude, durationNs);
+}
+
+std::atomic<float> g_touchBuzz[2] = {0.0f, 0.0f};
+std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
+
+// Short enough to stop by itself, and long enough to last until the next one.
+void BuzzHands() {
+    const uint64_t now = GetTickCount64();
+    for (int hand = 0; hand < 2; ++hand) {
+        const float strength = g_touchBuzz[hand].load(std::memory_order_relaxed);
+        const uint64_t tick = g_touchBuzzTick[hand].load(std::memory_order_relaxed);
+        if (strength > 0.0f && now - tick <= 60 && now >= g_pulseEnd[hand]) {
+            Vibrate(hand, std::min(1.0f, strength), 30000000);
+        }
+    }
+}
 
 void RotateVector(const float q[4], const float v[3], float out[3]) {
     const float x = q[0];
@@ -548,6 +573,7 @@ void PollActions(XrTime time) {
                           GetTickCount64());
     if (shift.recenter) {
         RequestRecenter();
+        KeepPulse(1, 120000000);
         XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
         vibration.duration = 120000000;  // 120 ms
         vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
@@ -635,13 +661,6 @@ void PollActions(XrTime time) {
     static SwordButtons swordButtons;
     static SwordState lastSword;
     swordButtons.Update(sword, &pad);
-    // Touches first: a pulse of the sword's replaces them.
-    for (int hand = 0; hand < 2; ++hand) {
-        const float strength = g_touchPulse[hand].exchange(0.0f, std::memory_order_relaxed);
-        if (strength > 0.0f) {
-            PulseHand(hand, std::min(1.0f, strength), 25000000);
-        }
-    }
     if (sword.known && lastSword.known) {
         if (sword.scabbard && !lastSword.scabbard) {
             PulseHand(0, 0.6f, 40000000);
@@ -657,6 +676,7 @@ void PollActions(XrTime time) {
         }
     }
     lastSword = sword;
+    BuzzHands();  // after the sword's pulses, which keep it waiting
     const bool mayAttack = !sword.known || !(sword.stored || sword.moving);
     input::Update(pad);
 
@@ -2765,9 +2785,10 @@ void ThreadMain() {
 
 }  // namespace
 
-void TouchPulse(int hand, float strength) {
+void TouchBuzz(int hand, float strength) {
     if (hand >= 0 && hand < 2) {
-        g_touchPulse[hand].store(strength, std::memory_order_relaxed);
+        g_touchBuzz[hand].store(strength, std::memory_order_relaxed);
+        g_touchBuzzTick[hand].store(GetTickCount64(), std::memory_order_relaxed);
     }
 }
 

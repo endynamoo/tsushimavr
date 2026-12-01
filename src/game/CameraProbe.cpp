@@ -1997,8 +1997,9 @@ void KeepOthers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::O
 }
 
 // Keeps an empty, drawn hand out of Jin himself, his other hand, the hilt and the
-// scabbard. `anchored` is how far it is on an anchor, which must not be stopped.
-void StopAtSelf(int side, uintptr_t joints, float control, float anchored,
+// scabbard. `anchored` is how far it is on an anchor, which must not be stopped. Returns
+// how strongly its controller should buzz.
+float StopAtSelf(int side, uintptr_t joints, float control, float anchored,
                 nativearms::HandTarget* target) {
     static std::mutex mutex;
     static selftouch::Hand hands[2];
@@ -2017,7 +2018,7 @@ void StopAtSelf(int side, uintptr_t joints, float control, float anchored,
     last[side] = time;
     if (!g_selfTouch.load(std::memory_order_relaxed)) {
         hands[side] = selftouch::Hand();
-        return;
+        return 0.0f;
     }
     const float share = g_handEmpty[side].load(std::memory_order_relaxed) *
                         std::fmax(0.0f, std::fmin(1.0f, control)) *
@@ -2036,6 +2037,17 @@ void StopAtSelf(int side, uintptr_t joints, float control, float anchored,
     float balls[selftouch::kBalls][3], off[3];
     selftouch::Balls(target->wrist, target->fingers, target->thumb, balls);
     hands[side].Update(balls, things, count, share, dt, off);
+    float gap = 1.0e9f;
+    for (int n = 0; n < count; ++n) {
+        for (int i = 0; i < selftouch::kBalls; ++i) {
+            float way[3];
+            gap = std::fmin(gap, selftouch::Apart(balls[i], selftouch::kRadius[i], things[n],
+                                                  way));
+        }
+    }
+    const float pushed = std::sqrt(nativearms::Dot(off, off));
+    const float buzz = share * touchbuzz::Strength(pushed > 0.1f ? -pushed
+                                                                : std::fmax(0.0f, gap));
     for (int k = 0; k < 3; ++k) {
         target->wrist[k] += off[k];
     }
@@ -2057,12 +2069,14 @@ void StopAtSelf(int side, uintptr_t joints, float control, float anchored,
         slowest = 0.0;
         logged = now;
     }
+    return buzz;
 }
 
-// Moves a drawn hand out of what it touches, and says where the player's is.
-void TouchHand(int side, const float world[16], bool active, nativearms::HandTarget* target) {
+// Moves a drawn hand out of what it touches, and says where the player's is. Returns how
+// strongly its controller should buzz.
+float TouchHand(int side, const float world[16], bool active, nativearms::HandTarget* target) {
     if (!g_handTouch.load(std::memory_order_relaxed)) {
-        return;
+        return 0.0f;
     }
     float points[handtouch::kPoints][3];
     for (int i = 0; i < handtouch::kPoints; ++i) {
@@ -2081,19 +2095,37 @@ void TouchHand(int side, const float world[16], bool active, nativearms::HandTar
         g_touchActive[side] = active;
         g_touchTick[side] = now;
         if (g_contactTick == 0 || now - g_contactTick > 100) {
-            return;
+            return 0.0f;
         }
         contact = g_touchContact[side];
     }
     float off[3];
     handtouch::Apply(contact, points, off);
+    // Planes have no end, and what they were found on does: only near that.
+    constexpr float kBeside = 6.0f;
+    float gap = 1.0e9f;
+    for (int i = 0; i < contact.count; ++i) {
+        const handtouch::Plane& plane = contact.planes[i];
+        float to[3];
+        for (int k = 0; k < 3; ++k) {
+            to[k] = points[plane.point][k] - plane.at[k];
+        }
+        const float out = nativearms::Dot(to, plane.out);
+        if (nativearms::Dot(to, to) - out * out < kBeside * kBeside) {
+            gap = std::fmin(gap, out - handtouch::kRadius[plane.point]);
+        }
+    }
+    const float pushed = std::sqrt(nativearms::Dot(off, off));
+    const float buzz =
+        active ? touchbuzz::Strength(pushed > 0.1f ? -pushed : std::fmax(0.0f, gap)) : 0.0f;
     for (int row = 0; row < 3; ++row) {
         target->wrist[row] += nativearms::Dot(off, world + row * 4);
     }
+    return buzz;
 }
 
-// A pulse when the drawn hand starts to be kept from the player's, whatever stops it.
-void FeelTouch(int side, const float real[3], const float drawn[3]) {
+// The stronger of the two, without small steps.
+void FeelTouch(int side, float self, float surface) {
     static std::mutex mutex;
     static touchbuzz::Hand hands[2];
     static LARGE_INTEGER last[2] = {};
@@ -2105,10 +2137,19 @@ void FeelTouch(int side, const float real[3], const float drawn[3]) {
         static_cast<float>(static_cast<double>(time.QuadPart - last[side].QuadPart) /
                            static_cast<double>(frequency.QuadPart));
     last[side] = time;
-    const float strength = hands[side].Update(real, drawn, dt);
-    if (strength > 0.0f && g_touchHaptics.load(std::memory_order_relaxed)) {
-        xr::TouchPulse(side, strength);
-        Log("touch: pulse, %s hand, %.2f", side == 0 ? "left" : "right", strength);
+    const float strength = hands[side].Update(std::fmax(self, surface), dt);
+    const bool on = g_touchHaptics.load(std::memory_order_relaxed);
+    xr::TouchBuzz(side, on ? strength : 0.0f);
+    static float most[2] = {};
+    static uint64_t logged = 0;
+    most[side] = std::fmax(most[side], on ? strength : 0.0f);
+    const uint64_t now = GetTickCount64();
+    if (now - logged >= 1000) {
+        if (most[0] > 0.0f || most[1] > 0.0f) {
+            Log("touch: buzz up to %.2f (left) and %.2f (right)", most[0], most[1]);
+        }
+        most[0] = most[1] = 0.0f;
+        logged = now;
     }
 }
 
@@ -2305,12 +2346,12 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             }
         }
         // Only the drawn hand stops. The sword has used the player's own above.
-        const float real[3] = {target.wrist[0], target.wrist[1], target.wrist[2]};
-        StopAtSelf(side, joints, control,
-                   side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight, &target);
-        TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
+        const float selfBuzz =
+            StopAtSelf(side, joints, control,
+                       side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight, &target);
+        const float buzz = TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
                                    !(side == 1 && (anchored || draw.weight > 0.0f)), &target);
-        FeelTouch(side, real, target.wrist);
+        FeelTouch(side, selfBuzz, buzz);
         posed[side] = PoseOneArm(joints, count, side, control, torso, target, &error[side],
                                  &lift[side])
                           ? 1
@@ -3010,10 +3051,11 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         } else {
             known = false;
         }
-        const float real[3] = {target.wrist[0], target.wrist[1], target.wrist[2]};
-        StopAtSelf(0, joints, late.control, std::fmax(hold.weight(), draw.leftShare), &target);
-        TouchHand(0, late.world, late.control >= 1.0f && !known, &target);
-        FeelTouch(0, real, target.wrist);
+        const float selfBuzz = StopAtSelf(0, joints, late.control,
+                                          std::fmax(hold.weight(), draw.leftShare), &target);
+        const float buzz =
+            TouchHand(0, late.world, late.control >= 1.0f && !known, &target);
+        FeelTouch(0, selfBuzz, buzz);
         float error = 0.0f, lift = 0.0f;
         PoseOneArm(joints, count, 0, late.control, late.torso, target, &error, &lift);
         // How far the drawn wrist bends, and how far it would without the turn (with the
