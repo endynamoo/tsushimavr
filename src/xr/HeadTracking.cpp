@@ -146,13 +146,6 @@ ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
 uint32_t g_frameCounter = 0;
 
-struct BladeState {
-    bool valid = false;
-    float previousA[3] = {};
-    float previousB[3] = {};
-    XrTime previousTime = 0;
-};
-BladeState g_blade;
 bool g_bowHeld = false;
 float g_bowMaxDraw = 0.0f;
 bool TrainingMode();
@@ -677,7 +670,6 @@ void PollActions(XrTime time) {
     }
     lastSword = sword;
     BuzzHands();  // after the sword's pulses, which keep it waiting
-    const bool mayAttack = !sword.known || !(sword.stored || sword.moving);
     input::Update(pad);
 
     static uint64_t lastPoseLog = 0;
@@ -724,43 +716,6 @@ void PollActions(XrTime time) {
 
     float handPosition[3]{};
     float handOrientation[4]{};
-    if (HandPose(1, handPosition, handOrientation)) {
-        const float forwardLocal[3] = {0.0f, 0.0f, -1.0f};
-        float forward[3]{};
-        RotateVector(handOrientation, forwardLocal, forward);
-        float tip[3] = {handPosition[0] + forward[0] * 0.8f,
-                        handPosition[1] + forward[1] * 0.8f,
-                        handPosition[2] + forward[2] * 0.8f};
-        if (g_blade.valid && time > g_blade.previousTime) {
-            const float seconds = static_cast<float>(time - g_blade.previousTime) / 1.0e9f;
-            const float targetBottom[3] = {0.0f, -0.35f, -1.2f};
-            const float targetTop[3] = {0.0f, 0.35f, -1.2f};
-            const melee::SweepHit hit = melee::SweepBlade(
-                g_blade.previousA, g_blade.previousB, handPosition, tip, targetBottom,
-                targetTop, 0.10f, seconds);
-            if (hit.hit && hit.speed >= 1.2f) {
-                Log("melee: hit speed=%.2f m/s distance=%.3f point=(%.2f,%.2f,%.2f)",
-                    hit.speed, hit.distance, hit.point[0], hit.point[1], hit.point[2]);
-                PulseHand(1, 0.6f, 40000000);
-                if (mayAttack) {  // it presses X, which would draw the sword
-                    input::PulseAttack();
-                }
-                if (TrainingMode()) {
-                    const int count = g_trainingMelee.fetch_add(1) + 1;
-                    g_trainingSwordDone = true;
-                    Log("training: melee hits=%d", count);
-                    UpdateTrainingChecklist();
-                }
-            }
-        }
-        std::memcpy(g_blade.previousA, handPosition, sizeof(g_blade.previousA));
-        std::memcpy(g_blade.previousB, tip, sizeof(g_blade.previousB));
-        g_blade.previousTime = time;
-        g_blade.valid = true;
-    } else {
-        g_blade.valid = false;
-    }
-
     const float rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
     if (rightTrigger > 0.5f && HandPose(0, handPosition, handOrientation) &&
         HandPose(1, handPosition, handOrientation)) {
@@ -1636,8 +1591,10 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
     data[31] = 0.0f;
     if (!DebugOverlay()) {
         g_list->SetGraphicsRoot32BitConstants(1, 45, data, 0);
-        float zeroBody[16]{};
-        g_list->SetGraphicsRoot32BitConstants(2, 16, zeroBody, 0);
+        // -2 is nothing. With 0, each line was a dot in the middle of the view.
+        float noBody[16];
+        std::fill(std::begin(noBody), std::end(noBody), -2.0f);
+        g_list->SetGraphicsRoot32BitConstants(2, 16, noBody, 0);
         return;
     }
 

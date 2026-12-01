@@ -118,8 +118,13 @@ has releases.
 - **Fingers react sooner and further:** whole fingers get ready from 20 cm away and not 10,
   and the knuckles bend back up to 60 degrees and not 30.
 - `self_touch_selftest` checks the hands and how strong the buzz is.
-- **Known problem:** in the headset, the buzz starts too soon (from 5 cm) and gets strong too
-  soon (8 cm pushed in). The player wants both to take 2.5 times longer.
+- The buzz starts from 2 cm away and not 5, and needs 20 cm of push and not 8 to be as strong
+  as it gets. **Known problem:** it is still too strong at the touch (0.45; the player wants
+  0.1), and gets strong too soon (the player wants 40 cm).
+- **Swings do not press attack any more.** An old prototype did that when the controller
+  crossed a fixed place in front of the player, with no enemy there. Real swings do no damage
+  yet, and the game's buttons still attack.
+- **The dot in the middle of the view is gone.** It was drawn while the debug overlay was off.
 
 ### Other changes
 
