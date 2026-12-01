@@ -772,3 +772,16 @@ Through Virtual Desktop's OpenXR runtime, with the `oculus/touch_controller` pro
   not known. It has not been tested on the headset alone.
 - The runtime's public code reads both from the same `Touches` bits (`mappings.cpp` in
   mbucchia/VirtualDesktop-OpenXR).
+
+## What hands do not stop at (2026-12-01)
+
+A temporary test sent a ray from the shoulder through the player's fingertips, and 25 cm
+past them, once for each of the 32 object flags. It left out Jin and what he carries.
+- At four marks with a still hand, no flag gave anything. The last three of these, before
+  a wall, are probably the metal ornaments that the player reported [live]. So either they
+  have no collision shape, or they are so thin that the ray missed them. Which one is not
+  known.
+- At a wall where the hand stopped as it should, the flags 0x1, 0x2, 0x8, 0x20 and 0x400
+  all gave the same place [live].
+- The rocks and carriages with the empty air round them were not found again, so they are
+  not measured.

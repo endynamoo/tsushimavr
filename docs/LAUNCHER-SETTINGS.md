@@ -92,8 +92,8 @@ setting:
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
 | Empty hands are open | `open_hand.txt` turns it on | off | on or off |
 | How far each joint of an open hand is bent | `kOpen` in `FingerPose.h` | 5 to 26 degrees | confirmed |
-| How far from stopping the hand is when its fingers get ready for a surface | `kReady` in `FingerPose.h` | 10 cm | the tips need twice as much |
-| How far fingers bend back past straight, at the knuckle / at the tip | `kMostBack` in `FingerPose.h` | 30 / 6 degrees | the tips need twice as much |
+| How far from stopping the hand is when its fingers / their last joints get ready for a surface | `kReady` / `kReadyTip` in `FingerPose.h` | 10 / 20 cm | to be judged once the palms collide |
+| How far fingers bend back past straight, at the knuckle / at the tip | `kMostBack` in `FingerPose.h` | 30 / 12 degrees | to be judged once the palms collide |
 | How far away they react to the other hand, the hilt and the scabbard | `kSoon` in `FingerPose.h` | 2 cm | the hands need to stop as well |
 | How much of a surface counts round each place that is hit | `kPatch` in `FingerPose.h` | 3 cm | not confirmed |
 | How long a hand takes to open, to close on a grip, and to go back | `OpenEase::kTime` in `FingerPose.h` | 0.15 s | confirmed |
