@@ -360,16 +360,16 @@ void TestBuzz() {
     Check("buzz: gently at first",
           buzz::Strength(1.6f) > 0.0f && buzz::Strength(1.6f) < 0.03f);
     Check("buzz: a quarter of the touch half way there",
-          std::fabs(buzz::Strength(1.0f) - 0.1125f) < 0.0001f);
-    Check("buzz: at the touch", std::fabs(buzz::Strength(0.0f) - 0.45f) < 0.0001f);
-    Check("buzz: pushed in half way", std::fabs(buzz::Strength(-10.0f) - 0.725f) < 0.0001f);
+          std::fabs(buzz::Strength(1.0f) - 0.025f) < 0.0001f);
+    Check("buzz: at the touch", std::fabs(buzz::Strength(0.0f) - 0.1f) < 0.0001f);
+    Check("buzz: pushed in half way", std::fabs(buzz::Strength(-20.0f) - 0.55f) < 0.0001f);
     Check("buzz: as strong as it gets",
-          std::fabs(buzz::Strength(-20.0f) - 1.0f) < 0.0001f && buzz::Strength(-30.0f) == 1.0f);
+          std::fabs(buzz::Strength(-40.0f) - 1.0f) < 0.0001f && buzz::Strength(-50.0f) == 1.0f);
     float last = 0.0f;
     bool grows = true, smooth = true;
-    for (float gap = 3.0f; gap > -21.0f; gap -= 0.02f) {
+    for (float gap = 3.0f; gap > -41.0f; gap -= 0.02f) {
         const float now = buzz::Strength(gap);
-        grows = grows && now >= last && (gap > 1.95f || gap < -19.95f || now > last);
+        grows = grows && now >= last && (gap > 1.95f || gap < -39.95f || now > last);
         smooth = smooth && now - last < 0.012f;
         last = now;
     }

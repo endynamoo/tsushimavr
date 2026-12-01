@@ -1,0 +1,25 @@
+#pragma once
+
+// Real swings of the drawn katana hit enemies, through the game's own damage system. It
+// works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
+
+#include <cstdint>
+
+#include "game/Swing.h"
+
+namespace tsv::realhit {
+
+// base: the game's image. If any of the game's code is not as expected, nothing is ever hit.
+void Install(uintptr_t base);
+void Remove();
+void SetOn(bool on);
+
+// The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
+// world (cm). Null when it is not in his hand.
+void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]);
+
+// The camera update only: the game makes its own hits on that thread. `ignore` is what
+// leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.
+void Update(uintptr_t jin, uintptr_t ignore);
+
+}  // namespace tsv::realhit

@@ -90,13 +90,15 @@ setting:
 | How fast the left grip turns around the hilt with the player | `kTurn` of `LeftHold` | 0.06 s | not set yet |
 | How far a held scabbard turns toward the right hand in a draw | `kSwivel` in `NativeDraw.h`, also used on the hip | 35 degrees | not set yet |
 | How far to pull a partly put back sword before it can come out | `kPullBack` in `NativeDraw.h` | 15 cm | not set yet |
+| Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
+| How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 250, 120 and 150 cm/s | 4 times lower is wanted |
 | Empty hands stop at Jin's body, each other, the hilt and the scabbard | `self_touch.txt` turns it on | off | on or off |
 | How thick his torso, head, thighs and shins are for that (radius) | `AddBody` in `CameraProbe.cpp` | 10, 8, 8 and 5.5 cm | estimates |
 | How thick his other arm and palm, the hilt and the scabbard are (radius) | `KeepOthers` in `CameraProbe.cpp` | 5, 4, 1.3, 1.2 and 2.3 cm | estimates |
 | How far from the player's hand such a hand is let go | `selftouch::kMost` in `SelfTouch.h` | 35 cm | not set yet |
 | How far the palm's edges are from its middle, and their thickness | `kAcross` and `kRadius` in `HandTouch.h` | 3.6 and 1.8 cm | not confirmed |
 | A buzz that ramps up when a hand is near or touches something | `no_touch_haptics.txt` turns them off | on | on or off |
-| How near it starts, its strength at the touch, and the push for the strongest | `kFrom`, `kTouch` and `kPress` in `TouchBuzz.h` | 2 cm, 0.45 and 20 cm | 0.1 at the touch and 40 cm are wanted |
+| How near it starts, its strength at the touch, and the push for the strongest | `kFrom`, `kTouch` and `kPress` in `TouchBuzz.h` | 2 cm, 0.1 and 40 cm | its most (1) should be 20% lower |
 | Empty hands are open | `open_hand.txt` turns it on | off | on or off |
 | How far each joint of an open hand is bent | `kOpen` in `FingerPose.h` | 5 to 26 degrees | confirmed |
 | How far from stopping the hand is when its fingers / their last joints get ready for a surface | `kReady` / `kReadyTip` in `FingerPose.h` | 20 / 20 cm | confirmed in the headset |

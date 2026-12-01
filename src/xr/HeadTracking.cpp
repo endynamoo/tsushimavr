@@ -203,11 +203,16 @@ void PulseHand(int hand, float amplitude, uint64_t durationNs) {
     Vibrate(hand, amplitude, durationNs);
 }
 
+std::atomic<float> g_hitPulse{0.0f};
 std::atomic<float> g_touchBuzz[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
 
 // Short enough to stop by itself, and long enough to last until the next one.
 void BuzzHands() {
+    const float hit = g_hitPulse.exchange(0.0f, std::memory_order_relaxed);
+    if (hit > 0.0f) {
+        PulseHand(1, std::min(1.0f, hit), 60000000);
+    }
     const uint64_t now = GetTickCount64();
     for (int hand = 0; hand < 2; ++hand) {
         const float strength = g_touchBuzz[hand].load(std::memory_order_relaxed);
@@ -2741,6 +2746,8 @@ void ThreadMain() {
 }
 
 }  // namespace
+
+void HitPulse(float strength) { g_hitPulse.store(strength, std::memory_order_relaxed); }
 
 void TouchBuzz(int hand, float strength) {
     if (hand >= 0 && hand < 2) {
