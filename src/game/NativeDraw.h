@@ -296,14 +296,13 @@ inline void TurnHalf(float m[16]) {
 inline constexpr float kHoldWrist[3] = {7.66f, -6.43f, 20.86f};
 inline constexpr float kHoldX[3] = {-0.42f, 0.67f, -0.61f};
 inline constexpr float kHoldZ[3] = {-0.11f, 0.63f, 0.77f};
-inline constexpr float kHoldLow = -6.5f;   // cm from there: the fingers stay off the mouth,
-inline constexpr float kHoldHigh = 20.0f;  // and this is well before the far end
 inline constexpr float kHoldTake = 0.15f;  // s for his hand to glide to it
 inline constexpr float kHoldMove = 0.25f;  // s for both to glide to the player's hand
-inline constexpr float kFromHip = 8.0f;    // cm off the hip before that
+inline constexpr float kHoldMiddle = 18.2f;  // the middle of its fingers (Z)
 
-// That hand in the scabbard's space, `slide` along it and turned by `turn` around it.
-inline void HoldHand(float slide, float turn, float out[16]) {
+// That hand in the scabbard's space, turned by `turn` around it. There is only this one
+// place, so that the scabbard is always in the middle of the hand.
+inline void HoldHand(float turn, float out[16]) {
     const float c = std::cos(turn), s = std::sin(turn);
     const auto around = [c, s](const float v[3], float to[3]) {
         to[0] = v[0] * c - v[1] * s;
@@ -314,7 +313,6 @@ inline void HoldHand(float slide, float turn, float out[16]) {
     around(kHoldX, x);
     around(kHoldZ, z);
     around(kHoldWrist, out + 12);
-    out[14] += slide;
     const float size = std::hypot(x[0], x[1], x[2]);
     for (float& v : x) {
         v /= size;
@@ -337,25 +335,6 @@ inline void HoldHand(float slide, float turn, float out[16]) {
     }
     out[3] = out[7] = out[11] = 0.0f;
     out[15] = 1.0f;
-}
-
-inline float HoldSlide(float wristZ) {
-    return std::isfinite(wristZ)
-               ? std::fmax(kHoldLow, std::fmin(kHoldHigh, wristZ - kHoldWrist[2]))
-               : 0.0f;
-}
-
-// The turn that makes that hand most like `hand` (in the scabbard's space), or `normal`
-// for one that says nothing about it.
-inline float HoldTurn(const float hand[16], float normal) {
-    float c = 0.0f, s = 0.0f;
-    const float* const own[2] = {kHoldX, kHoldZ};
-    const float* const real[2] = {hand, hand + 8};
-    for (int i = 0; i < 2; ++i) {
-        c += own[i][0] * real[i][0] + own[i][1] * real[i][1];
-        s += own[i][0] * real[i][1] - own[i][1] * real[i][0];
-    }
-    return std::hypot(c, s) > 0.25f ? std::atan2(s, c) : normal;  // not NAN
 }
 
 enum class State {
@@ -420,8 +399,6 @@ public:
         // How much of `leftHand`, the game's grip on the scabbard, his left hand uses.
         float leftShare = 0.0f;
         float leftHand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        float leftSlide = 0.0f;
-        float leftTurn = 0.0f;
         float leftGap = 0.0f;  // cm from the player's hand to it
         bool moved = false;    // the scabbard is not where the game has it
         float place = 0.0f;    // 1: the sword is in the scabbard, 0: in his hand
@@ -443,7 +420,7 @@ public:
         }
         if (state_ == State::Unknown) {
             state_ = After(in.giveBack && before_ == State::Dropped ? State::Unknown : before_,
-                           in.drawn);
+                           in.drawn, scabDropped_ && !in.giveBack);
             before_ = State::Unknown;
         }
         curve_ = in.curve;
@@ -471,7 +448,7 @@ public:
             }
             was_[side] = in.grip[side];
         }
-        if (released0 && Length(base_ + 12) > kHip && state_ != State::Drawing &&
+        if (released0 && FromHip() > kHip && state_ != State::Drawing &&
             state_ != State::Sliding) {
             DropScabbard();
         } else if (scabDropped_ && pressed0 && in.canPickScabbard && known_[0]) {
@@ -552,8 +529,6 @@ public:
         std::memcpy(out.sword, sword_, sizeof(out.sword));
         std::memcpy(out.scabbard, base_, sizeof(out.scabbard));
         out.leftShare = SmoothStep(0.0f, 1.0f, leftTime_);
-        out.leftSlide = leftSlide_;
-        out.leftTurn = leftTurn_;
         std::memcpy(out.leftHand, leftHand_, sizeof(out.leftHand));
         const float gap[3] = {leftHand_[12] - hand_[12], leftHand_[13] - hand_[13],
                               leftHand_[14] - hand_[14]};
@@ -609,7 +584,7 @@ private:
         }
         next.thumbWas_ = in.thumb;
         if (in.drawn >= 0) {
-            next.state_ = After(before, in.drawn);
+            next.state_ = After(before, in.drawn, next.scabDropped_);
         }
         next.place_ =
             next.state_ == State::Sheathed || next.state_ == State::Stored ? 1.0f : 0.0f;
@@ -626,9 +601,12 @@ private:
         return state_ == State::Held || state_ == State::Sliding || state_ == State::Dropped;
     }
 
-    static State After(State before, int drawn) {
-        return before == State::Dropped ? State::Dropped
-               : drawn == 0             ? State::Stored
+    // A sword in his hand cannot have been put in a scabbard that is on the ground. After a
+    // death, both were gone until a fast travel: the game has it put away as it loads.
+    static State After(State before, int drawn, bool noScabbard) {
+        return before == State::Dropped                  ? State::Dropped
+               : before == State::Held && noScabbard ? State::Held
+               : drawn == 0                              ? State::Stored
                : before == State::Held  ? State::Held
                                         : State::Sheathed;
     }
@@ -656,7 +634,7 @@ private:
             Aim(dt);
             if (anchored_) {  // he goes with it, however it is turned
                 float own[16];
-                HoldHand(leftSlide_, leftTurn_, own);
+                HoldHand(leftTurn_, own);
                 Compose(own, base_, leftHand_);
             }
             swivel_[0] = swivel_[1] = 0.0f;
@@ -682,28 +660,38 @@ private:
         ToLocal(at_[1], base_, right_);  // walking, turning or moving it is not a pull
     }
 
-    // First his hand goes to the scabbard. Once that is off the hip with nothing in it,
-    // both go to the player's hand.
+    // How far the player has taken the scabbard from the hip. Its own glide to the hand
+    // does not count, so that only grabbing it and letting go cannot drop it.
+    float FromHip() const {
+        const float away = Length(base_ + 12);
+        float taken[16];
+        if (!anchored_) {
+            return away;
+        }
+        Compose(gripFrom_, hand_, taken);
+        return std::fmin(away, Length(taken + 12));
+    }
+
+    // First his hand goes to the scabbard, and then both go to the player's hand. Not
+    // while the right hand holds the handle: the pull is measured on the scabbard, and
+    // with Aim() this glide alone took one from 20 cm to 49.
     void Approach(float dt) {
         if (!anchored_) {
             leftTime_ = std::fmax(0.0f, leftTime_ - dt / kHoldMove);
             return;
         }
         leftTime_ = std::fmin(1.0f, leftTime_ + dt / kHoldTake);
-        const bool empty =
-            state_ == State::Dropped || (state_ == State::Held && leave_ >= 1.0f);
-        if (empty && leftTime_ >= 1.0f && (near_ > 0.0f || Length(base_ + 12) > kFromHip)) {
+        if (leftTime_ >= 1.0f && !hold_[1]) {
             near_ = std::fmin(1.0f, near_ + dt / kHoldMove);
         }
         Blend(gripFrom_, gripTo_, SmoothStep(0.0f, 1.0f, near_), grip_);
     }
 
     // The game's grip on the scabbard, as the scabbard in the hand's space.
-    bool HoldGrip(float slide, float turn) {
+    bool HoldGrip() {
         float own[16];
-        HoldHand(slide, turn, own);
-        leftSlide_ = slide;
-        leftTurn_ = turn;
+        leftTurn_ = turned_ ? kPi : 0.0f;
+        HoldHand(leftTurn_, own);
         return nativesword::Carry(kIdentity, own, kIdentity, gripTo_);
     }
 
@@ -903,10 +891,7 @@ private:
         if (side == 0) {  // it does not move: its place in the hand is kept from here
             haveGrip_ = nativesword::Carry(base_, hand_, kIdentity, grip_);
             hold_[0] = haveGrip_;
-            float own[16];
-            anchored_ = anchorsOn_ && haveGrip_ &&
-                        nativesword::Carry(hand_, base_, kIdentity, own) &&
-                        HoldGrip(HoldSlide(own[14]), HoldTurn(own, turned_ ? kPi : 0.0f));
+            anchored_ = anchorsOn_ && haveGrip_ && HoldGrip();
             std::memcpy(gripFrom_, grip_, sizeof(gripFrom_));
             near_ = 0.0f;
             return;
@@ -931,7 +916,7 @@ private:
     // It comes to the hand as it was last held. With anchors, always in the game's own
     // grip: after dying, it used to keep one from before.
     void TakeScabbard() {
-        anchored_ = anchorsOn_ && HoldGrip(0.0f, turned_ ? kPi : 0.0f);
+        anchored_ = anchorsOn_ && HoldGrip();
         if (anchored_) {
             std::memcpy(grip_, gripTo_, sizeof(grip_));
             std::memcpy(gripFrom_, gripTo_, sizeof(gripFrom_));
@@ -1013,9 +998,11 @@ private:
 
     void Step(const Input& in, float pull, bool thumbed, bool wasInserting, bool letGo,
               bool pressed1, bool released1) {
-        if (state_ == State::Dropped && in.drawn == 0) {
+        if ((state_ == State::Dropped || (state_ == State::Held && scabDropped_)) &&
+            in.drawn == 0) {
             // The game may refuse for a while, such as with the bow out. That must not
-            // give it back, so this asks again later, but not while the bow is used.
+            // give it back, so this asks again later, but not while the bow is used. It
+            // is the same in his hand without a scabbard, as it has nowhere else to go.
             if (redrawing_ && in.now - redrawn_ >= kDrawWaitMs) {
                 redrawing_ = false;
             } else if (!redrawing_ && !in.busy &&
@@ -1165,7 +1152,6 @@ private:
     float gripTo_[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float near_ = 0.0f;        // how far both have come to the player's hand
     float leftTime_ = 0.0f;    // how far his hand has come to the scabbard
-    float leftSlide_ = 0.0f;
     float leftTurn_ = 0.0f;
     float leftHand_[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float aim_[3] = {};       // how a held scabbard is turned (see Aim)

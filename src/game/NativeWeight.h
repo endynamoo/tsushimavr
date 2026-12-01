@@ -38,6 +38,14 @@ inline float WeightFor(float setting, float both) {
     return ValidWeight(setting) * kNormal * (1.0f + (kBothHands - 1.0f) * share);
 }
 
+// A held scabbard only has a little: less than the sword, and more with the sword in it.
+inline constexpr float kEmptyScabbard = 0.35f;
+inline constexpr float kFullScabbard = 0.5f;
+
+inline float ScabbardWeight(float setting, bool full) {
+    return ValidWeight(setting) * (full ? kFullScabbard : kEmptyScabbard);
+}
+
 inline float Dot(const float a[3], const float b[3]) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }

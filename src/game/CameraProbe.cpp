@@ -1794,10 +1794,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     if (in.anchors && (out.hold[0] != last.hold[0] ||
                        (out.hold[0] && in.now - leftLogged >= 1000))) {
         leftLogged = in.now;
-        Log("anchor: the left hand %s the scabbard, %.1f cm along it, turned %.0f deg, "
-            "the player's %.1f cm away, %.0f cm off the hip",
-            !out.hold[0] ? "LETS GO of" : last.hold[0] ? "holds" : "TAKES", out.leftSlide,
-            out.leftTurn * 57.29578f, out.leftGap, out.back);
+        Log("anchor: the left hand %s the scabbard, the player's %.1f cm away, %.0f cm off "
+            "the hip (%s)",
+            !out.hold[0] ? "LETS GO of" : last.hold[0] ? "holds" : "TAKES", out.leftGap,
+            out.back, kNames[static_cast<int>(out.state)]);
     }
     if (out.redrawing != last.redrawing) {
         Log("draw: the game put the sword away by itself: %s",
@@ -2672,6 +2672,73 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     }
 }
 
+// Lets a scabbard that his left hand holds trail a little, with the sword if that is in
+// it. Only what is shown. Not while the sword goes out or in, or is about to go in.
+void WeighScabbard(uintptr_t job, uintptr_t joints, const HandFrame& frame,
+                   const nativedraw::SwordDraw::Output& draw) {
+    using nativedraw::State;
+    static std::mutex mutex;
+    static nativeweight::Blade scabbard;
+    static LARGE_INTEGER lastTime{};
+    static uint64_t logged = 0;
+    static float most = 0.0f;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    lastTime = time;
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const uint32_t own = nativesword::kProps[1], sword = nativesword::kProps[0];
+    float root[16]{}, joint[16]{}, world[16]{}, shown[16]{}, model[16]{}, blade[16]{};
+    bool pulled = false;
+    {
+        std::lock_guard other(g_bladeMutex);
+        pulled = g_scabbardPull.active();
+    }
+    if (!g_anchors.load(std::memory_order_relaxed) || draw.state == State::Unknown ||
+        draw.scabbardDropped || pulled || !ReadFloats(job, root, 16) ||
+        !nativesword::Rigid(root) || !ReadFloats(joints + own * 0x40, joint, 16) ||
+        !nativesword::Rigid(joint)) {
+        scabbard = nativeweight::Blade();
+        return;
+    }
+    const bool full = draw.state == State::Stored || draw.state == State::Sheathed ||
+                      draw.state == State::Drawing || draw.state == State::Sliding;
+    const bool still = draw.state == State::Stored || draw.state == State::Sheathed ||
+                       draw.state == State::Dropped ||
+                       (draw.state == State::Held && !(draw.place > 0.0f));
+    const bool on = still && draw.hold[0] && !draw.hold[1] && !draw.nearMouth &&
+                    draw.leftShare >= 1.0f;
+    nativedraw::Compose(joint, root, world);
+    const bool moved = scabbard.Update(
+        world, frame.turn,
+        nativeweight::ScabbardWeight(g_swordWeight.load(std::memory_order_relaxed), full), on,
+        dt, shown, nativedraw::kHoldMiddle);
+    if (moved && nativesword::Carry(shown, root, kIdentity, model)) {
+        float with[16]{};
+        if (full && ReadFloats(joints + sword * 0x40, blade, 16) &&
+            nativesword::Carry(blade, joint, model, with)) {
+            WriteJoint(joints, sword, with);
+        }
+        WriteJoint(joints, own, model);
+        if (draw.moved) {
+            WriteJoint(joints, nativedraw::kScabbard, model);
+        }
+    }
+    most = std::fmax(most, moved ? scabbard.trail() : 0.0f);
+    const uint64_t now = GetTickCount64();
+    if (now - logged >= 2000) {
+        if (most > 0.02f) {
+            Log("weight: the scabbard trailed up to %.1f deg (%s)", most * 57.2957795f,
+                full ? "with the sword" : "empty");
+        }
+        logged = now;
+        most = 0.0f;
+    }
+}
+
 // Poses the left arm after the sword's last change, so that a left hand on the hilt goes
 // with the sword that is shown, its weight included. Only once, as a second time could
 // stretch the arm again.
@@ -3104,6 +3171,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (draw.state == nativedraw::State::Held) {
         WeighBlade(job, joints, frame, draw);  // the last change to the sword
     }
+    WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
     LightScabbard(job, joints, draw);
     BendFingers(job, joints, count, draw);

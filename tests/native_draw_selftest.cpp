@@ -1924,97 +1924,240 @@ float Turned(const float a[16], const float b[16]) {
 
 void TestHoldHand() {
     float hand[16];
-    HoldHand(0.0f, 0.0f, hand);
+    HoldHand(0.0f, hand);
     // As it was recorded, all three directions.
     const float recorded[16] = {-0.42f, 0.67f, -0.61f, 0, -0.90f, -0.39f, 0.19f, 0,
                                 -0.11f, 0.63f, 0.77f,  0, 7.66f,  -6.43f, 20.86f, 1};
     Check("hold hand: as recorded",
           Turned(hand, recorded) < 0.03f && Apart(hand + 12, recorded + 12) < 0.01f);
-    for (float turn = -3.0f; turn <= 3.0f; turn += 0.5f) {
-        HoldHand(5.0f, turn, hand);
-        Check("hold hand: rigid", tsv::nativesword::Rigid(hand));
-        Check("hold hand: asks for its own turn", Near(HoldTurn(hand, 9.0f), turn, 0.01f));
-        Check("hold hand: only around it and along it",
-              Near(hand[14], 25.86f) && Near(std::hypot(hand[12], hand[13]),
-                                             std::hypot(7.66f, 6.43f)) &&
-                  Near(hand[10], 0.77f, 0.02f));
-    }
-    Check("hold hand: along it, the usual turn", HoldTurn(kHomeJoint, 2.0f) != 2.0f);
-    const float flat[16] = {0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    Check("hold hand: says nothing, the usual turn", HoldTurn(flat, 2.0f) == 2.0f);
-    Check("hold slide: limits", HoldSlide(-50.0f) == kHoldLow && HoldSlide(90.0f) == kHoldHigh &&
-                                    Near(HoldSlide(23.86f), 3.0f) &&
-                                    HoldSlide(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+    HoldHand(3.1415927f, hand);  // the joint turned half way
+    Check("hold hand: turned half way round it",
+          tsv::nativesword::Rigid(hand) && Near(hand[12], -7.66f) && Near(hand[13], 6.43f) &&
+              Near(hand[14], 20.86f) && Near(hand[0], 0.42f, 0.02f) &&
+              Near(hand[8], 0.11f, 0.02f) && Near(hand[10], 0.77f, 0.02f));
 }
 
-// The sword in his hand or not, and the left hand takes the scabbard, some way off.
+// However and wherever it is taken, his hand goes to the scabbard, and then both go to
+// the player's hand: one grip, with the sword in it or not, and on the hip too.
 void TestScabbardAnchor() {
-    for (const bool empty : {false, true}) {
-        Player p;
-        p.in.anchors = true;
-        if (empty) {
-            DrawIt(&p);
+    const float offsets[][3] = {{8.0f, 0.0f, 6.0f}, {-10.0f, 5.0f, -8.0f}, {0.0f, -6.0f, 18.0f}};
+    for (const int how : {0, 1, 2}) {  // in it, drawn, and shown in it again
+        for (const bool turned : {false, true}) {
+            for (const auto& offset : offsets) {
+                Player p;
+                p.in.anchors = true;
+                p.in.turned = turned;
+                if (turned) {
+                    for (int side = 0; side < 2; ++side) {
+                        p.in.at[side][0] = -p.in.at[side][0];
+                        p.in.at[side][1] = -p.in.at[side][1];
+                    }
+                }
+                if (how == 1) {
+                    DrawIt(&p);
+                } else if (how == 2) {
+                    p.in.drawn = 1;
+                    p.Run(50);
+                }
+                p.yaw = 0.4f;
+                p.pitch = -0.3f;
+                for (int k = 0; k < 3; ++k) {
+                    p.in.at[0][k] = (turned && k < 2 ? -kGrab[0][k] : kGrab[0][k]) + offset[k];
+                }
+                p.Run(50);
+                const State before = p.out.state;
+                p.in.grip[0] = true;
+                p.Once();
+                Check("anchor: taken, and nothing has moved",
+                      p.out.hold[0] && p.out.leftShare < 0.1f && p.out.back < 0.01f);
+                float jump = 0.0f, last[3] = {p.out.scabbard[12], p.out.scabbard[13],
+                                              p.out.scabbard[14]};
+                bool first = false;
+                for (int i = 0; i < 60; ++i) {
+                    p.Once();
+                    first = first || (p.out.leftShare < 1.0f && p.out.back > 0.01f);
+                    jump = std::fmax(jump, Apart(p.out.scabbard + 12, last));
+                    std::memcpy(last, p.out.scabbard + 12, sizeof(last));
+                    Check("anchor: the drawn wrist is where the scabbard expects it",
+                          p.out.leftShare < 1.0f ||
+                              Apart(p.out.leftWrist, p.out.leftHand + 12) < 0.01f);
+                }
+                Check("anchor: first only his hand moves", !first);
+                Check("anchor: never a jump", jump < 5.0f);
+                float own[16], on[16];
+                HoldHand(turned ? 3.1415927f : 0.0f, own);
+                Compose(own, p.out.scabbard, on);
+                Check("anchor: in the game's one grip, at the player's hand",
+                      Apart(on + 12, p.in.at[0]) < 0.05f &&
+                          Turned(on, p.in.leftHand) < 0.01f && p.out.leftGap < 0.05f &&
+                          Turned(p.out.leftHand, p.in.leftHand) < 0.01f);
+                Check("anchor: nothing starts", p.out.state == before);
+                // Grabbed and let go without moving, it goes back and does not fall.
+                p.in.grip[0] = false;
+                p.Once();
+                const float from[3] = {p.out.leftHand[12], p.out.leftHand[13],
+                                       p.out.leftHand[14]};
+                Check("anchor: lets go, and does not fall",
+                      !p.out.hold[0] && !p.out.scabbardDropped && p.out.leftShare > 0.8f);
+                p.Run(100);
+                Check("anchor: his hand does not go back with the scabbard",
+                      Apart(p.out.leftHand + 12, from) < 0.01f);
+                p.Run(900);
+                Check("anchor: both are back",
+                      p.out.leftShare == 0.0f && p.out.back < 0.1f && !p.out.scabbardDropped);
+            }
         }
-        p.yaw = 0.4f;
-        p.pitch = -0.3f;
-        p.in.at[0][0] += 8.0f;
-        p.in.at[0][2] += 6.0f;
-        p.Run(50);
-        Check("anchor: not before", p.out.leftShare == 0.0f);
-        p.in.grip[0] = true;
-        p.Once();
-        Check("anchor: taken", p.out.hold[0] && p.out.leftShare < 0.1f && p.out.back < 0.01f);
-        const float slide = p.out.leftSlide, turn = p.out.leftTurn;
-        Check("anchor: where it was taken", Near(slide, 16.0f - kHoldWrist[2], 0.01f));
-        p.Run(300);
-        Check("anchor: on the hip, only his hand moves",
-              p.out.leftShare == 1.0f && p.out.back < 0.01f && p.out.leftGap > 3.0f);
-        float own[16], on[16];
-        HoldHand(slide, turn, own);
-        Compose(own, p.out.scabbard, on);
-        Check("anchor: in the game's grip", Turned(on, p.out.leftHand) < 0.001f &&
-                                                Apart(on + 12, p.out.leftHand + 12) < 0.01f);
-        const float gap = p.out.leftGap;
-        float jump = 0.0f, last[3] = {p.out.scabbard[12], p.out.scabbard[13],
-                                      p.out.scabbard[14]};
-        const auto watch = [&] {
-            p.Once();
-            jump = std::fmax(jump, Apart(p.out.scabbard + 12, last));
-            std::memcpy(last, p.out.scabbard + 12, sizeof(last));
-            Check("anchor: the drawn wrist is where the scabbard expects it",
-                  Apart(p.out.leftWrist, p.out.leftHand + 12) < 0.01f);
-        };
-        for (int i = 0; i < 60; ++i) {
-            p.in.at[0][0] += 0.5f;
-            watch();
-        }
-        for (int i = 0; i < 60; ++i) {
-            watch();
-        }
-        Check("anchor: never a jump", jump < 3.5f);
-        Check("anchor: the same place and turn while it is held",
-              p.out.leftSlide == slide && p.out.leftTurn == turn);
-        if (empty) {
-            Check("anchor: empty, both come to the player's hand",
-                  p.out.leftGap < 0.05f && Turned(p.out.leftHand, p.in.leftHand) < 0.01f);
-        } else {
-            Check("anchor: not with the sword in it", Near(p.out.leftGap, gap, 0.01f));
-        }
-        p.in.grip[0] = false;
-        p.Once();
-        const float from[3] = {p.out.leftHand[12], p.out.leftHand[13], p.out.leftHand[14]};
-        Check("anchor: lets go", !p.out.hold[0] && p.out.leftShare > 0.8f);
-        p.Run(100);
-        Check("anchor: his hand does not go back with the scabbard",
-              Apart(p.out.leftHand + 12, from) < 0.01f);
-        p.Run(300);
-        Check("anchor: and is the player's again", p.out.leftShare == 0.0f);
     }
+    // Taken away from the hip, it does fall.
+    Player p;
+    p.in.anchors = true;
+    p.in.grip[0] = true;
+    p.Run(600);
+    p.Move(0, 40.0f, 400);
+    p.in.grip[0] = false;
+    p.Run(50);
+    Check("anchor: far from the hip, it falls", p.out.scabbardDropped);
+
     Player off;  // without anchors, nothing changes
+    off.in.at[0][0] += 8.0f;
     off.in.grip[0] = true;
-    off.Run(400);
+    off.Run(800);
     Check("anchor: off", off.out.hold[0] && off.out.leftShare == 0.0f &&
+                             off.out.back < 0.01f &&
                              Apart(off.out.leftWrist, off.in.at[0]) < 0.01f);
+}
+
+// With the right hand on the handle, the scabbard waits: its glide must not draw the
+// sword or change a pull. It comes once the handle is let go, or the sword is out.
+void TestAnchorThenDraw() {
+    for (const int frames : {1, 8, 14, 20, 60}) {  // before, in and after the glide
+        Player p;
+        p.in.anchors = p.in.aim = true;
+        p.in.drawn = 1;
+        p.in.at[0][0] -= 6.0f;
+        p.Run(50);
+        p.in.grip[0] = true;
+        for (int i = 0; i < frames; ++i) {
+            p.Once();
+        }
+        for (int k = 0; k < 3; ++k) {  // the player reaches for the handle where it is now
+            float at[3];
+            ToModel(kGrab[1], p.out.sword, at);
+            p.in.at[1][k] = at[k];
+        }
+        p.in.grip[1] = true;
+        p.Run(300);
+        Check("anchor draw: holding it does nothing",
+              p.out.hold[1] && p.out.state == State::Sheathed && p.out.pull < 0.5f);
+        float most = 0.0f, last = p.out.pull;
+        const float z[3] = {p.out.scabbard[8], p.out.scabbard[9], p.out.scabbard[10]};
+        int steps = 0;
+        while (p.out.state != State::Held && steps < 120) {
+            for (int k = 0; k < 3; ++k) {
+                p.in.at[1][k] -= z[k];
+            }
+            p.Once();
+            ++steps;
+            if (p.out.state != State::Held) {
+                most = std::fmax(most, std::fabs(p.out.pull - last));
+                last = p.out.pull;
+            }
+        }
+        Check("anchor draw: out after the usual pull",
+              p.out.state == State::Held && std::abs(steps - static_cast<int>(kFree)) <= 3);
+        Check("anchor draw: the pull never jumps", most < 2.0f);
+    }
+}
+
+void TestAnchorPull() {
+    for (const float pulled : {0.0f, 20.0f}) {
+        for (const float side : {-12.0f, 12.0f}) {
+            Player p;
+            p.in.anchors = p.in.aim = true;
+            p.in.drawn = 1;
+            p.Run(50);
+            p.in.grip[1] = true;
+            p.Run(200);
+            if (pulled > 0.0f) {
+                p.Move(1, -pulled, 300);
+            }
+            p.Run(400);
+            const State before = p.out.state;
+            const float pull = p.out.pull;
+            p.in.at[0][0] += side;
+            p.in.at[0][2] += 8.0f;
+            p.yaw = 0.3f;
+            p.Run(30);
+            p.in.grip[0] = true;
+            float most = 0.0f;
+            for (int i = 0; i < 72; ++i) {
+                p.Once();
+                most = std::fmax(most, std::fabs(p.out.pull - pull));
+            }
+            Check("anchor pull: only his hand has glided",
+                  p.out.hold[0] && p.out.leftShare == 1.0f && p.out.leftGap > 5.0f);
+            Check("anchor pull: no draw starts, and none ends", p.out.state == before);
+            Check("anchor pull: the pull stays", most < 0.5f);
+            if (side > 0.0f) {
+                p.in.grip[1] = false;
+                p.Run(900);
+                Check("anchor pull: not drawn", p.out.state == State::Sheathed);
+            } else {
+                p.Move(1, -75.0f, 700);
+                p.Run(900);
+                Check("anchor pull: drawn", p.out.state == State::Held);
+            }
+            Check("anchor pull: then it comes to the hand",
+                  p.out.hold[0] && p.out.leftGap < 0.05f);
+        }
+    }
+}
+
+// Dies with the sword in his hand. The game has it put away as it loads.
+void TestDeath() {
+    for (const bool gone : {false, true}) {          // the scabbard is on the ground
+        for (const bool stopped : {false, true}) {   // the pose stops, or the game is unknown
+            for (const bool late : {false, true}) {  // the game refuses to draw at first
+                Player p;
+                DrawIt(&p);
+                if (gone) {
+                    p.in.at[0][0] = kGrab[0][0];
+                    p.in.grip[0] = true;
+                    p.Run(50);
+                    p.Move(0, 60.0f, 400);
+                    p.in.grip[0] = false;
+                    p.Run(50);
+                }
+                Check("death: set up", p.out.state == State::Held &&
+                                           p.out.scabbardDropped == gone);
+                p.gameWorks = !late;
+                p.in.drawn = stopped ? 0 : -1;
+                p.in.dt = stopped ? 2.0f : 1.0f / 72.0f;
+                p.Once();
+                p.in.drawn = 0;
+                p.in.dt = 1.0f / 72.0f;
+                p.Once();
+                if (!gone) {
+                    Check("death: in the scabbard on his hip", p.out.state == State::Stored);
+                    continue;
+                }
+                Check("death: still in his hand", p.out.state == State::Held);
+                p.Run(5000);
+                Check("death: it stays there, whatever the game says",
+                      p.out.state == State::Held && p.out.scabbardDropped);
+                p.gameWorks = true;
+                p.Run(5000);
+                Check("death: and the game has it drawn again",
+                      p.out.state == State::Held && p.in.drawn == 1);
+                p.in.giveBack = true;  // a fast travel
+                p.Once();
+                p.in.giveBack = false;
+                p.Run(50);
+                Check("death: a fast travel gives the scabbard back",
+                      !p.out.scabbardDropped && p.out.state == State::Held);
+            }
+        }
+    }
 }
 
 // Picked up after a bad grip and a death, it is always in the game's grip.
@@ -2044,7 +2187,7 @@ void TestScabbardPickUp() {
         p.in.grip[0] = true;
         p.Run(250);
         float own[16], on[16];
-        HoldHand(0.0f, turned ? 3.1415927f : 0.0f, own);
+        HoldHand(turned ? 3.1415927f : 0.0f, own);
         Compose(own, p.out.scabbard, on);
         Check("pick up: in the game's grip, at the player's hand",
               p.out.hold[0] && Apart(on + 12, p.in.at[0]) < 0.05f &&
@@ -2347,6 +2490,9 @@ int main() {
     TestPullBack();
     TestHoldHand();
     TestScabbardAnchor();
+    TestAnchorPull();
+    TestAnchorThenDraw();
+    TestDeath();
     TestScabbardPickUp();
     TestLeftAtHilt();
     TestPutAwayWait();
