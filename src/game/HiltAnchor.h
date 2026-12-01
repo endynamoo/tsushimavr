@@ -79,16 +79,62 @@ inline void Glide(const nativearms::HandTarget& grip, float share,
     *hand = mixed;
 }
 
-// Moves a sword that is in the game's grip, so that the same hand holds it `slide` along.
-inline bool SlideSword(float slide, float sword[16]) {
-    if (!nativesword::Rigid(sword) || !std::isfinite(slide)) {
+// The right hand's joint for a hand: X points back along the fingers, and Z is the thumb.
+inline bool HandJoint(const nativearms::HandTarget& hand, float out[16]) {
+    float x[3], y[3], z[3];
+    const float along = nativearms::Dot(hand.thumb, hand.fingers);
+    for (int k = 0; k < 3; ++k) {
+        x[k] = -hand.fingers[k];
+        z[k] = hand.thumb[k] - hand.fingers[k] * along;
+    }
+    if (!nativearms::Normalize(x) || !nativearms::Normalize(z)) {
         return false;
     }
-    const float by = std::fmax(kLowest, std::fmin(0.0f, slide));
+    nativearms::Cross(z, x, y);
     for (int k = 0; k < 3; ++k) {
-        sword[12 + k] -= sword[8 + k] * by;
+        out[k] = x[k];
+        out[4 + k] = y[k];
+        out[8 + k] = z[k];
+        out[12 + k] = hand.wrist[k];
     }
-    return true;
+    out[3] = out[7] = out[11] = 0.0f;
+    out[15] = 1.0f;
+    return nativesword::Rigid(out);
+}
+
+// The sword that a drawn right hand (its joint) holds `slide` along: always the same grip.
+// The game moves the sword in the hand as part of its animations. In the recording, its tip
+// moved up to 41 cm between two samples, usually 63 ms apart, and it was over 10 degrees
+// from its usual grip in 36% of them. With tracked hands, that looks like shaking.
+inline bool SwordFromHand(const float hand[16], float slide, float out[16]) {
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (!std::isfinite(slide)) {
+        return false;
+    }
+    nativearms::HandTarget grip{};
+    float joint[16];
+    return Grip(kIdentity, std::fmax(kLowest, std::fmin(0.0f, slide)), &grip) &&
+           HandJoint(grip, joint) && nativesword::Carry(kIdentity, joint, hand, out);
+}
+
+// The middle of what the fingers hold, along the sword.
+inline float Middle(float slide) {
+    const float by = std::isfinite(slide) ? std::fmax(kLowest, std::fmin(0.0f, slide)) : 0.0f;
+    return 0.5f * (-1.8f + 5.3f) + by;
+}
+
+// How much the drawn hand stays on the sword in the scabbard. Once the blade is free
+// (`held`), it stays on it until the blade is out (`place` is 1), and then it takes it to
+// the player's hand.
+inline float HandShare(bool held, float place, float weight) {
+    return held ? place : weight;
+}
+
+// How much the sword is still where the scabbard has it, instead of in the drawn hand. The
+// hand is on it at first, so this soon ends. Any longer, and it would leave the hand.
+inline float SwordShare(float place) {
+    const float t = std::fmax(0.0f, std::fmin(1.0f, (place - 0.8f) / 0.2f));
+    return t * t * (3.0f - 2.0f * t);
 }
 
 }  // namespace tsv::hilt

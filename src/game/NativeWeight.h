@@ -69,9 +69,9 @@ public:
     // `heading` is how the player's room is turned in the world, about +Z: turning with
     // the stick changes it, and must not swing the blade. `on` is false near the
     // scabbard, or when it is not in his hand. Returns false, and leaves `out` alone, when
-    // the sword is shown where it is.
+    // the sword is shown where it is. `pivotZ` is where the hand holds it, along it.
     bool Update(const float sword[16], float heading, float weight, bool on, float dt,
-                float out[16]) {
+                float out[16], float pivotZ = kPivot[2]) {
         weight = ValidWeight(weight);
         if (!nativesword::Rigid(sword) || !std::isfinite(heading) ||
             !(dt >= 0.0f && dt <= 0.1f) || weight == 0.0f) {
@@ -102,15 +102,17 @@ public:
         }
         // Back to the world, and around the middle of the grip.
         const float world[3] = {c * turn[0] - s * turn[1], s * turn[0] + c * turn[1], turn[2]};
+        const float hold[3] = {kPivot[0], kPivot[1],
+                               std::isfinite(pivotZ) ? pivotZ : kPivot[2]};
         float pivot[3], moved[16];
-        nativedraw::ToModel(kPivot, sword, pivot);
+        nativedraw::ToModel(hold, sword, pivot);
         std::memcpy(moved, sword, sizeof(moved));
         for (int row = 0; row < 3; ++row) {
             Turn(world, moved + row * 4);
         }
         for (int i = 0; i < 3; ++i) {
-            moved[12 + i] = pivot[i] - kPivot[0] * moved[i] - kPivot[1] * moved[4 + i] -
-                            kPivot[2] * moved[8 + i];
+            moved[12 + i] = pivot[i] - hold[0] * moved[i] - hold[1] * moved[4 + i] -
+                            hold[2] * moved[8 + i];
         }
         std::memcpy(out, moved, sizeof(moved));
         return true;

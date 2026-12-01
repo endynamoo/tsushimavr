@@ -1968,9 +1968,11 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             static nativearms::HandTarget grip;  // in the scabbard's space
             static bool known = false;
             std::lock_guard lock(gripMutex);
-            if (!g_anchors.load(std::memory_order_relaxed) || !(draw.weight > 0.0f)) {
+            const bool held = draw.state == nativedraw::State::Held;
+            const float share = hilt::HandShare(held, draw.place, draw.weight);
+            if (!g_anchors.load(std::memory_order_relaxed) || !(share > 0.0f)) {
                 known = false;
-            } else if (draw.hold[1]) {
+            } else if (draw.hold[1] || (held && known)) {
                 known = hilt::Grip(draw.sword, hilt::SlideFor(draw.grab), &grip);
             }
             nativearms::HandTarget model{};
@@ -1982,7 +1984,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                         model.thumb[k] += grip.thumb[row] * scabbard[row * 4 + k];
                     }
                 }
-                hilt::Glide(model, draw.weight, &target);
+                hilt::Glide(model, share, &target);
                 anchored = true;
             }
         }
@@ -1995,7 +1997,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         }
         // Only the drawn hand stops. The sword has used the player's own above.
         TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
-                                   !(side == 1 && draw.weight > 0.0f), &target);
+                                   !(side == 1 && (anchored || draw.weight > 0.0f)), &target);
         if (!BlendHandSafely(reinterpret_cast<const float*>(joints), count, side, control,
                              &target)) {
             continue;
@@ -2485,7 +2487,11 @@ void PlaceSword(uintptr_t joints, const float scabbard[16],
         WriteJoint(joints, nativesword::kProps[0], moved[0]);
     } else if (draw.place > 0.0f &&
                ReadFloats(joints + nativesword::kProps[0] * 0x40, now, 16) &&
-               nativedraw::Blend(now, moved[0], draw.place, mixed)) {
+               nativedraw::Blend(now, moved[0],
+                                 g_anchors.load(std::memory_order_relaxed)
+                                     ? hilt::SwordShare(draw.place)  // with his hand
+                                     : draw.place,
+                                 mixed)) {
         WriteJoint(joints, nativesword::kProps[0], mixed);
     }
     WriteJoint(joints, nativesword::kProps[1], moved[1]);
@@ -2570,7 +2576,10 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled;
     nativedraw::Compose(joint, root, world);
     const bool moved = blade.Update(world, frame.turn,
-                                    g_swordWeight.load(std::memory_order_relaxed), on, dt, shown);
+                                    g_swordWeight.load(std::memory_order_relaxed), on, dt, shown,
+                                    g_anchors.load(std::memory_order_relaxed)
+                                        ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
+                                        : nativeweight::kPivot[2]);
     if (moved && nativesword::Carry(shown, root, kIdentity, model)) {
         WriteJoint(joints, sword, model);
     }
@@ -2913,10 +2922,19 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (g_anchors.load(std::memory_order_relaxed) &&
         draw.state == nativedraw::State::Held) {
         const uint32_t sword = nativesword::kProps[0];
-        float joint[16]{};
-        if (ReadFloats(joints + sword * 0x40, joint, 16) &&
-            hilt::SlideSword(g_hiltSlide.load(std::memory_order_relaxed), joint)) {
-            WriteJoint(joints, sword, joint);
+        const float control = g_jinArms.load(std::memory_order_relaxed)
+                                  ? g_control.load(std::memory_order_relaxed)
+                                  : 0.0f;  // the game has his arms, and its own grip
+        float hand[16]{}, game[16]{}, steady[16]{}, joint[16]{};
+        if (control > 0.0f &&
+            ReadFloats(joints + nativesword::kHands[1] * 0x40, hand, 16) &&
+            hilt::SwordFromHand(hand, g_hiltSlide.load(std::memory_order_relaxed), steady)) {
+            if (control >= 1.0f) {
+                WriteJoint(joints, sword, steady);
+            } else if (ReadFloats(joints + sword * 0x40, game, 16) &&
+                       nativedraw::Blend(game, steady, control, joint)) {
+                WriteJoint(joints, sword, joint);
+            }
         }
     }
     PlaceSword(joints, scabbard, draw);

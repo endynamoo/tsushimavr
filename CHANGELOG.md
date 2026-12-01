@@ -16,9 +16,18 @@ has releases.
     stays there once the sword is drawn. A pick up within 45 cm keeps its place along the
     hilt too, and a longer force pull uses the game's.
   - The logic is in `HiltAnchor.h`, and `hilt_anchor_selftest` checks it.
-- **Known problems:** the sword shakes too much in the hand. During a draw, it leaves the
-  hand and floats back in. The left hand and the scabbard have no anchors yet, and the
-  fingers do not use this one.
+- **A steadier sword:** with the anchor on, the sword always has the same grip in the drawn
+  hand. The game moves it in the hand as part of its animations, and the mod used to copy
+  that. The weight turns the blade where the fingers hold it.
+- **The sword stays in the hand in a draw:** the drawn hand stays on the hilt until the blade
+  is out, and then they go to the player's hand together.
+- **Known problems:**
+  - The right hand shakes a lot in fast two-handed movement.
+  - Draws from the middle or the bottom of the hilt are still a bit sticky and uneven at
+    the end.
+  - A sword that is only partly put back gets stuck until it is pushed all the way in. The
+    game's put-away sound can play after that.
+  - The left hand and the scabbard have no anchors yet, and the fingers do not use this one.
 
 ### Hands that touch things
 
