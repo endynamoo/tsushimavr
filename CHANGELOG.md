@@ -68,9 +68,9 @@ has releases.
 - **A death or a load gives dropped things back,** as a fast travel does. Before, the sword
   could be shown in a scabbard that was far away. Harder difficulties may make the player
   find them later.
-- **Known problems:**
-  - The scabbard is too near the fingertips.
-  - The fingers do not use these anchors.
+- **The scabbard is centred in the palm:** it is 2.4 cm deeper than in the game's grip. It
+  crosses the hand as far along the fingers as the sword does in the same hand.
+- **Known problem:** the fingers do not use these anchors.
 
 ### Hands that touch things
 

@@ -1928,12 +1928,32 @@ void TestHoldHand() {
     // As it was recorded, all three directions.
     const float recorded[16] = {-0.42f, 0.67f, -0.61f, 0, -0.90f, -0.39f, 0.19f, 0,
                                 -0.11f, 0.63f, 0.77f,  0, 7.66f,  -6.43f, 20.86f, 1};
-    Check("hold hand: as recorded",
-          Turned(hand, recorded) < 0.03f && Apart(hand + 12, recorded + 12) < 0.01f);
+    Check("hold hand: turned as recorded", Turned(hand, recorded) < 0.03f);
+    // Only moved along the fingers, so that the scabbard is deeper in the palm.
+    float by[3], along = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        by[k] = hand[12 + k] - recorded[12 + k];
+        along += by[k] * recorded[k];
+    }
+    Check("hold hand: 2.4 cm along the fingers, and no other way",
+          Near(along, 2.4f, 0.03f) && Near(std::hypot(by[0], by[1], by[2]), 2.4f, 0.03f));
+    // Where the scabbard's middle line crosses the middle of the hand's width: as far
+    // along the fingers as the sword does in the same hand, and as far out as before.
+    const float* x = hand;
+    const float* y = hand + 4;
+    const float* z = hand + 8;
+    const float* w = hand + 12;
+    const float at = (w[0] * z[0] + w[1] * z[1] + w[2] * z[2]) / z[2];
+    const float to[3] = {-w[0], -w[1], at - w[2]};
+    Check("hold hand: it crosses the palm where the sword does",
+          Near(to[0] * x[0] + to[1] * x[1] + to[2] * x[2], 9.0f, 0.2f) &&
+              Near(to[0] * y[0] + to[1] * y[1] + to[2] * y[2], 3.2f, 0.2f));
+    Check("hold hand: the weight turns it where the fingers are", Near(kHoldMiddle, 16.74f));
     HoldHand(3.1415927f, hand);  // the joint turned half way
     Check("hold hand: turned half way round it",
-          tsv::nativesword::Rigid(hand) && Near(hand[12], -7.66f) && Near(hand[13], 6.43f) &&
-              Near(hand[14], 20.86f) && Near(hand[0], 0.42f, 0.02f) &&
+          tsv::nativesword::Rigid(hand) && Near(hand[12], -6.65f, 0.02f) &&
+              Near(hand[13], 4.82f, 0.02f) && Near(hand[14], 19.40f, 0.02f) &&
+              Near(hand[0], 0.42f, 0.02f) &&
               Near(hand[8], 0.11f, 0.02f) && Near(hand[10], 0.77f, 0.02f));
 }
 

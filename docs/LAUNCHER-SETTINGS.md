@@ -81,6 +81,7 @@ setting:
 | How near the left hand has to be to take the hilt | `LeftHold::kReach` in `HiltAnchor.h` | 20 cm | not set yet |
 | How far away the left hand lets go of it | `LeftHold::kLetGo` in `HiltAnchor.h` | 40 cm | not set yet |
 | How long the left hand takes to glide there, and back | `kTake` and `kLeave` of `LeftHold` | 0.15 s and 0.25 s | not set yet |
+| How much deeper in the palm the scabbard is than in the game | `kHoldDeeper` in `NativeDraw.h` | 2.4 cm | confirmed |
 | Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | confirmed |
 | What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |
 | Find the dropped sword and scabbard yourself, with markers for them | not built | for harder difficulties | the player's idea, after the markers exist |
