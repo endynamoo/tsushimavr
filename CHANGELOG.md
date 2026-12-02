@@ -191,7 +191,9 @@ Not tested in the game yet: both are off unless their file is in the game folder
   played; 7 of 9 X presses for a kill hit nothing in 450 ms, and the recording showed why
   for one: a shield bearer at 1.5 health blocked X twice with sparks, and the hit made
   after each, while Jin swung at him. A kill is the player's own hit if the enemy's guard
-  stopped a swing in the last 1.5 s, or X missed him in the last 4 s.
+  stopped a swing in the last 1.5 s, or X missed him in the last 4 s. Also if his weapon was
+  held across the blade within 60 cm in the last 0.5 s: in bout 17 a katana 37 cm from
+  the blade blocked X with sparks.
 - **Cuts while running**: a hit is judged by how fast the blade goes through the world,
   with Jin's own run, when that is more than the swing alone: at a sprint a 500 cm/s
   swing meets the enemy at about 1,100 cm/s, but was no hit.
