@@ -38,6 +38,14 @@ constexpr uintptr_t kBlockedMaker = 0x6A36A0;
 constexpr uint8_t kBlockedMakerBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x57,
                                             0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B};
 safetyhook::MidHook g_blockedHook;
+// +0x8504D0(request, seen): where every queued melee request, the game's and the mod's
+// (+0x85A5D0 queues them), becomes a hit record and goes to the script (event 0x15), which
+// decides hit or block (bouts 39-40). melee_tags.txt dumps Jin's first requests in full,
+// to compare the game's attacks with the mod's.
+constexpr uintptr_t kContact = 0x8504D0;
+constexpr uint8_t kContactBytes[12] = {0x48, 0x89, 0x7C, 0x24, 0x18, 0x41,
+                                       0x56, 0x48, 0x83, 0xEC, 0x20, 0x48};
+safetyhook::MidHook g_contactHook;
 // +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
 // enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
 constexpr uintptr_t kHasTag = 0x8E8330;
@@ -371,6 +379,32 @@ void OnBlockedMaker(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(p[3]), at[0], at[1], at[2]);
 }
 
+void OnContact(safetyhook::Context& ctx) {
+    if (!g_stateOn.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const uintptr_t request = ctx.rcx;
+    uintptr_t attacker = 0, target = 0;
+    if (!Read(request + 0x48, &attacker, 8) || VtableOf(attacker) != kHeroVtable ||
+        !Read(request + 0x58, &target, 8) || VtableOf(target) != kEnemyVtable) {
+        return;
+    }
+    static std::atomic<int> dumps{0};
+    if (dumps.fetch_add(1) >= 24) {
+        return;
+    }
+    uint64_t q[36] = {};
+    Read(request, q, sizeof(q));
+    char text[900];
+    size_t used = 0;
+    for (int i = 0; i < 36; ++i) {
+        used += std::snprintf(text + used, sizeof(text) - used, " %02X:%llX", i * 8,
+                              static_cast<unsigned long long>(q[i]));
+    }
+    Log("contact: request %llX (vt +0x%X) on %llX:%s", static_cast<unsigned long long>(request),
+        VtableOf(request), static_cast<unsigned long long>(target), text);
+}
+
 void Install(uintptr_t base) {
     g_base = base;
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -393,6 +427,11 @@ void Install(uintptr_t base) {
                                                &OnBlockedMaker);
     }
     Log("blockedhit: %s", g_blockedHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
+    if (std::memcmp(reinterpret_cast<const void*>(base + kContact), kContactBytes,
+                    sizeof(kContactBytes)) == 0) {
+        g_contactHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kContact), &OnContact);
+    }
+    Log("contact: %s", g_contactHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
@@ -405,6 +444,7 @@ void Remove() {
     g_stateOn.store(false);
     g_stateHook = {};
     g_blockedHook = {};
+    g_contactHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);

@@ -1145,6 +1145,16 @@ All [static]. Leads for making enemies go into the game's own guard state.
   hook at `+0x870FC8` saw none of Jin's (only an enemy's hit on Jin); in bouts 31 and 35 it
   saw some of Jin's, so that door serves only some of his hits. His ordinary attacks reach
   the target another way, still to be found.
+- **The route of every melee hit** [rec, bouts 39-40, the stack at the damage step, the
+  same for the game's gamepad hits and the mod's]: the frame update `+0x59E000` →
+  `+0x85AE40` takes the queued requests → `+0x8504D0(request, seen)` makes a hit record
+  (`+0x84B1A0`), calls the weapon's callbacks, and `+0x85A4F0(record)` → `+0x846700` fires
+  event 0x15 into the script (`+0x7E05F0`, the VM `+0x7118DB` … `+0x7126C0`) → script natives
+  (`+0xAC0230`, `+0x9AAE00`, `+0xAC0440`) → `+0x85A4F0` again → `+0x85A770` → the damage
+  step. The mod's submit `+0x85A5D0` copies its request into a pooled one (vtable
+  `+0x11F3B40`) and queues it on `+0x1F3E010`: the same route. So the script sees the
+  mod's hits too and chooses "hit"; what makes it choose "block" is in the request.
+  `contact:` lines (melee_tags.txt) dump Jin's requests at `+0x8504D0` to compare.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
