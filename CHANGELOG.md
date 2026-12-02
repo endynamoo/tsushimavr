@@ -14,6 +14,11 @@ has releases.
   made the player's own hit in the middle of it; the game crashed as the pair ended. A
   move whose X started something now has 1.6 s to land, and if it still does not, it is
   handed back with no hit of the player's.
+- **The bow is no longer taken by a guard**: with the sword out, the left grip is also the
+  guard, and a guard near the left shoulder took the bow by mistake. With the sword out
+  the left hand must now be within 15 cm of the bow; a press farther off is logged, with
+  no buzz. With the sword away the reach is now 45 cm, not 30: four reaches over the
+  shoulder 44 to 59 cm from it were refused in bout 23.
 
 ### Gadgets and healing on the body (first slice, not tested in the headset)
 

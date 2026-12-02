@@ -47,7 +47,9 @@ inline const char* QuiverName(Quiver quiver) {
 
 struct Config {
     Quiver quiver = Quiver::Hip;
-    float bowReach = 30.0f;     // cm from the left wrist to the bow on his back, or its spot
+    // cm from the left wrist to the bow on his back, or its spot, with the sword away (bout
+    // 23: four reaches over the shoulder 44 to 59 cm away were refused at 30).
+    float bowReach = 45.0f;
     float quiverReach = 25.0f;  // cm from the right wrist to the quiver, or its spot
     // The string's middle in the bow's own skeleton: 0 the joint that the game's own draw
     // moves the most (found in the first draw), N that joint, -1 the string is left alone.
@@ -102,6 +104,8 @@ inline Config Parse(const float* numbers, int count) {
 // Spots on the body, from the eye (the player's head in Jin's model space). Jin's eye is
 // about 165 cm up and his hips about 95.
 inline constexpr float kBowSpot[3] = {-12.0f, 16.0f, -22.0f};       // behind the left shoulder
+// With the sword out, the bow only from a left hand this close (cm): LG is also the guard.
+inline constexpr float kSwordOutReach = 15.0f;
 inline constexpr float kShoulderQuiver[3] = {-12.0f, -16.0f, -22.0f};
 inline constexpr float kHipQuiver[3] = {-10.0f, -22.0f, -68.0f};    // right hip, a bit back
 
@@ -155,6 +159,7 @@ enum class Refusal {
     OutOfReach,
     ScabbardFirst,  // the left hand is at the scabbard (the sword's draw goes first)
     SwordOut,       // the sword is in his hand and bow_grips.txt's 8th number is 0
+    SwordOutNear,   // the sword is out and the hand is not right at the bow
 };
 
 inline const char* RefusalName(Refusal why) {
@@ -165,6 +170,8 @@ inline const char* RefusalName(Refusal why) {
         case Refusal::OutOfReach: return "out of reach";
         case Refusal::ScabbardFirst: return "the scabbard is in reach and goes first";
         case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
+        case Refusal::SwordOutNear:
+            return "the sword is out: the left hand must be within 15 cm of the bow";
     }
     return "?";
 }
@@ -185,6 +192,16 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
     }
     if (r.swordOut && !config.withSword) {
         return Refusal::SwordOut;
+    }
+    // With the sword out the left grip is also the guard, and a guard near the shoulder took
+    // the bow by mistake (bout 23): then only a hand right at it, within half the reach.
+    if (left && r.swordOut) {
+        const float tight = kSwordOutReach;
+        const bool close = (reach.object >= 0.0f && reach.object <= tight) ||
+                           (reach.spot >= 0.0f && reach.spot <= tight);
+        if (!close) {
+            return Refusal::SwordOutNear;
+        }
     }
     return Refusal::None;
 }

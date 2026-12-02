@@ -372,7 +372,7 @@ void TestPlaces() {
 void TestConfig() {
     const grips::Config plain = grips::Parse(nullptr, 0);
     Check("parse: defaults", plain.quiver == grips::Quiver::Hip &&
-                                 Near(plain.bowReach, 30.0f, 1e-4f) &&
+                                 Near(plain.bowReach, 45.0f, 1e-4f) &&
                                  Near(plain.quiverReach, 25.0f, 1e-4f) &&
                                  plain.stringJoint == 0 && Near(plain.maxDraw, 70.0f, 1e-4f) &&
                                  plain.arrowInQuiver);
@@ -385,7 +385,7 @@ void TestConfig() {
     const float wild[5] = {5.0f, 1.0f, 300.0f, -7.0f, 500.0f};
     const grips::Config kept = grips::Parse(wild, 5);
     Check("parse: out of range keeps defaults",
-          kept.quiver == grips::Quiver::Hip && Near(kept.bowReach, 30.0f, 1e-4f) &&
+          kept.quiver == grips::Quiver::Hip && Near(kept.bowReach, 45.0f, 1e-4f) &&
               Near(kept.quiverReach, 25.0f, 1e-4f) && kept.stringJoint == 0 &&
               Near(kept.maxDraw, 70.0f, 1e-4f));
     const float off[4] = {2.0f, 30.0f, 25.0f, -1.0f};
@@ -457,7 +457,31 @@ void TestString() {
 
 }  // namespace
 
+// Bout 23: with the sword out a guard near the shoulder took the bow. Then only within
+// 15 cm.
+void TestSwordOutTight() {
+    using namespace tsv::bowgrips;
+    Config config;
+    Reaches r;
+    r.known = true;
+    r.swordOut = true;
+    Reach near;
+    near.spot = 22.0f;  // within the reach, not within kSwordOutReach
+    near.in = true;
+    Check("sword out: a guard 22 cm from the spot does not take the bow",
+          Take(r, near, true, config) == Refusal::SwordOutNear);
+    Reach at;
+    at.spot = 12.0f;
+    at.in = true;
+    Check("sword out: a hand 12 cm from the spot takes it", Take(r, at, true, config) == Refusal::None);
+    r.swordOut = false;
+    Check("sword away: 22 cm still takes it", Take(r, near, true, config) == Refusal::None);
+    r.swordOut = true;
+    Check("sword out: the quiver (right hand) is not tightened", Take(r, near, false, config) == Refusal::None);
+}
+
 int main() {
+    TestSwordOutTight();
     TestShot();
     TestQuickShot();
     TestLetDown();
