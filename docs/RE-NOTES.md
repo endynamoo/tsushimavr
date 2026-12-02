@@ -1074,6 +1074,12 @@ All [static]. Leads for making enemies go into the game's own guard state.
   attacking. So the tag makes the damage step drop a hit's damage, but does not make the
   enemy guard: it belongs to the outcome (a "no damage" mark, perhaps what a real block
   leaves), not to what starts his guard. The switch is kept for trying other hashes.
+  It also took the enemies' aggression: 2 attacks on Jin in 37 s of fighting, against 16
+  in 110 s in bout 28 (same waves). Each tagged hit seems to count as a block of his, and
+  `DisableAttacksWhileBlockingAttack` would then keep him from attacking while he is hit
+  often. Leave `hit_tag.txt` off outside experiments.
+- The only code that reads a move (`+0x678`) near the hero global is the melee hit itself
+  (`+0x870D63`, `+0x870E11`); the AI's "Jin is attacking me" check reads something else.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
