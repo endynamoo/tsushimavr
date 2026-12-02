@@ -88,6 +88,14 @@ Not tested in the game yet: both are off unless their file is in the game folder
   weapon and shield do not stop the swing.
   In a finisher or counter the hands go where the game's move takes them, but keep half
   of the player's wrist turn, and the blade follows the hand (`FinisherGate::turn`).
+- **The game's own slow motion decides counters (`SlowMotion.h`)**: the game's time scale
+  (`+0x1489E00`) is 0.1 for about 1 s after a real perfect parry or perfect dodge. A swing
+  in it, if it began within 0.4 s of an LB or B press, presses X for the game's counter or
+  dash strike, once; enemies' weapons and shields do not stop swings in any slow motion.
+  Killing swings elsewhere are plain hits: X there was a normal attack that often missed.
+  The mod's own grade of a parry is no longer trusted for this.
+- **Spears in parries**: an enemy weapon meets the blade along its whole length, from its
+  box, not only the first 100 cm, so a spear's point is seen coming.
 - **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does a weapon's own damage
   with real swings, 0.6 to 1.5 times it by the blade's speed (10 to 50 m/s), twice to
   the head and three quarters to the legs (`Damage.h`). Each landed hit is kept

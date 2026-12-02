@@ -568,9 +568,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     hit.target = target;
     hit.targetPart = ray.part;
     Guard guard;
-    // In the slow motion after a perfect parry, the enemy is open: no guard of his stops
-    // the swing, which is the game's counter (below).
-    if (g_guards.load(std::memory_order_relaxed) && !blockhit::CounterWindow() &&
+    // In the game's slow motion the enemy is open: no guard of his stops the swing.
+    if (g_guards.load(std::memory_order_relaxed) && !blockhit::SlowMotion() &&
         (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
          WeaponBetween(target, hilt, ray.at, hit.speed, &guard))) {
         if (!g_swing.Guarded(target, point)) {
@@ -630,12 +629,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // strike), or when the swing would kill (its finisher), the swing is the game's own
     // attack instead; the game takes Jin's body for it (NativeFinisher.h). If it has not
     // landed in a moment, this hit is made after all, so the enemy does not walk away.
-    // The game plays its finisher only when its own attack kills, and that does the
-    // weapon's plain damage: with more health left, X is only an attack (2026-12-02: four
-    // presses at 44 to 68 health, none a finisher).
+    // Only in the game's own slow motion after a perfect parry or dodge: there its attack
+    // is a counter or a dash strike, and a killing one its finisher. Elsewhere X was a
+    // plain attack that often missed, even at 9 health (2026-12-02), so the swing hits.
     const bool counter = blockhit::CounterWindow();
     const bool gameKills = !(g_before > plain);
-    if (g_finishers.load(std::memory_order_relaxed) && (counter || gameKills)) {
+    if (g_finishers.load(std::memory_order_relaxed) && counter) {
         input::PressAttack(kFinisherPressMs);
         g_pendingHit = hit;
         g_finishHealth.store(g_before, std::memory_order_relaxed);
@@ -649,7 +648,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             blockhit::CounterUsed();
         }
         Log("finisher: swing %u %s: X for the game's own on %llX", g_swingNumber,
-            counter ? "after a perfect parry" : "would kill",
+            gameKills ? "in the game's slow motion, and would kill" : "in the game's slow motion",
             static_cast<unsigned long long>(target));
         xr::HitPulse(1.0f);
         return true;

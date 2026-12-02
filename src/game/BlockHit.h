@@ -53,10 +53,12 @@ void SetParryLeads(float perfect, float soft, float block);
 // then, so a parry does not also cut the enemy down.
 bool Guarding();
 
-// The slow motion after a perfect parry that the blade made (game_parry.txt): a swing then
-// is the game's counter (RealHit.h). From the press, for 2 s; once.
+// The game's own slow motion after a perfect parry or a perfect dodge (SlowMotion.h): a
+// swing then is the game's counter or dash strike (RealHit.h); once.
 bool CounterWindow();
 void CounterUsed();
+// The game's slow motion, for any reason: enemies do not guard then.
+bool SlowMotion();
 
 // The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
 void SetParrySwing(float soft, float perfect);

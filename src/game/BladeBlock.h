@@ -208,15 +208,16 @@ inline Crossing Cross(const float a0[3], const float a1[3], const float b0[3],
     return out;
 }
 
-// The enemy's blade (the first one) and the player's, with how the enemy's moves.
+// The enemy's blade (the first one) and the player's, with how the enemy's moves. `from`:
+// how far a0 is along the enemy's blade from where its motion is measured (its origin).
 inline Crossing Cross(const Motion& motion, const float a0[3], const float a1[3],
-                      const float b0[3], const float b1[3]) {
+                      const float b0[3], const float b1[3], float from = 0.0f) {
     Crossing out = Cross(a0, a1, b0, b1);
     float length = 0.0f, speed = 0.0f, move[3];
     for (int k = 0; k < 3; ++k) {
         length += (a1[k] - a0[k]) * (a1[k] - a0[k]);
     }
-    if (out.distance < 1.0e8f && motion.At(out.along * std::sqrt(length), move)) {
+    if (out.distance < 1.0e8f && motion.At(from + out.along * std::sqrt(length), move)) {
         speed = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]);
         for (int k = 0; k < 3; ++k) {
             out.move[k] = move[k];

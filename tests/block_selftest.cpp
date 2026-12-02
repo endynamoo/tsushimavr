@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "game/BladeBlock.h"
+#include "game/SlowMotion.h"
 #include "game/Clash.h"
 #include "game/EnemyGuard.h"
 #include "game/Recoil.h"
@@ -661,7 +662,44 @@ void TestGuardNext() {
 
 }  // namespace
 
+// The game's slow motion (SlowMotion.h).
+void TestSlowMotion() {
+    using tsv::slowmotion::Window;
+    {
+        Window w;
+        w.Update(1.0f, 1000, 900);
+        Check("slow motion: not at full speed", !w.open() && !w.slow());
+        Check("slow motion: opens 200 ms after LB or B", w.Update(0.1f, 1100, 900) && w.open() &&
+                                                            w.fromPress() == 200);
+        w.Update(0.1f, 1500, 900);
+        Check("slow motion: stays open while slow", w.open());
+        w.Use();
+        Check("slow motion: once", !w.open() && w.slow());
+        w.Update(1.0f, 2600, 900);
+        Check("slow motion: closes at full speed", !w.open() && !w.slow());
+        Check("slow motion: a new one opens again", w.Update(0.1f, 5000, 4800) && w.open());
+    }
+    {
+        Window w;
+        w.Update(1.0f, 1000, 0);
+        Check("slow motion: not without a press", !w.Update(0.1f, 1100, 0) && !w.open() && w.slow());
+        Window late;
+        late.Update(1.0f, 1000, 500);
+        Check("slow motion: not long after it", !late.Update(0.1f, 1100, 500) && !late.open());
+    }
+    {
+        Window w;
+        w.Update(1.0f, 1000, 900);
+        w.Update(0.1f, 1100, 900);
+        w.Update(0.0f, 1200, 900);
+        Check("slow motion: a pause changes nothing", w.open());
+        w.Update(kNan, 1300, 900);
+        Check("slow motion: not a number is full speed", !w.open() && !w.slow());
+    }
+}
+
 int main() {
+    TestSlowMotion();
     TestClassifySwing();
     TestGuardTypes();
     TestGuardEnds();

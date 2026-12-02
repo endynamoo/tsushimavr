@@ -1,4 +1,5 @@
 #include "game/BlockHit.h"
+#include "game/SlowMotion.h"
 
 #include <windows.h>
 
@@ -30,6 +31,10 @@ constexpr uintptr_t kWeaponVtable = 0x11F6C90;
 constexpr uintptr_t kWindow = 0x778;   // in a weapon: 1 while its attack can hit
 constexpr uintptr_t kMatrix = 0x150;   // its place: rows X, Y, Z and the position
 constexpr float kLength = 100.0f;      // cm along its Z, as the game itself uses
+constexpr uintptr_t kBox = 0x290;      // in a weapon's data: its box, as x y z 1, twice
+constexpr float kShortest = 20.0f;     // cm: a box shorter or longer is not a weapon's
+constexpr float kLongest = 400.0f;
+constexpr float kPoleLength = 150.0f;  // longer: a spear or a naginata
 constexpr int kWeapons = 16;
 constexpr ULONGLONG kFollowMs = 60000;
 constexpr ULONGLONG kFreshMs = 100;
@@ -38,6 +43,7 @@ struct Weapon {
     uintptr_t weapon = 0;
     ULONGLONG tick = 0;
     blade::Recent recent;
+    bool long_ = false;  // logged as a long one
     blade::Motion motion;
     blade::Cover cover;
     uint32_t id = kNoId;  // the last attack that was looked at
@@ -226,10 +232,26 @@ void Look(Weapon* weapon, double now) {
         return;
     }
     const float way[3] = {m[8] / size, m[9] / size, m[10] / size};
-    const float tip[3] = {m[12] + way[0] * kLength, m[13] + way[1] * kLength,
-                          m[14] + way[2] * kLength};
+    // Its whole length, from its box: a spear's point is 255 cm out, past the 100 cm the
+    // game's own sword uses (2026-12-02: spearmen were hard to guard against).
+    float low = 0.0f, high = kLength;
+    uintptr_t data = 0;
+    float box[8];
+    if (ReadValue(weapon->weapon + 0x28, &data) && Read(data + kBox, box, sizeof(box)) &&
+        std::isfinite(box[2]) && std::isfinite(box[6]) && box[6] - box[2] >= kShortest &&
+        box[6] - box[2] <= kLongest) {
+        low = box[2];
+        high = box[6];
+        if (high - low > kPoleLength && !weapon->long_) {
+            weapon->long_ = true;
+            Log("parry: a weapon %.0f cm long (%.0f to %.0f): its whole length meets the blade",
+                high - low, low, high);
+        }
+    }
+    const float from[3] = {m[12] + way[0] * low, m[13] + way[1] * low, m[14] + way[2] * low};
+    const float tip[3] = {m[12] + way[0] * high, m[13] + way[1] * high, m[14] + way[2] * high};
     weapon->motion.Add(now, m + 12, way);
-    weapon->recent.Add(now, blade::Cross(weapon->motion, m + 12, tip, g_hilt, g_tip));
+    weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, g_hilt, g_tip, low));
 }
 
 // The one to follow it with: its own, or the one that was not used for longest.
@@ -251,6 +273,7 @@ Weapon* Follow(uintptr_t address) {
     use->cover = blade::Cover();
     use->id = kNoId;
     use->open = false;
+    use->long_ = false;
     use->pressed = false;
     use->pressGuard = blade::Guard::None;
     use->openedAt = 0.0;
@@ -485,12 +508,52 @@ void SetParryLeads(float perfect, float soft, float block) {
     }
 }
 
+// The game's slow motion (SlowMotion.h). Its time scale is read in Update; if it can not
+// be, the mod's own perfect parry stands in, as before.
+std::mutex g_slowLock;
+slowmotion::Window g_slow;
+bool g_scaleKnown = false;
+
+void UpdateSlowMotion() {
+    float scale = NAN;
+    const bool known = g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale);
+    const ULONGLONG now = GetTickCount64();
+    std::lock_guard guard(g_slowLock);
+    const bool was = g_slow.slow();
+    g_scaleKnown = known;
+    if (g_slow.Update(known ? scale : NAN, now, input::LastGuardPress())) {
+        Log("slow motion: the game's own, %llu ms after LB or B (a perfect parry or dodge): "
+            "a swing is its counter",
+            static_cast<unsigned long long>(g_slow.fromPress()));
+    } else if (g_slow.slow() && !was) {
+        Log("slow motion: the game's own, at %.2f, not after a press", g_slow.scale());
+    }
+    if (was && !g_slow.slow()) {
+        Log("slow motion: over");
+    }
+}
+
 bool CounterWindow() {
+    {
+        std::lock_guard guard(g_slowLock);
+        if (g_scaleKnown) {
+            return g_slow.open();
+        }
+    }
     const ULONGLONG tick = g_perfectTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick < kCounterMs;
 }
 
-void CounterUsed() { g_perfectTick.store(0, std::memory_order_relaxed); }
+bool SlowMotion() {
+    std::lock_guard guard(g_slowLock);
+    return g_scaleKnown ? g_slow.slow() : false;
+}
+
+void CounterUsed() {
+    g_perfectTick.store(0, std::memory_order_relaxed);
+    std::lock_guard guard(g_slowLock);
+    g_slow.Use();
+}
 
 bool Guarding() {
     const ULONGLONG tick = g_guardedTick.load(std::memory_order_relaxed);
@@ -561,6 +624,7 @@ bool Clashes(uintptr_t person) {
 }
 
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
+    UpdateSlowMotion();
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     if (jin != g_jin) {  // after a load, for example
         for (Weapon& weapon : g_weapons) {
