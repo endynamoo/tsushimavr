@@ -584,8 +584,69 @@ bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, 
                 uint8_t* spec, int64_t extra, uint8_t* plan) {
     uintptr_t person = 0, vt = 0;
     if (!g_probeOn.load(std::memory_order_relaxed) || t_ours || !ReadValue(comp + 0x28, &person) ||
-        !ReadValue(person, &vt) || vt != g_base + kHeroVtable) {
+        !ReadValue(person, &vt)) {
         return g_evaluateHook.call<bool>(comp, gadget, reason, keys, flag, spec, extra, plan);
+    }
+    if (vt != g_base + kHeroVtable) {
+        // An enemy's plan that pairs its target (enemies fighting each other, or Jin): how a
+        // non-player attacker makes the defender guard, parry or stagger.
+        const bool ok = g_evaluateHook.call<bool>(comp, gadget, reason, keys, flag, spec, extra, plan);
+        static int pairsLogged = 0;
+        int32_t rows = 0;
+        if (!ok || !plan || pairsLogged >= 60 ||
+            !ReadValue(reinterpret_cast<uintptr_t>(plan) + 0x1D18, &rows) || rows <= 0 ||
+            rows > kMostRows) {
+            return ok;
+        }
+        for (int32_t i = 0; i < rows; ++i) {
+            const uintptr_t r = reinterpret_cast<uintptr_t>(plan) + 0x18 + static_cast<uintptr_t>(i) * kRowSize;
+            int32_t type = 0, subtype = 0, id = 0, archetype = -1;
+            uint32_t flags = 0;
+            uintptr_t object = 0, defender = 0, keyPtr = 0, mine = 0, defVt = 0, ability = 0;
+            uint64_t key = 0, abilityKey = 0;
+            int32_t keyCount = 0;
+            float f78 = 0.0f;
+            ReadValue(r, &type);
+            ReadValue(r + 8, &object);
+            ReadValue(r + 0x10, &subtype);
+            ReadValue(r + 0x18, &flags);
+            if (type != 1 || !(flags & 8) || subtype != 0) {
+                continue;
+            }
+            ReadValue(r + 0x30, &id);
+            ReadValue(r + 0x78, &f78);
+            ReadValue(object + 0x28, &defender);
+            ReadValue(defender, &defVt);
+            ReadValue(person + 0x3E84, &archetype);
+            if (keys) {
+                ReadValue(reinterpret_cast<uintptr_t>(keys), &keyPtr);
+                ReadValue(reinterpret_cast<uintptr_t>(keys) + 8, &keyCount);
+                if (keyCount > 0) {
+                    ReadValue(keyPtr, &key);
+                }
+            }
+            // The attacker's own row: the ability he starts.
+            for (int32_t j = 0; j < rows; ++j) {
+                const uintptr_t o = reinterpret_cast<uintptr_t>(plan) + 0x18 + static_cast<uintptr_t>(j) * kRowSize;
+                int32_t t = -1;
+                ReadValue(o, &t);
+                ReadValue(o + 8, &mine);
+                if (t == 0 && mine == gadget) {
+                    ReadValue(o + 0x40, &ability);
+                    ReadValue(ability, &abilityKey);
+                    break;
+                }
+            }
+            ++pairsLogged;
+            Log("plan probe: ENEMY %llX (class %d) evaluates reason %d, %d key(s) %016llX, flag %d, "
+                "extra %lld, starts %016llX; pairs %s %llX: row %d flags %X id %d %.3f",
+                static_cast<unsigned long long>(person), archetype, reason, keyCount,
+                static_cast<unsigned long long>(key), flag, static_cast<long long>(extra),
+                static_cast<unsigned long long>(abilityKey),
+                defVt == g_base + kHeroVtable ? "JIN" : defVt == g_base + kEnemyVtable ? "enemy" : "other",
+                static_cast<unsigned long long>(defender), i, flags, id, f78);
+        }
+        return ok;
     }
     // Before: the arguments, and the spec as the game made it.
     uintptr_t keyPtr = 0, current = 0, specTarget = 0, curKey = 0;
