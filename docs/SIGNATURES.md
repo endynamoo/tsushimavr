@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**82 of 85** offsets have a unique pattern.
+**94 of 99** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -98,6 +98,20 @@ globals, tables and vtables).
 | BodyPart | `+0x58D380` | Direct | `40 53 48 83 EC 20 48 8B 81 80 05 00 00 48 8B DA 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? EB ?? 48 8B 41 28 48 05 90 00 00 00` | 0 | a hit's body part | `src/game/RealHit.cpp` |
 | NewHitId | `+0x84DA50` | Direct | `8B 05 ?? ?? ?? ?? FF C0 89 05 ?? ?? ?? ?? C3` | 0 | a new hit id | `src/game/RealHit.cpp` |
 | HitWindow | `+0x87C000` | Direct | `40 53 48 83 EC 20 44 0F B6 C2 48 8B D9` | 0 | the attack window | `src/game/RealHit.cpp` |
+| SetMeleeWave | `+0xAF2B00` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
+| SetArrowWave | `+0xAF1AD0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
+| ChooseArchers | `+0xAE92E0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |
+| MeleeWaveScriptCall | `+0xCF5716` | code | **none:** no unique pattern within 96 bytes |  | return address: the script's melee wave | `src/game/MoreAttackers.cpp` |
+| MeleeBudget | `+0x1222760` | RIP (2 uses) | `48 8D 0D ?? ?? ?? ?? BF 04 00 00 00` | 0 | melee attack budget against the player | `src/game/MoreAttackers.h` |
+| ArcherCountRead | `+0xAE994C` | Direct | `F3 0F 10 B4 88 C0 28 22 01 F3 41 0F 5D F0` | 0 | reads the archer counts (+0x12228C0) | `docs/RE-NOTES.md` |
+| OneArcherJump | `+0xAE99C8` | Direct | `74 ?? 48 8B 45 B8 48 3B 05 ?? ?? ?? ??` | 0 | je: the one-archer rule | `src/game/MoreAttackers.h` |
+| LocalHero | `+0x34C6F20` | RIP (60 uses) | `48 8B 15 ?? ?? ?? ?? 48 3B F2 74 ??` | 0 | pointer to the local hero (Jin) | `src/game/MoreAttackers.cpp` |
+| PoolCooldownWrite | `+0x9FD021` | Direct | `89 86 C0 10 00 00 44 8B 87 34 02 00 00` | 0 | hook: eax = when a systemic pool may spawn again | `src/game/MoreEnemies.h` |
+| SystemicSuppressCheck | `+0x9FA14F` | Direct | `8B 87 D0 01 00 00 39 05 ?? ?? ?? ??` | 6 | hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD | `src/game/MoreEnemies.h` |
+| SystemicUnspawnCheck | `+0x9FEEE1` | Direct | `39 05 ?? ?? ?? ?? 0F 8C ?? ?? ?? ?? 4D 8B 06` | 0 | hook: eax = UNSPAWN_SYSTEMICS_NPC_THRESHOLD | `src/game/MoreEnemies.h` |
+| PawnCount | `+0x33B4948` | RIP (4 uses) | `FF 05 ?? ?? ?? ?? 83 BB 88 3E 00 00 FF` | 0 | int: spawned pawns, compared with those thresholds | `src/game/MoreEnemies.h` |
+| SystemicManager | `+0x34DA090` | RIP (12 uses) | `4C 89 2D ?? ?? ?? ?? 45 8B 85 B8 01 00 00` | 0 | pointer to the CSystemicManager | `docs/RE-NOTES.md` |
+| SystemicManagerVtable | `+0x12132F8` | RIP (1 uses) | `89 B7 C8 01 00 00 48 8D 05 ?? ?? ?? ??` | 6 | vtable of CSystemicManager | `docs/RE-NOTES.md` |
 | GrassTile | `+0x798863` | Direct | `F3 44 0F 10 2D ?? ?? ?? ?? 44 0F 29 B4 24 E0 00 00 00` | 9 | hook: xmm13 = 1250^2 | `src/game/GrassDetail.h` |
 | GrassDraw | `+0x79A0C2` | Direct | `89 7C 24 7C 89 5C 24 78 66 0F 1F 44 00 00` | 0 | hook: xmm13 = 1250, xmm14 = 1000 | `src/game/GrassDetail.h` |
 | ShadowDistance | `+0x1498844` | RIP (11 uses) | `F3 0F 10 05 ?? ?? ?? ?? 41 0F 28 E3` | 0 | the sun's shadow distance (CSM2) | `src/game/ShadowDistance.h` |

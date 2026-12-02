@@ -876,3 +876,95 @@ reading before and after did 25 or 35 damage [live] (there was no button attack 
 mod does not hit while one has its hit window open). Enemies took damage and one died
 [screen]. It is not known why some did 35, whether enemies block these hits, and what the
 game does with the speed and the direction.
+
+## Enemies who attack (2026-12-02)
+
+All [static], from the pinned exe; nothing here has been seen in the game yet. Used by
+`more_attackers.txt` (`src/game/MoreAttackers.h`).
+
+The encounter director (`CEncounterDirector`, `wave.cpp`) runs one wave at a time
+(`[director+0x448]`, vtable `+0x30` = its kind: 0 melee, 1 melee tag team, 2 arrows, 3
+grenades, ...). The script picks the waves (`SET_MELEE_ATTACK_WAVE`, ...); the native code
+chooses the attackers and keeps the limits.
+
+- **Melee budget.** `+0xAE8AC0` scores every group of 1 to 4 candidates (`mov ebx,4` at
+  `+0xAEC53D`: the group holds 4 pointers, so 4 is the most). A group of 2 or more is refused
+  when its cost is more than `budget[min(members,10)]` (`+0xAE8E01`, `comiss xmm6,xmm11; ja`).
+  The budget table is `+0x1222760` (11 floats, 5 5 5 5 6 6 7 7 8 8 9) when the target's
+  pawn type is 15 (Jin, inferred), else `+0x12227F0` (5 x 11). Read at `+0xAE8D22` and by the
+  cost function `+0xAEB890` (`+0xAEBB7A`), which reads only the rows after it (`+0x2C`:
+  2 4 6 8 by kinds, then 1 2 3 4 for swordsmen, spears and shields).
+- **Archers.** `+0xAE92E0` (CHOOSE_RANGED_ATTACKERS) takes members whose kind has flag
+  0x40 and that pass `+0xAE9F50` (CHECK_RANGED_ATTACK). Their count is
+  `min(T[difficulty], sum of distance weights)`, rounded at random; `T` is `+0x12228C0`
+  {1.5, 1.75, 2.5, 4} or `+0x12228D0` {2.5, 2.75, 3.5, 5} when `+0x51F320` is true, read at
+  `+0xAE9932` and `+0xAE994C` only. At `+0xAE99C6` (`84 C0 74 13`), when settings byte
+  `+0xA0` is on and the target is the local hero (`[+0x34C6F20]`), only one archer shoots.
+  Which menu option that byte is, is not known.
+- **Archers with melee.** `SetMeleeWave(director, list)` `+0xAF2B00` ends the current wave
+  and starts a melee wave: the list gets role 0, everyone else role 2 (wait).
+  `SetArrowWave(director, archers, melee)` `+0xAF1AD0` starts an arrow wave in which the
+  archers get role `[wave+0x6D4]` (3, shooting) and the melee list role 0, then copies the
+  melee list to `director+0x4E0` (`+0xCD14E0`). It refuses the lists if they share an actor
+  (`+0xAEB440`). The game makes that mixed wave itself after a retreat (`+0xAF5210`).
+  The lists passed in are only read: the waves copy them with references. A list is
+  `{data, count}`; the growable one is 0x30 bytes (`+0x14` capacity, `+0x18` 0x7FFFFFFF,
+  `+0x20` allocator). The chooser and `+0xAE78A0` grow the out list only past its capacity
+  (`+0xAE9336`, `+0xAE78E8`, `+0xAE7C34`), so the mod passes one with room for 64 and
+  never lets the game reallocate it.
+- The script's `SET_MELEE_ATTACK_WAVE` thunk `+0xCF56F0` calls `+0xAF2B00` from
+  `+0xCF5711` and `+0xCF5729` (returns `+0xCF5716`, `+0xCF572E`). The game's own callers are
+  `+0xAF4311` (an attack request) and `+0xAF603B`; the mod leaves those alone.
+- Director: `+0x38` target, `+0x430`/`+0x438` members (stride 0x90, `[m+0x10]` role),
+  `+0xAB0` pending request kind, `+0xD08` trainer (-1 for none).
+
+What `more_attackers.txt` does: adds to the budget and archer tables, makes the `je` at
+`+0xAE99C8` a `jmp` (`EB`), and turns a script melee wave against Jin (no request, no
+trainer, 1 to 4 melee, at most 64 members) into `SetArrowWave` with the archers that
+`+0xAE92E0` chooses, less any melee attacker. The same director's next melee wave within
+2 s is left a melee wave, in case the script asks again when it finds an arrow wave.
+
+Not known: whether the script then keeps an arrow wave as long as a melee wave, and
+whether it asks for melee again at once. The log has a line for each mixed wave.
+
+## Open-world spawns (2026-12-02)
+
+All [static]; not seen in the game yet. Used by `more_enemies.txt`
+(`src/game/MoreEnemies.h`).
+
+The wandering groups and ambushes are the systemic manager's (`CSystemicManager`, vtable
+`+0x12132F8`, made by `+0x9F2C90`). Its instance is `[+0x34DA090]`, set at `+0x9F8D61` and
+cleared at `+0x9F9383`. Every limit comes from the game's data scripts, through these
+script properties (the descriptor shift by one of the token registrar applies; the types
+fit):
+
+| Property | Field | Default | Read |
+|---|---|---|---|
+| SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD | `+0x1D0` int | 0x7FFFFFFF | `+0x9FA149`: no new systemic while the pawn count is at least it |
+| UNSPAWN_SYSTEMICS_NPC_THRESHOLD | `+0x1D4` int | 0x7FFFFFFF | `+0x9FEEDA`: idle systemics are taken away while the count is at least it |
+| SYSTEMIC_MIN_SPACING | `+0x1D8` float | 0 | `+0x9F56AE`, the larger of it and the pool's `+0x2C` |
+| SCRAM_MIN_DISTANCE | `+0x1DC` float | 0 | `+0x9FBE80`, `+0x9FED9C` |
+
+- The pawn count is the int at `+0x33B4948`. Only `+0x6983C1` adds to it and only
+  `+0x69883F` takes from it; `+0x6983B0` is slot 12 of the person, pawn and horse vtables,
+  so it very likely counts every spawned pawn, villagers and horses too (inferred).
+- Pools (ADD_POOL): `manager+0x198`, count `+0x1A0`, stride 0x10D0. In a pool: `+0x10` and
+  `+0x14` the shortest and longest cooldown in seconds (at least 0.1, `+0x9F3DC8`), `+0x20`
+  kind, `+0x28` how many may live at once (do not raise it: the pool's slots are made for
+  that many), `+0x2C` spacing, `+0x1068` how many live, `+0x10C0` the clock time when it may
+  spawn again (-14400 at first).
+- The picker `+0x9F82F0` goes round the pools and skips one whose time has not come
+  (`+0x9F834D`). When a pool spawns, `+0x9FCFB2..+0x9FD021` sets
+  `pool+0x10C0 = clock + random(lo..hi) * 1440 + 0.5` (the clock `+0x1489DF4` counts 1440 a
+  second; the random float is `+0x76C240(pool+0x10)`), then calls `+0x9FDA30`.
+- The tick `+0x9F9A30` runs `+0x9FE250` (requests at `manager+0x248`), then `+0x9F4410`,
+  `+0x9FA780` (try to spawn) and `+0x9F9B30` (pick a place; the pawn threshold check).
+
+What `more_enemies.txt` does, with mid hooks and no writes to memory:
+`+0x9FD021` (`mov [rsi+0x10C0],eax`) shortens the wait in eax (from the clock in ebx) by
+the first number, but never under a second; `+0x9FA14F` and `+0x9FEEE1`
+(`cmp [pawn count],eax`) multiply both thresholds by the second number, leaving "no
+limit" alone.
+
+Not known: the data's real cooldowns and thresholds (the log shows them), so which limit
+holds spawns back; what `pool+0x30` (150 m by default) is.

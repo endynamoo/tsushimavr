@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <mutex>
 #include <thread>
@@ -56,6 +57,8 @@
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
 #include "game/HitLog.h"
+#include "game/MoreAttackers.h"
+#include "game/MoreEnemies.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
 #include "game/RoomFollow.h"
@@ -6324,6 +6327,29 @@ void ControlThread() {
                                 INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
+        // more_attackers.txt: "<melee> <archers> <together>", each optional. More melee
+        // enemies and archers attack at once, and archers shoot while the melee enemies
+        // attack (MoreAttackers.h).
+        {
+            std::ifstream file(g_dir + L"more_attackers.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            attackers::Set(on, attackers::Parse(text.c_str()));
+        }
+        // more_enemies.txt: "<how often> <how many>", each optional. The open world's
+        // wandering groups and ambushes spawn more often, and more of them (MoreEnemies.h).
+        {
+            std::ifstream file(g_dir + L"more_enemies.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            enemies::Set(on, enemies::Parse(text.c_str()));
+        }
         // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
         {
             float lead[3] = {0.10f, 0.25f, 1.20f};
@@ -6790,6 +6816,8 @@ void Start(const std::wstring& moduleDir) {
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
+    attackers::Install(reinterpret_cast<uintptr_t>(base));
+    enemies::Install(reinterpret_cast<uintptr_t>(base));
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
@@ -6842,6 +6870,8 @@ void Stop() {
     realhit::Remove();
     blockhit::Remove();
     hitlog::Remove();
+    attackers::Remove();
+    enemies::Remove();
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

@@ -86,6 +86,22 @@ HitAllowed            0x846990  code  src/game/RealHit.cpp      whether two side
 BodyPart              0x58D380  code  src/game/RealHit.cpp      a hit's body part
 NewHitId              0x84DA50  code  src/game/RealHit.cpp      a new hit id
 HitWindow             0x87C000  code  src/game/RealHit.cpp      the attack window
+# Enemies: who attacks at once (MoreAttackers.h)
+SetMeleeWave          0xAF2B00  code  src/game/MoreAttackers.cpp  SET_MELEE_ATTACK_WAVE (director, list)
+SetArrowWave          0xAF1AD0  code  src/game/MoreAttackers.cpp  SET_ARROW_ATTACK_WAVE (director, archers, melee)
+ChooseArchers         0xAE92E0  code  src/game/MoreAttackers.cpp  CHOOSE_RANGED_ATTACKERS (director, out)
+MeleeWaveScriptCall   0xCF5716  code  src/game/MoreAttackers.cpp  return address: the script's melee wave
+MeleeBudget           0x1222760 data  src/game/MoreAttackers.h    melee attack budget against the player
+ArcherCountRead       0xAE994C  code  docs/RE-NOTES.md            reads the archer counts (+0x12228C0)
+OneArcherJump         0xAE99C8  code  src/game/MoreAttackers.h    je: the one-archer rule
+LocalHero             0x34C6F20 data  src/game/MoreAttackers.cpp  pointer to the local hero (Jin)
+# Enemies: open-world spawns (MoreEnemies.h)
+PoolCooldownWrite     0x9FD021  code  src/game/MoreEnemies.h      hook: eax = when a systemic pool may spawn again
+SystemicSuppressCheck 0x9FA14F  code  src/game/MoreEnemies.h      hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD
+SystemicUnspawnCheck  0x9FEEE1  code  src/game/MoreEnemies.h      hook: eax = UNSPAWN_SYSTEMICS_NPC_THRESHOLD
+PawnCount             0x33B4948 data  src/game/MoreEnemies.h      int: spawned pawns, compared with those thresholds
+SystemicManager       0x34DA090 data  docs/RE-NOTES.md            pointer to the CSystemicManager
+SystemicManagerVtable 0x12132F8 data  docs/RE-NOTES.md            vtable of CSystemicManager
 # Picture and audio
 GrassTile             0x798863  code  src/game/GrassDetail.h    hook: xmm13 = 1250^2
 GrassDraw             0x79A0C2  code  src/game/GrassDetail.h    hook: xmm13 = 1250, xmm14 = 1000

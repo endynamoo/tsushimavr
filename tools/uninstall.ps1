@@ -84,7 +84,8 @@ $names = @(
     'eye_offset.txt', 'hand_offset.txt', 'elbow_lift.txt', 'room_scale.txt',
     'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
-    'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt',
+    'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'more_attackers.txt',
+    'more_enemies.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',

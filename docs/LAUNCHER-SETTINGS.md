@@ -119,6 +119,8 @@ setting:
 | Degrees from a right angle for a perfect parry, a soft one and a block | `kPerfect`, `kSoft` and `kBlock` in `BladeBlock.h` | 10, 25 and 45 | the player's own |
 | How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 60 cm and 0.25 s | blocks trigger now |
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
+| More enemies attack at once: melee budget, archers, archers with melee | `more_attackers.txt` with "<melee> <archers> <together>" | off (3, 2, 1 when on) | 0 to 20, 0 to 6, 0 or 1; not tested in the game |
+| More enemies in the open world: how often, how many | `more_enemies.txt` with "<how often> <how many>" | off (4, 2 when on) | 1 to 20, 1 to 10; not tested in the game |
 | How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 90 and 20 cm | confirmed in the headset |
 | How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | confirmed in the headset, with the limits for cuts and thrusts |
 | Empty hands stop at Jin's body, each other, the hilt and the scabbard | `self_touch.txt` turns it on | off | on or off |

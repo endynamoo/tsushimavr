@@ -28,6 +28,27 @@ has releases.
 - `auto_center.txt` changes all of these live: `<ride time> <ride start> <ride wait>
   <foot start> <foot wait>` (default `0.6 10 0.3 40 0.5`; a ride time of `0` turns the
   view's turn off). The log has a `ride: view-horse=...` line once a second.
+### More enemies
+
+Not tested in the game yet: both are off unless their file is in the game folder.
+
+- **More enemies attack at once (`more_attackers.txt`)**: "<melee> <archers> <together>",
+  each optional, 3, 2 and 1 without them. The game's melee budget against the player is
+  raised by the first number (5 to 9 becomes 8 to 12, so three or four swordsmen attack
+  together), the most archers that shoot at once by the second (1.5 to 5 becomes 3.5 to 7,
+  still no more than the archers in range), and the rule that lets only one archer shoot at
+  the player with a settings option is skipped. With the third number not 0, the script's
+  melee waves become the game's own arrow wave with the same melee attackers, so archers
+  shoot while they attack (`MoreAttackers.h`). The tables are written with `VirtualProtect`
+  and given back when the file is removed. Nothing is changed where the game's code or
+  tables are not exactly as expected.
+- **More enemies in the open world (`more_enemies.txt`)**: "<how often> <how many>", 4 and
+  2 without them. The systemic manager's pools (wandering groups and ambushes) wait a
+  quarter as long before they spawn again, and the pawn counts at which it stops spawning
+  and starts taking idle groups away are doubled. Both are changed in registers as the game
+  uses them, so there is nothing to give back (`MoreEnemies.h`).
+- `more_attackers_selftest` (50 checks), 14 new signature targets (12 with a unique
+  pattern), and "Enemies who attack" and "Open-world spawns" in `docs/RE-NOTES.md`.
 
 ### Guards and parries
 

@@ -20,6 +20,8 @@ add_library(tsushimavr SHARED
     src/game/CameraProbe.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
+    src/game/MoreAttackers.cpp
+    src/game/MoreEnemies.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
     src/game/HitLog.cpp
@@ -434,6 +436,17 @@ add_executable(shadow_distance_selftest tests/shadow_distance_selftest.cpp)
 target_include_directories(shadow_distance_selftest PRIVATE src)
 target_compile_options(shadow_distance_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(shadow_distance_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for more attackers at once (header only). Run:
+#   build\bin\more_attackers_selftest.exe
+add_executable(more_attackers_selftest tests/more_attackers_selftest.cpp)
+target_include_directories(more_attackers_selftest PRIVATE src)
+target_compile_options(more_attackers_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(more_attackers_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
