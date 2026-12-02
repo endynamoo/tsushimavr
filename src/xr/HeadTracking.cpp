@@ -41,6 +41,7 @@
 #include "game/ProxyRenderer.h"
 #include "game/RoomMove.h"
 #include "game/Clash.h"
+#include "game/HorseCall.h"
 #include "render/Highlight.h"
 #include "render/Sparks.h"
 #include "platform/PatternScan.h"
@@ -455,6 +456,7 @@ bool CreateActions() {
         {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
         {g_leftStickTouchAction, Path("/user/hand/left/input/thumbstick/touch")},
         {g_leftRestTouchAction, Path("/user/hand/left/input/thumbrest/touch")},
+        {g_leftRestTouchAction, Path("/user/hand/right/input/thumbrest/touch")},  // horse call
         {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
         {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
         {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
@@ -896,6 +898,75 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
 // presses RB. After the sword and the bow, which come first. `grips` are the player's own.
 std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword leaves it
 
+// The thumb on that hand's thumb rest (the action is bound on both hands).
+bool ThumbOnRest(int side) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = g_leftRestTouchAction;
+    info.subactionPath = g_handPaths[side];
+    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+    return XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive &&
+           state.currentState;
+}
+
+// The horse call (HorseCall.h, horse_call.txt): a thumb on either thumb rest with that hand
+// at the mouth, as a whistle, presses the game's call.
+void PlayHorseCall(input::GamepadState* pad) {
+    namespace hc = horsecall;
+    static hc::Caller caller;
+    static hc::Config config;
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read == 0 || now - read >= 2000) {
+        read = now;
+        float numbers[2] = {};
+        int count = 0;
+        std::ifstream file(g_exeDir + L"horse_call.txt");
+        while (file && count < 2 && file >> numbers[count]) {
+            ++count;
+        }
+        const hc::Config next = hc::Parse(numbers, count);
+        static bool logged = false;
+        if (!logged || next.on != config.on || next.mouth != config.mouth ||
+            next.button != config.button) {
+            logged = true;
+            Log("horse: the call is %s: a thumb on either thumb rest, that hand within %.0f cm "
+                "of the mouth, presses %s",
+                next.on ? "ON" : "off (horse_call.txt 0)", next.mouth,
+                hc::ButtonName(next.button));
+        }
+        config = next;
+    }
+    hc::Hand hands[2];
+    float head[3], headQ[4], mouth[3];
+    const bool headKnown = HeadPose(head, headQ);
+    if (headKnown) {
+        torsogadgets::MouthPoint(head, headQ, mouth);
+    }
+    for (int side = 0; side < 2; ++side) {
+        hands[side].rest = ThumbOnRest(side);
+        float at[3], q[4];
+        if (headKnown && g_handPoseValid[side].load(std::memory_order_relaxed) &&
+            HandPose(side, at, q)) {
+            const float d[3] = {at[0] - mouth[0], at[1] - mouth[1], at[2] - mouth[2]};
+            hands[side].mouth = 100.0f * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        }
+    }
+    if (caller.Update(config, hands, now)) {
+        Log("horse: %s thumb on the rest at the mouth (%.0f cm): the call, %s",
+            caller.side() == 0 ? "left" : "right", hands[caller.side()].mouth,
+            hc::ButtonName(config.button));
+        PulseHand(caller.side(), 0.4f, 60000000);
+    }
+    if (caller.Pressed(now)) {
+        switch (config.button) {
+            case hc::Button::Up: pad->dpadUp = true; break;
+            case hc::Button::Down: pad->dpadDown = true; break;
+            case hc::Button::Left: pad->dpadLeft = true; break;
+            case hc::Button::Right: pad->dpadRight = true; break;
+        }
+    }
+}
+
 void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
     namespace tg = torsogadgets;
     static tg::Gadgets machine;
@@ -1290,6 +1361,7 @@ void PollActions(XrTime time) {
     lastSword = sword;
     PlayBow(&pad, right.x, right.y, grips);
     PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
+    PlayHorseCall(&pad);
     BuzzHands();  // after the sword's pulses, which keep it waiting
     input::Update(pad);
 

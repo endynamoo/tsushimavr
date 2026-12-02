@@ -587,6 +587,17 @@ set_target_properties(bow_grips_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the horse call (a thumb on the rest at the mouth). Run:
+#   buildin\horse_call_selftest.exe
+add_executable(horse_call_selftest tests/horse_call_selftest.cpp)
+target_include_directories(horse_call_selftest PRIVATE src)
+target_compile_options(horse_call_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(horse_call_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the gadgets on Jin's body: the places, taking with the grips, what the
 # sword and the bow keep, drinking at the mouth and throwing (header only). Run:
 #   build\bin\torso_gadgets_selftest.exe

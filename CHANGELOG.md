@@ -6,6 +6,17 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 26
+
+- **The horse call**: a thumb on either controller's thumb rest, with that hand within 15 cm
+  of the mouth, whistles: the game's call is pressed (D-pad down, a guess until seen;
+  `horse_call.txt` "<cm> <button 0 up / 1 down / 2 left / 3 right>" changes it, 0 turns it
+  off). A buzz in that hand, and at most one call every 1.5 s.
+- **No X or hit during the game's move**: a second killing swing 400 ms into a finisher
+  pressed X again (bout 26). While the game plays a move, swings neither hit nor press X,
+  and with LB let go first the pull waits for the X.
+- Bout 26: no crash in five finishers (two after guard breaks).
+
 ### After bout 25: the real cause of the crashes after finishers
 
 - **Fixed: the game crashed after finishers** (bouts 23 and 25, the same fault in both
