@@ -698,13 +698,13 @@ void TestSlowMotion() {
     }
 }
 
-// A spear's thrust: dodge it (BladeBlock.h Approach, PoleDodge).
+// A spear's thrust: guarded, timed by its point (BladeBlock.h Approach, ThrustTiming).
 void TestPoleDodge() {
     using namespace tsv::blade;
     Approach a;
     float eta = 0.0f;
     for (int i = 0; i <= 12; ++i) {
-        eta = a.Update(i / 60.0, 300.0f - 600.0f * i / 60.0f);  // 6 m/s toward him
+        eta = a.Update(i / 60.0, 300.0f - 600.0f * i / 60.0f);  // 6 m/s toward the blade
     }
     Check("pole: a thrust's time to arrive", std::fabs(eta - 0.3f) < 0.05f);
     Approach still;
@@ -712,10 +712,15 @@ void TestPoleDodge() {
         eta = still.Update(i / 60.0, 200.0f);
     }
     Check("pole: a still spear never arrives", eta >= Approach::kNever);
-    Check("pole: B with the blade against it, just before", PoleDodge(30.0f, 0.2f, 120.0f));
-    Check("pole: not with the blade away from it", !PoleDodge(90.0f, 0.2f, 120.0f));
-    Check("pole: not too early", !PoleDodge(30.0f, 0.6f, 120.0f) && !PoleDodge(30.0f, 0.2f, 500.0f));
-    Check("pole: not a number, no B", !PoleDodge(kNan, 0.2f, 120.0f) && !PoleDodge(30.0f, kNan, 120.0f));
+    Check("pole: a thrust along a line close to the blade is timed by its point",
+          ThrustTiming(29.0f, 0.13f));
+    Check("pole: not a line far from the blade", !ThrustTiming(90.0f, 0.13f));
+    Check("pole: not a point that is not coming", !ThrustTiming(29.0f, Approach::kNever));
+    Check("pole: not a number", !ThrustTiming(kNan, 0.2f) && !ThrustTiming(30.0f, kNan));
+    const float hilt[3] = {0, 0, 0}, tip[3] = {100, 0, 0};
+    const float beside[3] = {50, 30, 0}, past[3] = {140, 0, 30};
+    Check("pole: a point beside the blade", std::fabs(PointToBlade(beside, hilt, tip) - 30.0f) < 0.01f);
+    Check("pole: a point past its tip", std::fabs(PointToBlade(past, hilt, tip) - 50.0f) < 0.01f);
 }
 
 int main() {

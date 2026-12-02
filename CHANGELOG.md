@@ -115,10 +115,13 @@ Not tested in the game yet: both are off unless their file is in the game folder
   strike, and a standoff strike for later), each with its own timing; the dash gets
   1.3 s to land and no pull, as it moves Jin by itself. No LB is pressed for the player
   within 0.7 s of their B, or in the game's slow motion.
-- **Spears and naginatas are dodged, not blocked**: four spear thrusts went through held
-  blocks. With the blade set against a pole's attack, the mod presses B a quarter of a
-  second before its point arrives (from how fast the point nears Jin), which the game
-  may take as a perfect dodge, with its slow motion and dash strike.
+- **Spear and naginata thrusts are guarded in time**: a thrust comes along its own line,
+  so the distance between that line and the blade hardly changes: the mod never saw it
+  coming, and pressed LB only once the game's hit window was open, or 0.9 s early for a
+  block let go before it landed. A pole's attack is now timed by how fast its point nears
+  the player's blade, for blocks, soft and perfect parries alike.
+- **More of the game's move in its finishers and counters**: the player keeps 30% of the
+  turn of the hands and blade, not 50%.
 - **Hits the player did not mean**: a cut needs 850 cm/s where it meets, and 1,500 cm/s
   within 0.5 s of a guard (not in a counter); thrusts keep the old 250. Slow hits had come
   from a long swing slowing through a second enemy and from raising the blade to guard.

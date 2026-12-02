@@ -268,17 +268,34 @@ private:
     float eta_ = kNever;
 };
 
-// A pole's attack (a spear, a naginata) is often one the game does not let LB stop: four
-// thrusts went through held blocks (2026-12-02). With the blade set against it, the mod
-// presses B for the game's dodge instead, kDodgeLead before the tip arrives, which the
-// game may take as a perfect dodge.
-inline constexpr float kDodgeLead = 0.25f;   // s
-inline constexpr float kDodgeNear = 60.0f;   // cm between the blades: set against it
-inline constexpr float kDodgeReach = 350.0f; // cm from the tip to him: farther is not yet
+// How far a point is from a blade, from its hilt to its tip (cm).
+inline float PointToBlade(const float p[3], const float b0[3], const float b1[3]) {
+    float v[3], w[3], vv = 0.0f, vw = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        v[k] = b1[k] - b0[k];
+        w[k] = p[k] - b0[k];
+        vv += v[k] * v[k];
+        vw += v[k] * w[k];
+    }
+    const float t = vv > 1.0f ? std::fmax(0.0f, std::fmin(1.0f, vw / vv)) : 0.0f;
+    float size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float d = w[k] - v[k] * t;
+        size += d * d;
+    }
+    return std::sqrt(size);
+}
 
-inline bool PoleDodge(float bladesApart, float eta, float tipToJin) {
-    return std::isfinite(bladesApart) && bladesApart <= kDodgeNear && std::isfinite(eta) &&
-           eta <= kDodgeLead && std::isfinite(tipToJin) && tipToJin <= kDodgeReach;
+// A pole's thrust (a spear, a naginata) comes along its own line, so how far that line is
+// from the blade hardly changes as it comes: Recent::Closing never saw it coming, its time
+// to meet stayed unknown (1e12 ms in the log of 2026-12-02), and LB went down only once
+// the game's hit window was open, or 0.9 s early for a block that was let go before it
+// landed. Its time to meet is how soon its point reaches the blade instead (Approach).
+// Whether to use the point's: its blades' lines are close enough to meet, and the point
+// is coming.
+inline bool ThrustTiming(float linesApart, float pointEta) {
+    return std::isfinite(linesApart) && linesApart <= kNear && std::isfinite(pointEta) &&
+           pointEta < Approach::kNever;
 }
 
 // How one enemy's blade and the player's have been just now.
