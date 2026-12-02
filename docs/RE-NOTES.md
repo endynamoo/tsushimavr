@@ -1080,6 +1080,22 @@ All [static]. Leads for making enemies go into the game's own guard state.
   often. Leave `hit_tag.txt` off outside experiments.
 - The only code that reads a move (`+0x678`) near the hero global is the melee hit itself
   (`+0x870D63`, `+0x870E11`); the AI's "Jin is attacking me" check reads something else.
+- **Not the AI: `+0x919F20(object, state)`** [rec, bout 30 `state_log.txt`]: the switch
+  next to the `InfiniteBlock` tests steps its objects (vtable `+0x1205508`) through states
+  0 to 43 in order while the game loads, twice, and never during the fight; the objects
+  point at no person. So `+0x9156BE` / `+0x917B74` test those flags on a loading or setup
+  object, not on an enemy's fighting brain.
+- **The hit-reaction flags** (names by `+0x82B3A0`): 0x1 Flinch, 0x2 Stumble, 0x4 Trip,
+  0x8 ForceDismount, 0x10 FallDownDead, 0x20 ExpireDead, 0x40 Drown, 0x80 Poison,
+  0x100 FleeInFear, 0x200 Bump, 0x400 Corrode, 0x800 BreakSource, 0x1000 BreakTarget,
+  0x2000 Blocked, 0x4000 MeleeReact, 0x8000 StunBasedOnDHp, 0x10000 HitByDart,
+  0x20000 ThrowingDagger, 0x40000 AwareOfAttacker, 0x80000 IgnoreAp, 0x100000 Ignite,
+  0x200000 HeadShot, 0x400000 CaltropSlow, 0x800000 DebuffStagger, 0x1000000
+  DebuffKnockDown, 0x2000000 DebuffCripple, 0x4000000 DebuffBleed. Code in the damage
+  step tests them at `[reg+0x90]` of a request (`+0x84C3D3`, `+0x84D85E`, `+0x851236`).
+  The hit record's flags at `+0x90` that the hit log prints do not fit these names, so it
+  is likely another field. `Blocked` and `AwareOfAttacker` on the mod's request are the
+  next thing to try.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
