@@ -412,6 +412,7 @@ void Remember(const damage::Landed& landed) {
     g_landed[g_landedNext++ % 16] = landed;
 }
 
+std::atomic<uint64_t> g_moveXAt{0};  // when the move's X goes in (the pull waits)
 std::atomic<uintptr_t> g_finishTarget{0};
 constexpr unsigned kFinisherPressMs = 150;
 // The game's move that Jin is handed to (GameMove.h). Updated by Update; read anywhere.
@@ -995,6 +996,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // an attack that misses, and then the swing's own hit is made soon (kFinisherLandMs).
     // A stab into an enemy whose guard the game has broken is its execution, whatever his
     // health: X, and the same blend as its finisher. Neither is X while LB is down (below).
+    // While the game plays its move it has Jin's body: no X again into it, and no hit of
+    // the player's (bout 26, 14:33:58: a second killing swing 400 ms into a finisher pressed
+    // X again).
+    if (g_moving.load(std::memory_order_relaxed)) {
+        Why("the game's move is playing: no hit and no X of the player's", target, vtable);
+        return false;
+    }
     const bool counter = blockhit::CounterWindow();
     const bool kills = !(g_before > plain);
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
@@ -1092,6 +1100,8 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     g_pendingHit = fallback ? *fallback : Hit{};
     g_pendingKnown = fallback != nullptr;
     g_finishTarget.store(target, std::memory_order_relaxed);
+    g_moveXAt.store(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
+                    std::memory_order_relaxed);
     g_move.Start(kind, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
                  MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
                  letGoOfLb);
@@ -1171,7 +1181,10 @@ void SetFinishers(bool on) {
 }
 
 uintptr_t FinishTarget() {
-    return g_moving.load(std::memory_order_relaxed) && g_movePulls.load(std::memory_order_relaxed)
+    // Not before X (LB is let go first, kLetGoForXMs): the pull waits for the move.
+    return g_moving.load(std::memory_order_relaxed) &&
+                   g_movePulls.load(std::memory_order_relaxed) &&
+                   GetTickCount64() >= g_moveXAt.load(std::memory_order_relaxed)
                ? g_finishTarget.load(std::memory_order_relaxed)
                : 0;
 }
