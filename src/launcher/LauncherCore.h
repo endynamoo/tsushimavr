@@ -56,8 +56,8 @@ struct Setting {
     float low[2];
     float high[2];
     Rule rule;
-    bool advanced;  // only shown with "Show advanced settings"
-    bool tested;    // on in the tested settings for the alpha
+    bool advanced;  // only shown with "Show advanced"
+    bool tested;    // on by default: tested for the release (the owner's own settings)
 };
 
 // The order is the order on the screen.
@@ -121,9 +121,12 @@ struct Value {
     float numbers[2] = {};
 };
 
+// The launcher's default: the settings that were tested for the release, so that every
+// player starts the same. An Off file is for something that is on without it; a `tested`
+// On switch is on too (it needs its file). This is also what a release zip ships.
 inline Value Default(const Setting& s) {
     Value v;
-    v.on = s.kind == Kind::Off;  // an Off file is for something that is on without it
+    v.on = s.kind == Kind::Off || s.tested;
     v.numbers[0] = s.def[0];
     v.numbers[1] = s.def[1];
     return v;

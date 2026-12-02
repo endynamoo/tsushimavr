@@ -93,12 +93,24 @@ void TestFiles() {
     Check("files: Off wants one when off", FileWanted(off, FromFile(off, true, "")) &&
                                                !FileWanted(off, FromFile(off, false, "")));
     Check("files: a switch's file is empty", FileText(on, Default(on)).empty());
-    // What Defaults shows: no file for any switch.
-    Check("defaults: an On switch is off", !Default(on).on && !FileWanted(on, Default(on)));
+    // What Default shows, and what a fresh install has: exactly the tested settings.
+    const Setting& realistic = *Find(L"realistic_grab.txt");
+    Check("defaults: a tested On switch is on, with its file", Default(on).on && FileWanted(on, Default(on)));
+    Check("defaults: an untested On switch is off", !Default(realistic).on && !FileWanted(realistic, Default(realistic)));
     Check("defaults: an Off switch is on", Default(off).on && !FileWanted(off, Default(off)));
+    std::set<std::wstring> wanted;
     for (const Setting& s : Settings()) {
-        Check("defaults: no file at all", !FileWanted(s, Default(s)));
+        if (FileWanted(s, Default(s))) wanted.insert(s.file);
+        Check("defaults: a file only for a tested switch", FileWanted(s, Default(s)) == s.tested);
+        Check("defaults: read back from their files",
+              FromFile(s, FileWanted(s, Default(s)), FileText(s, Default(s))).on == Default(s).on);
     }
+    Check("defaults: the nine tested files",
+          wanted == std::set<std::wstring>{L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
+                                           L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
+                                           L"physical_blocks.txt", L"stereo_on.txt"});
+    Check("defaults: no file means the mod's own off, not the default",
+          !FromFile(on, false, "").on && Default(on).on);
 
     Check("files: a number", FromFile(pull, true, "450").numbers[0] == 450.0f);
     Check("files: no file is the default", FromFile(pull, false, "450").numbers[0] == 290.0f);

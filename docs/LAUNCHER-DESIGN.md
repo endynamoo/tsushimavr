@@ -36,14 +36,14 @@ bar with Save and Play that is always there.
 |                  |                                                             |
 | > Play           |  ✓ Game version  Supported (v1053.9.0623.1807)              |
 |   Graphics       |  ✓ The mod       tsushimavr.asi is installed.               |
-|                  |  ✓ ASI loader    d3d12.dll loads the mod.                   |
-| MOD SETTINGS     |  ✗ ViGEmBus      Missing: the controllers cannot... [Get ViGEmBus]
-|   Sword          |  ✓ Visual C++    The 2015-2022 runtime is installed.        |
-|   Combat         |  ✓ Headset       Windows' active runtime is Virtual Desktop.|
-|   Hands          |                                                             |
-|   Body           |  How to play                                                |
-|   Movement       |  +-----------+ +-----------+ +---------+ +--------+ +------+ |
-|   Picture        |  |Recommended| |Performance| | Quality | | Custom | | Flat | |
+|   Mod settings   |  ✓ ASI loader    d3d12.dll loads the mod.                   |
+|                  |  ✗ ViGEmBus      Missing: the controllers cannot... [Get ViGEmBus]
+|                  |  ✓ Visual C++    The 2015-2022 runtime is installed.        |
+|                  |  ✓ Headset       Windows' active runtime is Virtual Desktop.|
+|                  |                                                             |
+|                  |  How to play                                                |
+|                  |  +-----------+ +-----------+ +---------+ +--------+ +------+ |
+|                  |  |Recommended| |Performance| | Quality | | Custom | | Flat | |
 |                  |  |VR. Very   | |VR. Lighter| |VR. 3840 | |VR, your| |On the| |
 |   Help and logs  |  |High, 1440p| |FSR Bal.   | |FSR Qual.| |own     | |screen| |
 |                  |  |Tested     | |Not tested | |Not test.| |Graphics| |Tested| |
@@ -51,7 +51,7 @@ bar with Save and Play that is always there.
 |                  |  Headset software [Windows' active runtime (Virtual Des.. v]|
 |                  |  The PC software your headset connects through...           |
 |                  +-------------------------------------------------------------+
-|                  |  [ ] Show advanced [Use the tested settings] [Defaults]  [Save] [PLAY] |
+|                  |                                               [Save] [PLAY] |
 +------------------+-------------------------------------------------------------+
 ```
 
@@ -94,15 +94,48 @@ bar with Save and Play that is always there.
 
 ### Graphics (built, restyled)
 
-As before: VR or Flat, "use my own", display mode, resolution, upscaler and its quality,
-AA, quality preset, V-Sync and frame generation (flat only), lens effects, and "put my own
-back now". A line under the title says the cards on Play set the VR ones.
+As before: VR or Flat, "don't change my graphics", display mode, resolution, upscaler and
+its quality, AA, quality (Don't change, Very High, Very High with lighter shadows and
+effects), V-Sync and frame generation (flat only), lens effects, and "put back the graphics I
+had before". After the owner's feedback the words are plain: no "recommended", "tested" or
+"the game's preset" on this page; the cards on Play fill in the VR set. Graphics have no
+Default button: the cards are their defaults.
 
-### Mod settings: Sword, Combat, Hands, Body, Movement, Picture (built, restyled)
+### Mod settings: one page (built)
 
-The 42 settings of `Settings()`, one row each, with a hint under each page's title
-(`TabHint`). Numbers show their range on the right. **Show advanced**, **Use the tested
-settings** and **Defaults** are in the bottom bar only on these pages.
+```n+------------------+-------------------------------------------------------------+
+|   Play           |  Mod settings                                               |
+|   Graphics       |  Default is how the mod was tested for this release. ...    |
+| > Mod settings   |  Sword                                                  ^   |
+|                  |  How the katana and scabbard behave in your hands.      #   |
+|                  |    [x] Draw, put away and drop the katana by hand       #   |
+|                  |    [ ] Realistic grab (within 45 cm) instead of force   |   |
+|                  |    Force pull speed (cm/s)        [ 290 ]  20 to 1000   |   |
+|                  |    ...                                                  |   |
+|                  |  Combat                                                 |   |
+|                  |  Hits, blocks and parries with the real blade.          v   |
+|                  +-------------------------------------------------------------+
+|                  |  [ ] Show advanced  [Default]                [Save] [PLAY] |
++------------------+-------------------------------------------------------------+
+```
+
+The owner's feedback after the first try (2026-12-02): every mod setting on one page that
+scrolls, with a heading and a one-line hint for each group (Sword, Combat, Hands, Body,
+Movement, Picture), instead of a side-bar entry per group. The wheel, the scroll bar and
+the keyboard scroll it (Tab keeps the focused row in view).
+
+**Default** is the owner's tested settings: the nine switches marked `tested` in
+`LauncherCore.h` (anchors, open hands, fingers, hand touch, self touch, room scale, real
+hits, physical blocks, stereo in pairs) are on, and everything else is at the mod's own
+default. That is `Default()`, so the button, a fresh install (no
+`tsushimavr_launcher.ini` yet: the page shows the defaults, and Play writes them) and the
+release zip (`--write-tested-settings`) are all the same, and every player starts as the
+owner plays. Default does not touch graphics.
+
+
+The 42 settings of `Settings()`, one row each. Numbers show their range on the right.
+**Show advanced** (the few rows that are mostly for fixing how things look) and **Default**
+are in the bottom bar only on this page.
 
 ### Help and logs (built)
 
@@ -137,7 +170,8 @@ game folder's settings and the runtime's path.
 2. The summary says what is missing. Each row has its button: Get ViGEmBus, Get the
    runtime. Install, then **Check again**. The line turns green.
 3. Pick the headset software if it is not Windows' active one.
-4. The **Recommended** card is lit already (and the zip's tested settings are on).
+4. The **Recommended** card is lit already, and the mod settings are the defaults (the
+   owner's tested ones).
 5. **Play**: the launcher writes the files and the graphics, starts Steam's
    `steam://rungameid/2215430`, and closes.
 
@@ -193,9 +227,11 @@ LastLines, ReleaseCommit, Report             <--  the Help page and the clipboar
 TabHint                                      <--  the pages
 ```
 
-- **Settings**: unchanged. One file per setting in the game folder; an "off" file turns a
-  default off; numbers are text. The mod reads them; the launcher writes only what differs
-  from the defaults, so Defaults leaves no files. `launcher_selftest` checks that the mod
+- **Settings**: the file contract is unchanged. One file per setting in the game folder; an
+  "off" file turns a default off; an "on" file turns a feature on; numbers are text. The mod
+  reads them, and a missing file is still the mod's own default. The launcher's Default is
+  the tested settings, so Default writes exactly the nine tested files (and removes the
+  others); `launcher_selftest` checks that set. `launcher_selftest` checks that the mod
   reads each file and that `tools/uninstall.ps1` removes each.
 - **The launcher's own state**: `tsushimavr_launcher.ini` in the game folder: the VR and
   Flat profiles, "advanced", and the player's original graphics values
@@ -248,11 +284,11 @@ beta:
 ## Testing
 
 - `build\bin\launcher_selftest.exe`: the table, the files, the profiles, the presets, the
-  checks and their fixes, the report (628 checks at the time of writing).
+  checks and their fixes, the report, and that Default is exactly the nine tested files (673 checks at the time of writing).
 - **Pictures**, safely: copy `TsushimaVR.exe` into a folder with an empty
   `GhostOfTsushima.exe` (it then uses that folder as the game, and the hash is not the
   supported one), set `TSUSHIMAVR_TEST_GRAPHICS_KEY`, start it with `--page N` (0 Play,
-  1 Graphics, 2 to 7 the settings, 8 Help), and capture the window with `PrintWindow` from
+  1 Graphics, 2 Mod settings, 3 Help), and capture the window with `PrintWindow` from
   a DPI-aware process. Posting `WM_COMMAND` with a card's id (320 to 324) shows a card
   chosen. Nothing is written unless Save or Play is pressed.
 - **As a new player**: `tools/dev_release.ps1 -Install` (see [RELEASE.md](RELEASE.md)).

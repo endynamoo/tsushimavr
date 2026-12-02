@@ -5,7 +5,8 @@ a file. **Add every new setting or adjusted value here, in the same commit, and 
 with a file to `Settings()` in `src/launcher/LauncherCore.h` and to the names in
 `tools/uninstall.ps1`.** `launcher_selftest` fails if the mod does not read a file in the
 launcher's list, or if the uninstall script does not remove it. The defaults and ranges
-come from the code.
+come from the code. The **Default** column is the mod's own, without a file; the launcher's
+Default button also turns on the switches marked `tested` (see "The launcher's own").
 
 A setting is a file in the game folder, next to `tsushimavr.asi`. Most are read again
 while playing. An "off" file only has to exist, and can be empty. Files that are only for
@@ -18,7 +19,7 @@ tests and development are not listed.
 | Play flat: the mod does nothing at all | `flat_mode.txt` (read when the game starts) | VR |
 | The headset's OpenXR runtime, if not Windows' active one | `xr_runtime.txt`: the path of its `.json` (read when the game starts) | Windows' active runtime |
 | The game's graphics settings for VR and for flat | the game's own, in the registry. The player's own are kept first in `tsushimavr_launcher.ini` | VR: as `tools/vr_graphics.ps1`. Flat: the player's own |
-| The tested settings for the alpha | **Use the tested settings** turns on those marked `tested` in `LauncherCore.h` | |
+| The launcher's **Default** | the settings marked `tested` in `LauncherCore.h` (the owner's own, tested for the release) are on, the rest at the mod's default. A fresh install and the release zip have exactly these. Default does not change graphics | the nine tested files |
 | The cards on the Play page (Recommended, Performance, Quality, Custom, Flat) | no file of their own: a card is VR or flat and a VR graphics profile (`PresetProfile` in `LauncherCore.h`; see [LAUNCHER-DESIGN.md](LAUNCHER-DESIGN.md)) | Recommended |
 
 Not in the launcher yet: the numbers that are still fixed in the code (below), and a

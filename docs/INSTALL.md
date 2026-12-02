@@ -27,8 +27,8 @@ development release: expect problems, and keep your saves backed up.
 4. Leave the **Recommended** card chosen, pick your headset's software under **Headset
    software**, and press **Play**. The game starts through Steam.
 
-The zip comes with the settings that were tested turned on. The launcher can change them,
-and **Defaults** turns them all back to the mod's own defaults.
+The mod's settings start as they were tested for this release. Change them on the launcher's
+**Mod settings** page; **Default** puts them all back (it does not change graphics).
 
 ## Graphics settings
 

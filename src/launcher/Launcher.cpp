@@ -52,8 +52,7 @@ constexpr UINT kHashed = WM_APP + 1;
 enum : int {
     kIdPlay = 100,
     kIdSave,
-    kIdTested,
-    kIdDefaults,
+    kIdDefault,
     kIdUninstall,
     kIdAdvanced,
     kIdBrowse,
@@ -409,8 +408,9 @@ constexpr COLORREF kProblem = RGB(0xE4, 0x72, 0x62);
 
 // The window, in pixels at 100%.
 constexpr int kWidth = 960, kHeight = 640, kSideWidth = 184, kBarHeight = 56;
-constexpr int kPageCount = 9;  // Play, Graphics, the six settings tabs, Help
-constexpr int kHelpPage = 8;
+constexpr int kPageCount = 4;  // Play, Graphics, Mod settings, Help
+constexpr int kModPage = 2;
+constexpr int kHelpPage = 3;
 constexpr int kStatusRows = 8;
 
 struct Row {
@@ -724,26 +724,105 @@ void CheckGame() {
     ShowStatus();
 }
 
-// --- Settings pages --------------------------------------------------------------------
+// --- The Mod settings page ---------------------------------------------------------------
+//
+// One page with every setting, in groups (Sword, Combat, ...). The rows are in a content
+// window that moves inside a view with a scroll bar.
 
+HWND g_modView = nullptr, g_modContent = nullptr;
+std::vector<HWND> g_groupTitles, g_groupHints;  // one of each per Tab
+int g_modScroll = 0;                             // pixels
+int g_modHeight = 0;                             // the content's, in pixels
+
+void ScrollMod(int to) {
+    RECT view;
+    GetClientRect(g_modView, &view);
+    const int most = std::max(0, g_modHeight - static_cast<int>(view.bottom));
+    g_modScroll = std::clamp(to, 0, most);
+    SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
+    info.nMin = 0;
+    info.nMax = std::max(0, g_modHeight - 1);
+    info.nPage = static_cast<UINT>(view.bottom);
+    info.nPos = g_modScroll;
+    SetScrollInfo(g_modView, SB_VERT, &info, TRUE);
+    SetWindowPos(g_modContent, nullptr, 0, -g_modScroll, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+}
+
+// Puts the groups and rows one under the other, without the advanced ones unless asked.
 void LayoutRows() {
-    std::vector<int> y(static_cast<size_t>(Tab::Count), 80);
-    for (Row& row : g_rows) {
-        const Setting& s = Settings()[row.setting];
-        const bool show = !s.advanced || g_state.advanced;
-        int& at = y[static_cast<size_t>(s.tab)];
-        for (HWND control : {row.check, row.label, row.range, row.edit[0], row.edit[1]}) {
-            if (!control) continue;
-            ShowWindow(control, show ? SW_SHOW : SW_HIDE);
-            if (!show) continue;
-            RECT rect;
-            GetWindowRect(control, &rect);
-            MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&rect), 2);
-            SetWindowPos(control, nullptr, rect.left, S(at) + (control == row.check ? 0 : S(2)), 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER);
+    int at = 8;
+    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
+        at += t ? 20 : 0;
+        SetWindowPos(g_groupTitles[static_cast<size_t>(t)], nullptr, S(24), S(at), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        SetWindowPos(g_groupHints[static_cast<size_t>(t)], nullptr, S(24), S(at + 26), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        at += 56;
+        for (Row& row : g_rows) {
+            const Setting& s = Settings()[row.setting];
+            if (static_cast<int>(s.tab) != t) continue;
+            const bool show = !s.advanced || g_state.advanced;
+            for (HWND control : {row.check, row.label, row.range, row.edit[0], row.edit[1]}) {
+                if (!control) continue;
+                ShowWindow(control, show ? SW_SHOW : SW_HIDE);
+                if (!show) continue;
+                RECT rect;
+                GetWindowRect(control, &rect);
+                MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&rect), 2);
+                SetWindowPos(control, nullptr, rect.left, S(at) + (control == row.check ? 0 : S(2)), 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER);
+            }
+            if (show) at += 32;
         }
-        if (show) at += 32;
     }
+    g_modHeight = S(at + 16);
+    RECT view;
+    GetClientRect(g_modView, &view);
+    SetWindowPos(g_modContent, nullptr, 0, 0, view.right, g_modHeight, SWP_NOMOVE | SWP_NOZORDER);
+    ScrollMod(g_modScroll);
+}
+
+LRESULT CALLBACK ViewProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    switch (message) {
+        case WM_VSCROLL: {
+            SCROLLINFO info{sizeof(info), SIF_ALL};
+            GetScrollInfo(window, SB_VERT, &info);
+            int to = g_modScroll;
+            switch (LOWORD(w)) {
+                case SB_LINEUP: to -= S(32); break;
+                case SB_LINEDOWN: to += S(32); break;
+                case SB_PAGEUP: to -= static_cast<int>(info.nPage); break;
+                case SB_PAGEDOWN: to += static_cast<int>(info.nPage); break;
+                case SB_THUMBTRACK:
+                case SB_THUMBPOSITION: to = info.nTrackPos; break;
+                case SB_TOP: to = 0; break;
+                case SB_BOTTOM: to = g_modHeight; break;
+                default: break;
+            }
+            ScrollMod(to);
+            return 0;
+        }
+        case WM_MOUSEWHEEL:
+            ScrollMod(g_modScroll - GET_WHEEL_DELTA_WPARAM(w) * S(96) / WHEEL_DELTA);
+            return 0;
+        case WM_ERASEBKGND: {
+            RECT rect;
+            GetClientRect(window, &rect);
+            Fill(reinterpret_cast<HDC>(w), rect, color::kInk);
+            return 1;
+        }
+        default:
+            return DefWindowProcW(window, message, w, l);
+    }
+}
+
+// Keeps the row that the keyboard moves to in view.
+void ShowFocused(HWND control) {
+    if (!g_modContent || GetParent(control) != g_modContent) return;
+    RECT rect, view;
+    GetWindowRect(control, &rect);
+    MapWindowPoints(nullptr, g_modContent, reinterpret_cast<POINT*>(&rect), 2);
+    GetClientRect(g_modView, &view);
+    if (rect.top < g_modScroll) ScrollMod(rect.top - S(64));
+    else if (rect.bottom > g_modScroll + view.bottom) ScrollMod(rect.bottom - view.bottom + S(16));
 }
 
 void ShowValue(const Row& row, const Value& v) {
@@ -760,37 +839,56 @@ void ShowValue(const Row& row, const Value& v) {
     }
 }
 
+// What the files say. Before the launcher has ever saved in this folder (no
+// tsushimavr_launcher.ini), the defaults, so that every player starts the same.
 void LoadSettings() {
+    const bool fresh = g_state.game.empty() || !Exists(g_state.game + kStateFile);
     for (const Row& row : g_rows) {
         const Setting& s = Settings()[row.setting];
         const std::wstring path = g_state.game + s.file;
-        ShowValue(row, FromFile(s, Exists(path), ReadText(path)));
+        ShowValue(row, fresh ? Default(s) : FromFile(s, Exists(path), ReadText(path)));
     }
 }
 
-void BuildSettingPage(HWND page, Tab tab) {
-    Text(page, TabName(tab), 24, 18, 600, 28, g_title);
-    Text(page, TabHint(tab), 24, 50, 720, 20, nullptr, color::kDim);
+void BuildModPage(HWND page) {
+    Text(page, L"Mod settings", 24, 18, 600, 28, g_title);
+    Text(page,
+         L"Default is how the mod was tested for this release. Change what you like; Default puts it back.",
+         24, 50, 728, 20, nullptr, color::kDim);
+    RECT area;
+    GetClientRect(page, &area);
+    g_modView = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvView", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
+                                0, S(80), area.right, area.bottom - S(80), page, nullptr, g_instance, nullptr);
+    SetWindowTheme(g_modView, L"DarkMode_Explorer", nullptr);
+    RECT view;
+    GetClientRect(g_modView, &view);
+    g_modContent = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvPage", L"", WS_CHILD | WS_VISIBLE, 0, 0, view.right,
+                                   S(2000), g_modView, nullptr, g_instance, nullptr);
+    HWND content = g_modContent;
+    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
+        g_groupTitles.push_back(Text(content, TabName(static_cast<Tab>(t)), 24, 0, 600, 24, g_bold));
+        g_groupHints.push_back(Text(content, TabHint(static_cast<Tab>(t)), 24, 0, 700, 20, nullptr, color::kDim));
+    }
     const auto& all = Settings();
     for (size_t i = 0; i < all.size(); ++i) {
         const Setting& s = all[i];
-        if (s.tab != tab) continue;
         Row row;
         row.setting = i;
         const int id = kIdSettingBase + static_cast<int>(i) * 4;
         const std::wstring label = std::wstring(s.label) + (s.advanced ? L"  (advanced)" : L"");
         if (s.kind == Kind::Numbers) {
-            row.label = Text(page, label.c_str(), 24, 0, 410);
+            row.label = Text(content, label.c_str(), 40, 0, 360);
             for (int k = 0; k < s.count; ++k) {
-                row.edit[k] = Make(page, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP,
-                                   440 + k * 76, 0, 68, 22, id + 1 + k);
+                row.edit[k] = Make(content, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP,
+                                   410 + k * 76, 0, 68, 22, id + 1 + k);
             }
             wchar_t range[80];
             if (s.count == 1) std::swprintf(range, 80, L"%g to %g", s.low[0], s.high[0]);
             else std::swprintf(range, 80, L"%g to %g, %g to %g", s.low[0], s.high[0], s.low[1], s.high[1]);
-            row.range = Text(page, range, 600, 0, 170, 20, nullptr, color::kDim);
+            row.range = Text(content, range, 566, 0, 180, 20, nullptr, color::kDim);
         } else {
-            row.check = Make(page, L"BUTTON", label.c_str(), BS_AUTOCHECKBOX | WS_TABSTOP, 24, 0, 730, 24, id);
+            row.check = Make(content, L"BUTTON", label.c_str(), BS_AUTOCHECKBOX | BS_NOTIFY | WS_TABSTOP, 40, 0,
+                             700, 24, id);
         }
         g_rows.push_back(row);
     }
@@ -930,13 +1028,13 @@ void ReadProfile() {
 
 void BuildGraphicsPage(HWND page) {
     Text(page, L"Graphics", 24, 18, 400, 28, g_title);
-    Text(page, L"The game's own settings, written while it is closed. The cards on Play set the VR ones.",
+    Text(page, L"The game's own graphics settings, one set for VR and one for flat. Saved when the game is closed.",
          24, 50, 720, 20, nullptr, color::kDim);
-    Text(page, L"Settings for", 24, 86, 110);
+    Text(page, L"Graphics for", 24, 86, 110);
     g_profileVr = Make(page, L"BUTTON", L"VR", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 140, 84, 80, 24,
                        kIdProfileVr);
     g_profileFlat = Make(page, L"BUTTON", L"Flat", BS_AUTORADIOBUTTON, 230, 84, 80, 24, kIdProfileFlat);
-    g_own = Make(page, L"BUTTON", L"Use my own game settings (as they were before the launcher changed them)",
+    g_own = Make(page, L"BUTTON", L"Don't change my graphics (keep what I had before TsushimaVR)",
                  BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 24, 118, 730, 24, kIdOwn);
     int y = 156;
     const auto label = [&](const wchar_t* text) { Text(page, text, 24, y + 3, 190); };
@@ -973,8 +1071,7 @@ void BuildGraphicsPage(HWND page) {
     y += 34;
     label(L"Quality");
     g_quality = Combo(page, kIdQuality, 220, y, 300,
-                      {L"Leave the game's own", L"Very High (the game's preset)",
-                       L"Lighter, for stereo in matched pairs"});
+                      {L"Don't change", L"Very High", L"Very High, lighter shadows and effects"});
     y += 40;
     g_vsync = Make(page, L"BUTTON", L"V-Sync (flat only)", BS_AUTOCHECKBOX | WS_TABSTOP, 24, y, 230, 24, kIdVsync);
     g_frameGen = Make(page, L"BUTTON", L"Frame generation (flat only)", BS_AUTOCHECKBOX | WS_TABSTOP, 270, y,
@@ -984,10 +1081,10 @@ void BuildGraphicsPage(HWND page) {
                   BS_AUTOCHECKBOX | WS_TABSTOP, 24, y, 730, 24, kIdLens);
     y += 36;
     Text(page,
-         L"In VR, the game draws at this resolution and the mod shows it in the headset (2560 x 1440 with "
-         L"no upscaling was tested). Dynamic resolution, frame generation and V-Sync are always off in VR.",
+         L"In VR, the game draws at this resolution and the headset shows it. Dynamic resolution, frame "
+         L"generation and V-Sync are always off in VR. The cards on the Play page fill these in for VR.",
          24, y, 728, 40, nullptr, color::kDim);
-    Button(page, L"Put my own game settings back now", 24, y + 50, 280, 28, kIdRestore);
+    Button(page, L"Put back the graphics I had before", 24, y + 50, 280, 28, kIdRestore);
 }
 
 // --- Help page ---------------------------------------------------------------------------
@@ -1160,13 +1257,9 @@ void Play() {
     DestroyWindow(g_window);
 }
 
-void SetAll(bool tested) {
-    for (const Row& row : g_rows) {
-        const Setting& s = Settings()[row.setting];
-        Value v = Default(s);
-        if (tested && s.tested) v.on = true;
-        ShowValue(row, v);
-    }
+// Default: every mod setting as it was tested for the release. Graphics are not changed.
+void ResetSettings() {
+    for (const Row& row : g_rows) ShowValue(row, Default(Settings()[row.setting]));
 }
 
 void Uninstall() {
@@ -1302,7 +1395,7 @@ void ShowPage(int index) {
     for (size_t i = 0; i < g_pages.size(); ++i) {
         ShowWindow(g_pages[i], static_cast<int>(i) == index ? SW_SHOW : SW_HIDE);
     }
-    const bool settings = index >= 2 && index < 2 + static_cast<int>(Tab::Count);
+    const bool settings = index == kModPage;
     for (HWND control : g_settingsBar) ShowWindow(control, settings ? SW_SHOW : SW_HIDE);
     for (HWND nav : g_nav) InvalidateRect(nav, nullptr, FALSE);
     if (index == 0) ShowCards();
@@ -1317,14 +1410,11 @@ void BuildWindow(HWND window) {
     // The side bar: the name, the release, and the pages.
     Text(window, L"TsushimaVR", 22, 20, 150, 32, g_title);
     g_release = Text(window, L"", 22, 54, 150, 18, g_small, color::kDim);
-    const wchar_t* names[kPageCount] = {L"Play", L"Graphics", nullptr, nullptr, nullptr, nullptr,
-                                        nullptr, nullptr, L"Help and logs"};
-    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) names[2 + t] = TabName(static_cast<Tab>(t));
+    const wchar_t* names[kPageCount] = {L"Play", L"Graphics", L"Mod settings", L"Help and logs"};
     for (int i = 0; i < kPageCount; ++i) {
-        const int y = i < 2 ? 92 + i * 36 : i < kHelpPage ? 194 + (i - 2) * 36 : 432;
+        const int y = i < kHelpPage ? 92 + i * 36 : 432;
         g_nav.push_back(Button(window, names[i], 0, y, kSideWidth, 36, kIdNavBase + i));
     }
-    Text(window, L"MOD SETTINGS", 22, 172, 150, 18, g_small, color::kDim);
 
     for (int i = 0; i < kPageCount; ++i) {
         HWND page = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvPage", L"", WS_CHILD | WS_CLIPSIBLINGS, S(kSideWidth),
@@ -1334,15 +1424,14 @@ void BuildWindow(HWND window) {
     }
     BuildPlayPage(g_pages[0]);
     BuildGraphicsPage(g_pages[1]);
-    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) BuildSettingPage(g_pages[2 + t], static_cast<Tab>(t));
+    BuildModPage(g_pages[kModPage]);
     BuildHelpPage(g_pages[kHelpPage]);
 
     // The bottom bar.
     const int y = kHeight - kBarHeight + 12;
     g_advanced = Make(window, L"BUTTON", L"Show advanced", BS_AUTOCHECKBOX | WS_TABSTOP, kSideWidth + 24, y + 4,
                       150, 24, kIdAdvanced);
-    g_settingsBar = {g_advanced, Button(window, L"Use the tested settings", kSideWidth + 184, y, 180, 32, kIdTested),
-                     Button(window, L"Defaults", kSideWidth + 372, y, 96, 32, kIdDefaults)};
+    g_settingsBar = {g_advanced, Button(window, L"Default", kSideWidth + 184, y, 96, 32, kIdDefault)};
     Button(window, L"Save", kWidth - 214, y, 90, 32, kIdSave);
     Make(window, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, kWidth - 114, y, 90, 32, kIdPlay);
 
@@ -1359,7 +1448,7 @@ void BuildWindow(HWND window) {
     const std::wstring release = ReleaseText();
     SetWindowTextW(g_release, release.empty() ? L"alpha, development build" : (L"alpha, " + release).c_str());
     CheckGame();
-    // TsushimaVR.exe --page N opens on that page (0 is Play, 8 is Help), as for pictures of each.
+    // TsushimaVR.exe --page N opens on that page (0 Play, 1 Graphics, 2 Mod settings, 3 Help), as for pictures of each.
     int first = 0;
     int count = 0;
     if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count)) {
@@ -1406,6 +1495,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 ChoosePreset(static_cast<Preset>(id - kIdCardBase));
                 return 0;
             }
+            if (id >= kIdSettingBase && (code == BN_SETFOCUS || code == EN_SETFOCUS)) {
+                ShowFocused(reinterpret_cast<HWND>(l));
+                return 0;
+            }
             if (id >= kIdFixBase && id < kIdFixBase + kStatusRows) {
                 RunFix(g_statusRows[static_cast<size_t>(id - kIdFixBase)].action);
                 return 0;
@@ -1413,8 +1506,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             switch (id) {
                 case kIdPlay: Play(); break;
                 case kIdSave: Save(false); break;
-                case kIdTested: SetAll(true); break;
-                case kIdDefaults: SetAll(false); break;
+                case kIdDefault: ResetSettings(); break;
                 case kIdUninstall: Uninstall(); break;
                 case kIdBrowse: Browse(); break;
                 case kIdRecheck:
@@ -1487,13 +1579,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
 
 }  // namespace
 
-// TsushimaVR.exe --write-tested-settings <folder>: the files of the tested settings, for a
-// release zip (tools/dev_release.ps1), so that the launcher's list is the only one.
+// TsushimaVR.exe --write-tested-settings <folder>: the files of the defaults (the tested
+// settings), for a release zip (tools/dev_release.ps1), so that the launcher's list is the only one.
 int WriteTested(const std::wstring& folder) {
     const std::wstring dir = WithSlash(folder);
     for (const Setting& s : Settings()) {
-        Value v = Default(s);
-        if (s.tested) v.on = true;
+        const Value v = Default(s);
         if (FileWanted(s, v) && !WriteText(dir + s.file, FileText(s, v))) return 1;
     }
     return 0;
@@ -1539,6 +1630,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     page.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     page.lpszClassName = L"TsvPage";
     RegisterClassExW(&page);
+    WNDCLASSEXW view = page;
+    view.lpfnWndProc = ViewProc;
+    view.lpszClassName = L"TsvView";
+    RegisterClassExW(&view);
 
     WNDCLASSEXW main{sizeof(main)};
     main.lpfnWndProc = WindowProc;
