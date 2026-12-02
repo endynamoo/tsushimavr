@@ -142,6 +142,42 @@ bool ReadValue(uintptr_t address, T* out) {
     return Read(address, out, sizeof(T));
 }
 
+bool WriteU32(uintptr_t address, uint32_t value) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        *reinterpret_cast<volatile uint32_t*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// enemy_infinite_block.txt, an experiment: the game's own NPC flag InfiniteBlock (0x800000
+// in the behaviour flags at [person + 0xB8] + 0x218; RE-NOTES.md "Looking for he guards by
+// name") on each enemy the blade meets, to see what it changes in his guard.
+std::atomic<bool> g_infiniteBlock{false};
+constexpr uintptr_t kAi = 0xB8;
+constexpr uintptr_t kAiFlags = 0x218;
+constexpr uint32_t kInfiniteBlock = 0x800000;
+
+void MarkBlocker(uintptr_t person) {
+    if (!g_infiniteBlock.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t ai = 0;
+    uint32_t flags = 0;
+    if (!ReadValue(person + kAi, &ai) || ai < 0x10000 || !ReadValue(ai + kAiFlags, &flags) ||
+        (flags & kInfiniteBlock)) {
+        return;
+    }
+    const bool ok = WriteU32(ai + kAiFlags, flags | kInfiniteBlock);
+    Log("guard: InfiniteBlock %s on %llX (AI %llX, flags %08X -> %08X)", ok ? "set" : "NOT set",
+        static_cast<unsigned long long>(person), static_cast<unsigned long long>(ai), flags,
+        flags | kInfiniteBlock);
+}
+
 // A weapon that is in somebody's hands, and whose hands.
 uintptr_t OwnerOfWeapon(uintptr_t weapon) {
     uintptr_t vtable = 0, holder = 0, owner = 0;
@@ -1003,6 +1039,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Why("the game's move is playing: no hit and no X of the player's", target, vtable);
         return false;
     }
+    MarkBlocker(target);
     const bool counter = blockhit::CounterWindow();
     const bool kills = !(g_before > plain);
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
@@ -1146,6 +1183,14 @@ void Remove() {
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetInfiniteBlock(bool on) {
+    if (g_infiniteBlock.exchange(on) != on) {
+        Log("guard: enemy_infinite_block.txt %s: enemies the blade meets get the game's "
+            "InfiniteBlock flag (an experiment)",
+            on ? "ON" : "off");
     }
 }
 
