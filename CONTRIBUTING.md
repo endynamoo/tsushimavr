@@ -97,6 +97,46 @@ mirror are useful; state whether the capture was mono or stereo.
 Deployment for development: Ultimate ASI Loader as `d3d12.dll` in the game
 folder, `tsushimavr.asi` beside it. Remove both to uninstall.
 
+## Installing for development
+
+Install for development: Ultimate ASI Loader as `d3d12.dll` in the game folder, then
+`tsushimavr.asi` beside it. The final distribution will use our own proxy DLL
+(see [ADR-0001](docs/ARCHITECTURE.md#adr-0001--loader-strategy)).
+
+## Development scripts
+
+Run the `.sh` scripts from Git Bash. The default paths expect a standard Steam
+install.
+
+| Script | What it does |
+|---|---|
+| `tools/deploy.sh` | Runs the self-tests, backs up the installed files and installs the build. Refuses while the game is running. |
+| `tools/restart_game.sh` | Closes the game, deploys and relaunches through Steam. **Unsaved progress is lost.** |
+| `tools/vr_graphics.ps1` | Applies VR graphics settings with the game closed, after backing up the current ones. `-Stereo` lowers four expensive effects. The launcher does the same for players. |
+| `tools/dev_release.ps1` | The local release pipeline. Run it after every merge into `main`: it builds `origin/main` from a clean copy, runs every self-test and packages the zip that a player gets (`build/release`). `-Install` then installs that zip into the game folder as a new player would, with the development files set aside, and `-RestoreDev` puts them back. See [docs/RELEASE.md](docs/RELEASE.md). |
+| `tools/uninstall.ps1` | The uninstaller that is shipped as `TsushimaVR-uninstall.ps1`, with a `.bat` to start it. |
+| `tools/analyze_pose_trace.py` | Measures camera-to-image latency from a recorded trace. |
+
+## Repository layout
+
+Directories marked *(target)* exist in the plan but are not populated yet.
+
+```
+src/common/     logging, ini, small utilities (no engine knowledge)
+src/loader/     ASI entry point (later: d3d12 proxy + export forwarders)
+src/platform/   D3D12 hooks, command recording, resource tracking, page guard
+src/xr/         OpenXR session, actions, swapchains, frame loop, haptics
+src/game/       Ghost of Tsushima bindings: camera, actor scan, proxy body, physics
+src/core/       exact game-build check; lifecycle and config (target)
+src/render/     frame capture with per-image poses, stereo pairs, pose trace
+src/body/       full-body VRIK, calibration, holsters (target; arms are in src/game)
+src/combat/     swing classifier, contact arbiter, native combat bridge (target)
+tests/          offline self-tests
+docs/           architecture, parity plan, RE notes, designs, per-build data
+tools/          dev scripts (probe, dump, scan, Blender, Ghidra helpers)
+res/            default ini
+```
+
 ## Reverse-engineering contributions
 
 Record findings in `docs/RE-NOTES.md` with:
