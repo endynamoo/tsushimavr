@@ -16,6 +16,7 @@
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
+#include "game/ContactSparks.h"
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
@@ -701,6 +702,44 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
         breaks ? "BREAKS it, a hit with the rest as block damage" : "worn, no hit");
 }
 
+// sparks.txt: the blade met a part of `target` on its way from `from` to `to`. Armour sparks,
+// flesh does not; what surface it was is counted for the log either way. At most once in
+// contactsparks::kPersonGap s for the same person.
+void PersonSparks(uintptr_t target, const groundray::BladeHit& ray, const float from[3],
+                  const float to[3]) {
+    static uintptr_t last = 0;
+    static ULONGLONG lastTick = 0;
+    static uint32_t count = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (target == last &&
+        now - lastTick < static_cast<ULONGLONG>(contactsparks::kPersonGap * 1000.0f)) {
+        return;
+    }
+    last = target;
+    lastTick = now;
+    if (!blockhit::ContactSparks() || !contactsparks::Armour(ray.surface)) {
+        blockhit::Contact(nullptr, ray.surface, true);
+        return;
+    }
+    float way[3], size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        way[k] = to[k] - from[k];
+        size += way[k] * way[k];
+    }
+    size = std::sqrt(size);
+    sparks::Burst burst;
+    for (int k = 0; k < 3; ++k) {
+        burst.at[k] = ray.at[k];
+        // Off the armour, up, and on with the blade.
+        burst.away[k] = ray.normal[k] + (k == 2 ? 0.5f : 0.0f) +
+                        (size > 0.1f ? 0.6f * way[k] / size : 0.0f);
+    }
+    burst.power = 0.8f;
+    burst.seed = 0x85EBCA6Bu * ++count;
+    blockhit::Contact(&burst, ray.surface, true);
+    xr::TickPulse(0.5f);
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -711,6 +750,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (!target) {
         return false;
     }
+    PersonSparks(target, ray, from, to);
     ReadValue(target, &vtable);
     animal::Seen seen;
     const animal::Target judged = Judge(target, cls, &seen);

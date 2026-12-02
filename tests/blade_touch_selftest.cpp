@@ -374,21 +374,67 @@ void TestPost() {
 }
 
 void TestLetGo() {
-    // Pushed far through a thick wall: it lets go, and glides to the player's.
+    // Pushed far into a thick wall: the world never lets it in. It is kept out, and comes
+    // back with the player's sword when that is out again.
     Player p;
     p.world.boxes = {{{50.0f, -500.0f, -500.0f}, {400.0f, 500.0f, 500.0f}}};
     const float from[3] = {-80.0f, 0.0f, 100.0f}, to[3] = {60.0f, 0.0f, 100.0f};
     p.Go(from, to, kForward, 60);
-    Check("let go: past the most", p.blade.released() >= 1);
     for (int i = 0; i < 90; ++i) {
         p.Update(to, kForward);
         if (Debug() && i % 10 == 0) {
-            std::printf("  let go %d: tip off %.1f planes %d released %u why %u %u %u %u\n", i,
-                        p.TipOff(), p.blade.contact().count, p.blade.released(),
-                        p.blade.letGo(0), p.blade.letGo(1), p.blade.letGo(2), p.blade.letGo(3));
+            std::printf("  let go %d: tip off %.1f planes %d released %u why %u %u %u %u %u\n",
+                        i, p.TipOff(), p.blade.contact().count, p.blade.released(),
+                        p.blade.letGo(0), p.blade.letGo(1), p.blade.letGo(2), p.blade.letGo(3),
+                        p.blade.letGo(4));
         }
     }
-    Check("let go: glides to the player's", p.TipOff() < 1.0f);
+    Check("let go: not into the wall", p.blade.released() == 0 && p.deepest <= 0.0f);
+    Check("let go: kept out, though far", p.TipOff() > kMost && p.blade.kept() > 0 &&
+                                              p.blade.touching());
+    p.jump = 0.0f;
+    p.Go(to, from, kForward, 30);
+    Check("let go: back with the player", p.TipOff() < 0.5f && p.deepest <= 0.0f);
+    Check("let go: back without a jump", p.jump < 4.0f);
+
+    // A fast swing into a wall that goes on far past it, as in a test at a tree: the tip
+    // gets 80 cm past where it stopped in 0.1 s. It stays out.
+    Player f;
+    f.world.boxes = {{{-500.0f, 40.0f, -500.0f}, {500.0f, 140.0f, 500.0f}}};
+    const float hand[3] = {0.0f, 0.0f, 100.0f};
+    for (int i = 0; i <= 20; ++i) {
+        const float angle = -0.6f + 2.2f * static_cast<float>(i) / 20.0f;  // to 92 deg
+        const float way[3] = {std::cos(angle), std::sin(angle), 0.0f};
+        f.Update(hand, way);
+    }
+    for (int i = 0; i < 30; ++i) {
+        const float way[3] = {std::cos(1.6f), std::sin(1.6f), 0.0f};
+        f.Update(hand, way);
+    }
+    Check("let go: a fast swing stays out", f.deepest <= 0.0f && f.blade.released() == 0 &&
+                                                f.blade.touching());
+    std::printf("let go: a swing 92 deg into a wall, held %.0f deg and %.1f cm off\n",
+                Angle(f.fix) * 57.3f, f.TipOff());
+
+    // Far deeper than an arm: still held at the wall.
+    Player d;
+    d.world.boxes = {{{50.0f, -500.0f, -500.0f}, {400.0f, 500.0f, 500.0f}}};
+    const float deep[3] = {200.0f, 0.0f, 100.0f};
+    d.Go(from, deep, kForward, 90);
+    Check("let go: deep in, still out", d.deepest <= 0.0f && d.blade.released() == 0 &&
+                                            d.drawn[kTip][0] < 50.0f);
+
+    // Held where the arm could not reach (the shoulder moved away): it starts again from the
+    // shoulder, once, and stays out.
+    Player a;
+    a.world.boxes = {{{50.0f, -500.0f, -500.0f}, {400.0f, 500.0f, 500.0f}}};
+    a.Go(from, to, kForward, 60);
+    for (int i = 0; i < 40; ++i) {
+        a.anchor[0] = -4.0f * static_cast<float>(i);
+        a.Update(to, kForward);
+    }
+    Check("again: started again once", a.blade.letGo(Blade::kAgain) == 1);
+    Check("again: never in the wall", a.deepest <= 0.0f && a.drawn[kTip][0] < 50.0f);
 
     // Off: no change, and a correction that there was glides away.
     Player q;
@@ -484,17 +530,23 @@ void TestEdge() {
     Check("edge: off it, it glides", p.jump < 4.0f);
     for (int i = 0; i < 60; ++i) {
         p.Update(off, way);
+        if (Debug() && i % 5 == 0) {
+            std::printf("  edge %d: tip off %.2f hand off %.2f touching %d planes %d crossed %u "
+                        "kept %u by ray %u\n", i, p.TipOff(), p.HandOff(),
+                        p.blade.touching() ? 1 : 0, p.blade.contact().count, p.blade.crossed(),
+                        p.blade.kept(), p.blade.byRay());
+        }
     }
     Check("edge: then at the player's", p.TipOff() < 0.1f && !p.blade.touching());
 }
 
-// Let go inside a wall, it goes on through, and stops again once it has been out.
+// Pushed far into a wall, out again, and in again: it stops each time.
 void TestThrough() {
     Player p;
     p.world.boxes = {{{50.0f, -500.0f, -500.0f}, {400.0f, 500.0f, 500.0f}}};
     const float from[3] = {-80.0f, 0.0f, 100.0f}, to[3] = {60.0f, 0.0f, 100.0f};
     p.Go(from, to, kForward, 60);
-    Check("through: let go", p.blade.released() == 1 && p.blade.through());
+    Check("through: never let in", p.blade.released() == 0 && !p.blade.through());
     p.Go(to, from, kForward, 30);
     for (int i = 0; i < 60; ++i) {
         p.Update(from, kForward);
@@ -504,6 +556,80 @@ void TestThrough() {
     const float near[3] = {-20.0f, 0.0f, 100.0f};
     p.Go(from, near, kForward, 30);
     Check("through: stops again", p.blade.touching() && p.deepest <= 0.0f);
+}
+
+// A thing with one side, such as a card of leaves or a thin wall from its back: a ray from
+// inside or from behind does not find it. One that the blade's line goes into is still
+// kept out by the surface that the ray along the blade met, or the blade waits.
+struct OneSided {
+    World world;  // its boxes are only found from below (out -Z)
+    bool Cast(const float from[3], const float to[3], float at[3], float out[3]) const {
+        return to[2] > from[2] && world.Cast(from, to, at, out);
+    }
+};
+
+void TestOneSided() {
+    // A thin sheet (2 cm) above the hand, found only from below. The player raises the sword
+    // flat into it from below, and on through it.
+    OneSided sheet;
+    sheet.world.boxes = {{{-200.0f, -200.0f, 120.0f}, {200.0f, 200.0f, 122.0f}}};
+    Blade blade;
+    const Shape shape = Straight(kAlong[kHand]);
+    const float anchor[3] = {0.0f, -40.0f, 100.0f};
+    const float way[3] = {1.0f, 0.0f, 0.2f};
+    float deepest = -1.0e9f;
+    for (int i = 0; i <= 40; ++i) {
+        const float hand[3] = {0.0f, 0.0f, 90.0f + static_cast<float>(i)};
+        float sword[16];
+        Sword(hand, way, sword);
+        blade.Update(anchor, sword, shape, true, 1.0f / 90.0f, kTurnLength,
+                     [&sheet](const float* a, const float* b, float* at, float* out) {
+                         return sheet.Cast(a, b, at, out);
+                     });
+        const Correction fix = Apply(blade.contact(), sword, shape, kTurnLength);
+        float pivot[3], points[kPoints][3], drawn[kPoints][3];
+        ToWorld(shape.local[kHand], sword, pivot);
+        for (int n = 0; n < kPoints; ++n) {
+            ToWorld(shape.local[n], sword, points[n]);
+            Place(fix, pivot, points[n], drawn[n]);
+        }
+        for (int n = 0; n + 1 < kPoints; ++n) {
+            deepest = std::max(deepest, sheet.world.LineDepth(drawn[n], drawn[n + 1]));
+        }
+    }
+    Check("one side: the blade's line stays out of it", deepest <= 0.0f);
+    Check("one side: touching it", blade.touching());
+
+    // Tilted up through where the sheet would be, and moved sideways under its edge: the
+    // points move level, so only the ray along the blade finds it from below.
+    OneSided edge;
+    edge.world.boxes = {{{20.0f, 0.0f, 120.0f}, {200.0f, 200.0f, 122.0f}}};
+    Blade side;
+    const float up[3] = {1.0f, 0.0f, 0.6f};
+    deepest = -1.0e9f;
+    for (int i = 0; i <= 40; ++i) {
+        const float hand[3] = {0.0f, -50.0f + 2.5f * static_cast<float>(i), 100.0f};
+        float sword[16];
+        Sword(hand, up, sword);
+        side.Update(anchor, sword, shape, true, 1.0f / 90.0f, kTurnLength,
+                    [&edge](const float* a, const float* b, float* at, float* out) {
+                        return edge.Cast(a, b, at, out);
+                    });
+        const Correction fix = Apply(side.contact(), sword, shape, kTurnLength);
+        float pivot[3], points[kPoints][3], drawn[kPoints][3];
+        ToWorld(shape.local[kHand], sword, pivot);
+        for (int n = 0; n < kPoints; ++n) {
+            ToWorld(shape.local[n], sword, points[n]);
+            Place(fix, pivot, points[n], drawn[n]);
+        }
+        for (int n = 0; n + 1 < kPoints; ++n) {
+            deepest = std::max(deepest, edge.world.LineDepth(drawn[n], drawn[n + 1]));
+        }
+    }
+    Check("one side: under its edge, the blade's line stays out", deepest <= 0.0f);
+    Check("one side: under its edge, held", side.touching() && side.released() == 0);
+    std::printf("one side: %u by the ray's own surface, %u waited, %u not found\n",
+                side.byRay(), side.crossed(), side.missed());
 }
 
 // The pose is newer than the planes: they still keep it out.
@@ -543,6 +669,7 @@ int main() {
     TestSwing();
     TestEdge();
     TestThrough();
+    TestOneSided();
     std::printf("blade_touch: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

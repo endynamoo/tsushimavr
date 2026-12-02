@@ -44,6 +44,7 @@
 #include "game/GroundRay.h"
 #include "game/BladeTouch.h"
 #include "game/BowGrips.h"
+#include "game/ContactSparks.h"
 #include "game/HandTouch.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
@@ -4298,6 +4299,94 @@ bool ReadJin(uintptr_t view, uintptr_t* jin, uintptr_t* ignore) {
            body && ReadPointer(body + 0x40, ignore) && *ignore;
 }
 
+// What the rays of the hands and of the sword found with groundray::CastHard: hard things
+// without the flag that they look for, such as metal ornaments. For the log.
+struct HardSeen {
+    static constexpr int kKinds = nativedrop::kSurfaceCount + 1;  // the last: not known
+    unsigned met[kKinds] = {};
+    unsigned used[kKinds] = {};    // nearer than what the flag found
+    unsigned passed[kKinds] = {};  // not hard, gone through
+    int64_t flags[kKinds] = {};    // the last flags seen, -1 if not known
+
+    static int Index(int surface) {
+        return surface >= 0 && surface < nativedrop::kSurfaceCount ? surface
+                                                                   : nativedrop::kSurfaceCount;
+    }
+    bool Any() const {
+        for (int i = 0; i < kKinds; ++i) {
+            if (met[i] || passed[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void Text(char* out, size_t size) const {
+        size_t used_ = 0;
+        out[0] = '\0';
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i < kKinds && used_ + 80 < size; ++i) {
+                const unsigned count = pass == 0 ? met[i] : passed[i];
+                if (!count) {
+                    continue;
+                }
+                const int surface = i < nativedrop::kSurfaceCount ? i : -1;
+                char flagText[24];
+                if (flags[i] >= 0) {
+                    std::snprintf(flagText, sizeof(flagText), "0x%llX",
+                                  static_cast<unsigned long long>(flags[i]));
+                } else {
+                    std::snprintf(flagText, sizeof(flagText), "?");
+                }
+                if (pass == 0) {
+                    used_ += std::snprintf(out + used_, size - used_,
+                                           "%s%s met %u, used %u (flags %s)",
+                                           used_ ? ", " : "", nativedrop::SurfaceName(surface),
+                                           count, used[i], flagText);
+                } else {
+                    used_ += std::snprintf(out + used_, size - used_,
+                                           "%s%s gone through %u (flags %s)", used_ ? ", " : "",
+                                           nativedrop::SurfaceName(surface), count, flagText);
+                }
+            }
+        }
+    }
+};
+
+// The nearer of what the rays with the flag found (`found`, at `at`) and a hard thing
+// without it. True if either is there; `at`, `normal` and `surface` are then the nearer one.
+bool NearerHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
+                bool found, float at[3], float normal[3], int* surface, HardSeen* seen) {
+    float hardAt[3], hardNormal[3];
+    int hardSurface = -1;
+    int64_t flags = -1;
+    groundray::Passed passed;
+    const bool hard = groundray::CastHard(from, to, ignore, mask, hardAt, hardNormal,
+                                          &hardSurface, &flags, &passed);
+    for (int i = 0; i < passed.count; ++i) {
+        const int index = HardSeen::Index(passed.surface[i]);
+        ++seen->passed[index];
+        seen->flags[index] = passed.flags[i];
+    }
+    if (!hard) {
+        return found;
+    }
+    const int index = HardSeen::Index(hardSurface);
+    ++seen->met[index];
+    seen->flags[index] = flags;
+    const auto squared = [from](const float* p) {
+        const float d[3] = {p[0] - from[0], p[1] - from[1], p[2] - from[2]};
+        return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    };
+    if (found && squared(at) <= squared(hardAt)) {
+        return true;
+    }
+    ++seen->used[index];
+    std::memcpy(at, hardAt, sizeof(hardAt));
+    std::memcpy(normal, hardNormal, sizeof(hardNormal));
+    *surface = hardSurface;
+    return true;
+}
+
 void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
     static std::mutex mutex;
     static handtouch::Hand hands[2];
@@ -4305,6 +4394,7 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
     static uint64_t logTick = 0;
     static unsigned rays = 0, images = 0, released[2] = {};
     static double micros = 0.0, slowest = 0.0;
+    static HardSeen hard;
     std::lock_guard lock(mutex);
     const bool fingersOn = g_fingers.load(std::memory_order_relaxed);
     const bool handsOn = g_handTouch.load(std::memory_order_relaxed);
@@ -4355,7 +4445,11 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
                            [ignore](const float* from, const float* to, float* at,
                                     float* normal) {
                                ++rays;
-                               return groundray::CastTouch(from, to, ignore, at, normal);
+                               int surface = -1;
+                               return NearerHard(
+                                   from, to, ignore, groundray::kSolidFlag,
+                                   groundray::CastTouch(from, to, ignore, at, normal), at,
+                                   normal, &surface, &hard);
                            });
         contact[side] = hands[side].contact();
     }
@@ -4384,6 +4478,12 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
             released[0] = hands[0].released();
             released[1] = hands[1].released();
         }
+        if (hard.Any()) {
+            char text[512];
+            hard.Text(text, sizeof(text));
+            Log("touch: second ray, things without flag 0x2: %s", text);
+            hard = HardSeen();
+        }
         rays = images = 0;
         micros = slowest = 0.0;
         logTick = now;
@@ -4403,11 +4503,20 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
     static unsigned released[bladetouch::Blade::kWhys] = {}, missed = 0;
     static float most = 0.0f, mostTurn = 0.0f;
     static double micros = 0.0, slowest = 0.0;
+    static unsigned byRay = 0, kept = 0, crossed = 0;
+    static HardSeen hard;
+    // sparks.txt: where it touches (ContactSparks.h). The last pose and correction, to tell
+    // how fast a place of the sword moves.
+    static contactsparks::Stream stream;
+    static float lastPose[16] = {};
+    static bladetouch::Correction lastFix;
+    static bool lastKnown = false;
     std::lock_guard lock(mutex);
     if (!g_physicalSword.load(std::memory_order_relaxed)) {
         blade = bladetouch::Blade();
         std::memset(released, 0, sizeof(released));
-        missed = 0;
+        missed = byRay = kept = crossed = 0;
+        lastKnown = false;
         std::lock_guard shared(g_swordTouchMutex);
         g_swordContact = bladetouch::Contact();
         g_swordContactTick = 0;
@@ -4438,19 +4547,99 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
     anchor[1] = centre[13] - (size > 0.1f ? centre[5] / size * 18.0f : 0.0f);
     anchor[2] = centre[14] - 25.0f;
     const uint32_t mask = g_swordMask.load(std::memory_order_relaxed);
+    // Where each hit was, and its surface: for the sparks of the plane that it gave.
+    struct Hit {
+        float at[3];
+        int surface;
+    };
+    static Hit hits[48];
+    int hitCount = 0;
     blade.Update(anchor, pose, shape, active, dt,
                  g_swordTurnLength.load(std::memory_order_relaxed),
-                 [ignore, mask](const float* from, const float* to, float* at, float* normal) {
+                 [ignore, mask, &hitCount](const float* from, const float* to, float* at,
+                                           float* normal) {
                      ++rays;
                      int surface = -1;
-                     const bool hit =
-                         groundray::CastSolid(from, to, ignore, mask, at, normal, &surface);
+                     const bool hit = NearerHard(
+                         from, to, ignore, mask,
+                         groundray::CastSolid(from, to, ignore, mask, at, normal, &surface), at,
+                         normal, &surface, &hard);
                      if (hit) {
                          const bool named = surface >= 0 && surface < nativedrop::kSurfaceCount;
                          ++met[named ? surface : nativedrop::kSurfaceCount];
+                         if (hitCount < 48) {
+                             std::memcpy(hits[hitCount].at, at, sizeof(hits[0].at));
+                             hits[hitCount++].surface = surface;
+                         }
                      }
                      return hit;
                  });
+    // sparks.txt: the first place that it touches gives a burst as it comes, and a stream
+    // as it slides along.
+    {
+        // The second image of a stereo pair has the same pose: speeds are from the last pose
+        // that differs, and stay as they were in between.
+        static float speedTime = 0.0f, lastImpact = 0.0f, lastSlide[3] = {};
+        bool moved = !lastKnown;
+        for (int k = 0; k < 16 && !moved; ++k) {
+            moved = std::fabs(pose[k] - lastPose[k]) > 1.0e-4f;
+        }
+        speedTime += dt > 0.0f && dt <= 0.5f ? dt : 0.0f;
+        contactsparks::Touch touch;
+        const bladetouch::Contact& contact = blade.contact();
+        if (blockhit::ContactSparks() && active && contact.count > 0 && lastKnown &&
+            speedTime > 0.0f && speedTime <= 0.5f) {
+            const bladetouch::Plane& plane = contact.planes[0];
+            float player[3], was[3], pivot[3], wasPivot[3], drawn[3], wasDrawn[3];
+            bladetouch::ToWorld(plane.local, pose, player);
+            bladetouch::ToWorld(plane.local, lastPose, was);
+            bladetouch::ToWorld(shape.local[bladetouch::kHand], pose, pivot);
+            bladetouch::ToWorld(shape.local[bladetouch::kHand], lastPose, wasPivot);
+            bladetouch::Place(blade.correction(), pivot, player, drawn);
+            bladetouch::Place(lastFix, wasPivot, was, wasDrawn);
+            if (moved) {
+                float into = 0.0f, along = 0.0f;
+                float slide[3];
+                for (int k = 0; k < 3; ++k) {
+                    into -= (player[k] - was[k]) / speedTime * plane.out[k];
+                    slide[k] = (drawn[k] - wasDrawn[k]) / speedTime;
+                    along += slide[k] * plane.out[k];
+                }
+                lastImpact = std::fmax(0.0f, into);
+                for (int k = 0; k < 3; ++k) {
+                    lastSlide[k] = slide[k] - along * plane.out[k];
+                }
+            }
+            touch.on = true;
+            std::memcpy(touch.at, plane.at, sizeof(touch.at));
+            std::memcpy(touch.out, plane.out, sizeof(touch.out));
+            touch.impact = lastImpact;
+            std::memcpy(touch.slide, lastSlide, sizeof(touch.slide));
+            float nearest = 1.0f;  // cm
+            for (int i = 0; i < hitCount; ++i) {
+                const float d = bladetouch::Distance(hits[i].at, plane.at);
+                if (d < nearest) {
+                    nearest = d;
+                    touch.surface = hits[i].surface;
+                }
+            }
+        }
+        contactsparks::Made made;
+        if (stream.Update(touch, dt, &made)) {
+            blockhit::Contact(&made.burst, touch.surface, false);
+            if (g_touchHaptics.load(std::memory_order_relaxed)) {
+                xr::TickPulse(made.tick);
+            }
+        } else if (touch.on) {
+            blockhit::Contact(nullptr, touch.surface, false);
+        }
+        if (moved || !active) {
+            std::memcpy(lastPose, pose, sizeof(lastPose));
+            lastFix = blade.correction();
+            speedTime = 0.0f;
+        }
+        lastKnown = active;
+    }
     {
         std::lock_guard shared(g_swordTouchMutex);
         g_swordContact = blade.contact();
@@ -4488,15 +4677,29 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
             }
             Log("swordtouch: touching in %u of %u images, up to %.1f cm and %.0f deg from the "
                 "player's sword, %d planes now; let go %u far, %u turned, %u round, %u in a "
-                "corner%s; %u between the points not found; %.1f rays and %.0f us an image, "
-                "%.0f us at most; met %s (flags 0x%X, turn length %.0f cm)",
+                "corner (the player's in the open), %u again from the shoulder%s; kept in the "
+                "world in %u images while the player's was in it; between the points %u not "
+                "found, %u held by the ray along the blade, %u waited with its line in "
+                "something; %.1f rays and %.0f us an image, %.0f us at most; met %s (flags "
+                "0x%X, turn length %.0f cm)",
                 touched, images, most, mostTurn * 57.2957795f, blade.contact().count, let[0],
-                let[1], let[2], let[3], blade.through() ? ", still in it" : "",
-                blade.missed() - missed, static_cast<double>(rays) / images, micros / images,
-                slowest, used ? surfaces : "nothing", mask,
+                let[1], let[2], let[3], let[bladetouch::Blade::kAgain],
+                blade.through() ? ", still in it" : "", blade.kept() - kept,
+                blade.missed() - missed, blade.byRay() - byRay, blade.crossed() - crossed,
+                static_cast<double>(rays) / images, micros / images, slowest,
+                used ? surfaces : "nothing", mask,
                 g_swordTurnLength.load(std::memory_order_relaxed));
         }
+        if (hard.Any()) {
+            char text[512];
+            hard.Text(text, sizeof(text));
+            Log("swordtouch: second ray, things without flag 0x%X: %s", mask, text);
+            hard = HardSeen();
+        }
         missed = blade.missed();
+        byRay = blade.byRay();
+        kept = blade.kept();
+        crossed = blade.crossed();
         std::memset(met, 0, sizeof(met));
         rays = images = touched = 0;
         most = mostTurn = 0.0f;
@@ -5806,6 +6009,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         realhit::Update(jinKnown ? jin : 0, ignore,
                         g_leftOnHilt.load(std::memory_order_relaxed) &&
                             g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
+        blockhit::LogSparks();
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
         {
@@ -5908,12 +6112,19 @@ void OnSetPose(SafetyHookContext& ctx) {
                                                                  : 0.6f;
                 burst.seed = met.number;
             }
+            // sparks.txt: and where the blade met something solid. The newest two at once.
+            sparks::Burst all[3], two[2];
+            float ages[3], twoAges[2];
+            all[0] = burst;
+            ages[0] = burst.power > 0.0f ? age : -1.0f;
+            blockhit::ContactBursts(all + 1, ages + 1);
+            sparks::Newest(all, ages, 3, two, twoAges);
             static std::mutex sparksMutex;
             static sparks::ForPair forPair;
             std::lock_guard sparksLock(sparksMutex);
-            forPair.Update(rendered.pair, burst, age);
-            sparks::Project(forPair.burst(), forPair.age(), t_pose, tangents[0], tangents[1],
-                            &rendered.sparks);
+            forPair.Update(rendered.pair, two[0], twoAges[0], two[1], twoAges[1]);
+            sparks::Project(forPair.burst(), forPair.age(), forPair.older(), forPair.olderAge(),
+                            t_pose, tangents[0], tangents[1], &rendered.sparks);
         }
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
@@ -7677,6 +7888,9 @@ void ControlThread() {
         g_blockEffects.store(GetFileAttributesW((g_dir + L"no_block_effects.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES,
                              std::memory_order_relaxed);
+        // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
+        blockhit::SetContactSparks(GetFileAttributesW((g_dir + L"sparks.txt").c_str()) !=
+                                   INVALID_FILE_ATTRIBUTES);
         // window_sparks.txt: the sparks are in the window too, for recordings.
         capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
                                  INVALID_FILE_ATTRIBUTES);

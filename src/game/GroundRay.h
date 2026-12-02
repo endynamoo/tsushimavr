@@ -43,6 +43,7 @@ struct BladeHit {
     float at[3] = {};
     float normal[3] = {};
     uintptr_t part = 0;
+    int surface = -1;  // its surface type (NativeDrop.h), or -1 if it is not known
 };
 bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out);
 // The same, and also what others than Jin carry: shields, for example.
@@ -57,5 +58,17 @@ bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintp
 inline constexpr uint32_t kSolidFlag = 0x2;
 bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
                float at[3], float normal[3], int* surface);
+
+// What the rays above go through, as metal ornaments (RE-NOTES.md): things with none of
+// `mask`'s flags, nor grass's (0x200) or water's (0x4), and not people, horses, Jin or what
+// anybody carries. Only one of a hard material (contactsparks::Hard) is met: up to two others
+// on the way are gone through, and told in `passed` for the log.
+struct Passed {
+    int count = 0;
+    int surface[2] = {-1, -1};
+    int64_t flags[2] = {-1, -1};  // -1: not known
+};
+bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
+              float at[3], float normal[3], int* surface, int64_t* flags, Passed* passed);
 
 }  // namespace tsv::groundray

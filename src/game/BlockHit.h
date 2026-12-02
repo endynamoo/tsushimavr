@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "game/BladeBlock.h"
+#include "render/SparkMath.h"
 
 namespace tsv::blockhit {
 
@@ -93,5 +94,17 @@ void WindowChanged(uintptr_t weapon, bool open);
 // Any thread: the drawn sword left Jin's hand (`why` must stay valid: a literal). Within
 // 1 s of a guard, the camera update logs a "parry slip:" line.
 void NoteSwordLeft(const char* why);
+// sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h), without a
+// push or a clash: the world, where the drawn sword stops (physical_sword.txt), and the
+// armour of people it cuts.
+void SetContactSparks(bool on);
+bool ContactSparks();
+// Any thread. What the blade met, with the game's surface type (-1 if not known), for the
+// log; `burst` is the sparks made there, or null for none. `person`: a part of somebody.
+void Contact(const sparks::Burst* burst, int surface, bool person);
+// The newest two bursts of Contact, newest first, and their ages (s). Returns how many.
+int ContactBursts(sparks::Burst out[2], float age[2]);
+// The camera update: once a second, logs what the blade met and the sparks that it made.
+void LogSparks();
 
 }  // namespace tsv::blockhit

@@ -78,6 +78,7 @@ $names = @(
     'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
+    'sparks.txt',
     'anchors.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
     'no_touch_haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',

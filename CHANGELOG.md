@@ -6,6 +6,41 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 21: the world is solid, and sparks (not tested in the headset)
+
+- **The drawn sword never lets go into the world** (`physical_sword.txt`, `BladeTouch.h`):
+  in bout 21 it went into a tree 4 times in 9 s. A fast swing went on more than 60 cm past
+  where the sword stopped, and the sword let go and went through. Now everything it stops at
+  is the world (people, animals and what anybody carries are left out by its rays), and it
+  only lets go when the player's sword is out in the open again. Held where the arm could
+  not reach (100 cm from the shoulder) or turned more than 138 degrees, it starts again from
+  the shoulder, on the near side.
+- **Its line between the points stays out too**: at the tree, a ray along the blade found
+  the trunk up to 180 times a second where the sweep of the points did not (it was already
+  in it, or the thing has one side). The surface that the ray met now keeps the blade out,
+  and if its line is still in something, it stays where it was free. The `swordtouch` line
+  counts both, and the images it was kept in the world.
+- **Sparks where the blade meets anything solid** (`sparks.txt`, on while it is there,
+  `ContactSparks.h`): where the drawn sword touches the world, one burst as it comes in at
+  40 cm/s or more, and a stream (about 12 a second) as it slides along, with a small tick in
+  the right controller. Stone, metal, rock and tile spark most, wood less, the ground least.
+  Nothing from water, bodies, cloth, leather, leaves or what has no surface type.
+  Unspecified surfaces do spark, for now. Two bursts show at once, so a stream does not
+  flicker. The world's sparks need `physical_sword.txt`.
+- **Armour sparks, flesh does not**: when a swing meets a person, the surface type of the
+  part it met decides (stone, metal, rock, tile: sparks; Body: none), once in 0.1 s each.
+  Enemies' weapons and shields already spark as guards. Which surface types people's
+  armour has is not known yet: the `sparks:` line, once a second, counts what the blade met
+  by surface type for the world and for people, and how many of them sparked.
+- **Metal stops the hands** (`hand_touch.txt`), and the sword: a second ray looks for what
+  the first one goes through, things without the flag 0x2 (nor grass's 0x200 or water's
+  0x4, nor people, horses or what anybody carries), and stops only at a hard material
+  (stone, metal, ice, bamboo, wood, tile, rock). Not grass, cloth or unspecified surfaces.
+  `touch:` and `swordtouch:` lines once a second say what it met, with its flags.
+- New offline checks: `contact_sparks_selftest`, two bursts at once in `sparks_selftest`, and
+  in `blade_touch_selftest` a fast swing 92 degrees into a wall, a push far into one, and a
+  thing with one side.
+
 ### The bow after bouts 21 and 22 (not tested in the headset)
 
 - **The grips take the bow with the sword out** (bout 22: the owner had the katana drawn,

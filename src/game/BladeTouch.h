@@ -14,7 +14,10 @@
 //
 // What it must not stop at (people, horses, what anybody carries, grass, water, invisible
 // walls) is left out by the ray (groundray::CastSolid), and when it is on at all by the
-// caller (finishers, climbs and rolls, the draw and the sheathe).
+// caller (finishers, climbs and rolls, the draw and the sheathe). So all that it meets is the
+// world, and it never lets go into it: it lets go when the player's sword is far from it
+// only if the player's sword is out in the open again. Held where the arm could not reach,
+// or turned very far, it starts again from the shoulder, on the near side.
 
 #include <cmath>
 #include <cstring>
@@ -33,8 +36,12 @@ inline constexpr int kExtra = 4;           // places between the points, kept wh
 inline constexpr float kInto = 2.0f;       // cm past where a ray along the blade meets it
 inline constexpr float kFast = 4.0f;       // cm of the blade's middle in one update
 inline constexpr float kAhead = 8.0f;      // cm that a ray goes past its point
-inline constexpr float kMost = 60.0f;      // cm of any point from the player's: lets go
-inline constexpr float kMostTurn = 1.2f;   // rad (69 deg) from the player's: lets go
+inline constexpr float kMost = 60.0f;      // cm of any point from the player's: lets go,
+inline constexpr float kMostTurn = 1.2f;   // rad (69 deg): too, if the player's is in the open
+inline constexpr float kReach = 100.0f;    // cm of the drawn hand from the shoulder, or
+inline constexpr float kHoldTurn = 2.4f;    // rad (138 deg): held in the world up to here, and
+                                            // then it starts again from the shoulder
+inline constexpr float kCrossed = 1.0f;     // cm of the blade's line past what it meets
 inline constexpr float kRound = 15.0f;     // cm: it may be behind something thin
 inline constexpr float kFade = 0.12f;      // s to glide back after letting go
 inline constexpr float kJump = 100.0f;     // cm of the hand in one update: a teleport
@@ -197,6 +204,7 @@ struct Contact {
 // Something that a ray along the blade met, between the points.
 struct Spot {
     float at[3] = {};
+    float out[3] = {};  // the way its surface faces
     float way = 1.0f;  // 1: toward the tip from the hand, -1: toward the pommel
     float z = 0.0f;    // along the sword
 };
@@ -260,7 +268,7 @@ inline Correction Apply(const Contact& contact, const float sword[16], const Sha
     Correction out = Solve(sword, shape, contact.planes, contact.count, contact.extra,
                            turnLength);
     const float size = std::sqrt(Dot(out.move, out.move));
-    if (!(size <= 2.0f * kMost) || !(Angle(out) <= 2.0f * kMostTurn)) {  // not a number, too
+    if (!(size <= 4.0f * kReach) || !(Angle(out) <= kHoldTurn + 0.6f)) {  // not a number
         return Correction();
     }
     return out;
@@ -275,8 +283,17 @@ public:
     float pushed() const { return size_; }  // cm the furthest point is from the player's
     unsigned released() const { return released_; }
     unsigned missed() const { return missed_; }  // between the points, and not found
-    // Why it let go: too far, turned too far, round something, or held in a corner too far.
-    enum { kFar, kTurned, kRoundIt, kCorner, kWhys };
+    // Between the points, where only the ray along the blade found it: its own surface holds.
+    unsigned byRay() const { return byRay_; }
+    // Updates when the player's sword was far, or turned far, and was kept in the world
+    // because the player's was still in something.
+    unsigned kept() const { return kept_; }
+    // Updates when the line of the blade was in something, and it stayed where it was free.
+    unsigned crossed() const { return crossed_; }
+    // Why it let go: too far, turned too far, round something, or held in a corner too far,
+    // all with the player's sword in the open; or so far in that it started again from the
+    // shoulder.
+    enum { kFar, kTurned, kRoundIt, kCorner, kAgain, kWhys };
     unsigned letGo(int why) const { return why >= 0 && why < kWhys ? why_[why] : 0; }
 
     // `sword` is the player's (the game's matrix, in the world). `cast(from, to, at, out)`
@@ -300,6 +317,9 @@ public:
             Blade fresh;  // the counts only count up, for the log
             fresh.released_ = released_;
             fresh.missed_ = missed_;
+            fresh.byRay_ = byRay_;
+            fresh.kept_ = kept_;
+            fresh.crossed_ = crossed_;
             std::memcpy(fresh.why_, why_, sizeof(why_));
             *this = fresh;
             return;
@@ -337,6 +357,7 @@ public:
             }
             through_ = false;
         }
+        const bool begun = started_;  // free_ is a place of the sword, not the shoulder
         if (!started_) {
             started_ = true;
             for (int i = 0; i < kPoints; ++i) {
@@ -393,9 +414,16 @@ public:
                 float local[3], from[3], here[3], radius = 0.0f;
                 Between(shape, spots[a].z, now, local, from, here, &radius);
                 Plane plane;
-                if (Add(from, here, local, radius, ahead, round, cast, &plane)) {
+                const bool swept = Add(from, here, local, radius, ahead, round, cast, &plane);
+                // Not found on the way there: it was already in it there, or the thing has
+                // only one side. The surface that the ray along the blade met in this update
+                // keeps it out (a plane has no end, so not one from an earlier update).
+                const bool byRay = !swept && a >= extraCount_ &&
+                                   ByRay(spots[a], local, here, radius, &plane);
+                if (swept || byRay) {
                     planes[count++] = plane;
                     open = false;
+                    byRay_ += byRay && round == 0 ? 1 : 0;
                     bool known = false;
                     for (int e = 0; e < keptCount; ++e) {
                         known = known || Distance(kept[e].at, spots[a].at) < 1.0f;
@@ -416,18 +444,36 @@ public:
             for (int i = 0; i < kPoints; ++i) {
                 float at[3], out[3];
                 if (cast(free_[i], now[i], at, out)) {
-                    Hold(points);
+                    Hold(anchor, sword, shape, points, cast);
                     return;
                 }
             }
         }
+        // Nor may the blade's line between the points be in anything.
+        if (begun && (Crossed(now, kTip, cast) || Crossed(now, 0, cast))) {
+            ++crossed_;
+            Hold(anchor, sword, shape, points, cast);
+            return;
+        }
         const float size = Size(points, now);
-        const int why = size > kMost                ? kFar
-                        : Angle(fix) > kMostTurn    ? kTurned
-                        : size > kRound && Clear(anchor, sword, shape, points, now, kept,
-                                                 keptCount, cast)
-                            ? kRoundIt
-                            : -1;
+        if (Distance(now[kHand], anchor) <= kReach && Angle(fix) <= kHoldTurn) {
+            again_ = false;  // where it can be held again
+        }
+        int why = -1;
+        if (size > kMost || Angle(fix) > kMostTurn) {
+            if (Clear(anchor, sword, shape, points, now, kept, keptCount, cast)) {
+                why = size > kMost ? kFar : kTurned;
+            } else if (begun && !again_ &&
+                       (Distance(now[kHand], anchor) > kReach || Angle(fix) > kHoldTurn)) {
+                Again();
+                return;
+            } else {
+                ++kept_;
+            }
+        } else if (size > kRound &&
+                   Clear(anchor, sword, shape, points, now, kept, keptCount, cast)) {
+            why = kRoundIt;
+        }
         if (why >= 0) {
             ++why_[why];
             Release(points, fix, size);
@@ -448,7 +494,7 @@ private:
     template <typename Cast>
     static bool Along(const float line[kPoints][3], const Shape& shape, int end, Cast cast,
                       Spot* spot) {
-        float to[3], out[3];
+        float to[3];
         const float length = Distance(line[kHand], line[end]);
         if (!(length > 0.1f)) {
             return false;
@@ -456,7 +502,7 @@ private:
         for (int k = 0; k < 3; ++k) {
             to[k] = line[end][k] + (line[end][k] - line[kHand][k]) / length * shape.radius[end];
         }
-        if (!cast(line[kHand], to, spot->at, out) ||
+        if (!cast(line[kHand], to, spot->at, spot->out) ||
             !std::isfinite(spot->at[0] + spot->at[1] + spot->at[2])) {
             return false;
         }
@@ -537,6 +583,37 @@ private:
         return true;
     }
 
+    // A plane from what a ray along the blade met, for the place `local` (now at `here`), if
+    // that place is not out of it already.
+    static bool ByRay(const Spot& spot, const float local[3], const float here[3], float radius,
+                      Plane* plane) {
+        const float size = std::sqrt(Dot(spot.out, spot.out));
+        if (!std::isfinite(size + spot.at[0] + spot.at[1] + spot.at[2]) ||
+            !(std::fabs(size - 1.0f) < 0.05f)) {
+            return false;
+        }
+        const float gap[3] = {here[0] - spot.at[0], here[1] - spot.at[1], here[2] - spot.at[2]};
+        if (!(Dot(gap, spot.out) < radius - 0.05f)) {
+            return false;
+        }
+        std::memcpy(plane->local, local, sizeof(plane->local));
+        plane->radius = radius;
+        std::memcpy(plane->at, spot.at, sizeof(plane->at));
+        std::memcpy(plane->out, spot.out, sizeof(plane->out));
+        return true;
+    }
+
+    // The blade's line from the hand to `end` goes into something, more than kCrossed short
+    // of its end.
+    template <typename Cast>
+    static bool Crossed(const float line[kPoints][3], int end, Cast cast) {
+        float at[3], out[3];
+        const float length = Distance(line[kHand], line[end]);
+        return length > 0.1f && cast(line[kHand], line[end], at, out) &&
+               std::isfinite(at[0] + at[1] + at[2]) &&
+               Distance(line[kHand], at) < length - kCrossed;
+    }
+
     // The player's sword is round something (as a hand round a post): nothing between the
     // shoulder and the player's hand, or along the player's sword, or between any place of
     // the drawn sword and the same place of the player's.
@@ -583,8 +660,19 @@ private:
         Finish(0, nullptr, Correction(), 0.0f);
     }
 
+    // So far in the world that it starts again from the shoulder: it is found on the near
+    // side of what it is in, and glides there from where it was.
+    void Again() {
+        ++why_[kAgain];
+        LetGo();
+        started_ = false;
+        again_ = true;
+        Finish(0, nullptr, Correction(), 0.0f);
+    }
+
     void LetGo() {
         extraCount_ = 0;
+        again_ = false;
         for (int k = 0; k < 3; ++k) {
             glide_.turn[k] += correction_.turn[k];
             glide_.move[k] += correction_.move[k];
@@ -595,7 +683,9 @@ private:
     }
 
     // In a tight corner: it stays where it was free, turned only as far as its line.
-    void Hold(const float points[kPoints][3]) {
+    template <typename Cast>
+    void Hold(const float anchor[3], const float sword[16], const Shape& shape,
+              const float points[kPoints][3], Cast cast) {
         Correction fix;
         float want[3], was[3];
         for (int k = 0; k < 3; ++k) {
@@ -624,9 +714,17 @@ private:
         }
         const float size = Size(points, now);
         if (!(size <= kMost) || !(Angle(fix) <= kMostTurn)) {
-            ++why_[kCorner];
-            Release(points, fix, size);
-            return;
+            if (Clear(anchor, sword, shape, points, now, nullptr, 0, cast)) {
+                ++why_[kCorner];
+                Release(points, fix, size);
+                return;
+            }
+            if (!again_ &&
+                (!(Distance(now[kHand], anchor) <= kReach) || !(Angle(fix) <= kHoldTurn))) {
+                Again();
+                return;
+            }
+            ++kept_;
         }
         Finish(0, nullptr, fix, size);
         for (int k = 0; k < 3; ++k) {
@@ -661,6 +759,7 @@ private:
     bool started_ = false;
     bool touching_ = false;
     bool through_ = false;  // let go, and not out yet
+    bool again_ = false;    // started again from the shoulder, and not yet within reach
     float last_[kPoints][3] = {};  // the player's sword
     float own_ = 0.0f;             // how far that moved
     float free_[kPoints][3] = {};
@@ -672,6 +771,9 @@ private:
     int extraCount_ = 0;
     unsigned released_ = 0;
     unsigned missed_ = 0;
+    unsigned byRay_ = 0;
+    unsigned kept_ = 0;
+    unsigned crossed_ = 0;
     unsigned why_[kWhys] = {};
 };
 

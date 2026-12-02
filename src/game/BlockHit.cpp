@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -13,6 +14,8 @@
 #include "common/Log.h"
 #include "game/AnimalKind.h"
 #include "game/BladeBlock.h"
+#include "game/ContactSparks.h"
+#include "game/NativeDrop.h"
 #include "game/Recoil.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -1067,6 +1070,114 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
             Land(&weapon, owner, now);
         }
     }
+}
+
+namespace {
+
+// sparks.txt
+std::atomic<bool> g_contactSparks{false};
+std::mutex g_contactMutex;
+sparks::Burst g_contactBurst[2];  // the newest first
+double g_contactTime[2] = {-1.0, -1.0};
+// What the blade met since the last log, and how many sparks: [0] the world, [1] people.
+constexpr int kKinds = nativedrop::kSurfaceCount + 1;  // the last: not known
+unsigned g_contactMet[2][kKinds] = {};
+unsigned g_contactMade[2][kKinds] = {};
+double g_contactLog = 0.0;
+
+double Seconds() {
+    static const double frequency = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart);
+    }();
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    return static_cast<double>(time.QuadPart) / frequency;
+}
+
+}  // namespace
+
+void SetContactSparks(bool on) {
+    if (g_contactSparks.exchange(on) != on) {
+        Log("sparks: where the blade meets solid things (sparks.txt): %s%s", on ? "ON" : "off",
+            on ? "; the world only where the sword stops (physical_sword.txt)" : "");
+    }
+}
+
+bool ContactSparks() { return g_contactSparks.load(std::memory_order_relaxed); }
+
+void Contact(const sparks::Burst* burst, int surface, bool person) {
+    const int kind = surface >= 0 && surface < nativedrop::kSurfaceCount
+                         ? surface
+                         : nativedrop::kSurfaceCount;
+    std::lock_guard lock(g_contactMutex);
+    ++g_contactMet[person ? 1 : 0][kind];
+    if (!burst) {
+        return;
+    }
+    ++g_contactMade[person ? 1 : 0][kind];
+    g_contactBurst[1] = g_contactBurst[0];
+    g_contactTime[1] = g_contactTime[0];
+    g_contactBurst[0] = *burst;
+    g_contactTime[0] = Seconds();
+}
+
+int ContactBursts(sparks::Burst out[2], float age[2]) {
+    std::lock_guard lock(g_contactMutex);
+    const double now = Seconds();
+    int count = 0;
+    for (int i = 0; i < 2; ++i) {
+        out[i] = sparks::Burst();
+        age[i] = -1.0f;
+        if (g_contactTime[i] >= 0.0) {
+            out[i] = g_contactBurst[i];
+            age[i] = static_cast<float>(now - g_contactTime[i]);
+            ++count;
+        }
+    }
+    return count;
+}
+
+void LogSparks() {
+    char text[2][512] = {};
+    unsigned made[2] = {}, met[2] = {};
+    {
+        std::lock_guard lock(g_contactMutex);
+        const double now = Seconds();
+        if (now - g_contactLog < 1.0) {
+            return;
+        }
+        g_contactLog = now;
+        for (int side = 0; side < 2; ++side) {
+            size_t used = 0;
+            for (int i = 0; i < kKinds && used + 60 < sizeof(text[side]); ++i) {
+                if (g_contactMet[side][i] == 0) {
+                    continue;
+                }
+                const int surface = i < nativedrop::kSurfaceCount ? i : -1;
+                used += std::snprintf(text[side] + used, sizeof(text[side]) - used,
+                                      "%s%s (%s) %u of %u", used ? ", " : "",
+                                      nativedrop::SurfaceName(surface),
+                                      side == 1 ? (contactsparks::Armour(surface) ? "armour"
+                                                                                  : "no sparks")
+                                                : contactsparks::KindName(
+                                                      contactsparks::KindOf(surface)),
+                                      g_contactMade[side][i], g_contactMet[side][i]);
+                made[side] += g_contactMade[side][i];
+                met[side] += g_contactMet[side][i];
+            }
+        }
+        std::memset(g_contactMet, 0, sizeof(g_contactMet));
+        std::memset(g_contactMade, 0, sizeof(g_contactMade));
+    }
+    if (met[0] + met[1] == 0) {
+        return;
+    }
+    Log("sparks: %u bursts in the last second%s; the world (sparks of images touching): %s; "
+        "people (sparks of cuts and touches): %s",
+        made[0] + made[1], ContactSparks() ? "" : " (sparks.txt is off, only counted)",
+        met[0] ? text[0] : "nothing", met[1] ? text[1] : "nothing");
 }
 
 }  // namespace tsv::blockhit

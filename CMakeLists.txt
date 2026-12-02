@@ -383,6 +383,17 @@ set_target_properties(blade_touch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the sparks where the blade meets solid things (sparks.txt). Run:
+#   build\bin\contact_sparks_selftest.exe
+add_executable(contact_sparks_selftest tests/contact_sparks_selftest.cpp)
+target_include_directories(contact_sparks_selftest PRIVATE src)
+target_compile_options(contact_sparks_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(contact_sparks_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for fingers that bend round things. Run:
 #   build\bin\finger_pose_selftest.exe
 add_executable(finger_pose_selftest tests/finger_pose_selftest.cpp)

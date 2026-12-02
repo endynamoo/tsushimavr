@@ -808,6 +808,35 @@ past them, once for each of the 32 object flags. It left out Jin and what he car
 - The rocks and carriages with the empty air round them were not found again, so they are
   not measured.
 
+## The sword at a tree, and what the rays leave out (2026-12-02, bout 21)
+
+- **A tree that the drawn sword met** gave surface types Wood (7) and Unspecified (0) with
+  flag 0x2: Wood 1,899 and Unspecified 397 hits in 9 s [live]. The ground near it gave Grass
+  (10) and Dirt (9) [live]. So Unspecified is not only invisible things: some parts of a
+  tree have it. Which parts is not known.
+- **Why the sword went in** [live]: in those 9 s it let go 4 times because a point was more
+  than 60 cm from the player's sword (the swing went on past the trunk), then went through
+  until the player's sword was out ("still in it"). And in 3 s a ray along the blade found
+  the trunk 267 times where the sweep of the point at that place did not ("between the points
+  not found": 52, 35 and 180), while it met Unspecified 86, 50 and 260 times. A ray that
+  starts inside a shape, or meets the back of a shape with one side, finds nothing, so the
+  blade's line was probably already in the tree there. The video shows the blade across the
+  trunk [screen].
+- **Ornaments that hands go through:** the test of 2026-12-01 cast once for each of the 32
+  flags, so it could only find things that have at least one flag. Something with flags 0
+  is let through by none of those filters [static]. The mod's second ray now lets through
+  everything without 0x2, 0x200 or 0x4 that is not a person, a horse or carried, and logs
+  the flags and surface type of what it meets. Whether the game's ray asks the filter about
+  things with flags 0 at all, and whether the ornaments have a collision shape, is not
+  known.
+- **The ray's `object` is probably the filter's entry**: both have their collision part at
+  `+0x10`, whose `+0x10` is the owner (`OwnerOf` in GroundRay.cpp, `CharacterIn` in
+  RealHit.cpp), and both start with the pointer to the data that has the flags at `+0x68`
+  and, for `SurfaceOf`, the surface type at `+0xA0` [static]. The mod still only reads the
+  flags of an entry that its own filter was given, so this is not relied on.
+- **People's armour:** the surface types of the parts of a person that a swing meets are
+  not known. Bodies (8) are expected for flesh. The `sparks:` line counts them.
+
 ## Real hits (2026-12-01)
 
 [static], [live] and [screen] are as in "Rays". Two recordings of button fights only read

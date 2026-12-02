@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/ContactSparks.h"
 
 namespace tsv::groundray {
 namespace {
@@ -152,6 +153,52 @@ bool OnTouchFilter(const TouchFilter* filter, uintptr_t entry) {
            !(body && At(body + 0x40) == filter->ignore);
 }
 
+// The filter of CastHard: what the hands' filter leaves out for lack of a flag. It notes the
+// entries that it lets through, so that the flags of the one that is met can be told.
+constexpr uint32_t kGrassFlag = 0x200;
+constexpr uint32_t kWaterFlag = 0x4;
+
+struct HardFilter {
+    uint32_t mask;
+    uintptr_t ignore;
+    mutable int count = 0;
+    mutable uintptr_t entry[16] = {};
+    mutable uint32_t flags[16] = {};
+};
+
+bool OnHardFilter(const HardFilter* filter, uintptr_t entry) {
+    const uintptr_t data = At(entry);
+    if (!data) {
+        return false;
+    }
+    const uint32_t flags = *reinterpret_cast<const uint32_t*>(data + kFlags);
+    if (flags & (filter->mask | kGrassFlag | kWaterFlag)) {
+        return false;
+    }
+    const uintptr_t owner = OwnerOf(entry);
+    if (owner) {
+        const uintptr_t vtable = At(owner);
+        if (vtable == g_base + kCarriedVtable) {
+            return false;
+        }
+        for (const uintptr_t pawn : kPawnVtables) {
+            if (vtable == g_base + pawn) {
+                return false;
+            }
+        }
+        const uintptr_t body = At(owner + 0x328);
+        if (owner == filter->ignore || (body && At(body + 0x40) == filter->ignore)) {
+            return false;
+        }
+    }
+    if (filter->count < 16) {
+        filter->entry[filter->count] = entry;
+        filter->flags[filter->count] = flags;
+        ++filter->count;
+    }
+    return true;
+}
+
 }  // namespace
 
 void Install(uintptr_t base) {
@@ -265,7 +312,7 @@ bool CanCast() {
 namespace {
 
 bool CastAt(const float from[3], const float to[3], uintptr_t ignore, float at[3],
-            float normal[3], void** object, uintptr_t jin) {
+            float normal[3], void** object, uintptr_t jin, int* surface = nullptr) {
     if (!CanCast() || !ignore) {
         return false;
     }
@@ -281,11 +328,21 @@ bool CastAt(const float from[3], const float to[3], uintptr_t ignore, float at[3
     const TouchFilter data{kTouchFlag, ignore, jin};
     const Filter filter{reinterpret_cast<uintptr_t>(&OnTouchFilter),
                         reinterpret_cast<uintptr_t>(&data)};
+    void* met = nullptr;
+    int part = -1;
     t_ours = true;
     const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
-        reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, object,
-        nullptr, nullptr);
+        reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, &met,
+        &part, nullptr);
+    if (surface) {
+        *surface = found && met && g_surfaces.load(std::memory_order_relaxed)
+                       ? reinterpret_cast<SurfaceFn>(g_base + kSurface)(met, part, hit)
+                       : -1;
+    }
     t_ours = false;
+    if (object) {
+        *object = met;
+    }
     std::memcpy(at, hit, 3 * sizeof(float));
     std::memcpy(normal, direction, 3 * sizeof(float));
     return found;
@@ -364,11 +421,82 @@ bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintp
                  BladeHit* out) {
     *out = {};
     void* object = nullptr;
-    if (!CastAt(from, to, ignore, out->at, out->normal, &object, jin)) {
+    if (!CastAt(from, to, ignore, out->at, out->normal, &object, jin, &out->surface)) {
         return false;
     }
     out->part = reinterpret_cast<uintptr_t>(object);
     return true;
+}
+
+bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
+              float at[3], float normal[3], int* surface, int64_t* flags, Passed* passed) {
+    *surface = -1;
+    *flags = -1;
+    *passed = {};
+    // Without surface types nothing can be told apart, so nothing is met.
+    if (!CanCast() || !ignore || !g_surfaces.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    float start[3];
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(from[i]) || !std::isfinite(to[i])) {
+            return false;
+        }
+        start[i] = from[i];
+    }
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        HardFilter data{mask, ignore};
+        const Filter filter{reinterpret_cast<uintptr_t>(&OnHardFilter),
+                            reinterpret_cast<uintptr_t>(&data)};
+        alignas(16) const float begin[4] = {start[0], start[1], start[2], 1.0f};
+        alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
+        alignas(16) float hit[4]{};
+        alignas(16) float direction[4]{};
+        void* object = nullptr;
+        int part = -1;
+        t_ours = true;
+        const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+            reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction,
+            &object, &part, nullptr);
+        const int type = found && object
+                             ? reinterpret_cast<SurfaceFn>(g_base + kSurface)(object, part, hit)
+                             : -1;
+        t_ours = false;
+        if (!found) {
+            return false;
+        }
+        int64_t known = -1;
+        for (int i = 0; i < data.count; ++i) {
+            if (data.entry[i] == reinterpret_cast<uintptr_t>(object)) {
+                known = data.flags[i];
+            }
+        }
+        if (contactsparks::Hard(type)) {
+            std::memcpy(at, hit, 3 * sizeof(float));
+            std::memcpy(normal, direction, 3 * sizeof(float));
+            *surface = type;
+            *flags = known;
+            return true;
+        }
+        if (passed->count < 2) {
+            passed->surface[passed->count] = type;
+            passed->flags[passed->count] = known;
+            ++passed->count;
+        }
+        // Not hard: on from just past it.
+        const float way[3] = {to[0] - start[0], to[1] - start[1], to[2] - start[2]};
+        const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        const float done = std::sqrt((hit[0] - start[0]) * (hit[0] - start[0]) +
+                                     (hit[1] - start[1]) * (hit[1] - start[1]) +
+                                     (hit[2] - start[2]) * (hit[2] - start[2]));
+        if (!(length > 0.0f) || !(length - done > 1.0f)) {
+            return false;
+        }
+        for (int i = 0; i < 3; ++i) {
+            start[i] = hit[i] + way[i] / length;
+        }
+    }
+    return false;
 }
 
 }  // namespace tsv::groundray

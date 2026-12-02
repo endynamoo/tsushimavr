@@ -135,6 +135,42 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
     return any;
 }
 
+// Two bursts at once, such as a stream of them where the blade scrapes along a wall: the
+// newer one shows half of its sparks and its flash, and the older one the other half, so
+// that the older one does not vanish when the newer one starts. `older` is left out when it
+// cannot be shown.
+inline bool Project(const Burst& burst, float age, const Burst& older, float olderAge,
+                    const float camera[16], float tanH, float tanV, Shown* out) {
+    Shown other;
+    if (!Project(older, olderAge, camera, tanH, tanV, &other)) {
+        return Project(burst, age, camera, tanH, tanV, out);
+    }
+    if (!Project(burst, age, camera, tanH, tanV, out) &&
+        !(burst.power > 0.0f && burst.power <= 1.0f && age >= 0.0f && age < kLongest)) {
+        *out = other;  // only the older one can be shown
+        return true;
+    }
+    for (int i = 1; i < kSparks; i += 2) {
+        for (int k = 0; k < 4; ++k) {
+            out->streak[i][k] = other.streak[i][k];
+        }
+        out->look[i][0] = other.look[i][0];
+        out->look[i][1] = other.look[i][1];
+    }
+    if (!(out->flash[3] > 0.0f)) {
+        for (int k = 0; k < 4; ++k) {
+            out->flash[k] = other.flash[k];
+        }
+    }
+    bool any = out->flash[3] > 0.0f;
+    for (int i = 0; i < kSparks; ++i) {
+        any = any || out->look[i][1] > 0.0f;
+    }
+    out->aspect = tanH / tanV;
+    out->strength = any ? 1.0f : 0.0f;
+    return any;
+}
+
 // How far the light of a streak and of the flash can be seen, in their own radiuses.
 inline constexpr float kStreakReach = 8.5f;
 inline constexpr float kFlashReach = 1.7f;
@@ -196,19 +232,57 @@ inline bool Region(float viewTanH, float viewTanV, float imageTanH, float imageT
 class ForPair {
 public:
     void Update(uint64_t pair, const Burst& burst, float age) {
+        Update(pair, burst, age, Burst(), -1.0f);
+    }
+    // With an older burst too, shown at the same time.
+    void Update(uint64_t pair, const Burst& burst, float age, const Burst& older,
+                float olderAge) {
         if (pair == 0 || pair != pair_) {
             burst_ = burst;
             age_ = age;
+            older_ = older;
+            olderAge_ = olderAge;
         }
         pair_ = pair;
     }
     const Burst& burst() const { return burst_; }
     float age() const { return age_; }
+    const Burst& older() const { return older_; }
+    float olderAge() const { return olderAge_; }
 
 private:
     uint64_t pair_ = 0;
     Burst burst_;
     float age_ = -1.0f;
+    Burst older_;
+    float olderAge_ = -1.0f;
 };
+
+// The newest two of some bursts, newest first. A burst that cannot be shown any more is
+// left out. Returns how many (0 to 2); the ones not found are off, with age -1.
+inline int Newest(const Burst* bursts, const float* ages, int count, Burst out[2],
+                  float outAge[2]) {
+    out[0] = out[1] = Burst();
+    outAge[0] = outAge[1] = -1.0f;
+    int found = 0;
+    for (int i = 0; i < count; ++i) {
+        const float age = ages[i];
+        if (!(bursts[i].power > 0.0f && bursts[i].power <= 1.0f) ||
+            !(age >= 0.0f && age < kLongest)) {
+            continue;
+        }
+        if (found == 0 || age < outAge[0]) {
+            out[1] = out[0];
+            outAge[1] = outAge[0];
+            out[0] = bursts[i];
+            outAge[0] = age;
+        } else if (found == 1 || age < outAge[1]) {
+            out[1] = bursts[i];
+            outAge[1] = age;
+        }
+        found = found < 2 ? found + 1 : 2;
+    }
+    return found;
+}
 
 }  // namespace tsv::sparks

@@ -237,6 +237,7 @@ float g_clashScale = 1.0f;
 LARGE_INTEGER g_clashStart{};  // 0: none
 
 std::atomic<float> g_hitPulse{0.0f};
+std::atomic<float> g_tickPulse{0.0f};
 std::atomic<float> g_touchBuzz[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
 
@@ -245,6 +246,10 @@ void BuzzHands() {
     const float hit = g_hitPulse.exchange(0.0f, std::memory_order_relaxed);
     if (hit > 0.0f) {
         PulseHand(1, std::min(1.0f, hit), 60000000);
+    }
+    const float tick = g_tickPulse.exchange(0.0f, std::memory_order_relaxed);
+    if (tick > 0.0f && !(hit > 0.0f)) {
+        PulseHand(1, std::min(1.0f, tick), 15000000);
     }
     {
         // Over everything else in the hands that hold the hilt. Each part lasts until after
@@ -3205,6 +3210,14 @@ void Clash(blade::Guard guard, bool twoHands, float scale) {
 }
 
 void HitPulse(float strength) { g_hitPulse.store(strength, std::memory_order_relaxed); }
+
+void TickPulse(float strength) {
+    // The strongest of those since the hands last buzzed.
+    float was = g_tickPulse.load(std::memory_order_relaxed);
+    while (strength > was &&
+           !g_tickPulse.compare_exchange_weak(was, strength, std::memory_order_relaxed)) {
+    }
+}
 
 void SetBow(const vrbow::Config& config) {
     std::lock_guard lock(g_vrBowMutex);

@@ -278,6 +278,51 @@ void TestPair() {
     Check("pair: without pairs, each image is new", pair.age() == 0.04f);
 }
 
+// A stream of bursts: two at once, half each, and the newest two of several.
+void TestTwo() {
+    const sparks::Burst newer = At(100.0f, 1.0f, 11), older = At(100.0f, 0.6f, 12);
+    sparks::Shown one, two, alone;
+    sparks::Project(newer, 0.03f, kCamera, 1.2f, 1.0f, &one);
+    sparks::Project(older, 0.2f, kCamera, 1.2f, 1.0f, &alone);
+    Check("two: shown", sparks::Project(newer, 0.03f, older, 0.2f, kCamera, 1.2f, 1.0f, &two));
+    bool even = true, odd = true;
+    for (int i = 0; i < sparks::kSparks; ++i) {
+        const sparks::Shown& want = i % 2 == 0 ? one : alone;
+        for (int k = 0; k < 4; ++k) {
+            (i % 2 == 0 ? even : odd) =
+                (i % 2 == 0 ? even : odd) && two.streak[i][k] == want.streak[i][k];
+        }
+    }
+    Check("two: half from the newer", even);
+    Check("two: half from the older", odd);
+    Check("two: the newer one's flash", two.flash[3] == one.flash[3] && two.flash[3] > 0.0f);
+    sparks::Shown same;
+    sparks::Project(newer, 0.03f, sparks::Burst(), -1.0f, kCamera, 1.2f, 1.0f, &same);
+    Check("two: without an older one, as one",
+          std::memcmp(&same, &one, sizeof(same)) == 0);
+    sparks::Project(sparks::Burst(), -1.0f, older, 0.2f, kCamera, 1.2f, 1.0f, &same);
+    Check("two: only the older one", std::memcmp(&same, &alone, sizeof(same)) == 0);
+
+    const sparks::Burst list[4] = {At(1.0f, 1.0f, 1), At(2.0f, 1.0f, 2), At(3.0f, 0.0f, 3),
+                                   At(4.0f, 1.0f, 4)};
+    const float ages[4] = {0.3f, 0.05f, 0.01f, 0.1f};
+    sparks::Burst out[2];
+    float outAge[2];
+    Check("newest: two of them",
+          sparks::Newest(list, ages, 4, out, outAge) == 2 && out[0].seed == 2 &&
+              out[1].seed == 4 && outAge[0] == 0.05f && outAge[1] == 0.1f);
+    const float old[4] = {0.7f, 0.9f, 0.01f, kNan};
+    Check("newest: none that cannot be shown",
+          sparks::Newest(list, old, 4, out, outAge) == 0 && outAge[0] < 0.0f &&
+              out[0].power == 0.0f);
+
+    sparks::ForPair pair;
+    pair.Update(7, newer, 0.03f, older, 0.2f);
+    pair.Update(7, At(5.0f, 1.0f, 9), 0.0f, sparks::Burst(), -1.0f);
+    Check("two: the second image of a pair shows the same two",
+          pair.burst().seed == 11 && pair.older().seed == 12 && pair.olderAge() == 0.2f);
+}
+
 void Multiply(const float a[4], const float b[4], float out[4]) {
     out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
     out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
@@ -627,6 +672,7 @@ int main() {
     TestBox();
     TestRegion();
     TestPair();
+    TestTwo();
     TestAgainstHeadset();
     TestDraw();
     TestTwoPainters();

@@ -22,6 +22,8 @@ void Start();
 void Clash(blade::Guard guard, bool twoHands, float scale = 1.0f);
 // One pulse for the right hand, when its blade hits somebody, 0 to 1.
 void HitPulse(float strength);
+// A short tick for the right hand, when its blade meets something solid (sparks.txt), 0 to 1.
+void TickPulse(float strength);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each
 // image: it stops by itself.
 void TouchBuzz(int hand, float strength);
