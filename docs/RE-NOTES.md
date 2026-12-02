@@ -895,6 +895,29 @@ the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
 - Not found: what makes the game's X on an enemy it would kill a finisher (`03C00001`, 250
   to 262 ms after X) or nothing at all (11 of 20 presses hit nobody). Nothing in the first
   0x2000 bytes of the enemy or Jin, nor distance or facing, separates them [rec].
+- **Block damage on a request:** `+0x858F70(request, amount)` stores it at request `+0xB8`
+  with flag bit 10, unless bit 11 is set; `+0x858F90` is its opposite (a restore, `+0xBC`,
+  bit 11). The health amount is `+0x858FB0` (`+0xB0`, bit 6) and a heal `+0x859710`
+  (`+0xB4`). The game's callers (`+0x6A7A0D..+0x6A7A4A`) set each only when it is more
+  than 0. The damage step reads them at record `+0xE0` and `+0xE8` (the request is the
+  record from `+0x30`) [static].
+- **The damage function applies it** (`+0x694080`, at `+0x694822`): block points = their
+  old value + the hit's `+0x98` + any change of the most, kept in 0..most, set through
+  `+0x69DF00` [static].
+- **The game's own guard break:** in the damage step at `+0x8549C7`, for a person (type
+  14 to 17) with block points left, when the hit's block damage is at least what is left
+  and he is not dead (`+0x690B40`), it clears hit flag 0x20000000 and adds a tag that goes
+  out with event 0x7B (`+0x85AB00`) [static]. The mod's hits with block damage go through
+  the same step.
+- **The front of a person** is the first row of his matrix (`+0x150`; his place is
+  `+0x180`): it pointed within 30 degrees of Jin in 76% of 4,762 recorded moments of a
+  fight, within 90 degrees in 90% [rec].
+- **Not found: "he guards".** 20 X presses that the game blocked or that hit nobody,
+  against 248 moments he did not guard (231 of his hits on Jin, 0.03 to 0.15 s before, and
+  17 finishers that landed): no byte, u16, u32 or float in his first 0x2000 bytes tells
+  them apart, besides health. `+0x3DFC` (compared with 1, 2 and 3 by the damage code, set
+  by `+0x69ED10` with the death time) looks like a life state, not a guard [static]. The
+  records now go to 0x4000 bytes.
 
 ## Enemies who attack (2026-12-02)
 

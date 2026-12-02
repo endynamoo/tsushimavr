@@ -270,6 +270,15 @@ Not tested in the game yet: both are off unless their file is in the game folder
   the execution. The log says "guard: swing N at X: D block damage", then "wore his
   guard from A to B of M" and "his guard is BROKEN", or that the game took none.
   `HitBlockAmount` is in the signatures.
+- **A guard stops only what comes from in front of him**: an enemy's shield or weapon
+  stops a swing, and counts as guarding against the finisher's X, only when the blade's
+  hilt is within 100 degrees of where he faces (the first row of his matrix, `+0x150`,
+  which faced Jin within 30 degrees in 76% of 4,762 recorded moments). The log says when
+  one does not. The game's own "he guards" state was looked for and not found: no byte or
+  number in his first 0x2000 bytes told 20 X presses the game blocked from 248 moments it
+  did not (his attacks on Jin, and finishers that landed). So `record_states.txt` now
+  records 0x4000 bytes of him (the header's size says so), and logs when his drawn
+  weapon's attack starts and ends.
 - **More of the game's move in its finishers and counters**: the player keeps 30% of the
   turn of the hands and blade, not 50%.
 - **Hits the player did not mean**: a cut needs 850 cm/s where it meets, and 1,500 cm/s

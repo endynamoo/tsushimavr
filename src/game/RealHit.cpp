@@ -508,6 +508,14 @@ void LogPlaces(uintptr_t holder, uintptr_t weapon, int32_t type) {
         used ? places : " none of the places");
 }
 
+// Whether `person` faces `from` (EnemyGuard.h). Unreadable: yes, as before.
+bool FacesFrom(uintptr_t person, const float from[3]) {
+    float forward[3] = {}, place[3] = {};
+    return !Read(person + 0x150, forward, sizeof(forward)) ||
+           !Read(person + 0x180, place, sizeof(place)) ||
+           enemyguard::FromFront(forward, place, from);
+}
+
 // The target's own weapon, if that is in the way and it is not attacking with it.
 bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
                    const float move[3], Guard* guard) {
@@ -546,7 +554,8 @@ bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
             "angle to the swing%s",
             type, box[6] - box[2], crossing.distance, crossing.off,
             attack != 0 ? ", but it attacks" : "");
-        if (attack == 0 && crossing.distance < kNearGuard && crossing.off < kNearGuardOff) {
+        if (attack == 0 && crossing.distance < kNearGuard && crossing.off < kNearGuardOff &&
+            FacesFrom(target, hilt)) {
             g_guardedTarget.store(target, std::memory_order_relaxed);
             g_guardedAt.store(GetTickCount64() - (kGuardedMs - kNearGuardMs),
                               std::memory_order_relaxed);  // counts for kNearGuardMs
@@ -564,10 +573,7 @@ bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
 // Whether `owner` faces the blade that comes from `hilt` (EnemyGuard.h): a guard stops only
 // what comes from in front of him. The log says when one does not.
 bool Facing(uintptr_t owner, const float hilt[3], int32_t type) {
-    float forward[3] = {}, place[3] = {};
-    if (!Read(owner + 0x150, forward, sizeof(forward)) ||
-        !Read(owner + 0x180, place, sizeof(place)) ||
-        enemyguard::FromFront(forward, place, hilt)) {
+    if (FacesFrom(owner, hilt)) {
         return true;
     }
     static ULONGLONG logged = 0;
