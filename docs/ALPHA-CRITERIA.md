@@ -6,16 +6,18 @@ be advertised. These are its goals as of 2026-12-01. They replace the list of
 
 ## In the alpha
 
-| Goal | Status on 2026-12-01 |
+| Goal | Status on 2026-12-02 |
 |---|---|
 | Hands do not go through things | Done: "solid" in the headset |
 | Haptic feedback for touches | Done |
 | The fingers' bends | Done: they look right in the headset |
 | The three problems with surfaces: big rocks and carriages stop hands in empty air, metal ornaments do not stop them, and hands sink a little into flat things | Not started |
-| **Combat:** real hits | Working. Still to do: shields, damage by how hard a swing is and where it hits, and staying in range of enemies |
-| **Combat:** physical blocks and parries | Working, with sparks, a push and a clash in the controllers. Still to do: reactions, slow motion for a perfect parry with the real blade, and sound |
-| **Combat:** enemies who guard, on every difficulty | Started, but not tested yet, and not in this repository |
-| **Combat:** sword physics, so that the blade does not go through things | Not started |
+| **Combat:** real hits | Working, with stabs, and damage by how hard a swing is and where it hits ("right" in the headset). Jin keeps his pace near enemies. Still to do: shields |
+| **Combat:** physical blocks and parries | Working: the real blade makes the game's own blocks, soft parries and perfect parries (approved), with sparks. Still to do: sound, and blocking arrows by swinging at them |
+| **Combat:** finishers and counters in 3D | Working in the headset: the game's finisher and its counter after a perfect parry. Still to do: the dash strike after a perfect dodge |
+| **Combat:** enemies who guard, on every difficulty | Their weapons and shields stop swings. More enemies attack at once, with archers (`more_attackers.txt`), and more spawn (`more_enemies.txt`): needs more testing |
+| **Combat:** passive and hostile animals can be attacked | Not started |
+| **Combat:** sword physics, so that the blade does not go through things | Started |
 | VR interactions | Not started |
 | Cutscenes | Scripted cameras are on a virtual screen. The goal is to see them as Jin |
 | The intro mission can be finished, and the open world can be played | Not tested for this yet |
