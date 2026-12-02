@@ -438,6 +438,17 @@ set_target_properties(swing_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for which way a swing goes, seen from Jin. Run:
+#   buildin\swing_aim_selftest.exe
+add_executable(swing_aim_selftest tests/swing_aim_selftest.cpp)
+target_include_directories(swing_aim_selftest PRIVATE src)
+target_compile_options(swing_aim_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(swing_aim_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sparks of a block, drawn on the software device. Run:
 #   build\bin\sparks_selftest.exe
 add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp)
