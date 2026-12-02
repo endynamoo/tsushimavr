@@ -18,6 +18,9 @@ void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
 bool On();
+// plan_probe.txt: log only. Every plan the game evaluates for Jin (+0xB0E8E0: his X, his Y,
+// any ability), with its arguments and the rows it plans, to copy them in a fake attack.
+void SetProbe(bool on);
 
 // On the game thread, when a VR swing starts: Jin attacks `foes` (up to kMostFoes) with his
 // ability `key` (a row of his katana's ability table), meeting them in `seconds`.

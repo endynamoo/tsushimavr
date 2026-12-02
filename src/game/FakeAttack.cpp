@@ -79,6 +79,11 @@ alignas(16) uint8_t g_plan[kPlanSize];
 alignas(16) uint8_t g_partner[0x10 + kSequenceSize];  // +0 animation set, +0x10 sequence
 uint8_t g_syncKey[16];
 thread_local bool t_describing = false;
+thread_local bool t_ours = false;  // our own evaluation (the probe leaves it alone)
+std::atomic<bool> g_probeOn{false};
+safetyhook::InlineHook g_evaluateHook;
+constexpr uintptr_t kHeroVtable = 0x1202ED0;
+constexpr uintptr_t kEnemyVtable = 0x112DBC0;
 int g_described = 0;          // describes in our evaluation
 bool g_partnerFound = false;  // the last one had a partner half
 bool g_pairReady = false;
@@ -361,6 +366,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     g_partnerFound = false;
     bool ok = false;
     t_describing = true;
+    t_ours = true;
     __try {
         ok = reinterpret_cast<EvaluateFn>(g_base + kEvaluate.offset)(comp, katana, kReason, &list, 1,
                                                                      g_spec, -1, g_plan);
@@ -369,6 +375,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
         Log("fake attack: pair: the evaluator FAILED; pairs are off until the game restarts");
     }
     t_describing = false;
+    t_ours = false;
     *due = wasDue;
     *evaluated = ok;
     int32_t rows = *reinterpret_cast<int32_t*>(g_plan + 0x1D18);
@@ -550,6 +557,107 @@ void EndOldPairs(bool all) {
     }
 }
 
+// What a comp or gadget in a plan row is, for the probe's log.
+const char* Kind(uintptr_t object, uintptr_t comp, uintptr_t gadget) {
+    if (object == comp) {
+        return "Jin's comp";
+    }
+    if (object == gadget) {
+        return "the gadget";
+    }
+    uintptr_t person = 0, vt = 0;
+    if (ReadValue(object + 0x28, &person) && ReadValue(person, &vt)) {
+        if (vt == g_base + kEnemyVtable) {
+            return "an enemy's comp";
+        }
+        if (vt == g_base + kHeroVtable) {
+            return "a hero comp";
+        }
+    }
+    return "other";
+}
+
+bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
+                uint8_t* spec, int extra, uint8_t* plan) {
+    uintptr_t person = 0, vt = 0;
+    if (!g_probeOn.load(std::memory_order_relaxed) || t_ours || !ReadValue(comp + 0x28, &person) ||
+        !ReadValue(person, &vt) || vt != g_base + kHeroVtable) {
+        return g_evaluateHook.call<bool>(comp, gadget, reason, keys, flag, spec, extra, plan);
+    }
+    // Before: the arguments, and the spec as the game made it.
+    uintptr_t keyPtr = 0, current = 0, specTarget = 0, curKey = 0;
+    int32_t keyCount = 0, specKind = -9, specDue = 0;
+    uint64_t firstKey = 0;
+    if (keys) {
+        ReadValue(reinterpret_cast<uintptr_t>(keys), &keyPtr);
+        ReadValue(reinterpret_cast<uintptr_t>(keys) + 8, &keyCount);
+        if (keyCount > 0) {
+            ReadValue(keyPtr, &firstKey);
+        }
+    }
+    if (spec) {
+        ReadValue(reinterpret_cast<uintptr_t>(spec) + 0x30, &specKind);
+        ReadValue(reinterpret_cast<uintptr_t>(spec) + 0x38, &specTarget);
+        ReadValue(reinterpret_cast<uintptr_t>(spec) + 0x150, &specDue);
+    }
+    ReadValue(gadget + 0x5E8, &current);
+    ReadValue(current, &curKey);
+    const int now = Now();
+    const bool wasDescribing = t_describing;
+    t_describing = true;
+    g_described = 0;
+    g_partnerFound = false;
+    const bool ok = g_evaluateHook.call<bool>(comp, gadget, reason, keys, flag, spec, extra, plan);
+    t_describing = wasDescribing;
+    static int logged = 0;
+    if (logged >= 120) {
+        return ok;
+    }
+    ++logged;
+    int32_t rows = 0;
+    if (plan) {
+        ReadValue(reinterpret_cast<uintptr_t>(plan) + 0x1D18, &rows);
+    }
+    rows = rows < 0 || rows > kMostRows ? 0 : rows;
+    Log("plan probe: JIN evaluates reason %d on gadget %llX (current %016llX), %d key(s) %016llX, "
+        "flag %d, spec %llX kind %d at %llX due %d (now %d), extra %d, plan %llX -> %s, %d rows, "
+        "%d describe(s), partner half %s",
+        reason, static_cast<unsigned long long>(gadget), static_cast<unsigned long long>(curKey),
+        keyCount, static_cast<unsigned long long>(firstKey), flag,
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(spec)), specKind,
+        static_cast<unsigned long long>(specTarget), specDue, now, extra,
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(plan)), ok ? "YES" : "refused",
+        rows, g_described, g_partnerFound ? "found" : "none");
+    for (int32_t i = 0; i < rows; ++i) {
+        const uintptr_t r = reinterpret_cast<uintptr_t>(plan) + 0x18 + static_cast<uintptr_t>(i) * kRowSize;
+        int32_t type = 0, subtype = 0, id = 0, tags = 0;
+        uint32_t flags = 0;
+        uintptr_t object = 0, attacker = 0, o58 = 0, o60 = 0, o68 = 0, ability = 0;
+        uint64_t abilityKey = 0;
+        float f78 = 0.0f;
+        ReadValue(r, &type);
+        ReadValue(r + 8, &object);
+        ReadValue(r + 0x10, &subtype);
+        ReadValue(r + 0x18, &flags);
+        ReadValue(r + 0x30, &id);
+        ReadValue(r + 0x40, &ability);
+        ReadValue(ability, &abilityKey);
+        ReadValue(r + 0x58, &o58);
+        ReadValue(r + 0x60, &o60);
+        ReadValue(r + 0x68, &o68);
+        ReadValue(r + 0x70, &attacker);
+        ReadValue(r + 0x78, &f78);
+        ReadValue(r + 0xC0, &tags);
+        Log("plan probe:   row %d: type %d on %s (%llX), subtype %d, flags %X, id %d, ability "
+            "%016llX, attacker %s, %.3f, %d tags; objects' +0x28: %d %d %d",
+            i, type, Kind(object, comp, gadget), static_cast<unsigned long long>(object), subtype,
+            flags, id, static_cast<unsigned long long>(type == 0 ? abilityKey : 0),
+            attacker == person ? "Jin" : attacker ? "other" : "none", f78, tags, OutcomeOf(o58),
+            OutcomeOf(o60), OutcomeOf(o68));
+    }
+    return ok;
+}
+
 uintptr_t SpecEntry() {
     return (reinterpret_cast<uintptr_t>(g_spec) + 0x28) | 1;
 }
@@ -640,6 +748,8 @@ void Install(uintptr_t base) {
         if (pairs) {
             g_describeHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kDescribe.offset),
                                                        reinterpret_cast<void*>(&OnDescribe));
+            g_evaluateHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kEvaluate.offset),
+                                                       reinterpret_cast<void*>(&OnEvaluate));
         }
         g_pairReady = pairs && g_describeHook;
     }
@@ -656,12 +766,20 @@ void Remove() {
     g_matchHook = {};
     g_targetHook = {};
     g_describeHook = {};
+    g_evaluateHook = {};
 }
 
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("fake attack: fake_attack.txt: VR swings look like Jin's attacks to enemies: %s",
             on ? "ON" : "off");
+    }
+}
+
+void SetProbe(bool on) {
+    if (g_probeOn.exchange(on) != on) {
+        Log("plan probe: plan_probe.txt: log the plans the game evaluates for Jin: %s (hook %s)",
+            on ? "ON" : "off", g_evaluateHook ? "ready" : "NOT ready");
     }
 }
 

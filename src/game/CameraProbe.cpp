@@ -8253,6 +8253,8 @@ void ControlThread() {
                            INVALID_FILE_ATTRIBUTES);
         fakeattack::SetOn(GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) !=
                           INVALID_FILE_ATTRIBUTES);
+        fakeattack::SetProbe(GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
