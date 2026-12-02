@@ -718,6 +718,63 @@ void PlaySolo(uintptr_t foe) {
     }
 }
 
+std::atomic<bool> g_browseOn{false};
+
+// A melee weapon of `person` with ability rows: the first gadget with any.
+uintptr_t MeleeGadget(uintptr_t person, uintptr_t* def, int* rows) {
+    uintptr_t holder = 0, items = 0;
+    int32_t count = 0;
+    if (!ReadValue(person + kHolder, &holder) || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems) {
+        return 0;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0, vt = 0, d = 0, table = 0;
+        int32_t n = 0;
+        if (ReadValue(items + i * sizeof(item), &item) && ReadValue(item, &vt) &&
+            vt == g_base + kWeaponVtable && ReadValue(item + 0x28, &d) &&
+            ReadValue(d + 0x350, &table) && ReadValue(d + 0x358, &n) && table && n > 0 &&
+            n < 4096) {
+            *def = d;
+            *rows = n;
+            return item;
+        }
+    }
+    return 0;
+}
+
+void Browse(uintptr_t foe) {
+    int archetype = -1, dead = 1;
+    if (!ReadValue(foe + 0x3E84, &archetype) || !ReadValue(foe + 0x3DFC, &dead) || dead != 0 ||
+        archetype < 0 || archetype >= 256) {
+        return;
+    }
+    uintptr_t def = 0, table = 0;
+    int rows = 0;
+    const uintptr_t gadget = MeleeGadget(foe, &def, &rows);
+    if (!gadget || !ReadValue(def + 0x350, &table)) {
+        Log("guard: browse: %llX (class %d) has no melee weapon with abilities",
+            static_cast<unsigned long long>(foe), archetype);
+        return;
+    }
+    static int next[256] = {};
+    const int row = next[archetype] % rows;
+    next[archetype] = row + 1;
+    uint64_t key = 0;
+    if (!ReadValue(table + static_cast<uintptr_t>(row) * 0xE0, &key)) {
+        return;
+    }
+    int type = -1;
+    TypeOf(gadget, &type);
+    CallSolo(gadget, key);
+    const uint32_t i = g_reactingNext.fetch_add(1) % kReacting;
+    g_reactingFoe[i].store(foe, std::memory_order_relaxed);
+    g_reactingTick[i].store(GetTickCount64(), std::memory_order_relaxed);
+    Log("guard: browse: class %d (%llX, gadget type %d) plays ability %d of %d, key %016llX",
+        archetype, static_cast<unsigned long long>(foe), type, row, rows,
+        static_cast<unsigned long long>(key));
+}
+
 // Tell one enemy that Jin's swing is coming at him.
 void Warn(uintptr_t foe, uintptr_t jin, int kind) {
     uintptr_t holder = 0;
@@ -771,7 +828,7 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     g_wasActive = active;
     static uint64_t lastWarn = 0;
     if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed) &&
-         !g_soloOn.load(std::memory_order_relaxed)) ||
+         !g_soloOn.load(std::memory_order_relaxed) && !g_browseOn.load(std::memory_order_relaxed)) ||
         !active || (!started && now - lastWarn < kWarnEveryMs)) {
         return;
     }
@@ -811,6 +868,9 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
             bestCm = cm;
             best = foe;
         }
+    }
+    if (best && started && g_browseOn.load(std::memory_order_relaxed)) {
+        Browse(best);
     }
     if (best && g_aimOn.load(std::memory_order_relaxed) && (!current || current == g_aimed) &&
         WriteTarget(slot, best)) {
@@ -1657,6 +1717,13 @@ void SetOn(bool on) {
 void SetAimTarget(bool on) {
     if (g_aimOn.exchange(on) != on) {
         Log("guard: aim_target.txt: VR swings set Jin's attack target: %s", on ? "ON" : "off");
+    }
+}
+
+void SetBrowse(bool on) {
+    if (g_browseOn.exchange(on) != on) {
+        Log("guard: react_browse.txt: VR swings play enemies' abilities in turn: %s",
+            on ? "ON" : "off");
     }
 }
 

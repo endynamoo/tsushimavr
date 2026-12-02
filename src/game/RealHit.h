@@ -53,6 +53,10 @@ void OnPairStart(uintptr_t comp, uintptr_t info);
 // +0xA7ABE0) are logged and kept per class; a VR swing fires the class's last one on the
 // enemies in the cone (+0x872EB0), and hits on them for 1.2 s are stamped Blocked.
 void SetSoloReact(bool on);
+// react_browse.txt: each VR swing makes the nearest enemy in the cone play the next ability
+// of his own weapon (its rows: [gadget+0x28]+0x350, 0xE0 each, count +0x358), and logs it,
+// to find each class's guard, parry and guard stagger.
+void SetBrowse(bool on);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);

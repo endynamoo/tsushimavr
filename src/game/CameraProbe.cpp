@@ -8248,6 +8248,8 @@ void ControlThread() {
                               INVALID_FILE_ATTRIBUTES);
         realhit::SetSoloReact(GetFileAttributesW((g_dir + L"react_solo.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
+        realhit::SetBrowse(GetFileAttributesW((g_dir + L"react_browse.txt").c_str()) !=
+                           INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
