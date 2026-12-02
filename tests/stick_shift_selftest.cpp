@@ -426,11 +426,11 @@ int main() {
             }
             Check("a full push to the side turns as fast as the horse can",
                   lastTurn > 130.0f * deg && lastTurn < 190.0f * deg);
-            // The square of the share past the band (bout 26: gentler small pushes): 45
-            // degrees is ((45-15)/(90-15))^2 of the rate.
+            // The power 1.5 of the share past the band (bouts 26 and 27): 45 degrees is
+            // ((45-10)/(90-10))^1.5 of the rate.
             Check("the turn rate past the band",
                   std::fabs(tsv::xr::TurnRate(45.0f * deg, tuning) -
-                            tuning.rate * (30.0f / 75.0f) * (30.0f / 75.0f)) < 1.0e-4f);
+                            tuning.rate * std::pow(35.0f / 80.0f, 1.5f)) < 1.0e-4f);
             Check("none within the band", tsv::xr::TurnRate(-9.0f * deg, tuning) == 0.0f);
             Check("a push to the right turns right",
                   tsv::xr::TurnRate(-60.0f * deg, tuning) < 0.0f);

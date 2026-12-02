@@ -52,7 +52,7 @@ int main() {
           s.on && s.mouth == 20.0f && s.button == Button::Up);
     const float bad[2] = {500.0f, 9.0f};
     const Config b = Parse(bad, 2);
-    Check("out-of-range numbers keep the defaults", b.mouth == 15.0f && b.button == Button::Down);
+    Check("out-of-range numbers keep the defaults", b.mouth == 15.0f && b.button == Button::Left);
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;
 }

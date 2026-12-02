@@ -6,7 +6,7 @@
 //
 // horse_call.txt (optional): "<mouth cm> <button 0 D-pad up / 1 down / 2 left / 3 right>".
 // On without the file; a mouth distance of 0 turns it off. Which D-pad button the game uses
-// for its call is a guess (down) until it is seen in the game.
+// for its call: D-pad left (bout 27, the owner).
 
 #include <cmath>
 #include <cstdint>
@@ -28,7 +28,7 @@ inline const char* ButtonName(Button b) {
 struct Config {
     bool on = true;
     float mouth = 15.0f;  // cm from the mouth to the hand (the controller), at most
-    Button button = Button::Down;
+    Button button = Button::Left;
 };
 
 inline Config Parse(const float* numbers, int count) {
