@@ -1155,6 +1155,12 @@ All [static]. Leads for making enemies go into the game's own guard state.
   `+0x11F3B40`) and queues it on `+0x1F3E010`: the same route. So the script sees the
   mod's hits too and chooses "hit"; what makes it choose "block" is in the request.
   `contact:` lines (melee_tags.txt) dump Jin's requests at `+0x8504D0` to compare.
+- **The game's attacks against the mod's hits at `+0x8504D0`** [rec, bout 41, 24 dumps of
+  the queued request, vtable `+0x11F3B40`, the mod's request from `+0x30`]: the game's carry
+  id -1 (`+0x34`), byte `+0x3C` 1, **`+0x40` = 9** (the "pair move 9" the hit log prints on
+  attacks Jin blocked), amount 0 at `+0xE0` (the script works it out) and 2 at `+0xF8`; the
+  mod's carry an id, `+0x3C` 0, `+0x40` 0, its amount (25) and 3. `+0x70`/`+0x80` hold a
+  move key in both. First try: `hit_kind.txt` writes 9 at request `+0x10`.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).

@@ -34,6 +34,8 @@ void SetExtraTag(uint64_t tag);
 // guard_react.txt with 0: a strong two-hand swing a guard stops is no hit either (default:
 // a blocked hit, which staggers him).
 void SetGuardReact(bool on);
+// hit_kind.txt: the move kind written at request +0x10 for the player's hits; -1 leaves it.
+void SetHitKind(int kind);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);

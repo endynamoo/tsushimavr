@@ -8232,6 +8232,14 @@ void ControlThread() {
             }
             realhit::SetGuardReact(react != 0);
         }
+        {
+            int kind = -1;
+            std::ifstream file(g_dir + L"hit_kind.txt");
+            if (file && !(file >> kind)) {
+                kind = 9;  // an empty file: the game's own attacks' kind
+            }
+            realhit::SetHitKind(kind);
+        }
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>

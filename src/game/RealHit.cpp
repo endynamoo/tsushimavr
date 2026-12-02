@@ -84,6 +84,10 @@ std::atomic<bool> g_addTagReady{false};
 constexpr uint64_t kBlockedTag = 0x0027FF8070A4ED1Cull;
 constexpr float kStaggerSpeed = 2500.0f;  // cm/s at the meeting point, both hands
 std::atomic<bool> g_guardReact{true};  // guard_react.txt with 0 turns it off
+// hit_kind.txt: the move kind at request +0x10 (the game's own attacks carry 9 there, the
+// mod's 0; bout 41, `contact:` dumps). -1 leaves it. An experiment toward enemies who block
+// the player's hits the game's way (RE-NOTES.md "The route of every melee hit").
+std::atomic<int> g_hitKind{-1};
 using SideFn = int (*)(uintptr_t object);
 using AllowedFn = bool (*)(int weapon, int target);
 using PartFn = uintptr_t (*)(uintptr_t weapon, int64_t which);
@@ -288,6 +292,11 @@ bool Ask(const Hit& hit) {
             }
         }
         Function<FlagFn>(kFlag)(g_request, true);
+        const int kind = g_hitKind.load(std::memory_order_relaxed);
+        if (kind >= 0) {
+            const int32_t value = kind;
+            std::memcpy(g_request + 0x10, &value, sizeof(value));
+        }
         Function<SubmitFn>(kSubmit)(g_request, 0);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1189,6 +1198,13 @@ void Remove() {
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetHitKind(int kind) {
+    if (g_hitKind.exchange(kind) != kind) {
+        Log("guard: hit_kind.txt: the player's hits carry move kind %d at request +0x10%s", kind,
+            kind < 0 ? " (left as set up)" : "");
     }
 }
 
