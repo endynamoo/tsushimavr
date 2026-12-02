@@ -347,6 +347,12 @@ int32_t LifeOf(uintptr_t target) {
     return ReadValue(target + gamemove::kLifeState, &life) ? life : -1;
 }
 bool Suffering(uintptr_t target) { return gamemove::Suffering(LifeOf(target), Health(target)); }
+// Jin's action (GameMove.h kJinAction), or kUnknown.
+int64_t JinAction(uintptr_t jin) {
+    uint32_t action = 0;
+    return jin && ReadValue(jin + gamemove::kJinAction, &action) ? static_cast<int64_t>(action)
+                                                                 : gamemove::kUnknown;
+}
 float MoveValue(gamemove::Kind kind, uintptr_t target) {
     return gamemove::MoveValue(kind, Health(target), LifeOf(target));
 }
@@ -991,7 +997,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // for its finisher: it plays one only on an enemy it has staggered, so X may only be
     // an attack that misses, and then the swing's own hit is made soon (kFinisherLandMs).
     // A stab into an enemy whose guard the game has broken is its execution, whatever his
-    // health: X, and the same blend as its finisher.
+    // health: X, and the same blend as its finisher. Neither is X while LB is down (below).
     const bool counter = blockhit::CounterWindow();
     const bool kills = !(g_before > plain);
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
@@ -1004,10 +1010,34 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             guarding ? "his guard stopped a swing just now" : "the game's X missed him lately");
     }
     gamemove::Kind kind = gamemove::Kind::Finisher;
-    const bool chosen = g_finishers.load(std::memory_order_relaxed) &&
-                        gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
-                                         g_swing.thrust(), guardBroken, gameKills, &kind,
-                                         suffering);
+    bool chosen = g_finishers.load(std::memory_order_relaxed) &&
+                  gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
+                                   g_swing.thrust(), guardBroken, gameKills, &kind, suffering);
+    // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
+    // the 15 finishers that missed in bouts 13 to 22). Then the player's own hit, at once.
+    const bool lbDown = input::LeftShoulderDown();
+    const ULONGLONG lbUp = input::LastLeftShoulderUp();
+    const ULONGLONG nowTick = GetTickCount64();
+    const uint64_t sinceLbUp = lbDown ? 0 : (lbUp ? nowTick - lbUp : ~0ULL);
+    char lbState[64];
+    if (lbDown) {
+        const ULONGLONG pressed = input::LastGuardPress();
+        std::snprintf(lbState, sizeof(lbState), "LB is down (pressed %llu ms ago)",
+                      pressed ? static_cast<unsigned long long>(nowTick - pressed) : 0ULL);
+    } else if (lbUp) {
+        std::snprintf(lbState, sizeof(lbState), "LB up for %llu ms",
+                      static_cast<unsigned long long>(sinceLbUp));
+    } else {
+        std::snprintf(lbState, sizeof(lbState), "LB never down");
+    }
+    if (chosen && gamemove::GuardStopsX(kind, lbDown, sinceLbUp)) {
+        chosen = false;
+        Log("finisher: swing %u %s %llX, but %s: X would do nothing while Jin guards, so "
+            "the player's own hit",
+            g_swingNumber,
+            kind == gamemove::Kind::Execution ? "a stab into the broken guard of" : "would kill",
+            static_cast<unsigned long long>(target), lbState);
+    }
     if (suffering && !chosen) {
         Why("a downed enemy: only a stab ends his suffering", target, vtable);
         return false;
@@ -1025,15 +1055,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         } else if (kind == gamemove::Kind::Execution) {
             const broken::Guard was = GuardOf(target);
             Log("finisher: swing %u a stab into a broken enemy: X for the game's execution on "
-                "%llX (block points %.2f of %.2f, %.2f health%s)",
+                "%llX (block points %.2f of %.2f, %.2f health%s; %s)",
                 g_swingNumber, static_cast<unsigned long long>(target), was.left, was.most,
-                g_before, gameKills ? ", and would kill" : "");
+                g_before, gameKills ? ", and would kill" : "", lbState);
         } else {
-            Log("finisher: swing %u %s: X for the game's %s on %llX", g_swingNumber,
+            Log("finisher: swing %u %s: X for the game's %s on %llX (%.2f health; %s)",
+                g_swingNumber,
                 counter ? (gameKills ? "in the game's slow motion, and would kill"
                                      : "in the game's slow motion")
                         : "would kill",
-                gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target));
+                gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target),
+                g_before, lbState);
         }
         xr::HitPulse(1.0f);
         return true;
@@ -1055,7 +1087,8 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback) {
     g_pendingHit = fallback ? *fallback : Hit{};
     g_pendingKnown = fallback != nullptr;
     g_finishTarget.store(target, std::memory_order_relaxed);
-    g_move.Start(kind, GetTickCount64(), MoveValue(kind, target));
+    g_move.Start(kind, GetTickCount64(), MoveValue(kind, target),
+                 JinAction(g_jin.load(std::memory_order_relaxed)));
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
     g_moving.store(true, std::memory_order_relaxed);
     return true;
@@ -1210,22 +1243,35 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::lock_guard guard(g_moveLock);
         if (g_move.running()) {
             const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
-            const gamemove::Event event = g_move.Update(now, MoveValue(g_move.kind(), target));
+            const gamemove::Event event =
+                g_move.Update(now, MoveValue(g_move.kind(), target), JinAction(jin));
             const char* name = g_move.profile().name;
             if (event == gamemove::Event::Landed) {
                 Log("finisher: the game's %s landed %llu ms after X (%.2f health left, life "
-                    "state %d)",
+                    "state %d; Jin's action changed %lld ms after X)",
                     name, static_cast<unsigned long long>(g_move.landedAfter()), Health(target),
-                    LifeOf(target));
-            } else if (event == gamemove::Event::Missed) {
+                    LifeOf(target), static_cast<long long>(g_move.actionAfter()));
+            } else if (event == gamemove::Event::Missed ||
+                       event == gamemove::Event::NotStarted) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
                 g_missedAt.store(now, std::memory_order_relaxed);
-                if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
-                    Log("finisher: the game's %s did not land in %u ms: the player's hit is made",
-                        name, g_move.profile().landMs);
+                // Handed back at once: the pull and the game's hold on his body end here.
+                char why[96];
+                if (event == gamemove::Event::NotStarted) {
+                    std::snprintf(why, sizeof(why),
+                                  "X started nothing in %u ms (Jin's action is still %lld)",
+                                  g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
                 } else {
-                    Log("finisher: the game's %s did not land in %u ms", name,
-                        g_move.profile().landMs);
+                    std::snprintf(why, sizeof(why),
+                                  "it did not land in %u ms (Jin's action changed %lld ms after X)",
+                                  g_move.profile().landMs,
+                                  static_cast<long long>(g_move.actionAfter()));
+                }
+                if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
+                    Log("finisher: the game's %s: %s: handed back, the player's hit is made",
+                        name, why);
+                } else {
+                    Log("finisher: the game's %s: %s: handed back", name, why);
                 }
             }
             if (!g_move.running()) {

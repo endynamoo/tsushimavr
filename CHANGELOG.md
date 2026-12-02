@@ -6,6 +6,29 @@ has releases.
 
 ## [Unreleased]
 
+### Finishers that did not happen (after bout 22, not tested in the headset)
+
+- **No X for the game's finisher while LB is down** (`GameMove.h` `GuardStopsX`): the game
+  keeps Jin in his guard then, and X does nothing. In bouts 13 to 22 the finisher's X
+  landed 14 times (always 250 to 266 ms after X) and missed 15 times. In 14 of the misses
+  the mod's own LB for a block, held 1.6 s, was still down as X went in; in none of the
+  landings was it. The health left, Jin's speed and the swing did not tell them apart. The
+  enemies with 50 health at most all took the finisher, but those with 70 both took it and
+  were missed, and LB tells those apart too. Each miss gave the game Jin's body for 450 ms, pulled him toward the
+  enemy and played nothing: the mangled animations. Now a swing that would kill while LB is
+  down, or let go less than 0.15 s ago, is the player's own hit at once. The same goes for
+  a stab into a broken guard (the execution). Counters and dash strikes are left as they
+  were.
+- **An X that starts nothing is handed back after 0.15 s, not 0.45 s**: Jin's action
+  (`+0x16D0`, read from the state records of bouts 13 to 22) changed within 68 ms of X in
+  all 14 landings, and in none of the 15 misses within 119 ms. A finisher whose X has not
+  changed it by 150 ms ends there with the player's own hit. One that changed it and still
+  does not land waits the 450 ms as before. If his action cannot be read, only the 450 ms
+  counts.
+- The `finisher:` lines say whether LB was down or how long it had been up when X was chosen
+  or not, when Jin's action changed after X, and why a move was handed back ("X started
+  nothing in 150 ms", or "did not land in 450 ms").
+
 ### After bout 21: the world is solid, and sparks (not tested in the headset)
 
 - **The drawn sword never lets go into the world** (`physical_sword.txt`, `BladeTouch.h`):

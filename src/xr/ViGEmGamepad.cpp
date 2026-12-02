@@ -19,6 +19,8 @@ namespace {
 
 std::atomic<unsigned long long> g_guardPress{0};  // LB or B went down
 std::atomic<bool> g_guardWasB{false};             // and it was B, a dodge
+std::atomic<bool> g_lbDown{false};                // LB as last sent to the game
+std::atomic<unsigned long long> g_lbUp{0};        // when LB last went up
 
 PVIGEM_CLIENT g_client = nullptr;
 PVIGEM_TARGET g_pad = nullptr;
@@ -178,7 +180,6 @@ std::atomic<uint64_t> g_pressBUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_releaseLbUntil{0};
-std::atomic<bool> g_lbDown{false};  // LB as last sent to the game
 }  // namespace
 
 void PressAttack(unsigned ms) {
@@ -200,8 +201,6 @@ void HoldLeftShoulder(unsigned ms) {
                                                 std::memory_order_relaxed)) {
     }
 }
-
-bool LeftShoulderDown() { return g_lbDown.load(std::memory_order_relaxed); }
 
 unsigned long long LeftShoulderHoldLeft() {
     return hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),
@@ -247,6 +246,10 @@ void Update(const GamepadState& state) {
     if (effective.y && !previous.y) Log("input: Y pressed");
     if (effective.start && !previous.start) Log("input: START pressed");
     if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
+    if (!effective.leftShoulder && previous.leftShoulder) {
+        g_lbUp.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+    g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
     if (effective.leftThumb && !previous.leftThumb) Log("input: L3 pressed");
     if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
     if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");
@@ -265,7 +268,6 @@ void Update(const GamepadState& state) {
         EnsureGameFocus();
     }
     previous = effective;
-    g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
     XUSB_REPORT report{};
     if (effective.a) report.wButtons |= XUSB_GAMEPAD_A;
     if (effective.b) report.wButtons |= XUSB_GAMEPAD_B;
@@ -305,5 +307,15 @@ void PulseAttack() {
 
 unsigned long long LastGuardPress() { return g_guardPress.load(std::memory_order_relaxed); }
 bool LastGuardWasDodge() { return g_guardWasB.load(std::memory_order_relaxed); }
+
+bool LeftShoulderDown() {
+    // A hold asked for and not sent yet counts as down: the game will see it first.
+    const uint64_t now = GetTickCount64();
+    const bool held = now >= g_releaseLbUntil.load(std::memory_order_relaxed) &&
+                      now < g_holdLbUntil.load(std::memory_order_relaxed);
+    return held || g_lbDown.load(std::memory_order_relaxed);
+}
+
+unsigned long long LastLeftShoulderUp() { return g_lbUp.load(std::memory_order_relaxed); }
 
 }  // namespace tsv::input

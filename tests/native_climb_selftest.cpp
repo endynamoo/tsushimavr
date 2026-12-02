@@ -49,6 +49,86 @@ void TestGameMove() {
         m.Start(Kind::Finisher, 1000, 10.0f);
         Check("move: a finisher that misses", m.Update(1460, 10.0f) == Event::Missed && !m.running());
     }
+    // Jin's action after X (bouts 13 to 22, the state records): in every landing it changed
+    // within 68 ms, in no miss within 119 ms.
+    {
+        const auto play = [](int64_t before, int64_t after, uint32_t changeMs, uint32_t landMs,
+                             float health, uint64_t* endedAt) {
+            GameMove m;
+            m.Start(Kind::Finisher, 1000, health, before);
+            for (uint64_t t = 1000; t <= 1000 + 800; t += 2) {  // the camera update
+                const uint64_t in = t - 1000;
+                const int64_t action = in >= changeMs ? after : before;
+                const float now = in >= landMs ? 0.0f : health;
+                const Event e = m.Update(t, now, action);
+                if (e != Event::Nothing) {
+                    *endedAt = in;
+                    return e;
+                }
+            }
+            *endedAt = 0;
+            return Event::Nothing;
+        };
+        uint64_t at = 0;
+        // bout 13, swing 28: 0x3C7 to 0x40C by 55 ms, the kill at 250 ms.
+        Check("start: a finisher whose X started lands",
+              play(0x3C7, 0x40C, 55, 250, 13.44f, &at) == Event::Landed && at == 250);
+        // The slowest landing: changed by 68 ms (bout 16, swing 190).
+        Check("start: the slowest start still lands",
+              play(0x2F0, 0x30F, 68, 250, 14.83f, &at) == Event::Landed);
+        // bout 22, swing 182: LB down, nothing changed, the old way 450 ms of nothing.
+        Check("start: X that started nothing is handed back at 150 ms",
+              play(0x500, 0x500, 9999, 9999, 6.12f, &at) == Event::NotStarted && at == 150);
+        // bout 15, swing 122: the action changed only between 119 and 182 ms (LB let go).
+        Check("start: a change after 150 ms is too late",
+              play(0x768, 0x76A, 182, 9999, 0.35f, &at) == Event::NotStarted && at == 150);
+        // A change for something else (a hit on Jin) and still no landing: the old 450 ms.
+        Check("start: a start that does not land is still a miss at 450 ms",
+              play(0x100, 0x101, 40, 9999, 9.0f, &at) == Event::Missed && at > 450);
+        // Unreadable: as before, only the 450 ms.
+        GameMove blind;
+        blind.Start(Kind::Finisher, 1000, 9.0f, kUnknown);
+        Check("start: without his action, no early end",
+              blind.Update(1300, 9.0f, kUnknown) == Event::Nothing &&
+                  blind.Update(1460, 9.0f, kUnknown) == Event::Missed);
+        GameMove lost;
+        lost.Start(Kind::Finisher, 1000, 9.0f, 0x200);
+        Check("start: an action that cannot be read now is not 'nothing started'",
+              lost.Update(1200, 9.0f, kUnknown) == Event::Nothing);
+        GameMove seen;
+        seen.Start(Kind::Finisher, 1000, 9.0f, 0x200);
+        seen.Update(1030, 9.0f, 0x210);
+        Check("start: when it changed is kept", seen.actionAfter() == 30 &&
+                                                    seen.Update(1200, 9.0f, 0x210) ==
+                                                        Event::Nothing);
+        Check("start: only the finisher is checked early",
+              ProfileOf(Kind::Finisher).startMs == 150 && ProfileOf(Kind::Counter).startMs == 0 &&
+                  ProfileOf(Kind::DodgeDash).startMs == 0 &&
+                  ProfileOf(Kind::Execution).startMs == 0 &&
+                  ProfileOf(Kind::EndSuffering).startMs == 0);
+        GameMove dash;
+        dash.Start(Kind::DodgeDash, 1000, 150.0f, 0x10);
+        Check("start: the dash strike starts late (190 to 285 ms) and is not cut",
+              dash.Update(1200, 150.0f, 0x10) == Event::Nothing &&
+                  dash.Update(1300, 150.0f, 0x14) == Event::Nothing &&
+                  dash.Update(1547, 100.0f, 0x14) == Event::Landed);
+        Check("start: the offset", kJinAction == 0x16D0);
+    }
+    // LB down keeps the game's X from doing anything (14 of the 15 misses).
+    {
+        Check("guard: LB down (a block, 590 ms before X) stops the finisher",
+              GuardStopsX(Kind::Finisher, true, 0));
+        Check("guard: and the execution", GuardStopsX(Kind::Execution, true, 0));
+        Check("guard: LB just let go still does",
+              GuardStopsX(Kind::Finisher, false, 0) && GuardStopsX(Kind::Finisher, false, 149));
+        Check("guard: LB up 1.5 s (bout 22, swing 175, landed) does not",
+              !GuardStopsX(Kind::Finisher, false, 1530) &&
+                  !GuardStopsX(Kind::Finisher, false, kAfterGuardMs));
+        Check("guard: never down does not", !GuardStopsX(Kind::Finisher, false, ~0ULL));
+        Check("guard: the counter, the dash and the end of suffering are left alone",
+              !GuardStopsX(Kind::Counter, true, 0) && !GuardStopsX(Kind::DodgeDash, true, 0) &&
+                  !GuardStopsX(Kind::EndSuffering, true, 0));
+    }
     {
         GameMove m;
         m.Start(Kind::Finisher, 1000, 10.0f);
