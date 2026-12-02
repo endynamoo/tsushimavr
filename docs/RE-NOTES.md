@@ -273,8 +273,23 @@ was not reproduced and may have been user error, so nothing was changed.
 - **FSR 4:** AMD's per-process record listed only FSR 3 (`1.0.1.41314`) in the seven
   sessions checked, although the driver's `amdxcffx64.dll` was loaded [live]. The
   driver-side switch, native AA versus upscaling, and the ASI loader are unchecked.
-- **Weapon sockets:** the sword's joints are known (see "Carried objects"). The bow's
-  and the other objects' are not.
+- **Weapon sockets:** the sword's joints are known (see "Carried objects"). The bow (type
+  10 in Jin's things, holder `pawn+0x9C8`) hangs on joint 5 (his back) when put away and
+  on joint 639 when out, its object (`+0x150`) exactly on that joint; the arrow in the right
+  hand is probably type 25, on 637 [live, bouts 17 and 19]. The bow's object has its own
+  skeleton (`+0x38` -> `+0x278`) [live].
+- **The arrow's launch** is `+0x873070(launcher, arrow, aim)` [static]. It sets the
+  arrow's owner, its speed (`+0xBAC150`, arrow `+0x650`) and launch place (arrow `+0x640`).
+  For the player (a flag its helper `+0x8733E0` sets) it turns the arrow toward the main
+  view's middle line: the point 10 cm past the arrow along the view's final forward
+  (`+0x140`) from its final place (`+0x170`), read at `+0x8731EC`; others aim at their target
+  through `+0x8F3720`. Then the aim (`+0x8726F0`, a switch on the aim's kind at `+0x30`:
+  a direction times the speed, or a point reached in a time) writes the velocity to
+  `[rsp+0x70]`, with a target id at `+0x10` and a point at `+0x20`; the arrow takes the
+  velocity through its vtable `+0x178`, and the target through `+0xBAC130` (arrow `+0x720`,
+  `+0x730`). The arrow's class: constructor `+0xBA8780`, vtable `+0x12624B8`; its flight
+  traces with the filter `+0xBA94A0` [static]. The mod's hooks are at `+0x873209` (the turn)
+  and `+0x873335` (the velocity) [static; not yet seen live].
 
 ## Probe (tsushimavr.asi) — what it observes
 

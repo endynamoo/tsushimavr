@@ -45,10 +45,6 @@ void Stop();
 // game's 3D view; see cameramath::ImageTangents for the whole image.
 capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 
-// After each image is shown (the Present callback): while the bow is drawn (vr_bow.txt),
-// turns the main view's pose onto the arrow's line until the game's next View::SetPose, so
-// that the game's update aims along it and the image is still drawn from the head.
-void AimView();
 
 // Latest camera palette basis/position written by the game. Safe to call from
 // another thread; returns false until the first camera-like write.

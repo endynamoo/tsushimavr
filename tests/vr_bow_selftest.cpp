@@ -206,81 +206,60 @@ void TestConfig() {
     const vrbow::Config off = vrbow::Parse(false, nullptr, 0);
     Check("parse: off without the file", !off.on);
     const vrbow::Config plain = vrbow::Parse(true, nullptr, 0);
-    Check("parse: defaults", plain.on && plain.mode == 2 && plain.steer && plain.aimView &&
+    Check("parse: defaults", plain.on && plain.mode == 1 && plain.launch && !plain.steer &&
                                  Near(plain.aimDistance, 2000.0f, 1e-3f) &&
                                  Near(plain.fullStick, 12.0f, 1e-3f) && !plain.invertPitch &&
-                                 !plain.bowFollow);
-    const float numbers[5] = {0.0f, 35.0f, 20.0f, 1.0f, 1.0f};
+                                 plain.bowInHand);
+    const float numbers[5] = {0.0f, 35.0f, 20.0f, 1.0f, 0.0f};
     const vrbow::Config set = vrbow::Parse(true, numbers, 5);
-    Check("parse: numbers", set.mode == 0 && !set.steer && !set.aimView &&
+    Check("parse: numbers", set.mode == 0 && !set.steer && !set.launch &&
                                 Near(set.aimDistance, 3500.0f, 1e-3f) &&
                                 Near(set.fullStick, 20.0f, 1e-3f) && set.invertPitch &&
-                                set.bowFollow);
+                                !set.bowInHand);
     const float wild[3] = {7.0f, 0.5f, 500.0f};
     const vrbow::Config kept = vrbow::Parse(true, wild, 3);
-    Check("parse: out of range keeps defaults", kept.mode == 2 &&
+    Check("parse: out of range keeps defaults", kept.mode == 1 &&
                                                     Near(kept.aimDistance, 2000.0f, 1e-3f) &&
                                                     Near(kept.fullStick, 12.0f, 1e-3f));
     for (int mode = 0; mode <= 3; ++mode) {
         const float one[1] = {static_cast<float>(mode)};
         const vrbow::Config c = vrbow::Parse(true, one, 1);
-        Check("parse: modes", c.mode == mode && c.steer == (mode == 1 || mode == 2) &&
-                                  c.aimView == (mode >= 2));
+        Check("parse: modes", c.mode == mode && c.launch == (mode == 1 || mode == 2) &&
+                                  c.steer == (mode == 2 || mode == 3));
     }
 }
 
-// The view's pose turned onto the arrow, as AimView does between images.
-void TestView() {
-    // The head looks along +X from (100, 200, 170), rolled a little.
-    const float roll = 5.0f * kDeg;
-    const float head[16] = {1, 0, 0, 0,
-                            0, std::cos(roll), std::sin(roll), 0,
-                            0, -std::sin(roll), std::cos(roll), 0,
-                            100, 200, 170, 1};
-    const float forward[3] = {std::cos(30.0f * kDeg) * std::cos(10.0f * kDeg),
-                              std::sin(30.0f * kDeg) * std::cos(10.0f * kDeg),
-                              std::sin(10.0f * kDeg)};
-    float target[16];
-    Check("look: made", vrbow::LookAlong(head, forward, target));
-    Check("look: forward", Near(target[0], forward[0], 1e-5f) && Near(target[1], forward[1], 1e-5f) &&
-                               Near(target[2], forward[2], 1e-5f));
-    Check("look: level", Near(target[6], 0.0f, 1e-6f));
-    Check("look: up is up", target[10] > 0.9f);
-    // forward x left = up (CameraMath.h).
-    const float cx = target[1] * target[6] - target[2] * target[5];
-    const float cy = target[2] * target[4] - target[0] * target[6];
-    const float cz = target[0] * target[5] - target[1] * target[4];
-    Check("look: right-handed", Near(cx, target[8], 1e-5f) && Near(cy, target[9], 1e-5f) &&
-                                    Near(cz, target[10], 1e-5f));
-    Check("look: place kept", target[12] == 100.0f && target[13] == 200.0f && target[14] == 170.0f);
-    const float straightUp[3] = {0.0f, 0.0f, 1.0f};
-    Check("look: not straight up", !vrbow::LookAlong(head, straightUp, target));
-    vrbow::LookAlong(head, forward, target);
-
-    // The same pose turns into the target, and another copy turns with it, keeping its place.
-    float out[16];
-    vrbow::TurnRows(head, head, target, out);
-    bool same = true;
-    for (int i = 0; i < 16; ++i) {
-        same &= Near(out[i], target[i], 1e-5f);
-    }
-    Check("turn: the pose itself", same);
-    float other[16];
-    for (int i = 0; i < 16; ++i) {
-        other[i] = head[i];
-    }
-    other[12] = -50.0f;  // another place, as a derived pose may have
-    vrbow::TurnRows(other, head, target, out);
-    Check("turn: a copy", Near(out[0], target[0], 1e-5f) && Near(out[9], target[9], 1e-5f) &&
-                              out[12] == -50.0f && out[15] == 1.0f);
-    // Undone by the opposite turn.
-    float back[16];
-    vrbow::TurnRows(out, target, head, back);
-    same = true;
-    for (int i = 0; i < 16; ++i) {
-        same &= Near(back[i], other[i], 1e-5f);
-    }
-    Check("turn: undone", same);
+// The arrow's velocity at its launch, as the launch hook gives it.
+void TestLaunch() {
+    // The game aims up and to the side, at 6000 cm/s; the bow's line is level along +X.
+    const float game[3] = {5000.0f, 2500.0f, 2000.0f};
+    const float speed = std::sqrt(5000.0f * 5000.0f + 2500.0f * 2500.0f + 2000.0f * 2000.0f);
+    const float line[3] = {2.0f, 0.0f, 0.0f};  // not unit: it is made so
+    float out[3] = {9.0f, 9.0f, 9.0f};
+    Check("launch: made", vrbow::LaunchVelocity(game, line, out));
+    Check("launch: along the line", Near(out[1], 0.0f, 1e-3f) && Near(out[2], 0.0f, 1e-3f) &&
+                                        out[0] > 0.0f);
+    Check("launch: the game's speed", Near(out[0], speed, 0.05f));
+    Check("launch: the turn it made", Near(vrbow::AngleBetween(game, out) / kDeg,
+                                           std::acos(5000.0f / speed) / kDeg, 0.01f));
+    // Nothing to keep: no speed, no line, or not a number.
+    float kept[3] = {1.0f, 2.0f, 3.0f};
+    const float still[3] = {0.0f, 0.0f, 0.0f};
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    const float wild[3] = {NAN, 0.0f, 0.0f};
+    Check("launch: no speed", !vrbow::LaunchVelocity(still, line, kept));
+    Check("launch: no line", !vrbow::LaunchVelocity(game, none, kept));
+    Check("launch: not a number", !vrbow::LaunchVelocity(wild, line, kept));
+    Check("launch: untouched", kept[0] == 1.0f && kept[1] == 2.0f && kept[2] == 3.0f);
+    Check("angle: none", vrbow::AngleBetween(none, line) == 0.0f);
+    const float back[3] = {-1.0f, 0.0f, 0.0f};
+    Check("angle: opposite", Near(vrbow::AngleBetween(back, line) / kDeg, 180.0f, 0.01f));
+    // The aim of the last drawn image is kept for the launch, a few images after RT is up.
+    Check("fresh: no aim", !vrbow::LaunchFresh(0, 5000));
+    Check("fresh: just drawn", vrbow::LaunchFresh(5000, 5000));
+    Check("fresh: after the loose", vrbow::LaunchFresh(5000, 5000 + vrbow::kLaunchWindowMs));
+    Check("fresh: too late", !vrbow::LaunchFresh(5000, 5001 + vrbow::kLaunchWindowMs));
+    Check("fresh: from the future", !vrbow::LaunchFresh(5000, 4999));
 }
 
 void TestAim() {
@@ -451,6 +430,7 @@ Run Simulate(vrbow::Config config, Camera camera, float aimHeading, float aimPit
 void TestSteer() {
     vrbow::Config config;
     config.on = true;
+    config.steer = true;  // mode 2 or 3
     {
         const Run run = Simulate(config, Camera(), 40.0f * kDeg, 15.0f * kDeg, 2.0f);
         std::printf("steer: 40/15 degrees settled in %.2f s, left %.2f/%.2f, %d flips, rate %.0f\n",
@@ -523,7 +503,7 @@ void TestSteer() {
 int main() {
     TestDraw();
     TestConfig();
-    TestView();
+    TestLaunch();
     TestAim();
     TestSmooth();
     TestSteer();

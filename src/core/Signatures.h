@@ -124,6 +124,8 @@ inline constexpr Signature kSignatures[] = {
     {"SystemicManagerVtable", 0x12132F8, "89 B7 C8 01 00 00 48 8D 05 ?? ?? ?? ??", 6, Resolve::RipRelative, 3, 7},
     {"GrassTile", 0x798863, "F3 44 0F 10 2D ?? ?? ?? ?? 44 0F 29 B4 24 E0 00 00 00", 9, Resolve::Direct, 0, 0},
     {"GrassDraw", 0x79A0C2, "89 7C 24 7C 89 5C 24 78 66 0F 1F 44 00 00", 0, Resolve::Direct, 0, 0},
+    {"ArrowTurn", 0x873209, "0F 5C CB 0F 59 CA 0F 54 0D ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
+    {"ArrowLaunch", 0x873335, "E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70", 5, Resolve::Direct, 0, 0},
     {"ShadowDistance", 0x1498844, "F3 0F 10 05 ?? ?? ?? ?? 41 0F 28 E3", 0, Resolve::RipRelative, 4, 8},
     {"ShadowBoxDistance", 0x1498848, "F3 0F 10 05 ?? ?? ?? ?? 48 8D 55 30", 0, Resolve::RipRelative, 4, 8},
     {"GrassTileLevel", 0x79882E, "0F 29 BC 24 50 01 00 00 44 0F 29 84 24 40 01 00 00 44 0F 29 8C 24 30 01 00 00 44 0F 29 94 24 20 01 00 00", 0, Resolve::Direct, 0, 0},

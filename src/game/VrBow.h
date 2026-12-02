@@ -17,14 +17,15 @@
 //
 // Aiming is the way VR mods aim weapons in flat games (UEVR's "Two Handed" aim method, and
 // the Cyberpunk 2077 VR port's muzzle ray): the line from the drawing hand through the bow
-// hand is the arrow, whatever the head does. The aim looks through a point on that line,
-// `aimDistance` ahead of the bow (UEVR re-aims its controller ray from the camera the same
-// way). Bout 17 (2026-12-02) showed two things: the game's arrows go to its crosshair, the
-// middle of the view the mod gives it, and its camera (turned with the right stick, in a
-// closed loop) turns Jin's upper body but not the arrows. So the view's pose is turned onto
-// the line between images, where only the game's update sees it (see Config's modes). The
-// VR view does not follow the game camera unless the player turns with the stick
-// (ViewHeading), so neither moves anything that the player sees.
+// hand is the arrow, whatever the head does. The Cyberpunk port finds the one place where the
+// game makes a shot's ray from its camera and gives it the muzzle's instead. Here that place
+// is the arrow's launch (+0x873070, found on 2026-12-02 from the arrow's class): for the
+// player it reads the main view's final pose (+0x140 forward, +0x170 place) to turn the new
+// arrow, then asks the aim for its velocity. The mod gives it the bow's line in both places
+// and keeps the game's speed (LaunchVelocity), so the arrow leaves along the hands and drops
+// as the game's arrows do. Bouts 17 and 19 showed that the arrows follow the middle of the
+// view, which is the head, and that turning the view between images cannot work: the image
+// is shown on another thread than the one that poses the camera.
 //
 // Game space: centimetres, Z up, headings counter-clockwise about +Z from +X (CameraMath.h).
 
@@ -39,23 +40,19 @@ inline constexpr float kDegree = 0.0174532925f;
 
 // How the aim reaches the game (vr_bow.txt's first number).
 //   0  none: only the draw and the logs
-//   1  the right stick turns the game's camera (the first build; bout 17 showed that the
-//      game's arrows do not follow it, but Jin's upper body does)
-//   2  both: the stick for his body, and the view's pose for the arrow (the default)
-//   3  only the view's pose
-// "The view's pose": the arrows follow the game's crosshair, the middle of the view that
-// the mod gives the game (bout 17). So between images, after the image is shown and before
-// the game's next update, the view is turned onto the arrow's line; the next View::SetPose
-// puts the head's pose back before anything is drawn (AimView in CameraProbe.cpp).
+//   1  the arrow is launched along the hands (the default)
+//   2  that, and the right stick turns the game's camera onto the line too, which turns
+//      Jin's upper body (the first build's aim; in bout 19 it made the view shake)
+//   3  only the stick
 struct Config {
     bool on = false;
-    int mode = 2;
-    bool steer = true;            // turn the game camera to the bow's line (modes 1 and 2)
-    bool aimView = true;          // turn the view between images (modes 2 and 3)
+    int mode = 1;
+    bool launch = true;           // launch the arrows along the hands (modes 1 and 2)
+    bool steer = false;           // turn the game camera to the bow's line (modes 2 and 3)
     float aimDistance = 2000.0f;  // cm ahead of the bow that the aim looks through
     float fullStick = 12.0f;      // degrees off for a full push of the stick
     bool invertPitch = false;     // the game's "invert Y"
-    bool bowFollow = false;       // probe: move the bow's object to joint 639 (5th number)
+    bool bowInHand = true;        // the bow (joint 639) stays in the left hand (5th number)
     // Metres between the hands.
     float nockRadius = 0.20f;
     float drawStart = 0.28f;
@@ -64,15 +61,15 @@ struct Config {
 };
 
 // vr_bow.txt: "<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
-// <bow follow 0/1>", all optional. Out-of-range numbers keep the default.
+// <bow in hand 0/1>", all optional. Out-of-range numbers keep the default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
     if (count > 0 && numbers[0] >= 0.0f && numbers[0] <= 3.0f) {
         config.mode = static_cast<int>(numbers[0]);
     }
-    config.steer = config.mode == 1 || config.mode == 2;
-    config.aimView = config.mode >= 2;
+    config.launch = config.mode == 1 || config.mode == 2;
+    config.steer = config.mode == 2 || config.mode == 3;
     if (count > 1 && numbers[1] >= 2.0f && numbers[1] <= 200.0f) {
         config.aimDistance = numbers[1] * 100.0f;
     }
@@ -83,7 +80,7 @@ inline Config Parse(bool exists, const float* numbers, int count) {
         config.invertPitch = numbers[3] != 0.0f;
     }
     if (count > 4) {
-        config.bowFollow = numbers[4] != 0.0f;
+        config.bowInHand = numbers[4] != 0.0f;
     }
     return config;
 }
@@ -273,53 +270,38 @@ inline void Angles(const float dir[3], float* heading, float* pitch) {
     *pitch = std::atan2(dir[2], std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]));
 }
 
-// A view's rows (forward, left, up; row-vector, Z up) that look along `forward`, level
-// (no roll). The place, row 3, is kept from `view`. False for a forward straight up or down.
-inline bool LookAlong(const float view[16], const float forward[3], float out[16]) {
-    float f[3] = {forward[0], forward[1], forward[2]};
-    if (!Normalize(f)) {
+// The arrow's velocity at its launch: the game's speed (cm/s), along `dir`. The game's own
+// velocity aims at its crosshair, with a lift for the drop at that range; the bow's line
+// has none, so the arrow drops as a real one would. False (and `out` untouched) for a
+// velocity or a line that means nothing.
+inline bool LaunchVelocity(const float game[3], const float dir[3], float out[3]) {
+    const float speed = std::sqrt(game[0] * game[0] + game[1] * game[1] + game[2] * game[2]);
+    float line[3] = {dir[0], dir[1], dir[2]};
+    if (!(speed > 1.0f) || !(speed < 1.0e6f) || !Normalize(line)) {
         return false;
     }
-    float left[3] = {-f[1], f[0], 0.0f};  // up x forward
-    if (!Normalize(left)) {
-        return false;
-    }
-    const float up[3] = {f[1] * left[2] - f[2] * left[1], f[2] * left[0] - f[0] * left[2],
-                         f[0] * left[1] - f[1] * left[0]};  // forward x left
-    for (int i = 0; i < 16; ++i) {
-        out[i] = view[i];
-    }
-    for (int k = 0; k < 3; ++k) {
-        out[k] = f[k];
-        out[4 + k] = left[k];
-        out[8 + k] = up[k];
+    for (int i = 0; i < 3; ++i) {
+        out[i] = line[i] * speed;
     }
     return true;
 }
 
-// Turns `m` by the turn that takes the axes of `from` to those of `to`, in the world:
-// each of its three axis rows is moved as `from`'s are, and its place (row 3) stays. For
-// the other copies of the view's pose, which may not equal `from` exactly.
-inline void TurnRows(const float m[16], const float from[16], const float to[16],
-                     float out[16]) {
-    float result[16];
-    for (int i = 0; i < 16; ++i) {
-        result[i] = m[i];
+// The angle between two directions, radians (0 if either is nothing).
+inline float AngleBetween(const float a[3], const float b[3]) {
+    float u[3] = {a[0], a[1], a[2]}, v[3] = {b[0], b[1], b[2]};
+    if (!Normalize(u) || !Normalize(v)) {
+        return 0.0f;
     }
-    for (int row = 0; row < 3; ++row) {
-        float local[3];
-        for (int axis = 0; axis < 3; ++axis) {
-            local[axis] = m[row * 4] * from[axis * 4] + m[row * 4 + 1] * from[axis * 4 + 1] +
-                          m[row * 4 + 2] * from[axis * 4 + 2];
-        }
-        for (int k = 0; k < 3; ++k) {
-            result[row * 4 + k] =
-                local[0] * to[k] + local[1] * to[4 + k] + local[2] * to[8 + k];
-        }
-    }
-    for (int i = 0; i < 16; ++i) {
-        out[i] = result[i];
-    }
+    const float dot = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    return std::acos(dot > 1.0f ? 1.0f : (dot < -1.0f ? -1.0f : dot));
+}
+
+// Whether a launch now still belongs to the draw that was published at `aimTick` (ms): the
+// game launches the arrow a few images after RT is let go, when the stage is no longer
+// "drawn", so the last drawn aim is kept for `kLaunchWindowMs`.
+inline constexpr uint64_t kLaunchWindowMs = 400;
+inline bool LaunchFresh(uint64_t aimTick, uint64_t now) {
+    return aimTick != 0 && now >= aimTick && now - aimTick <= kLaunchWindowMs;
 }
 
 // Takes the tremble out of the aim, and little else: each update moves `1 - e^(-dt*speed)`

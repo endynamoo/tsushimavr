@@ -115,6 +115,9 @@ SystemicManagerVtable 0x12132F8 data  docs/RE-NOTES.md            vtable of CSys
 # Picture and audio
 GrassTile             0x798863  code  src/game/GrassDetail.h    hook: xmm13 = 1250^2
 GrassDraw             0x79A0C2  code  src/game/GrassDetail.h    hook: xmm13 = 1250, xmm14 = 1000
+# The arrow's launch (vr_bow.txt), in +0x873070
+ArrowTurn             0x873209  code  src/game/CameraProbe.cpp  hook: the launch turns the arrow along the view (xmm2 forward, xmm3 place)
+ArrowLaunch           0x873335  code  src/game/CameraProbe.cpp  hook: the arrow's velocity at [rsp+0x70], before it takes it
 ShadowDistance        0x1498844 data  src/game/ShadowDistance.h the sun's shadow distance (CSM2)
 ShadowBoxDistance     0x1498848 data  docs/RE-NOTES.md          CSM3, a box for some shadow passes
 GrassPoints           0x113A930 data  docs/RE-NOTES.md          grass blade points and batch sizes

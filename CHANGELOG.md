@@ -17,21 +17,38 @@ Off unless `vr_bow.txt` is in the game folder.
   middle of the view the mod gives the game, where the head looks. And the bow showed where
   the game's own left hand was, although joint 639, which the bow hangs on while it is out
   (type 10 in his things; joint 5, his back, when put away), stayed 9 cm from his drawn hand.
-- **The arrows now follow the view's pose, turned between images** (`AimView`): after each
-  image is shown, and on the camera's thread only, the four copies of the main view's pose
-  (`+0x100`, `+0x140`, `+0x850`, `+0x890`) are turned onto the line from the right hand
-  through the left, looking from the view's place through the point 20 m ahead of the bow.
-  The next `View::SetPose` puts the head's pose back first, so the image is still drawn from
-  the head. Nothing is written if more than one view update came between two images, or if
-  the image is shown on another thread; the log says so. `LookAlong` and `TurnRows` in
-  `VrBow.h`, with self-tests.
-- **vr_bow.txt's first number is now a mode**: 0 nothing but the draw and the logs, 1 the
-  stick on the game camera (as in bout 17), 2 both (the default), 3 the view only. A 5th
-  number, 1, is a probe that moves the bow's object onto joint 639.
-- **`bow: object ...`** twice a second while the bow is up: where the bow's object is,
-  whether it has its own skeleton, and how far both are from joint 639 and the left hand,
-  to place it as the katana is. `vr_bow_selftest` (83 checks). Steps for the next test are
-  in COMBAT-DESIGN.md, section 4.
+- **Bout 19 (2026-12-02)**: the arrows still followed the head, the view shook while drawn,
+  and the bow was not in the hand. The log showed why. The view was never turned: the image
+  is shown on another thread (18080) than the one that poses the camera (33168), so the
+  between-images idea is gone (`AimView`, `LookAlong` and `TurnRows` are removed). The
+  stick did bring the game's camera onto the line (53 degrees off to 4), and is the likely
+  cause of the shaking. The bow's object sat exactly on joint 639 (0.0 cm), but 639 was 25
+  to 68 cm from the left hand.
+- **The bow is in the left hand.** 639 was far from the hand because the sword's code put
+  it where the scabbard is (`PlaceSword`, and `PullItems`), as it does when the game moves
+  the scabbard to 639 for a draw. While the bow is out (Jin's thing of type 10 on joint
+  639, read on each pose), 639 is the bow and 637 the arrow in the right hand (type 25), so
+  that code now leaves both alone and `HoldProps` keeps them in the hands as the game holds
+  them. Only the scabbard is still placed. vr_bow.txt's 5th number, 0, turns this off.
+- **The arrows leave along the hands**, the Cyberpunk 2077 VR port's way: it finds the one
+  place where the game makes a shot's ray from the camera and gives it the muzzle's. Here
+  that is the arrow's launch, `+0x873070`, found from the arrow's class (constructor
+  `+0xBA8780`, its speed and target setters `+0xBAC150` and `+0xBAC130`). For the player it
+  reads the main view's final pose (`+0x140` forward, `+0x170` place) to turn the new arrow
+  toward the view's middle, then asks the aim (`+0x8726F0`) for its velocity. Two mid
+  hooks, installed only where the bytes are this build's: at `+0x873209` the turn gets the
+  bow's line from the arrow itself, and at `+0x873335` the velocity gets the bow's line at
+  the game's own speed (`LaunchVelocity`), so the arrow drops as a real one does. Only
+  Jin's arrows, and only within 0.4 s of a drawn image (the game launches a few images after
+  RT is let go). `bow: ARROW ... launched along the hands` gives both aims, the speed, where
+  it left from and how far that is from the bow hand. Both offsets are in the signature
+  table (102 of 107 unique).
+- **The stick no longer turns the game's camera by default.** Modes: 0 the draw only, 1 the
+  launch along the hands (the default), 2 that and the stick (Jin's upper body follows the
+  aim, but the view may shake), 3 the stick only. `vr_bow_selftest`: 88 checks.
+- **Earlier the same day**: the view's pose was turned onto the arrow's line between images
+  (bout 19 showed that this never ran), the first number became a mode, and `bow: object`
+  lines were added.
 
 - **The hands draw the game's own bow** (`VrBow.h`). The left trigger raises it, as before
   (the game's LT). Then the right trigger, pressed with the right hand within 20 cm of the
@@ -60,8 +77,9 @@ Off unless `vr_bow.txt` is in the game folder.
   (type, joint, place), to find the bow's object and joint, so that it can be put in the
   left hand as the sword is put in the right. Until then, the arms follow the hands.
 - `vr_bow.txt`: `<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
-  <bow follow 0/1>`, all optional (2, 20, 12, 0, 0; the mode is above). With it, the old
-  draw-and-release scaffold (`bow: release ...`) is off.
+  <bow in hand 0/1>`, all optional (1, 20, 12, 0, 1; the mode is above; the distance and
+  the stick numbers are for the stick). With it, the old draw-and-release scaffold
+  (`bow: release ...`) is off.
 
 ### Riding camera and steering
 

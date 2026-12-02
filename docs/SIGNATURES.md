@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**104 of 109** offsets have a unique pattern.
+**106 of 111** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -124,6 +124,8 @@ globals, tables and vtables).
 | SystemicManagerVtable | `+0x12132F8` | RIP (1 uses) | `89 B7 C8 01 00 00 48 8D 05 ?? ?? ?? ??` | 6 | vtable of CSystemicManager | `docs/RE-NOTES.md` |
 | GrassTile | `+0x798863` | Direct | `F3 44 0F 10 2D ?? ?? ?? ?? 44 0F 29 B4 24 E0 00 00 00` | 9 | hook: xmm13 = 1250^2 | `src/game/GrassDetail.h` |
 | GrassDraw | `+0x79A0C2` | Direct | `89 7C 24 7C 89 5C 24 78 66 0F 1F 44 00 00` | 0 | hook: xmm13 = 1250, xmm14 = 1000 | `src/game/GrassDetail.h` |
+| ArrowTurn | `+0x873209` | Direct | `0F 5C CB 0F 59 CA 0F 54 0D ?? ?? ?? ??` | 0 | hook: the launch turns the arrow along the view (xmm2 forward, xmm3 place) | `src/game/CameraProbe.cpp` |
+| ArrowLaunch | `+0x873335` | Direct | `E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70` | 5 | hook: the arrow's velocity at [rsp+0x70], before it takes it | `src/game/CameraProbe.cpp` |
 | ShadowDistance | `+0x1498844` | RIP (11 uses) | `F3 0F 10 05 ?? ?? ?? ?? 41 0F 28 E3` | 0 | the sun's shadow distance (CSM2) | `src/game/ShadowDistance.h` |
 | ShadowBoxDistance | `+0x1498848` | RIP (1 uses) | `F3 0F 10 05 ?? ?? ?? ?? 48 8D 55 30` | 0 | CSM3, a box for some shadow passes | `docs/RE-NOTES.md` |
 | GrassPoints | `+0x113A930` | data | **none:** no code reaches it directly |  | grass blade points and batch sizes | `docs/RE-NOTES.md` |
