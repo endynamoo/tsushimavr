@@ -786,6 +786,9 @@ void OnMoveState(safetyhook::Context& ctx) {
 }
 
 void OnPairState(safetyhook::Context& ctx) {
+    if (static_cast<int>(ctx.rdx) == 0) {
+        realhit::OnPairStart(ctx.rcx, ctx.r8);
+    }
     uintptr_t owner = 0;
     if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
         g_moveLines.fetch_add(1) >= 1500) {

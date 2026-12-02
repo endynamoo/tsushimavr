@@ -95,6 +95,7 @@ using NewIdFn = uint32_t (*)();
 using SetBlockFn = void (*)(uintptr_t person, float left);
 
 constexpr uintptr_t kWeaponVtable = 0x11F6C90;
+constexpr uintptr_t kHeroVtable = 0x1202ED0;  // Jin
 constexpr uintptr_t kPersonVtable = 0x112DBC0;  // enemies and other people on foot
 constexpr uintptr_t kHealth = 0x1974;
 constexpr float kFastest = 1287.0f;  // cm/s: the most in 34 of the game's own hits
@@ -271,6 +272,9 @@ bool MayHit(uintptr_t weapon, uintptr_t target, bool* may) {
     }
 }
 
+bool ReactingToJin(uintptr_t foe);
+extern std::atomic<bool> g_pairOn;
+
 bool Ask(const Hit& hit) {
     __try {
         Function<SetupFn>(kSetup)(g_request, hit.id);
@@ -292,7 +296,10 @@ bool Ask(const Hit& hit) {
             }
         }
         Function<FlagFn>(kFlag)(g_request, true);
-        const int kind = g_hitKind.load(std::memory_order_relaxed);
+        int kind = g_hitKind.load(std::memory_order_relaxed);
+        if (kind < 0 && g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(hit.target)) {
+            kind = 9;  // Blocked: the script cancels it, as for X
+        }
         if (kind >= 0) {
             const int32_t value = kind;
             std::memcpy(g_request + 0x10, &value, sizeof(value));
@@ -456,6 +463,119 @@ void React(uintptr_t holder, int reaction) {
     }
 }
 
+// pair_react.txt (bout 50 + static): an enemy's block or parry of X is a pair move,
+// +0xB1E980 SetPairState(enemy's comp, 0, info) with info +0 Jin, +8 Jin's katana, +0x10 key
+// pointer, +0x18 Jin's comp+0xA10 (+0 the reaction animation, +0x10 a sequence of 0xB0-byte
+// parts, count at +0x420 of it), +0x20 sync segment and time, +0x28 a float, +0x30 tag pairs
+// (count at +0x70). The enemy then plays it on his own clock (+0xB24C90). Captured from real
+// blocks per enemy class (+0x3E84), replayed on VR swings.
+using PairFn = void (*)(uintptr_t comp, int state, const void* info);
+constexpr Code kPair{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
+constexpr size_t kInfoSize = 0x80;
+constexpr size_t kBlockSize = 0x460;
+constexpr int kCaptures = 16;
+struct Capture {
+    int archetype = -1;
+    uint64_t tick = 0;
+    alignas(16) uint8_t info[kInfoSize] = {};
+    alignas(16) uint8_t block[kBlockSize] = {};
+};
+Capture g_captures[kCaptures];
+std::mutex g_captureMutex;
+std::atomic<bool> g_pairOn{false};
+std::atomic<bool> g_pairReady{false};
+std::atomic<uintptr_t> g_katana{0};
+std::atomic<bool> g_replaying{false};
+
+void CallPair(uintptr_t comp, int state, const void* info) {
+    __try {
+        Function<PairFn>(kPair)(comp, state, info);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+    }
+}
+
+// Whether `foe` is in a pair move with Jin now (he is blocking or parrying him).
+bool ReactingToJin(uintptr_t foe) {
+    uintptr_t comp = 0, partner = 0, vt = 0;
+    int pair = -1;
+    return ReadValue(foe + kHolder, &comp) && ReadValue(comp + 0x10B0, &pair) && pair != -1 &&
+           ReadValue(comp + 0x10B8, &partner) && ReadValue(partner, &vt) &&
+           vt == g_base + kHeroVtable;
+}
+
+// Play the captured reaction of the foe's class on him. True if he plays it.
+bool PlayReaction(uintptr_t foe, uintptr_t jin) {
+    if (!g_pairOn.load(std::memory_order_relaxed) || !g_pairReady.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    uintptr_t comp = 0;
+    int pair = 0, dead = 1, archetype = -1;
+    if (!ReadValue(foe + kHolder, &comp) || comp < 0x10000 || !ReadValue(comp + 0x10B0, &pair) ||
+        pair != -1 || !ReadValue(foe + 0x3DFC, &dead) || dead != 0 ||
+        !ReadValue(foe + 0x3E84, &archetype)) {
+        return false;
+    }
+    const uintptr_t katana = g_katana.load(std::memory_order_relaxed);
+    uintptr_t vt = 0;
+    if (!katana || !ReadValue(katana, &vt) || vt != g_base + kWeaponVtable) {
+        return false;
+    }
+    static Capture use;
+    {
+        std::lock_guard lock(g_captureMutex);
+        const Capture* best = nullptr;
+        for (const Capture& c : g_captures) {
+            if (c.tick && c.archetype == archetype && (!best || c.tick > best->tick)) {
+                best = &c;
+            }
+        }
+        if (!best) {
+            static int missing = 0;
+            if (missing++ < 20) {
+                Log("guard: pair: no reaction captured yet for class %d (block one X attack of "
+                    "his class first)", archetype);
+            }
+            return false;
+        }
+        use = *best;
+    }
+    std::memcpy(use.info, &jin, 8);
+    std::memcpy(use.info + 8, &katana, 8);
+    const uintptr_t block = reinterpret_cast<uintptr_t>(use.block);
+    std::memcpy(use.info + 0x18, &block, 8);
+    alignas(16) static uint8_t zero[kInfoSize] = {};
+    // SetPairState reads Jin's own current weapon (comp+0x570, +0xB1EBD8) unchecked; Jin runs
+    // no move, so it holds the katana for this call only.
+    uintptr_t jinComp = 0, jinWeapon = 0;
+    if (!ReadValue(jin + kHolder, &jinComp) || jinComp < 0x10000 ||
+        !ReadValue(jinComp + 0x570, &jinWeapon)) {
+        return false;
+    }
+    g_replaying.store(true);
+    CallPair(comp, -1, zero);
+    if (!jinWeapon) {
+        WriteTarget(jinComp + 0x570, katana);
+    }
+    CallPair(comp, 0, use.info);
+    if (!jinWeapon) {
+        WriteTarget(jinComp + 0x570, 0);
+    }
+    g_replaying.store(false);
+    uintptr_t animation = 0;
+    ReadValue(comp + 0x1560, &animation);
+    if (!animation) {
+        CallPair(comp, -1, zero);  // the pair tick would read a null animation
+    }
+    static int logged = 0;
+    if (logged++ < 60) {
+        Log("guard: pair: %llX (class %d) %s", static_cast<unsigned long long>(foe), archetype,
+            animation ? "plays his captured reaction to Jin"
+                      : "did NOT start it (no animation), undone");
+    }
+    return animation != 0;
+}
+
 // Tell one enemy that Jin's swing is coming at him.
 void Warn(uintptr_t foe, uintptr_t jin, int kind) {
     uintptr_t holder = 0;
@@ -508,8 +628,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     const bool started = active && !g_wasActive;
     g_wasActive = active;
     static uint64_t lastWarn = 0;
-    if (!g_aimOn.load(std::memory_order_relaxed) || !active ||
-        (!started && now - lastWarn < kWarnEveryMs)) {
+    if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed)) ||
+        !active || (!started && now - lastWarn < kWarnEveryMs)) {
         return;
     }
     lastWarn = now;
@@ -536,7 +656,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         const float flat = std::sqrt(d[0] * d[0] + d[1] * d[1]);
         const bool inCone = !gazeKnown || flat < 1.0f ||
                             (d[0] * look[0] + d[1] * look[1]) / flat >= kConeCos;
-        if (cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed)) {
+        if (cm < kAimReach && inCone && started) {
+            PlayReaction(foe, jin);
+        }
+        if (cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed) &&
+            g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
         }
         if (started && inCone && cm < bestCm) {
@@ -544,7 +668,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
             best = foe;
         }
     }
-    if (best && (!current || current == g_aimed) && WriteTarget(slot, best)) {
+    if (best && g_aimOn.load(std::memory_order_relaxed) && (!current || current == g_aimed) &&
+        WriteTarget(slot, best)) {
         static int logged = 0;
         if (logged++ < 40) {
             Log("guard: aim: swing at %llX (%.0f cm) is Jin's attack target now",
@@ -1345,6 +1470,10 @@ void Install(uintptr_t base) {
         std::memcmp(reinterpret_cast<const void*>(base + kReact.offset), kReact.bytes,
                     sizeof(kReact.bytes)) == 0);
     Log("guard: the game's incoming-attack test: %s", g_dodgeReady.load() ? "ready" : "NOT ready");
+    g_pairReady.store(std::memcmp(reinterpret_cast<const void*>(base + kPair.offset), kPair.bytes,
+                                  sizeof(kPair.bytes)) == 0);
+    Log("guard: pair reactions: %s", g_pairReady.load() ? "ready (pair_react.txt turns them on)"
+                                                        : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
     g_ready.store(static_cast<bool>(g_hook));
     Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
@@ -1373,6 +1502,53 @@ void SetOn(bool on) {
 void SetAimTarget(bool on) {
     if (g_aimOn.exchange(on) != on) {
         Log("guard: aim_target.txt: VR swings set Jin's attack target: %s", on ? "ON" : "off");
+    }
+}
+
+void SetPairReact(bool on) {
+    if (g_pairOn.exchange(on) != on) {
+        Log("guard: pair_react.txt: enemies play their class's reaction to VR swings: %s",
+            on ? "ON" : "off");
+    }
+}
+
+void OnPairStart(uintptr_t comp, uintptr_t info) {
+    if (g_replaying.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t owner = 0, partner = 0, katana = 0, block = 0, vt = 0;
+    int archetype = -1;
+    if (!ReadValue(comp + 0x28, &owner) || !ReadValue(owner, &vt) || vt != g_base + kPersonVtable ||
+        !ReadValue(info, &partner) || !ReadValue(partner, &vt) || vt != g_base + kHeroVtable ||
+        !ReadValue(info + 8, &katana) || !ReadValue(katana, &vt) || vt != g_base + kWeaponVtable ||
+        !ReadValue(info + 0x18, &block) || !ReadValue(owner + 0x3E84, &archetype)) {
+        return;
+    }
+    static Capture c;
+    c.archetype = archetype;
+    c.tick = GetTickCount64();
+    if (!Read(info, c.info, kInfoSize) || !Read(block, c.block, kBlockSize)) {
+        return;
+    }
+    g_katana.store(katana, std::memory_order_relaxed);
+    std::lock_guard lock(g_captureMutex);
+    Capture* slot = &g_captures[0];
+    for (Capture& k : g_captures) {
+        if (k.archetype == archetype) {
+            slot = &k;
+            break;
+        }
+        if (k.tick < slot->tick) {
+            slot = &k;
+        }
+    }
+    *slot = c;
+    static int logged = 0;
+    if (logged++ < 40) {
+        uint64_t anim = 0;
+        std::memcpy(&anim, c.block, 8);
+        Log("guard: pair: captured class %d's reaction to Jin (animation %llX)", archetype,
+            static_cast<unsigned long long>(anim));
     }
 }
 

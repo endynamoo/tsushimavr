@@ -43,6 +43,12 @@ void SetAimTarget(bool on);
 void NoteFoe(uintptr_t foe);
 // The player's head heading in the world (radians), for the cone of aim_target.txt.
 void SetGaze(float heading);
+// pair_react.txt: the reactions enemies play against real X attacks (blocks, parries) are
+// captured per enemy class, and a VR swing plays the class's reaction on the enemies in the
+// cone; a hit on an enemy who is reacting to Jin is stamped Blocked, as the game does.
+void SetPairReact(bool on);
+// +0xB1E980 SetPairState(comp, 0, info) was called (game thread).
+void OnPairStart(uintptr_t comp, uintptr_t info);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);
