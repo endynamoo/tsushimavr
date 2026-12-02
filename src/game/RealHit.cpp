@@ -340,6 +340,16 @@ broken::Guard GuardOf(uintptr_t target) {
 // The game has broken his guard: he is alive and has no block points left.
 bool Broken(uintptr_t target) { return broken::IsBroken(GuardOf(target)); }
 
+// His life state (GameMove.h): 0 alive, 2 downed and suffering, 3 dead; -1 unreadable.
+int32_t LifeOf(uintptr_t target) {
+    int32_t life = -1;
+    return ReadValue(target + gamemove::kLifeState, &life) ? life : -1;
+}
+bool Suffering(uintptr_t target) { return gamemove::Suffering(LifeOf(target), Health(target)); }
+float MoveValue(gamemove::Kind kind, uintptr_t target) {
+    return gamemove::MoveValue(kind, Health(target), LifeOf(target));
+}
+
 // The camera update's own.
 swing::Swing g_swing;
 float g_last[swing::kPoints][3] = {};  // in the world
@@ -721,7 +731,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Why("the part is not the target's", target, vtable);
         return false;
     }
-    if (!(Health(target) > 0.0f)) {
+    // A downed enemy with no health is not dead yet: a stab ends his suffering (finishers.txt).
+    const bool suffering = !isAnimal && g_finishers.load(std::memory_order_relaxed) &&
+                           Suffering(target);
+    if (!(Health(target) > 0.0f) && !suffering) {
         Why("no health", target, vtable);
         return false;
     }
@@ -815,8 +828,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In the game's slow motion the enemy is open: no guard of his stops the swing. Nor
     // when the game has broken his guard (Broken.h).
     const bool guardBroken = Broken(target);
-    if (!isAnimal && g_guards.load(std::memory_order_relaxed) && !blockhit::SlowMotion() &&
-        !guardBroken &&
+    if (!isAnimal && !suffering && g_guards.load(std::memory_order_relaxed) &&
+        !blockhit::SlowMotion() && !guardBroken &&
         (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
          WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
         Facing(guard.owner ? guard.owner : target, hilt, guard.type)) {
@@ -944,20 +957,32 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
     const bool missed = Lately(g_missedTarget, g_missedAt, target, kMissedMs);
     const bool gameKills = kills && !guarding && !missed;
-    if (kills && !counter && !gameKills && g_finishers.load(std::memory_order_relaxed)) {
+    if (kills && !counter && !gameKills && !suffering &&
+        g_finishers.load(std::memory_order_relaxed)) {
         Log("finisher: swing %u would kill %llX, but %s: the player's own hit", g_swingNumber,
             static_cast<unsigned long long>(target),
             guarding ? "his guard stopped a swing just now" : "the game's X missed him lately");
     }
     gamemove::Kind kind = gamemove::Kind::Finisher;
-    if (g_finishers.load(std::memory_order_relaxed) &&
-        gamemove::Choose(counter, counter && blockhit::CounterIsDodge(), g_swing.thrust(),
-                         guardBroken, gameKills, &kind)) {
-        if (counter) {
+    const bool chosen = g_finishers.load(std::memory_order_relaxed) &&
+                        gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
+                                         g_swing.thrust(), guardBroken, gameKills, &kind,
+                                         suffering);
+    if (suffering && !chosen) {
+        Why("a downed enemy: only a stab ends his suffering", target, vtable);
+        return false;
+    }
+    if (chosen) {
+        if (counter && !suffering) {
             blockhit::CounterUsed();
         }
-        StartMove(kind, target, &hit);
-        if (kind == gamemove::Kind::Execution) {
+        // Ending his suffering has no hit of the player's to fall back on: he has no health.
+        StartMove(kind, target, suffering ? nullptr : &hit);
+        if (kind == gamemove::Kind::EndSuffering) {
+            Log("finisher: swing %u a stab into a suffering enemy: X for the game's end-suffering "
+                "on %llX (life state %d, %.2f health)",
+                g_swingNumber, static_cast<unsigned long long>(target), LifeOf(target), g_before);
+        } else if (kind == gamemove::Kind::Execution) {
             const broken::Guard was = GuardOf(target);
             Log("finisher: swing %u a stab into a broken enemy: X for the game's execution on "
                 "%llX (block points %.2f of %.2f, %.2f health%s)",
@@ -990,7 +1015,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback) {
     g_pendingHit = fallback ? *fallback : Hit{};
     g_pendingKnown = fallback != nullptr;
     g_finishTarget.store(target, std::memory_order_relaxed);
-    g_move.Start(kind, GetTickCount64(), Health(target));
+    g_move.Start(kind, GetTickCount64(), MoveValue(kind, target));
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
     g_moving.store(true, std::memory_order_relaxed);
     return true;
@@ -1140,11 +1165,13 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::lock_guard guard(g_moveLock);
         if (g_move.running()) {
             const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
-            const gamemove::Event event = g_move.Update(now, Health(target));
+            const gamemove::Event event = g_move.Update(now, MoveValue(g_move.kind(), target));
             const char* name = g_move.profile().name;
             if (event == gamemove::Event::Landed) {
-                Log("finisher: the game's %s landed %llu ms after X (%.2f health left)", name,
-                    static_cast<unsigned long long>(g_move.landedAfter()), Health(target));
+                Log("finisher: the game's %s landed %llu ms after X (%.2f health left, life "
+                    "state %d)",
+                    name, static_cast<unsigned long long>(g_move.landedAfter()), Health(target),
+                    LifeOf(target));
             } else if (event == gamemove::Event::Missed) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
                 g_missedAt.store(now, std::memory_order_relaxed);

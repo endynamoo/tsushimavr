@@ -16,9 +16,21 @@
 // attack too, whatever his health. Its finisher landed 250 to 262 ms after X in all 11
 // logged, so it gets a little more than the finisher (the stagger may have pushed him a
 // step away), and the same time after, for an attack that hits without killing.
+//
+// Ending the suffering: an enemy downed with no health but not dead (his life state at
+// +0x3DFC is 2: 0 alive, 3 dead; bout 21, 25D7832F000 lay 27 s in it) is the game's
+// "end suffering" on X (hit flags 03400001, the kill 547 ms after X). A stab into him is
+// that move. His health is already 0, so it has landed when he is dead (MoveValue).
 namespace tsv::gamemove {
 
-enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution };
+inline constexpr uintptr_t kLifeState = 0x3DFC;  // int: 0 alive, 2 downed, 3 dead
+inline constexpr int32_t kDowned = 2;
+inline constexpr int32_t kDead = 3;
+
+// Downed and suffering: no health, and not dead yet.
+inline bool Suffering(int32_t life, float health) { return life == kDowned && !(health > 0.0f); }
+
+enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering };
 
 struct Profile {
     const char* name;
@@ -36,16 +48,25 @@ inline Profile ProfileOf(Kind kind) {
         case Kind::DodgeDash: return {"dash strike", 1300, 1000, false};
         case Kind::Standoff: return {"standoff strike", 1500, 1600, false};
         case Kind::Execution: return {"execution", 550, 1600, true};
+        // He lies on the ground: Jin goes to him by himself, and lifting a lying body
+        // toward him would look wrong.
+        case Kind::EndSuffering: return {"end-suffering", 1000, 1600, false};
     }
     return {"move", 450, 700, true};
 }
 
 // Which of the game's moves a real hit becomes (finishers.txt), or false for its own hit.
-// The game's slow motion after a perfect parry or dodge comes first, then a stab into a
-// broken guard, then a swing that the game's own attack would kill.
+// A stab into a suffering enemy ends his suffering; then the game's slow motion after a
+// perfect parry or dodge, a stab into a broken guard, and a swing that the game's own
+// attack would kill.
 inline bool Choose(bool slowMotion, bool dodge, bool thrust, bool broken, bool kills,
-                   Kind* kind) {
-    if (slowMotion) {
+                   Kind* kind, bool suffering = false) {
+    if (suffering) {
+        if (!thrust) {
+            return false;
+        }
+        *kind = Kind::EndSuffering;
+    } else if (slowMotion) {
         *kind = dodge ? Kind::DodgeDash : Kind::Counter;
     } else if (thrust && broken) {
         *kind = Kind::Execution;
@@ -55,6 +76,15 @@ inline bool Choose(bool slowMotion, bool dodge, bool thrust, bool broken, bool k
         return false;
     }
     return true;
+}
+
+// What GameMove::Update watches: his health, or for ending his suffering (health already
+// 0) 1 until he is dead.
+inline float MoveValue(Kind kind, float health, int32_t life) {
+    if (kind == Kind::EndSuffering) {
+        return life == kDead ? 0.0f : 1.0f;
+    }
+    return health;
 }
 
 inline constexpr uint32_t kAfterDeathMs = 400;  // the enemy is dead: a moment more

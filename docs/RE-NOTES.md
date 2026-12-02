@@ -954,6 +954,18 @@ the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
   `+0x69DD50` [static]. Not a guard state. (The damage step's 0x13 at `+0x850EDD` is a value
   on its stack, `[rsp+0x3E84]`, not this; see "Animals" for what the archetypes are.)
 
+### Downed and suffering (2026-12-02, bout 21)
+
+- **A person's life state** is the int at `+0x3DFC` [rec]: 0 alive, 2 downed (no health,
+  not dead), 3 dead. Over the 0x4000-byte records of bouts 19 to 21, 12 enemies went from
+  0 to 3, and two lay in 2 first: 2397A9FA000 (bout 19) and 25D7832F000 (bout 21, 27 s,
+  until the game's end suffering). Both were brought to 0 by a hit that was not the
+  game's finisher. The damage step skips a target in state 3 (`+0x850C4B`) [static].
+- **The game's end suffering** is X near him: hit flags `03400001` (a pair move, and
+  0x400000), the kill amount, 547 ms after X; his state was 3 by then [rec]. Other fields
+  that are set only while downed: the array of 0x18-byte entries from `+0x1160` reads
+  0x11 (6 to 0xB alive, 0x17 to 0x18 dead), `+0x1698` reads 0 (4 or 5 alive) [rec].
+
 ### Guard breaks (2026-12-02, bout 20)
 
 - **What a break gives** [static]: the guard-break branch (`+0x8549C7`) adds the tag

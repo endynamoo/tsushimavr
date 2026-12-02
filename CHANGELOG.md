@@ -455,6 +455,12 @@ Not tested in the game yet: both are off unless their file is in the game folder
   the execution. The log says "guard: swing N at X: D block damage", then "wore his
   guard from A to B of M" and "his guard is BROKEN", or that the game took none.
   `HitBlockAmount` is in the signatures.
+- **A stab ends a downed enemy's suffering** (`finishers.txt`): an enemy who lies with no
+  health but is not dead yet (his life state `+0x3DFC` is 2) took no real hits ("no
+  health", bout 21). A stab into him now presses X for the game's own end-suffering move,
+  as the execution does, and holds the game's animation to its end; it has landed when he
+  is dead (state 3). A cut does nothing to him. The log says `finisher: swing N a stab into
+  a suffering enemy: X for the game's end-suffering on ...`, then `landed` and `END`.
 - **Every guard breaks in about three hard cuts** (`guard_break.txt`): wear is now a share
   of the most block points he has (14% for a slow blow to 35% for a hard one, a stab or
   both hands 1.25 times each), and less than a tenth left breaks it. Guards on Hard are 50,

@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 
 #include "game/Broken.h"
@@ -104,6 +105,44 @@ void TestGameMove() {
               Choose(true, false, true, true, true, &kind) && kind == Kind::Counter);
         Check("choose: after a dodge, the dash",
               Choose(true, true, true, true, false, &kind) && kind == Kind::DodgeDash);
+        Check("choose: a stab into a suffering enemy ends his suffering",
+              Choose(false, false, true, false, true, &kind, true) &&
+                  kind == Kind::EndSuffering);
+        Check("choose: before the slow motion and a broken guard",
+              Choose(true, true, true, true, true, &kind, true) && kind == Kind::EndSuffering);
+        kind = Kind::Standoff;
+        Check("choose: a cut into him is nothing",
+              !Choose(false, false, false, false, true, &kind, true) && kind == Kind::Standoff &&
+                  !Choose(true, false, false, true, true, &kind, true));
+    }
+    // Ending the suffering (bout 21: life state 2 at 0 health for 27 s, 3 once dead).
+    {
+        Check("suffering: downed with no health", Suffering(kDowned, 0.0f));
+        Check("suffering: not alive, nor dead, nor with health",
+              !Suffering(0, 0.0f) && !Suffering(kDead, 0.0f) && !Suffering(kDowned, 8.0f) &&
+                  !Suffering(-1, 0.0f));
+        Check("suffering: a NaN health counts as none", Suffering(kDowned, std::nanf("")));
+        Check("suffering: its value is 1 until he is dead",
+              MoveValue(Kind::EndSuffering, 0.0f, kDowned) == 1.0f &&
+                  MoveValue(Kind::EndSuffering, 0.0f, kDead) == 0.0f &&
+                  MoveValue(Kind::Execution, 36.0f, kDead) == 36.0f);
+        const Profile end = ProfileOf(Kind::EndSuffering);
+        Check("suffering: its own profile, no pull",
+              std::strcmp(end.name, "end-suffering") == 0 && !end.pulls && end.landMs > 547);
+        GameMove m;
+        m.Start(Kind::EndSuffering, 1000, MoveValue(Kind::EndSuffering, 0.0f, kDowned));
+        Check("suffering: waits while he lies there",
+              m.Update(1300, MoveValue(Kind::EndSuffering, 0.0f, kDowned)) == Event::Nothing);
+        Check("suffering: lands when he dies (547 ms in bout 21)",
+              m.Update(1547, MoveValue(Kind::EndSuffering, 0.0f, kDead)) == Event::Landed &&
+                  m.landedAfter() == 547);
+        Check("suffering: and holds the animation to its end",
+              m.Update(1547 + 1500, 0.0f) == Event::Nothing &&
+                  m.Update(1547 + end.afterMs + 1, 0.0f) == Event::Done);
+        GameMove far;
+        far.Start(Kind::EndSuffering, 1000, 1.0f);
+        Check("suffering: X too far from him misses",
+              far.Update(1000 + end.landMs + 1, 1.0f) == Event::Missed);
     }
 }
 
