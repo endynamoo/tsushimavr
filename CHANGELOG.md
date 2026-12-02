@@ -18,6 +18,9 @@ has releases.
   both hands, the swing his guard stops is also a hit with no damage and the game's
   blocked-hit tag, which plays his staggering hit (bout 34). Other stopped swings only wear
   his block points, as before. `guard_react.txt` with 0 turns the stagger off.
+- **Horse turning a little less sticky**: small pushes past the 10 degree band turn with the
+  power 1.25 of the push (was 1.5); full pushes are unchanged (bout 28: "good" but "too
+  sticky").
 - **Ending an enemy's suffering is easier**: any swing into a downed enemy starts it (not
   only a stab), and X is held 900 ms, as the game wants X held for it (bout 36: three of
   four taps started it and lost it).

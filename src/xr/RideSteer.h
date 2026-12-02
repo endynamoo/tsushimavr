@@ -83,9 +83,10 @@ inline bool ValidLead(float degrees) {
 }
 
 // How fast the held heading turns (radians a second, counter-clockwise) for a push at
-// `angle` from straight ahead: none within the band, then growing with the power 1.5 of
+// `angle` from straight ahead: none within the band, then growing with the power 1.25 of
 // the push past it (small pushes turn gently), up to the full rate with the stick fully to
-// the side.
+// the side. Bout 26 linear: too sensitive; bout 27 power 2: much stickier; bout 28 power
+// 1.5: "turning good" but "too sticky"; so 1.25.
 inline float TurnRate(float angle, const SteerTuning& tuning) {
     const float size = std::fabs(angle);
     if (!std::isfinite(size) || size <= tuning.band) {
@@ -94,7 +95,7 @@ inline float TurnRate(float angle, const SteerTuning& tuning) {
     const float quarter = 1.57079633f;
     const float span = quarter - tuning.band;
     const float share = span > 0.0f ? std::fmin(1.0f, (size - tuning.band) / span) : 1.0f;
-    return std::copysign(tuning.rate * share * std::sqrt(share), angle);
+    return std::copysign(tuning.rate * share * std::sqrt(std::sqrt(share)), angle);
 }
 
 class RideAim {
