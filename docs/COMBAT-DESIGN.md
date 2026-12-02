@@ -200,6 +200,82 @@ Arrows that start well away from the bow (D above 30 cm) would mean that the gam
 them from its own hand: the line is still right, only the start is off. The game's own
 crosshair is drawn in the middle of the image, where the head looks, so it can be ignored.
 
+### With the grips (after bout 20, `bow_grips.txt`, `BowGrips.h`)
+
+The owner, after bout 20: the bow is held with the grips, as the sword is. This is now the
+default; `vr_bow.txt`'s 6th number at 0 brings back the triggers above.
+
+- **Take the bow:** the left grip where Jin carries it takes it into the left hand. Two
+  places count, whichever is nearer the left wrist: the game's bow on his back (type 10 on
+  joint 5, read live) and a spot behind the left shoulder (`kBowSpot`, from the eye), within
+  30 cm. The mod then holds LT for as long as the grip is held, the game's way to bring the
+  bow out. Letting go of the left grip anywhere puts it away (LT up), as letting go of the
+  right grip lets go of the sword; the bow is not dropped. The left grip near the scabbard
+  is still the sword's, and with the sword in the right hand the bow cannot be taken.
+- **An arrow:** the right grip at the quiver takes one: the game's quiver (type 13 in Jin's
+  things, on joint 5, at his hips; taken to be the quiver) or a spot at the right hip
+  (`kHipQuiver`), within 25 cm; or a spot behind the right shoulder (`bow_grips.txt` 1). With
+  no quiver (2), the right grip at the string takes and nocks an arrow at once. Until it is
+  taken, the arrow that the game puts in the right hand (joint 637) is shown at the quiver.
+- **Nock, draw, loose:** the arrow within 20 cm of the bow hand is nocked (a tick in the
+  right hand). Pulled past 28 cm, the mod holds RT (the game's draw); 60 cm is full. Letting
+  go of the right grip past 28 cm lets go of RT, and the game shoots (RT is held at least
+  0.18 s). Before that, the arrow is let down, and no shot is made. Once RT is down, the
+  game cannot be made to let down without putting the bow away, so a let-go then shoots.
+- While the bow is held, neither grip reaches the game, nor does the right trigger.
+- **The string:** the bow has a skeleton of its own. While the bow is out, every skeleton job
+  but Jin's and the horse's is compared with the bow's place, and the one whose world matrix
+  is within 5 cm of it is the bow's; its joints are logged once. In each draw, the joint that
+  the game's own draw moves the most from where it rests is the string's middle (5 cm at
+  least). From then on, while the right hand has a nocked arrow, that joint is moved to the
+  right hand (7 cm along its fingers from the wrist), at most 70 cm from where it rests.
+  `bow_grips.txt`'s 4th number names the joint instead, or turns it off (-1).
+
+Not known: whether the right places are where the player reaches; whether type 13 is the
+quiver; whether the bow's job is found by its place, and its string by the game's draw;
+whether a joint written in its model-space buffer moves the string on screen (it does for
+Jin's); and how the arrow looks in the quiver. The bow's "own skeleton" at `+0x38` that
+`ProbeBow` logs was at Jin's root, so it may be Jin's: the log now says.
+
+Steps for the next test:
+
+1. `vr_bow.txt` empty (or `1`), no `bow_grips.txt`. Expect `bow: vr_bow.txt ON: mode 1 ...,
+   taken with the GRIPS (LG the bow, RG an arrow); launch hooks in` and `bow: grips: the bow
+   within 30 cm of the left wrist ..., the quiver at the right hip within 25 cm ..., the
+   string joint found from the game's draw, pulled at most 70 cm, the arrow in the quiver
+   until taken (bow_grips.txt not there or empty: defaults)`.
+2. **Take the bow.** Reach over the left shoulder and squeeze the left grip. Once a second
+   while a hand is near: `bow: reach: left wrist N cm from the bow on his back (joint 5, at
+   ...) and M from the shoulder spot ...; right wrist ...`. On the press: `bow: LG took the
+   bow (N cm from the bow on his back, M from the spot ...): LT held for the game`, then the
+   game's `bow: carried (raised)` list. A press out of reach (but within twice it): `bow: LG
+   pressed N cm from ... not in reach (within 30 cm takes it)`. Say where the hand was when it
+   worked, or which place should count.
+3. **An arrow.** Reach to the right hip, squeeze the right grip: `bow: RG took an arrow from
+   the quiver (at the right hip; N cm from the game's quiver, M from the spot)`. Before that,
+   `bow: the arrow (joint 637) waits in the quiver until RG takes one`; after, `... is in the
+   right hand`. Say where the arrow was shown before it was taken. A miss: `bow: RG pressed N
+   cm from the game's quiver and M from the spot ...: no arrow`.
+4. **Nock and draw.** Bring the right hand to the bow: `bow: nocked, hands N cm apart` and a
+   tick. Pull: `bow: drawn N cm: RT down`, `bow: drawn N cm: full draw`, and `bow: drawn N
+   cm, tension T` twice a second.
+5. **The string.** The first time the bow is out: `bow: its own skeleton job X: N joints, its
+   world matrix D cm from the bow's object, rigid; joints in its model space (cm):` and one
+   `bow:   joint i at (...)` line each. If instead `bow: no skeleton job on the bow yet ...;
+   the nearest small one was D cm away, with N joints` repeats, the bow's job is not found
+   by its place: send the log. After the first draw: `bow: the game's draw moved joint K of
+   the bow D cm (the next, joint J, E cm): the string's middle`. From the second draw on,
+   `bow: the string (joint K, found) on the right hand: pulled N cm (at most 70), ...` twice
+   a second: say whether the string's middle is in the right hand. If the wrong part bends,
+   write `0 30 25 J` in `bow_grips.txt` with the joint that should (J from the list).
+6. **Loose and let down.** Let go of the right grip at a full draw: `bow: RG let go: loosed at
+   N cm, tension T (most), RT held M ms`, then `bow: ARROW ... launched along the hands` as
+   before. Take another arrow, nock it and let go before 28 cm: `bow: RG let go: let down at N
+   cm (not drawn past 28): no shot`, and no arrow should fly.
+7. **Put away.** Let go of the left grip: `bow: LG let go: the bow put away (LT up)`. The
+   sword should then draw from the hip as before.
+8. Send the log and a clip, with where the hands were when the bow and the arrow were taken.
+
 ## 5. Ghost tools and traversal
 
 - **Kunai**: physical throw; arc and spin; sticks where it lands.

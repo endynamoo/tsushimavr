@@ -6,6 +6,38 @@ has releases.
 
 ## [Unreleased]
 
+### The bow with the grips (first version, not tested in the headset)
+
+- **The bow is taken and drawn with the grips, as the sword is** (the new default of
+  `vr_bow.txt`; a 6th number of 0 brings back the triggers). The left grip where Jin carries
+  the bow (the game's bow on his back, joint 5, or a spot behind the left shoulder, within
+  30 cm of the wrist) takes it into the left hand: the mod holds LT, the game's way to bring
+  it out, for as long as the grip is held. Letting go of the left grip anywhere puts it away.
+  The right grip at the quiver (the game's quiver, type 13 in Jin's things, at his right hip,
+  or a spot there, within 25 cm) takes an arrow; brought within 20 cm of the bow hand it is
+  nocked, with a tick in the right hand; past 28 cm the mod holds RT (the game's draw), and
+  60 cm is full. Letting go of the right grip shoots; before 28 cm it lets the arrow down,
+  and no shot is made. The aim is the hands' line, through the arrow's launch, as before.
+- While the bow is held neither grip reaches the game (LB, RB), nor does the player's right
+  trigger, so nothing else can shoot. A grip pressed elsewhere is the game's, as before. The
+  left grip near the scabbard is still the sword's, and the bow cannot be taken with the
+  sword in the right hand.
+- **The arrow waits in the quiver**: until the right grip takes one, the arrow that the game
+  gives the right hand while the bow is out (joint 637) is shown at the quiver.
+- **The string follows the right hand**: the bow has its own skeleton, which is found as the
+  skeleton job whose world matrix is on the bow, and its joints are logged once. The joint
+  that the game's own draw moves the most is taken as the string's middle (from the first
+  draw on), and while the right hand has a nocked arrow it is moved to the hand, at most
+  70 cm from where it rests.
+- `bow_grips.txt` (optional): "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver
+  reach cm> <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1>".
+  With no quiver, the right grip at the string nocks an arrow at once. The logic is in
+  `BowGrips.h`, and `bow_grips_selftest` checks it (66 checks).
+- **Not known yet:** whether the game's bow on joint 5 and its type 13 (taken for the
+  quiver) are where the player reaches; whether the bow's skeleton job is found, and which of
+  its joints is the string; whether a joint written there moves the string on screen; how
+  the arrow looks in the quiver. Each has a log line (COMBAT-DESIGN.md §4).
+
 ### After bout 20
 
 - **Arrows are swatted, not stopped by a blade in the way**: in bout 20 arrows were

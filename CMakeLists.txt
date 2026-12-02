@@ -542,6 +542,18 @@ set_target_properties(vr_bow_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the bow with the grips: taking the bow and the arrows, the nock, the
+# draw, the loose, the places on the body and the string (header only). Run:
+#   build\bin\bow_grips_selftest.exe
+add_executable(bow_grips_selftest tests/bow_grips_selftest.cpp)
+target_include_directories(bow_grips_selftest PRIVATE src)
+target_compile_options(bow_grips_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bow_grips_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # The launcher, TsushimaVR.exe: settings, the headset's runtime, VR or flat, the game's
 # graphics settings, and Steam. It is installed next to the game with the uninstall
 # script, which is copied here under its installed name.

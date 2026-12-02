@@ -169,6 +169,10 @@ vrbow::Config g_vrBowConfig;
 vrbow::DrawOutput g_vrBowDraw;
 uint64_t g_vrBowDrawTick = 0;
 std::atomic<bool> g_vrBowOn{false};
+bowgrips::Config g_bowGripConfig;  // under g_vrBowMutex, as the two below
+bowgrips::Reaches g_bowReach;
+uint64_t g_bowReachTick = 0;
+std::atomic<uint64_t> g_bowGripTick{0};  // while the left grip holds the bow
 std::atomic<float> g_bowSteer[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_bowSteerTick{0};
 bool TrainingMode();
@@ -550,16 +554,186 @@ XrVector2f VectorState(XrAction action, XrPath hand) {
     return state.currentState;
 }
 
-// VR archery (vr_bow.txt, VrBow.h). After the sword, so the bow has the last word on RT and
-// the right stick. While the left trigger holds the bow up (the game's LT, as before), the
-// right trigger no longer reaches the game: it nocks and draws, and the mod holds RT for the
-// draw. While drawn, the right stick turns the game camera to the bow's line (the camera
-// hook works that out, AimBow), unless the player pushes the stick.
-void PlayBow(input::GamepadState* pad, float stickX, float stickY) {
+// While drawn, the right stick turns the game camera to the bow's line (modes 2 and 3),
+// unless the player pushes the stick; and the string's tension is felt in both hands,
+// under any pulse.
+void SteerAndFeelBow(input::GamepadState* pad, const vrbow::Config& config,
+                     const vrbow::DrawOutput& out, bool quiet, float stickX, float stickY,
+                     uint64_t now) {
+    const bool drawn = out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full;
+    const uint64_t steerTick = g_bowSteerTick.load(std::memory_order_acquire);
+    if (drawn && config.steer && steerTick != 0 && now - steerTick <= 150 &&
+        std::hypot(stickX, stickY) < 0.3f) {
+        pad->rightStickX = g_bowSteer[0].load(std::memory_order_relaxed);
+        pad->rightStickY = g_bowSteer[1].load(std::memory_order_relaxed);
+    }
+    if (drawn && quiet) {
+        if (now >= g_pulseEnd[1]) {
+            Vibrate(1, 0.08f + 0.3f * out.tension, 30000000);
+        }
+        if (out.tension > 0.05f && now >= g_pulseEnd[0]) {
+            Vibrate(0, 0.15f * out.tension, 30000000);
+        }
+    }
+}
+
+// The bow with the grips (BowGrips.h): the left grip takes the bow from Jin's back and
+// holds LT for the game, the right grip takes an arrow from his quiver, nocks it at the
+// bow and draws (RT); letting go of the right grip shoots. `grips` are the player's own,
+// before the sword used them.
+void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const bool grips[2],
+                  float stickX, float stickY, uint64_t now, bool reset) {
+    static bowgrips::Grips machine;
+    static bool wasRT = false;
+    static uint64_t rtTick = 0;
+    static uint64_t drawnLog = 0;
+    if (reset) {
+        machine = bowgrips::Grips();
+        wasRT = false;
+    }
+    bowgrips::Config gripConfig;
+    bowgrips::Input in;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        gripConfig = g_bowGripConfig;
+        if (g_bowReachTick != 0 && now - g_bowReachTick <= 200) {
+            in.reach = g_bowReach;
+        }
+    }
+    in.grip[0] = grips[0];
+    in.grip[1] = grips[1];
+    float q[4];
+    in.tracked = g_handPoseValid[0].load(std::memory_order_relaxed) &&
+                 g_handPoseValid[1].load(std::memory_order_relaxed) &&
+                 HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
+    in.now = now;
+    const bowgrips::Output out = machine.Update(config, gripConfig, in);
+
+    vrbow::DrawOutput draw;
+    draw.stage = out.stage;
+    draw.holdRT = out.holdRT;
+    draw.apart = out.apart;
+    draw.tension = out.tension;
+    draw.loosed = out.loosed;
+    draw.heldMs = out.heldMs;
+    draw.grips = true;
+    draw.bow = out.bow;
+    draw.arrow = out.arrow;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        g_vrBowDraw = draw;
+        g_vrBowDrawTick = now;
+    }
+    g_bowGripTick.store(out.bow ? now : 0, std::memory_order_relaxed);
+    if (out.holdLT) {
+        pad->leftTrigger = 1.0f;
+    }
+    if (out.bow || out.holdRT) {
+        pad->rightTrigger = out.holdRT ? 1.0f : 0.0f;  // the player's trigger does not shoot
+    }
+    if (out.takeLeft) {
+        pad->leftShoulder = false;
+    }
+    if (out.takeRight) {
+        pad->rightShoulder = false;
+    }
+    SteerAndFeelBow(pad, config, draw, out.event == bowgrips::Event::None, stickX, stickY, now);
+
+    const float cm = out.apart * 100.0f;
+    const bowgrips::Reaches& r = in.reach;
+    switch (out.event) {
+        case bowgrips::Event::TookBow:
+            Log("bow: LG took the bow (%.0f cm from the bow on his back, %.0f from the spot "
+                "behind the left shoulder; -1 is not known): LT held for the game",
+                r.bow.object, r.bow.spot);
+            PulseHand(0, 0.6f, 40000000);
+            break;
+        case bowgrips::Event::BowMissed:
+            // Only near misses: LB is also the game's block.
+            if (r.known && !r.swordOut &&
+                ((r.bow.spot >= 0.0f && r.bow.spot <= 2.0f * gripConfig.bowReach) ||
+                 (r.bow.object >= 0.0f && r.bow.object <= 2.0f * gripConfig.bowReach))) {
+                Log("bow: LG pressed %.0f cm from the bow on his back and %.0f from the spot "
+                    "behind the left shoulder: not in reach (within %.0f cm takes it)",
+                    r.bow.object, r.bow.spot, gripConfig.bowReach);
+            }
+            break;
+        case bowgrips::Event::PutAway:
+            Log("bow: LG let go: the bow put away (LT up)%s",
+                wasRT ? ", the draw cancelled" : "");
+            PulseHand(0, 0.4f, 30000000);
+            break;
+        case bowgrips::Event::TookArrow:
+            Log("bow: RG took an arrow from the quiver (%s; %.0f cm from the game's quiver, "
+                "%.0f from the spot)%s",
+                bowgrips::QuiverName(gripConfig.quiver), r.quiver.object, r.quiver.spot,
+                out.bow ? "" : ", before the bow");
+            PulseHand(1, 0.5f, 30000000);
+            break;
+        case bowgrips::Event::ArrowMissed:
+            Log("bow: RG pressed %.0f cm from the game's quiver and %.0f from the spot (%s), "
+                "hands %.0f cm apart: no arrow (within %.0f cm of the quiver takes one)",
+                r.quiver.object, r.quiver.spot, bowgrips::QuiverName(gripConfig.quiver), cm,
+                gripConfig.quiverReach);
+            break;
+        case bowgrips::Event::Nocked:
+            Log("bow: nocked, hands %.0f cm apart", cm);
+            PulseHand(1, 0.35f, 15000000);
+            PulseHand(0, 0.2f, 15000000);
+            break;
+        case bowgrips::Event::Drawing:
+            Log("bow: drawn %.0f cm: RT down", cm);
+            PulseHand(1, 0.25f, 10000000);
+            break;
+        case bowgrips::Event::Full:
+            Log("bow: drawn %.0f cm: full draw", cm);
+            PulseHand(1, 0.7f, 20000000);
+            PulseHand(0, 0.5f, 20000000);
+            break;
+        case bowgrips::Event::Loose:
+            Log("bow: RG let go: loosed at %.0f cm, tension %.2f (most), RT held %llu ms%s", cm,
+                out.loosed, static_cast<unsigned long long>(out.heldMs),
+                out.holdRT ? ", kept down to the least hold" : "");
+            PulseHand(1, 1.0f, 50000000);
+            PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
+            break;
+        case bowgrips::Event::LetDown:
+            Log("bow: RG let go: let down at %.0f cm (not drawn past %.0f): no shot", cm,
+                config.drawStart * 100.0f);
+            break;
+        case bowgrips::Event::Dropped:
+            Log("bow: RG let go of the arrow before it was nocked (hands %.0f cm apart)", cm);
+            break;
+        case bowgrips::Event::None:
+            break;
+    }
+    // Twice a second while drawn: how far.
+    if ((out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full) &&
+        out.event == bowgrips::Event::None && now - drawnLog >= 500) {
+        drawnLog = now;
+        Log("bow: drawn %.0f cm, tension %.2f", cm, out.tension);
+    }
+    if (out.holdRT != wasRT) {
+        if (!out.holdRT) {
+            Log("bow: RT up after %llu ms", static_cast<unsigned long long>(now - rtTick));
+        }
+        rtTick = now;
+        wasRT = out.holdRT;
+    }
+}
+
+// VR archery with the triggers (vr_bow.txt's 6th number 0), or with the grips (the default,
+// PlayBowGrips). After the sword, so the bow has the last word on RT and the right stick.
+// While the left trigger holds the bow up (the game's LT, as before), the right trigger no
+// longer reaches the game: it nocks and draws, and the mod holds RT for the draw. While
+// drawn, the right stick turns the game camera to the bow's line (the camera hook works that
+// out, AimBow), unless the player pushes the stick.
+void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool grips[2]) {
     static vrbow::Draw draw;
     static bool wasRT = false;
     static uint64_t rtTick = 0;
     static bool wasOn = false;
+    static bool wasGrips = false;
     vrbow::Config config;
     {
         std::lock_guard lock(g_vrBowMutex);
@@ -574,10 +748,22 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY) {
             g_vrBowDraw = vrbow::DrawOutput();
             g_vrBowDrawTick = 0;
         }
+        g_bowGripTick.store(0, std::memory_order_relaxed);
         wasOn = false;
         return;
     }
+    const bool switched = !wasOn || config.grips != wasGrips;
     wasOn = true;
+    wasGrips = config.grips;
+    if (config.grips) {
+        PlayBowGrips(pad, config, grips, stickX, stickY, now, switched);
+        return;
+    }
+    g_bowGripTick.store(0, std::memory_order_relaxed);
+    if (switched) {
+        draw = vrbow::Draw();
+        wasRT = false;
+    }
     vrbow::DrawInput in;
     in.bowUp = pad->leftTrigger > 0.3f;
     float q[4];
@@ -586,7 +772,8 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY) {
                  HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
     in.trigger = pad->rightTrigger;
     in.now = now;
-    const vrbow::DrawOutput out = draw.Update(config, in);
+    vrbow::DrawOutput out = draw.Update(config, in);
+    out.bow = out.arrow = out.stage != vrbow::Stage::Idle;
     {
         std::lock_guard lock(g_vrBowMutex);
         g_vrBowDraw = out;
@@ -595,13 +782,7 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY) {
     if (out.stage != vrbow::Stage::Idle || out.holdRT) {
         pad->rightTrigger = out.holdRT ? 1.0f : 0.0f;
     }
-    const bool drawn = out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full;
-    const uint64_t steerTick = g_bowSteerTick.load(std::memory_order_acquire);
-    if (drawn && config.steer && steerTick != 0 && now - steerTick <= 150 &&
-        std::hypot(stickX, stickY) < 0.3f) {
-        pad->rightStickX = g_bowSteer[0].load(std::memory_order_relaxed);
-        pad->rightStickY = g_bowSteer[1].load(std::memory_order_relaxed);
-    }
+    SteerAndFeelBow(pad, config, out, out.event == vrbow::Event::None, stickX, stickY, now);
 
     const float cm = out.apart * 100.0f;
     switch (out.event) {
@@ -648,15 +829,6 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY) {
         rtTick = now;
         wasRT = out.holdRT;
     }
-    // The string's tension in both hands, under any pulse.
-    if (drawn && out.event == vrbow::Event::None) {
-        if (now >= g_pulseEnd[1]) {
-            Vibrate(1, 0.08f + 0.3f * out.tension, 30000000);
-        }
-        if (out.tension > 0.05f && now >= g_pulseEnd[0]) {
-            Vibrate(0, 0.15f * out.tension, 30000000);
-        }
-    }
 }
 
 void PollActions(XrTime time) {
@@ -686,6 +858,7 @@ void PollActions(XrTime time) {
     pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    const bool grips[2] = {pad.leftShoulder, pad.rightShoulder};  // the player's own
     {
         // The player's own presses, before anything blocks or adds one.
         static bool startWas = false, yWas = false;
@@ -894,7 +1067,7 @@ void PollActions(XrTime time) {
         }
     }
     lastSword = sword;
-    PlayBow(&pad, right.x, right.y);
+    PlayBow(&pad, right.x, right.y, grips);
     BuzzHands();  // after the sword's pulses, which keep it waiting
     input::Update(pad);
 
@@ -3007,6 +3180,22 @@ vrbow::DrawOutput BowDraw(uint64_t* tick) {
     return g_vrBowDraw;
 }
 
+void SetBowGrips(const bowgrips::Config& config) {
+    std::lock_guard lock(g_vrBowMutex);
+    g_bowGripConfig = config;
+}
+
+bowgrips::Config BowGripConfig() {
+    std::lock_guard lock(g_vrBowMutex);
+    return g_bowGripConfig;
+}
+
+void SetBowReach(const bowgrips::Reaches& reach) {
+    std::lock_guard lock(g_vrBowMutex);
+    g_bowReach = reach;
+    g_bowReachTick = GetTickCount64();
+}
+
 void SetBowSteer(float x, float y) {
     g_bowSteer[0].store(x, std::memory_order_relaxed);
     g_bowSteer[1].store(y, std::memory_order_relaxed);
@@ -3227,8 +3416,10 @@ uint64_t YPressTick() {
 }
 
 bool LeftTriggerHeld() {
+    const uint64_t now = GetTickCount64();
     const uint64_t tick = g_leftTriggerTick.load(std::memory_order_relaxed);
-    return tick != 0 && GetTickCount64() - tick <= 200;
+    const uint64_t bow = g_bowGripTick.load(std::memory_order_relaxed);
+    return (tick != 0 && now - tick <= 200) || (bow != 0 && now - bow <= 200);
 }
 
 void SetSword(const SwordState& sword) {

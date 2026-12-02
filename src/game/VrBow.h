@@ -3,8 +3,10 @@
 // VR archery with the game's own bow (vr_bow.txt). No game or OpenXR code here, so it is
 // tested on its own (tests/vr_bow_selftest.cpp).
 //
-// The left hand holds the bow, the right hand draws. The player raises the bow with the
-// left trigger, which is the game's LT (aim) as before. Then:
+// The left hand holds the bow, the right hand draws. By default the grips take the bow from
+// Jin's back and the arrows from his quiver (BowGrips.h). With vr_bow.txt's 6th number at
+// 0, the triggers do it, as in the first builds: the player raises the bow with the left
+// trigger, which is the game's LT (aim) as before. Then:
 //
 //   nock   press the right trigger with the right hand near the left one (20 cm)
 //   draw   pull back: past 28 cm the mod holds RT, which is the game's draw
@@ -53,6 +55,9 @@ struct Config {
     float fullStick = 12.0f;      // degrees off for a full push of the stick
     bool invertPitch = false;     // the game's "invert Y"
     bool bowInHand = true;        // the bow (joint 639) stays in the left hand (5th number)
+    // The hands (6th number): true takes the bow and the arrows with the grips (BowGrips.h,
+    // the default), false raises it with the left trigger and draws with the right one.
+    bool grips = true;
     // Metres between the hands.
     float nockRadius = 0.20f;
     float drawStart = 0.28f;
@@ -61,7 +66,8 @@ struct Config {
 };
 
 // vr_bow.txt: "<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
-// <bow in hand 0/1>", all optional. Out-of-range numbers keep the default.
+// <bow in hand 0/1> <grips 1 / triggers 0>", all optional. Out-of-range numbers keep the
+// default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
@@ -81,6 +87,9 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     }
     if (count > 4) {
         config.bowInHand = numbers[4] != 0.0f;
+    }
+    if (count > 5) {
+        config.grips = numbers[5] != 0.0f;
     }
     return config;
 }
@@ -119,6 +128,11 @@ struct DrawOutput {
     float tension = 0.0f;   // 0 at the start of the draw, 1 at full draw
     float loosed = 0.0f;    // with Event::Loose: the most tension of that draw
     uint64_t heldMs = 0;    // with Event::Loose: how long RT was held
+    // With the grips (BowGrips.h): the left hand has the bow, the right one an arrow. With
+    // the triggers, `arrow` is true while the bow is up (the game gives it one).
+    bool grips = false;
+    bool bow = false;
+    bool arrow = false;
 };
 
 class Draw {

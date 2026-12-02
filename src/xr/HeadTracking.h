@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "game/BowGrips.h"
 #include "game/CameraMath.h"
 #include "game/VrBow.h"
 #include "xr/RideSteer.h"
@@ -41,13 +42,20 @@ bool StowAsked();
 // GetTickCount64 when START or Y was last pressed, or 0.
 uint64_t StartPressTick();
 uint64_t YPressTick();
-// True while the player holds the left trigger (the bow). False if that is old.
+// True while the player holds the left trigger (the bow), or the left grip holds the bow
+// (BowGrips.h). False if that is old.
 bool LeftTriggerHeld();
 // VR archery (vr_bow.txt, game/VrBow.h): its settings, from the settings loop.
 void SetBow(const vrbow::Config& config);
 vrbow::Config BowConfig();
 // What the hands do with the bow, and when that was decided (GetTickCount64, 0 never).
 vrbow::DrawOutput BowDraw(uint64_t* tick);
+// The bow with the grips (bow_grips.txt, game/BowGrips.h): its settings, from the settings
+// loop, and how far the hands are from the bow on Jin's back and from his quiver, from the
+// pose. Those count for 0.2 s.
+void SetBowGrips(const bowgrips::Config& config);
+bowgrips::Config BowGripConfig();
+void SetBowReach(const bowgrips::Reaches& reach);
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);

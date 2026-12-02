@@ -43,6 +43,7 @@
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
 #include "game/BladeTouch.h"
+#include "game/BowGrips.h"
 #include "game/HandTouch.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
@@ -2431,6 +2432,9 @@ struct LateArm {
     float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
 };
 
+void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
+                     const float eye[3], const nativedraw::SwordDraw::Output& draw);
+
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame, float scabbard[16],
@@ -2523,6 +2527,11 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     const nativedraw::SwordDraw::Output draw =
         DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
+    {
+        float eye[3];  // the view, in his model space
+        toModel(frame.eyeFromRoot, eye);
+        MeasureBowReach(world, wrists, frame.valid, eye, draw);  // vr_bow.txt, the grips
+    }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] &&
                   (draw.state == nativedraw::State::Held ||
@@ -3898,6 +3907,8 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
 }
 
 void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
+void WatchBowJob(uintptr_t job, uintptr_t joints);
+void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
 
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
@@ -3911,7 +3922,11 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         OnHorsePoseDone(job, output, joints);
         return;
     }
-    if (!IsHeroOutput(output) || !ReadPointer(job + kJobCount, &countField)) {
+    if (!IsHeroOutput(output)) {
+        WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out
+        return;
+    }
+    if (!ReadPointer(job + kJobCount, &countField)) {
         return;
     }
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
@@ -4012,6 +4027,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     const bool bowOut = BowOut();  // vr_bow.txt: then 637 and 639 are the arrow and bow
     PlaceSword(joints, scabbard, draw, bowOut);
+    HoldBowThings(job, joints, bowOut);  // after HoldProps put the arrow in the right hand
     if (draw.state != nativedraw::State::Unknown && !bowOut) {
         PullItems(job, joints, draw.state);
     }
@@ -4577,16 +4593,10 @@ void LogCarried(const char* when) {
     }
 }
 
-// vr_bow.txt: the bow's own object. Jin's things list it as type 10, on joint 5 (his back)
-// when put away and on joint 639 when out (bout 17). Bout 19 showed why it was not in his
-// hand: the object sits exactly on joint 639 (0.0 cm), and 639 was 25 to 68 cm from his
-// left hand, because PlaceSword put 639 where the scabbard is, as it does when the game
-// moves the scabbard to 639 for a draw. While the bow is out, 639 is the bow, and 637 the
-// arrow in the right hand (type 25), so the sword's code leaves both alone (BowOut) and
-// HoldProps keeps them in the hands as the game holds them.
-uintptr_t FindBow(uint32_t* joint) {
+bool WriteFloat(uintptr_t address, float value);
+// One of Jin's things by its type, and the joint it hangs on; 0 if he has none.
+uintptr_t FindThing(int32_t wanted, uint32_t* joint) {
     constexpr uintptr_t kHolder = 0x9C8, kItems = 0x40, kItemCount = 0x48;
-    constexpr int32_t kBowType = 10;
     const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
     uintptr_t vtable = 0, holder = 0, items = 0;
     int32_t count = 0;
@@ -4601,13 +4611,305 @@ uintptr_t FindBow(uint32_t* joint) {
         int32_t type = -1;
         if (ReadPointer(items + i * sizeof(uintptr_t), &item) && item &&
             ReadPointer(item + 0x28, &data) && data && ReadBytes(data + 0x330, &type, 4) &&
-            type == kBowType) {
+            type == wanted) {
             ReadBytes(item + 0xF0, joint, 4);
             return item;
         }
     }
     return 0;
 }
+
+// ---------------------------------------------------------------------------------------
+// The bow with the grips (vr_bow.txt's 6th number, bow_grips.txt, BowGrips.h).
+
+constexpr int32_t kBowType = 10;     // the bow: on joint 5 (his back) put away, 639 out
+constexpr int32_t kQuiverType = 13;  // probably the quiver: on joint 5, at his hips (bout 19)
+constexpr int32_t kArrowType = 25;   // the arrow in the right hand, on 637 while the bow is out
+constexpr int32_t kSwordType = 7;    // the katana: 592 stored, 637 drawn
+constexpr uint32_t kBack = 5;        // the joint the bow and the quiver hang on, put away
+
+// A thing's place in Jin's model space (`root` his world matrix, rows forward, left, up,
+// position). False if it cannot be read.
+bool ThingInModel(uintptr_t item, const float root[16], float out[3]) {
+    float world[3];
+    return item && ReadFloats(item + 0x150 + 0x30, world, 3) &&
+           nativedraw::ToLocal(world, root, out);
+}
+
+// Where the hands are from the bow on Jin's back and from his quiver, in his model space,
+// for the grips (read by PlayBowGrips). `wrists` are the player's, `eye` the view, both in
+// his model space; `draw` is the sword's.
+void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
+                     const float eye[3], const nativedraw::SwordDraw::Output& draw) {
+    const vrbow::Config config = xr::BowConfig();
+    if (!config.on || !config.grips) {
+        return;
+    }
+    const bowgrips::Config grips = xr::BowGripConfig();
+    bowgrips::Reaches reach;
+    reach.known = true;
+    reach.swordOut = draw.state == nativedraw::State::Held ||
+                     draw.state == nativedraw::State::Drawing ||
+                     draw.state == nativedraw::State::Sliding;
+    uint32_t bowJoint = 0, quiverJoint = 0;
+    float bow[3]{}, quiver[3]{}, spot[3]{};
+    const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
+    const bool bowKnown = bowJoint == kBack && ThingInModel(bowItem, root, bow);
+    if (valid[0]) {
+        bowgrips::FromEye(eye, bowgrips::kBowSpot, spot);
+        reach.bow = bowgrips::Measure(wrists[0], bowKnown, bow, true, spot, grips.bowReach);
+        reach.bow.in = reach.bow.in && !draw.inReach[0];  // the scabbard's first
+    }
+    const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
+    const bool hip = grips.quiver == bowgrips::Quiver::Hip;
+    const bool quiverKnown = hip && ThingInModel(quiverItem, root, quiver);
+    if (valid[1] && grips.quiver != bowgrips::Quiver::None) {
+        bowgrips::FromEye(eye, hip ? bowgrips::kHipQuiver : bowgrips::kShoulderQuiver, spot);
+        reach.quiver =
+            bowgrips::Measure(wrists[1], quiverKnown, quiver, true, spot, grips.quiverReach);
+    }
+    xr::SetBowReach(reach);
+
+    // Once a second while a grip is near: what is where, to place them.
+    static std::mutex mutex;
+    static uint64_t logged = 0;
+    std::lock_guard lock(mutex);
+    const uint64_t now = GetTickCount64();
+    const bool close = (reach.bow.spot >= 0.0f && reach.bow.spot <= 2.0f * grips.bowReach) ||
+                       (reach.quiver.spot >= 0.0f &&
+                        reach.quiver.spot <= 2.0f * grips.quiverReach);
+    if (close && now - logged >= 1000) {
+        logged = now;
+        Log("bow: reach: left wrist %.0f cm from the bow on his back (joint %u, at %.0f %.0f "
+            "%.0f) and %.0f from the shoulder spot%s; right wrist %.0f cm from the quiver (type "
+            "13, joint %u, at %.0f %.0f %.0f) and %.0f from its spot%s; eye at %.0f %.0f %.0f",
+            reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot,
+            reach.bow.in ? " IN REACH" : "", reach.quiver.object, quiverJoint, quiver[0],
+            quiver[1], quiver[2], reach.quiver.spot, reach.quiver.in ? " IN REACH" : "",
+            eye[0], eye[1], eye[2]);
+    }
+}
+
+// What the bow's skeleton job needs from Jin's pose: where the bow is and where the right
+// hand holds the string, in the world.
+struct BowString {
+    uint64_t tick = 0;
+    float bow[3] = {};
+    float hand[3] = {};
+};
+std::mutex g_bowStringMutex;
+BowString g_bowString;
+std::atomic<bool> g_bowWatch{false};  // the bow is out: look for its skeleton job
+
+// After Jin's hands are posed, while the bow is out: until the right grip takes an arrow
+// from the quiver, the arrow (joint 637) waits in it; and where the right hand holds the
+// string is published for the bow's own skeleton (WatchBowJob).
+void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
+    const vrbow::Config config = xr::BowConfig();
+    g_bowWatch.store(bowOut && config.on, std::memory_order_relaxed);
+    if (!bowOut || !config.on) {
+        return;
+    }
+    float root[16]{}, hand[16]{};
+    uint32_t joint = 0;
+    const uintptr_t bow = FindThing(kBowType, &joint);
+    float bowAt[3]{};
+    if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root) || !bow ||
+        !ReadFloats(bow + 0x150 + 0x30, bowAt, 3)) {
+        return;
+    }
+    // The fist: the right hand's fingers are along its -X (NativeArms.h).
+    constexpr float kFist = 7.0f;
+    if (ReadFloats(joints + nativesword::kHands[1] * 0x40, hand, 16)) {
+        float local[3], world[3];
+        for (int k = 0; k < 3; ++k) {
+            local[k] = hand[12 + k] - hand[k] * kFist;
+        }
+        nativedraw::ToModel(local, root, world);
+        std::lock_guard lock(g_bowStringMutex);
+        g_bowString.tick = GetTickCount64();
+        std::memcpy(g_bowString.bow, bowAt, sizeof(bowAt));
+        std::memcpy(g_bowString.hand, world, sizeof(world));
+    }
+
+    // The arrow in the quiver until it is taken.
+    const bowgrips::Config grips = xr::BowGripConfig();
+    uint64_t tick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&tick);
+    const uint64_t now = GetTickCount64();
+    static bool waiting = false;
+    bool wait = false;
+    if (config.grips && grips.arrowInQuiver && tick != 0 && now - tick <= 200 && !draw.arrow) {
+        uint32_t arrowJoint = 0, swordJoint = 0, quiverJoint = 0;
+        const bool arrow = FindThing(kArrowType, &arrowJoint) && arrowJoint == nativesword::kProps[0];
+        const bool sword = FindThing(kSwordType, &swordJoint) && swordJoint == nativesword::kProps[0];
+        float quiver[3]{}, arrowAt[16]{};
+        const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
+        if (arrow && !sword &&
+            ReadFloats(joints + nativesword::kProps[0] * 0x40, arrowAt, 16)) {
+            if (grips.quiver == bowgrips::Quiver::Hip && ThingInModel(quiverItem, root, quiver)) {
+                wait = true;
+            } else if (grips.quiver != bowgrips::Quiver::None) {
+                // The spot, from his head joint as the game posed it.
+                float head[16]{};
+                if (ReadFloats(joints + kHeadJoint * 0x40, head, 16)) {
+                    bowgrips::FromEye(head + 12,
+                                      grips.quiver == bowgrips::Quiver::Hip
+                                          ? bowgrips::kHipQuiver
+                                          : bowgrips::kShoulderQuiver,
+                                      quiver);
+                    wait = true;
+                }
+            }
+            if (wait) {
+                std::memcpy(arrowAt + 12, quiver, sizeof(quiver));
+                WriteJoint(joints, nativesword::kProps[0], arrowAt);
+            }
+        }
+    }
+    if (wait != waiting) {
+        waiting = wait;
+        Log("bow: the arrow (joint 637) %s", wait ? "waits in the quiver until RG takes one"
+                                                  : "is in the right hand");
+    }
+}
+
+// Every skeleton job but Jin's and the horse's, while the bow is out: the bow's own skeleton
+// is the one whose world matrix is on the bow (a few cm). Once seen, its joints are logged;
+// the game's own draw finds the string's middle (the joint it moves the most), and while the
+// right hand has a nocked arrow that joint follows the hand, at most `maxDraw` from where
+// it rests. Jobs run on several threads.
+void WatchBowJob(uintptr_t job, uintptr_t joints) {
+    if (!g_bowWatch.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t countField = 0;
+    if (!ReadPointer(job + kJobCount, &countField)) {
+        return;
+    }
+    const uint32_t count = static_cast<uint32_t>(countField);
+    if (count < 1 || count > static_cast<uint32_t>(bowgrips::StringFinder::kMax)) {
+        return;
+    }
+    float world[16]{};
+    if (!ReadFloats(job, world, 16)) {
+        return;
+    }
+    BowString bow;
+    {
+        std::lock_guard lock(g_bowStringMutex);
+        bow = g_bowString;
+    }
+    const uint64_t now = GetTickCount64();
+    if (bow.tick == 0 || now - bow.tick > 200) {
+        return;
+    }
+    const float apart =
+        std::hypot(world[12] - bow.bow[0], world[13] - bow.bow[1], world[14] - bow.bow[2]);
+    constexpr float kOnTheBow = 5.0f;  // cm
+    static std::mutex mutex;
+    static float nearest = 1.0e9f;
+    static uint32_t nearestCount = 0;
+    static uint64_t nearestLog = 0;
+    static int nearestLogs = 0;
+    static bool everSeen = false;
+    static uint32_t seenCount = 0;
+    static bowgrips::StringFinder finder;
+    static bool wasDrawn = false;
+    static int found = -1;
+    static uint64_t pullLog = 0;
+    static float mostPulled = 0.0f;
+    std::lock_guard lock(mutex);
+    // Once seen, only a job with as many joints (an arrow at the bow may be as near).
+    if (!(apart <= kOnTheBow) || (everSeen && count != seenCount)) {
+        if (apart < nearest) {
+            nearest = apart;
+            nearestCount = count;
+        }
+        if (!everSeen && nearestLogs < 10 && now - nearestLog >= 2000) {
+            nearestLog = now;
+            ++nearestLogs;
+            Log("bow: no skeleton job on the bow yet (within %.0f cm); the nearest small one "
+                "was %.0f cm away, with %u joints",
+                kOnTheBow, nearest, nearestCount);
+            nearest = 1.0e9f;
+        }
+        return;
+    }
+    float m[bowgrips::StringFinder::kMax * 16];
+    if (!ReadFloats(joints, m, count * 16)) {
+        return;
+    }
+    if (!everSeen) {
+        everSeen = true;
+        seenCount = count;
+        Log("bow: its own skeleton job %llX: %u joints, its world matrix %.1f cm from the "
+            "bow's object, %s; joints in its model space (cm):",
+            static_cast<unsigned long long>(job), count, apart, nativesword::Rigid(world) ? "rigid" : "NOT RIGID (scaled?)");
+        for (uint32_t j = 0; j < count; ++j) {
+            const float* p = m + j * 16;
+            Log("bow:   joint %u at (%.1f, %.1f, %.1f), X (%.2f %.2f %.2f)", j, p[12], p[13],
+                p[14], p[0], p[1], p[2]);
+        }
+    }
+
+    uint64_t tick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&tick);
+    const bool fresh = tick != 0 && now - tick <= 200;
+    const bool drawn = fresh && draw.holdRT;  // the game draws while RT is down
+    finder.Update(m, static_cast<int>(count), drawn);
+    if (wasDrawn && !drawn) {
+        float moved = 0.0f, secondMoved = 0.0f;
+        int second = -1;
+        const int best = finder.Best(&moved, &second, &secondMoved);
+        Log("bow: the game's draw moved joint %d of the bow %.1f cm (the next, joint %d, %.1f "
+            "cm)%s; the string was pulled %.1f cm at most",
+            best >= 0 ? best : -1, moved, second, secondMoved,
+            best >= 0 ? ": the string's middle" : ": nothing moved enough to be the string",
+            mostPulled);
+        if (best >= 0) {
+            found = best;
+        }
+        mostPulled = 0.0f;
+    }
+    wasDrawn = drawn;
+
+    const bowgrips::Config grips = xr::BowGripConfig();
+    const int string = grips.stringJoint > 0 ? grips.stringJoint
+                       : grips.stringJoint == 0 ? found
+                                                : -1;
+    const bool onString = fresh && draw.arrow &&
+                          (draw.stage == vrbow::Stage::Nocked ||
+                           draw.stage == vrbow::Stage::Drawing ||
+                           draw.stage == vrbow::Stage::Full);
+    float rest[3]{}, hand[3]{}, pulled[3]{};
+    if (string < 0 || string >= static_cast<int>(count) || !onString ||
+        !nativesword::Rigid(world) || !finder.Rest(string, rest) ||
+        !nativedraw::ToLocal(bow.hand, world, hand)) {
+        return;
+    }
+    const float pull = bowgrips::PullString(rest, hand, grips.maxDraw, pulled);
+    const uintptr_t at = joints + static_cast<uintptr_t>(string) * 0x40 + 0x30;
+    const bool wrote = WriteFloat(at, pulled[0]) && WriteFloat(at + 4, pulled[1]) &&
+                       WriteFloat(at + 8, pulled[2]);
+    mostPulled = std::fmax(mostPulled, pull);
+    if (now - pullLog >= 500) {
+        pullLog = now;
+        Log("bow: the string (joint %d%s) on the right hand: pulled %.0f cm (at most %.0f), "
+            "the hand %.0f cm from where it rests%s",
+            string, grips.stringJoint > 0 ? ", from bow_grips.txt" : ", found", pull,
+            grips.maxDraw, bowgrips::Distance(hand, rest), wrote ? "" : " (NOT WRITTEN)");
+    }
+}
+
+// vr_bow.txt: the bow's own object. Jin's things list it as type 10, on joint 5 (his back)
+// when put away and on joint 639 when out (bout 17). Bout 19 showed why it was not in his
+// hand: the object sits exactly on joint 639 (0.0 cm), and 639 was 25 to 68 cm from his
+// left hand, because PlaceSword put 639 where the scabbard is, as it does when the game
+// moves the scabbard to 639 for a draw. While the bow is out, 639 is the bow, and 637 the
+// arrow in the right hand (type 25), so the sword's code leaves both alone (BowOut) and
+// HoldProps keeps them in the hands as the game holds them.
+uintptr_t FindBow(uint32_t* joint) { return FindThing(kBowType, joint); }
 
 // Is the bow out (on joint 639)? Read from Jin's things on each pose: a stale answer would
 // put the bow on his hip, or the scabbard in his hand, for a moment.
@@ -4644,13 +4946,14 @@ void ProbeBow() {
     };
     Log("bow: object %llX on joint %u: at (%.0f, %.0f, %.0f), %.1f cm from joint 639 and %.1f "
         "from the left hand; 639 is %.1f cm from the hand (the game holds it about 9); own "
-        "skeleton %s at (%.0f, %.0f, %.0f), %.1f cm from 639; %s",
+        "skeleton %s at (%.0f, %.0f, %.0f), %.1f cm from 639%s; %s",
         static_cast<unsigned long long>(bow), joint, object[12], object[13], object[14],
         haveObject && have639 ? apart(object, at639) : -1.0f,
         haveObject && haveHand ? apart(object, hand) : -1.0f,
         have639 && haveHand ? apart(at639, hand) : -1.0f,
         haveRig ? "yes" : "none", rigRoot[12], rigRoot[13], rigRoot[14],
         haveRig && have639 ? apart(rigRoot, at639) : -1.0f,
+        haveRig && rig == pawn ? " (it is Jin's own: +0x38 is the owner)" : "",
         xr::BowConfig().bowInHand ? "the sword's code leaves 637 and 639 alone"
                                   : "bow in hand OFF (5th number)");
 }
@@ -7258,15 +7561,15 @@ void ControlThread() {
             hitlog::WatchBlocks(on);
         }
         // vr_bow.txt: VR archery (VrBow.h). "<mode 0-3> <aim distance m> <full stick
-        // degrees> <invert pitch 0/1> <bow in hand 0/1>", all optional.
+        // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0>", all optional.
         {
             const bool exists = GetFileAttributesW((g_dir + L"vr_bow.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-            float numbers[5] = {};
+            float numbers[6] = {};
             int count = 0;
             if (exists) {
                 std::ifstream file(g_dir + L"vr_bow.txt");
-                while (count < 5 && file >> numbers[count]) {
+                while (count < 6 && file >> numbers[count]) {
                     ++count;
                 }
             }
@@ -7274,20 +7577,61 @@ void ControlThread() {
             const vrbow::Config was = xr::BowConfig();
             if (bow.on != was.on || bow.mode != was.mode ||
                 bow.aimDistance != was.aimDistance || bow.fullStick != was.fullStick ||
-                bow.invertPitch != was.invertPitch || bow.bowInHand != was.bowInHand) {
+                bow.invertPitch != was.invertPitch || bow.bowInHand != was.bowInHand ||
+                bow.grips != was.grips) {
                 if (bow.on) {
                     Log("bow: vr_bow.txt ON: mode %d (arrows launched along the hands %s, "
                         "stick on the game camera %s), through %.0f m ahead, full stick at "
-                        "%.0f deg off, pitch %s, bow in the left hand %s; launch hooks %s",
+                        "%.0f deg off, pitch %s, bow in the left hand %s, %s; launch hooks %s",
                         bow.mode, bow.launch ? "yes" : "no", bow.steer ? "yes" : "no",
                         bow.aimDistance / 100.0f, bow.fullStick,
                         bow.invertPitch ? "INVERTED" : "normal", bow.bowInHand ? "yes" : "no",
+                        bow.grips ? "taken with the GRIPS (LG the bow, RG an arrow)"
+                                  : "raised with the TRIGGERS (LT, then RT)",
                         g_arrowTurnHook && g_arrowLaunchHook ? "in" : "NOT INSTALLED");
                 } else {
                     Log("bow: vr_bow.txt off");
                 }
             }
             xr::SetBow(bow);
+        }
+        // bow_grips.txt: the bow with the grips (BowGrips.h). "<quiver 0 hip / 1 shoulder /
+        // 2 none> <bow reach cm> <quiver reach cm> <string joint -1 off / 0 found / N> <max
+        // draw cm> <arrow in the quiver 0/1>", all optional.
+        {
+            float numbers[6] = {};
+            int count = 0;
+            if (GetFileAttributesW((g_dir + L"bow_grips.txt").c_str()) !=
+                INVALID_FILE_ATTRIBUTES) {
+                std::ifstream file(g_dir + L"bow_grips.txt");
+                while (count < 6 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            const bowgrips::Config grips = bowgrips::Parse(numbers, count);
+            const bowgrips::Config was = xr::BowGripConfig();
+            static bool loggedGrips = false;
+            if (!loggedGrips || grips.quiver != was.quiver || grips.bowReach != was.bowReach ||
+                grips.quiverReach != was.quiverReach || grips.stringJoint != was.stringJoint ||
+                grips.maxDraw != was.maxDraw || grips.arrowInQuiver != was.arrowInQuiver) {
+                loggedGrips = true;
+                Log("bow: grips: the bow within %.0f cm of the left wrist (on his back, or "
+                    "behind the left shoulder), the quiver %s within %.0f cm of the right "
+                    "wrist, the string %s, pulled at most %.0f cm, the arrow %s (bow_grips.txt "
+                    "%s)",
+                    grips.bowReach, bowgrips::QuiverName(grips.quiver), grips.quiverReach,
+                    grips.stringJoint < 0    ? "left alone"
+                    : grips.stringJoint == 0 ? "joint found from the game's draw"
+                                             : "joint from bow_grips.txt",
+                    grips.maxDraw,
+                    grips.arrowInQuiver ? "in the quiver until taken" : "as the game holds it",
+                    count > 0 ? "read" : "not there or empty: defaults");
+                if (grips.stringJoint > 0) {
+                    Log("bow: grips: the string is joint %d of the bow's skeleton",
+                        grips.stringJoint);
+                }
+            }
+            xr::SetBowGrips(grips);
         }
         // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
