@@ -2,11 +2,13 @@
 
 // The launcher's own rules: which settings there are, how their files are read and
 // written, how the game is found through Steam, what each OpenXR runtime is called, and
-// which of the game's graphics settings a profile writes. No Windows code here, so it can
-// be tested on its own (launcher_selftest).
+// which of the game's graphics settings a profile writes, the preset cards, what the status
+// checks mean and how each is fixed, and the text of a bug report. No Windows code here,
+// so it can be tested on its own (launcher_selftest). docs/LAUNCHER-DESIGN.md has the plan.
 //
 // Every setting here is one of the mod's files in the game folder (docs/LAUNCHER-SETTINGS.md).
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -394,6 +396,271 @@ inline Profile ProfileFrom(const std::wstring& text, const Profile& fallback) {
     p.frameGen = frameGen == 1;
     p.lensOff = lensOff == 1;
     return p;
+}
+
+// --- Pages -----------------------------------------------------------------------------
+
+// One line under each settings page's title.
+inline const wchar_t* TabHint(Tab tab) {
+    switch (tab) {
+        case Tab::Sword: return L"How the katana and scabbard behave in your hands.";
+        case Tab::Combat: return L"Hits, blocks and parries with the real blade.";
+        case Tab::Hands: return L"How Jin's hands meet the sword, the world and each other.";
+        case Tab::Body: return L"How Jin's body follows yours. Turn a part off if it feels wrong.";
+        case Tab::Movement: return L"Room scale, comfort, climbing and riding.";
+        case Tab::Picture: return L"What the headset shows, and how far shadows and grass reach.";
+        default: return L"";
+    }
+}
+
+// --- Presets: the cards on the Play page ------------------------------------------------
+
+enum class Preset { Recommended, Performance, Quality, Custom, Flat, Count };
+
+struct PresetInfo {
+    const wchar_t* name;
+    const wchar_t* line;  // what it does, in a few words
+    bool tested;          // played in the headset with these graphics
+};
+
+inline PresetInfo PresetText(Preset p) {
+    switch (p) {
+        case Preset::Recommended:
+            return {L"Recommended", L"VR. Very High, 2560 x 1440, no upscaling.", true};
+        case Preset::Performance:
+            return {L"Performance", L"VR. Lighter effects, FSR Balanced. For slower PCs.", false};
+        case Preset::Quality:
+            return {L"Quality", L"VR. 3840 x 2160 with FSR Quality. For fast PCs.", false};
+        case Preset::Custom:
+            return {L"Custom", L"VR, with your own choices on the Graphics page.", false};
+        case Preset::Flat:
+            return {L"Flat", L"On the screen. The mod stays off, your own graphics.", true};
+        default:
+            return {L"", L"", false};
+    }
+}
+
+// The VR graphics of a preset. Custom and Flat have none of their own: the recommended.
+inline Profile PresetProfile(Preset preset) {
+    Profile p = VrProfile();
+    if (preset == Preset::Performance) {
+        p.upscaler = 2;  // FSR, which every graphics card has
+        p.upscale = 2;   // Balanced
+        p.quality = Quality::Lighter;
+    } else if (preset == Preset::Quality) {
+        p.width = 3840;
+        p.height = 2160;
+        p.upscaler = 2;
+        p.upscale = 3;  // Quality
+    }
+    return p;
+}
+
+// Which card is lit for this VR profile and mode.
+inline Preset MatchPreset(const Profile& vr, bool flat) {
+    if (flat) {
+        return Preset::Flat;
+    }
+    for (Preset p : {Preset::Recommended, Preset::Performance, Preset::Quality}) {
+        if (ProfileText(vr) == ProfileText(PresetProfile(p))) {
+            return p;
+        }
+    }
+    return Preset::Custom;
+}
+
+// --- Status: what the mod needs, and how to fix what is missing -------------------------
+
+enum class Build { Checking, Supported, Other, Unreadable };
+
+// What the launcher found. Gathering it is Windows code; judging it is here.
+struct Facts {
+    bool gameFound = false;
+    Build build = Build::Checking;
+    std::wstring buildLabel;  // the supported version, as the player sees it
+    bool mod = false;         // tsushimavr.asi
+    std::wstring loader;      // the ASI loader's file name, or empty
+    bool vigem = false;
+    bool vcRuntime = false;
+    size_t runtimes = 0;          // OpenXR runtimes installed
+    std::wstring activeRuntime;   // Windows' active one, as a name
+    bool running = false;         // the game
+};
+
+enum class Level { Ok, Note, Problem, Waiting };
+
+enum class Fix { None, Browse, OpenFolder, GetVigem, GetVcRuntime, InstallGuide };
+
+struct StatusCheck {
+    Level level;
+    const wchar_t* what;  // the thing checked, short
+    std::wstring detail;  // what was found, or what to do
+    Fix fix;
+    bool needed;  // VR cannot work without it (flat only needs the game)
+};
+
+inline const wchar_t* FixLabel(Fix fix) {
+    switch (fix) {
+        case Fix::Browse: return L"Browse...";
+        case Fix::OpenFolder: return L"Open game folder";
+        case Fix::GetVigem: return L"Get ViGEmBus";
+        case Fix::GetVcRuntime: return L"Get the runtime";
+        case Fix::InstallGuide: return L"How to install";
+        default: return L"";
+    }
+}
+
+// A web page for the fixes that are a download. Empty for the others.
+inline const wchar_t* FixUrl(Fix fix) {
+    switch (fix) {
+        case Fix::GetVigem: return L"https://github.com/nefarius/ViGEmBus/releases";
+        case Fix::GetVcRuntime: return L"https://aka.ms/vs/17/release/vc_redist.x64.exe";
+        default: return L"";
+    }
+}
+
+inline std::vector<StatusCheck> Checks(const Facts& f) {
+    std::vector<StatusCheck> out;
+    if (!f.gameFound) {
+        out.push_back({Level::Problem, L"Game", L"Not found. Choose the folder with GhostOfTsushima.exe.",
+                       Fix::Browse, true});
+        return out;
+    }
+    switch (f.build) {
+        case Build::Checking:
+            out.push_back({Level::Waiting, L"Game version", L"Checking...", Fix::None, false});
+            break;
+        case Build::Supported:
+            out.push_back({Level::Ok, L"Game version", L"Supported (" + f.buildLabel + L")", Fix::None, false});
+            break;
+        case Build::Other:
+            out.push_back({Level::Problem, L"Game version",
+                           L"Not " + f.buildLabel + L". The mod stays off until it is updated.",
+                           Fix::None, true});
+            break;
+        case Build::Unreadable:
+            out.push_back({Level::Note, L"Game version", L"Could not be read. Is the game running?",
+                           Fix::None, false});
+            break;
+    }
+    out.push_back(f.mod ? StatusCheck{Level::Ok, L"The mod", L"tsushimavr.asi is installed.", Fix::None, true}
+                        : StatusCheck{Level::Problem, L"The mod", L"tsushimavr.asi is missing from the game folder.",
+                                Fix::InstallGuide, true});
+    out.push_back(!f.loader.empty()
+                      ? StatusCheck{Level::Ok, L"ASI loader", f.loader + L" loads the mod.", Fix::None, true}
+                      : StatusCheck{Level::Problem, L"ASI loader", L"Missing: the game will not load the mod.",
+                              Fix::InstallGuide, true});
+    out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed, for the controllers.", Fix::None, true}
+                          : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing: the VR controllers cannot move Jin.",
+                                  Fix::GetVigem, true});
+    out.push_back(f.vcRuntime
+                      ? StatusCheck{Level::Ok, L"Visual C++", L"The 2015-2022 runtime is installed.", Fix::None, true}
+                      : StatusCheck{Level::Problem, L"Visual C++", L"The 2015-2022 runtime (x64) is missing.",
+                              Fix::GetVcRuntime, true});
+    if (f.runtimes == 0) {
+        out.push_back({Level::Problem, L"Headset",
+                       L"No OpenXR runtime. Install your headset's PC software first.", Fix::None, true});
+    } else {
+        out.push_back({Level::Ok, L"Headset",
+                       f.activeRuntime.empty() ? std::wstring(L"An OpenXR runtime is installed.")
+                                               : L"Windows' active runtime is " + f.activeRuntime + L".",
+                       Fix::None, true});
+    }
+    if (f.running) {
+        out.push_back({Level::Note, L"Game", L"Running. Graphics settings change after it closes.",
+                       Fix::None, false});
+    }
+    return out;
+}
+
+// How many problems stop the chosen mode.
+inline int Blockers(const std::vector<StatusCheck>& checks, bool flat) {
+    int n = 0;
+    for (const StatusCheck& c : checks) {
+        const bool stops = flat ? c.fix == Fix::Browse : c.needed;
+        n += c.level == Level::Problem && stops ? 1 : 0;
+    }
+    return n;
+}
+
+// The line at the top of the Play page.
+inline std::wstring Summary(const std::vector<StatusCheck>& checks, bool flat) {
+    for (const StatusCheck& c : checks) {
+        if (c.fix == Fix::Browse && c.level == Level::Problem) return L"Find the game first.";
+    }
+    const int n = Blockers(checks, flat);
+    if (n == 0) {
+        for (const StatusCheck& c : checks) {
+            if (c.level == Level::Waiting) return L"Checking...";
+        }
+        return flat ? L"Ready to play flat." : L"Ready to play in VR.";
+    }
+    return std::to_wstring(n) + (n == 1 ? L" thing to fix" : L" things to fix") + L" before playing in VR.";
+}
+
+// --- Diagnostics -------------------------------------------------------------------------
+
+inline constexpr const wchar_t* kLogFile = L"tsushimavr.log";              // the mod's, this session
+inline constexpr const wchar_t* kManifest = L"TsushimaVR\\manifest.txt";  // a release's
+
+// The last `count` lines of a text, without a last empty one.
+inline std::string LastLines(const std::string& text, int count) {
+    size_t end = text.size();
+    while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r')) --end;
+    size_t start = end;
+    for (int lines = 0; start > 0; --start) {
+        if (text[start - 1] == '\n' && ++lines == count) break;
+    }
+    return text.substr(start, end - start);
+}
+
+// The commit in a release's manifest.txt ("commit: <sha>"), or empty: a development build.
+inline std::string ReleaseCommit(const std::string& manifest) {
+    const std::string key = "commit: ";
+    size_t at = manifest.find(key);
+    if (at == std::string::npos || (at > 0 && manifest[at - 1] != '\n')) return {};
+    at += key.size();
+    size_t end = at;
+    while (end < manifest.size() && std::isxdigit(static_cast<unsigned char>(manifest[end]))) ++end;
+    return end - at >= 7 ? manifest.substr(at, end - at) : std::string{};
+}
+
+inline const wchar_t* LevelMark(Level level) {
+    switch (level) {
+        case Level::Ok: return L"ok";
+        case Level::Note: return L"note";
+        case Level::Problem: return L"PROBLEM";
+        default: return L"...";
+    }
+}
+
+struct ReportInput {
+    std::wstring release;  // the commit, or empty
+    std::vector<StatusCheck> checks;
+    bool flat = false;
+    std::wstring runtime;  // the chosen one, or empty for Windows'
+    Profile vr;
+    std::vector<std::wstring> files;  // the setting files in the game folder
+    std::wstring logTail;
+};
+
+// A plain text for a bug report: what a tester pastes.
+inline std::wstring Report(const ReportInput& in) {
+    std::wstring r = L"TsushimaVR report\r\n";
+    r += L"release: " + (in.release.empty() ? std::wstring(L"development build") : in.release) + L"\r\n";
+    r += std::wstring(L"mode: ") + (in.flat ? L"flat" : L"VR") + L"\r\n";
+    r += L"headset runtime: " + (in.runtime.empty() ? std::wstring(L"Windows' active") : in.runtime) + L"\r\n";
+    r += L"VR graphics: " + std::wstring(PresetText(MatchPreset(in.vr, false)).name) + L" (" +
+         ProfileText(in.vr) + L")\r\n\r\nchecks:\r\n";
+    for (const StatusCheck& c : in.checks) {
+        r += std::wstring(L"  ") + LevelMark(c.level) + L"  " + c.what + L": " + c.detail + L"\r\n";
+    }
+    r += L"\r\nsetting files:";
+    for (const std::wstring& f : in.files) r += L" " + f;
+    if (in.files.empty()) r += L" none";
+    r += L"\r\n\r\nend of " + std::wstring(kLogFile) + L":\r\n";
+    r += in.logTail.empty() ? std::wstring(L"(no log yet: it is written when the game starts)") : in.logTail;
+    return r + L"\r\n";
 }
 
 }  // namespace tsv::launcher
