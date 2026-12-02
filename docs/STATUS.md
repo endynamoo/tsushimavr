@@ -48,9 +48,10 @@ runtimes are untested):
   shoulders under the camera, on slopes as well, while his hips and legs stay put.
 - **Riding view and steering:** the view moves as it does on foot: your head and the
   right stick turn it, never the horse. The left stick alone steers the horse, so you
-  can look around freely. On slopes the view follows the horse's height at once and
-  smooths the gait's bounce, with a level horizon, and armour that comes close to your
-  eyes in the saddle is hidden.
+  can look around freely. A push near straight ahead holds the horse on its heading,
+  and a push further to the side turns it, faster the further it goes. On slopes the
+  view follows the horse's height at once and smooths the gait's bounce, with a level
+  horizon, and armour that comes close to your eyes in the saddle is hidden.
 - **Backing up on the horse:** pull straight back to stop it, then keep holding to
   back up at a slow walk. It keeps facing the same way, and backs up in a straight
   line. Push in any direction to ride off.
@@ -233,6 +234,7 @@ second, with no restart. Delete a file to return to the default.
 | `auto_center.txt` | `<foot start> <foot wait>`: how far (degrees) and how long (seconds) you look away, standing, before Jin's body turns to the view (default `40 0.5`) |
 | `ride_camera.txt` | `<height time> <cull radius>`: how long the eye's height takes to settle on the horse (seconds, default `0.2`) and how close to the eye armour is hidden in the saddle (cm, default `18`); `0` turns either off |
 | `horse_gaze_steer.txt` | Steer the horse by the view and the stick, as the game does, instead of the left stick alone |
+| `ride_steer.txt` | `<straight band> <turn rate> <lead>` for the left stick on the horse: how close to straight ahead holds its heading (degrees, `0` to `45`, default `20`), how fast a push fully to the side turns it (degrees a second, `10` to `360`, default `90`; `0` steers from the horse's own heading, as before), and how far the held heading may run ahead of the horse (degrees, `5` to `90`, default `30`) |
 | `shadow_distance.txt` | How many times further the sun's shadows reach, `0.5` to `4` (default `2`; `1` is the game's own) |
 | `grass_detail.txt` | How many times further the detailed grass reaches, `1` to `4` (default `4`; `1` is the game's own) |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |

@@ -128,7 +128,13 @@ uint64_t g_swordTick = 0;  // GetTickCount64 of the last SetSword
 std::atomic<uint64_t> g_rideTick{0};  // GetTickCount64 of the last riding speed
 std::atomic<float> g_rideSpeed{0.0f};
 std::atomic<float> g_rideSteer{NAN};   // horse heading minus view heading, radians
+std::atomic<float> g_rideHorse{0.0f};  // the drawn horse's world heading, radians
+std::atomic<float> g_rideView{0.0f};   // the view's, which the game reads the stick by
 std::atomic<uint64_t> g_rideSteerTick{0};
+std::atomic<float> g_rideAim{0.0f};    // the heading the stick holds (RideAim)
+std::atomic<uint64_t> g_rideAimTick{0};
+std::mutex g_steerMutex;
+SteerTuning g_steerTuning;
 std::atomic<bool> g_rideByStick{kHorseByStickOnly};
 std::atomic<int> g_horsePull{0};
 std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
@@ -680,13 +686,61 @@ void PollActions(XrTime time) {
     }
     // On the horse the left stick alone steers: forward is the horse's forward, whichever
     // way the player looks (RideSteer.h). After the angle above, which stays the player's.
+    // A forward push holds a heading in the world, and a push past the straight band
+    // turns it (RideAim); the stick is sent toward that heading. Backing up (HorseBack),
+    // a pull past 110 degrees and ride_steer.txt with a rate of 0 steer from the horse.
     {
+        static RideAim rideAim;
+        static LARGE_INTEGER last{};
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        last = time;
         const uint64_t steerTick = g_rideSteerTick.load(std::memory_order_acquire);
         if (steerTick != 0 && GetTickCount64() - steerTick <= 200 &&
             g_rideByStick.load(std::memory_order_relaxed)) {
-            TurnStick(pad.leftStickX, pad.leftStickY,
-                      g_rideSteer.load(std::memory_order_relaxed), &pad.leftStickX,
-                      &pad.leftStickY);
+            const float playerX = pad.leftStickX, playerY = pad.leftStickY;
+            const float horse = g_rideHorse.load(std::memory_order_relaxed);
+            const float view = g_rideView.load(std::memory_order_relaxed);
+            float aim = NAN;
+            if (g_horsePull.load(std::memory_order_relaxed) == 0) {
+                SteerTuning tuning;
+                {
+                    std::lock_guard lock(g_steerMutex);
+                    tuning = g_steerTuning;
+                }
+                aim = rideAim.Update(playerX, playerY, horse, dt, tuning);
+            } else {
+                rideAim.Reset();
+            }
+            if (std::isfinite(aim)) {
+                AimStick(playerX, playerY, aim, view, &pad.leftStickX, &pad.leftStickY);
+                g_rideAim.store(aim, std::memory_order_relaxed);
+                g_rideAimTick.store(GetTickCount64(), std::memory_order_release);
+            } else {
+                TurnStick(playerX, playerY, g_rideSteer.load(std::memory_order_relaxed),
+                          &pad.leftStickX, &pad.leftStickY);
+                g_rideAimTick.store(0, std::memory_order_release);
+            }
+            static uint64_t lastRideLog = 0;
+            const uint64_t rideNow = GetTickCount64();
+            if (rideNow - lastRideLog >= 1000) {
+                lastRideLog = rideNow;
+                const RideAim::State state = rideAim.state();
+                Log("ride: stick (%.2f,%.2f) sent as (%.2f,%.2f), horse heading %.0f, camera "
+                    "yaw %.0f, %s %.0f deg",
+                    playerX, playerY, pad.leftStickX, pad.leftStickY, horse * 57.2957795f,
+                    view * 57.2957795f,
+                    state == RideAim::State::Turning    ? "turning, aim"
+                    : state == RideAim::State::Straight ? "holding straight, aim"
+                                                        : "steered from the horse, aim",
+                    std::isfinite(aim) ? aim * 57.2957795f : horse * 57.2957795f);
+            }
+        } else {
+            rideAim.Reset();
+            g_rideAimTick.store(0, std::memory_order_release);
         }
     }
     pad.rightThumb = shift.r3;
@@ -3038,11 +3092,25 @@ void SetSword(const SwordState& sword) {
     g_swordTick = GetTickCount64();
 }
 
-void SetRideSteer(float horseMinusView, bool byStick) {
-    g_rideSteer.store(horseMinusView, std::memory_order_relaxed);
+void SetRideSteer(float horse, float view, bool byStick) {
+    const bool known = std::isfinite(horse) && std::isfinite(view);
+    g_rideSteer.store(known ? cameramath::WrapRadians(horse - view) : NAN,
+                      std::memory_order_relaxed);
+    g_rideHorse.store(horse, std::memory_order_relaxed);
+    g_rideView.store(view, std::memory_order_relaxed);
     g_rideByStick.store(byStick, std::memory_order_relaxed);
-    g_rideSteerTick.store(std::isfinite(horseMinusView) ? GetTickCount64() : 0,
-                          std::memory_order_release);
+    g_rideSteerTick.store(known ? GetTickCount64() : 0, std::memory_order_release);
+}
+
+void SetSteerTuning(const SteerTuning& tuning) {
+    std::lock_guard lock(g_steerMutex);
+    g_steerTuning = tuning;
+}
+
+bool RideHeading(float* aim) {
+    const uint64_t tick = g_rideAimTick.load(std::memory_order_acquire);
+    *aim = g_rideAim.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
 }
 
 void SetRide(bool riding, float speed) {

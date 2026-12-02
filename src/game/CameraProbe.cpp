@@ -2719,10 +2719,12 @@ void FaceHorse(uintptr_t job, uintptr_t joints, uint32_t count) {
     float neck = 0.0f;
     float shift[2]{};  // world
     float gameSpeed = 0.0f;
-    // Where the player steers. With the left stick alone (RideSteer.h) the game takes it
-    // from the drawn horse, so the goal is the heading it had when the push began plus
-    // the stick's angle; a goal that turned with it would spin the drawn horse round.
-    // Otherwise the game takes the stick from the view.
+    // Where the player steers. With the left stick alone (RideSteer.h) the stick holds a
+    // world heading (RideAim), which is the goal. Without one (a pull past 110 degrees,
+    // or ride_steer.txt with a rate of 0) the game takes it from the drawn horse, so the
+    // goal is the heading it had when the push began plus the stick's angle; a goal that
+    // turned with it would spin the drawn horse round. Otherwise the game takes the stick
+    // from the view.
     float goal = NAN;
     float push = 0.0f;
     static std::mutex goalMutex;
@@ -2738,7 +2740,10 @@ void FaceHorse(uintptr_t job, uintptr_t joints, uint32_t count) {
     wasPushing = pushing;
     const float from = pushFrom;
     goalLock.unlock();
-    if (pushing && g_horseByStick.load(std::memory_order_relaxed)) {
+    float held = 0.0f;
+    if (pushing && g_horseByStick.load(std::memory_order_relaxed) && xr::RideHeading(&held)) {
+        goal = cameramath::WrapRadians(held);
+    } else if (pushing && g_horseByStick.load(std::memory_order_relaxed)) {
         goal = cameramath::WrapRadians(from + push);
     } else if (pushing) {
         std::lock_guard lock(g_handMutex);
@@ -4503,11 +4508,8 @@ void OnSetPose(SafetyHookContext& ctx) {
             const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
             const bool riding = onHero && horseTick != 0 && now - horseTick <= 200 &&
                                 HeroRiding() == 1;
-            xr::SetRideSteer(
-                riding ? cameramath::WrapRadians(
-                             g_horseHeading.load(std::memory_order_relaxed) - gaze)
-                       : NAN,
-                g_horseByStick.load(std::memory_order_relaxed));
+            xr::SetRideSteer(riding ? g_horseHeading.load(std::memory_order_relaxed) : NAN,
+                             gaze, g_horseByStick.load(std::memory_order_relaxed));
         }
         const float halfIpd = xr::HalfIpdMetres();
         if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
@@ -6733,6 +6735,41 @@ void ControlThread() {
             INVALID_FILE_ATTRIBUTES;
         if (g_realisticGrab.exchange(realistic) != realistic) {
             Log("drop: %s", realistic ? "realistic grab" : "force pull");
+        }
+        // ride_steer.txt: <straight band deg> <turn rate deg/s> <lead deg> for the left
+        // stick on the horse (RideAim in RideSteer.h). Any number left out, or out of
+        // range, keeps its default; a rate of 0 steers from the horse's own heading again.
+        {
+            const xr::SteerTuning defaults;
+            float value[3] = {defaults.band / xr::kSteerDegree, defaults.rate / xr::kSteerDegree,
+                              defaults.lead / xr::kSteerDegree};
+            std::ifstream file(g_dir + L"ride_steer.txt");
+            float read = 0.0f;
+            for (int i = 0; i < 3 && file >> read; ++i) {
+                const bool valid = i == 0   ? xr::ValidBand(read)
+                                   : i == 1 ? xr::ValidRate(read)
+                                            : xr::ValidLead(read);
+                if (valid) {
+                    value[i] = read;
+                }
+            }
+            static float last[3] = {-1.0f, -1.0f, -1.0f};
+            if (std::memcmp(last, value, sizeof(value)) != 0) {
+                std::memcpy(last, value, sizeof(value));
+                xr::SteerTuning tuning;
+                tuning.band = value[0] * xr::kSteerDegree;
+                tuning.rate = value[1] * xr::kSteerDegree;
+                tuning.lead = value[2] * xr::kSteerDegree;
+                xr::SetSteerTuning(tuning);
+                if (value[1] > 0.0f) {
+                    Log("horse: the stick holds a heading within %.0f deg of straight, and "
+                        "turns it up to %.0f deg/s, at most %.0f deg ahead of the horse",
+                        value[0], value[1], value[2]);
+                } else {
+                    Log("horse: the stick steers from the horse's own heading (ride_steer.txt "
+                        "rate 0)");
+                }
+            }
         }
         // horse_gaze_steer.txt steers the horse by the view again, as the game does.
         const bool byStick = GetFileAttributesW((g_dir + L"horse_gaze_steer.txt").c_str()) ==

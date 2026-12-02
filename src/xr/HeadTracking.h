@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/CameraMath.h"
+#include "xr/RideSteer.h"
 #include "xr/SwordButtons.h"
 
 namespace tsv::blade {
@@ -79,10 +80,17 @@ bool PushAngle(float* angle);
 // for 0.2 s, so the stick goes back to normal if these stop.
 void SetRide(bool riding, float speed);
 
-// The drawn horse's heading minus the view's (radians), for steering with the left stick
-// alone (RideSteer.h); NAN when not riding. It counts for 0.2 s. `byStick` false steers
-// by the view, as the game does (horse_gaze_steer.txt).
-void SetRideSteer(float horseMinusView, bool byStick);
+// The drawn horse's world heading and the view's (radians), for steering with the left
+// stick alone (RideSteer.h); NAN when not riding. It counts for 0.2 s. `byStick` false
+// steers by the view, as the game does (horse_gaze_steer.txt).
+void SetRideSteer(float horse, float view, bool byStick);
+
+// How the left stick holds and turns the horse's heading (ride_steer.txt, RideSteer.h).
+void SetSteerTuning(const SteerTuning& tuning);
+
+// The world heading the left stick holds the horse to (radians). False while it does not
+// hold one: not riding, a small push, backing up, or steering from the horse.
+bool RideHeading(float* aim);
 
 // Pulling back on the horse: 0 no, 1 stopping it first, 2 the slow walk.
 int HorsePull();

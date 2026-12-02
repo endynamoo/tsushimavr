@@ -21,6 +21,27 @@ has releases.
   after backing up aims from the heading the horse had when the push began.
   `horse_gaze_steer.txt` brings back steering by the view; reins are planned for the
   beta.
+- **The horse goes straight when the stick does** (`RideAim` in `RideSteer.h`). In the
+  headset a push straight ahead curved the horse round. The stick was turned by the
+  horse's own heading, so its angle was a goal that moved with the horse: a push 15
+  degrees off straight stayed 15 degrees ahead of it, and it turned on and on. The log
+  showed a thumb that meant straight ahead held 10 to 19 degrees to the left for ten
+  seconds, with the horse going round at about 80 degrees a second. Now:
+  - A push holds a heading in the world: where the horse faced when the push began. The
+    stick is sent toward that heading, so looking around and the horse's own turning
+    do not move it, and drift is steered back (in a simulation with 10 degrees a second
+    of drift, the horse stayed within 2 degrees).
+  - Within 20 degrees of straight ahead the heading stays put. Past that it turns, in
+    proportion to how far the push is to the side: none at 20 degrees, 32 degrees a
+    second at 45, and 90 at a push fully to the side. It never runs more than 30 degrees
+    ahead of the horse, and when the push comes back to straight it holds where the
+    horse is then (within 5 degrees), so a turn does not overshoot.
+  - Letting go for less than 0.3 s keeps the heading. Backing up (`HorseBack`) and a
+    pull further back than 110 degrees steer from the horse as before.
+  - `ride_steer.txt`: `<straight band> <turn rate> <lead>` (default `20 90 30`; a rate
+    of `0` steers from the horse's own heading, as before). The log has a `ride: stick
+    (x,y) sent as (x,y), horse heading, camera yaw` line once a second while riding,
+    with the held heading and whether it is holding straight or turning.
 - **Slopes and the gait** (`RideHeight` in `CameraMath.h`): the eye's height follows the
   horse's own root, which follows the ground, so hills come through at once. Only what
   the gait adds on top is smoothed, by a critically damped spring (0.2 s, no overshoot).
