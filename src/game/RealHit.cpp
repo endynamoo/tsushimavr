@@ -883,6 +883,12 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         }
     }
     if (started && conedCount > 0 && fakeattack::On()) {
+        for (int i = 1; i < conedCount; ++i) {  // the nearest first: he gets the paired reaction
+            if (coned[i] == best) {
+                coned[i] = coned[0];
+                coned[0] = best;
+            }
+        }
         const bool heavy = twoHands && g_swing.speed(swing::kPoints - 1) >= kStaggerSpeed;
         fakeattack::Begin(jin, FindKatana(jin), coned, conedCount, heavy ? kHeavyKey : kLightKey,
                           kFakeImpact);
