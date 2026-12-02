@@ -1561,3 +1561,28 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
   the request's `+0x30` is for a bite, when it can land (a hit window like a weapon's
   `+0x778`, or the first request), and a place to follow instead of a blade (the head or
   jaw joint of each kind's skeleton, as `NativeHorse.h` maps the horse's 122 joints).
+
+### Enemy guard: the attack target, the script's cancel, incoming attacks (bouts 44-49)
+- **Attack target** [rec, bout 45 scan]: X puts the enemy into Jin's melee component
+  (`person+0x9C8`) `+0x530` within ~50 ms, cleared 1.5-2 s later; an attacking enemy's holds
+  Jin. It is the target of an "impact prediction" object at comp `+0x520` (vtable `+0x12594E0`),
+  set by `+0xB21C70` when a move starts (`+0xB1F130` SetMoveState(comp, state, params), state 0:
+  params +0 target spec, +8 weapon gadget, +0x10 key pointer, +0x20 clip). Writing it alone
+  (bout 46) changes nothing.
+- **Game time** `+0x1489DF4` counts 1/1440 s (-14400 = "none").
+- **The script blocks by cancelling** [rec, bout 48]: blocked X attacks are cancelled
+  (`+0x84CC90`, byte pooled `+0x110`) from the script VM (return `+0x712061`) during event
+  0x13, which `+0x870CE0` posts for every request when it is queued, the mod's too.
+- **Outcome stamp** [rec, bout 49]: request flag 0x4000 with the outcome at body `+0x10`
+  (as `+0x859830` stamps; enum at `+0x17A62F0`: 0 Damage, 1 Break, 2 Kill, 3 Stun, 4 NoReaction,
+  5 Deflected, 6 Bound, 7 Miss, 8 PerfectMiss, 9 Blocked, 10 Reversed, 11 PerfectReversed,
+  12 Punished). Every VR hit stamped 9: all 12 cancelled by the script; the spearman "blocks"
+  but plays no guard pose and no guard state. Without 0x4000 (bout 42) nothing.
+- **Incoming attacks** [static]: each person keeps a ring of attacks coming at him at comp
+  `+0x18B0` (12 entries of 0x30), pushed by `+0xB15FB0` when the attacker's move starts and
+  closed by `+0xB0BCC0`. `+0xB11AB0` finds the soonest (needs the attacker's comp `+0x510`
+  target spec at him and a predicted impact `+0xB20810` from a real animation). The melee
+  behaviour node (`+0xA808B0`) schedules its reaction (`+0xA87710`) 0.17-0.33 s before impact,
+  by matching the attacker's ability key (`[weapon+0x5E8][0]`) against its reaction table.
+  VR swings push nothing, so enemies never react. The dodge test `+0xB20CB0`
+  (TABDK_TEST_DODGE) returned -1 for idle enemies (bout 47) and is not what X uses.

@@ -70,6 +70,15 @@ constexpr Probe kAnnounce{0xB14AA0, {0x4C, 0x8B, 0xDC, 0x55, 0x41, 0x54, 0x41, 0
 constexpr Probe kAsk{0xB20A40, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x6C, 0x24, 0xC9}};
 constexpr Probe kReactStart{0xB0BEF0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
 safetyhook::MidHook g_announceHook, g_askHook, g_reactHook;
+// Moves (static, bout 49): +0xB1F130 SetMoveState(comp, state, params): state 0 starts a move,
+// params +0 target spec, +8 weapon gadget, +0x10 key pointer, +0x20 clip. +0xB1E980
+// SetPairState(comp, state, pair) links two movers. +0xB15FB0 RingPush(attacker, target,
+// {weapon, key*}*, ring) adds an incoming attack to a defender's ring (comp+0x18B0).
+constexpr Probe kMoveState{0xB1F130, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x49, 0x8D, 0xAB}};
+constexpr Probe kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
+constexpr Probe kRingPush{0xB15FB0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+safetyhook::MidHook g_moveHook, g_pairHook, g_ringHook;
+std::atomic<int> g_moveLines{0};
 std::atomic<int> g_incomingLines{0};
 
 // +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
@@ -721,6 +730,101 @@ void OnReactStart(safetyhook::Context& ctx) {
         static_cast<int>(ctx.rdx));
 }
 
+// The person a target spec points at (+0x8846B0: +0x38 when the kind at +0x30 is 0, 1 or 7).
+uintptr_t SpecTarget(uintptr_t spec) {
+    int kind = -1;
+    uintptr_t person = 0;
+    if (!Read(spec + 0x30, &kind, 4) || (kind != 0 && kind != 1 && kind != 7) ||
+        !Read(spec + 0x38, &person, 8)) {
+        return 0;
+    }
+    return person;
+}
+
+void OnMoveState(safetyhook::Context& ctx) {
+    uintptr_t owner = 0;
+    if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8)) {
+        return;
+    }
+    const int state = static_cast<int>(ctx.rdx);
+    const bool jin = VtableOf(owner) == kHeroVtable;
+    uintptr_t spec = 0, weapon = 0, keyAt = 0, clip = 0;
+    uint64_t key = 0;
+    uintptr_t target = 0;
+    if (state == 0 && ctx.r8) {
+        Read(ctx.r8, &spec, 8);
+        Read(ctx.r8 + 8, &weapon, 8);
+        Read(ctx.r8 + 0x10, &keyAt, 8);
+        Read(ctx.r8 + 0x20, &clip, 8);
+        Read(keyAt, &key, 8);
+        target = SpecTarget(spec);
+    }
+    int was = -2;
+    Read(ctx.rcx + 0x500, &was, 4);
+    const bool aboutJin = jin || VtableOf(target) == kHeroVtable;
+    if (!aboutJin && state != 0) {
+        // An enemy's later phases: only while his move is aimed at Jin.
+        uintptr_t s = 0;
+        if (!Read(ctx.rcx + 0x510, &s, 8) || VtableOf(SpecTarget(s)) != kHeroVtable) {
+            return;
+        }
+    } else if (!aboutJin) {
+        return;
+    }
+    if (g_moveLines.fetch_add(1) >= 1500) {
+        return;
+    }
+    if (state == 0) {
+        Log("move: %s %llX starts move key %016llX at %s %llX (weapon %llX, clip %llX)", WhoIs(owner),
+            static_cast<unsigned long long>(owner), static_cast<unsigned long long>(key),
+            WhoIs(target), static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(weapon), static_cast<unsigned long long>(clip));
+    } else {
+        Log("move: %s %llX state %d -> %d", WhoIs(owner), static_cast<unsigned long long>(owner), was,
+            state);
+    }
+}
+
+void OnPairState(safetyhook::Context& ctx) {
+    uintptr_t owner = 0;
+    if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
+        g_moveLines.fetch_add(1) >= 1500) {
+        return;
+    }
+    uint64_t pair[6] = {};
+    Read(ctx.r8, pair, sizeof(pair));
+    Log("pair: %s %llX pair state %d, data %llX %llX %llX %llX %llX %llX", WhoIs(owner),
+        static_cast<unsigned long long>(owner), static_cast<int>(ctx.rdx),
+        static_cast<unsigned long long>(pair[0]), static_cast<unsigned long long>(pair[1]),
+        static_cast<unsigned long long>(pair[2]), static_cast<unsigned long long>(pair[3]),
+        static_cast<unsigned long long>(pair[4]), static_cast<unsigned long long>(pair[5]));
+}
+
+void OnRingPush(safetyhook::Context& ctx) {
+    if (!g_stateOn.load(std::memory_order_relaxed) ||
+        (VtableOf(ctx.rcx) != kHeroVtable && VtableOf(ctx.rdx) != kHeroVtable) ||
+        g_moveLines.fetch_add(1) >= 1500) {
+        return;
+    }
+    uintptr_t weapon = 0, keyAt = 0, ability = 0;
+    uint64_t key = 0, abilityKey = 0;
+    int outcome = -1;
+    Read(ctx.r8, &weapon, 8);
+    Read(ctx.r8 + 8, &keyAt, 8);
+    Read(keyAt, &key, 8);
+    Read(weapon + 0x678, &ability, 8);
+    Read(ability + 0x28, &outcome, 4);
+    uintptr_t current = 0;
+    Read(weapon + 0x5E8, &current, 8);
+    Read(current, &abilityKey, 8);
+    Log("ring: %s %llX attacks %s %llX: weapon %llX key %016llX ability %llX (outcome %d, key "
+        "%016llX), ring %llX",
+        WhoIs(ctx.rcx), static_cast<unsigned long long>(ctx.rcx), WhoIs(ctx.rdx),
+        static_cast<unsigned long long>(ctx.rdx), static_cast<unsigned long long>(weapon),
+        static_cast<unsigned long long>(key), static_cast<unsigned long long>(ability), outcome,
+        static_cast<unsigned long long>(abilityKey), static_cast<unsigned long long>(ctx.r9));
+}
+
 void OnCancel(safetyhook::Context& ctx) {
     if (!g_stateOn.load(std::memory_order_relaxed)) {
         return;
@@ -831,7 +935,10 @@ void Install(uintptr_t base) {
         };
         const Want wants[] = {{&kAnnounce, &g_announceHook, &OnAnnounce},
                               {&kAsk, &g_askHook, &OnAsk},
-                              {&kReactStart, &g_reactHook, &OnReactStart}};
+                              {&kReactStart, &g_reactHook, &OnReactStart},
+                              {&kMoveState, &g_moveHook, &OnMoveState},
+                              {&kPairState, &g_pairHook, &OnPairState},
+                              {&kRingPush, &g_ringHook, &OnRingPush}};
         int ready = 0;
         for (const Want& w : wants) {
             if (std::memcmp(reinterpret_cast<const void*>(base + w.probe->offset), w.probe->bytes,
@@ -840,7 +947,7 @@ void Install(uintptr_t base) {
                 ready += static_cast<bool>(*w.hook);
             }
         }
-        Log("incoming: %d of 3 probes ready (melee_tags.txt turns them on)", ready);
+        Log("incoming: %d of 6 probes ready (melee_tags.txt turns them on)", ready);
     }
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
@@ -860,6 +967,9 @@ void Remove() {
     g_announceHook = {};
     g_askHook = {};
     g_reactHook = {};
+    g_moveHook = {};
+    g_pairHook = {};
+    g_ringHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);
