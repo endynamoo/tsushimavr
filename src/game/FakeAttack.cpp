@@ -34,6 +34,22 @@ constexpr uint64_t kLongestMs = 1500;
 using PushFn = void (*)(uintptr_t attacker, uintptr_t defender, const void* pair, uintptr_t ring);
 using CloseFn = void (*)(uintptr_t attacker, uintptr_t defender, bool drop, uintptr_t ring);
 
+// Jin's target (comp +0x510): the game reads it with no null check behind every ring entry
+// of Jin's (+0xB11B54, bout 57 crash), so a fake attack lends him one of ours. Built by the
+// game's kind-0 person constructor +0x87E020; its +0x38 is a weak link registered in the
+// person's list at +0x10 (+0x842330 adds, +0x842420 removes the entry (spec+0x28)|1).
+constexpr Code kSpecCtor{0x87E020, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}};
+constexpr Code kWeakAdd{0x842330, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83}};
+constexpr Code kWeakDrop{0x842420, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
+constexpr uintptr_t kTarget = 0x510;
+constexpr size_t kSpecSize = 0x160;
+using SpecCtorFn = void (*)(void* spec, uintptr_t person);
+using WeakFn = void (*)(uintptr_t list, uintptr_t entry);
+alignas(16) uint8_t g_spec[kSpecSize];
+bool g_specBuilt = false;
+bool g_specLent = false;   // Jin's +0x510 is our spec, put there by us
+uintptr_t g_specTarget = 0;
+
 uintptr_t g_base = 0;
 std::atomic<bool> g_on{false};
 bool g_ready = false;
@@ -99,6 +115,12 @@ uintptr_t OurEntry(uintptr_t defComp) {
 }
 
 bool OnSoonest(uintptr_t defComp, int* tick, uintptr_t* entry) {
+    // The original reads Jin's +0x510 unchecked for his ring entries: never let it see null.
+    uintptr_t jinTarget = 1;
+    const uintptr_t jinComp = g_jinComp.load(std::memory_order_relaxed);
+    if (jinComp && ReadValue(jinComp + kTarget, &jinTarget) && !jinTarget && OurEntry(defComp)) {
+        return false;
+    }
     const bool found = g_soonestHook.call<bool>(defComp, tick, entry);
     if (!g_active.load(std::memory_order_relaxed)) {
         return found;
@@ -230,6 +252,50 @@ void Close(uintptr_t foe) {
     }
 }
 
+uintptr_t SpecEntry() {
+    return (reinterpret_cast<uintptr_t>(g_spec) + 0x28) | 1;
+}
+
+// Points our spec at `foe` (building it the first time) and lends it to Jin if his is empty.
+void LendSpec(uintptr_t comp, uintptr_t foe) {
+    __try {
+        if (!g_specBuilt) {
+            reinterpret_cast<SpecCtorFn>(g_base + kSpecCtor.offset)(g_spec, foe);
+            *reinterpret_cast<uint32_t*>(g_spec + 8) = 0x10000000;  // never released
+            g_specBuilt = true;
+            g_specTarget = foe;
+        } else if (g_specTarget != foe) {
+            uintptr_t* object = reinterpret_cast<uintptr_t*>(g_spec + 0x38);
+            if (*object) {
+                reinterpret_cast<WeakFn>(g_base + kWeakDrop.offset)(*object + 0x10, SpecEntry());
+            }
+            *reinterpret_cast<int32_t*>(g_spec + 0x30) = 0;  // kind: a person
+            *object = foe;
+            reinterpret_cast<WeakFn>(g_base + kWeakAdd.offset)(foe + 0x10, SpecEntry());
+            g_specTarget = foe;
+        }
+        uintptr_t* slot = reinterpret_cast<uintptr_t*>(comp + kTarget);
+        if (!*slot || *slot == reinterpret_cast<uintptr_t>(g_spec)) {
+            *slot = reinterpret_cast<uintptr_t>(g_spec);
+            g_specLent = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log("fake attack: lending Jin a target failed");
+    }
+}
+
+void ReturnSpec() {
+    if (!g_specLent) {
+        return;
+    }
+    g_specLent = false;
+    const uintptr_t comp = g_jinComp.load();
+    uintptr_t now = 0;
+    if (comp && ReadValue(comp + kTarget, &now) && now == reinterpret_cast<uintptr_t>(g_spec)) {
+        *reinterpret_cast<uintptr_t*>(comp + kTarget) = 0;
+    }
+}
+
 void End() {
     if (!g_active.exchange(false)) {
         return;
@@ -238,13 +304,14 @@ void End() {
         Close(g_foes[i].exchange(0));
     }
     g_foeCount = 0;
+    ReturnSpec();
 }
 
 }  // namespace
 
 void Install(uintptr_t base) {
     g_base = base;
-    const Code* codes[] = {&kImpact, &kSoonest, &kAttackId, &kMatch, &kTargetOk, &kPush, &kClose};
+    const Code* codes[] = {&kImpact, &kSoonest, &kAttackId, &kMatch, &kTargetOk, &kPush, &kClose, &kSpecCtor, &kWeakAdd, &kWeakDrop};
     bool all = true;
     for (const Code* c : codes) {
         if (!Matches(*c)) {
@@ -329,6 +396,11 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
         g_foes[i].store(i < g_foeCount ? foes[i] : 0);
     }
     g_startMs = GetTickCount64();
+    LendSpec(comp, foes[0]);
+    uintptr_t lent = 0;
+    if (!ReadValue(comp + kTarget, &lent) || !lent) {
+        return false;  // never push an entry of Jin's while his target is empty
+    }
     g_active.store(true);
     for (int i = 0; i < g_foeCount; ++i) {
         Push(foes[i]);
