@@ -6223,6 +6223,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             frame.tick = now;
             frame.turn = facing - origin.yaw;
             frame.gaze = gaze;
+            realhit::SetGaze(gaze);
             frame.facing = facing;
             for (int i = 0; i < 3; ++i) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];

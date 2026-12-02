@@ -41,6 +41,8 @@ void SetHitKind(int kind);
 void SetAimTarget(bool on);
 // An enemy Jin hit or was hit by (any thread).
 void NoteFoe(uintptr_t foe);
+// The player's head heading in the world (radians), for the cone of aim_target.txt.
+void SetGaze(float heading);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);

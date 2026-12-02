@@ -416,9 +416,74 @@ bool WriteTarget(uintptr_t slot, uintptr_t value) {
     }
 }
 
-// At the start of each VR swing: the nearest living foe within reach becomes Jin's attack
-// target; ours is taken back after kAimMs if the game has not changed it.
-void Aim(uintptr_t jin, uint64_t now) {
+// The game's "an attack is coming at you" (bout 46 static, RE-NOTES "Incoming attack"):
+// +0xB20CB0(defender's component, attacker, kind) is the script's TABDK_TEST_DODGE; it asks
+// +0xB20A40 whether the defender reacts (block, deflect, dodge), and returns the reaction
+// (-1: none, or the script took it through event 0x65). As +0xB148B0 does for X, a reaction is
+// stored on the defender (+0x564 the time, +0x56C which), and his own update plays it; in
+// state 2 it starts at once (+0xB0BEF0).
+using TestDodgeFn = int (*)(uintptr_t holder, uintptr_t attacker, int kind);
+using ReactFn = void (*)(uintptr_t holder, int reaction);
+constexpr Code kTestDodge{0xB20CB0, {0x40, 0x53, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x48}};
+constexpr Code kReact{0xB0BEF0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
+constexpr uintptr_t kGameClock = 0x1489DF4;  // ms, int
+std::atomic<bool> g_dodgeReady{false};
+std::atomic<float> g_gaze{0.0f};             // the player's head heading in the world, radians
+std::atomic<uint64_t> g_gazeTick{0};
+constexpr float kConeCos = 0.64f;            // about 50 degrees each side of the gaze
+constexpr uint64_t kWarnEveryMs = 350;       // while a swing lasts
+
+int TestDodge(uintptr_t holder, uintptr_t jin, int kind) {
+    __try {
+        return Function<TestDodgeFn>(kTestDodge)(holder, jin, kind);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+        return -2;
+    }
+}
+
+void React(uintptr_t holder, int reaction) {
+    __try {
+        Function<ReactFn>(kReact)(holder, reaction);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+    }
+}
+
+// Tell one enemy that Jin's swing is coming at him.
+void Warn(uintptr_t foe, uintptr_t jin, int kind) {
+    uintptr_t holder = 0;
+    int reaction = -1, state = -1, now = 0;
+    if (!ReadValue(foe + kHolder, &holder) || holder < 0x10000 ||
+        !ReadValue(holder + 0x56C, &reaction) || reaction != -1) {
+        return;  // already reacting
+    }
+    reaction = TestDodge(holder, jin, kind);
+    ReadValue(holder + 0x500, &state);
+    ReadValue(g_base + kGameClock, &now);
+    static int logged = 0;
+    if (logged++ < 60) {
+        Log("guard: warn %llX (state %d): reaction %d", static_cast<unsigned long long>(foe), state,
+            reaction);
+    }
+    if (reaction < 0) {
+        return;
+    }
+    __try {
+        *reinterpret_cast<volatile int*>(holder + 0x564) = now;
+        *reinterpret_cast<volatile int*>(holder + 0x56C) = reaction;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (state == 2) {
+        React(holder, reaction);
+    }
+}
+
+// At the start of a VR swing, and every kWarnEveryMs while it lasts: the nearest living foe in
+// reach becomes Jin's attack target (as X does, bout 45), and every foe in the cone where the
+// player looks is warned that the swing is coming.
+void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     uintptr_t holder = 0;
     if (!ReadValue(jin + kHolder, &holder) || holder < 0x10000) {
         return;
@@ -436,13 +501,19 @@ void Aim(uintptr_t jin, uint64_t now) {
     const bool active = g_swing.active();
     const bool started = active && !g_wasActive;
     g_wasActive = active;
-    if (!started || !g_aimOn.load(std::memory_order_relaxed) || (current && current != g_aimed)) {
+    static uint64_t lastWarn = 0;
+    if (!g_aimOn.load(std::memory_order_relaxed) || !active ||
+        (!started && now - lastWarn < kWarnEveryMs)) {
         return;
     }
+    lastWarn = now;
     float at[3] = {};
     if (!Read(jin + 0x180, at, sizeof(at))) {
         return;
     }
+    const bool gazeKnown = now - g_gazeTick.load(std::memory_order_relaxed) < 500;
+    const float gaze = g_gaze.load(std::memory_order_relaxed);
+    const float look[2] = {std::cos(gaze), std::sin(gaze)};
     uintptr_t best = 0;
     float bestCm = kAimReach;
     for (auto& f : g_foes) {
@@ -456,12 +527,18 @@ void Aim(uintptr_t jin, uint64_t now) {
         }
         const float d[3] = {there[0] - at[0], there[1] - at[1], there[2] - at[2]};
         const float cm = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        if (cm < bestCm) {
+        const float flat = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        const bool inCone = !gazeKnown || flat < 1.0f ||
+                            (d[0] * look[0] + d[1] * look[1]) / flat >= kConeCos;
+        if (cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed)) {
+            Warn(foe, jin, twoHands ? 3 : 0);
+        }
+        if (started && inCone && cm < bestCm) {
             bestCm = cm;
             best = foe;
         }
     }
-    if (best && WriteTarget(slot, best)) {
+    if (best && (!current || current == g_aimed) && WriteTarget(slot, best)) {
         static int logged = 0;
         if (logged++ < 40) {
             Log("guard: aim: swing at %llX (%.0f cm) is Jin's attack target now",
@@ -1256,6 +1333,12 @@ void Install(uintptr_t base) {
     }
     g_addTagReady.store(std::memcmp(reinterpret_cast<const void*>(base + kAddTag.offset),
                                     kAddTag.bytes, sizeof(kAddTag.bytes)) == 0);
+    g_dodgeReady.store(
+        std::memcmp(reinterpret_cast<const void*>(base + kTestDodge.offset), kTestDodge.bytes,
+                    sizeof(kTestDodge.bytes)) == 0 &&
+        std::memcmp(reinterpret_cast<const void*>(base + kReact.offset), kReact.bytes,
+                    sizeof(kReact.bytes)) == 0);
+    Log("guard: the game's incoming-attack test: %s", g_dodgeReady.load() ? "ready" : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
     g_ready.store(static_cast<bool>(g_hook));
     Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
@@ -1285,6 +1368,11 @@ void SetAimTarget(bool on) {
     if (g_aimOn.exchange(on) != on) {
         Log("guard: aim_target.txt: VR swings set Jin's attack target: %s", on ? "ON" : "off");
     }
+}
+
+void SetGaze(float heading) {
+    g_gaze.store(heading, std::memory_order_relaxed);
+    g_gazeTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
 void NoteFoe(uintptr_t foe) {
@@ -1505,7 +1593,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     Follow(now);
     FollowWear(now);
     g_swing.Update(model, dt);
-    Aim(jin, now);
+    Aim(jin, now, twoHands);
     {
         bool jump = false;
         float speeds[swing::kPoints];

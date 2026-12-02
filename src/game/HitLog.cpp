@@ -59,6 +59,19 @@ safetyhook::MidHook g_eventHook;
 constexpr uintptr_t kCancel = 0x84CC90;
 constexpr uint8_t kCancelBytes[8] = {0xC6, 0x81, 0x10, 0x01, 0x00, 0x00, 0x01, 0xC3};
 safetyhook::MidHook g_cancelHook;
+// The incoming-attack path (static, bout 46): +0xB14AA0(holder, kind) announces an attack,
+// +0xB20A40(defender's holder, attacker, descriptor) asks whether he reacts, +0xB0BEF0(holder,
+// reaction) starts the reaction.
+struct Probe {
+    uintptr_t offset;
+    uint8_t bytes[12];
+};
+constexpr Probe kAnnounce{0xB14AA0, {0x4C, 0x8B, 0xDC, 0x55, 0x41, 0x54, 0x41, 0x57, 0x49, 0x8D, 0x6B, 0xA1}};
+constexpr Probe kAsk{0xB20A40, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x6C, 0x24, 0xC9}};
+constexpr Probe kReactStart{0xB0BEF0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
+safetyhook::MidHook g_announceHook, g_askHook, g_reactHook;
+std::atomic<int> g_incomingLines{0};
+
 // +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
 // enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
 constexpr uintptr_t kHasTag = 0x8E8330;
@@ -476,10 +489,102 @@ void Diff(const char* who, const Place* was, int wasCount, const Place* now, int
 }
 }  // namespace aim
 
+// melee_tags.txt: what X changes in Jin's melee component (+0x9C8) and in his target's.
+// Each frame a copy of both is kept; when Jin's attack target (+0x530) goes from empty to an
+// enemy, every qword that differs from the copy of ~0.3 s before is logged, for Jin's and for
+// that enemy's component, and again 0.25 s later.
+namespace holderdiff {
+constexpr size_t kSize = 0x1800;
+constexpr int kFrames = 64;
+struct Frame {
+    uint64_t tick;
+    uint64_t jin[kSize / 8];
+};
+Frame g_frames[kFrames];
+int g_next = 0;
+uintptr_t g_wasTarget = 0;
+uint64_t g_foeBefore[kSize / 8];
+uint64_t g_foeBeforeTick = 0;
+uintptr_t g_watchFoe = 0;
+uint64_t g_again = 0;
+
+void Log1(const char* who, const uint64_t* was, const uint64_t* now, int* budget) {
+    for (size_t i = 0; i < kSize / 8 && *budget > 0; ++i) {
+        if (was[i] != now[i]) {
+            --*budget;
+            Log("holderdiff: %s +0x%03zX: %016llX -> %016llX", who, i * 8,
+                static_cast<unsigned long long>(was[i]), static_cast<unsigned long long>(now[i]));
+        }
+    }
+}
+
+void Step(uintptr_t jin) {
+    uintptr_t holder = 0;
+    if (!Read(jin + 0x9C8, &holder, 8) || holder < 0x10000) {
+        return;
+    }
+    const uint64_t tick = GetTickCount64();
+    Frame& f = g_frames[g_next];
+    if (!aim::Copy(holder, f.jin, sizeof(f.jin))) {
+        return;
+    }
+    f.tick = tick;
+    g_next = (g_next + 1) % kFrames;
+    const uintptr_t target = static_cast<uintptr_t>(f.jin[0x530 / 8]);
+    static uint64_t foeNow[kSize / 8];
+    if (target && !g_wasTarget && VtableOf(target) == kEnemyVtable) {
+        const Frame* old = nullptr;
+        for (int k = 0; k < kFrames; ++k) {
+            const Frame& o = g_frames[k];
+            if (o.tick && tick - o.tick >= 300 && (!old || o.tick > old->tick)) {
+                old = &o;
+            }
+        }
+        static int bursts = 0;
+        if (old && bursts++ < 12) {
+            int budget = 150;
+            Log("holderdiff: X? Jin's target became %llX; Jin's component vs %llu ms ago:",
+                static_cast<unsigned long long>(target), static_cast<unsigned long long>(tick - old->tick));
+            Log1("JIN", old->jin, f.jin, &budget);
+            uintptr_t foeHolder = 0;
+            if (target == g_watchFoe && g_foeBeforeTick && Read(target + 0x9C8, &foeHolder, 8) &&
+                aim::Copy(foeHolder, foeNow, sizeof(foeNow))) {
+                budget = 150;
+                Log("holderdiff: the enemy's component vs %llu ms ago:",
+                    static_cast<unsigned long long>(tick - g_foeBeforeTick));
+                Log1("FOE", g_foeBefore, foeNow, &budget);
+            }
+            g_again = tick + 250;
+        }
+    }
+    g_wasTarget = target;
+    // Keep a copy of the last foe's component, 0.3 s old at most.
+    const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
+    uintptr_t foeHolder = 0;
+    if (foe && VtableOf(foe) == kEnemyVtable && (foe != g_watchFoe || tick - g_foeBeforeTick > 300) &&
+        !target && Read(foe + 0x9C8, &foeHolder, 8) &&
+        aim::Copy(foeHolder, g_foeBefore, sizeof(g_foeBefore))) {
+        g_watchFoe = foe;
+        g_foeBeforeTick = tick;
+    }
+    if (g_again && tick >= g_again) {
+        g_again = 0;
+        uintptr_t th = 0;
+        if (target && Read(target + 0x9C8, &th, 8) && target == g_watchFoe &&
+            aim::Copy(th, foeNow, sizeof(foeNow))) {
+            int budget = 150;
+            Log("holderdiff: 0.25 s later, the enemy's component vs before:");
+            Log1("FOE", g_foeBefore, foeNow, &budget);
+        }
+    }
+}
+}  // namespace holderdiff
+
 void AimScan(uintptr_t jin) {
     if (!g_stateOn.load(std::memory_order_relaxed) || !jin) {
         return;
     }
+    holderdiff::Step(jin);
     static uint64_t lastTick = 0;
     const uint64_t tick = GetTickCount64();
     if (tick - lastTick < 100) {
@@ -573,6 +678,47 @@ void OnBlockedMaker(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(ctx.rcx), VtableOf(ctx.rcx),
         static_cast<unsigned long long>(p[1]), static_cast<unsigned long long>(p[2]),
         static_cast<unsigned long long>(p[3]), at[0], at[1], at[2]);
+}
+
+const char* WhoIs(uintptr_t person) {
+    const uint32_t vt = VtableOf(person);
+    return vt == kHeroVtable ? "JIN" : vt == kEnemyVtable ? "enemy" : "other";
+}
+
+void OnAnnounce(safetyhook::Context& ctx) {
+    uintptr_t owner = 0;
+    if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
+        g_incomingLines.fetch_add(1) >= 400) {
+        return;
+    }
+    Log("incoming: %s %llX announces an attack, kind %d", WhoIs(owner),
+        static_cast<unsigned long long>(owner), static_cast<int>(ctx.rdx));
+}
+
+void OnAsk(safetyhook::Context& ctx) {
+    uintptr_t defender = 0, target = 0;
+    int kind = -1;
+    if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &defender, 8) ||
+        g_incomingLines.fetch_add(1) >= 400) {
+        return;
+    }
+    Read(ctx.r8, &kind, 4);
+    Read(ctx.r8 + 0x30, &target, 8);
+    int state = -1;
+    Read(ctx.rcx + 0x500, &state, 4);
+    Log("incoming: is %s %llX (state %d) reacting to %s %llX? kind %d, aimed at %llX",
+        WhoIs(defender), static_cast<unsigned long long>(defender), state, WhoIs(ctx.rdx),
+        static_cast<unsigned long long>(ctx.rdx), kind, static_cast<unsigned long long>(target));
+}
+
+void OnReactStart(safetyhook::Context& ctx) {
+    uintptr_t owner = 0;
+    if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
+        g_incomingLines.fetch_add(1) >= 400) {
+        return;
+    }
+    Log("incoming: %s %llX starts reaction %d", WhoIs(owner), static_cast<unsigned long long>(owner),
+        static_cast<int>(ctx.rdx));
 }
 
 void OnCancel(safetyhook::Context& ctx) {
@@ -677,6 +823,25 @@ void Install(uintptr_t base) {
         g_cancelHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCancel), &OnCancel);
     }
     Log("cancel: %s", g_cancelHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
+    {
+        struct Want {
+            const Probe* probe;
+            safetyhook::MidHook* hook;
+            safetyhook::MidHookFn fn;
+        };
+        const Want wants[] = {{&kAnnounce, &g_announceHook, &OnAnnounce},
+                              {&kAsk, &g_askHook, &OnAsk},
+                              {&kReactStart, &g_reactHook, &OnReactStart}};
+        int ready = 0;
+        for (const Want& w : wants) {
+            if (std::memcmp(reinterpret_cast<const void*>(base + w.probe->offset), w.probe->bytes,
+                            sizeof(w.probe->bytes)) == 0) {
+                *w.hook = safetyhook::create_mid(reinterpret_cast<void*>(base + w.probe->offset), w.fn);
+                ready += static_cast<bool>(*w.hook);
+            }
+        }
+        Log("incoming: %d of 3 probes ready (melee_tags.txt turns them on)", ready);
+    }
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
@@ -692,6 +857,9 @@ void Remove() {
     g_contactHook = {};
     g_eventHook = {};
     g_cancelHook = {};
+    g_announceHook = {};
+    g_askHook = {};
+    g_reactHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);
