@@ -31,6 +31,10 @@ has releases.
   merge into `main`, it builds it from a clean copy, runs every self-test, and packages
   the zip that a player gets, with the pinned ASI loader and the tested settings. It can
   install that zip as a new player would, and put the development setup back.
+- **Off on other game versions:** on a game that is not the supported build, the mod
+  does nothing at all, as in flat mode. Before, VR, the controllers and the scan for
+  enemies still started there. `unsupported_build.txt` brings back the old behaviour, for
+  developers who check a new build.
 - **Install steps for players** (`docs/INSTALL.md`, in the zip as `TsushimaVR-INSTALL.md`).
 - `launcher_selftest`: 28 self-tests now. It also checks that the mod reads every
   setting that the launcher writes, and that the uninstall script removes it.

@@ -26,8 +26,9 @@ be advertised. These are its goals as of 2026-12-01. They replace the list of
   Friday.
 - Steps for players in the README. The mod needs an ASI loader, ViGEmBus and the Visual
   C++ runtime.
-- On versions of the game that are not supported, everything has to stay off. VR, the
-  controllers and the scan for enemies still start there now.
+- On versions of the game that are not supported, everything has to stay off. Done on
+  `feat/launcher`: the mod then does nothing, as in flat mode. Not tested on another
+  version, as only the supported one is installed.
 - A test in a clean game folder, without old settings from development.
 
 ## In the beta

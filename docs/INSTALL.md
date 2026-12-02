@@ -6,7 +6,8 @@ development release: expect problems, and keep your saves backed up.
 ## What you need
 
 - **The Steam version of the game, version v1053.9.0623.1807.** Other versions are not
-  supported: the launcher says so on its Play page. Play those flat.
+  supported: the launcher says so on its Play page, and the mod stays off there, so the
+  game is played flat.
 - **A PC VR headset with Meta Quest Touch controllers** (Quest 2, 3, 3S or Pro), and the
   PC software it connects through: Virtual Desktop, Meta Quest Link or SteamVR. It was
   tested with Virtual Desktop.
