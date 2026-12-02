@@ -8,7 +8,30 @@ has releases.
 
 ### VR archery
 
-Not tested in the game yet: off unless `vr_bow.txt` is in the game folder.
+Off unless `vr_bow.txt` is in the game folder.
+
+- **Bout 17 (2026-12-02), the first test**: the draw worked (nocked at 14 cm, RT down at
+  29 cm, full at 61 cm, loosed after 4.1 s), and the right stick turned the game's camera
+  onto the hands' line (from 91 degrees off to 0.6 in 2.2 s, 38 degrees a second at full
+  stick), which turned Jin's upper body. But the arrow went to the game's crosshair, the
+  middle of the view the mod gives the game, where the head looks. And the bow showed where
+  the game's own left hand was, although joint 639, which the bow hangs on while it is out
+  (type 10 in his things; joint 5, his back, when put away), stayed 9 cm from his drawn hand.
+- **The arrows now follow the view's pose, turned between images** (`AimView`): after each
+  image is shown, and on the camera's thread only, the four copies of the main view's pose
+  (`+0x100`, `+0x140`, `+0x850`, `+0x890`) are turned onto the line from the right hand
+  through the left, looking from the view's place through the point 20 m ahead of the bow.
+  The next `View::SetPose` puts the head's pose back first, so the image is still drawn from
+  the head. Nothing is written if more than one view update came between two images, or if
+  the image is shown on another thread; the log says so. `LookAlong` and `TurnRows` in
+  `VrBow.h`, with self-tests.
+- **vr_bow.txt's first number is now a mode**: 0 nothing but the draw and the logs, 1 the
+  stick on the game camera (as in bout 17), 2 both (the default), 3 the view only. A 5th
+  number, 1, is a probe that moves the bow's object onto joint 639.
+- **`bow: object ...`** twice a second while the bow is up: where the bow's object is,
+  whether it has its own skeleton, and how far both are from joint 639 and the left hand,
+  to place it as the katana is. `vr_bow_selftest` (83 checks). Steps for the next test are
+  in COMBAT-DESIGN.md, section 4.
 
 - **The hands draw the game's own bow** (`VrBow.h`). The left trigger raises it, as before
   (the game's LT). Then the right trigger, pressed with the right hand within 20 cm of the
@@ -29,17 +52,16 @@ Not tested in the game yet: off unless `vr_bow.txt` is in the game folder.
   If the camera turns the wrong way for 3 degrees (the game's invert setting), that axis
   stops until the next draw and the log says so. The player's own push on the right stick
   always wins.
-- **Not known yet, and logged for the first test**: whether the game aims its arrows along
-  its own camera (as expected) or along the view the mod gives it. Four `bow:` lines a
+- **Logged for the first test** (answered in bout 17, above): whether the game aims its
+  arrows along its own camera or along the view the mod gives it. Four `bow:` lines a
   second while drawn give the arrow's line, the camera's aim, how far off it is, the stick,
   the view, the way Jin faces and the game's FOV; the turn speed of a full stick is logged
   after each shot. When the bow comes up and 1.5 s later, the log lists what Jin carries
   (type, joint, place), to find the bow's object and joint, so that it can be put in the
   left hand as the sword is put in the right. Until then, the arms follow the hands.
-- `vr_bow.txt`: `<steer 0/1> <aim distance m> <full stick degrees> <invert pitch 0/1>`, all
-  optional (1, 20, 12, 0). `0` alone keeps the draw and the logs without turning the
-  camera. With it, the old draw-and-release scaffold (`bow: release ...`) is off.
-  `vr_bow_selftest` (69 checks). Steps for the test are in COMBAT-DESIGN.md, section 4.
+- `vr_bow.txt`: `<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
+  <bow follow 0/1>`, all optional (2, 20, 12, 0, 0; the mode is above). With it, the old
+  draw-and-release scaffold (`bow: release ...`) is off.
 
 ### Riding camera and steering
 

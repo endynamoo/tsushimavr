@@ -16,7 +16,7 @@ be advertised. These are its goals as of 2026-12-01. They replace the list of
 | **Combat:** physical blocks and parries | Working: the real blade makes the game's own blocks, soft parries and perfect parries (approved), with sparks. Still to do: sound, and blocking arrows by swinging at them |
 | **Combat:** finishers and counters in 3D | Working in the headset: the game's finisher and its counter after a perfect parry. Still to do: the dash strike after a perfect dodge |
 | **Combat:** enemies who guard, on every difficulty | Their weapons and shields stop swings. More enemies attack at once, with archers (`more_attackers.txt`), and more spawn (`more_enemies.txt`): needs more testing |
-| **Combat:** the bow, drawn and aimed with the hands | Built, not tested in the game (`vr_bow.txt`): the right hand nocks and draws the game's bow, and the game's camera is turned to aim along the hands. First test: where the arrows go (steps in COMBAT-DESIGN.md). Still to do: the bow's model in the left hand. The long bow uses the same buttons, not tested |
+| **Combat:** the bow, drawn and aimed with the hands | `vr_bow.txt`. The draw works (bout 17). The arrows follow the view the mod gives the game, so that view is now turned onto the hands' line between images: not tested yet (steps in COMBAT-DESIGN.md). Still to do: the bow's model in the left hand (it stays where the game's hand is; probed). The long bow uses the same buttons, not tested |
 | **Combat:** passive and hostile animals can be attacked | Not started |
 | **Combat:** sword physics, so that the blade does not go through things | Started |
 | VR interactions | Not started |

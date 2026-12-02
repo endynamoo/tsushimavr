@@ -1911,6 +1911,7 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
 
 void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int) {
     focus::Tick();
+    camera::AimView();  // the bow (vr_bow.txt): the image is done with the view's pose
     if (!backbuffer || !width || !height) {
         return;
     }
