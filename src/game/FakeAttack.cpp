@@ -333,7 +333,8 @@ struct Planned {
 };
 
 bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64_t key,
-          uintptr_t foe, Planned* out) {
+          uintptr_t foe, Planned* out, bool* evaluated) {
+    *evaluated = false;
     static int logged = 0;
     const bool log = logged < 60;
     uintptr_t foeComp = 0;
@@ -369,6 +370,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     }
     t_describing = false;
     *due = wasDue;
+    *evaluated = ok;
     int32_t rows = *reinterpret_cast<int32_t*>(g_plan + 0x1D18);
     if (rows < 0 || rows > kMostRows) {
         rows = 0;
@@ -714,8 +716,24 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
         return false;  // never push an entry of Jin's while his target is empty
     }
     // Plan before the hooks answer for Jin: the game evaluates an opener from an idle Jin.
+    // The light opener never goes through the evaluator (bout 55/60: refused, no rows); then
+    // plan Jin's heavy attack, which does (bout 55: +0xB12140, reason 118).
+    constexpr uint64_t kPlannable = 0x522BABA1B8C7943Cull;
     static Planned planned;
-    const bool pair = Plan(jin, comp, katana, row, key, foes[0], &planned);
+    bool evaluated = false;
+    bool pair = Plan(jin, comp, katana, row, key, foes[0], &planned, &evaluated);
+    if (!evaluated && key != kPlannable) {
+        uintptr_t heavyRow = 0;
+        for (int32_t i = 0; i < rows && !heavyRow; ++i) {
+            uint64_t k = 0;
+            if (ReadValue(table + static_cast<uintptr_t>(i) * 0xE0, &k) && k == kPlannable) {
+                heavyRow = table + static_cast<uintptr_t>(i) * 0xE0;
+            }
+        }
+        if (heavyRow) {
+            pair = Plan(jin, comp, katana, heavyRow, kPlannable, foes[0], &planned, &evaluated);
+        }
+    }
     g_active.store(true);
     for (int i = 0; i < g_foeCount; ++i) {
         Push(foes[i]);
