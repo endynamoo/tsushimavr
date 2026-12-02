@@ -78,6 +78,9 @@ constexpr Probe kMoveState{0xB1F130, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 
 constexpr Probe kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
 constexpr Probe kRingPush{0xB15FB0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
 safetyhook::MidHook g_moveHook, g_pairHook, g_ringHook;
+// +0xB12140(comp, gadget, reason, {keys, n}*, 1, target spec*, -1): an ability request.
+constexpr Probe kAbility{0xB12140, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41}};
+safetyhook::MidHook g_abilityHook;
 std::atomic<int> g_moveLines{0};
 std::atomic<int> g_incomingLines{0};
 
@@ -828,6 +831,37 @@ void OnRingPush(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(abilityKey), static_cast<unsigned long long>(ctx.r9));
 }
 
+void OnAbility(safetyhook::Context& ctx) {
+    uintptr_t owner = 0;
+    if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
+        VtableOf(owner) != kHeroVtable || g_moveLines.fetch_add(1) >= 1500) {
+        return;
+    }
+    uintptr_t keys = 0, spec = 0;
+    int64_t n = 0, fifth = 0, seventh = 0;
+    uint64_t key = 0;
+    Read(ctx.r9, &keys, 8);
+    Read(ctx.r9 + 8, &n, 8);
+    Read(keys, &key, 8);
+    Read(ctx.rsp + 0x28, &fifth, 8);
+    Read(ctx.rsp + 0x30, &spec, 8);
+    Read(ctx.rsp + 0x38, &seventh, 8);
+    uint64_t body[10] = {};
+    Read(spec, body, sizeof(body));
+    Log("ability: JIN asks %016llX (of %lld) on gadget %llX, reason %d, arg5 %lld, arg7 %lld, spec "
+        "%llX (vt +%llX): %llX %llX %llX %llX %llX %llX %llX %llX -> %s %llX",
+        static_cast<unsigned long long>(key), static_cast<long long>(n),
+        static_cast<unsigned long long>(ctx.rdx), static_cast<int>(ctx.r8),
+        static_cast<long long>(fifth), static_cast<long long>(seventh),
+        static_cast<unsigned long long>(spec),
+        static_cast<unsigned long long>(body[0] >= g_base && body[0] < g_end ? body[0] - g_base : 0),
+        static_cast<unsigned long long>(body[1]), static_cast<unsigned long long>(body[2]),
+        static_cast<unsigned long long>(body[3]), static_cast<unsigned long long>(body[4]),
+        static_cast<unsigned long long>(body[5]), static_cast<unsigned long long>(body[6]),
+        static_cast<unsigned long long>(body[7]), static_cast<unsigned long long>(body[8]),
+        WhoIs(SpecTarget(spec)), static_cast<unsigned long long>(SpecTarget(spec)));
+}
+
 void OnCancel(safetyhook::Context& ctx) {
     if (!g_stateOn.load(std::memory_order_relaxed)) {
         return;
@@ -941,7 +975,8 @@ void Install(uintptr_t base) {
                               {&kReactStart, &g_reactHook, &OnReactStart},
                               {&kMoveState, &g_moveHook, &OnMoveState},
                               {&kPairState, &g_pairHook, &OnPairState},
-                              {&kRingPush, &g_ringHook, &OnRingPush}};
+                              {&kRingPush, &g_ringHook, &OnRingPush},
+                              {&kAbility, &g_abilityHook, &OnAbility}};
         int ready = 0;
         for (const Want& w : wants) {
             if (std::memcmp(reinterpret_cast<const void*>(base + w.probe->offset), w.probe->bytes,
@@ -950,7 +985,7 @@ void Install(uintptr_t base) {
                 ready += static_cast<bool>(*w.hook);
             }
         }
-        Log("incoming: %d of 6 probes ready (melee_tags.txt turns them on)", ready);
+        Log("incoming: %d of 7 probes ready (melee_tags.txt turns them on)", ready);
     }
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
@@ -973,6 +1008,7 @@ void Remove() {
     g_moveHook = {};
     g_pairHook = {};
     g_ringHook = {};
+    g_abilityHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);
