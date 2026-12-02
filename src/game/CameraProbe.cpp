@@ -6093,10 +6093,10 @@ void OnSetPose(SafetyHookContext& ctx) {
                 Log("view: in the game's %s the view was up to %.1f cm from Jin's head "
                     "(%s; the old smoothing alone: %.1f cm), his newest root up to %.1f cm "
                     "from his pose's; %d images, %d without Jin",
-                    realhit::MoveName(), moveStats.lag, moveStats.oldLag,
+                    realhit::MoveName(), moveStats.lag,
                     g_moveView.load(std::memory_order_relaxed) ? "on his head"
                                                                : "smoothed, no_move_view.txt",
-                    moveStats.rootGap, moveStats.images, moveStats.lost);
+                    moveStats.oldLag, moveStats.rootGap, moveStats.images, moveStats.lost);
             }
             // Recentering, a teleport, or a return from a menu or cutscene faces the
             // way Jin faces; otherwise only the player's own turns change it. The game

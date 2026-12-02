@@ -6,6 +6,17 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 25: the real cause of the crashes after finishers
+
+- **Fixed: the game crashed after finishers** (bouts 23 and 25, the same fault in both
+  crash dumps): the log line that sums up the view after each of the game's moves had
+  its arguments out of order, so printf read a number as a string. It was in the C
+  runtime's printf, called from the mod, about 0.3 to 2 s after the finisher. The change
+  after bout 23 (no hit of the player's into a started move) was a wrong guess and
+  stays only as a safer hand-back.
+- `Log` now marks its format for MSVC's analysis, and `tools/check_formats.ps1` checks
+  every log line's arguments (it finds the old bug; none are left).
+
 ### After bout 24
 
 - **Finishers from a guard**: in bout 24 every killing swing after a guard break came
