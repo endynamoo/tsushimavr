@@ -1084,6 +1084,50 @@ empty melee wave is left empty and logged. The most attacks in the 24 records ar
 multiplied by the sixth number (default 2, 1 to 5), written with `VirtualProtect` after
 checking every record, its pointer and both users, and given back when the file goes.
 
+## Arrows in flight (2026-12-02)
+
+All [static], from the pinned exe; nothing here has been seen in the game yet. Used by
+`arrow_deflect.txt` (`src/game/ArrowDeflect.cpp`), which only reads them.
+
+- **The classes.** A table of class names at `.data +0x17A82E0` (from `CBasic`) gives
+  `CAmmo`, `CBomb`, `CMissile`, `CGrenade` and `CBullet` the ids 0x1D to 0x21 that their
+  vtables' `+0x20` return (`mov eax, id; ret`). The class registration (`+0x3F040`)
+  pairs each id with its allocator: `CAmmo` vtable `+0x12624B8` (constructor `+0xBA8780`),
+  `CBullet` `+0x1262760` (`+0xBA8A20`, 0x810 bytes, from `CAmmo`), `CBomb` `+0x1262DF8`
+  (`+0xBAE570`, 0xBA0, from `CAmmo`), `CGrenade` `+0x12630B0` (`+0xBAE7D0`, 0xC30, from
+  `CBomb`) and `CMissile` `+0x128C3C8` (`+0xC49FF0`, 0xC80, from `CBomb`). Any of them can
+  be an arrow; which one the archers' arrows are is not known (the log names it).
+- **Spawned and launched.** A spawn (`+0xBACB80`, a debug spawner, shows the order) makes
+  the object, sets `+0x640`, its launch parameters (vtable `+0x178`) and then launches it
+  (vtable `+0x228`: `+0xBA9780` for all of them, called at the end of each class's own).
+  Launching sets the byte `+0x678` and stores the place at `+0x630`.
+- **Aimed at a target.** `+0xBA9640(ammo, target)`, which the script's thunk `+0xCF30B0`
+  calls, solves the flight to the target with `+0x8726F0` and stores the target at `+0x670`
+  (vtable `+0x220`, `+0xBAC160`, ref-counted), the arrival at `+0x730` and the aim point at
+  `+0x720`, then launches. `CBullet` and `CBomb` launches do the same with their own target.
+- **In flight.** The tick (vtable `+0x1B8`, `+0xBAC4C0`): while `+0x678` is set, an ammo
+  with a target, before its arrival (`+0x730` > the clock), is steered each frame to where
+  the target will be then (`+0x884FD0`), at most `+0x738` cm from the aim point (unless
+  `+0x73C`), so it lands on time. Otherwise it flies by its velocity `+0x370` (cm/s), slowed
+  by `+0x740` and `+0x744`. `CMissile`'s tick `+0xC4AB20` has three more ways (`+0xBB8`).
+- **The clock.** `[+0x1489DF4]` is an int of 1/1440 s (the tick multiplies by
+  `+0x1114000` = 1/1440); `[+0x1489DF8]` is the frame's time, `[+0x1489E00]` the time
+  scale (`SlowMotion.h`).
+- **Where.** `GetPosition` `+0x93BBF0`: `+0x120` when `[+0x38]` is 0 or the byte `+0xF4`
+  is 0 (not attached); otherwise through the parent's joints.
+- **What it hit.** The hit `+0xBAD010` (from vtable `+0x210`: `+0xBACAB0`, `+0xBB2060`)
+  stores what it stuck in at `+0x5A0` (`+0xBAB230`). Arrows on Jin are its third way to
+  hit, with no id (see "There are two ways to hit").
+- **Finding them.** The game's update lists at `+0x1EDDAB8`, `{entries, count}` every
+  0x18 bytes. Every ammo adds its entry `+0x590` to list `[+0x59C]` (0, set by the
+  constructor) at slot `[+0x598]` when it spawns (vtable `+0x120`, `+0xBAAC80`), and clears
+  the slot and sets it to -1 when it goes (vtable `+0x128`, `+0xBAB0A0` and the others).
+  The entry's vtable is the class's (`+0x1262748`, `+0x1262A10`, `+0x1263098`,
+  `+0x1263350`, `+0x128C668`), and its first function the per-frame call (`+0xBAB410`,
+  `+0xBB0870`, `+0xBB0BE0`). The mod walks list 0: the new entries at its end each frame,
+  and 2048 more round and round, and keeps up to 32 ammo whose entry and vtable match.
+- Not known: the shooter. `+0x5A0` is not it (it is what it hit).
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`

@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
 
 #include <windows.h>
@@ -7036,6 +7037,22 @@ void ControlThread() {
             }
             xr::SetBow(bow);
         }
+        // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s>", each optional. The
+        // blade in an arrow's path, or held across it, presses LB just before it lands
+        // (ArrowDeflect.h).
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"arrow_deflect.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            float numbers[3] = {};
+            int count = 0;
+            if (exists) {
+                std::ifstream file(g_dir + L"arrow_deflect.txt");
+                while (count < 3 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            arrows::Set(arrows::Parse(exists, numbers, count));
+        }
         // game_parry.txt: the blade presses LB, and the game makes its own parry.
         blockhit::SetGameParry(GetFileAttributesW((g_dir + L"game_parry.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES);
@@ -7518,6 +7535,7 @@ void Start(const std::wstring& moduleDir) {
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
+    arrows::Install(reinterpret_cast<uintptr_t>(base));
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));

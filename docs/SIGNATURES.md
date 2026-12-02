@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**106 of 111** offsets have a unique pattern.
+**120 of 127** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -100,6 +100,22 @@ globals, tables and vtables).
 | BodyPart | `+0x58D380` | Direct | `40 53 48 83 EC 20 48 8B 81 80 05 00 00 48 8B DA 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? EB ?? 48 8B 41 28 48 05 90 00 00 00` | 0 | a hit's body part | `src/game/RealHit.cpp` |
 | NewHitId | `+0x84DA50` | Direct | `8B 05 ?? ?? ?? ?? FF C0 89 05 ?? ?? ?? ?? C3` | 0 | a new hit id | `src/game/RealHit.cpp` |
 | HitWindow | `+0x87C000` | Direct | `40 53 48 83 EC 20 44 0F B6 C2 48 8B D9` | 0 | the attack window | `src/game/RealHit.cpp` |
+| UpdateLists | `+0x1EDDAB8` | RIP (60 uses) | `48 8D 05 ?? ?? ?? ?? 4C 8D 04 D0 7D ??` | 0 | the game's update lists {entries, count} every 0x18 | `src/game/ArrowDeflect.cpp` |
+| AmmoVtable | `+0x12624B8` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 33 F6 48 8D 8F 90 07 00 00` | 0 | vtable of CAmmo (id 0x1D) | `src/game/ArrowDeflect.cpp` |
+| BulletVtable | `+0x1262760` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 48 89 07 48 8B 5C 24 40` | 0 | vtable of CBullet (id 0x21) | `src/game/ArrowDeflect.cpp` |
+| BombVtable | `+0x1262DF8` | data | **none:** 2 references, none with a unique pattern |  | vtable of CBomb (id 0x1E) | `src/game/ArrowDeflect.cpp` |
+| GrenadeVtable | `+0x12630B0` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 0F 11 B3 40 0B 00 00` | 0 | vtable of CGrenade (id 0x20) | `src/game/ArrowDeflect.cpp` |
+| MissileVtable | `+0x128C3C8` | data | **none:** 1 references, none with a unique pattern |  | vtable of CMissile (id 0x1F) | `src/game/ArrowDeflect.cpp` |
+| AmmoTickTarget | `+0xBAC4F9` | Direct | `E9 ?? ?? ?? ?? 48 8B 89 70 06 00 00` | 5 | the ammo's tick reads its target (+0x670) | `src/game/ArrowDeflect.cpp` |
+| AmmoTickClock | `+0xBAC508` | Direct | `8B 1D ?? ?? ?? ?? 0F 29 B4 24 90 01 00 00` | 0 | the ammo's tick reads the clock | `src/game/ArrowDeflect.cpp` |
+| AmmoTickArrival | `+0xBAC534` | Direct | `8B 87 30 07 00 00 3B D8 0F 8D ?? ?? ?? ??` | 0 | the ammo's tick reads its arrival (+0x730) | `src/game/ArrowDeflect.cpp` |
+| AmmoTickVelocity | `+0xBAC7F1` | Direct | `0F 10 87 70 03 00 00 0F 57 C9 8B 87 30 07 00 00` | 0 | the ammo's tick reads its velocity (+0x370) | `src/game/ArrowDeflect.cpp` |
+| GetPosition | `+0x93BBF0` | Direct | `4C 8B 41 38 48 8B C2 4D 85 C0 74 ??` | 0 | an object's place (+0x120 when not attached) | `src/game/ArrowDeflect.cpp` |
+| AmmoAddToList | `+0xBAAC90` | Direct | `48 8D 93 90 05 00 00 48 85 DB 48 0F 44 D0 48 89 54 24 30 83 7A 08 00 48 63 42 0C 48 8D 0C 40 48 8D 05 ?? ?? ?? ?? 48 8D 0C C8 7D ?? 8B 41 08 89 42 08 48 8D 54 24 30 E8 ?? ?? ?? ?? 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 8B 49 48` | 0 | the ammo's spawn takes its list entry (+0x590) | `src/game/ArrowDeflect.cpp` |
+| AmmoTick | `+0xBAC4C0` | Direct | `48 89 7C 24 18 55 48 8D AC 24 60 FF FF FF` | 0 | the ammo's tick: steered to its target, or by its velocity | `docs/RE-NOTES.md` |
+| AmmoLaunch | `+0xBA9780` | Direct | `4C 8B DC 49 89 5B 18 49 89 7B 20 55` | 0 | launches any ammo | `docs/RE-NOTES.md` |
+| AmmoFireAtTarget | `+0xBA9640` | Direct | `48 89 5C 24 18 57 48 81 EC A0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00` | 0 | solves the flight to a target, then launches | `docs/RE-NOTES.md` |
+| AmmoHit | `+0xBAD010` | Direct | `4C 8B DC 55 56 57 49 8D AB 08 FE FF FF` | 0 | an ammo's hit (on Jin, with no id) | `docs/RE-NOTES.md` |
 | SetMeleeWave | `+0xAF2B00` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
 | SetArrowWave | `+0xAF1AD0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
 | ChooseArchers | `+0xAE92E0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |

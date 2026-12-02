@@ -1,0 +1,25 @@
+#pragma once
+
+// arrow_deflect.txt: the real blade deflects arrows. The game's arrows are followed in
+// flight (RE-NOTES.md "Arrows in flight"); when one heads for Jin and the blade is in its
+// path, or swings into it, or is held across the line in front of him, LB goes down on
+// the virtual pad just before it lands, and the game deflects it (with its Deflect
+// technique). A swing gets the tighter timing of a perfect deflect. Only reads the game:
+// no hooks.
+
+#include <cstdint>
+
+#include "game/ArrowPath.h"
+
+namespace tsv::arrows {
+
+// base: the game's image. If the game's code is not as expected, nothing is followed.
+void Install(uintptr_t base);
+void Set(const Config& config);
+bool On();
+
+// The camera update only (the thread of the game's hits), after blockhit::Update. `hilt`
+// and `tip` are the drawn blade's ends in the world (cm), or null.
+void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
+
+}  // namespace tsv::arrows

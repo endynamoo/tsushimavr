@@ -6,6 +6,35 @@ has releases.
 
 ## [Unreleased]
 
+### Arrow deflection
+
+Off unless `arrow_deflect.txt` is in the game folder. Not tried in the game yet.
+
+- **The real blade deflects arrows** (`ArrowDeflect.cpp`, `ArrowPath.h`). Arrows were not
+  followed before, so deflecting one needed the game's own LB timing, which a real sword
+  cannot hit. Now every arrow in flight is found in the game's update list, with its
+  target, its arrival and its velocity (RE-NOTES.md "Arrows in flight": `CAmmo` and the
+  four classes made from it). Nothing is hooked; the mod only reads them. One that the
+  game steers at Jin lands when the game says. Any other counts if it flies at 15 m/s or
+  more and passes within 1.2 m of his chest within 4 s.
+- When the blade is within 30 cm of its path (from where it is to his chest), or the swing
+  reaches the path within 0.2 s, or crossed it in the last 0.3 s, or the blade is held up
+  across the line within 45 cm, in front of him, LB goes down on the virtual pad 0.2 s
+  before it lands and stays down through the landing, and the game deflects it with its
+  Deflect technique. A swing at it (the tip at 12 m/s or more, Jin's own move left out)
+  presses 0.1 s before instead, for a perfect deflect, which sends it back; if LB was
+  already down for a plain deflect, it lets go for 40 ms and presses again. Not in the
+  game's slow motion, nor within 0.7 s of a dodge.
+- The right controller ticks when LB goes down, and clashes 0.05 s after the arrow was to
+  land, unless Jin lost health.
+- `arrow_deflect.txt` can hold `<radius cm> <lead s> <perfect lead s>` (30, 0.2 and 0.1;
+  10 to 80 cm, and 0 to 1 s).
+- The log: `arrows: ready`, the first arrow of each class, `arrow: a CMissile at Jin from
+  18.2 m, ... lands in 0.45 s (steered at him, ...)`, `parry: LB for an arrow ...`, then
+  `parry: arrow from 18.2 m deflected` (`and sent back`) or `HIT Jin`, and for an arrow
+  with no LB, how near the blade came. `arrow_selftest` (55 checks). 17 more offsets in
+  `signature_targets.txt` (114 of 121 with a pattern).
+
 ### VR archery
 
 Off unless `vr_bow.txt` is in the game folder.

@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/ArrowDeflect.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
@@ -1068,6 +1069,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     const bool blade = known && !dead && !Finishing();
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
+    arrows::Update(jin, blade ? world[0] : nullptr, blade ? world[swing::kPoints - 1] : nullptr,
+                   twoHands);
     if (dead || !g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
         g_failed.load() || !jin || !ignore || !known || !groundray::CanCast()) {
         Stop();

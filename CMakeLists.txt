@@ -24,6 +24,7 @@ add_library(tsushimavr SHARED
     src/game/MoreEnemies.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
+    src/game/ArrowDeflect.cpp
     src/game/HitLog.cpp
     src/game/EnemyScan.cpp
     src/game/HandMount.cpp
@@ -412,6 +413,17 @@ add_executable(block_selftest tests/block_selftest.cpp)
 target_include_directories(block_selftest PRIVATE src)
 target_compile_options(block_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(block_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for deflecting arrows with the blade (src/game/ArrowPath.h). Run:
+#   build\bin\arrow_selftest.exe
+add_executable(arrow_selftest tests/arrow_selftest.cpp)
+target_include_directories(arrow_selftest PRIVATE src)
+target_compile_options(arrow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(arrow_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
