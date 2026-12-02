@@ -36,6 +36,8 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 // True while the player holds the grip (0 left, 1 right). False if that is old.
 bool GripHeld(int hand);
+// The grip of that hand took a gadget (TorsoGadgets.h) and is still down: not the sword's.
+bool GadgetHasGrip(int hand);
 // The same for the left stick click.
 bool LeftStickHeld();
 // The same for a thumb on the left stick, clicked or not.

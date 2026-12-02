@@ -894,6 +894,8 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
 // Gadgets taken from places on Jin's body with the grips (TorsoGadgets.h,
 // torso_gadgets.txt): the gourd drunk at the mouth presses the game's heal, a kunai thrown
 // presses RB. After the sword and the bow, which come first. `grips` are the player's own.
+std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword leaves it
+
 void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
     namespace tg = torsogadgets;
     static tg::Gadgets machine;
@@ -915,6 +917,8 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             machine = tg::Gadgets();
             wasRB = false;
         }
+        g_gadgetGrip[0].store(false, std::memory_order_relaxed);
+        g_gadgetGrip[1].store(false, std::memory_order_relaxed);
         wasOn = false;
         return;
     }
@@ -930,7 +934,8 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     in.bowHeld = bowTick != 0 && now - bowTick <= 200;
     for (int side = 0; side < 2; ++side) {
-        in.reach.busy[side] = in.reach.busy[side] || (sword.known && sword.inReach[side]);
+        in.reach.busy[side] = in.reach.busy[side] ||
+                              (sword.known && (side == 0 ? sword.scabbard : sword.handle));
         in.hand[side].grip = grips[side];
         float q[4];
         in.hand[side].tracked = g_handPoseValid[side].load(std::memory_order_relaxed) &&
@@ -945,6 +950,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     }
     in.now = now;
     const tg::Output out = machine.Update(config, in);
+    for (int side = 0; side < 2; ++side) {
+        g_gadgetGrip[side].store(grips[side] && machine.taken(side), std::memory_order_relaxed);
+    }
 
     if (out.hand[0].take) {
         pad->leftShoulder = false;
@@ -3626,6 +3634,30 @@ bool PlayerMoving() {
     const uint64_t moved = g_moveTick.load(std::memory_order_relaxed);
     const uint64_t dodged = g_dodgeTick.load(std::memory_order_relaxed);
     return (moved != 0 && now - moved <= 100) || (dodged != 0 && now - dodged <= 1000);
+}
+
+bool GadgetHasGrip(int hand) {
+    if (hand < 0 || hand >= 2) {
+        return false;
+    }
+    if (g_gadgetGrip[hand].load(std::memory_order_relaxed)) {
+        return true;
+    }
+    // Within a gadget's reach now (the press that starts here is the gadget's).
+    namespace tg = torsogadgets;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_gadgetMutex);
+    if (!g_gadgetConfig.on || g_gadgetReachTick == 0 || now - g_gadgetReachTick > 200 ||
+        !g_gadgetReach.known || g_gadgetReach.busy[hand]) {
+        return false;
+    }
+    for (int i = 0; i < tg::kItems; ++i) {
+        const float d = g_gadgetReach.distance[hand][i];
+        if (tg::kPlaces[i].built && d >= 0.0f && d <= g_gadgetConfig.reach) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool GripHeld(int hand) {

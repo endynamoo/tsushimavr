@@ -12,6 +12,11 @@ has releases.
   while LB was down (a guard held 0.7 to 2 s), and X does nothing then, so all four were
   plain hits. Now the mod lets go of LB for 1.4 s, presses X 160 ms later, and times the
   move from that X.
+- **Gadgets win their own press**: in bout 24 the hands reached the gourd and the kunai
+  dozens of times, but every press was "in the sword's reach" (the hilt and the scabbard
+  are close by), so nothing was taken. Now a grip pressed within a gadget's reach is the
+  gadget's until it is let go, and the sword ignores it; only a hand that already holds
+  the scabbard or the handle is the sword's.
 - Bout 24 confirmed: no crash after two guard breaks; no bow taken by a guard; sparks
   tiny, one per hit, none when resting or scraping and none on the ground.
 

@@ -419,6 +419,7 @@ public:
     }
 
     Item held(int side) const { return held_[side]; }
+    bool taken(int side) const { return taken_[side]; }  // the grip took one (or found it dry)
 
 private:
     static constexpr uint64_t kGap = 60;  // ms between two presses of RB

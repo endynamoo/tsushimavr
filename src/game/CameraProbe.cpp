@@ -1724,7 +1724,17 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     for (int side = 0; side < 2; ++side) {
         in.valid[side] =
             read && valid[side] && nativedraw::ToLocal(wrists[side], scabbard, in.at[side]);
-        in.grip[side] = xr::GripHeld(side) && !(side == 1 && realhit::JinIsDead());
+        // A press that starts within a gadget's reach (or on a taken gadget) is the gadget's
+        // until it is let go (bout 24: the gourd lost every press to the sword).
+        static bool gadgetPress[2] = {};
+        static bool gripWas[2] = {};
+        const bool held = xr::GripHeld(side);
+        if (held && !gripWas[side]) {
+            gadgetPress[side] = xr::GadgetHasGrip(side);
+        }
+        gadgetPress[side] = gadgetPress[side] && held;
+        gripWas[side] = held;
+        in.grip[side] = held && !(side == 1 && realhit::JinIsDead()) && !gadgetPress[side];
     }
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     in.valid[0] =
@@ -5026,7 +5036,10 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         placed[i] = tg::PlacePoint(body, tg::kPlaces[i], places[i]);
     }
     for (int side = 0; side < 2; ++side) {
-        reach.busy[side] = draw.inReach[side];
+        // Bout 24: "in the sword's reach" (the hilt, the scabbard) refused every take of the
+        // gourd. Only a hand that holds the scabbard or the handle is the sword's now; within
+        // a gadget's reach the gadget wins the press (xr::GadgetHasGrip).
+        reach.busy[side] = draw.hold[side];
         if (!valid[side]) {
             continue;
         }
