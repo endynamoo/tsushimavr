@@ -8208,9 +8208,6 @@ void ControlThread() {
         // animal_hits.txt: real swings hit animals too (AnimalKind.h).
         realhit::SetAnimals(GetFileAttributesW((g_dir + L"animal_hits.txt").c_str()) !=
                             INVALID_FILE_ATTRIBUTES);
-        realhit::SetInfiniteBlock(
-            GetFileAttributesW((g_dir + L"enemy_infinite_block.txt").c_str()) !=
-            INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
