@@ -439,7 +439,7 @@ set_target_properties(swing_selftest PROPERTIES
 )
 
 # Offline checks for which way a swing goes, seen from Jin. Run:
-#   buildin\swing_aim_selftest.exe
+#   build\bin\swing_aim_selftest.exe
 add_executable(swing_aim_selftest tests/swing_aim_selftest.cpp)
 target_include_directories(swing_aim_selftest PRIVATE src)
 target_compile_options(swing_aim_selftest PRIVATE /permissive- /utf-8 /W3)
