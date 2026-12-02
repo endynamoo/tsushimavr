@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/Damage.h"
+
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
 // works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
 
@@ -17,6 +19,11 @@ void SetOn(bool on);
 void SetGuards(bool on);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
+// damage_by_hit.txt: a real hit's damage by how hard and where it lands (Damage.h).
+void SetDamageByHit(bool on);
+// The last real hits that landed, newest first, up to `most` (at most 16). For what comes
+// after a hit, such as dismemberment.
+int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead).
 bool Finishing();
 

@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "game/BladeReach.h"
+#include "game/Damage.h"
 #include "game/Swing.h"
 
 using namespace tsv::swing;
@@ -625,7 +626,34 @@ void TestReach() {
 
 }  // namespace
 
+// Damage by how hard and where (damage_by_hit.txt). Jin does half the weapon's damage.
+void TestDamage() {
+    using namespace tsv::damage;
+    Check("damage: a firm cut to the body is half the weapon's",
+          std::fabs(Amount(25.0f, 2500.0f, 110.0f) - 12.5f) < 0.01f);
+    Check("damage: a light one 0.6 of that",
+          std::fabs(Amount(25.0f, 1000.0f, 110.0f) - 7.5f) < 0.01f &&
+              std::fabs(Amount(25.0f, 300.0f, 110.0f) - 7.5f) < 0.01f);
+    Check("damage: a hard one 1.5, and no more",
+          std::fabs(Amount(25.0f, 5000.0f, 110.0f) - 18.75f) < 0.01f &&
+              std::fabs(Amount(25.0f, 9000.0f, 110.0f) - 18.75f) < 0.01f);
+    Check("damage: it rises with speed",
+          Amount(25.0f, 1500.0f, 110.0f) < Amount(25.0f, 2000.0f, 110.0f) &&
+              Amount(25.0f, 3000.0f, 110.0f) < Amount(25.0f, 4000.0f, 110.0f));
+    Check("damage: the head takes twice", std::fabs(Amount(25.0f, 2500.0f, 170.0f) - 25.0f) < 0.01f);
+    Check("damage: the neck is still the body", PartAt(153.0f) == Part::Body);
+    Check("damage: the legs three quarters",
+          std::fabs(Amount(25.0f, 2500.0f, 50.0f) - 9.375f) < 0.01f);
+    Check("damage: the parts' edges", PartAt(159.9f) == Part::Body && PartAt(160.0f) == Part::Head &&
+                                          PartAt(84.9f) == Part::Legs && PartAt(85.0f) == Part::Body);
+    Check("damage: not a number is the body, and the lightest",
+          PartAt(kNan) == Part::Body && std::fabs(Amount(25.0f, kNan, kNan) - 7.5f) < 0.01f);
+    Check("damage: always at least 1",
+          Amount(0.0f, 2500.0f, 110.0f) == 1.0f && Amount(kNan, 2500.0f, 110.0f) == 1.0f);
+}
+
 int main() {
+    TestDamage();
     TestStartAndEnd();
     TestPairs();
     TestHit();

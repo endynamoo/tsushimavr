@@ -35,8 +35,13 @@ has releases.
   does its own dash strike. The game has Jin's body, eased in and out, until the strike is
   over (`NativeFinisher.h`), and the view stays in his head. If it has not landed within
   0.3 s, the swing's own hit is made. Other swings hit as before; killing swings no longer
-  press X, which left Jin in an attack that missed. Perfect dodges come once the game's
-  slow motion can be read. `first_person_cameras.txt`
+  slow motion can be read. A swing that would kill also presses X, for the game's
+  finisher; if that has not landed within 0.3 s, the swing's own killing hit is made and
+  the player has Jin back, so he is never left in an attack that missed.
+- **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does half a weapon's damage
+  with real swings, 0.6 to 1.5 times that by the blade's speed (10 to 50 m/s), twice to
+  the head and three quarters to the legs (`Damage.h`). Each landed hit is kept
+  (`realhit::LastHits`) for a later dismemberment system. `first_person_cameras.txt`
   keeps other camera owners in his head too.
 - `hit_log.txt`: a diagnostic that logs every hit with its flags and amounts.
   `record_states.txt` records Jin and the last enemy he fought 20 times a second.

@@ -6207,6 +6207,8 @@ void ControlThread() {
                            INVALID_FILE_ATTRIBUTES);
         realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
+        realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.

@@ -302,6 +302,15 @@ uint32_t g_attackId = 0;
 bool g_twoHands = false;
 std::atomic<bool> g_finishers{false};
 Hit g_pendingHit;  // the camera update only
+std::atomic<bool> g_damageByHit{false};
+std::mutex g_landedLock;
+damage::Landed g_landed[16];
+unsigned g_landedNext = 0;
+
+void Remember(const damage::Landed& landed) {
+    std::lock_guard guard(g_landedLock);
+    g_landed[g_landedNext++ % 16] = landed;
+}
 
 std::atomic<uintptr_t> g_finishTarget{0};
 std::atomic<ULONGLONG> g_finishTick{0};
@@ -586,10 +595,36 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
         g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
-    // finishers.txt: in the slow motion after a perfect parry, the swing is the game's own
-    // counter (its dash strike) instead, which always lands; the game takes Jin's body for it
-    // (NativeFinisher.h). If it has not landed in a moment, this hit is made after all.
-    if (g_finishers.load(std::memory_order_relaxed) && blockhit::CounterWindow()) {
+    // damage_by_hit.txt: by how hard, and where (Damage.h).
+    damage::Landed landed;
+    {
+        float feet[3] = {};
+        const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
+        landed.tick = GetTickCount64();
+        landed.target = target;
+        landed.part = damage::PartAt(height);
+        landed.height = height;
+        landed.speed = g_swing.speed(point);
+        landed.thrust = g_swing.thrust();
+        for (int k = 0; k < 3; ++k) {
+            landed.at[k] = ray.at[k];
+            landed.move[k] = hit.speed[k];
+        }
+        if (g_damageByHit.load(std::memory_order_relaxed)) {
+            const float weapon = hit.amount;
+            hit.amount = damage::Amount(weapon, landed.speed, height);
+            Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
+                damage::Name(landed.part), height, landed.speed, hit.amount, weapon);
+        }
+        landed.amount = hit.amount;
+        landed.killed = !(g_before > hit.amount);
+    }
+    // finishers.txt: in the slow motion after a perfect parry (the game's counter, its dash
+    // strike), or when the swing would kill (its finisher), the swing is the game's own
+    // attack instead; the game takes Jin's body for it (NativeFinisher.h). If it has not
+    // landed in a moment, this hit is made after all, so the enemy does not walk away.
+    const bool counter = blockhit::CounterWindow();
+    if (g_finishers.load(std::memory_order_relaxed) && (counter || landed.killed)) {
         input::PressAttack(kFinisherPressMs);
         g_pendingHit = hit;
         g_finishHealth.store(g_before, std::memory_order_relaxed);
@@ -597,15 +632,19 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_finishTarget.store(target, std::memory_order_relaxed);
         g_finishDead.store(0, std::memory_order_relaxed);
         g_finishTick.store(GetTickCount64(), std::memory_order_relaxed);
-        blockhit::CounterUsed();
-        Log("finisher: swing %u after a perfect parry: X for the game's counter on %llX",
-            g_swingNumber, static_cast<unsigned long long>(target));
+        if (counter) {
+            blockhit::CounterUsed();
+        }
+        Log("finisher: swing %u %s: X for the game's own on %llX", g_swingNumber,
+            counter ? "after a perfect parry" : "would kill",
+            static_cast<unsigned long long>(target));
         xr::HitPulse(1.0f);
         return true;
     }
     if (!MakeHit(hit)) {
         return false;
     }
+    Remember(landed);
     xr::HitPulse(1.0f);
     return true;
 }
@@ -638,6 +677,24 @@ void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
     }
+}
+
+void SetDamageByHit(bool on) {
+    if (g_damageByHit.exchange(on) != on) {
+        Log("damage: by how hard and where: %s", on ? "ON" : "off");
+    }
+}
+
+int LastHits(damage::Landed* out, int most) {
+    std::lock_guard guard(g_landedLock);
+    int n = 0;
+    for (unsigned i = 0; i < 16 && n < most; ++i) {
+        const damage::Landed& landed = g_landed[(g_landedNext - 1 - i) % 16];
+        if (landed.tick) {
+            out[n++] = landed;
+        }
+    }
+    return n;
 }
 
 void SetFinishers(bool on) {
