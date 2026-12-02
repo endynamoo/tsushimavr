@@ -17,6 +17,7 @@ namespace tsv::input {
 namespace {
 
 std::atomic<unsigned long long> g_guardPress{0};  // LB or B went down
+std::atomic<bool> g_guardWasB{false};             // and it was B, a dodge
 
 PVIGEM_CLIENT g_client = nullptr;
 PVIGEM_TARGET g_pad = nullptr;
@@ -225,6 +226,7 @@ void Update(const GamepadState& state) {
     if (effective.b && !previous.b) Log("input: B pressed");
     if ((effective.b && !previous.b) || (effective.leftShoulder && !previous.leftShoulder)) {
         g_guardPress.store(GetTickCount64(), std::memory_order_relaxed);
+        g_guardWasB.store(effective.b && !previous.b, std::memory_order_relaxed);
     }
     if (effective.x && !previous.x) Log("input: X pressed");
     if (effective.y && !previous.y) Log("input: Y pressed");
@@ -286,5 +288,6 @@ void PulseAttack() {
 }
 
 unsigned long long LastGuardPress() { return g_guardPress.load(std::memory_order_relaxed); }
+bool LastGuardWasDodge() { return g_guardWasB.load(std::memory_order_relaxed); }
 
 }  // namespace tsv::input

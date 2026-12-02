@@ -36,6 +36,7 @@ constexpr float kShortest = 20.0f;     // cm: a box shorter or longer is not a w
 constexpr float kLongest = 400.0f;
 constexpr float kPoleLength = 150.0f;  // longer: a spear or a naginata
 constexpr float kChest = 120.0f;       // cm above his feet
+constexpr ULONGLONG kAfterDodgeMs = 700;  // no LB this soon after B
 constexpr int kWeapons = 16;
 constexpr ULONGLONG kFollowMs = 60000;
 constexpr ULONGLONG kFreshMs = 100;
@@ -344,6 +345,12 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (!g_gameParry.load(std::memory_order_relaxed)) {
         return;
     }
+    // Not over the player's own dodge (B), or in the game's slow motion after one or a
+    // perfect parry: LB then turned the dash strike into a guard (2026-12-02).
+    if (SlowMotion() || (input::LastGuardWasDodge() &&
+                         GetTickCount64() - input::LastGuardPress() < kAfterDodgeMs)) {
+        return;
+    }
     if (weapon->pressed && !weapon->open && now - weapon->pressedAt > kRearm) {
         weapon->pressed = false;  // it never came
     }
@@ -555,6 +562,7 @@ void SetParryLeads(float perfect, float soft, float block) {
 std::mutex g_slowLock;
 slowmotion::Window g_slow;
 bool g_scaleKnown = false;
+bool g_slowFromDodge = false;  // the window came after B
 
 void UpdateSlowMotion() {
     float scale = NAN;
@@ -580,6 +588,7 @@ void UpdateSlowMotion() {
     }
     g_scaleKnown = known;
     if (g_slow.Update(known ? scale : NAN, now, input::LastGuardPress())) {
+        g_slowFromDodge = input::LastGuardWasDodge();
         Log("slow motion: the game's own, %llu ms after LB or B (a perfect parry or dodge): "
             "a swing is its counter",
             static_cast<unsigned long long>(g_slow.fromPress()));
@@ -600,6 +609,11 @@ bool CounterWindow() {
     }
     const ULONGLONG tick = g_perfectTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick < kCounterMs;
+}
+
+bool CounterIsDodge() {
+    std::lock_guard guard(g_slowLock);
+    return g_slowFromDodge;
 }
 
 bool SlowMotion() {

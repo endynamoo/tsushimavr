@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <initializer_list>
 
+#include "game/GameMove.h"
 #include "game/NativeClimb.h"
 #include "game/NativeFinisher.h"
 
@@ -27,6 +28,42 @@ void Check(const char* name, bool ok, float value = 0.0f) {
 }  // namespace
 
 // Finishers: the game takes his body, gives it back, and never keeps it past kLongest.
+// The game's own moves (GameMove.h), with each kind's timing.
+void TestGameMove() {
+    using namespace tsv::gamemove;
+    {
+        GameMove m;
+        m.Start(Kind::DodgeDash, 1000, 150.0f);
+        Check("move: a dash strike waits past 0.8 s",
+              m.Update(1850, 150.0f) == Event::Nothing && m.running());
+        Check("move: and lands at 0.85 s", m.Update(1860, 87.6f) == Event::Landed &&
+                                              m.landedAfter() == 860);
+        Check("move: it plays out", m.Update(2300, 87.6f) == Event::Nothing && m.running());
+        Check("move: then the player has him", m.Update(2500, 87.6f) == Event::Done && !m.running());
+        Check("move: the dash moves Jin itself", !ProfileOf(Kind::DodgeDash).pulls);
+    }
+    {
+        GameMove m;
+        m.Start(Kind::Finisher, 1000, 10.0f);
+        Check("move: a finisher that misses", m.Update(1460, 10.0f) == Event::Missed && !m.running());
+    }
+    {
+        GameMove m;
+        m.Start(Kind::Finisher, 1000, 10.0f);
+        m.Update(1250, 0.0f);
+        Check("move: a kill holds a moment", m.Update(1600, 0.0f) == Event::Nothing);
+        Check("move: then ends", m.Update(1700, 0.0f) == Event::Done);
+    }
+    {
+        GameMove m;
+        m.Start(Kind::Counter, 1000, 60.0f);
+        Check("move: the safety net", m.Update(1000 + kLongestMs + 1, 60.0f) != Event::Nothing &&
+                                          !m.running());
+        GameMove idle;
+        Check("move: nothing without a start", idle.Update(5000, 1.0f) == Event::Nothing);
+    }
+}
+
 void TestFinisher() {
     using tsv::nativefinisher::FinisherGate;
     for (const float fps : {60.0f, 72.0f, 144.0f}) {
@@ -71,6 +108,7 @@ void TestFinisher() {
 
 int main() {
     TestFinisher();
+    TestGameMove();
     for (const float fps : {60.0f, 72.0f, 144.0f}) {
         const float dt = 1.0f / fps;
         ClimbGate gate;

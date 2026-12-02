@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/Damage.h"
+#include "game/GameMove.h"
 
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
 // works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
@@ -26,8 +27,12 @@ void SetDamageByHit(bool on);
 int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead).
 bool Finishing();
-// The enemy of the finisher that runs, or 0.
+// The enemy of the game's move that runs, if the two float together for it, or 0.
 uintptr_t FinishTarget();
+// Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,
+// and the game has his body until it lands and plays out, or misses. For a standoff's
+// strike, for example.
+bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand.

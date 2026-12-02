@@ -109,6 +109,12 @@ Not tested in the game yet: both are off unless their file is in the game folder
   trusted for this. The log shows the time scale as it changes.
 - **Spears in parries**: an enemy weapon meets the blade along its whole length, from its
   box, not only the first 100 cm, so a spear's point is seen coming.
+- **The dodge's dash strike plays out**: it lands about 0.85 s after X, but the mod
+  gave the game only 0.8 s, then took Jin back and made the player's own hit as he
+  struck. The game's own moves are now one class (GameMove.h: finisher, counter, dash
+  strike, and a standoff strike for later), each with its own timing; the dash gets
+  1.3 s to land and no pull, as it moves Jin by itself. No LB is pressed for the player
+  within 0.7 s of their B, or in the game's slow motion.
 - **Spears and naginatas are dodged, not blocked**: four spear thrusts went through held
   blocks. With the blade set against a pole's attack, the mod presses B a quarter of a
   second before its point arrives (from how fast the point nears Jin), which the game

@@ -14,6 +14,7 @@
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
 #include "game/EnemyGuard.h"
+#include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
@@ -301,7 +302,8 @@ uint32_t g_swingNumber = 0;
 uint32_t g_attackId = 0;
 bool g_twoHands = false;
 std::atomic<bool> g_finishers{false};
-Hit g_pendingHit;  // the camera update only
+Hit g_pendingHit;  // under g_moveLock
+bool g_pendingKnown = false;
 std::atomic<bool> g_damageByHit{false};
 std::mutex g_landedLock;
 damage::Landed g_landed[16];
@@ -313,20 +315,13 @@ void Remember(const damage::Landed& landed) {
 }
 
 std::atomic<uintptr_t> g_finishTarget{0};
-std::atomic<ULONGLONG> g_finishTick{0};
-std::atomic<ULONGLONG> g_finishDead{0};
 constexpr unsigned kFinisherPressMs = 150;
-constexpr ULONGLONG kFinisherLongestMs = 2500;
-constexpr ULONGLONG kFinisherAfterMs = 400;
-// The game's attack lands by then, or the player's hit is made. Its finisher landed 250 ms
-// after X; one at 16 health had not landed by 450 ms (2026-12-02). Its counter, a dash,
-// takes longer.
-constexpr ULONGLONG kFinisherLandMs = 450;
-constexpr ULONGLONG kCounterLandMs = 800;
-std::atomic<ULONGLONG> g_finishLandMs{kFinisherLandMs};
-constexpr ULONGLONG kFinisherStrikeMs = 700;  // after it lands, the rest of its move
-std::atomic<float> g_finishHealth{0.0f};
-std::atomic<ULONGLONG> g_finishLanded{0};
+// The game's move that Jin is handed to (GameMove.h). Updated by Update; read anywhere.
+std::mutex g_moveLock;
+gamemove::GameMove g_move;
+std::atomic<bool> g_moving{false};
+std::atomic<bool> g_movePulls{false};
+bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback);
 uintptr_t g_followed = 0;  // its health is logged a little later
 float g_before = 0.0f;
 ULONGLONG g_followTick = 0;
@@ -652,23 +647,19 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     const bool counter = blockhit::CounterWindow();
     const bool gameKills = !(g_before > plain);
     if (g_finishers.load(std::memory_order_relaxed) && (counter || gameKills)) {
-        input::PressAttack(kFinisherPressMs);
-        g_pendingHit = hit;
-        g_finishHealth.store(g_before, std::memory_order_relaxed);
-        g_finishLanded.store(0, std::memory_order_relaxed);
-        g_finishTarget.store(target, std::memory_order_relaxed);
-        g_finishDead.store(0, std::memory_order_relaxed);
-        g_finishTick.store(GetTickCount64(), std::memory_order_relaxed);
-        g_finishLandMs.store(counter ? kCounterLandMs : kFinisherLandMs,
-                             std::memory_order_relaxed);
+        const gamemove::Kind kind =
+            counter ? (blockhit::CounterIsDodge() ? gamemove::Kind::DodgeDash
+                                                  : gamemove::Kind::Counter)
+                    : gamemove::Kind::Finisher;
         if (counter) {
             blockhit::CounterUsed();
         }
-        Log("finisher: swing %u %s: X for the game's own on %llX", g_swingNumber,
+        StartMove(kind, target, &hit);
+        Log("finisher: swing %u %s: X for the game's %s on %llX", g_swingNumber,
             counter ? (gameKills ? "in the game's slow motion, and would kill"
                                  : "in the game's slow motion")
                     : "would kill",
-            static_cast<unsigned long long>(target));
+            gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target));
         xr::HitPulse(1.0f);
         return true;
     }
@@ -677,6 +668,21 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     Remember(landed);
     xr::HitPulse(1.0f);
+    return true;
+}
+
+bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback) {
+    if (!target) {
+        return false;
+    }
+    input::PressAttack(kFinisherPressMs);
+    std::lock_guard guard(g_moveLock);
+    g_pendingHit = fallback ? *fallback : Hit{};
+    g_pendingKnown = fallback != nullptr;
+    g_finishTarget.store(target, std::memory_order_relaxed);
+    g_move.Start(kind, GetTickCount64(), Health(target));
+    g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+    g_moving.store(true, std::memory_order_relaxed);
     return true;
 }
 
@@ -735,46 +741,20 @@ void SetFinishers(bool on) {
 }
 
 uintptr_t FinishTarget() {
-    return Finishing() ? g_finishTarget.load(std::memory_order_relaxed) : 0;
+    return g_moving.load(std::memory_order_relaxed) && g_movePulls.load(std::memory_order_relaxed)
+               ? g_finishTarget.load(std::memory_order_relaxed)
+               : 0;
 }
 
-bool Finishing() {
-    const ULONGLONG tick = g_finishTick.load(std::memory_order_relaxed);
-    if (!tick) {
-        return false;
+bool Finishing() { return g_moving.load(std::memory_order_relaxed); }
+
+bool StartGameMove(gamemove::Kind kind, uintptr_t target) {
+    const bool started = StartMove(kind, target, nullptr);
+    if (started) {
+        Log("finisher: the game's %s on %llX", gamemove::ProfileOf(kind).name,
+            static_cast<unsigned long long>(target));
     }
-    const ULONGLONG now = GetTickCount64();
-    if (now - tick > kFinisherLongestMs) {
-        g_finishTick.store(0, std::memory_order_relaxed);
-        return false;
-    }
-    // Until a moment after the enemy is dead.
-    const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
-    const float health = Health(target);
-    ULONGLONG landed = g_finishLanded.load(std::memory_order_relaxed);
-    if (!landed && health < g_finishHealth.load(std::memory_order_relaxed)) {
-        landed = now;
-        g_finishLanded.store(now, std::memory_order_relaxed);
-    }
-    if (!landed && now - tick > g_finishLandMs.load(std::memory_order_relaxed)) {
-        return false;  // the update makes the player's hit instead, and ends it
-    }
-    if (landed && health > 0.0f && now - landed > kFinisherStrikeMs) {
-        g_finishTick.store(0, std::memory_order_relaxed);
-        return false;
-    }
-    if (!(Health(target) > 0.0f)) {
-        ULONGLONG dead = g_finishDead.load(std::memory_order_relaxed);
-        if (!dead) {
-            g_finishDead.store(now, std::memory_order_relaxed);
-            dead = now;
-        }
-        if (now - dead > kFinisherAfterMs) {
-            g_finishTick.store(0, std::memory_order_relaxed);
-            return false;
-        }
-    }
-    return true;
+    return started;
 }
 
 void SetGuards(bool on) {
@@ -812,17 +792,27 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
     }
     const ULONGLONG now = GetTickCount64();
-    // A counter that did not land: the player's own hit, after all.
+    // The game's move: did it land, play out, or miss (then the player's own hit)?
     {
-        const ULONGLONG tick = g_finishTick.load(std::memory_order_relaxed);
-        if (tick && !g_finishLanded.load(std::memory_order_relaxed) &&
-            now - tick > g_finishLandMs.load(std::memory_order_relaxed)) {
-            g_finishTick.store(0, std::memory_order_relaxed);
+        std::lock_guard guard(g_moveLock);
+        if (g_move.running()) {
             const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
-            if (Health(target) < g_finishHealth.load(std::memory_order_relaxed)) {
-                Log("finisher: the counter landed late");
-            } else if (Health(target) > 0.0f && MakeHit(g_pendingHit)) {
-                Log("finisher: the counter did not land: the player's hit is made");
+            const gamemove::Event event = g_move.Update(now, Health(target));
+            const char* name = g_move.profile().name;
+            if (event == gamemove::Event::Landed) {
+                Log("finisher: the game's %s landed %llu ms after X", name,
+                    static_cast<unsigned long long>(g_move.landedAfter()));
+            } else if (event == gamemove::Event::Missed) {
+                if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
+                    Log("finisher: the game's %s did not land in %u ms: the player's hit is made",
+                        name, g_move.profile().landMs);
+                } else {
+                    Log("finisher: the game's %s did not land in %u ms", name,
+                        g_move.profile().landMs);
+                }
+            }
+            if (!g_move.running()) {
+                g_moving.store(false, std::memory_order_relaxed);
             }
         }
     }

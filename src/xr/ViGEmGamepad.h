@@ -36,6 +36,8 @@ void PressB();
 void PressAttack(unsigned ms);
 // When LB or B last went down on the pad, for the game (GetTickCount64), or 0.
 unsigned long long LastGuardPress();
+// Whether that press was B (a dodge), not LB.
+bool LastGuardWasDodge();
 // Holds LB for `ms` from now (a longer hold replaces a shorter one). For the game's own
 // block and parry, when the real blade meets an attack (BlockHit.h).
 void HoldLeftShoulder(unsigned ms);

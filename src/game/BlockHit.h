@@ -59,6 +59,8 @@ bool CounterWindow();
 void CounterUsed();
 // The game's slow motion, for any reason: enemies do not guard then.
 bool SlowMotion();
+// Whether the open counter window came after a dodge (B): the game's dash strike.
+bool CounterIsDodge();
 
 // The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
 void SetParrySwing(float soft, float perfect);
