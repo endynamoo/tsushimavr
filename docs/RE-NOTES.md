@@ -1048,6 +1048,18 @@ All [static]. Leads for making enemies go into the game's own guard state.
 - **Wrong: `[person + 0xB8]` is not that AI object** [rec, bout 27]. Read on four enemies
   it gave `0F0F0F0F` at `+0x218` (a fill pattern), and setting 0x800000 there changed
   nothing. What `+0x917B30` and `+0x9156BE` get in `rcx` / `rsi` is still to be found.
+- **The game's melee hit `+0x870CE0` decides no block** [static]: it fills the request
+  (the pair-move bit through `+0x859830`; a tag hash through `+0x859030`, chosen from the
+  attacker's move table at `[rbp+0x28]+0x350` (0xE0-byte rows, the hash at `+0x68`) or,
+  for the hero's hits on a person of type 14 to 17, one of two fixed hashes by
+  `+0x8E8330(…, 0x103)`) and tail-calls the submit `+0x846670`. So an enemy's block is
+  decided after the submit, on the way to the damage step, which the mod's own hits also
+  take. Next: in the damage step, the branch that turns a hit on a guarding enemy into his
+  block (no record reaches `+0x694080` then).
+- The behaviour-tree nodes in the exe include `CMeleeBehaviorNode`, `CDodgeBehaviorNode`
+  and `CReactToDangerBehaviorNode`; their data names include
+  `DisableAttacksWhileBlockingAttack`, `SuppressRestoreBlock` and
+  `WaitForNonBlockableAbility` (next to `InfiniteBlock`).
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
