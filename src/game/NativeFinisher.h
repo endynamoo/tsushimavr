@@ -58,7 +58,7 @@ public:
     // to the player's hands more slowly, so they glide there.
     static constexpr float kLetGo = 0.15f;
     static constexpr float kTakeBack = 0.35f;
-    static constexpr float kKeepTurn = 0.3f;  // was 0.5: the game's move looked better
+    static constexpr float kKeepTurn = 0.1f;  // the game's move, nearly all of it (was 0.5, then 0.3)
 
 private:
     bool finishing_ = false;

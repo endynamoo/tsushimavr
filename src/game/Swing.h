@@ -19,10 +19,10 @@ inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less
 // A cut needs more: slow moves of the blade were hits the player did not mean, such as a
 // long swing slowing through a second enemy, or raising the blade to guard (2026-12-02:
 // 372 to 945 cm/s, while meant cuts were 1,034 to 5,220). Thrusts keep kTouch.
-inline constexpr float kCutTouch = 850.0f;
+inline constexpr float kCutTouch = 550.0f;  // was 850: real swings were missed (bout 14)
 // Just after a guard (LB or B) the blade is often still on its way: a cut then must be
 // clearly meant.
-inline constexpr float kGuardedTouch = 1500.0f;
+inline constexpr float kGuardedTouch = 1000.0f;
 inline constexpr unsigned long long kAfterGuardMs = 500;
 
 // Whether a blade meeting a target this fast is a hit the player meant. `sinceGuard`: ms

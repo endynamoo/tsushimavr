@@ -762,7 +762,8 @@ void TestMeant() {
     using tsv::swing::Meant;
     const unsigned long long never = ~0ULL;
     Check("meant: a firm cut", Meant(1034.0f, false, never, false));
-    Check("meant: not a slow one through a second enemy", !Meant(801.0f, false, never, false));
+    Check("meant: a swing at 600 cm/s lands", Meant(600.0f, false, never, false));
+    Check("meant: not a drift at 400", !Meant(400.0f, false, never, false));
     Check("meant: not 372 cm/s just after a guard", !Meant(372.0f, false, 580, false) &&
                                                        !Meant(945.0f, false, 300, false));
     Check("meant: a hard cut just after a guard", Meant(2647.0f, false, 430, false));
