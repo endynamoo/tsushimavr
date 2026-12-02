@@ -304,7 +304,8 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini` and 27 self-tests.
+Output: `build/bin/tsushimavr.asi`, a default `tsushimavr.ini`, the launcher
+`TsushimaVR.exe` with its uninstall script, and 28 self-tests.
 All of them must pass:
 
 ```powershell
@@ -335,6 +336,7 @@ All of them must pass:
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
 .\build\bin\proxy_pose_selftest.exe
+.\build\bin\launcher_selftest.exe
 ```
 
 `proxy_pose_selftest` also checks a locally generated character asset when one is
@@ -353,7 +355,9 @@ install.
 |---|---|
 | `tools/deploy.sh` | Runs the self-tests, backs up the installed files and installs the build. Refuses while the game is running. |
 | `tools/restart_game.sh` | Closes the game, deploys and relaunches through Steam. **Unsaved progress is lost.** |
-| `tools/vr_graphics.ps1` | Applies VR graphics settings with the game closed, after backing up the current ones. `-Stereo` lowers four expensive effects. |
+| `tools/vr_graphics.ps1` | Applies VR graphics settings with the game closed, after backing up the current ones. `-Stereo` lowers four expensive effects. The launcher does the same for players. |
+| `tools/dev_release.ps1` | The local release pipeline. Run it after every merge into `main`: it builds `origin/main` from a clean copy, runs every self-test and packages the zip that a player gets (`build/release`). `-Install` then installs that zip into the game folder as a new player would, with the development files set aside, and `-RestoreDev` puts them back. See [docs/RELEASE.md](docs/RELEASE.md). |
+| `tools/uninstall.ps1` | The uninstaller that is shipped as `TsushimaVR-uninstall.ps1`, with a `.bat` to start it. |
 | `tools/analyze_pose_trace.py` | Measures camera-to-image latency from a recorded trace. |
 
 ## Controls
@@ -432,8 +436,8 @@ second, with no restart. Delete a file to return to the default.
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
 
 Other trigger files in the source are diagnostics.
-[docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md) lists what a future launcher
-should offer.
+The launcher, `TsushimaVR.exe`, changes the settings in this table, and those in
+[docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md).
 
 ## Repository layout
 

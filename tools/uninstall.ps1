@@ -1,0 +1,163 @@
+# Remove TsushimaVR from the game folder, and put back the game's own graphics settings.
+#
+#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 [-GameDir <folder>] [-Yes]
+#
+# Without -GameDir, the folder that this script is in is used. It is installed next to
+# the game as TsushimaVR-uninstall.ps1, with TsushimaVR-uninstall.bat to start it, and the
+# launcher's Uninstall button runs it as well (with -WaitFor, so that the launcher can be
+# removed too).
+#
+# Removed: the mod (tsushimavr.asi), its settings and logs, the launcher, and this script.
+# The ASI loader is only removed if no other .asi mod is left that needs it. ViGEmBus and
+# the Visual C++ runtime are left installed, as other programs use them too: remove them
+# in Windows' Installed apps if nothing else needs them.
+#
+# For tests only: -GraphicsKey uses another key under HKCU instead of the game's, and
+# -NoPause does not wait for Enter at the end.
+param([string]$GameDir = $PSScriptRoot, [switch]$Yes, [int]$WaitFor = 0,
+      [string]$GraphicsKey = "Software\Sucker Punch Productions\Ghost of Tsushima DIRECTOR'S CUT\Graphics",
+      [switch]$NoPause)
+
+$ErrorActionPreference = 'Stop'
+
+function Wait-ForEnter {
+    if (-not $NoPause) { Read-Host 'Press Enter to close' | Out-Null }
+}
+
+function Stop-WithMessage([string]$text) {
+    Write-Host $text -ForegroundColor Red
+    Wait-ForEnter
+    exit 1
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $GameDir 'GhostOfTsushima.exe'))) {
+    Stop-WithMessage "The game is not in $GameDir. Put this script in the game folder, or use -GameDir."
+}
+if ($WaitFor -gt 0) {
+    Wait-Process -Id $WaitFor -Timeout 15 -ErrorAction SilentlyContinue
+}
+$running = Get-Process GhostOfTsushima -ErrorAction SilentlyContinue |
+    Where-Object { -not $_.Path -or $_.Path -eq (Join-Path $GameDir 'GhostOfTsushima.exe') }
+if ($running) {
+    Stop-WithMessage 'Close the game first: it writes its settings when it closes.'
+}
+
+Write-Host "This removes TsushimaVR from $GameDir"
+Write-Host 'and puts back the graphics settings you had before the launcher changed them.'
+if (-not $Yes) {
+    $answer = Read-Host 'Remove it? (y/n)'
+    if ($answer -notmatch '^(y|yes)$') { Write-Host 'Nothing was changed.'; exit 0 }
+}
+
+# 1. The game's own graphics settings, kept by the launcher before it first changed them.
+$state = Join-Path $GameDir 'tsushimavr_launcher.ini'
+$key = "HKCU:\$GraphicsKey"
+if ((Test-Path -LiteralPath $state) -and (Test-Path -LiteralPath $key)) {
+    $restored = 0
+    foreach ($line in Get-Content -LiteralPath $state -Encoding UTF8) {
+        if ($line -match '^original\.([A-Za-z0-9]+)=(\d+)$') {
+            $name = $Matches[1]
+            if ($null -ne (Get-ItemProperty -LiteralPath $key).$name) {
+                Set-ItemProperty -LiteralPath $key -Name $name -Value ([uint32]$Matches[2]) -Type DWord
+                $restored++
+            }
+        }
+    }
+    Write-Host "Graphics settings put back: $restored"
+} else {
+    Write-Host 'The launcher never changed the graphics settings.'
+}
+
+# 2. The mod's files. Only these names are removed: nothing of the game's own.
+$names = @(
+    'tsushimavr.asi', 'tsushimavr.ini', 'tsushimavr_cbv.bin', 'tsushimavr_launcher.ini',
+    'TsushimaVR.exe', 'TsushimaVR-INSTALL.md', 'jin_body.obj', 'pose_trace.bin',
+    # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
+    'flat_mode.txt', 'xr_runtime.txt',
+    'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
+    'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'no_sword_hold.txt',
+    'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
+    'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'anchors.txt',
+    'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
+    'no_touch_haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',
+    'no_body_turn.txt', 'no_walk_turn.txt', 'no_reach_buffer.txt', 'show_head.txt',
+    'eye_offset.txt', 'hand_offset.txt', 'elbow_lift.txt', 'room_scale.txt',
+    'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
+    'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
+    'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt',
+    # for tests and development
+    'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
+    'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',
+    'camera_target.txt', 'camera_up.txt', 'camera_yaw.txt', 'cutscene_hold.txt',
+    'debug_overlay.txt', 'enemy_scan.txt', 'first_person.txt', 'focus_game.txt',
+    'hand_mount.txt', 'hand_mount_capture.txt', 'legacy_camera_hooks.txt', 'neck_offset.txt',
+    'no_horse_hold.txt', 'no_horse_straight.txt', 'no_horse_turn.txt', 'no_pair_hold.txt',
+    'no_square.txt', 'no_thatch_hide.txt', 'pose_latency.txt', 'pose_test.txt',
+    'pose_trace.txt', 'proj_slice1.txt', 'proj_test.txt', 'proxy_arms_rest.txt',
+    'proxy_body.txt', 'proxy_render.txt', 'recenter.txt', 'riding_hide.txt', 'rig_scan.txt',
+    'stereo_ipd.txt', 'stereo_toe.txt', 'training_mode.txt', 'view_patch.txt',
+    'block_records.txt', 'combat_records.txt', 'pad_cmd.txt'
+)
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt')
+$removed = 0
+foreach ($name in $names) {
+    $path = Join-Path $GameDir $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
+    $off = "$path.off"
+    if (Test-Path -LiteralPath $off -PathType Leaf) { Remove-Item -LiteralPath $off -Force; $removed++ }
+}
+foreach ($pattern in $patterns) {
+    foreach ($file in Get-ChildItem -LiteralPath $GameDir -Filter $pattern -File) {
+        Remove-Item -LiteralPath $file.FullName -Force; $removed++
+    }
+}
+$assets = Join-Path $GameDir 'assets'
+foreach ($name in 'proxy_body.bin', 'proxy_body.json') {
+    $path = Join-Path $assets $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
+}
+if ((Test-Path -LiteralPath $assets) -and -not (Get-ChildItem -LiteralPath $assets -Force)) {
+    Remove-Item -LiteralPath $assets -Force
+}
+# The release's licences and manifest.
+$docs = Join-Path $GameDir 'TsushimaVR'
+foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.txt') {
+    $path = Join-Path $docs $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
+}
+if ((Test-Path -LiteralPath $docs) -and -not (Get-ChildItem -LiteralPath $docs -Force)) {
+    Remove-Item -LiteralPath $docs -Force
+}
+Write-Host "Files removed: $removed"
+
+# 3. The ASI loader, if no other mod needs it.
+$others = @()
+foreach ($folder in $GameDir, (Join-Path $GameDir 'scripts'), (Join-Path $GameDir 'plugins')) {
+    if (Test-Path -LiteralPath $folder) {
+        $others += Get-ChildItem -LiteralPath $folder -Filter '*.asi' -File
+    }
+}
+foreach ($name in 'd3d12.dll', 'dinput8.dll', 'winmm.dll', 'version.dll', 'dsound.dll', 'dxgi.dll') {
+    $path = Join-Path $GameDir $name
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+    $product = (Get-Item -LiteralPath $path).VersionInfo.ProductName
+    if ($product -notmatch 'ASI.?Loader') { continue }
+    if ($others.Count -gt 0) {
+        Write-Host "Kept the ASI loader ($name): other mods use it: $($others.Name -join ', ')"
+    } else {
+        Remove-Item -LiteralPath $path -Force
+        Write-Host "ASI loader removed ($name)"
+    }
+}
+
+Write-Host 'TsushimaVR is removed. ViGEmBus and the Visual C++ runtime are still installed;'
+Write-Host "remove them in Windows' Installed apps if nothing else needs them."
+
+# 4. This script and the .bat that starts it, once they have finished. Only installed
+# copies are removed (named TsushimaVR-uninstall), never the one in the source.
+$self = $PSCommandPath
+if ($self -and (Split-Path -Leaf $self) -eq 'TsushimaVR-uninstall.ps1') {
+    $bat = Join-Path (Split-Path $self) 'TsushimaVR-uninstall.bat'
+    Start-Process -WindowStyle Hidden cmd.exe -ArgumentList "/c ping 127.0.0.1 -n 4 > nul & del /f /q `"$self`" `"$bat`""
+}
+Wait-ForEnter

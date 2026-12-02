@@ -6,6 +6,35 @@ has releases.
 
 ## [Unreleased]
 
+### Launcher, uninstaller and dev releases
+
+- **The launcher, `TsushimaVR.exe`.** It finds the game through Steam, and shows whether
+  the game version is supported and whether the mod, the ASI loader, ViGEmBus, the Visual
+  C++ runtime and an OpenXR runtime are there. It chooses VR or flat, the headset's
+  OpenXR runtime, and the game's graphics settings for each: display mode, resolution,
+  upscaling (DLSS, FSR or XeSS), anti-aliasing, quality, V-Sync and frame generation. In
+  VR, dynamic resolution, frame generation and V-Sync are always off. It changes every
+  setting of the mod that has a file, with advanced ones hidden, and has **Use the tested
+  settings** and **Defaults**. It then starts the game through Steam. It keeps the
+  player's own graphics settings the first time it changes them, and can put them back.
+- **Flat mode** (`flat_mode.txt`): the mod does nothing at all, and the game is played
+  flat. Checked in the game: the log ends after the mod is loaded.
+- **A choice of OpenXR runtime** (`xr_runtime.txt`): the mod uses that runtime instead of
+  Windows' active one. Checked in the game: with SteamVR's, SteamVR started, although
+  Virtual Desktop is Windows' active runtime. A file with no runtime that exists is
+  ignored.
+- **An uninstaller** (`TsushimaVR-uninstall.bat` and `.ps1`, and **Uninstall...** in the
+  launcher). It puts back the player's own graphics settings, removes only the mod's
+  files, and removes the ASI loader unless another `.asi` mod is left. Tested with a
+  copy of the game folder's files and of the graphics settings.
+- **The dev release pipeline** (`tools/dev_release.ps1`, see `docs/RELEASE.md`): after a
+  merge into `main`, it builds it from a clean copy, runs every self-test, and packages
+  the zip that a player gets, with the pinned ASI loader and the tested settings. It can
+  install that zip as a new player would, and put the development setup back.
+- **Install steps for players** (`docs/INSTALL.md`, in the zip as `TsushimaVR-INSTALL.md`).
+- `launcher_selftest`: 28 self-tests now. It also checks that the mod reads every
+  setting that the launcher writes, and that the uninstall script removes it.
+
 ### README
 
 - **Up to date with the code at the end of 2026-12-01:** what was there when the day's goal

@@ -30,6 +30,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Ini.h"
+#include "core/ModSwitches.h"
 #include "common/Log.h"
 #include "core/GameBuild.h"
 #include "game/AudioProbe.h"
@@ -1932,12 +1933,21 @@ void LoadConfig() {
     }
 }
 
+// flat_mode.txt was there at the start: nothing was hooked or started.
+bool g_flat = false;
+
 }  // namespace
 
 bool Start() {
     extern HMODULE g_selfModule;
     g_dir = ModuleDir(g_selfModule);
     g_iniPath = g_dir + L"tsushimavr.ini";
+    if (GetFileAttributesW((g_dir + modswitch::kFlatFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        g_flat = true;
+        Log("probe: %ls is there: the mod stays off, and the game is played flat",
+            modswitch::kFlatFile);
+        return true;
+    }
 
     LoadConfig();
     OpenCbvFile();
@@ -1991,6 +2001,11 @@ bool Start() {
 }
 
 void Shutdown() {
+    if (g_flat) {
+        Log("probe: shutdown (flat)");
+        LogFlush();
+        return;
+    }
     xr::Stop();
     enemy::Stop();
     audio::Stop();

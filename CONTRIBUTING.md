@@ -40,6 +40,7 @@ cmake --build build --config Release --parallel
 Outputs in `build/bin/`:
 
 - `tsushimavr.asi` — the mod
+- `TsushimaVR.exe` — the launcher, with `TsushimaVR-uninstall.ps1` and `.bat`
 - `proxy_pose_selftest.exe` — asset-free math/IK self-test
 
 The CMake configure fetches the OpenXR loader (Apache-2.0) with FetchContent.
@@ -76,6 +77,7 @@ Every change must keep these green:
 .\build\bin\stick_shift_selftest.exe
 .\build\bin\proxy_input_selftest.exe
 .\build\bin\proxy_pose_selftest.exe
+.\build\bin\launcher_selftest.exe
 ```
 
 and, in-game, the startup log lines:
