@@ -6,6 +6,29 @@ has releases.
 
 ## [Unreleased]
 
+### Auto-centre
+
+- **The view turns with the horse** (`ViewFollow` in `CameraMath.h`). Before, only the
+  right stick or a recenter turned it, so the player turned round in the room as the horse
+  did: 95 to 170 degrees before each of the three recenters in the 2026-12-02 logs, all
+  three in the saddle. Now, once the horse has been more than 10 degrees off the view's
+  straight ahead for 0.3 s, the view closes the gap with a 0.6 s time constant, at most
+  90 degrees a second, and it speeds up and slows down at 180 degrees a second each
+  second, so it never starts or stops at once. In a simulated 120-degree turn at 36
+  degrees a second, the logged speed, it stayed within 24 degrees of the horse and
+  ended within 2. It waits while the player turns with the right stick and while the
+  horse backs up, and follows the drawn horse, not the game's one that turns round.
+- **No circling** (`RideTarget`): with the stick pushed, the game steers the horse to
+  where the player looks, so a head held 20 degrees to one side made the view and the
+  horse go round at 18 degrees a second in a simulation. While steering, the part of
+  the head's turn that lasts (judged over 2 s), up to 25 degrees, is taken off. A bigger
+  look still turns the horse, and the view with it.
+- **Standing, Jin's body turns to the view sooner:** from 40 degrees away, not 50, still
+  after half a second.
+- `auto_center.txt` changes all of these live: `<ride time> <ride start> <ride wait>
+  <foot start> <foot wait>` (default `0.6 10 0.3 40 0.5`; a ride time of `0` turns the
+  view's turn off). The log has a `ride: view-horse=...` line once a second.
+
 ### Guards and parries
 
 - **Enemies' shields and drawn weapons stop the player's swings** (`EnemyGuard.h`).

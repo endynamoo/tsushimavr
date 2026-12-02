@@ -27,7 +27,7 @@ runtimes are untested):
 - **Jin's body faces your view:** on foot, his whole body lines up with it, and he
   backpedals instead of turning around. His feet follow the game's steps. When he
   stands still, small looks are free. His chest turns past 35 degrees, and the rest
-  of him follows when you look more than 50 degrees away for half a second.
+  of him follows when you look more than 40 degrees away for half a second.
 - **Upright posture:** the game's running lean and sideways stance are removed on
   foot, and his body is kept centred under the camera. Your own lean bends his spine.
 - **Drawing the katana by hand:** hold the handle with the right grip and pull. The
@@ -46,6 +46,10 @@ runtimes are untested):
   surfaces instead. It finds the ground with the game's own ray function.
 - **Riding:** the game's lean is removed in the saddle too. His spine keeps his
   shoulders under the camera, on slopes as well, while his hips and legs stay put.
+- **The view turns with the horse:** once the horse has been more than 10 degrees off
+  your straight ahead for 0.3 s, the view eases round to it, so you do not have to turn
+  in your room or recenter. Glances, stick turns and backing up are left alone, and a
+  head held up to 25 degrees to one side does not make the horse circle.
 - **Backing up on the horse:** pull straight back to stop it, then keep holding to
   back up at a slow walk. It keeps facing the same way, and backs up in a straight
   line. Push in any direction to ride off.
@@ -131,8 +135,9 @@ runtimes are untested):
   and it is off on tilted ground where the horse's root tilts, which was never seen.
 - If the game's horse turns the long way round when you ride off to a side, the
   horse you see can slide more. This has only been seen in a simulation.
-- When the horse turns in a loop, you can sometimes see inside Jin. The view stays
-  put while he turns, so you probably look back through him.
+- With the stick pushed, the game steers the horse to where you look, and the view
+  turns with the horse. A look held more than 25 degrees to one side keeps the horse
+  turning until you look ahead again.
 - In the saddle, his spine closes a gap of up to 15 cm. A bigger one was seen once
   at a gallop, with 28 cm left.
 - Hiding Jin's head also hides it, and any headgear, in his shadow.
@@ -223,6 +228,7 @@ second, with no restart. Delete a file to return to the default.
 | `no_horse_back.txt` | Send the stick to the game as it is on the horse, so pulling back turns it around |
 | `no_horse_turn.txt` | Let the horse you see turn around and curve as the game's does when it backs up |
 | `no_horse_straight.txt` | Let it curve, but keep facing the same way |
+| `auto_center.txt` | `<ride time> <ride start> <ride wait> <foot start> <foot wait>`: how the view turns with the horse (seconds, degrees, seconds; default `0.6 10 0.3`, a time of `0` turns it off) and how far and long you look away before Jin's body turns, standing (default `40 0.5`) |
 | `shadow_distance.txt` | How many times further the sun's shadows reach, `0.5` to `4` (default `2`; `1` is the game's own) |
 | `grass_detail.txt` | How many times further the detailed grass reaches, `1` to `4` (default `4`; `1` is the game's own) |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |

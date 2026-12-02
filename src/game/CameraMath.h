@@ -87,7 +87,7 @@ inline float WrapRadians(float angle) {
 
 // Heading of the player's virtual forward. The game camera also turns by itself
 // (follow, turn animations, lock-on); only a turn the player asked for with the
-// stick may rotate the player. Because of that, the game camera's heading drifts away
+// stick may rotate the player, and on the horse ViewFollow (through Turn). Because of that, the game camera's heading drifts away
 // from the player's, so after Reset() (recenter, teleport, menu) the view adopts
 // `front`, the way Jin faces. Turns are still measured on the game camera.
 class ViewHeading {
@@ -105,10 +105,130 @@ public:
         return heading_;
     }
 
+    // Turns the view by `by` radians, as ViewFollow asks. Nothing before the first Update.
+    float Turn(float by) {
+        if (valid_ && std::isfinite(by)) {
+            heading_ = WrapRadians(heading_ + by);
+        }
+        return heading_;
+    }
+
 private:
     bool valid_ = false;
     float heading_ = 0.0f;
     float previous_ = 0.0f;
+};
+
+// Auto-centre on the horse: the view turns with the horse, so its head stays in front of
+// the player. Before this only the right stick or a recenter turned the view, and the
+// player turned round in the room as the horse did (95 to 170 degrees before each of the
+// three recenters in the 2026-12-02 logs, all three in the saddle).
+//
+// Only a gap that lasts is closed, so a glance, which the game also steers by, is left
+// alone. The view's turn speeds up and slows down gently, never at once.
+struct FollowTuning {
+    float time = 0.6f;              // s: how long the gap takes to close by about 63%
+    float start = 0.174532925f;     // 10 degrees: a smaller gap is left alone
+    float wait = 0.3f;              // s: how long it must last first
+    float done = 0.0349065850f;     // 2 degrees: close enough, until it is `start` again
+    float fastest = 1.57079633f;    // 90 degrees per second at most
+    float speedUp = 3.14159265f;    // 180 degrees per second, each second: how fast it eases
+};
+
+// Valid riding numbers from auto_center.txt: a time of 0 turns the follow off.
+inline bool ValidFollowTime(float seconds) { return seconds >= 0.0f && seconds <= 10.0f; }
+inline bool ValidFollowStart(float degrees) { return degrees >= 2.0f && degrees <= 90.0f; }
+inline bool ValidFollowWait(float seconds) { return seconds >= 0.0f && seconds <= 5.0f; }
+
+class ViewFollow {
+public:
+    void Reset() {
+        away_ = 0.0f;
+        rate_ = 0.0f;
+        following_ = false;
+    }
+    bool following() const { return following_; }
+    float rate() const { return rate_; }  // radians per second, now
+
+    // `view` is the view's heading and `target` the horse's, in radians. `on` is false
+    // while the player turns with the stick, off the horse, or when it backs up: the turn
+    // then eases out. Returns how far to turn the view this update.
+    float Update(float view, float target, bool on, float dt, const FollowTuning& tuning) {
+        if (!(dt > 0.0f) || dt > 0.5f || !std::isfinite(view) || !std::isfinite(rate_)) {
+            Reset();
+            return 0.0f;
+        }
+        float goal = 0.0f;  // the turn speed wanted
+        const float off = WrapRadians(target - view);
+        if (!on || !(tuning.time > 0.0f) || !std::isfinite(off)) {
+            away_ = 0.0f;
+            following_ = false;
+        } else {
+            away_ = std::fabs(off) > tuning.start ? away_ + dt : 0.0f;
+            if (away_ >= tuning.wait && away_ > 0.0f) {
+                following_ = true;
+            } else if (std::fabs(off) < tuning.done) {
+                following_ = false;
+            }
+            if (following_) {
+                goal = std::fmax(-tuning.fastest, std::fmin(tuning.fastest, off / tuning.time));
+            }
+        }
+        const float change = tuning.speedUp * dt;
+        rate_ += std::fmax(-change, std::fmin(change, goal - rate_));
+        float step = rate_ * dt;
+        if (std::isfinite(off) && following_ && step * off > 0.0f &&
+            std::fabs(step) > std::fabs(off)) {
+            step = off;  // never past the horse
+            rate_ = off / dt;
+        }
+        return step;
+    }
+
+private:
+    float away_ = 0.0f;
+    float rate_ = 0.0f;
+    bool following_ = false;
+};
+
+// The heading ViewFollow turns the view to on the horse. While the stick is pushed, the
+// game steers the horse to where the player looks, so a head held a little to one side
+// would make the view follow the horse, the horse follow the look, and both go round in
+// circles (18 degrees a second for a head held 20 degrees off, in a simulation). So while
+// steering, the part of the head's turn that lasts, up to kHeadFree, is taken off the
+// horse's heading. A bigger look still turns the horse and the view with it.
+class RideTarget {
+public:
+    static constexpr float kHeadSettle = 2.0f;           // s: how slowly "lasts" is judged
+    static constexpr float kHeadFree = 0.436332313f;     // 25 degrees
+    static constexpr float kSteerBlend = 0.3f;           // s: easing in and out of steering
+
+    void Reset() { valid_ = false; }
+
+    // `horse` is its heading, and `head` the player's head yaw from the room's straight
+    // ahead (the recenter), in radians. `steering` is true while the stick is pushed.
+    float Update(float horse, float head, bool steering, float dt) {
+        if (!std::isfinite(head)) {
+            head = valid_ ? settled_ : 0.0f;
+        }
+        const float wanted = steering ? 1.0f : 0.0f;
+        if (!valid_ || !(dt > 0.0f) || dt > 0.5f) {
+            valid_ = true;
+            settled_ = head;
+            weight_ = wanted;
+        } else {
+            settled_ = WrapRadians(settled_ + WrapRadians(head - settled_) *
+                                                  (1.0f - std::exp(-dt / kHeadSettle)));
+            weight_ += (wanted - weight_) * (1.0f - std::exp(-dt / kSteerBlend));
+        }
+        const float free = std::fmax(-kHeadFree, std::fmin(kHeadFree, settled_));
+        return WrapRadians(horse - weight_ * free);
+    }
+
+private:
+    bool valid_ = false;
+    float settled_ = 0.0f;
+    float weight_ = 0.0f;
 };
 
 // Head pose on top of the game camera's position, facing `heading`. The game's

@@ -160,12 +160,25 @@ int main() {
         gaze = settled + 80.0f * kDeg;
         run(0.4f, true);
         Check("short glance ignored", std::fabs(Wrap(root + turn - settled)) < 1.0e-3f);
-        gaze = settled + 40.0f * kDeg;
+        gaze = settled + 35.0f * kDeg;
         run(3.0f, true);
         Check("small look ignored", std::fabs(Wrap(root + turn - settled)) < 1.0e-3f);
         gaze = settled + 80.0f * kDeg;
         run(3.0f, true);
         Check("long look followed", std::fabs(Wrap(root + turn - gaze)) < 3.5f * kDeg);
+        // 45 degrees: followed now (from 40), and not with the old 50 (auto_center.txt).
+        const float before = root + turn;
+        gaze = before + 45.0f * kDeg;
+        body.SetStanding(50.0f * kDeg, 0.5f);
+        run(3.0f, true);
+        Check("old setting ignores 45", std::fabs(Wrap(root + turn - before)) < 1.0e-3f);
+        body.SetStanding(kStandStart, kStandWait);
+        run(3.0f, true);
+        Check("45 degrees followed", std::fabs(Wrap(root + turn - gaze)) < 3.5f * kDeg);
+        body.SetStanding(NAN, 0.5f);
+        gaze = root + turn - 38.0f * kDeg;
+        run(3.0f, true);
+        Check("a bad setting keeps the last", std::fabs(Wrap(root + turn - gaze)) > 30.0f * kDeg);
 
         // Across the seam, and no faster than the limit.
         gaze = -175.0f * kDeg;

@@ -180,6 +180,150 @@ int main() {
         Near("turn across the seam", WrapRadians(wrapped - 3.1f), 2.0f * kPi - 6.2f);
     }
 
+    // ViewHeading::Turn: nothing before the first update, then it adds and wraps.
+    {
+        ViewHeading view;
+        Near("no turn before the first update", view.Turn(0.5f), 0.0f);
+        view.Update(3.0f, false, 3.0f);
+        Near("turn adds", view.Turn(0.1f), 3.1f);
+        Near("turn wraps", view.Turn(0.1f), 3.2f - 2.0f * kPi);
+        Near("NaN is no turn", view.Turn(NAN), 3.2f - 2.0f * kPi);
+    }
+
+    // Auto-centre on the horse (ViewFollow).
+    const float kDeg = kPi / 180.0f;
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        const FollowTuning tuning;
+        float view = 0.0f, horse = 0.0f, rate = 0.0f, fastest = 0.0f, jerk = 0.0f;
+        ViewFollow follow;
+        const auto run = [&](float seconds, float horseRate, bool on) {
+            for (int i = 0; i < static_cast<int>(seconds * fps + 0.5f); ++i) {
+                horse = WrapRadians(horse + horseRate * dt);
+                const float step = follow.Update(view, horse, on, dt, tuning);
+                view = WrapRadians(view + step);
+                const float now = step / dt;
+                fastest = std::fmax(fastest, std::fabs(now));
+                jerk = std::fmax(jerk, std::fabs(now - rate) / dt);
+                rate = now;
+            }
+        };
+        // The logged ride: about 36 degrees a second at most. Turned left 120 degrees.
+        run(1.0f, 0.0f, true);
+        Near("a straight horse does not turn the view", view, 0.0f);
+        run(120.0f / 36.0f, 36.0f * kDeg, true);
+        const float lag = std::fabs(WrapRadians(horse - view)) / kDeg;
+        Near("the view keeps up in the turn (degrees behind)", lag < 25.0f ? 1.0f : 0.0f, 1.0f);
+        run(3.0f, 0.0f, true);
+        Near("and settles on the horse", WrapRadians(horse - view) / kDeg, 0.0f, 2.0f);
+        Near("no faster than 90 degrees a second", fastest <= 90.5f * kDeg ? 1.0f : 0.0f,
+             1.0f);
+        Near("speeds up and slows down gently", jerk <= 181.0f * kDeg ? 1.0f : 0.0f, 1.0f);
+
+        // A glance that steers the horse 30 degrees for a quarter of a second is left
+        // alone, and so is a gap smaller than 10 degrees, however long.
+        const float before = view;
+        horse = WrapRadians(view + 30.0f * kDeg);
+        run(0.25f, 0.0f, true);
+        horse = before;
+        run(1.0f, 0.0f, true);
+        Near("a glance does not turn the view", WrapRadians(view - before), 0.0f, 1.0e-4f);
+        horse = WrapRadians(view + 8.0f * kDeg);
+        run(5.0f, 0.0f, true);
+        Near("a small gap is left alone", WrapRadians(view - before), 0.0f, 1.0e-4f);
+
+        // A gap that lasts is closed, across the seam too, without passing the horse.
+        view = 170.0f * kDeg;
+        horse = -100.0f * kDeg;  // 90 degrees to the left, across +-180
+        follow.Reset();
+        rate = 0.0f;
+        float passed = 0.0f;
+        for (int i = 0; i < static_cast<int>(4.0f * fps); ++i) {
+            view = WrapRadians(view + follow.Update(view, horse, true, dt, tuning));
+            passed = std::fmax(passed, WrapRadians(view - horse));
+        }
+        Near("closes a gap across the seam", WrapRadians(horse - view) / kDeg, 0.0f, 2.0f);
+        Near("never past the horse", passed / kDeg < 0.5f ? 1.0f : 0.0f, 1.0f);
+
+        // Turned off half way (the player turns with the stick): it eases out.
+        view = 0.0f;
+        horse = 90.0f * kDeg;
+        follow.Reset();
+        rate = 0.0f;
+        jerk = 0.0f;
+        run(0.8f, 0.0f, true);
+        const float moving = follow.rate();
+        Near("it was turning", moving > 20.0f * kDeg ? 1.0f : 0.0f, 1.0f);
+        run(0.05f, 0.0f, false);
+        Near("off eases out, not at once", follow.rate() > 0.0f ? 1.0f : 0.0f, 1.0f);
+        run(1.0f, 0.0f, false);
+        Near("then stops", follow.rate(), 0.0f);
+        Near("without a jolt", jerk <= 181.0f * kDeg ? 1.0f : 0.0f, 1.0f);
+
+        // A time of 0 turns it off; a pause starts again from rest.
+        FollowTuning off = tuning;
+        off.time = 0.0f;
+        ViewFollow none;
+        float still = 0.0f;
+        for (int i = 0; i < static_cast<int>(2.0f * fps); ++i) {
+            still += none.Update(still, 1.0f, true, dt, off);
+        }
+        Near("a time of 0 never turns", still, 0.0f);
+        Near("a pause is no turn", follow.Update(0.0f, 1.0f, true, 1.0f, tuning), 0.0f);
+        Near("and stops it", follow.rate(), 0.0f);
+        Near("NaN is no turn", follow.Update(NAN, 1.0f, true, dt, tuning), 0.0f);
+    }
+    // RideTarget: with the stick pushed, the game steers the horse to where the player
+    // looks. A head held 20 degrees to one side must not send horse and view round in
+    // circles; a 60-degree look still turns them; without the stick it is the horse alone.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        const FollowTuning tuning;
+        const auto ride = [&](float look, bool steer, bool target) {
+            ViewFollow follow;
+            RideTarget aim;
+            float view = 0.0f, horse = 0.0f, start = 0.0f;
+            for (int i = 0; i < static_cast<int>(12.0f * fps); ++i) {
+                if (i == static_cast<int>(10.0f * fps)) {
+                    start = view;
+                }
+                // The horse turns to the look, at most 90 degrees a second.
+                const float goal = steer ? view + look : horse;
+                const float turn = std::fmax(-kPi / 2.0f,
+                                             std::fmin(kPi / 2.0f, WrapRadians(goal - horse) / 0.5f));
+                horse = WrapRadians(horse + turn * dt);
+                const float aimAt = target ? aim.Update(horse, look, steer, dt) : horse;
+                view = WrapRadians(view + follow.Update(view, aimAt, true, dt, tuning));
+            }
+            return std::fabs(WrapRadians(view - start)) / 2.0f;  // radians per second
+        };
+        Near("plain follow circles with a held head (deg/s)",
+             ride(20.0f * kDeg, true, false) / kDeg > 10.0f ? 1.0f : 0.0f, 1.0f);
+        Near("a head held 20 degrees off does not circle", ride(20.0f * kDeg, true, true) / kDeg,
+             0.0f, 0.1f);
+        Near("a 60-degree look still turns", ride(60.0f * kDeg, true, true) / kDeg > 15.0f
+                                                 ? 1.0f : 0.0f, 1.0f);
+        Near("no stick: the head does not count", ride(20.0f * kDeg, false, true), 0.0f, 1.0e-4f);
+
+        RideTarget aim;
+        Near("starts on the horse without the stick", aim.Update(1.0f, 0.3f, false, dt), 1.0f);
+        for (int i = 0; i < static_cast<int>(10.0f * fps); ++i) {
+            aim.Update(1.0f, 1.0f, true, dt);
+        }
+        Near("at most 25 degrees off the horse",
+             WrapRadians(1.0f - aim.Update(1.0f, 1.0f, true, dt)), RideTarget::kHeadFree, 1.0e-3f);
+        Near("NaN head is finite", std::isfinite(aim.Update(1.0f, NAN, true, dt)) ? 1.0f : 0.0f,
+             1.0f);
+        aim.Reset();
+        Near("a reset starts again", aim.Update(-3.0f, 0.2f, false, dt), -3.0f);
+    }
+    Near("valid ride time", ValidFollowTime(0.0f) && ValidFollowTime(1.5f) &&
+                                !ValidFollowTime(-1.0f) && !ValidFollowTime(NAN) ? 1.0f : 0.0f,
+         1.0f);
+    Near("valid ride start", ValidFollowStart(10.0f) && !ValidFollowStart(0.0f) &&
+                                 !ValidFollowStart(NAN) ? 1.0f : 0.0f,
+         1.0f);
+
     // Heading stays continuous through straight down and straight up.
     for (const float pitch : {-kPi / 2, -kPi / 2 + 0.05f, kPi / 2 - 0.05f, kPi / 2}) {
         MakeBase(0.7f, pitch, base);

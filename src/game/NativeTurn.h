@@ -231,13 +231,29 @@ private:
 
 enum class BodyMode { Game, Standing, Walking };
 
+// Standing, the body turns to the view once the player has looked this far away for
+// this long. Was 50 degrees; 40 brings it round before the player reaches for a recenter
+// (auto_center.txt changes both, live).
+inline constexpr float kStandStart = 0.698131701f;  // 40 degrees
+inline constexpr float kStandWait = 0.5f;           // seconds
+inline bool ValidStandStart(float degrees) { return degrees >= 10.0f && degrees <= 120.0f; }
+inline bool ValidStandWait(float seconds) { return seconds >= 0.0f && seconds <= 5.0f; }
+
 // Where the drawn body faces. Standing: turns to the view after Jin stops, or when
-// the player has looked more than 50 degrees away for a moment. Moving: the whole body
+// the player has looked more than kStandStart away for kStandWait. Moving: the whole body
 // faces the view, so toes, hips and shoulders line up. Otherwise it returns to the way
 // the game faces him. It is kept as a world heading, so the game turning Jin does not
 // snap the drawn body.
 class BodyHeading {
 public:
+    // How far (radians) and how long (seconds) a look must be to turn him standing.
+    void SetStanding(float start, float wait) {
+        if (std::isfinite(start) && start > 0.0f && std::isfinite(wait) && wait >= 0.0f) {
+            start_ = start;
+            wait_ = wait;
+        }
+    }
+
     // Returns the turn to add to the game's heading, in radians.
     float Update(float root, float gaze, BodyMode mode, bool riding, float dt) {
         if (!std::isfinite(root) || !std::isfinite(gaze) || riding) {
@@ -262,8 +278,8 @@ public:
         float time = 0.12f;
         if (mode == BodyMode::Standing) {
             const float off = Wrap(gaze - heading_);
-            away_ = std::fabs(off) > kStart ? away_ + dt : 0.0f;
-            if (away_ >= kWait) {
+            away_ = std::fabs(off) > start_ ? away_ + dt : 0.0f;
+            if (away_ >= wait_ && away_ > 0.0f) {
                 aligning_ = true;
             } else if (std::fabs(off) < kDone) {
                 aligning_ = false;
@@ -288,11 +304,11 @@ public:
 private:
     static float Wrap(float angle) { return std::remainder(angle, 2.0f * nativespine::kPi); }
 
-    static constexpr float kStart = 0.872664626f;  // 50 degrees
     static constexpr float kDone = 0.0523598776f;  // 3 degrees
-    static constexpr float kWait = 0.5f;           // seconds
     static constexpr float kFastest = 12.5663706f;  // 720 degrees per second
 
+    float start_ = kStandStart;
+    float wait_ = kStandWait;
     bool valid_ = false;
     bool aligning_ = false;
     float heading_ = 0.0f;
