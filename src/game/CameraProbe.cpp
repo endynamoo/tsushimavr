@@ -6180,6 +6180,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
         hitlog::Sample(jinKnown ? jin : 0);
         hitlog::WatchTags();
+        hitlog::AimScan(jinKnown ? jin : 0);
         // Both hands: the left one holds the hilt, and the player's real left hand is on it
         // too, not only its grip held from further off (one hand would swing it then).
         realhit::Update(jinKnown ? jin : 0, ignore,

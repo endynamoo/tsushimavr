@@ -362,6 +362,136 @@ void List(char* text, size_t size, const uint64_t bits[5]) {
     }
 }
 
+// melee_tags.txt: where the game keeps "Jin attacks HIM". Ten times a second, every qword
+// of Jin (0x6000 bytes) and of the objects he points at (0x800 bytes each) that holds the
+// last foe, and every qword of the foe and his objects that holds Jin; each place is logged
+// when it starts and stops holding him. The owner (bout 44): X casts a ray that anchors to
+// the enemy, who then guards; VR swings cast none.
+namespace aim {
+constexpr size_t kPerson = 0x6000;
+constexpr size_t kObject = 0x800;
+constexpr int kMostObjects = 400;
+constexpr int kMostPlaces = 256;
+
+bool Copy(uintptr_t from, void* to, size_t size) {
+    if (from < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+struct Place {
+    uint32_t outer;  // offset in the person, or of the pointer to the object
+    uint32_t inner;  // offset in that object, or 0xFFFFFFFF in the person itself
+    bool operator==(const Place& o) const { return outer == o.outer && inner == o.inner; }
+};
+
+// The places in `person` (and one pointer deep) that hold `wanted`.
+int Find(uintptr_t person, uintptr_t wanted, Place* out) {
+    static uint64_t body[kPerson / 8];
+    static uint64_t object[kObject / 8];
+    if (!Copy(person, body, sizeof(body))) {
+        return 0;
+    }
+    int count = 0;
+    int objects = 0;
+    for (uint32_t i = 0; i < kPerson / 8 && count < kMostPlaces; ++i) {
+        const uint64_t v = body[i];
+        if (v == wanted) {
+            out[count++] = {i * 8, 0xFFFFFFFFu};
+            continue;
+        }
+        // Heap objects with a vtable in the exe: look inside.
+        if (v < 0x10000 || v == person || (v >= g_base && v < g_end) || objects >= kMostObjects) {
+            continue;
+        }
+        uint64_t vt = 0;
+        if (!Copy(v, &vt, 8) || vt < g_base || vt >= g_end) {
+            continue;
+        }
+        ++objects;
+        if (!Copy(v, object, sizeof(object))) {
+            continue;
+        }
+        for (uint32_t j = 0; j < kObject / 8 && count < kMostPlaces; ++j) {
+            if (object[j] == wanted) {
+                out[count++] = {i * 8, j * 8};
+            }
+        }
+    }
+    return count;
+}
+
+void Diff(const char* who, const Place* was, int wasCount, const Place* now, int nowCount) {
+    for (int i = 0; i < nowCount; ++i) {
+        bool old = false;
+        for (int k = 0; k < wasCount && !old; ++k) {
+            old = was[k] == now[i];
+        }
+        if (!old && g_stateLines.fetch_add(1) < 3000) {
+            if (now[i].inner == 0xFFFFFFFFu) {
+                Log("aimscan: %s+0x%X now holds it", who, now[i].outer);
+            } else {
+                Log("aimscan: [%s+0x%X]+0x%X now holds it", who, now[i].outer, now[i].inner);
+            }
+        }
+    }
+    for (int k = 0; k < wasCount; ++k) {
+        bool kept = false;
+        for (int i = 0; i < nowCount && !kept; ++i) {
+            kept = was[k] == now[i];
+        }
+        if (!kept && g_stateLines.fetch_add(1) < 3000) {
+            if (was[k].inner == 0xFFFFFFFFu) {
+                Log("aimscan: %s+0x%X no longer", who, was[k].outer);
+            } else {
+                Log("aimscan: [%s+0x%X]+0x%X no longer", who, was[k].outer, was[k].inner);
+            }
+        }
+    }
+}
+}  // namespace aim
+
+void AimScan(uintptr_t jin) {
+    if (!g_stateOn.load(std::memory_order_relaxed) || !jin) {
+        return;
+    }
+    static uint64_t lastTick = 0;
+    const uint64_t tick = GetTickCount64();
+    if (tick - lastTick < 100) {
+        return;
+    }
+    lastTick = tick;
+    const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
+    static uintptr_t lastFoe = 0;
+    static aim::Place jinWas[aim::kMostPlaces], foeWas[aim::kMostPlaces];
+    static int jinWasCount = 0, foeWasCount = 0;
+    if (!foe || VtableOf(foe) != kEnemyVtable) {
+        return;
+    }
+    if (foe != lastFoe) {
+        Log("aimscan: watching foe %llX and Jin %llX", static_cast<unsigned long long>(foe),
+            static_cast<unsigned long long>(jin));
+        lastFoe = foe;
+        jinWasCount = 0;
+        foeWasCount = 0;
+    }
+    static aim::Place jinNow[aim::kMostPlaces], foeNow[aim::kMostPlaces];
+    const int jinCount = aim::Find(jin, foe, jinNow);
+    const int foeCount = aim::Find(foe, jin, foeNow);
+    aim::Diff("JIN (-> foe)", jinWas, jinWasCount, jinNow, jinCount);
+    aim::Diff("FOE (-> Jin)", foeWas, foeWasCount, foeNow, foeCount);
+    std::memcpy(jinWas, jinNow, sizeof(aim::Place) * jinCount);
+    std::memcpy(foeWas, foeNow, sizeof(aim::Place) * foeCount);
+    jinWasCount = jinCount;
+    foeWasCount = foeCount;
+}
+
 void WatchTags() {
     if (!g_stateOn.load(std::memory_order_relaxed) || !g_hasTagReady) {
         return;

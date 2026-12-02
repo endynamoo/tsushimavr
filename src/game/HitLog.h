@@ -20,6 +20,8 @@ void WatchBlocks(bool on);
 void SetStateLog(bool on);
 // With melee_tags.txt: log the last foe's behaviour tags as they change (game thread).
 void WatchTags();
+// With melee_tags.txt: log where Jin holds the last foe and the foe holds Jin (game thread).
+void AimScan(uintptr_t jin);
 
 // record_states.txt: Jin and the last enemy he fought (the last one he hit, or that hit
 // him), 20 times a second, to state_snaps.bin in the same format ("JIN1" and "FOE1"). To
