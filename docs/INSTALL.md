@@ -21,10 +21,11 @@ development release: expect problems, and keep your saves backed up.
 1. Close the game.
 2. Unzip everything in the zip into the game's folder, next to `GhostOfTsushima.exe`. In
    Steam: right-click the game, **Manage**, **Browse local files**.
-3. Open `TsushimaVR.exe` in that folder. Its **Play** page shows whether everything above
-   is there.
-4. Choose **In VR**, and your headset's software under **Headset**, then press **Play**.
-   The game starts through Steam.
+3. Open `TsushimaVR.exe` in that folder. Its **Play** page says in one line whether you can
+   play, and lists what is missing, each with a button to fix it (**Get ViGEmBus**, **Get the
+   runtime**). After installing something, press **Check again**.
+4. Leave the **Recommended** card chosen, pick your headset's software under **Headset
+   software**, and press **Play**. The game starts through Steam.
 
 The zip comes with the settings that were tested turned on. The launcher can change them,
 and **Defaults** turns them all back to the mod's own defaults.
@@ -38,12 +39,18 @@ back, and so does uninstalling.
 
 ## Play flat
 
-Choose **Flat** on the launcher's Play page. The mod then does nothing at all.
+Choose the **Flat** card on the launcher's Play page. The mod then does nothing at all.
+
+## When something goes wrong
+
+On the launcher's **Help and logs** page, **Copy a report** copies what the launcher found
+and the end of the mod's log (`tsushimavr.log` in the game folder). Paste it into your bug
+report, with what you did and what went wrong.
 
 ## Uninstall
 
-Close the game, then press **Uninstall...** in the launcher, or double-click
-`TsushimaVR-uninstall.bat` in the game folder. It puts back your own graphics settings and
+Close the game, then press **Uninstall...** on the launcher's **Help and logs** page, or
+double-click `TsushimaVR-uninstall.bat` in the game folder. It puts back your own graphics settings and
 removes the mod's files. The ASI loader (`d3d12.dll`) is removed too, unless another mod
 still needs it. ViGEmBus and the Visual C++ runtime stay installed, as other programs use
 them: remove them in Windows' **Installed apps** if nothing else needs them.

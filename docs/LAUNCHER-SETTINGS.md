@@ -19,6 +19,7 @@ tests and development are not listed.
 | The headset's OpenXR runtime, if not Windows' active one | `xr_runtime.txt`: the path of its `.json` (read when the game starts) | Windows' active runtime |
 | The game's graphics settings for VR and for flat | the game's own, in the registry. The player's own are kept first in `tsushimavr_launcher.ini` | VR: as `tools/vr_graphics.ps1`. Flat: the player's own |
 | The tested settings for the alpha | **Use the tested settings** turns on those marked `tested` in `LauncherCore.h` | |
+| The cards on the Play page (Recommended, Performance, Quality, Custom, Flat) | no file of their own: a card is VR or flat and a VR graphics profile (`PresetProfile` in `LauncherCore.h`; see [LAUNCHER-DESIGN.md](LAUNCHER-DESIGN.md)) | Recommended |
 
 Not in the launcher yet: the numbers that are still fixed in the code (below), and a
 render scale for the headset.
