@@ -261,6 +261,17 @@ set_target_properties(native_posture_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for hiding what comes close to the eye in the saddle (header only). Run:
+#   build\bin\near_cull_selftest.exe
+add_executable(near_cull_selftest tests/near_cull_selftest.cpp)
+target_include_directories(near_cull_selftest PRIVATE src)
+target_compile_options(near_cull_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(near_cull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for drawing the horse backing up (header only). Run:
 #   build\bin\native_horse_selftest.exe
 add_executable(native_horse_selftest tests/native_horse_selftest.cpp)

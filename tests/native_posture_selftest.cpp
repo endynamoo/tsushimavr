@@ -398,6 +398,36 @@ int main() {
         Check("or off", weight.Update(false, false, 2.0f) == 0.0f);
     }
 
+    // SeatLift: only the upper body (7-590) moves, along world up, at most 6 cm.
+    {
+        std::vector<float> joints(kCount * 16, 0.0f);
+        for (uint32_t j = 0; j < kCount; ++j) {
+            joints[j * 16 + 12] = static_cast<float>(j);
+            joints[j * 16 + 14] = 100.0f;
+        }
+        const std::vector<float> before = joints;
+        const float tilted[3] = {0.0f, 0.6f, 0.8f};
+        const float notUnit[3] = {0.0f, 0.0f, 2.0f};
+        Check("lift returns the move", SeatLift(joints.data(), kCount, 3.0f, tilted) == 3.0f);
+        bool only = true;
+        for (uint32_t j = 0; j < kCount; ++j) {
+            const bool upper = j >= kUpperFirst && j <= kUpperLast;
+            for (int i = 0; i < 3; ++i) {
+                const float want = before[j * 16 + 12 + i] + (upper ? tilted[i] * 3.0f : 0.0f);
+                only = only && std::fabs(joints[j * 16 + 12 + i] - want) < 1.0e-4f;
+            }
+            for (int i = 0; i < 12; ++i) {
+                only = only && joints[j * 16 + i] == before[j * 16 + i];
+            }
+        }
+        Check("only the upper body moves, along up", only);
+        Check("at most 6 cm", SeatLift(joints.data(), kCount, -40.0f, tilted) == -kMaxSeatLift);
+        Check("a tiny gap is left", SeatLift(joints.data(), kCount, 0.001f, tilted) == 0.0f);
+        Check("needs a unit up", std::isnan(SeatLift(joints.data(), kCount, 2.0f, notUnit)));
+        Check("needs a number", std::isnan(SeatLift(joints.data(), kCount, NAN, tilted)));
+        Check("needs the whole skeleton", std::isnan(SeatLift(joints.data(), 590, 2.0f, tilted)));
+    }
+
     std::printf("nativeposture: self-test %s checks=%d failures=%d\n",
                 g_failures ? "FAILED" : "PASSED", g_checks, g_failures);
     return g_failures ? 1 : 0;

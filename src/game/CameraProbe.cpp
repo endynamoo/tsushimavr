@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -56,6 +57,7 @@
 #include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
+#include "game/NearCull.h"
 #include "game/HitLog.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
@@ -71,6 +73,7 @@
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
+#include "xr/RideSteer.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::camera {
@@ -508,17 +511,21 @@ std::atomic<bool> g_horseBack{true};     // no_horse_back.txt turns it off
 std::atomic<bool> g_horseTurn{true};     // no_horse_turn.txt turns it off
 std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
 // The world heading of the horse as it is drawn (the game's plus the drawn turn while it
-// backs up), and GetTickCount64 when it was set. The view follows it (ViewFollow).
+// backs up), and GetTickCount64 when it was set. The left stick steers from it.
 std::atomic<float> g_horseHeading{0.0f};
 std::atomic<uint64_t> g_horseHeadingTick{0};
-// auto_center.txt: <ride time s> <ride start deg> <ride wait s> <foot start deg> <foot wait s>.
-std::atomic<float> g_followTime{cameramath::FollowTuning{}.time};
-std::atomic<float> g_followStart{cameramath::FollowTuning{}.start};
-std::atomic<float> g_followWait{cameramath::FollowTuning{}.wait};
+// horse_gaze_steer.txt lets the view steer the horse, as the game does.
+std::atomic<bool> g_horseByStick{xr::kHorseByStickOnly};
+// auto_center.txt: <foot start deg> <foot wait s>, for turning Jin's body standing.
 std::atomic<float> g_standStart{nativeturn::kStandStart};
 std::atomic<float> g_standWait{nativeturn::kStandWait};
-std::atomic<float> g_viewMinusHorse{NAN};  // radians, for the log; NaN off the horse
-std::atomic<float> g_followRate{0.0f};     // how fast the view turns with it, rad/s
+// ride_camera.txt: <height time s> <cull radius cm>. A time of 0 leaves the eye's height
+// as the head puts it; a radius of 0 hides nothing near the eye.
+std::atomic<float> g_rideTime{cameramath::RideHeight::kTime};
+std::atomic<float> g_cullRadius{nearcull::kRadius};
+std::atomic<uint32_t> g_culled{0};       // joints hidden near the eye in the last pose
+std::atomic<float> g_seatLift{0.0f};     // cm the upper body was lifted in the last pose
+std::atomic<float> g_rideSmoothed{0.0f};  // most cm the eye's height was moved, for the log
 std::atomic<bool> g_swordHold{true};      // no_sword_hold.txt turns it off
 std::atomic<bool> g_swordDraw{true};      // no_sword_draw.txt turns it off
 std::atomic<float> g_swordCurve{nativedraw::kCurve};  // sword_curve.txt, cm
@@ -566,6 +573,7 @@ std::atomic<float> g_palmDepth{3.0f};   // grip to wrist toward the back of the 
 struct HandFrame {
     uint64_t tick = 0;
     float eyeFromRoot[3] = {};
+    float viewFromRoot[3] = {};  // the view itself, with the player's head, from his root
     float turn = 0.0f;     // XR space to game space, radians about +Z
     float lean[3] = {};    // movement of the player's neck, game space, cm
     float gaze = 0.0f;     // heading of the player's head
@@ -949,6 +957,17 @@ int HeroRiding() {
     return mount ? 1 : 0;
 }
 
+// The root of the horse Jin rides (game cm). Only the recorded horse: its root is laid
+// out like his (see kHorseVtable).
+bool ReadMountPosition(float out[3]) {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t mount = 0, vtable = 0;
+    return pawn && ReadPointer(pawn + kPawnMount, &mount) && mount &&
+           ReadPointer(mount, &vtable) && vtable == g_mainImageBase + kHorseVtable &&
+           ReadFloats(mount + kPawnPosition, out, 3) && std::isfinite(out[0]) &&
+           std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
 bool TurnBodySafely(float* joints, uint32_t count, float angle, float stride,
                     float travel, const float up[3], bool* feet) {
     __try {
@@ -1091,6 +1110,23 @@ float CentreSafely(float* joints, uint32_t count, const float eye[3],
     }
 }
 
+// In the saddle, lifts or lowers his upper body to the eye's smoothed height (see
+// nativeposture::SeatLift). `eye` is from his root, in the world frame, and includes the
+// eye's height above the head joint, `eyeUp`. Returns the move in cm, or NaN.
+float LiftSeatSafely(float* joints, uint32_t count, const float eye[3], const float world[16],
+                     float eyeUp, const float up[3]) {
+    __try {
+        const float* head = joints + nativeposture::kHead * 16 + 12;
+        float gap[3];
+        for (int row = 0; row < 3; ++row) {
+            gap[row] = nativearms::Dot(eye, world + row * 4) - head[row];
+        }
+        return nativeposture::SeatLift(joints, count, nativearms::Dot(gap, up) - eyeUp, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NAN;
+    }
+}
+
 // Auto-centre: puts the drawn head under the camera. The camera is smoothed and the
 // body is not, so a gap opens whenever he changes speed. That moved his shoulders away
 // from the player and left his hands short. Runs before the player's own lean.
@@ -1110,6 +1146,11 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     const bool saddle = stance.riding == 1;
     const float moved = CentreSafely(joints, count, eye, world, stance.upright, stance.weight,
                                      stance.turn, saddle, up, gap, &left);
+    const float lift =
+        saddle ? LiftSeatSafely(joints, count, eye, world,
+                                g_eyeUp.load(std::memory_order_relaxed), up)
+               : 0.0f;
+    g_seatLift.store(std::isfinite(lift) ? lift : 0.0f, std::memory_order_relaxed);
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
     uint64_t logged = lastLog.load(std::memory_order_relaxed);
@@ -1120,10 +1161,10 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
         const float lag[3] = {world[12] - frame.root[0], world[13] - frame.root[1],
                               world[14] - frame.root[2]};
         Log("centre: %s upright=%.2f gap=%.1f cm (%.1f,%.1f) moved=%.1f left=%.1f "
-            "tilt=%.1f deg root since camera=%.1f cm",
+            "tilt=%.1f deg root since camera=%.1f cm lift=%.1f cm",
             saddle ? "saddle" : "foot", stance.upright,
             std::sqrt(nativearms::Dot(gap, gap)), gap[0], gap[1], moved, left,
-            tilt * 57.2957795f, std::sqrt(nativearms::Dot(lag, lag)));
+            tilt * 57.2957795f, std::sqrt(nativearms::Dot(lag, lag)), lift);
     }
 }
 
@@ -2645,10 +2686,28 @@ void FaceHorse(uintptr_t job, uintptr_t joints, uint32_t count) {
     float neck = 0.0f;
     float shift[2]{};  // world
     float gameSpeed = 0.0f;
-    // Where the player steers: the game takes the stick from the view.
+    // Where the player steers. With the left stick alone (RideSteer.h) the game takes it
+    // from the drawn horse, so the goal is the heading it had when the push began plus
+    // the stick's angle; a goal that turned with it would spin the drawn horse round.
+    // Otherwise the game takes the stick from the view.
     float goal = NAN;
     float push = 0.0f;
-    if (xr::PushAngle(&push)) {
+    static std::mutex goalMutex;
+    static bool wasPushing = false;
+    static float pushFrom = 0.0f;
+    std::unique_lock goalLock(goalMutex);
+    const bool pushing = xr::PushAngle(&push);
+    const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
+    const bool horseKnown = horseTick != 0 && GetTickCount64() - horseTick <= 200;
+    if (pushing && !wasPushing) {
+        pushFrom = horseKnown ? g_horseHeading.load(std::memory_order_relaxed) : root;
+    }
+    wasPushing = pushing;
+    const float from = pushFrom;
+    goalLock.unlock();
+    if (pushing && g_horseByStick.load(std::memory_order_relaxed)) {
+        goal = cameramath::WrapRadians(from + push);
+    } else if (pushing) {
         std::lock_guard lock(g_handMutex);
         if (GetTickCount64() - g_handFrame.tick <= 200) {
             goal = cameramath::WrapRadians(g_handFrame.gaze + push);
@@ -3642,6 +3701,8 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
     }
 }
 
+void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -3778,10 +3839,64 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         Log("camlock: collapsing jin's head joints in the model-space pose (check on "
             "screen)");
     }
+    CullNearEye(job, joints, count, frame);
     if (hidden) {
         HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// In the saddle, hides what comes close to the eye (see NearCull.h). After every other
+// edit but hiding the body, so it sees where the parts really are.
+bool CullSafely(nearcull::Cull& cull, uintptr_t joints, uint32_t count, const float eye[3],
+                float radius) {
+    __try {
+        return cull.Apply(reinterpret_cast<float*>(joints), count, eye, radius);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    static std::mutex mutex;
+    static nearcull::Cull cull;
+    std::lock_guard lock(mutex);
+    float world[16]{};  // Jin's root: rows forward, left, up, position
+    const float radius = g_cullRadius.load(std::memory_order_relaxed);
+    if (HeroRiding() != 1 || !(radius > 0.0f) || !frame.tick ||
+        GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+        cull.Clear();
+        g_culled.store(0, std::memory_order_relaxed);
+        return;
+    }
+    float eye[3];  // the view, in his model space
+    for (int row = 0; row < 3; ++row) {
+        eye[row] = nativearms::Dot(frame.viewFromRoot, world + row * 4);
+    }
+    if (!CullSafely(cull, joints, count, eye, radius)) {
+        cull.Clear();
+    }
+    g_culled.store(cull.count(), std::memory_order_relaxed);
+    static uint32_t lastFirst = 0;
+    static uint64_t lastLog = 0;
+    const uint64_t now = GetTickCount64();
+    uint32_t first = 0;
+    for (uint32_t joint = nearcull::kFirst; joint <= nearcull::kLast && !first; ++joint) {
+        first = cull.hidden(joint) ? joint : 0;
+    }
+    if (now - lastLog >= 1000 && (cull.count() > 0 || lastFirst != 0)) {
+        lastLog = now;
+        lastFirst = first;
+        char list[160] = "";
+        int used = 0;
+        for (uint32_t joint = nearcull::kFirst; joint <= nearcull::kLast && used < 140; ++joint) {
+            if (cull.hidden(joint)) {
+                used += std::snprintf(list + used, sizeof(list) - used, " %u", joint);
+            }
+        }
+        Log("ride: %u joints near the eye hidden (within %.0f cm):%s", cull.count(), radius,
+            list);
+    }
 }
 
 // Remembers the palette of the horse Jin rides, or forgets it when he is off it.
@@ -4167,6 +4282,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     static float lastEye[3]{};
     static uint64_t lastVrTick = 0;
     static cameramath::HeadAnchor headAnchor;
+    static cameramath::RideHeight rideHeight;
     static LARGE_INTEGER lastAnchorTime{};
     // Matched-pair stereo: consecutive game frames render the left and right eye
     // from one frozen centre view. Only the world's own motion differs between them;
@@ -4218,8 +4334,24 @@ void OnSetPose(SafetyHookContext& ctx) {
                     headAnchor.Reset();
                 }
                 headAnchor.Update(liveRoot, root, headBone, dt, eye + 12);
+                // On the horse its root carries the slopes at once, and the gait's
+                // bounce on top is smoothed (RideHeight). Still one anchor: this only
+                // refines the height HeadAnchor gives.
+                float horseRoot[3];
+                if (HeroRiding() == 1 && ReadMountPosition(horseRoot)) {
+                    const float raw = eye[14];
+                    eye[14] = rideHeight.Update(raw, horseRoot[2], dt,
+                                                g_rideTime.load(std::memory_order_relaxed));
+                    const float moved = std::fabs(eye[14] - raw);
+                    if (moved > g_rideSmoothed.load(std::memory_order_relaxed)) {
+                        g_rideSmoothed.store(moved, std::memory_order_relaxed);
+                    }
+                } else {
+                    rideHeight.Reset();
+                }
             } else {
                 headAnchor.Reset();
+                rideHeight.Reset();
             }
             // Recentering, a teleport, or a return from a menu or cutscene faces the
             // way Jin faces; otherwise only the player's own turns change it. The game
@@ -4229,10 +4361,8 @@ void OnSetPose(SafetyHookContext& ctx) {
             const float dy = eye[13] - lastEye[1];
             const float dz = eye[14] - lastEye[2];
             const bool returned = now - lastVrTick > 500;
-            bool headingReset = false;  // the view faces Jin's way again
             if (returned || dx * dx + dy * dy + dz * dz > 300.0f * 300.0f) {
                 viewHeading.Reset();
-                headingReset = true;
             }
             lastVrTick = now;
             std::memcpy(lastEye, eye + 12, sizeof(lastEye));
@@ -4246,7 +4376,6 @@ void OnSetPose(SafetyHookContext& ctx) {
                 haveRecenter = true;
                 nextEye = 0;
                 viewHeading.Reset();
-                headingReset = true;
                 Log("camlock: recentered at (%.2f,%.2f,%.2f) m yaw=%.1f deg, facing=%.1f "
                     "game camera=%.1f",
                     recenter.position[0], recenter.position[1], recenter.position[2],
@@ -4263,48 +4392,6 @@ void OnSetPose(SafetyHookContext& ctx) {
                     heading * 57.2957795f);
             }
             facing = viewHeading.Update(heading, xr::PlayerTurning(), front);
-            // Auto-centre on the horse: the view turns with it (ViewFollow). Not while
-            // the player turns with the stick, nor while it backs up.
-            {
-                static cameramath::ViewFollow follow;
-                static cameramath::RideTarget rideTarget;
-                static LARGE_INTEGER followLast{};
-                static LARGE_INTEGER followFrequency{};
-                if (!followFrequency.QuadPart) {
-                    QueryPerformanceFrequency(&followFrequency);
-                }
-                LARGE_INTEGER followTime{};
-                QueryPerformanceCounter(&followTime);
-                const float followDt = static_cast<float>(
-                    static_cast<double>(followTime.QuadPart - followLast.QuadPart) /
-                    static_cast<double>(followFrequency.QuadPart));
-                followLast = followTime;
-                const uint64_t horseTick =
-                    g_horseHeadingTick.load(std::memory_order_acquire);
-                const bool horseFresh = horseTick != 0 && now - horseTick <= 200;
-                const float horse = g_horseHeading.load(std::memory_order_relaxed);
-                cameramath::FollowTuning tuning;
-                tuning.time = g_followTime.load(std::memory_order_relaxed);
-                tuning.start = g_followStart.load(std::memory_order_relaxed);
-                tuning.wait = g_followWait.load(std::memory_order_relaxed);
-                const bool on = onHero && horseFresh && HeroRiding() == 1 &&
-                                !xr::PlayerTurning() && xr::HorsePull() == 0;
-                if (headingReset || !horseFresh) {
-                    follow.Reset();
-                    rideTarget.Reset();
-                }
-                // The player's head from the room's straight ahead, for RideTarget.
-                const float headYaw = cameramath::WrapRadians(
-                    cameramath::MakeRecenter(head).yaw - recenter.yaw);
-                const float target =
-                    horseFresh ? rideTarget.Update(horse, headYaw, xr::PlayerPushing(), followDt)
-                               : facing;
-                facing = viewHeading.Turn(follow.Update(facing, target, on, followDt, tuning));
-                g_viewMinusHorse.store(horseFresh ? cameramath::WrapRadians(facing - horse)
-                                                  : NAN,
-                                       std::memory_order_relaxed);
-                g_followRate.store(follow.rate(), std::memory_order_relaxed);
-            }
             // Jin was moved toward the player, and the camera hangs on him. The room's
             // centre moves as far, so the view stays where it is.
             static double roomTotal[2] = {};
@@ -4350,6 +4437,17 @@ void OnSetPose(SafetyHookContext& ctx) {
                             g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
+        {
+            // The left stick steers the horse from its own heading, not from the view.
+            const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
+            const bool riding = onHero && horseTick != 0 && now - horseTick <= 200 &&
+                                HeroRiding() == 1;
+            xr::SetRideSteer(
+                riding ? cameramath::WrapRadians(
+                             g_horseHeading.load(std::memory_order_relaxed) - gaze)
+                       : NAN,
+                g_horseByStick.load(std::memory_order_relaxed));
+        }
         const float halfIpd = xr::HalfIpdMetres();
         if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
             std::lock_guard lock(recenterMutex);
@@ -4379,6 +4477,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             frame.facing = facing;
             for (int i = 0; i < 3; ++i) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
+                frame.viewFromRoot[i] = centre[12 + i] - heroRoot[i];
                 frame.root[i] = heroRoot[i];
                 frame.recenter[i] = origin.position[i];
                 frame.lean[i] = lean[i];
@@ -4469,11 +4568,12 @@ void OnSetPose(SafetyHookContext& ctx) {
             g_gazeMinusCamera.load(std::memory_order_relaxed) * 57.2957795f,
             onHero ? "jin" : "boom",
             static_cast<unsigned long long>(g_headHidden.load(std::memory_order_relaxed)));
-        const float viewHorse = g_viewMinusHorse.load(std::memory_order_relaxed);
-        if (std::isfinite(viewHorse)) {
-            Log("ride: view-horse=%.1f deg, turning with it at %.1f deg/s",
-                viewHorse * 57.2957795f,
-                g_followRate.load(std::memory_order_relaxed) * 57.2957795f);
+        if (onHero && HeroRiding() == 1) {
+            Log("ride: eye height smoothed by up to %.1f cm in the last second, upper body "
+                "lifted %.1f cm, %u parts hidden near the eye",
+                g_rideSmoothed.exchange(0.0f, std::memory_order_relaxed),
+                g_seatLift.load(std::memory_order_relaxed),
+                g_culled.load(std::memory_order_relaxed));
         }
     }
 }
@@ -6225,34 +6325,42 @@ void ControlThread() {
                 Log("drop: force pull at %.0f cm/s", speed);
             }
         }
-        // auto_center.txt: <ride time s> <ride start deg> <ride wait s> <foot start deg>
-        // <foot wait s>. Any number left out, or out of range, keeps its default. A ride
-        // time of 0 stops the view turning with the horse.
+        // auto_center.txt: <foot start deg> <foot wait s>, how far and how long the player
+        // looks away, standing, before Jin's body turns to the view. Any number left out,
+        // or out of range, keeps its default.
         {
-            const cameramath::FollowTuning ride;
-            float value[5] = {ride.time, ride.start * 57.2957795f, ride.wait,
-                              nativeturn::kStandStart * 57.2957795f, nativeturn::kStandWait};
+            float value[2] = {nativeturn::kStandStart * 57.2957795f, nativeturn::kStandWait};
             std::ifstream file(g_dir + L"auto_center.txt");
             float read = 0.0f;
-            for (int i = 0; i < 5 && file >> read; ++i) {
-                const bool valid = i == 0   ? cameramath::ValidFollowTime(read)
-                                   : i == 1 ? cameramath::ValidFollowStart(read)
-                                   : i == 2 ? cameramath::ValidFollowWait(read)
-                                   : i == 3 ? nativeturn::ValidStandStart(read)
-                                            : nativeturn::ValidStandWait(read);
-                if (valid) {
+            for (int i = 0; i < 2 && file >> read; ++i) {
+                if (i == 0 ? nativeturn::ValidStandStart(read) : nativeturn::ValidStandWait(read)) {
                     value[i] = read;
                 }
             }
-            bool changed = g_followTime.exchange(value[0]) != value[0];
-            changed |= g_followStart.exchange(value[1] / 57.2957795f) != value[1] / 57.2957795f;
-            changed |= g_followWait.exchange(value[2]) != value[2];
-            changed |= g_standStart.exchange(value[3] / 57.2957795f) != value[3] / 57.2957795f;
-            changed |= g_standWait.exchange(value[4]) != value[4];
+            const float start = value[0] / 57.2957795f;
+            const bool changed = (g_standStart.exchange(start) != start) |
+                                 (g_standWait.exchange(value[1]) != value[1]);
             if (changed) {
-                Log("ride: auto-centre time=%.2f s start=%.0f deg wait=%.2f s; standing body "
-                    "turn start=%.0f deg wait=%.2f s",
-                    value[0], value[1], value[2], value[3], value[4]);
+                Log("turn: standing body turn from %.0f deg after %.2f s", value[0], value[1]);
+            }
+        }
+        // ride_camera.txt: <height time s> <cull radius cm>. Any number left out, or out of
+        // range, keeps its default; 0 turns either off.
+        {
+            float value[2] = {cameramath::RideHeight::kTime, nearcull::kRadius};
+            std::ifstream file(g_dir + L"ride_camera.txt");
+            float read = 0.0f;
+            for (int i = 0; i < 2 && file >> read; ++i) {
+                if (i == 0 ? cameramath::ValidRideTime(read) : nearcull::ValidRadius(read)) {
+                    value[i] = read;
+                }
+            }
+            const bool changed = (g_rideTime.exchange(value[0]) != value[0]) |
+                                 (g_cullRadius.exchange(value[1]) != value[1]);
+            if (changed) {
+                Log("ride: eye height smoothed over %.2f s, parts within %.0f cm of the eye "
+                    "hidden",
+                    value[0], value[1]);
             }
         }
         // shadow_distance.txt: how many times further the sun's shadows reach (0.5 to 4).
@@ -6542,6 +6650,14 @@ void ControlThread() {
             INVALID_FILE_ATTRIBUTES;
         if (g_realisticGrab.exchange(realistic) != realistic) {
             Log("drop: %s", realistic ? "realistic grab" : "force pull");
+        }
+        // horse_gaze_steer.txt steers the horse by the view again, as the game does.
+        const bool byStick = GetFileAttributesW((g_dir + L"horse_gaze_steer.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES
+                                 ? xr::kHorseByStickOnly
+                                 : false;
+        if (g_horseByStick.exchange(byStick) != byStick) {
+            Log("horse: steered by %s", byStick ? "the left stick alone" : "the view and stick");
         }
         // no_horse_straight.txt lets the drawn horse curve with the game's.
         const bool straightOn =

@@ -7,6 +7,7 @@
 
 #include "xr/HeadTracking.h"
 #include "xr/HorseBack.h"
+#include "xr/RideSteer.h"
 #include "xr/StickShift.h"
 
 #include <windows.h>
@@ -126,6 +127,9 @@ SwordState g_sword;
 uint64_t g_swordTick = 0;  // GetTickCount64 of the last SetSword
 std::atomic<uint64_t> g_rideTick{0};  // GetTickCount64 of the last riding speed
 std::atomic<float> g_rideSpeed{0.0f};
+std::atomic<float> g_rideSteer{NAN};   // horse heading minus view heading, radians
+std::atomic<uint64_t> g_rideSteerTick{0};
+std::atomic<bool> g_rideByStick{kHorseByStickOnly};
 std::atomic<int> g_horsePull{0};
 std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
 std::atomic<uint64_t> g_moveTick{0};  // GetTickCount64 of the last left-stick push
@@ -672,6 +676,17 @@ void PollActions(XrTime time) {
         g_moveAngle.store(std::atan2(-pad.leftStickX, pad.leftStickY),
                           std::memory_order_relaxed);
         g_moveTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+    // On the horse the left stick alone steers: forward is the horse's forward, whichever
+    // way the player looks (RideSteer.h). After the angle above, which stays the player's.
+    {
+        const uint64_t steerTick = g_rideSteerTick.load(std::memory_order_acquire);
+        if (steerTick != 0 && GetTickCount64() - steerTick <= 200 &&
+            g_rideByStick.load(std::memory_order_relaxed)) {
+            TurnStick(pad.leftStickX, pad.leftStickY,
+                      g_rideSteer.load(std::memory_order_relaxed), &pad.leftStickX,
+                      &pad.leftStickY);
+        }
     }
     pad.rightThumb = shift.r3;
     pad.dpadUp = shift.dpad == Dpad::Up;
@@ -3019,6 +3034,13 @@ void SetSword(const SwordState& sword) {
     std::lock_guard lock(g_swordMutex);
     g_sword = sword;
     g_swordTick = GetTickCount64();
+}
+
+void SetRideSteer(float horseMinusView, bool byStick) {
+    g_rideSteer.store(horseMinusView, std::memory_order_relaxed);
+    g_rideByStick.store(byStick, std::memory_order_relaxed);
+    g_rideSteerTick.store(std::isfinite(horseMinusView) ? GetTickCount64() : 0,
+                          std::memory_order_release);
 }
 
 void SetRide(bool riding, float speed) {

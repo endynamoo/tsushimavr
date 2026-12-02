@@ -46,10 +46,11 @@ runtimes are untested):
   surfaces instead. It finds the ground with the game's own ray function.
 - **Riding:** the game's lean is removed in the saddle too. His spine keeps his
   shoulders under the camera, on slopes as well, while his hips and legs stay put.
-- **The view turns with the horse:** once the horse has been more than 10 degrees off
-  your straight ahead for 0.3 s, the view eases round to it, so you do not have to turn
-  in your room or recenter. Glances, stick turns and backing up are left alone, and a
-  head held up to 25 degrees to one side does not make the horse circle.
+- **Riding view and steering:** the view moves as it does on foot: your head and the
+  right stick turn it, never the horse. The left stick alone steers the horse, so you
+  can look around freely. On slopes the view follows the horse's height at once and
+  smooths the gait's bounce, with a level horizon, and armour that comes close to your
+  eyes in the saddle is hidden.
 - **Backing up on the horse:** pull straight back to stop it, then keep holding to
   back up at a slow walk. It keeps facing the same way, and backs up in a straight
   line. Push in any direction to ride off.
@@ -135,9 +136,10 @@ runtimes are untested):
   and it is off on tilted ground where the horse's root tilts, which was never seen.
 - If the game's horse turns the long way round when you ride off to a side, the
   horse you see can slide more. This has only been seen in a simulation.
-- With the stick pushed, the game steers the horse to where you look, and the view
-  turns with the horse. A look held more than 25 degrees to one side keeps the horse
-  turning until you look ahead again.
+- On the horse the view does not turn with it: turn with the right stick, or recenter.
+- Armour in the saddle is hidden by its distance from the eye (18 cm), as the joints of
+  the collar and shoulder armour are not known yet. A part can disappear a little early
+  or show a little late.
 - In the saddle, his spine closes a gap of up to 15 cm. A bigger one was seen once
   at a gallop, with 28 cm left.
 - Hiding Jin's head also hides it, and any headgear, in his shadow.
@@ -228,7 +230,9 @@ second, with no restart. Delete a file to return to the default.
 | `no_horse_back.txt` | Send the stick to the game as it is on the horse, so pulling back turns it around |
 | `no_horse_turn.txt` | Let the horse you see turn around and curve as the game's does when it backs up |
 | `no_horse_straight.txt` | Let it curve, but keep facing the same way |
-| `auto_center.txt` | `<ride time> <ride start> <ride wait> <foot start> <foot wait>`: how the view turns with the horse (seconds, degrees, seconds; default `0.6 10 0.3`, a time of `0` turns it off) and how far and long you look away before Jin's body turns, standing (default `40 0.5`) |
+| `auto_center.txt` | `<foot start> <foot wait>`: how far (degrees) and how long (seconds) you look away, standing, before Jin's body turns to the view (default `40 0.5`) |
+| `ride_camera.txt` | `<height time> <cull radius>`: how long the eye's height takes to settle on the horse (seconds, default `0.2`) and how close to the eye armour is hidden in the saddle (cm, default `18`); `0` turns either off |
+| `horse_gaze_steer.txt` | Steer the horse by the view and the stick, as the game does, instead of the left stick alone |
 | `shadow_distance.txt` | How many times further the sun's shadows reach, `0.5` to `4` (default `2`; `1` is the game's own) |
 | `grass_detail.txt` | How many times further the detailed grass reaches, `1` to `4` (default `4`; `1` is the game's own) |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |

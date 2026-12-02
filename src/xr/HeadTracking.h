@@ -79,6 +79,11 @@ bool PushAngle(float* angle);
 // for 0.2 s, so the stick goes back to normal if these stop.
 void SetRide(bool riding, float speed);
 
+// The drawn horse's heading minus the view's (radians), for steering with the left stick
+// alone (RideSteer.h); NAN when not riding. It counts for 0.2 s. `byStick` false steers
+// by the view, as the game does (horse_gaze_steer.txt).
+void SetRideSteer(float horseMinusView, bool byStick);
+
 // Pulling back on the horse: 0 no, 1 stopping it first, 2 the slow walk.
 int HorsePull();
 

@@ -6,28 +6,40 @@ has releases.
 
 ## [Unreleased]
 
-### Auto-centre
+### Riding camera and steering
 
-- **The view turns with the horse** (`ViewFollow` in `CameraMath.h`). Before, only the
-  right stick or a recenter turned it, so the player turned round in the room as the horse
-  did: 95 to 170 degrees before each of the three recenters in the 2026-12-02 logs, all
-  three in the saddle. Now, once the horse has been more than 10 degrees off the view's
-  straight ahead for 0.3 s, the view closes the gap with a 0.6 s time constant, at most
-  90 degrees a second, and it speeds up and slows down at 180 degrees a second each
-  second, so it never starts or stops at once. In a simulated 120-degree turn at 36
-  degrees a second, the logged speed, it stayed within 24 degrees of the horse and
-  ended within 2. It waits while the player turns with the right stick and while the
-  horse backs up, and follows the drawn horse, not the game's one that turns round.
-- **No circling** (`RideTarget`): with the stick pushed, the game steers the horse to
-  where the player looks, so a head held 20 degrees to one side made the view and the
-  horse go round at 18 degrees a second in a simulation. While steering, the part of
-  the head's turn that lasts (judged over 2 s), up to 25 degrees, is taken off. A bigger
-  look still turns the horse, and the view with it.
+- **One thing moves the view on the horse, as on foot.** The headset and the right stick
+  turn it (`ViewHeading`), and Jin's head places it (`HeadAnchor`). The horse no longer
+  turns it: the view turning with the horse (`ViewFollow`, `RideTarget`, tried in the
+  last build) is gone. In the headset the view, the horse's steering and that follow
+  pulled against each other, and the log showed the gap swinging from -81 to +135
+  degrees, with the follow turning at its 90-degree limit just after getting on.
+- **The left stick alone steers the horse** (`RideSteer.h`). The game reads the stick
+  against the view, so looking around turned the horse. While riding, the stick is now
+  turned by the gap between the drawn horse and the view first: forward is the horse's
+  forward and a push to the side turns it, whichever way the player looks. Riding off
+  after backing up aims from the heading the horse had when the push began.
+  `horse_gaze_steer.txt` brings back steering by the view; reins are planned for the
+  beta.
+- **Slopes and the gait** (`RideHeight` in `CameraMath.h`): the eye's height follows the
+  horse's own root, which follows the ground, so hills come through at once. Only what
+  the gait adds on top is smoothed, by a critically damped spring (0.2 s, no overshoot).
+  In a simulated 25% slope at 10 m/s with a 5 cm bounce at 2.5 Hz, the eye stayed within
+  2 cm of the height without the bounce. The horizon was already level: the game's
+  pitch and roll never reach the view.
+- **Jin's upper body follows that height** (`SeatLift` in `NativePosture.h`): joints
+  7-590 are lifted or lowered by up to 6 cm, so the gait does not bounce his collar and
+  shoulders up into the smoothed view. The hips and legs stay on the horse.
+- **Armour near the eye is hidden in the saddle** (`NearCull.h`). Which joints carry the
+  collar and shoulder armour is not known, so it goes by distance: any upper-body joint
+  within 18 cm of the eye is shrunk where it is, and shows again past 21 cm. The chest,
+  the arm bones and the hands never are; the head was already hidden. The log lists the
+  hidden joints once a second, to find the armour's joints.
+- `ride_camera.txt`: `<height time> <cull radius>` (default `0.2 18`; `0` turns either
+  off). The log has a `ride: eye height smoothed by ...` line once a second.
 - **Standing, Jin's body turns to the view sooner:** from 40 degrees away, not 50, still
-  after half a second.
-- `auto_center.txt` changes all of these live: `<ride time> <ride start> <ride wait>
-  <foot start> <foot wait>` (default `0.6 10 0.3 40 0.5`; a ride time of `0` turns the
-  view's turn off). The log has a `ride: view-horse=...` line once a second.
+  after half a second. `auto_center.txt`: `<foot start> <foot wait>` (default `40 0.5`).
+
 ### More enemies
 
 Not tested in the game yet: both are off unless their file is in the game folder.

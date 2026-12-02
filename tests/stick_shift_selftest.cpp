@@ -8,6 +8,7 @@
 #include <initializer_list>
 
 #include "xr/HorseBack.h"
+#include "xr/RideSteer.h"
 #include "xr/StickShift.h"
 
 using tsv::xr::Dpad;
@@ -273,6 +274,45 @@ int main() {
             horse.Update(true, 450.0f, NAN, -1.0f, dt);
             Check("a bad stick does not start it", horse.mode() == Mode::Off);
         }
+    }
+
+    // Steering the horse with the left stick alone (RideSteer.h). The game's goal is the
+    // view's heading plus the stick's angle; after TurnStick it must be the horse's.
+    {
+        const float pi = 3.14159265f;
+        const auto angle = [](float x, float y) { return std::atan2(-x, y); };
+        const auto wrap = [pi](float a) { return std::remainder(a, 2.0f * pi); };
+        for (const float view : {-3.0f, -1.2f, 0.0f, 0.7f, 2.9f}) {
+            for (const float horse : {-2.5f, 0.0f, 1.0f, 3.1f}) {
+                for (const float stick : {0.0f, 0.5f, 1.5708f, -1.5708f, 3.0f}) {
+                    const float x = -std::sin(stick) * 0.8f, y = std::cos(stick) * 0.8f;
+                    float tx = 0.0f, ty = 0.0f;
+                    tsv::xr::TurnStick(x, y, wrap(horse - view), &tx, &ty);
+                    const float goal = view + angle(tx, ty);
+                    Check("the game steers from the horse, not the view",
+                          std::fabs(wrap(goal - (horse + stick))) < 1.0e-3f);
+                    Check("the push keeps its size", std::fabs(std::hypot(tx, ty) - 0.8f) < 1.0e-4f);
+                }
+            }
+        }
+        // Looking around does not turn the horse: the goal stays put as the view turns.
+        float firstGoal = 0.0f;
+        for (int i = 0; i < 20; ++i) {
+            const float view = -1.5f + 0.15f * static_cast<float>(i);
+            float tx = 0.0f, ty = 0.0f;
+            tsv::xr::TurnStick(0.0f, 1.0f, wrap(0.4f - view), &tx, &ty);
+            const float goal = wrap(view + angle(tx, ty));
+            if (i == 0) {
+                firstGoal = goal;
+            }
+            Check("looking around keeps the goal", std::fabs(wrap(goal - firstGoal)) < 1.0e-3f);
+        }
+        float tx = 0.0f, ty = 0.0f;
+        tsv::xr::TurnStick(0.3f, 0.4f, NAN, &tx, &ty);
+        Check("no angle leaves the stick", tx == 0.3f && ty == 0.4f);
+        tsv::xr::TurnStick(0.0f, 0.0f, 1.0f, &tx, &ty);
+        Check("no push stays none", tx == 0.0f && ty == 0.0f);
+        Check("the stick alone by default", tsv::xr::kHorseByStickOnly);
     }
 
     std::printf("stickshift: self-test %s checks=%d failures=%d\n",
