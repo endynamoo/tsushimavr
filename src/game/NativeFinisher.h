@@ -17,6 +17,10 @@ public:
     bool finishing() const { return finishing_; }
     // How much of his body the player has: 1 normally, 0 in a finisher.
     float control() const { return control_; }
+    // How much of the turn of his hands, and so of the blade, the player keeps: in a
+    // finisher kKeepTurn of it, blended with the game's move (the player asked for it to
+    // feel his, 2026-12-02), and all of it otherwise.
+    float turn() const { return control_ + (1.0f - control_) * kKeepTurn; }
 
     // `scripted` is the game's sign that a finisher runs. A gap (menu, load) or riding ends
     // it at once; so does kLongest, as a safety net.
@@ -54,6 +58,7 @@ public:
     // to the player's hands more slowly, so they glide there.
     static constexpr float kLetGo = 0.15f;
     static constexpr float kTakeBack = 0.35f;
+    static constexpr float kKeepTurn = 0.5f;
 
 private:
     bool finishing_ = false;

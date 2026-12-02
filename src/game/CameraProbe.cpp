@@ -549,6 +549,8 @@ std::atomic<bool> g_bladeStick{true};      // no_blade_stick.txt
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
+// The player's share of his hands' turn (NativeFinisher.h): at least the control.
+std::atomic<float> g_turnShare{1.0f};
 // How upright he is kept, 0 to 1. The camera and the pose use the same value.
 std::atomic<float> g_upright{0.0f};
 std::atomic<float> g_palmLength{2.0f};  // grip to wrist along the hand, cm
@@ -1288,6 +1290,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             }
             heldControl =
                 std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());
+            g_turnShare.store(std::fmin(std::fmin(climb.control(), roll.control()),
+                                        finisher.turn()),
+                              std::memory_order_relaxed);
             roommove::SetScene(riding == 0 && !climb.climbing() && !roll.rolling() &&
                                    !finisher.finishing(),
                                finisher.finishing() ? realhit::FinishTarget() : 0);
@@ -1496,7 +1501,8 @@ void PoseJinLegs(uintptr_t joints, uint32_t count, float drop, const float up[3]
 bool BlendHandSafely(const float* joints, uint32_t count, int side, float amount,
                      nativearms::HandTarget* target) {
     __try {
-        return nativearms::BlendFromHand(joints, count, side, amount, target);
+        return nativearms::BlendFromHand(joints, count, side, amount, target,
+                                         g_turnShare.load(std::memory_order_relaxed));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -3730,8 +3736,10 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (g_anchors.load(std::memory_order_relaxed) &&
         draw.state == nativedraw::State::Held) {
         const uint32_t sword = nativesword::kProps[0];
+        // The blade follows his hand as far as the player turns it (in a finisher, part).
         const float control = g_jinArms.load(std::memory_order_relaxed)
-                                  ? g_control.load(std::memory_order_relaxed)
+                                  ? std::fmax(g_control.load(std::memory_order_relaxed),
+                                              g_turnShare.load(std::memory_order_relaxed))
                                   : 0.0f;  // the game has his arms, and its own grip
         float hand[16]{}, game[16]{}, steady[16]{}, joint[16]{};
         if (control > 0.0f &&

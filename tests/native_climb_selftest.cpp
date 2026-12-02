@@ -56,6 +56,17 @@ void TestFinisher() {
         bad.Update(true, false, std::nanf(""));
         Check("finisher: not a number changes nothing", !bad.finishing() && bad.control() == 1.0f);
     }
+    {
+        tsv::nativefinisher::FinisherGate turnGate;
+        for (int i = 0; i < 120; ++i) {
+            turnGate.Update(true, false, 1.0f / 60.0f);
+        }
+        Check("finisher: the player keeps half the turn of his hands",
+              std::fabs(turnGate.turn() - tsv::nativefinisher::FinisherGate::kKeepTurn) < 0.01f &&
+                  turnGate.control() == 0.0f);
+        tsv::nativefinisher::FinisherGate plain;
+        Check("finisher: all of it otherwise", plain.turn() == 1.0f);
+    }
 }
 
 int main() {
