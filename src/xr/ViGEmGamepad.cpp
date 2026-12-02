@@ -179,11 +179,21 @@ std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
+std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
 std::atomic<uint64_t> g_releaseLbUntil{0};
 }  // namespace
 
 void PressAttack(unsigned ms) {
+    g_pressXFrom.store(0, std::memory_order_relaxed);
     g_pressXUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs) {
+    const uint64_t now = GetTickCount64();
+    g_holdLbUntil.store(0, std::memory_order_relaxed);
+    g_releaseLbUntil.store(now + letGoMs, std::memory_order_relaxed);
+    g_pressXFrom.store(now + gapMs, std::memory_order_relaxed);
+    g_pressXUntil.store(now + gapMs + ms, std::memory_order_relaxed);
 }
 
 void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger) {
@@ -221,7 +231,8 @@ void Update(const GamepadState& state) {
     }
     GamepadState effective = state;
     if (g_attackPulse.exchange(false, std::memory_order_relaxed) ||
-        GetTickCount64() < g_pressXUntil.load(std::memory_order_relaxed)) {
+        (GetTickCount64() < g_pressXUntil.load(std::memory_order_relaxed) &&
+         GetTickCount64() >= g_pressXFrom.load(std::memory_order_relaxed))) {
         effective.x = true;
     }
     if (GetTickCount64() < g_pressAUntil.load(std::memory_order_relaxed)) {

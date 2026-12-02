@@ -51,6 +51,12 @@ inline constexpr int64_t kUnknown = -1;  // an action that could not be read
 // LB let go this short a time ago still keeps X from the game. A guess: no logged X came
 // so soon after LB went up (the nearest landing came 1.5 s after).
 inline constexpr uint64_t kAfterGuardMs = 150;
+// Bout 24: all four killing swings after guard breaks came with LB down (a guard held 0.7
+// to 2 s) and were plain hits. Now the mod lets go of LB for the finisher, and X goes in
+// this long after (past kAfterGuardMs).
+inline constexpr uint32_t kLetGoForXMs = 160;
+// How long LB stays let go: X, and the move until it has landed and played out.
+inline constexpr uint32_t kLetGoHoldMs = 1400;
 
 // Whether LB on the pad (down now, or let go `sinceLetGoMs` ago) keeps the X of `kind` from
 // doing anything. The finisher and the execution are X from Jin's own stance. The counter
@@ -138,7 +144,11 @@ enum class Event { Nothing, Landed, Missed, NotStarted, Done };
 class GameMove {
 public:
     // `action`: Jin's (kJinAction) as X goes in, or kUnknown, and then no early check.
-    void Start(Kind kind, uint64_t now, float health, int64_t action = kUnknown) {
+    // `now` may be ahead: X goes in only then (LB let go first, kLetGoForXMs). Until then
+    // nothing is timed, and Jin's action is read again then, as leaving his guard changes it.
+    void Start(Kind kind, uint64_t now, float health, int64_t action = kUnknown,
+               bool readActionAtStart = false) {
+        rebase_ = readActionAtStart;
         kind_ = kind;
         profile_ = ProfileOf(kind);
         phase_ = Phase::Waiting;
@@ -153,8 +163,12 @@ public:
     // `health`: the target's now; `action`: Jin's now, or kUnknown. Missed or NotStarted:
     // the caller makes the player's own hit.
     Event Update(uint64_t now, float health, int64_t action = kUnknown) {
-        if (phase_ == Phase::None) {
+        if (phase_ == Phase::None || now < started_) {
             return Event::Nothing;
+        }
+        if (rebase_) {
+            rebase_ = false;
+            action_ = action;
         }
         if (now - started_ > kLongestMs) {
             phase_ = Phase::None;
@@ -212,6 +226,7 @@ private:
     Kind kind_ = Kind::Finisher;
     Profile profile_ = ProfileOf(Kind::Finisher);
     Phase phase_ = Phase::None;
+    bool rebase_ = false;
     uint64_t started_ = 0;
     uint64_t landed_ = 0;
     uint64_t dead_ = 0;

@@ -419,7 +419,8 @@ std::mutex g_moveLock;
 gamemove::GameMove g_move;
 std::atomic<bool> g_moving{false};
 std::atomic<bool> g_movePulls{false};
-bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback);
+bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
+               bool letGoOfLb = false);
 uintptr_t g_followed = 0;  // its health is logged a little later
 const char* g_followedKind = nullptr;  // an animal's kind, or null for a person
 float g_before = 0.0f;
@@ -1026,13 +1027,16 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     } else {
         std::snprintf(lbState, sizeof(lbState), "LB never down");
     }
+    // X does nothing while LB is down (GuardStopsX): the mod lets go of LB first, and X
+    // goes in kLetGoForXMs later (bout 24: four kills after guard breaks were plain hits).
+    bool letGo = false;
     if (chosen && gamemove::GuardStopsX(kind, lbDown, sinceLbUp)) {
-        chosen = false;
-        Log("finisher: swing %u %s %llX, but %s: X would do nothing while Jin guards, so "
-            "the player's own hit",
+        letGo = true;
+        Log("finisher: swing %u %s %llX with %s: LB let go for %u ms, X in %u ms",
             g_swingNumber,
             kind == gamemove::Kind::Execution ? "a stab into the broken guard of" : "would kill",
-            static_cast<unsigned long long>(target), lbState);
+            static_cast<unsigned long long>(target), lbState, gamemove::kLetGoHoldMs,
+            gamemove::kLetGoForXMs);
     }
     if (suffering && !chosen) {
         Why("a downed enemy: only a stab ends his suffering", target, vtable);
@@ -1043,7 +1047,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             blockhit::CounterUsed();
         }
         // Ending his suffering has no hit of the player's to fall back on: he has no health.
-        StartMove(kind, target, suffering ? nullptr : &hit);
+        StartMove(kind, target, suffering ? nullptr : &hit, letGo);
         if (kind == gamemove::Kind::EndSuffering) {
             Log("finisher: swing %u a stab into a suffering enemy: X for the game's end-suffering "
                 "on %llX (life state %d, %.2f health)",
@@ -1074,17 +1078,23 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     return true;
 }
 
-bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback) {
+bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb) {
     if (!target) {
         return false;
     }
-    input::PressAttack(kFinisherPressMs);
+    if (letGoOfLb) {
+        input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, kFinisherPressMs,
+                                        gamemove::kLetGoHoldMs);
+    } else {
+        input::PressAttack(kFinisherPressMs);
+    }
     std::lock_guard guard(g_moveLock);
     g_pendingHit = fallback ? *fallback : Hit{};
     g_pendingKnown = fallback != nullptr;
     g_finishTarget.store(target, std::memory_order_relaxed);
-    g_move.Start(kind, GetTickCount64(), MoveValue(kind, target),
-                 JinAction(g_jin.load(std::memory_order_relaxed)));
+    g_move.Start(kind, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
+                 MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
+                 letGoOfLb);
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
     g_moving.store(true, std::memory_order_relaxed);
     return true;

@@ -6,6 +6,15 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 24
+
+- **Finishers from a guard**: in bout 24 every killing swing after a guard break came
+  while LB was down (a guard held 0.7 to 2 s), and X does nothing then, so all four were
+  plain hits. Now the mod lets go of LB for 1.4 s, presses X 160 ms later, and times the
+  move from that X.
+- Bout 24 confirmed: no crash after two guard breaks; no bow taken by a guard; sparks
+  tiny, one per hit, none when resting or scraping and none on the ground.
+
 ### After bout 23: a crash after a guard break
 
 - **No hit of the player's into the game's own move**: in bout 23 a shield bearer's guard

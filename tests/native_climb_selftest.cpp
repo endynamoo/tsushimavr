@@ -89,6 +89,26 @@ void TestGameMove() {
         // paired move had not landed at 450 ms (then a hit into it, and a crash). It waits.
         Check("start: a started paired move is not handed back at 450 ms",
               play(0x300, 0x301, 16, 900, 13.74f, &at) == Event::Landed && at == 900);
+        // Bout 24: LB let go first, X kLetGoForXMs later. Leaving the guard changes Jin's
+        // action before X; that is not the move starting, and nothing is timed before X.
+        {
+            GameMove late;
+            late.Start(Kind::Finisher, 1000 + kLetGoForXMs, 12.0f, 0x200, true);
+            Check("let go: nothing before X", late.Update(1000, 12.0f, 0x300) == Event::Nothing &&
+                                                  late.Update(1150, 12.0f, 0x300) == Event::Nothing);
+            // At X his action is 0x300 (out of the guard), and X changes it to 0x340.
+            Check("let go: the action is read again at X",
+                  late.Update(1000 + kLetGoForXMs, 12.0f, 0x300) == Event::Nothing &&
+                      late.actionAfter() == -1);
+            Check("let go: X that starts nothing is still caught",
+                  late.Update(1000 + kLetGoForXMs + 151, 12.0f, 0x300) == Event::NotStarted);
+            GameMove lands;
+            lands.Start(Kind::Finisher, 1000 + kLetGoForXMs, 12.0f, 0x200, true);
+            lands.Update(1000 + kLetGoForXMs, 12.0f, 0x300);
+            lands.Update(1000 + kLetGoForXMs + 40, 12.0f, 0x340);
+            Check("let go: then it lands",
+                  lands.Update(1000 + kLetGoForXMs + 260, 0.0f, 0x340) == Event::Landed);
+        }
         // Unreadable: as before, only the 450 ms.
         GameMove blind;
         blind.Start(Kind::Finisher, 1000, 9.0f, kUnknown);
