@@ -584,8 +584,9 @@ bool PlayReaction(uintptr_t foe, uintptr_t jin) {
 // attack with +0xA7ABE0(node, his gadget, ability key, target spec), which goes on to
 // +0x872EB0(gadget, {keys, count}*, 1, 0x75, target spec, -1) -> +0xB12140. Logged and kept
 // per class (+0x3E84) with the type of the gadget; replayed on VR swings.
+// `mustHold` is 64 bits (forwarded as a qword to +0xB0E8E0, which compares it with -1).
 using SoloFn = void (*)(uintptr_t gadget, const void* keys, bool now, int reason, uintptr_t spec,
-                        int extra);
+                        int64_t mustHold);
 constexpr Code kSoloFire{0xA7ABE0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
 constexpr Code kSolo{0x872EB0, {0x48, 0x83, 0xEC, 0x48, 0x4C, 0x8B, 0x91, 0xA8, 0x05, 0x00, 0x00, 0x45}};
 struct SoloKey {
@@ -660,7 +661,7 @@ void CallSolo(uintptr_t gadget, uint64_t key) {
         int64_t count;
     } list{&key, 1};
     __try {
-        Function<SoloFn>(kSolo)(gadget, &list, true, 0x75, 0, -1);
+        Function<SoloFn>(kSolo)(gadget, &list, true, 0x75, 0, int64_t{-1});
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_failed.store(true);
     }

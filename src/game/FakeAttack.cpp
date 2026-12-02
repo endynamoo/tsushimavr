@@ -63,8 +63,11 @@ constexpr Code kEvaluate{0xB0E8E0, {0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x
 constexpr Code kDescribe{0xB18120, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41}};
 constexpr Code kFreePlan{0xB09ED0, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63, 0xB9, 0x00, 0x1D, 0x00}};
 constexpr Code kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
+// The 7th argument is 64 bits: an ability key the plan must hold, or -1 for none. The game
+// writes it as a qword and compares all 64 bits with -1 (+0xB0EC93); passed as an int, its top
+// half is stack garbage and every plan is refused (bout 62: nobody could attack).
 using EvaluateFn = bool (*)(uintptr_t comp, uintptr_t gadget, int reason, const void* keys,
-                            uint8_t flag, void* spec, int extra, void* plan);
+                            uint8_t flag, void* spec, int64_t mustHold, void* plan);
 using DescribeFn = uint64_t (*)(uintptr_t comp, void* desc, void* out12, void* out32, uint8_t* params);
 using FreePlanFn = void (*)(void* rows);
 using PairStateFn = void (*)(uintptr_t comp, int state, const void* info);
@@ -369,7 +372,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     t_ours = true;
     __try {
         ok = reinterpret_cast<EvaluateFn>(g_base + kEvaluate.offset)(comp, katana, kReason, &list, 1,
-                                                                     g_spec, -1, g_plan);
+                                                                     g_spec, int64_t{-1}, g_plan);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_pairBroken = true;
         Log("fake attack: pair: the evaluator FAILED; pairs are off until the game restarts");
@@ -578,7 +581,7 @@ const char* Kind(uintptr_t object, uintptr_t comp, uintptr_t gadget) {
 }
 
 bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
-                uint8_t* spec, int extra, uint8_t* plan) {
+                uint8_t* spec, int64_t extra, uint8_t* plan) {
     uintptr_t person = 0, vt = 0;
     if (!g_probeOn.load(std::memory_order_relaxed) || t_ours || !ReadValue(comp + 0x28, &person) ||
         !ReadValue(person, &vt) || vt != g_base + kHeroVtable) {
@@ -609,23 +612,37 @@ bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, 
     g_partnerFound = false;
     const bool ok = g_evaluateHook.call<bool>(comp, gadget, reason, keys, flag, spec, extra, plan);
     t_describing = wasDescribing;
-    static int logged = 0;
-    if (logged >= 120) {
+    // Refused plans repeat every frame (bout 62: reasons 117 and 122 on other gadgets): log a
+    // refused one only when it differs from the last, at most 20; every plan that passes.
+    // Plans that repeat the last one exactly (gadget, reason, key, result) are skipped too.
+    static int logged = 0, refusedLogged = 0;
+    static uintptr_t lastGadget = 0;
+    static int lastReason = -1;
+    static uint64_t lastKey = 0;
+    static bool lastOk = false;
+    if (gadget == lastGadget && reason == lastReason && firstKey == lastKey && ok == lastOk) {
         return ok;
     }
-    ++logged;
+    if (ok ? logged >= 300 : refusedLogged >= 20) {
+        return ok;
+    }
+    ++(ok ? logged : refusedLogged);
+    lastGadget = gadget;
+    lastReason = reason;
+    lastKey = firstKey;
+    lastOk = ok;
     int32_t rows = 0;
     if (plan) {
         ReadValue(reinterpret_cast<uintptr_t>(plan) + 0x1D18, &rows);
     }
     rows = rows < 0 || rows > kMostRows ? 0 : rows;
     Log("plan probe: JIN evaluates reason %d on gadget %llX (current %016llX), %d key(s) %016llX, "
-        "flag %d, spec %llX kind %d at %llX due %d (now %d), extra %d, plan %llX -> %s, %d rows, "
+        "flag %d, spec %llX kind %d at %llX due %d (now %d), extra %lld, plan %llX -> %s, %d rows, "
         "%d describe(s), partner half %s",
         reason, static_cast<unsigned long long>(gadget), static_cast<unsigned long long>(curKey),
         keyCount, static_cast<unsigned long long>(firstKey), flag,
         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(spec)), specKind,
-        static_cast<unsigned long long>(specTarget), specDue, now, extra,
+        static_cast<unsigned long long>(specTarget), specDue, now, static_cast<long long>(extra),
         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(plan)), ok ? "YES" : "refused",
         rows, g_described, g_partnerFound ? "found" : "none");
     for (int32_t i = 0; i < rows; ++i) {
