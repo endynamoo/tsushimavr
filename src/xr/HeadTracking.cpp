@@ -930,7 +930,7 @@ void PlayHorseCall(input::GamepadState* pad) {
             next.button != config.button) {
             logged = true;
             Log("horse: the call is %s: a thumb on either thumb rest, that hand within %.0f cm "
-                "of the mouth, presses %s",
+                "of the mouth and no grip held, presses %s",
                 next.on ? "ON" : "off (horse_call.txt 0)", next.mouth,
                 hc::ButtonName(next.button));
         }
@@ -944,6 +944,7 @@ void PlayHorseCall(input::GamepadState* pad) {
     }
     for (int side = 0; side < 2; ++side) {
         hands[side].rest = ThumbOnRest(side);
+        hands[side].grip = GripHeld(side);
         float at[3], q[4];
         if (headKnown && g_handPoseValid[side].load(std::memory_order_relaxed) &&
             HandPose(side, at, q)) {

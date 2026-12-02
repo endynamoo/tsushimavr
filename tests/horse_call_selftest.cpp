@@ -36,8 +36,27 @@ int main() {
     Caller l;
     Hand left[2];
     left[0].rest = true;
-    left[0].mouth = 12.0f;
+    left[0].mouth = 9.0f;
     Check("the left hand calls too", l.Update(config, left, 1000) && l.side() == 0);
+    // Only at the mouth: the 15 cm edge where fights made calls is out now.
+    Caller e;
+    Hand edge[2];
+    edge[1].rest = true;
+    edge[1].mouth = 15.0f;
+    Check("15 cm from the mouth: nothing", !e.Update(config, edge, 1000));
+    // Never with a grip held, either hand's.
+    Caller g;
+    Hand grip[2];
+    grip[0].rest = true;
+    grip[0].mouth = 8.0f;
+    grip[1].grip = true;
+    Check("the other hand's grip held: nothing", !g.Update(config, grip, 1000));
+    grip[1].grip = false;
+    grip[0].grip = true;
+    Check("its own grip held: nothing", !g.Update(config, grip, 1016));
+    grip[0].grip = false;
+    Check("grips let go, still at the mouth with the thumb down: a call",
+          g.Update(config, grip, 1032));
     // Not known, or off.
     Caller u;
     Hand blind[2];
@@ -52,7 +71,7 @@ int main() {
           s.on && s.mouth == 20.0f && s.button == Button::Up);
     const float bad[2] = {500.0f, 9.0f};
     const Config b = Parse(bad, 2);
-    Check("out-of-range numbers keep the defaults", b.mouth == 15.0f && b.button == Button::Left);
+    Check("out-of-range numbers keep the defaults", b.mouth == 10.0f && b.button == Button::Left);
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;
 }

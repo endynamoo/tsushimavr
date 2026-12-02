@@ -31,6 +31,14 @@ constexpr uintptr_t kMeleeTag = 0x870FC8;
 constexpr uint8_t kMeleeTagBytes[12] = {0x48, 0x83, 0xFA, 0xFF, 0x74, 0x09,
                                         0x48, 0x8D, 0x4F, 0x30, 0xE8, 0x59};
 constexpr uint32_t kEnemyVtable = 0x112DBC0;
+// +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
+// enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
+constexpr uintptr_t kHasTag = 0x8E8330;
+constexpr uint8_t kHasTagBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57,
+                                      0x48, 0x83, 0xEC, 0x20, 0x8B, 0xFA};
+constexpr int kTags = 0x117;
+using HasTagFn = bool (*)(uintptr_t person, int tag);
+bool g_hasTagReady = false;
 safetyhook::MidHook g_stateHook;
 std::atomic<bool> g_stateOn{false};
 std::atomic<int> g_stateLines{0};
@@ -229,6 +237,75 @@ void OnMeleeTag(safetyhook::Context& ctx) {
         VtableOf(key));
 }
 
+bool TagsOf(uintptr_t person, uint64_t out[5]) {
+    __try {
+        const auto has = reinterpret_cast<HasTagFn>(g_base + kHasTag);
+        for (int i = 0; i < kTags; ++i) {
+            if (has(person, i)) {
+                out[i / 64] |= uint64_t{1} << (i % 64);
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void List(char* text, size_t size, const uint64_t bits[5]) {
+    size_t used = 0;
+    text[0] = 0;
+    for (int i = 0; i < kTags && used + 8 < size; ++i) {
+        if (bits[i / 64] >> (i % 64) & 1) {
+            used += std::snprintf(text + used, size - used, " %d", i);
+        }
+    }
+}
+
+void WatchTags() {
+    if (!g_stateOn.load(std::memory_order_relaxed) || !g_hasTagReady) {
+        return;
+    }
+    static uint64_t lastTick = 0;
+    const uint64_t tick = GetTickCount64();
+    if (tick - lastTick < 50) {
+        return;
+    }
+    lastTick = tick;
+    const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
+    if (!foe || VtableOf(foe) != kEnemyVtable) {
+        return;
+    }
+    static uintptr_t lastFoe = 0;
+    static uint64_t last[5] = {};
+    uint64_t now[5] = {};
+    if (!TagsOf(foe, now)) {
+        Log("foetags: reading %llX's tags FAILED: off", static_cast<unsigned long long>(foe));
+        g_hasTagReady = false;
+        return;
+    }
+    char text[1200];
+    if (foe != lastFoe) {
+        List(text, sizeof(text), now);
+        Log("foetags: foe %llX has:%s", static_cast<unsigned long long>(foe), text);
+    } else {
+        uint64_t on[5], off[5];
+        bool changed = false;
+        for (int i = 0; i < 5; ++i) {
+            on[i] = now[i] & ~last[i];
+            off[i] = last[i] & ~now[i];
+            changed |= (on[i] | off[i]) != 0;
+        }
+        if (changed) {
+            char gone[600];
+            List(text, sizeof(text), on);
+            List(gone, sizeof(gone), off);
+            Log("foetags: %llX +[%s ] -[%s ]", static_cast<unsigned long long>(foe), text, gone);
+        }
+    }
+    lastFoe = foe;
+    std::memcpy(last, now, sizeof(last));
+}
+
 void Install(uintptr_t base) {
     g_base = base;
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -245,6 +322,9 @@ void Install(uintptr_t base) {
         g_stateHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kMeleeTag), &OnMeleeTag);
     }
     Log("meleetag: %s", g_stateHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
+    g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
+                                sizeof(kHasTagBytes)) == 0;
+    Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDamage), &OnDamage);
     Log("hitlog: %s", g_hook ? "ready (hit_log.txt turns it on)" : "NOT ready");
 }

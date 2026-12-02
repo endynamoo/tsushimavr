@@ -18,6 +18,8 @@ void SetOn(bool on);
 void WatchBlocks(bool on);
 // melee_tags.txt: log the reaction tag of each kind of the game's melee hits (an experiment).
 void SetStateLog(bool on);
+// With melee_tags.txt: log the last foe's behaviour tags as they change (game thread).
+void WatchTags();
 
 // record_states.txt: Jin and the last enemy he fought (the last one he hit, or that hit
 // him), 20 times a second, to state_snaps.bin in the same format ("JIN1" and "FOE1"). To

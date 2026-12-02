@@ -6,6 +6,15 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 32
+
+- **The horse call only at the mouth, and never with a grip held**: the hand must be within
+  10 cm of the mouth (was 15; calls at the 15 cm edge came in fights, the meant ones were
+  8 to 9 cm), and no call while either grip is held.
+- Enemy guard hunt: `melee_tags.txt` logs the reaction tags of the game's melee hits and
+  the last foe's behaviour tags as they change; `hit_tag.txt` takes any tag in hex.
+  Neither tag tried so far made an enemy guard (bouts 29 and 32; RE-NOTES.md).
+
 ### After bout 28
 
 - **The gallop no longer stops the horse**: clicking the left stick for the gallop tilts a
