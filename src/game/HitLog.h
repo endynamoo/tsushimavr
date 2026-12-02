@@ -16,6 +16,8 @@ void SetOn(bool on);
 // recoil.txt: hits on Jin that his guard stopped (flags 03800000, no damage) go to
 // blockhit::BlockedOnJin, logged or not.
 void WatchBlocks(bool on);
+// state_log.txt: log each change of the AI state switch +0x919F20 (an experiment).
+void SetStateLog(bool on);
 
 // record_states.txt: Jin and the last enemy he fought (the last one he hit, or that hit
 // him), 20 times a second, to state_snaps.bin in the same format ("JIN1" and "FOE1"). To

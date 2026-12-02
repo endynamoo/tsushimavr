@@ -8476,6 +8476,8 @@ void ControlThread() {
         // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
         hitlog::SetOn(GetFileAttributesW((g_dir + L"hit_log.txt").c_str()) !=
                       INVALID_FILE_ATTRIBUTES);
+        hitlog::SetStateLog(GetFileAttributesW((g_dir + L"state_log.txt").c_str()) !=
+                            INVALID_FILE_ATTRIBUTES);
         // record_states.txt: Jin and the last enemy, 20 times a second (HitLog.h).
         hitlog::SetRecording(GetFileAttributesW((g_dir + L"record_states.txt").c_str()) !=
                              INVALID_FILE_ATTRIBUTES);

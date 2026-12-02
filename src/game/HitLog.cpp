@@ -23,6 +23,16 @@ constexpr uintptr_t kDamage = 0x694080;
 constexpr uint8_t kDamageBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
                                       0x55, 0x41, 0x56, 0x48, 0x8D, 0x6C};
 constexpr uintptr_t kHeroVtable = 0x1202ED0;
+// The state switch of the object whose flags at +0x218 / +0x230 hold InfiniteBlock
+// (RE-NOTES.md "Looking for 'he guards' by name"): +0x919F20(object, state), the state at
+// +0x208. state_log.txt logs each change, to learn whose it is and which state is a guard.
+constexpr uintptr_t kStateSwitch = 0x919F20;
+constexpr uint8_t kStateSwitchBytes[12] = {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41,
+                                           0x57, 0x49, 0x8D, 0x6B, 0xC8, 0x48};
+constexpr uint32_t kEnemyVtable = 0x112DBC0;
+safetyhook::MidHook g_stateHook;
+std::atomic<bool> g_stateOn{false};
+std::atomic<int> g_stateLines{0};
 constexpr size_t kSnapBytes = 0x2000;
 // The enemy's state records go further: what says that he guards was not in his first
 // 0x2000 bytes (20 blocked X presses against 248 other moments, 2026-12-02), and the game's
@@ -180,6 +190,40 @@ void OnDamage(safetyhook::Context& ctx) {
 
 }  // namespace
 
+void OnStateSwitch(safetyhook::Context& ctx) {
+    if (!g_stateOn.load(std::memory_order_relaxed) || g_stateLines.load() > 6000) {
+        return;
+    }
+    const uintptr_t object = ctx.rcx;
+    const int32_t to = static_cast<int32_t>(ctx.rdx);
+    int32_t from = -1;
+    uint32_t flags218 = 0, flags21C = 0, flags230 = 0;
+    if (!Read(object + 0x208, &from, 4) || from == to) {
+        return;
+    }
+    Read(object + 0x218, &flags218, 4);
+    Read(object + 0x21C, &flags21C, 4);
+    Read(object + 0x230, &flags230, 4);
+    // Who owns it: the first person (hero or enemy vtable) it points at, and where.
+    char owner[64] = "no person";
+    for (uintptr_t at = 0; at < 0x400; at += 8) {
+        uintptr_t p = 0;
+        if (!Read(object + at, &p, 8) || p < 0x10000) {
+            continue;
+        }
+        const uint32_t vt = VtableOf(p);
+        if (vt == kHeroVtable || vt == kEnemyVtable) {
+            std::snprintf(owner, sizeof(owner), "%s %llX at +0x%llX", vt == kHeroVtable ? "JIN" : "enemy",
+                          static_cast<unsigned long long>(p), static_cast<unsigned long long>(at));
+            break;
+        }
+    }
+    g_stateLines.fetch_add(1);
+    Log("aistate: %llX (vt +0x%X) %d -> %d, flags218 %08X 21C %08X 230 %08X, owner %s",
+        static_cast<unsigned long long>(object), VtableOf(object), from, to, flags218, flags21C,
+        flags230, owner);
+}
+
 void Install(uintptr_t base) {
     g_base = base;
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -191,12 +235,20 @@ void Install(uintptr_t base) {
             static_cast<unsigned long long>(kDamage));
         return;
     }
+    if (std::memcmp(reinterpret_cast<const void*>(base + kStateSwitch), kStateSwitchBytes,
+                    sizeof(kStateSwitchBytes)) == 0) {
+        g_stateHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kStateSwitch),
+                                             &OnStateSwitch);
+    }
+    Log("aistate: %s", g_stateHook ? "ready (state_log.txt turns it on)" : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDamage), &OnDamage);
     Log("hitlog: %s", g_hook ? "ready (hit_log.txt turns it on)" : "NOT ready");
 }
 
 void Remove() {
     g_on.store(false);
+    g_stateOn.store(false);
+    g_stateHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);
@@ -339,6 +391,12 @@ void Sample(uintptr_t jin) {
     ++g_stateCount;
     if (g_stateCount % 20 == 0) {
         std::fflush(g_states);
+    }
+}
+
+void SetStateLog(bool on) {
+    if (g_stateOn.exchange(on) != on) {
+        Log("aistate: state changes are logged: %s", on ? "ON" : "off");
     }
 }
 
