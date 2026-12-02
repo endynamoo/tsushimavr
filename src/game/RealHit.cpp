@@ -386,11 +386,11 @@ float Meets(int point) {
 // whose guard stopped a swing just now, or after X missed him.
 constexpr ULONGLONG kGuardedMs = 1500;
 constexpr ULONGLONG kMissedMs = 4000;
-// His weapon held across the blade, near it, just now: he guards, even if it did not stop
-// the swing (bout 17: a katana 37 cm from the blade blocked X with sparks).
-constexpr float kNearGuard = 60.0f;      // cm
-constexpr float kNearGuardOff = 45.0f;   // deg from a right angle
-constexpr ULONGLONG kNearGuardMs = 500;
+// A weapon held near the blade that did not stop the swing no longer keeps X away. It came
+// from bout 17, swing 245 (a katana 37 cm away, X "blocked with sparks"), but there the
+// mod's LB for a block was down as X went in, so X did nothing (GameMove.h GuardStopsX),
+// and the sparks were his next attack meeting Jin's guard. In bout 17 it would also have
+// kept X from swing 45 (a katana 26 cm away), which the game finished.
 std::atomic<uintptr_t> g_guardedTarget{0};
 std::atomic<ULONGLONG> g_guardedAt{0};
 std::atomic<uintptr_t> g_missedTarget{0};
@@ -625,12 +625,6 @@ bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
             "angle to the swing%s",
             type, box[6] - box[2], crossing.distance, crossing.off,
             attack != 0 ? ", but it attacks" : "");
-        if (attack == 0 && crossing.distance < kNearGuard && crossing.off < kNearGuardOff &&
-            FacesFrom(target, hilt)) {
-            g_guardedTarget.store(target, std::memory_order_relaxed);
-            g_guardedAt.store(GetTickCount64() - (kGuardedMs - kNearGuardMs),
-                              std::memory_order_relaxed);  // counts for kNearGuardMs
-        }
         if (guards && attack == 0) {
             guard->type = type;
             guard->owner = target;

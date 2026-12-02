@@ -25,6 +25,12 @@ has releases.
   changed it by 150 ms ends there with the player's own hit. One that changed it and still
   does not land waits the 450 ms as before. If his action cannot be read, only the 450 ms
   counts.
+- **A weapon held near the blade no longer keeps X away** (the 60 cm, 0.5 s rule from bout
+  17). The X it came from, bout 17's swing 245, went in while the mod's LB for a block was
+  down, so it did nothing, and the sparks were the enemy's next attack meeting Jin's guard.
+  The rule would also have kept X from bout 17's swing 45, which the game finished (the
+  katana 26 cm from the blade). A guard that stops a swing still keeps X away for 1.5 s,
+  and an X that missed still keeps it away for 4 s.
 - The `finisher:` lines say whether LB was down or how long it had been up when X was chosen
   or not, when Jin's action changed after X, and why a move was handed back ("X started
   nothing in 150 ms", or "did not land in 450 ms").
