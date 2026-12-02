@@ -918,6 +918,25 @@ the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
   them apart, besides health. `+0x3DFC` (compared with 1, 2 and 3 by the damage code, set
   by `+0x69ED10` with the death time) looks like a life state, not a guard [static]. The
   records now go to 0x4000 bytes.
+- **An enemy's block makes no hit** [rec]: in bouts 14 to 19 no game X or Y that an
+  enemy blocked with sparks reached the damage function (`+0x694080`, which every applied
+  hit reaches: `+0x85A770` sends events 0x16/0x17 and calls it for every record with flags
+  in 0x9FFFFFFF). Jin's own blocks do (`03800041`, health 0 and block damage only). So an
+  enemy's block is played by his side (his AI and weapon), not by a hit, and the mod's
+  0-health hit with block damage plays his hit reaction (bout 19).
+- **Hit flag 0x02000000** comes from request bit 14 (`+0x859830(request, move)`, the move's
+  id to request `+0x10`, then record `+0x1A0`) [static]. The game's melee hit (`+0x870CE0`,
+  on the attacking weapon) sets it for a pair move: when the target's holder (`+0x9C8`) has
+  `+0x10B0` set, `+0x10B8` = the attacker and `+0x1644` = the attacker's weapon `+0x650`.
+  A holder's `+0x570` is its active weapon, and that weapon's `+0x678` is its move (type at
+  `+0x28`; the code checks for 7 and 12). Jin's blocked hits carry it (`03800041`); so do finishers.
+- **Hit flags 1 and 0x40** say the record has a health amount (`+0x94`) and a block amount
+  (`+0x98`); the damage step sets them (`+0x85103B`, `+0x851088`) [static].
+- **`+0x69DF00(person, left)`** sets his block points (`+0x1980`): it starts their refill
+  (`+0x1984`) when they are whole again, and sends event 0xB with the old and new value
+  [static]. The damage function uses it.
+- **`+0x3E84`** is his archetype (the script property "archetype", `+0xBF65E0`), set by
+  `+0x69DD50`; the damage step checks it for 0x13 [static]. Not a guard state.
 
 ## Enemies who attack (2026-12-02)
 

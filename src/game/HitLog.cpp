@@ -253,6 +253,34 @@ void Sample(uintptr_t jin) {
         static uintptr_t attackFoe = 0;
         static int lastAttack = -2;
         const int attack = Attacking(foe);
+        // His holder's active weapon and its move, and the pair move he is in (the game's
+        // melee hit +0x870CE0 reads these; a block may be one of them), as they change.
+        static uintptr_t moveFoe = 0;
+        static uint64_t lastMove = ~0ULL;
+        uintptr_t holder = 0, active = 0, move = 0, with = 0;
+        int32_t slot = -1, type = -1, pair = -1;
+        if (Read(foe + 0x9C8, &holder, sizeof(holder)) && holder) {
+            Read(holder + 0x500, &slot, sizeof(slot));
+            Read(holder + 0x10B0, &pair, sizeof(pair));
+            Read(holder + 0x10B8, &with, sizeof(with));
+            if (Read(holder + 0x570, &active, sizeof(active)) && active &&
+                Read(active + 0x678, &move, sizeof(move)) && move) {
+                Read(move + 0x28, &type, sizeof(type));
+            }
+        }
+        const uint64_t now = (static_cast<uint64_t>(static_cast<uint32_t>(type)) << 32) ^
+                             (static_cast<uint64_t>(static_cast<uint32_t>(pair)) << 16) ^ move;
+        if (foe != moveFoe || now != lastMove) {
+            if (foe == moveFoe) {
+                Log("hitlog: enemy %llX move: slot %d, weapon %llX, move %llX of type %d; pair "
+                    "%d with %llX",
+                    static_cast<unsigned long long>(foe), slot,
+                    static_cast<unsigned long long>(active), static_cast<unsigned long long>(move),
+                    type, pair, static_cast<unsigned long long>(with));
+            }
+            moveFoe = foe;
+            lastMove = now;
+        }
         if (foe != attackFoe || attack != lastAttack) {
             if (foe == attackFoe) {
                 Log("hitlog: enemy %llX attacks: %s", static_cast<unsigned long long>(foe),

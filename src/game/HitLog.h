@@ -22,7 +22,8 @@ void WatchBlocks(bool on);
 // find what says "a finisher", or "guarding", by comparing those times with the others.
 // The enemy's records are 0x4000 bytes from 2026-12-02 (bout 18 on), Jin's 0x2000: the
 // header's size says which. The log has a line when his block points change and when his
-// drawn weapon's attack starts and ends ("attacks: yes" is a moment he does not guard).
+// drawn weapon's attack starts and ends ("attacks: yes" is a moment he does not guard), and
+// when his active weapon's move or his pair move changes ("move: ..."), to find his guard.
 void SetRecording(bool on);
 void Sample(uintptr_t jin);
 

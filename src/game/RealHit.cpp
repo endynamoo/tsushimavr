@@ -37,6 +37,9 @@ constexpr Code kAmount{0x858FB0, {0x83, 0x79, 0x08, 0x01, 0x77, 0x13, 0x8B, 0x01
 // (request, amount): block damage, the hit's +0x98 (request +0xB8, flag bit 10). Its game
 // callers set it beside the amount, as above, when the value is more than 0.
 constexpr Code kBlockAmount{0x858F70, {0x83, 0x79, 0x08, 0x01, 0x77, 0x16, 0x8B, 0x01, 0x0F, 0xBA, 0xE0, 0x0B}};
+// (person, block points): the game's own setter of what is left of them (+0x1980). It tells
+// the game they changed (event 0xB), and starts their refill when they are whole again.
+constexpr Code kSetBlock{0x69DF00, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x00, 0x00}};
 constexpr Code kTags{0x859540, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
 constexpr Code kFlag{0x8597C0, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x03, 0x88, 0x51}};
 constexpr Code kSubmit{0x85A5D0, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
@@ -69,6 +72,7 @@ using SideFn = int (*)(uintptr_t object);
 using AllowedFn = bool (*)(int weapon, int target);
 using PartFn = uintptr_t (*)(uintptr_t weapon, int64_t which);
 using NewIdFn = uint32_t (*)();
+using SetBlockFn = void (*)(uintptr_t person, float left);
 
 constexpr uintptr_t kWeaponVtable = 0x11F6C90;
 constexpr uintptr_t kPersonVtable = 0x112DBC0;  // enemies and other people on foot
@@ -276,6 +280,18 @@ bool CleanUp() {
                 Function<ReleaseFn>(kRelease)(object + 0x10, g_request + slot);
             }
         }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SetBlock(uintptr_t person, float left) {
+    if (g_failed.load() || !std::isfinite(left)) {
+        return false;
+    }
+    __try {
+        Function<SetBlockFn>(kSetBlock)(person, left);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -586,10 +602,11 @@ bool Facing(uintptr_t owner, const float hilt[3], int32_t type) {
     return false;
 }
 
-// guard_break.txt: a swing that `owner`'s guard stopped wears his block points down, through
-// the game's own hit with no health damage and block damage by how hard it was (Broken.h).
-// At 0 the game breaks his guard itself; then his guard stops nothing, and a stab is the
-// game's execution.
+// guard_break.txt: a swing that `owner`'s guard stopped wears his block points down by how
+// hard it was (Broken.h), through the game's own setter and with no hit, so that he does not
+// play a hit reaction. The swing that leaves less than kBreakBelow is a hit with no health
+// damage and enough block damage for the game's own guard break; then his guard stops
+// nothing, and a stab is the game's execution.
 void WearGuard(const Hit& hit, uintptr_t owner, int point) {
     if (owner != hit.target) {
         Log("guard: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
@@ -610,22 +627,30 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
             since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
         return;
     }
-    Hit worn = hit;
-    worn.id = Function<NewIdFn>(kNewId)();
-    worn.amount = 0.0f;
-    worn.block = wear;
-    if (!MakeHit(worn)) {
+    const bool breaks = broken::Breaks(was, wear);
+    if (breaks) {
+        Hit worn = hit;
+        worn.id = Function<NewIdFn>(kNewId)();
+        worn.amount = 0.0f;
+        worn.block = broken::BreakingBlock(was, wear);
+        if (!MakeHit(worn)) {
+            return;
+        }
+    } else if (!SetBlock(hit.target, broken::Left(was, wear))) {
+        Log("guard: swing %u could not set the block points of %llX", g_swing.number(),
+            static_cast<unsigned long long>(hit.target));
         return;
     }
     g_worn = hit.target;
     g_wornSwing = g_swing.number();
     g_wornFrom = was.left;
-    g_wornExpected = broken::Left(was, wear);
+    g_wornExpected = broken::Left(was, breaks ? broken::BreakingBlock(was, wear) : wear);
     g_wornTick = GetTickCount64();
-    Log("guard: swing %u at %llX: %.1f block damage (%s at %.0f cm/s%s), %.2f of %.2f left",
+    Log("guard: swing %u at %llX: %.1f block damage (%s at %.0f cm/s%s), %.2f of %.2f left: %s",
         g_swing.number(), static_cast<unsigned long long>(hit.target), wear,
         thrust ? "a thrust" : "a cut", speed, g_twoHands ? ", both hands" : "", was.left,
-        was.most);
+        was.most,
+        breaks ? "BREAKS it, a hit with the rest as block damage" : "worn, no hit");
 }
 
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
@@ -894,7 +919,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback) {
 void Install(uintptr_t base) {
     g_base = base;
     for (const Code* code :
-         {&kSetup, &kTarget, &kWeapon, &kPlace, &kAmount, &kBlockAmount, &kTags, &kFlag,
+         {&kSetup, &kTarget, &kWeapon, &kPlace, &kAmount, &kBlockAmount, &kSetBlock, &kTags, &kFlag,
           &kSubmit, &kRelease, &kFreeTags, &kSideOfTarget, &kSideOfWeapon, &kAllowed, &kPart, &kNewId, &kWindow}) {
         if (std::memcmp(reinterpret_cast<const void*>(base + code->offset), code->bytes,
                         sizeof(code->bytes)) != 0) {

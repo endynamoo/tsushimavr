@@ -48,19 +48,23 @@ inline bool IsBroken(const Guard& guard) {
            guard.left <= kEmpty && std::isfinite(guard.health) && guard.health > 0.0f;
 }
 
-// guard_break.txt: a swing that his shield or weapon stops wears his block points down,
-// through the game's own hit with no health damage and this much block damage (hit
-// +0x98, set by +0x858F70 on the request), as the game's blocked attacks do. The game's
-// heavy attacks take 18.75 to 31.25 of them, and the one that broke a guard 62.5; enemies
-// have 25 to 100. So a slow blow takes kWearLeast and a hard one kWearMost: two hard
-// swings break a 37.5 guard, about four a 100 one. A stab drives more into it, and so do
-// both hands on the hilt.
+// guard_break.txt: a swing that his shield or weapon stops wears his block points down.
+// The game's heavy attacks take 18.75 to 31.25 of them, and the one that broke a guard
+// 62.5; enemies have 25 to 100. So a slow blow takes kWearLeast and a hard one kWearMost:
+// two hard swings break a 37.5 guard (bout 19: one at 35 left 2.5, one short), about four a
+// 100 one. A stab drives a little more into it, and so do both hands on the hilt.
+//
+// A swing that only wears the guard sets his block points through the game's own setter
+// (+0x69DF00), with no hit: a hit with no health damage still played his hit reaction (bout
+// 19), not a block. The swing that leaves less than kBreakBelow is a hit with block damage
+// enough for the game's own guard-break branch (BreakingBlock).
 inline constexpr float kWearSlow = 1000.0f;  // cm/s where the blade meets, and slower
 inline constexpr float kWearFast = 4000.0f;  // and faster
 inline constexpr float kWearLeast = 10.0f;
-inline constexpr float kWearMost = 35.0f;
-inline constexpr float kWearThrust = 1.5f;
+inline constexpr float kWearMost = 25.0f;
+inline constexpr float kWearThrust = 1.25f;
 inline constexpr float kWearTwoHands = 1.25f;
+inline constexpr float kBreakBelow = 5.0f;  // block points: less than this left breaks it
 
 // Block damage for a swing that his guard stopped, or 0. `meant`: as fast as a hit the
 // player meant (Swing.h); a touch wears nothing.
@@ -87,6 +91,19 @@ inline float Left(const Guard& guard, float wear) {
     }
     const float left = guard.left - (wear > 0.0f ? wear : 0.0f);
     return left > 0.0f ? (left < guard.most ? left : guard.most) : 0.0f;
+}
+
+// Whether this wear breaks his guard: it leaves less than kBreakBelow of a guard he has.
+inline bool Breaks(const Guard& guard, float wear) {
+    return guard.most > 0.0f && guard.left > kEmpty && std::isfinite(wear) && wear > 0.0f &&
+           Left(guard, wear) < kBreakBelow;
+}
+
+// The block damage of the hit that breaks it: at least what is left, as the game's guard
+// break wants (+0x8549C7), and at least the wear.
+inline float BreakingBlock(const Guard& guard, float wear) {
+    const float enough = guard.left + kBreakBelow;
+    return wear > enough ? wear : enough;
 }
 
 }  // namespace tsv::broken

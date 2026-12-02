@@ -270,6 +270,14 @@ Not tested in the game yet: both are off unless their file is in the game folder
   the execution. The log says "guard: swing N at X: D block damage", then "wore his
   guard from A to B of M" and "his guard is BROKEN", or that the game took none.
   `HitBlockAmount` is in the signatures.
+- **A worn guard no longer plays a hit reaction** (`guard_break.txt`, bout 19: a 0-health
+  hit with 35 block damage made a shield bearer flinch as if hit). A swing his guard stops
+  now sets his block points through the game's own setter (`+0x69DF00`, `SetBlockPoints` in
+  the signatures), with no hit. Only the swing that leaves less than 5 is a hit, with block
+  damage of at least what is left, for the game's own guard-break branch. Wear is now 10 to
+  25 (a stab 1.25 times), so two hard cuts break a 37.5 guard and four a 100 one.
+  `record_states.txt` also logs his active weapon's move and his pair move as they change,
+  to find his guard.
 - **A guard stops only what comes from in front of him**: an enemy's shield or weapon
   stops a swing, and counts as guarding against the finisher's X, only when the blade's
   hilt is within 100 degrees of where he faces (the first row of his matrix, `+0x150`,

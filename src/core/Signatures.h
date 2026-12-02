@@ -90,6 +90,7 @@ inline constexpr Signature kSignatures[] = {
     {"HitPlace", 0x859730, "8B 41 08 FF C0 83 F8 01 77 ?? 41 0F 10 01", 0, Resolve::Direct, 0, 0},
     {"HitAmount", 0x858FB0, "83 79 08 01 77 ?? 8B 01 84 C0 78 ??", 0, Resolve::Direct, 0, 0},
     {"HitBlockAmount", 0x858F70, "83 79 08 01 77 ?? 8B 01 0F BA E0 0B", 0, Resolve::Direct, 0, 0},
+    {"SetBlockPoints", 0x69DF00, "48 89 5C 24 08 57 48 81 EC D0 00 00 00 0F 29 B4 24 C0 00 00 00", 0, Resolve::Direct, 0, 0},
     {"HitTags", 0x859540, "48 89 74 24 10 57 48 83 EC 20 83 79 08 01", 0, Resolve::Direct, 0, 0},
     {"HitFlag", 0x8597C0, "8B 41 08 FF C0 83 F8 01 77 ?? 88 51 0C", 0, Resolve::Direct, 0, 0},
     {"HitSubmit", 0x85A5D0, "48 89 74 24 10 57 48 83 EC 20 83 79 08 00 8B F2", 0, Resolve::Direct, 0, 0},
