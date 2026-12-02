@@ -730,6 +730,100 @@ void TestCombatPace() {
         pace.Update(step, dt, kNan, true, true);
         Check("pace: not a number changes nothing", pace.scale() == 1.0f);
     }
+    // 2026-12-02: the game's own steps jump from frame to frame. Judged by the frame, each
+    // jump set the stretch back to 1, and in two fights it never got past 1.25.
+    {
+        Pace pace;
+        const float game = 1.0f / 120.0f;
+        double moved = 0.0, time = 0.0;
+        for (int i = 0; i < 480; ++i) {
+            float step[2] = {(i % 2 ? 300.0f : 0.0f) * game, 0.0f};  // every other frame
+            pace.Update(step, game, 1.0f, true, true);
+            if (i >= 240) {
+                moved += step[0];
+                time += game;
+            }
+        }
+        Check("pace: moved only every other frame, still 4.5 m/s",
+              std::fabs(moved / time - 450.0) < 15.0);
+    }
+    {
+        // Backing away at 150 cm/s, with the frames' times uneven (single frames of 273
+        // and 103 cm/s by the clock), a frame without a move and one that catches up.
+        Pace pace;
+        const float game = 1.0f / 120.0f;
+        const float times[10] = {1.0f, 1.0f, 0.55f, 1.45f, 1.0f, 1.0f, 1.0f, 0.6f, 1.4f, 1.0f};
+        const float moves[10] = {1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 2.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        double moved = 0.0, time = 0.0;
+        bool kept = true;
+        for (int i = 0; i < 600; ++i) {
+            float step[2] = {0.0f, -150.0f * game * moves[i % 10]};
+            pace.Update(step, game * times[i % 10], 1.0f, true, true);
+            if (i >= 300) {
+                moved -= step[1];
+                time += game * times[i % 10];
+                kept = kept && pace.scale() > 2.5f;
+            }
+        }
+        Check("pace: uneven frames keep the stretch", kept);
+        Check("pace: uneven frames, still 4.5 m/s", std::fabs(moved / time - 450.0) < 15.0);
+    }
+    {
+        Pace pace;
+        double moved = 0.0, time = 0.0;
+        for (int i = 0; i < 240; ++i) {
+            const float half = 75.0f * dt;  // the frame's move, in two updates
+            float a[2] = {half, 0.0f}, b[2] = {half, 0.0f};
+            pace.Update(a, dt - 0.00001f, 1.0f, true, true);
+            pace.Update(b, 0.00001f, 1.0f, true, true);
+            if (i >= 120) {
+                moved += a[0] + b[0];
+                time += dt;
+            }
+        }
+        Check("pace: two updates in a frame are one frame's move",
+              std::fabs(moved / time - 450.0) < 15.0);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        bool alone = true;
+        for (int i = 0; i < 30; ++i) {
+            step[0] = 700.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+            alone = alone && std::fabs(step[0] / dt - 700.0f) < 0.5f;
+        }
+        Check("pace: a whole dodge from a stretched walk is left alone", alone);
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: after it, the stretch comes back", std::fabs(step[0] / dt - 450.0f) < 5.0f);
+    }
+    {
+        Pace pace;
+        float step[2] = {2000.0f, 0.0f};
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: a jump of the game's (a load) is left alone", step[0] == 2000.0f &&
+                                                                    pace.speed() == 0.0f);
+    }
+    {
+        const float jin[2] = {0.0f, 0.0f}, near[2] = {800.0f, 600.0f}, far[2] = {2000.0f, 0.0f};
+        const float bad[2] = {kNan, 0.0f};
+        Check("fight: an enemy 10 m away who attacked 2 s ago", FoeNear(2.0f, jin, near));
+        Check("fight: not 9 s later", !FoeNear(9.0f, jin, near));
+        Check("fight: not 20 m away", !FoeNear(1.0f, jin, far));
+        Check("fight: not a number is no fight", !FoeNear(kNan, jin, near) &&
+                                                    !FoeNear(1.0f, jin, bad) &&
+                                                    !FoeNear(-1.0f, jin, near));
+    }
     {
         const float jin[2] = {0.0f, 0.0f}, foe[2] = {300.0f, 0.0f};
         float j[2], f[2];

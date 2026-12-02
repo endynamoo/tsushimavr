@@ -38,6 +38,8 @@ std::atomic<bool> g_free{false};
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
 std::atomic<float> g_foeAdd[2] = {};      // his share of the pull, for his next turn
+std::atomic<uintptr_t> g_fighter{0};      // the last enemy who attacked or was hit
+std::atomic<ULONGLONG> g_fighterTick{0};
 
 std::mutex g_lock;  // everything below
 roomfollow::Mover g_mover;
@@ -65,8 +67,48 @@ uint8_t ReadByte(uintptr_t address) {
 }
 
 combatpace::Pace g_pace;  // under g_lock
-float g_paceLogged = 1.0f;
-ULONGLONG g_paceLogTick = 0;
+
+// What the pace saw in the last second, for its log line (under g_lock).
+struct PaceSeen {
+    int updates = 0;
+    int twice = 0;     // a second update within kShortest
+    int flag = 0;      // the game's fight flag set
+    int foe = 0;       // an enemy near who attacked or was hit
+    int free = 0;
+    int pushed = 0;    // the stick at least kLeastStick
+    int stretched = 0;
+    int fast = 0;      // the game's own speed at kFastest or more
+    int still = 0;     // under kSlowest
+    float stick = 0.0f;
+    float game = 0.0f;  // cm, the game's own moves
+    float moved = 0.0f; // cm, after the stretch
+    float time = 0.0f;  // s
+    float most = 1.0f;  // the largest scale
+    uint8_t flags = 0;  // the flag's byte, last
+};
+PaceSeen g_seen;
+ULONGLONG g_seenTick = 0;
+
+void LogPace(ULONGLONG tick) {
+    if (g_seenTick == 0) {
+        g_seenTick = tick;
+    }
+    if (tick - g_seenTick < 1000) {
+        return;
+    }
+    g_seenTick = tick;
+    const PaceSeen s = g_seen;
+    g_seen = {};
+    if (s.pushed == 0 || s.free == 0 || s.updates == 0 || !(s.time > 0.0f)) {
+        return;  // only while the player walks him on foot
+    }
+    Log("pace: %d updates (%d twice in a frame); fight flag in %d (byte %02X), enemy near "
+        "in %d, on foot in %d, stick in %d (%.2f on average); the game %.0f cm/s (%d "
+        "standing, %d fast), stretched in %d, up to %.1f times; so %.0f cm/s",
+        s.updates, s.twice, s.flag, s.flags, s.foe, s.free, s.pushed,
+        s.stick / static_cast<float>(s.updates), s.game / s.time, s.still, s.fast,
+        s.stretched, s.most, s.moved / s.time);
+}
 
 void OnFoe(SafetyHookContext& ctx) {
     g_foeSeenTick.store(GetTickCount64(), std::memory_order_relaxed);
@@ -115,16 +157,39 @@ void OnCopy(SafetyHookContext& ctx) {
     const float game[2] = {step[0], step[1]};
     if (g_paceOn.load(std::memory_order_relaxed)) {
         const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
-        const bool combat = (ReadByte(ctx.rbx + kCombatFlags) & kInCombat) != 0;
-        const float scale =
-            g_pace.Update(step, dt, stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f,
-                          combat, g_free.load(std::memory_order_relaxed));
-        if (std::fabs(scale - g_paceLogged) > 0.25f && tick - g_paceLogTick >= 500) {
-            g_paceLogged = scale;
-            g_paceLogTick = tick;
-            Log("pace: the game walks him at %.0f cm/s; %.1f times that",
-                dt > 0.0f ? std::sqrt(game[0] * game[0] + game[1] * game[1]) / dt : 0.0f, scale);
+        const float stick = stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f;
+        const uint8_t flags = ReadByte(ctx.rbx + kCombatFlags);
+        const bool flag = (flags & kInCombat) != 0;
+        bool foeNear = false;
+        const uintptr_t fighter = g_fighter.load(std::memory_order_relaxed);
+        float fighterPlace[2];
+        if (!flag && fighter && ReadPlace(fighter, fighterPlace)) {
+            const ULONGLONG at = g_fighterTick.load(std::memory_order_relaxed);
+            foeNear = combatpace::FoeNear(static_cast<float>(tick - at) / 1000.0f, now,
+                                          fighterPlace);
         }
+        const bool free = g_free.load(std::memory_order_relaxed);
+        const float scale = g_pace.Update(step, dt, stick, flag || foeNear, free);
+        const float gameLength = std::sqrt(game[0] * game[0] + game[1] * game[1]);
+        PaceSeen& s = g_seen;
+        ++s.updates;
+        s.twice += dt > 0.0f && dt < combatpace::kShortest ? 1 : 0;
+        s.flag += flag ? 1 : 0;
+        s.foe += foeNear ? 1 : 0;
+        s.free += free ? 1 : 0;
+        s.pushed += stick >= combatpace::kLeastStick ? 1 : 0;
+        s.stretched += scale > 1.05f ? 1 : 0;
+        s.fast += g_pace.speed() >= combatpace::kFastest ? 1 : 0;
+        s.still += g_pace.speed() < combatpace::kSlowest ? 1 : 0;
+        s.stick += std::isfinite(stick) ? stick : 0.0f;
+        if (dt > 0.0f && dt <= 0.25f && std::isfinite(gameLength)) {
+            s.game += gameLength;
+            s.moved += gameLength * scale;
+            s.time += dt;
+        }
+        s.most = std::fmax(s.most, scale);
+        s.flags = flags;
+        LogPace(tick);
     }
     g_mover.Update(now, next, fresh ? g_left : none, dt, add);
     add[0] += step[0] - game[0];
@@ -176,6 +241,13 @@ void SetPace(bool on) {
 void SetStick(float amount) {
     g_stick.store(amount, std::memory_order_relaxed);
     g_stickTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void NoteFoe(uintptr_t person) {
+    if (person && person != g_jin.load(std::memory_order_relaxed)) {
+        g_fighter.store(person, std::memory_order_relaxed);
+        g_fighterTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
 }
 
 void SetScene(bool free, uintptr_t finishing) {

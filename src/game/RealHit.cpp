@@ -16,6 +16,7 @@
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
+#include "game/RoomMove.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
 
@@ -164,8 +165,15 @@ uintptr_t FindKatana(uintptr_t jin) {
 void OnWindow(SafetyHookContext& ctx) {
     // Enemies' weapons come here too. Whose it is, is checked again for each hit.
     const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
-    blockhit::WindowChanged(ctx.rcx, (ctx.rdx & 0xFF) != 0);
-    if (jin && OwnerOfWeapon(ctx.rcx) == jin &&
+    const bool open = (ctx.rdx & 0xFF) != 0;
+    blockhit::WindowChanged(ctx.rcx, open);
+    const uintptr_t owner = OwnerOfWeapon(ctx.rcx);
+    uintptr_t vtable = 0;
+    if (open && jin && owner && owner != jin && ReadValue(owner, &vtable) &&
+        vtable == g_base + kPersonVtable) {
+        roommove::NoteFoe(owner);  // somebody attacks: a fight, for Jin's pace
+    }
+    if (jin && owner == jin &&
         g_seen.exchange(ctx.rcx, std::memory_order_relaxed) != ctx.rcx) {
         Log("real hit: Jin's weapon is %llX", static_cast<unsigned long long>(ctx.rcx));
     }
@@ -612,6 +620,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_attackId = Function<NewIdFn>(kNewId)();
     }
     hit.id = g_attackId;
+    roommove::NoteFoe(target);
     g_followed = target;
     g_before = Health(target);
     g_followTick = GetTickCount64();

@@ -133,6 +133,16 @@ Not tested in the game yet: both are off unless their file is in the game folder
   about 1.5 m/s. While its combat flag (Jin `+0x5AC` bit `0x20`) is set and he is on foot,
   his own slow steps are made longer, up to 4.5 m/s with the stick all the way, eased in
   and out. Runs, dodges and lunges are left alone (`CombatPace.h`).
+  In two of the six logged sessions with fights, it never took hold (130 to 210 cm/s with
+  the stick all the way, and no stretch over 1.25), and in the others it kept dropping
+  back to nothing: the game's speed was judged from one frame, and single frames of 0 to
+  19 or 305 to 471 cm/s each set the stretch back to 1. The speed is now judged over about
+  0.1 s; a single step that is much longer than his speed so far (a dodge's start) is
+  only left as it is, and a second update in one frame counts as part of that frame.
+  An enemy within 15 m who attacked, or whom Jin hit, in the last 8 s also counts as a
+  fight where the game's flag is not set. The log has a `pace:` line once a second while
+  he is walked on foot: updates (and second ones in a frame), the flag's byte, the enemy
+  fallback, the stick, the game's own speed, how much of it was stretched, and the result.
 - **Finishers pull the two together**: in a finisher, Jin and the enemy float toward each
   other until they are 110 cm apart, through the hook that moves Jin (`RoomMove.cpp`). If
   the enemy does not go through that hook, Jin goes all the way. `first_person_cameras.txt`

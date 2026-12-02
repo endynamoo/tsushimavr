@@ -8,10 +8,18 @@
 //
 // Pace (combat_pace.txt): near enemies the game puts Jin in its combat stance and walks him
 // at about 1.5 m/s (2026-12-02: 130 to 210 cm/s with the stick pushed all the way). In VR
-// the player wants his own pace there. While the game's combat flag is set, a slow step
+// the player wants his own pace there. While he is in a fight (FoeNear), a slow step
 // of the game's own is made longer, up to kPace times how far the stick is pushed. Its
-// direction is the game's, so walls, slopes and the strafe stay his. Faster steps (a run,
+// direction is the game's, so walls, slopes and the strafe stay his. Faster moves (a run,
 // a dodge, a lunge) are left alone.
+//
+// The game's speed is judged over about a tenth of a second, not from one frame: its
+// steps jump from frame to frame (2026-12-02, walking at 150 cm/s: single frames of 0, 9
+// and 16 cm/s, and of 305 to 471). Judged by the frame, each of those had set the stretch
+// back to nothing, to ease in again, and a game that moves him only every other frame
+// would never have been stretched at all. Now a single step that is far faster than his
+// speed is only left as it is, and a second update in the same frame counts toward the
+// speed by its move.
 //
 // Pull (finishers.txt): in a finisher the two float toward each other until they meet.
 namespace tsv::combatpace {
@@ -22,27 +30,50 @@ inline constexpr float kFastest = 300.0f;   // cm/s: faster is the game's own mo
 inline constexpr float kMostScale = 3.0f;
 inline constexpr float kEase = 0.15f;       // s, both ways
 inline constexpr float kLeastStick = 0.2f;
+inline constexpr float kWindow = 0.1f;      // s, over which the game's speed is judged
+inline constexpr float kShortest = 0.004f;  // s: a shorter gap is a second update in a frame
+inline constexpr float kWarp = 100.0f;      // cm in one update: the game placed him
+inline constexpr float kJump = 2.5f;        // a step this much faster than his speed: his own
 
 class Pace {
 public:
-    // `step`: the game's own move this frame, cm (X and Y); changed in place. `combat`:
-    // the game's flag. `free`: on foot, not in a finisher or another scripted move.
-    // Returns the scale it used.
+    // `step`: the game's own move this update, cm (X and Y); changed in place. `dt`: the
+    // time since the last update. `combat`: in a fight. `free`: on foot, not in a finisher
+    // or another scripted move. Returns the scale it used for this step.
     float Update(float step[2], float dt, float stick, bool combat, bool free) {
-        if (!(dt > 0.0f) || dt > 0.25f) {
-            scale_ = 1.0f;
+        if (!(dt > 0.0f) || dt > 0.25f) {  // a new Jin, a pause or a load
+            Reset();
             return 1.0f;
         }
         const float length = std::sqrt(step[0] * step[0] + step[1] * step[1]);
-        const float speed = length / dt;
-        const bool slow = std::isfinite(speed) && speed >= kSlowest && speed < kFastest;
-        float want = 1.0f;
-        if (combat && free && slow && std::isfinite(stick) && stick >= kLeastStick) {
-            want = std::clamp(kPace * std::min(stick, 1.0f) / speed, 1.0f, kMostScale);
+        if (!std::isfinite(length) || length > kWarp) {
+            Reset();
+            return 1.0f;
         }
-        scale_ += (want - scale_) * (1.0f - std::exp(-dt / kEase));
-        if (!slow) {
-            scale_ = 1.0f;  // never stretch the game's own fast moves, even while easing
+        const float before = speed_;
+        const float keep = std::exp(-dt / kWindow);
+        moved_ = moved_ * keep + length;
+        time_ = time_ * keep + dt;
+        speed_ = time_ > 1e-4f ? moved_ / time_ : 0.0f;
+        const bool slow = speed_ >= kSlowest && speed_ < kFastest;
+        want_ = 1.0f;
+        if (combat && free && slow && std::isfinite(stick) && stick >= kLeastStick) {
+            want_ = std::clamp(kPace * std::min(stick, 1.0f) / speed_, 1.0f, kMostScale);
+        }
+        if (speed_ >= kFastest) {
+            scale_ = 1.0f;  // the game's own run, dodge or lunge: never stretched
+        } else {
+            scale_ += (want_ - scale_) * (1.0f - std::exp(-dt / kEase));
+        }
+        // A step that is long by itself and well above his speed so far (the start of a
+        // dodge or a lunge, before the speed above has caught up) is the game's own too.
+        // It is measured against the usual time between updates, so a short gap with an
+        // ordinary step is not one, and neither are steps that only take turns with
+        // smaller ones (0 and 300 cm/s at 150).
+        gap_ = gap_ > 0.0f ? gap_ + (dt - gap_) * 0.1f : dt;
+        const float own = length / std::max(gap_, kShortest);
+        if (own >= kFastest && own > kJump * before) {
+            return 1.0f;
         }
         step[0] *= scale_;
         step[1] *= scale_;
@@ -50,10 +81,37 @@ public:
     }
 
     float scale() const { return scale_; }
+    float want() const { return want_; }
+    float speed() const { return speed_; }  // the game's own, cm/s, over about kWindow
 
 private:
+    void Reset() {
+        scale_ = want_ = 1.0f;
+        moved_ = time_ = speed_ = gap_ = 0.0f;
+    }
+
     float scale_ = 1.0f;
+    float want_ = 1.0f;
+    float moved_ = 0.0f;  // cm, fading over kWindow
+    float time_ = 0.0f;   // s, the same
+    float speed_ = 0.0f;
+    float gap_ = 0.0f;    // s, the usual time between updates
 };
+
+// In a fight: the game's flag, or an enemy that attacked or was hit within kFightHold, no
+// further than kFightReach (cm) away. The flag is the game's sign; the rest keeps the pace
+// where the flag is not set, if it is not (the log tells which one it was).
+inline constexpr float kFightHold = 8.0f;
+inline constexpr float kFightReach = 1500.0f;
+
+inline bool FoeNear(float since, const float jin[2], const float foe[2]) {
+    if (!(since >= 0.0f && since <= kFightHold)) {
+        return false;
+    }
+    const float dx = foe[0] - jin[0], dy = foe[1] - jin[1];
+    const float apart = std::sqrt(dx * dx + dy * dy);
+    return std::isfinite(apart) && apart <= kFightReach;
+}
 
 inline constexpr float kContact = 110.0f;   // cm between them: they meet there
 inline constexpr float kPullTime = 0.12f;   // s, how fast the gap closes

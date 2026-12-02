@@ -21,6 +21,9 @@ void SetJin(uintptr_t pawn);
 void SetPace(bool on);
 // How far the move stick is pushed, 0 to 1. Without a new one, it is 0 after 0.1 s.
 void SetStick(float amount);
+// A person who has just attacked, or been hit by Jin. Within 15 m and 8 s, Jin is in a
+// fight for the pace even if the game's flag is not set (combatpace::FoeNear).
+void NoteFoe(uintptr_t person);
 // `free`: on foot, and not climbing, rolling or in a finisher. `finishing`: the enemy in a
 // finisher, or 0; the two float together until they meet.
 void SetScene(bool free, uintptr_t finishing);
