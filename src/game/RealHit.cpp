@@ -273,7 +273,9 @@ bool MayHit(uintptr_t weapon, uintptr_t target, bool* may) {
 }
 
 bool ReactingToJin(uintptr_t foe);
+bool SoloReactingNow(uintptr_t foe);
 extern std::atomic<bool> g_pairOn;
+extern std::atomic<bool> g_soloOn;
 
 bool Ask(const Hit& hit) {
     __try {
@@ -297,7 +299,8 @@ bool Ask(const Hit& hit) {
         }
         Function<FlagFn>(kFlag)(g_request, true);
         int kind = g_hitKind.load(std::memory_order_relaxed);
-        if (kind < 0 && g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(hit.target)) {
+        if (kind < 0 && ((g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(hit.target)) ||
+                         (g_soloOn.load(std::memory_order_relaxed) && SoloReactingNow(hit.target)))) {
             kind = 9;  // Blocked: the script cancels it, as for X
         }
         if (kind >= 0) {
@@ -576,6 +579,145 @@ bool PlayReaction(uintptr_t foe, uintptr_t jin) {
     return animation != 0;
 }
 
+// react_solo.txt (static, bout 51): an enemy's melee AI fires its reactions to an incoming
+// attack with +0xA7ABE0(node, his gadget, ability key, target spec), which goes on to
+// +0x872EB0(gadget, {keys, count}*, 1, 0x75, target spec, -1) -> +0xB12140. Logged and kept
+// per class (+0x3E84) with the type of the gadget; replayed on VR swings.
+using SoloFn = void (*)(uintptr_t gadget, const void* keys, bool now, int reason, uintptr_t spec,
+                        int extra);
+constexpr Code kSoloFire{0xA7ABE0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+constexpr Code kSolo{0x872EB0, {0x48, 0x83, 0xEC, 0x48, 0x4C, 0x8B, 0x91, 0xA8, 0x05, 0x00, 0x00, 0x45}};
+struct SoloKey {
+    int archetype = -1;
+    int gadgetType = -1;
+    uint64_t key = 0;
+    uint64_t tick = 0;
+};
+constexpr int kSoloKeys = 32;
+SoloKey g_soloKeys[kSoloKeys];
+std::mutex g_soloMutex;
+std::atomic<bool> g_soloOn{false};
+std::atomic<bool> g_soloReady{false};
+safetyhook::MidHook g_soloHook;
+constexpr int kReacting = 8;
+std::atomic<uintptr_t> g_reactingFoe[kReacting];
+std::atomic<uint64_t> g_reactingTick[kReacting];
+std::atomic<uint32_t> g_reactingNext{0};
+
+void OnSoloFire(SafetyHookContext& ctx) {
+    uintptr_t person = 0, vt = 0;
+    int archetype = -1, type = -1;
+    if (!ReadValue(ctx.rcx + 0x38, &person) || !ReadValue(person, &vt) ||
+        vt != g_base + kPersonVtable || !ReadValue(person + 0x3E84, &archetype) ||
+        !TypeOf(ctx.rdx, &type)) {
+        return;
+    }
+    const uint64_t key = ctx.r8;
+    {
+        std::lock_guard lock(g_soloMutex);
+        SoloKey* slot = &g_soloKeys[0];
+        for (SoloKey& k : g_soloKeys) {
+            if (k.archetype == archetype && k.key == key) {
+                slot = &k;
+                break;
+            }
+            if (k.tick < slot->tick) {
+                slot = &k;
+            }
+        }
+        *slot = {archetype, type, key, GetTickCount64()};
+    }
+    static int logged = 0;
+    if (logged++ < 200) {
+        Log("guard: solo: class %d (%llX) fires reaction %016llX on his gadget type %d, spec %llX",
+            archetype, static_cast<unsigned long long>(person), static_cast<unsigned long long>(key),
+            type, static_cast<unsigned long long>(ctx.r9));
+    }
+}
+
+uintptr_t GadgetOfType(uintptr_t person, int wanted) {
+    uintptr_t holder = 0, items = 0;
+    int32_t count = 0;
+    if (!ReadValue(person + kHolder, &holder) || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems) {
+        return 0;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0, vt = 0;
+        int32_t type = -1;
+        if (ReadValue(items + i * sizeof(item), &item) && ReadValue(item, &vt) &&
+            vt == g_base + kWeaponVtable && TypeOf(item, &type) && type == wanted) {
+            return item;
+        }
+    }
+    return 0;
+}
+
+void CallSolo(uintptr_t gadget, uint64_t key) {
+    struct {
+        const uint64_t* keys;
+        int64_t count;
+    } list{&key, 1};
+    __try {
+        Function<SoloFn>(kSolo)(gadget, &list, true, 0x75, 0, -1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+    }
+}
+
+bool SoloReactingNow(uintptr_t foe) {
+    const uint64_t now = GetTickCount64();
+    for (int i = 0; i < kReacting; ++i) {
+        if (g_reactingFoe[i].load(std::memory_order_relaxed) == foe &&
+            now - g_reactingTick[i].load(std::memory_order_relaxed) < 1200) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void PlaySolo(uintptr_t foe) {
+    if (!g_soloOn.load(std::memory_order_relaxed) || !g_soloReady.load(std::memory_order_relaxed)) {
+        return;
+    }
+    int archetype = -1, dead = 1;
+    if (!ReadValue(foe + 0x3E84, &archetype) || !ReadValue(foe + 0x3DFC, &dead) || dead != 0) {
+        return;
+    }
+    SoloKey use;
+    {
+        std::lock_guard lock(g_soloMutex);
+        for (const SoloKey& k : g_soloKeys) {
+            if (k.tick && k.archetype == archetype && k.tick > use.tick) {
+                use = k;
+            }
+        }
+    }
+    static int logged = 0;
+    if (!use.tick) {
+        if (logged++ < 60) {
+            Log("guard: solo: no reaction of class %d seen yet (fight one with X first)", archetype);
+        }
+        return;
+    }
+    const uintptr_t gadget = GadgetOfType(foe, use.gadgetType);
+    if (!gadget) {
+        if (logged++ < 60) {
+            Log("guard: solo: %llX (class %d) has no gadget of type %d",
+                static_cast<unsigned long long>(foe), archetype, use.gadgetType);
+        }
+        return;
+    }
+    CallSolo(gadget, use.key);
+    const uint32_t i = g_reactingNext.fetch_add(1) % kReacting;
+    g_reactingFoe[i].store(foe, std::memory_order_relaxed);
+    g_reactingTick[i].store(GetTickCount64(), std::memory_order_relaxed);
+    if (logged++ < 60) {
+        Log("guard: solo: %llX (class %d) told to play reaction %016llX",
+            static_cast<unsigned long long>(foe), archetype, static_cast<unsigned long long>(use.key));
+    }
+}
+
 // Tell one enemy that Jin's swing is coming at him.
 void Warn(uintptr_t foe, uintptr_t jin, int kind) {
     uintptr_t holder = 0;
@@ -628,7 +770,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     const bool started = active && !g_wasActive;
     g_wasActive = active;
     static uint64_t lastWarn = 0;
-    if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed)) ||
+    if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed) &&
+         !g_soloOn.load(std::memory_order_relaxed)) ||
         !active || (!started && now - lastWarn < kWarnEveryMs)) {
         return;
     }
@@ -658,6 +801,7 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
                             (d[0] * look[0] + d[1] * look[1]) / flat >= kConeCos;
         if (cm < kAimReach && inCone && started) {
             PlayReaction(foe, jin);
+            PlaySolo(foe);
         }
         if (cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
@@ -1472,6 +1616,16 @@ void Install(uintptr_t base) {
     Log("guard: the game's incoming-attack test: %s", g_dodgeReady.load() ? "ready" : "NOT ready");
     g_pairReady.store(std::memcmp(reinterpret_cast<const void*>(base + kPair.offset), kPair.bytes,
                                   sizeof(kPair.bytes)) == 0);
+    if (std::memcmp(reinterpret_cast<const void*>(base + kSolo.offset), kSolo.bytes,
+                    sizeof(kSolo.bytes)) == 0 &&
+        std::memcmp(reinterpret_cast<const void*>(base + kSoloFire.offset), kSoloFire.bytes,
+                    sizeof(kSoloFire.bytes)) == 0) {
+        g_soloHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSoloFire.offset),
+                                            &OnSoloFire);
+    }
+    g_soloReady.store(static_cast<bool>(g_soloHook));
+    Log("guard: solo reactions: %s", g_soloReady.load() ? "ready (react_solo.txt fires them)"
+                                                        : "NOT ready");
     Log("guard: pair reactions: %s", g_pairReady.load() ? "ready (pair_react.txt turns them on)"
                                                         : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
@@ -1491,6 +1645,7 @@ void Install(uintptr_t base) {
 void Remove() {
     g_ready.store(false);
     g_hook = {};
+    g_soloHook = {};
 }
 
 void SetOn(bool on) {
@@ -1502,6 +1657,12 @@ void SetOn(bool on) {
 void SetAimTarget(bool on) {
     if (g_aimOn.exchange(on) != on) {
         Log("guard: aim_target.txt: VR swings set Jin's attack target: %s", on ? "ON" : "off");
+    }
+}
+
+void SetSoloReact(bool on) {
+    if (g_soloOn.exchange(on) != on) {
+        Log("guard: react_solo.txt: VR swings fire each class's own reaction: %s", on ? "ON" : "off");
     }
 }
 
