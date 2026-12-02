@@ -1586,3 +1586,17 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
   by matching the attacker's ability key (`[weapon+0x5E8][0]`) against its reaction table.
   VR swings push nothing, so enemies never react. The dodge test `+0xB20CB0`
   (TABDK_TEST_DODGE) returned -1 for idle enemies (bout 47) and is not what X uses.
+- **Reactions are planned by the attacker's move** [rec bout 50, static]: when an enemy
+  blocks or parries X, Jin's SetMoveState going to state 2 commits his move's plan
+  (`+0xB20E00`), which calls `+0xB1E980` SetPairState(enemy's comp, 0, info) with Jin, his
+  katana (comp `+0x570`), the ability row (comp `+0x578`), Jin's comp `+0xA10` (the enemy's
+  half of the paired animation), comp `+0xF00` sync and tag pairs. The plan is built when
+  Jin's ability request is evaluated (`+0xB12140` -> `+0xB0E8E0`, script events 0x61/0x62,
+  planner `+0xB0F630`). Replaying a captured info later crashed in the enemy AI
+  (`+0xA43E5D`, a stale handle; bout 51).
+- **Solo reactions** [rec bout 52-53]: `+0x872EB0(gadget, {keys, n}*, 1, 0x75, 0, -1)` makes
+  an enemy play an ability of his own weapon (rows `[gadget+0x28]+0x350`, 0xE0 each, count
+  `+0x358`); only class 25 fired solo reactions (`+0xA7ABE0`) against X.
+- **Without the mod's own guard** [rec bout 54, `enemy_guards.txt` and `guard_break.txt`
+  off]: every VR hit lands; the game never blocks a hit by itself, since the block is planned
+  from Jin's game move, which VR swings do not run.
