@@ -296,6 +296,12 @@ bool Ask(const Hit& hit) {
         if (kind >= 0) {
             const int32_t value = kind;
             std::memcpy(g_request + 0x10, &value, sizeof(value));
+            // With the "linked move" bit, as +0x859830 stamps the game's own (bout 48: the
+            // script cancels X attacks it blocks; the outcome reaches it only with this bit).
+            uint32_t bits = 0;
+            std::memcpy(&bits, g_request, sizeof(bits));
+            bits |= 0x4000;
+            std::memcpy(g_request, &bits, sizeof(bits));
         }
         Function<SubmitFn>(kSubmit)(g_request, 0);
         return true;
@@ -1389,7 +1395,7 @@ void NoteFoe(uintptr_t foe) {
 
 void SetHitKind(int kind) {
     if (g_hitKind.exchange(kind) != kind) {
-        Log("guard: hit_kind.txt: the player's hits carry move kind %d at request +0x10%s", kind,
+        Log("guard: hit_kind.txt: the player's hits carry outcome %d (and the linked bit 0x4000)%s", kind,
             kind < 0 ? " (left as set up)" : "");
     }
 }
