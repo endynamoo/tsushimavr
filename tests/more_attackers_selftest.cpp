@@ -131,6 +131,50 @@ int main() {
         Check("no rule: the size does not count",
               GroupScore(big, 3.0f, 1, 2) == GroupScore(big, 6.0f, 4, 2));
     }
+    // Crowds and the most attacks a wave.
+    {
+        const Settings none = Parse("8 8 1 1");
+        Check("crowd: four numbers give the default crowd", none.crowd == kDefaultCrowd &&
+                                                                none.attacks == kDefaultAttacks);
+        const Settings eight = Parse("8 8 1 1 8 3");
+        Check("crowd: a fifth and sixth number", eight.crowd == 8 && eight.attacks == 3.0f);
+        Check("crowd: 0 turns it off", Parse("8 8 1 1 0").crowd == 0);
+        Check("crowd: held to 16", Parse("8 8 1 1 99").crowd == kMostCrowd);
+        Check("crowd: a part is dropped", Parse("8 8 1 1 6.7").crowd == 6);
+        Check("attacks: under 1 is the game's", Parse("8 8 1 1 6 0.5").attacks == 1.0f);
+        Check("attacks: held to 5", Parse("8 8 1 1 6 50").attacks == kMostTimes);
+        Check("the first four stay", eight.melee == 8.0f && eight.archers == 6.0f &&
+                                         eight.together && eight.free);
+
+        uintptr_t list[kMostCrowd] = {0x10};
+        const uintptr_t nearby[] = {0x20, 0x10, 0, 0x30, 0x40, 0x50, 0x60, 0x70};
+        int n = TopUp(list, 1, kMostCrowd, nearby, 8, 6);
+        Check("top up: to six", n == 6, n);
+        Check("top up: nearest first, no twice, no nulls",
+              list[0] == 0x10 && list[1] == 0x20 && list[2] == 0x30 && list[3] == 0x40 &&
+                  list[4] == 0x50 && list[5] == 0x60);
+        uintptr_t full[2] = {0x10, 0x20};
+        Check("top up: never past the room", TopUp(full, 1, 2, nearby, 8, 6) == 2 &&
+                                                 full[1] == 0x20);
+        uintptr_t big[kMostCrowd] = {1, 2, 3, 4, 5, 6, 7};
+        Check("top up: a list already big stays", TopUp(big, 7, kMostCrowd, nearby, 8, 6) == 7);
+        uintptr_t empty[kMostCrowd] = {};
+        Check("top up: from nothing", TopUp(empty, 0, kMostCrowd, nearby, 3, 4) == 2 &&
+                                          empty[0] == 0x20 && empty[1] == 0x10);
+        Check("top up: no candidates", TopUp(list, 1, kMostCrowd, nearby, 0, 6) == 1);
+
+        Check("attacks: x1 is the game's", MostAttacks(6, 1.0f) == 6);
+        Check("attacks: x2", MostAttacks(3, 2.0f) == 6 && MostAttacks(9, 2.0f) == 18);
+        Check("attacks: rounds up", MostAttacks(3, 1.5f) == 5, MostAttacks(3, 1.5f));
+        Check("attacks: never over 99", MostAttacks(40, 5.0f) == kMostAttacksEver);
+        Check("attacks: not a number is the game's", MostAttacks(4, NAN) == 4);
+        Check("attacks: none stays none", MostAttacks(0, 3.0f) == 0);
+        Check("attacks: records", MostAttacksAt(0, 0) == 0x1808144 &&
+                                      MostAttacksAt(1, 0) == 0x18081B4 &&
+                                      MostAttacksAt(7, 2) == 0x1808450 + 0x48 + 4);
+        Check("attacks: the pointers follow the records",
+              kMostAttacks + kDifficulties * kDifficultyStride <= kMostAttacksPointers);
+    }
     // more_enemies.txt (MoreEnemies.h)
     {
         namespace en = tsv::enemies;

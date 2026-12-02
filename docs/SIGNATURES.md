@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**101 of 106** offsets have a unique pattern.
+**104 of 109** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -110,6 +110,9 @@ globals, tables and vtables).
 | LocalHero | `+0x34C6F20` | RIP (60 uses) | `48 8B 15 ?? ?? ?? ?? 48 3B F2 74 ??` | 0 | pointer to the local hero (Jin) | `src/game/MoreAttackers.cpp` |
 | ChooseMelee | `+0xAE8AC0` | Direct | `48 8B C4 88 50 10 55 57 41 55 48 8D 6C 24 80` | 0 | CHOOSE_MELEE_ATTACKERS (director, others, trainer, rule, out) | `src/game/MoreAttackers.cpp` |
 | WaveRuleRead | `+0xAE8B5C` | Direct | `0F B6 84 02 78 90 AE 00 8B 8C 82 6C 90 AE 00` | 0 | reads the melee chooser's rule by wave kind (+0xAE9078) | `src/game/MoreAttackers.h` |
+| MeleeCandidates | `+0xAE9DB0` | Direct | `40 53 57 41 56 48 81 EC A0 00 00 00` | 0 | the melee chooser's candidates (director, most, others, trainer, out) | `src/game/MoreAttackers.h` |
+| WaveMostAttacksCheck | `+0xCC70D6` | Direct | `8B 86 F8 06 00 00 39 86 30 07 00 00` | 0 | a melee wave ends after its most attacks (wave +0x6F8) | `src/game/MoreAttackers.h` |
+| WaveMostAttacksTable | `+0xAF2BC4` | Direct | `48 8D 3D ?? ?? ?? ?? 48 0F 45 FA 48 8D 1D ?? ?? ?? ??` | 0 | the only reader of the most-attacks tables (+0x1808C60) | `src/game/MoreAttackers.h` |
 | ArrowWaveScriptCall | `+0xCE7BAE` | Direct | `48 83 C4 68 C3 48 89 4C 24 50 48 8D 54 24 50 89 4C 24 58 49 8B C9 E8 ?? ?? ?? ?? 48 83 C4 68 C3 CC CC E9 ?? ?? ?? ?? CC CC CC CC CC CC CC CC CC CC CC 48 83 EC 68` | 0 | return address: the script's arrow wave | `src/game/MoreAttackers.cpp` |
 | PoolCooldownWrite | `+0x9FD021` | Direct | `89 86 C0 10 00 00 44 8B 87 34 02 00 00` | 0 | hook: eax = when a systemic pool may spawn again | `src/game/MoreEnemies.h` |
 | SystemicSuppressCheck | `+0x9FA14F` | Direct | `8B 87 D0 01 00 00 39 05 ?? ?? ?? ??` | 6 | hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD | `src/game/MoreEnemies.h` |

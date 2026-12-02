@@ -44,8 +44,39 @@ inline constexpr int kArrowWave = 2;
 inline constexpr uintptr_t kArrowRule = kWaveRules + kArrowWave;
 inline constexpr uint8_t kMeleeRule = 0, kOtherRule = 1;
 
-// What more_attackers.txt asks for: "<melee> <archers> <together> <free archers>", all
-// optional.
+// Crowds. A melee wave's attackers are a list that the script (SET_MELEE_ATTACK_WAVE) or
+// the game gives SetMeleeWave (+0xAF2B00): the list gets role 0 (attack), every other
+// member role 2 (wait, circling). The game's chooser makes groups of 1 to 4 (+0xAEC53D),
+// and the script's waves in bouts 17 to 19 had one attacker. The mod adds the nearest
+// melee members that the game's own candidate search (+0xAE9DB0 MeleeCandidates, the chooser's first
+// step: melee kinds only, within about 10 m of the nearest) gives, up to this many.
+inline constexpr int kDefaultCrowd = 6;
+inline constexpr int kMostCrowd = 16;
+
+// A melee wave ends when its attackers have made this many attacks (+0xCC70D6, wave
+// +0x6F8 against +0x730), or 10 s after the first, 5 s after the last, 4 s with none
+// (+0x1222208). The most is a table by difficulty (8 of 3 records, +0x1808140, 0x70
+// apart; each 0x24 bytes, the int at +4), through the pointers at +0x1808C60 (read only at
+// +0xAF2BC4), and the wave reads it again every update (+0xCD3120), between the records
+// by a number from +0xAE7230 (their keys are 2, 3 and 5; what it counts is not known). With one attacker the
+// wave ended after 3 to 6 attacks, about every 3 s, and every enemy waited while the
+// script chose the next. More attackers would end it sooner: the most is multiplied.
+inline constexpr uintptr_t kMostAttacks = 0x1808140;
+inline constexpr uintptr_t kMostAttacksPointers = 0x1808C60;
+inline constexpr int kDifficulties = 8, kAttackRecords = 3;
+inline constexpr uintptr_t kDifficultyStride = 0x70, kRecordStride = 0x24, kRecordMost = 4;
+inline constexpr int32_t kGameMostAttacks[kDifficulties][kAttackRecords] = {
+    {3, 4, 6}, {3, 6, 9}, {4, 6, 9}, {5, 7, 9}, {3, 4, 6}, {3, 6, 9}, {6, 8, 10}, {7, 9, 12}};
+inline constexpr float kDefaultAttacks = 2.0f;
+inline constexpr float kMostTimes = 5.0f;
+inline constexpr int32_t kMostAttacksEver = 99;
+
+inline constexpr uintptr_t MostAttacksAt(int difficulty, int record) {
+    return kMostAttacks + difficulty * kDifficultyStride + record * kRecordStride + kRecordMost;
+}
+
+// What more_attackers.txt asks for: "<melee> <archers> <together> <free archers> <crowd>
+// <attacks>", all optional.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -58,6 +89,8 @@ struct Settings {
     float archers = kDefaultArchers;
     bool together = true;  // archers shoot during the melee enemies' attacks
     bool free = true;      // archers are not counted in the melee attack slots
+    int crowd = kDefaultCrowd;        // a melee wave gets up to this many attackers (0, 1: off)
+    float attacks = kDefaultAttacks;  // times as many attacks before a melee wave ends
 };
 
 // A number from the file, or the default when there is none or it is not a number. Out of
@@ -76,9 +109,9 @@ inline Settings Parse(const char* text) {
         return s;
     }
     const char* at = text;
-    float read[4] = {};
+    float read[6] = {};
     int n = 0;
-    while (n < 4 && *at) {
+    while (n < 6 && *at) {
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -92,6 +125,8 @@ inline Settings Parse(const char* text) {
     if (n > 1) s.archers = Valid(read[1], kDefaultArchers, kMostArchers);
     if (n > 2) s.together = read[2] != 0.0f;
     if (n > 3) s.free = read[3] != 0.0f;
+    if (n > 4) s.crowd = static_cast<int>(Valid(read[4], kDefaultCrowd, kMostCrowd));
+    if (n > 5) s.attacks = std::fmax(Valid(read[5], kDefaultAttacks, kMostTimes), 1.0f);
     return s;
 }
 
@@ -137,6 +172,34 @@ inline int RemoveShared(uintptr_t* list, int count, const uintptr_t* other, int 
         }
     }
     return kept;
+}
+
+// Adds to `list` (count long, room for `room`) the actors of `more` that are not in it
+// yet, in their order (nearest first), until it holds `want`. Nulls are skipped. Returns
+// the new count.
+inline int TopUp(uintptr_t* list, int count, int room, const uintptr_t* more, int n, int want) {
+    const int most = want < room ? want : room;
+    for (int i = 0; i < n && count < most; ++i) {
+        bool there = more[i] == 0;
+        for (int j = 0; j < count && !there; ++j) {
+            there = list[j] == more[i];
+        }
+        if (!there) {
+            list[count++] = more[i];
+        }
+    }
+    return count;
+}
+
+// The most attacks of a melee wave, `times` the game's, rounded up, never fewer than the
+// game's and never more than 99.
+inline int32_t MostAttacks(int32_t game, float times) {
+    if (!std::isfinite(times) || times <= 1.0f || game <= 0) {
+        return game;
+    }
+    const double most = std::ceil(static_cast<double>(game) * times - 1e-6);
+    return most >= kMostAttacksEver ? (game > kMostAttacksEver ? game : kMostAttacksEver)
+                                     : static_cast<int32_t>(most);
 }
 
 // A fight's script may ask for a melee wave again when it finds an arrow wave instead.

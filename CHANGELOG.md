@@ -122,6 +122,21 @@ Off unless `vr_bow.txt` is in the game folder.
 
 Not tested in the game yet: both are off unless their file is in the game folder.
 
+- **Crowds: up to 6 melee enemies attack at once** (fifth number of `more_attackers.txt`,
+  6 without it, at most 16, 0 or 1 to only log). Bouts 17 to 19 had one attacker in every
+  melee wave, and in bout 19 one enemy attacked for 14 s while the rest circled. A melee
+  wave lets only its list attack and makes every other member wait, and the script's lists
+  were one enemy long. Now a melee wave against Jin with fewer attackers gets the nearest
+  others that the game's own chooser would pick from (its candidate search: melee kinds
+  only, within about 10 m of the nearest), and so do the melee attackers of the script's
+  arrow waves. The log has "melee wave N (the script's): A attack at once, G given and M
+  added" for each, with the director, so the next bout shows how many directors fight.
+- **Melee waves last longer** (sixth number, 2 without it, 1 to 5): a wave ends after a
+  most number of attacks by all its attackers together, 3 to 12 by difficulty, which one
+  attacker reached in about 3 s, and everyone then waited for the next. That most is
+  multiplied, in the game's table, given back when the file is removed.
+- `more_attackers_selftest` 96 checks (was 74), 3 new signature targets, and "The melee
+  wave, and why surrounded enemies wait" in `docs/RE-NOTES.md`.
 - **Archers no longer take the melee attack slots** (fourth number of
   `more_attackers.txt`, on unless it is 0). The game chooses the next melee attackers by
   a rule that depends on the wave now running: after a melee wave it prefers groups of 4

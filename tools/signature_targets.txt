@@ -99,6 +99,9 @@ OneArcherJump         0xAE99C8  code  src/game/MoreAttackers.h    je: the one-ar
 LocalHero             0x34C6F20 data  src/game/MoreAttackers.cpp  pointer to the local hero (Jin)
 ChooseMelee           0xAE8AC0  code  src/game/MoreAttackers.cpp  CHOOSE_MELEE_ATTACKERS (director, others, trainer, rule, out)
 WaveRuleRead          0xAE8B5C  code  src/game/MoreAttackers.h    reads the melee chooser's rule by wave kind (+0xAE9078)
+MeleeCandidates       0xAE9DB0  code  src/game/MoreAttackers.h    the melee chooser's candidates (director, most, others, trainer, out)
+WaveMostAttacksCheck  0xCC70D6  code  src/game/MoreAttackers.h    a melee wave ends after its most attacks (wave +0x6F8)
+WaveMostAttacksTable  0xAF2BC4  code  src/game/MoreAttackers.h    the only reader of the most-attacks tables (+0x1808C60)
 ArrowWaveScriptCall   0xCE7BAE  code  src/game/MoreAttackers.cpp  return address: the script's arrow wave
 # Enemies: open-world spawns (MoreEnemies.h)
 PoolCooldownWrite     0x9FD021  code  src/game/MoreEnemies.h      hook: eax = when a systemic pool may spawn again

@@ -1027,6 +1027,48 @@ back when it is off; and a script arrow wave with no melee list gets the attacke
 `+0xAEEF49`), less any archer. The out list has room for 64, and the chooser grows it only
 below 4 (`+0xAE8AFF`) or past its capacity (`+0xA3FADF`).
 
+### The melee wave, and why surrounded enemies wait (2026-12-02, after bouts 17 to 19)
+
+[static], with the logs as evidence. Bouts 17 and 18 had every mixed wave with one melee
+attacker of 2 or 3 members, about every 3.1 s; in bout 19 (no archers) the parry lines
+show one enemy attacking for 14 s, then another, never two at once.
+
+- A melee wave (vtable `+0x1294FA0`, made by `+0xCC36F0`, set up by `+0xCC8780` from
+  `SetMeleeWave`) gives role 0 to its list and role 2 (wait) to every other member
+  (`+0xCD0DA0`, slot `+0x80`: the list is copied to `wave+0x718`, a list that grows, and to
+  `director+0x4E0` by `+0xAF2C90`, which grows too). Only the list attacks. So a list of
+  one is one attacker, however many stand round Jin.
+- It is done (slot `+0x50`, `+0xCC6ED0`) when: 4 s pass with no attack, 10 s after the
+  first attack, 5 s after the last (`wave+0x6D8/+0x6DC/+0x6E0` from `.rdata +0x1222208`
+  {0, 1, 4, 10, 5}; `+0x1222230` {0, 1, 3, 3, 3} while a request is pending; the times of
+  the first and last attack `+0x738`/`+0x73C` are set by slot `+0x88`, `+0xCC9100`, which
+  also counts attacks in `+0x730`); or when `+0x730` reaches `+0x6F8` (`+0xCC70D6`); or
+  when the target's health share `[target+0x1974]/[+0x1970]` is under `+0x6FC[min(+0x734,
+  2)]` (a mercy rule on the easier tables).
+- `+0x6F8..+0x717` comes every update (`+0xCD04B9` calls `+0xCD3120`) from a table by
+  difficulty: pointers `+0x1808C60` (or its second half, `+0x1808CA0`, by a flag tested
+  before `+0xAF2BB6`), read only at `+0xAF2BC4`, each to 3 records of 0x24 bytes (`+0x1808140`, 0x70
+  apart) keyed 2, 3 and 5 by a number from `+0xAE7230`, interpolated by `+0xCC2660`. The
+  most attacks (the int at +4): 3 4 6, 3 6 9, 4 6 9, 5 7 9, 3 4 6, 3 6 9, 6 8 10, 7 9 12.
+  With one attacker that is 3 to 6 of his attacks, then everyone waits for the script's
+  next wave. `+0xCD3204` uses another table (`+0x197B670`) in a case not understood.
+- The chooser's candidates: `+0xAE9DB0(dir, most, others, trainer, out)` (called with 8
+  at `+0xAE8C15`) takes up to `most` members of melee kinds through `+0xAEBE10`, sorted by
+  distance (`+0xAEC32B`), then cuts the list where a member is farther than the curves
+  `.data +0x18090D8` of the nearest two allow (5 m nearest: 10 m; 30 m: 50 m). Its out list
+  grows only past its capacity (`+0xAEBE71`, `+0xAEC366`, `+0xAE9EF4`).
+- Each systemic group seems to have its own director (2 or 3 members in the bouts), so
+  being surrounded by several groups is several directors with a wave each. Whether
+  anything limits attackers across directors is not known.
+
+What the fifth and sixth numbers of `more_attackers.txt` do: a melee wave against Jin (no
+request, no trainer) from the script or the game that has 1 to N-1 attackers gets the
+nearest others from `+0xAE9DB0(dir, 16, true, -1, out)` up to N (default 6, at most 16;
+0 or 1: only logged). A script arrow wave's melee attackers are topped up the same way. An
+empty melee wave is left empty and logged. The most attacks in the 24 records are
+multiplied by the sixth number (default 2, 1 to 5), written with `VirtualProtect` after
+checking every record, its pointer and both users, and given back when the file goes.
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`

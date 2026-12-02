@@ -106,6 +106,29 @@ constexpr uint8_t kArrowCall1[] = {0xE8, 0x22, 0x9F, 0xE0, 0xFF, 0x48, 0x83, 0xC
 constexpr uint8_t kArrowCall2[] = {0xE8, 0x07, 0x9F, 0xE0, 0xFF, 0x48, 0x83, 0xC4, 0x68, 0xC3};
 constexpr uintptr_t kArrowReturn1 = 0xCE7BAE, kArrowReturn2 = 0xCE7BC9;
 
+// Crowds. Gather(director, most, withOthers, trainer, out): the melee chooser's candidate
+// search (called from +0xAE8C15 with 8): up to `most` members of melee kinds (+0xAEBE10,
+// flags 0x20, and 0x100 with the bool), nearest first, cut where they are much farther than
+// the nearest two (curves .data +0x18090D8: within 10 m of a nearest at 5 m or less).
+// It makes the out list longer only past its capacity (+0xAEBE71, +0xAEC366, +0xAE9EF4).
+constexpr uintptr_t kGather = 0xAE9DB0;
+constexpr uint8_t kGatherCode[] = {0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x81, 0xEC, 0xA0, 0x00,
+                                   0x00, 0x00, 0x0F, 0x29, 0xB4, 0x24, 0x90, 0x00, 0x00, 0x00,
+                                   0x48, 0x8B, 0x05, 0xC5, 0xE3, 0xE9, 0x00, 0x48, 0x33, 0xC4,
+                                   0x48, 0x89, 0x44, 0x24, 0x50, 0x4C, 0x8B, 0xB4, 0x24, 0xE0,
+                                   0x00, 0x00, 0x00, 0x48, 0x8B, 0xD9, 0x45, 0x0F};
+constexpr uint8_t kGatherCall[] = {0xE8, 0x14, 0x20, 0x00, 0x00};    // +0xAE9DF7
+constexpr uint8_t kGatherGrow1[] = {0x3B, 0x51, 0x14, 0x7E, 0x05};   // +0xAEBE71
+constexpr uint8_t kGatherGrow2[] = {0x3B, 0x4B, 0x14, 0x7E, 0x5C};   // +0xAEC366
+constexpr uint8_t kGatherGrow3[] = {0x41, 0x3B, 0x7E, 0x14, 0x7E, 0x0A};  // +0xAE9EF4
+// The attackers are copied into lists that grow (+0xCD0DB2, +0xAF2CAB) and read with a
+// count; the chooser takes at most 4 of the last ones (+0xAE8EBE).
+constexpr uint8_t kKeepFour[] = {0x3B, 0xC6, 0x0F, 0x4C, 0xF0};  // +0xAE8EBE
+// The most attacks: the wave's check, and the table's only reader.
+constexpr uint8_t kMostAttacksCheck[] = {0x8B, 0x86, 0xF8, 0x06, 0x00, 0x00, 0x39,
+                                         0x86, 0x30, 0x07, 0x00, 0x00, 0x7D, 0x9A};  // +0xCC70D6
+constexpr uint8_t kMostAttacksUse[] = {0x48, 0x8D, 0x3D, 0x95, 0x60, 0xD1, 0x00};    // +0xAF2BC4
+
 // The local hero (Jin), as +0xAE99CE compares it.
 constexpr uintptr_t kLocalHero = 0x34C6F20;
 // In the director: the one it fights, its members (stride 0x90) and how many, a pending
@@ -139,6 +162,8 @@ using SetArrowWaveFn = void (*)(uintptr_t director, const ListView* archers,
                                 const ListView* melee);
 using ChooseMeleeFn = void (*)(uintptr_t director, bool withOthers, int32_t trainer,
                                int32_t rule, GameList* out);
+using GatherFn = void (*)(uintptr_t director, int32_t most, bool withOthers, int32_t trainer,
+                          GameList* out);
 
 uintptr_t g_base = 0;
 bool g_tablesReady = false;  // the tables and their users are as expected
@@ -161,6 +186,12 @@ std::atomic<uint64_t> g_otherWaves{0};   // and the game's own
 std::atomic<uint64_t> g_mixed{0};        // made into arrow waves with melee attackers
 std::atomic<uint64_t> g_arrowWaves{0};   // arrow waves the script asked for
 std::atomic<uint64_t> g_filled{0};       // and given melee attackers
+bool g_gatherReady = false;   // the candidate search and its list are as expected
+bool g_attacksReady = false;  // the most-attacks table and its users are as expected
+// Melee waves get up to this many attackers; 0 and 1 only log them, -1 (no file) neither.
+std::atomic<int> g_crowd{-1};
+std::atomic<uint64_t> g_waves{0};    // melee waves against Jin
+std::atomic<uint64_t> g_crowded{0};  // and given more attackers
 
 bool Matches(const Code& code) {
     return std::memcmp(reinterpret_cast<const void*>(g_base + code.offset), code.bytes,
@@ -231,6 +262,21 @@ bool WriteRule(bool free) {
     return Write(g_base + kArrowRule, &rule, 1, true);
 }
 
+// The most attacks of a melee wave, `times` the game's (1: the game's own). Under g_lock.
+bool WriteAttacks(float times) {
+    if (!g_attacksReady) {
+        return false;
+    }
+    bool ok = true;
+    for (int d = 0; d < kDifficulties; ++d) {
+        for (int r = 0; r < kAttackRecords; ++r) {
+            const int32_t most = MostAttacks(kGameMostAttacks[d][r], times);
+            ok = Write(g_base + MostAttacksAt(d, r), &most, sizeof(most), false) && ok;
+        }
+    }
+    return ok;
+}
+
 // The director fights Jin with no request of its own and no trainer.
 bool Ordinary(uintptr_t director, int32_t* members) {
     uintptr_t target = 0, hero = 0;
@@ -258,7 +304,7 @@ bool Allowed(uintptr_t director, const ListView* melee, uintptr_t* meleeActors,
     int32_t count = 0;
     if (!ReadValue(reinterpret_cast<uintptr_t>(melee), &data) ||
         !ReadValue(reinterpret_cast<uintptr_t>(melee) + 8, &count) || count < 1 ||
-        count > kMostMelee || !Read(data, meleeActors, count * sizeof(uintptr_t)) ||
+        count > kMostCrowd || !Read(data, meleeActors, count * sizeof(uintptr_t)) ||
         !Ordinary(director, members)) {
         return false;
     }
@@ -275,7 +321,7 @@ bool Together(uintptr_t director, const ListView* melee, uintptr_t from) {
         g_failed.load(std::memory_order_relaxed)) {
         return false;
     }
-    uintptr_t meleeActors[kMostMelee] = {};
+    uintptr_t meleeActors[kMostCrowd] = {};
     int32_t meleeCount = 0, members = 0;
     if (!Allowed(director, melee, meleeActors, &meleeCount, &members)) {
         return false;
@@ -317,10 +363,72 @@ bool Together(uintptr_t director, const ListView* melee, uintptr_t from) {
     return true;
 }
 
+// The nearest melee members that the game's chooser would choose from, into `out` (room
+// for kMostMembers). -1 if the game made the list longer (not expected): crowds stop.
+int Gather(uintptr_t director, uintptr_t* out) {
+    GameList list{out, 0, 0, 5, kMostMembers, 0x7FFFFFFF, 0, {}};
+    reinterpret_cast<GatherFn>(g_base + kGather)(director, kMostCrowd, true, -1, &list);
+    if (list.data != out || list.count < 0 || list.count > kMostMembers) {
+        g_crowd.store(-1);
+        Log("attackers: the candidate list grew (%d); crowds OFF until the file changes",
+            list.count);
+        return -1;
+    }
+    return list.count;
+}
+
+// A melee wave against Jin with fewer attackers than the crowd gets the nearest others
+// too. `crowd` has room for kMostCrowd. False to leave the list as it is.
+bool Crowd(uintptr_t director, const ListView* melee, uintptr_t from, uintptr_t* crowd,
+           ListView* view) {
+    const int want = g_crowd.load(std::memory_order_relaxed);
+    if (want < 0 || !g_gatherReady || g_failed.load(std::memory_order_relaxed)) {
+        return false;  // the file is not there
+    }
+    uintptr_t data = 0;
+    int32_t count = -1, members = 0;
+    if (!ReadValue(reinterpret_cast<uintptr_t>(melee), &data) ||
+        !ReadValue(reinterpret_cast<uintptr_t>(melee) + 8, &count) || count < 0 ||
+        count > kMostCrowd || !Ordinary(director, &members)) {
+        return false;
+    }
+    const uint64_t wave = g_waves.fetch_add(1, std::memory_order_relaxed) + 1;
+    const char* by = from == kScriptReturn1 || from == kScriptReturn2 ? "script" : "game";
+    const void* who = reinterpret_cast<const void*>(director);
+    if (count == 0 || want < 2 || count >= want) {
+        Log("attackers: melee wave %llu (the %s's): %d attack, left as given (crowd %d; %d "
+            "members; director %p)",
+            static_cast<unsigned long long>(wave), by, count, want, members, who);
+        return false;
+    }
+    if (!Read(data, crowd, count * sizeof(uintptr_t))) {
+        return false;
+    }
+    uintptr_t nearby[kMostMembers] = {};
+    const int n = Gather(director, nearby);
+    if (n < 0) {
+        return false;
+    }
+    const int total = TopUp(crowd, count, kMostCrowd, nearby, n, want);
+    Log("attackers: melee wave %llu (the %s's): %d attack at once, %d given and %d added of "
+        "%d near enough (crowd %d; %d members; director %p)",
+        static_cast<unsigned long long>(wave), by, total, count, total - count, n, want,
+        members, who);
+    if (total == count) {
+        return false;
+    }
+    *view = ListView{crowd, total, 0};
+    g_crowded.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
 void OnSetMeleeWave(uintptr_t director, const ListView* melee) {
     const uintptr_t from = reinterpret_cast<uintptr_t>(_ReturnAddress()) - g_base;
-    if (!Together(director, melee, from)) {
-        g_hook.call<void>(director, melee);
+    uintptr_t crowd[kMostCrowd] = {};
+    ListView view{};
+    const ListView* list = Crowd(director, melee, from, crowd, &view) ? &view : melee;
+    if (!Together(director, list, from)) {
+        g_hook.call<void>(director, list);
     }
 }
 
@@ -357,7 +465,16 @@ bool Fill(uintptr_t director, const ListView* archers, const ListView* melee, ui
             out.count);
         return false;
     }
-    const int picked = out.count;
+    int picked = out.count;
+    // Crowds: the nearest others too, as for a melee wave.
+    const int want = g_crowd.load(std::memory_order_relaxed);
+    if (want >= 2 && picked < want && g_gatherReady) {
+        uintptr_t nearby[kMostMembers] = {};
+        const int found = Gather(director, nearby);
+        if (found > 0) {
+            picked = TopUp(chosen, picked, kMostCrowd, nearby, found, want);
+        }
+    }
     const int n = RemoveShared(chosen, picked, shooting, archerCount);
     if (n == 0) {
         return false;
@@ -415,6 +532,30 @@ void Install(uintptr_t base) {
                         Matches(Bytes(0xA3FADF, kAppendGrow)) &&
                         Matches(Bytes(0xCE7BA9, kArrowCall1)) &&
                         Matches(Bytes(0xCE7BC4, kArrowCall2));
+    // Crowds: the candidate search and the places that could grow its list.
+    g_gatherReady = Matches(Bytes(kGather, kGatherCode)) &&
+                    Matches(Bytes(0xAE9DF7, kGatherCall)) &&
+                    Matches(Bytes(0xAEBE71, kGatherGrow1)) &&
+                    Matches(Bytes(0xAEC366, kGatherGrow2)) &&
+                    Matches(Bytes(0xAE9EF4, kGatherGrow3)) &&
+                    Matches(Bytes(0xAE8EBE, kKeepFour));
+    // The most attacks: every record, the pointers to them (3 records each) and the users.
+    bool attacks = Matches(Bytes(0xCC70D6, kMostAttacksCheck)) &&
+                   Matches(Bytes(0xAF2BC4, kMostAttacksUse));
+    for (int d = 0; d < kDifficulties && attacks; ++d) {
+        uintptr_t records = 0;
+        int32_t count = 0;
+        attacks = ReadValue(base + kMostAttacksPointers + 16 * d, &records) &&
+                  ReadValue(base + kMostAttacksPointers + 16 * d + 8, &count) &&
+                  records == base + kMostAttacks + d * kDifficultyStride &&
+                  count == kAttackRecords;
+        for (int r = 0; r < kAttackRecords && attacks; ++r) {
+            int32_t most = 0;
+            attacks = ReadValue(base + MostAttacksAt(d, r), &most) &&
+                      most == kGameMostAttacks[d][r];
+        }
+    }
+    g_attacksReady = attacks;
     if (arrows) {
         g_arrowHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSetArrowWave),
                                                 reinterpret_cast<void*>(&OnSetArrowWave));
@@ -428,11 +569,15 @@ void Install(uintptr_t base) {
         tables ? "ready" : "NOT ready (not as expected)", g_jumpReady ? "ready" : "NOT ready",
         g_hook ? "ready" : "NOT ready", g_ruleReady ? "ready" : "NOT ready",
         g_arrowHook ? "ready" : "NOT ready");
+    Log("attackers: crowds %s, most attacks a wave %s",
+        g_gatherReady && g_hook ? "ready" : "NOT ready",
+        g_attacksReady ? "ready" : "NOT ready (not as expected)");
 }
 
 void Remove() {
     g_together.store(false);
     g_free.store(false);
+    g_crowd.store(-1);
     g_hook = {};
     g_arrowHook = {};
     std::lock_guard guard(g_lock);
@@ -441,6 +586,9 @@ void Remove() {
     }
     if (g_ruleReady) {
         WriteRule(false);
+    }
+    if (g_attacksReady) {
+        WriteAttacks(1.0f);
     }
 }
 
@@ -452,10 +600,17 @@ void Set(bool on, const Settings& settings) {
                          (on && (settings.melee != g_now.melee ||
                                  settings.archers != g_now.archers ||
                                  settings.together != g_now.together ||
-                                 settings.free != g_now.free));
+                                 settings.free != g_now.free ||
+                                 settings.crowd != g_now.crowd ||
+                                 settings.attacks != g_now.attacks));
     if (!changed) {
         return;
     }
+    const bool attacksWritten = WriteAttacks(on ? settings.attacks : 1.0f);
+    if (g_attacksReady && !attacksWritten) {
+        Log("attackers: writing the most attacks FAILED");
+    }
+    g_crowd.store(on && g_gatherReady && g_hook ? settings.crowd : -1);
     if (g_tablesReady) {
         if (!WriteTables(on, settings)) {
             Log("attackers: writing the tables FAILED");
@@ -471,11 +626,25 @@ void Set(bool on, const Settings& settings) {
     g_now = settings;
     if (!on) {
         Log("attackers: off, the game's own tables are back (%llu mixed waves, %llu archer "
-            "waves with melee)",
+            "waves with melee, %llu of %llu melee waves crowded)",
             static_cast<unsigned long long>(g_mixed.load()),
-            static_cast<unsigned long long>(g_filled.load()));
+            static_cast<unsigned long long>(g_filled.load()),
+            static_cast<unsigned long long>(g_crowded.load()),
+            static_cast<unsigned long long>(g_waves.load()));
         return;
     }
+    const char* crowd = !(g_gatherReady && g_hook) ? "NOT ready"
+                        : settings.crowd >= 2      ? "ON"
+                                                   : "off (melee waves only logged)";
+    Log("attackers: crowds %s: a melee wave against Jin gets up to %d attackers (the game "
+        "gives 1 to 4, the script often 1); most attacks a wave x%.2f (difficulty 1: %d %d %d "
+        "becomes %d %d %d)%s",
+        crowd, settings.crowd, settings.attacks, kGameMostAttacks[1][0],
+        kGameMostAttacks[1][1], kGameMostAttacks[1][2],
+        MostAttacks(kGameMostAttacks[1][0], settings.attacks),
+        MostAttacks(kGameMostAttacks[1][1], settings.attacks),
+        MostAttacks(kGameMostAttacks[1][2], settings.attacks),
+        g_attacksReady ? "" : " NOT written (not ready)");
     float budget[kBudgets];
     float archers[kArcherCounts];
     Budgets(kGameBudget, settings.melee, budget);
