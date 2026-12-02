@@ -472,7 +472,7 @@ target_compile_definitions(tsushimavr_launcher PRIVATE
     _UNICODE
 )
 target_compile_options(tsushimavr_launcher PRIVATE /permissive- /utf-8 /W3)
-target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version)
+target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dwmapi uxtheme)
 # The static runtime: the launcher has to start even when the Visual C++ runtime is
 # missing, so that it can say so.
 set_property(TARGET tsushimavr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
