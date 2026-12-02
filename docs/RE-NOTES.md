@@ -1096,6 +1096,18 @@ All [static]. Leads for making enemies go into the game's own guard state.
   The hit record's flags at `+0x90` that the hit log prints do not fit these names, so it
   is likely another field. `Blocked` and `AwareOfAttacker` on the mod's request are the
   next thing to try.
+- **Setters on the hit** [static]: `+0x85A460(hit, at, dir)` sets `Blocked` (0x2000 at
+  `+0x90`) and keeps the point and direction at `+0xE0` / `+0xF0`; `+0x84D830(hit, …)`
+  sets `AwareOfAttacker` (0x40000) when the attacker has `+0x478`. The only caller that
+  makes blocked hits is `+0x6A36A0` (takes a pooled hit, marks it, submits it), from
+  `+0x8E3DB1`, `+0x8FBCE6`, `+0xB5766F` and a script thunk `+0xCF1390`.
+- **The reaction tags of the game's melee hits** [rec, bout 31 `melee_tags.txt`, hook at
+  `+0x870FC8`]: Jin's own (game-played) hits on enemies carried `5DB6B12AB2F714B7`,
+  `C7FDC45E012CDBF6`, `AD48C77554ED3D0A`, `1EA08C9B5E44C7E2` (and the close
+  `1EA08C9B5E54807F`), `C8D6EB1AA168D518`, `71813EC705B6FFA7` (at the end of a
+  finisher); each with its own row key (a hashed move). Enemies' hits on Jin carried
+  none (-1); enemy-on-animal hits had theirs. Next: one of Jin's on the mod's hits, by
+  `hit_tag.txt`.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
