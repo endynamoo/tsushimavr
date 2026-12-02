@@ -77,7 +77,7 @@ void TestGameMove() {
         Check("execution: an attack that does not kill lands",
               m.Update(1500, 36.0f) == Event::Landed && m.landedAfter() == 500);
         Check("execution: and plays out", m.Update(2150, 36.0f) == Event::Nothing && m.running());
-        Check("execution: then the player has him", m.Update(2250, 36.0f) == Event::Done);
+        Check("execution: then the player has him", m.Update(3150, 36.0f) == Event::Done);
         GameMove missed;
         missed.Start(Kind::Execution, 1000, 78.0f);
         Check("execution: one that misses gives the player's hit",
@@ -85,7 +85,7 @@ void TestGameMove() {
         GameMove killed;
         killed.Start(Kind::Execution, 1000, 36.0f);
         killed.Update(1258, 0.0f);
-        Check("execution: a kill ends a moment after", killed.Update(1700, 0.0f) == Event::Done);
+        Check("execution: a kill plays its whole animation", killed.Update(2800, 0.0f) == Event::Nothing && killed.Update(2900, 0.0f) == Event::Done);
     }
     // Which move a real hit becomes.
     {
