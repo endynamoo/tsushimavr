@@ -954,6 +954,24 @@ the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
   `+0x69DD50` [static]. Not a guard state. (The damage step's 0x13 at `+0x850EDD` is a value
   on its stack, `[rsp+0x3E84]`, not this; see "Animals" for what the archetypes are.)
 
+### Guard breaks (2026-12-02, bout 20)
+
+- **What a break gives** [static]: the guard-break branch (`+0x8549C7`) adds the tag
+  `0x7024FE720265` to the hit's tag list (and `0x103EB2580AC6116E` too when the request
+  has `0x7D220899E6B0BF89`). The reaction picker `+0x84EB30` walks tables of rows (hash,
+  type, three floats) and, for each row whose hash is in the list, `+0x84E650` adds a
+  status entry to the hit (`+0x84BED0`: type, end time, two values, at hit `+0x1C8`, count
+  `+0x1D0`, and hit flag 0x100). The default table (40 rows at `+0x11F3450`) starts with
+  the guard break: type 0 for 3 s, then type 1 for 4.5 s. The archetype (`+0x3E84`) scales
+  them.
+- **The mod's breaking hit** had flag 0x100 (`11C01141`), as the game's own guard-breaking
+  heavy had (`03C00141`), and it took his block points to 0; but he played a plain hit
+  reaction [rec]. The game's own break also had flag 0x02000000, a pair move with Jin's
+  heavy attack, which the mod cannot give: Jin's swing is not one of the game's moves.
+- **His weapon's move types** (holder `+0x570`, then `+0x678`, type `+0x28`) are not his
+  guard [rec]: over bout 20, 3 of 6 stops by a weapon came in type 9 and 4 of 16 landed
+  hits did too, and stops by a shield came with no move at all.
+
 ## Enemies who attack (2026-12-02)
 
 All [static], from the pinned exe; nothing here has been seen in the game yet. Used by

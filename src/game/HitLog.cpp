@@ -142,6 +142,28 @@ void OnDamage(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(h.attacker), h.attackerVtable, h.id, h.state, h.flags,
         h.amounts[0], h.amounts[1], h.amounts[2], h.amounts[3], h.amounts[4], blocks[3],
         blocks[2]);
+    // What the damage step put on it for him (see "Guard breaks" in RE-NOTES.md): its status
+    // entries (+0x1C8, +0x1D0; flag 0x100), each a type from the game's table (0 for 3 s is
+    // what a guard break gives) and when it ends, and its pair move (flag 0x02000000, the id
+    // at +0x1A0), which the game's own guard break had and the mod's has not.
+    uintptr_t entries = 0;
+    int32_t count = 0;
+    uint32_t pair = 0;
+    if ((h.flags & 0x100) && Read(hit + 0x1C8, &entries, sizeof(entries)) &&
+        Read(hit + 0x1D0, &count, sizeof(count)) && count > 0) {
+        for (int32_t i = 0; i < count && i < 4; ++i) {
+            int32_t entry[4] = {};
+            if (Read(entries + i * 0x18, entry, sizeof(entry))) {
+                float values[2] = {};
+                std::memcpy(values, entry + 2, sizeof(values));
+                Log("hitlog: %u status %d of %d: type %d until %d (%.2f, %.2f)", h.index, i + 1,
+                    count, entry[0], entry[1], values[0], values[1]);
+            }
+        }
+    }
+    if ((h.flags & 0x02000000) && Read(hit + 0x1A0, &pair, sizeof(pair))) {
+        Log("hitlog: %u pair move %08X", h.index, pair);
+    }
     if (!g_file || h.index >= kMostSnaps) {
         return;
     }

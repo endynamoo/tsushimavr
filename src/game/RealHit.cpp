@@ -656,9 +656,9 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
     const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
     const float speed = Meets(point);
     const bool thrust = g_swing.thrust();
-    const float wear =
-        broken::Wear(speed, thrust, g_twoHands, swing::Meant(speed, thrust, since, false));
     const broken::Guard was = GuardOf(hit.target);
+    const float wear = broken::Wear(was.most, speed, thrust, g_twoHands,
+                                    swing::Meant(speed, thrust, since, false));
     if (!(was.most > 0.0f) || !(wear > 0.0f)) {
         Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
             g_swing.number(), thrust ? "a thrust" : "a cut", speed,

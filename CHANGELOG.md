@@ -404,6 +404,12 @@ Not tested in the game yet: both are off unless their file is in the game folder
   the execution. The log says "guard: swing N at X: D block damage", then "wore his
   guard from A to B of M" and "his guard is BROKEN", or that the game took none.
   `HitBlockAmount` is in the signatures.
+- **Every guard breaks in about three hard cuts** (`guard_break.txt`): wear is now a share
+  of the most block points he has (14% for a slow blow to 35% for a hard one, a stab or
+  both hands 1.25 times each), and less than a tenth left breaks it. Guards on Hard are 50,
+  75 and 175 (bout 20). With `hit_log.txt` the log now shows a hit's status entries
+  (`status N of M: type T until E`) and its pair move, to tell the mod's guard break from
+  the game's.
 - **A worn guard no longer plays a hit reaction** (`guard_break.txt`, bout 19: a 0-health
   hit with 35 block damage made a shield bearer flinch as if hit). A swing his guard stops
   now sets his block points through the game's own setter (`+0x69DF00`, `SetBlockPoints` in

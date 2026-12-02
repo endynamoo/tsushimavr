@@ -133,26 +133,29 @@ void TestBroken() {
 
     // Wearing a guard down (guard_break.txt).
     const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
-    Check("wear: a slow blow wears the least",
-          near(Wear(1000.0f, false, false, true), kWearLeast) &&
-              near(Wear(600.0f, false, false, true), kWearLeast));
-    Check("wear: a hard one the most", near(Wear(4000.0f, false, false, true), kWearMost) &&
-                                           near(Wear(9000.0f, false, false, true), kWearMost));
-    Check("wear: in between, by speed", near(Wear(2500.0f, false, false, true), 17.5f));
-    Check("wear: a stab drives more", near(Wear(1000.0f, true, false, true), 12.5f));
-    Check("wear: so do both hands", near(Wear(4000.0f, false, true, true), 31.25f) &&
-                                        near(Wear(4000.0f, true, true, true), 39.0625f));
+    Check("wear: a slow blow wears the least share",
+          near(Wear(100.0f, 1000.0f, false, false, true), 14.0f) &&
+              near(Wear(50.0f, 600.0f, false, false, true), 7.0f));
+    Check("wear: a hard one the most", near(Wear(100.0f, 4000.0f, false, false, true), 35.0f) &&
+                                           near(Wear(175.0f, 9000.0f, false, false, true),
+                                                61.25f));
+    Check("wear: in between, by speed", near(Wear(100.0f, 2500.0f, false, false, true), 24.5f));
+    Check("wear: a stab drives more", near(Wear(100.0f, 1000.0f, true, false, true), 17.5f));
+    Check("wear: so do both hands", near(Wear(100.0f, 4000.0f, false, true, true), 43.75f) &&
+                                        near(Wear(100.0f, 4000.0f, true, true, true), 54.6875f));
     Check("wear: a touch that was not meant wears nothing",
-          Wear(3000.0f, false, false, false) == 0.0f);
-    Check("wear: nor a bad speed", Wear(std::nanf(""), false, false, true) == 0.0f &&
-                                       Wear(0.0f, true, true, true) == 0.0f &&
-                                       Wear(-500.0f, false, false, true) == 0.0f);
+          Wear(100.0f, 3000.0f, false, false, false) == 0.0f);
+    Check("wear: nor a bad speed", Wear(100.0f, std::nanf(""), false, false, true) == 0.0f &&
+                                       Wear(100.0f, 0.0f, true, true, true) == 0.0f &&
+                                       Wear(100.0f, -500.0f, false, false, true) == 0.0f);
+    Check("wear: nor no guard", Wear(0.0f, 4000.0f, false, false, true) == 0.0f &&
+                                    Wear(std::nanf(""), 4000.0f, false, false, true) == 0.0f);
     // Swings until one breaks the guard, as RealHit does: wear, or break below kBreakBelow.
     const auto swings = [](Guard guard, float speed, bool thrust, bool twoHands) {
         int count = 0;
         while (count < 20) {
             ++count;
-            const float wear = Wear(speed, thrust, twoHands, true);
+            const float wear = Wear(guard.most, speed, thrust, twoHands, true);
             if (Breaks(guard, wear)) {
                 return count;
             }
@@ -160,31 +163,33 @@ void TestBroken() {
         }
         return count;
     };
-    // The guards recorded in bouts 17 and 19: 25 and 37.5 block points.
-    const Guard shield{37.5f, 37.5f, 63.0f};
-    Check("wear: two hard cuts break a 37.5 guard",
-          swings(shield, 4000.0f, false, false) == 2 &&
-              swings(shield, 5462.0f, false, false) == 2);
-    Check("wear: so do two middling ones", swings(shield, 2500.0f, false, false) == 2);
-    Check("wear: and four slow ones", swings(shield, 1000.0f, false, false) == 4);
-    Check("wear: one hard cut does not", !Breaks(shield, Wear(4000.0f, false, false, true)) &&
-                                             near(Left(shield, kWearMost), 12.5f));
-    Check("wear: two hard stabs break it", swings(shield, 4000.0f, true, false) == 2);
-    Check("wear: one hard two-handed stab breaks a 25 guard",
-          swings(Guard{25.0f, 25.0f, 50.0f}, 3000.0f, true, true) == 1);
-    Check("wear: a 100 guard takes four hard cuts",
-          swings(Guard{100.0f, 100.0f, 184.0f}, 4000.0f, false, false) == 4);
-    Check("wear: and five quick ones", swings(Guard{100.0f, 100.0f, 184.0f}, 3000.0f, false,
-                                              false) == 5);
-    Check("break: less than kBreakBelow left breaks it",
-          Breaks(Guard{37.5f, 7.0f, 63.0f}, 2.5f) && !Breaks(Guard{37.5f, 7.0f, 63.0f}, 1.5f));
+    // The guards recorded: 25 and 37.5 (bout 17, Normal), 50, 75 and 175 (bout 20, Hard).
+    bool hard = true, middling = true, slow = true, stabs = true, both = true;
+    for (const float most : {25.0f, 37.5f, 50.0f, 75.0f, 100.0f, 175.0f}) {
+        const Guard guard{most, most, 100.0f};
+        hard = hard && swings(guard, 4000.0f, false, false) == 3 &&
+               swings(guard, 5761.0f, false, false) == 3;
+        middling = middling && swings(guard, 2500.0f, false, false) == 4;
+        slow = slow && swings(guard, 1000.0f, false, false) == 7;
+        stabs = stabs && swings(guard, 4000.0f, true, false) == 3;
+        both = both && swings(guard, 4000.0f, true, true) == 2;
+    }
+    Check("wear: three hard cuts break any guard", hard);
+    Check("wear: four middling ones", middling);
+    Check("wear: seven slow ones", slow);
+    Check("wear: three hard stabs", stabs);
+    Check("wear: two hard stabs with both hands", both);
+    Check("wear: bout 20, 14.88 of 75 left: a hard cut breaks it",
+          Breaks(Guard{75.0f, 14.88f, 73.0f}, Wear(75.0f, 5761.0f, false, false, true)));
+    Check("break: less than a tenth left breaks it",
+          Breaks(Guard{50.0f, 7.0f, 63.0f}, 2.5f) && !Breaks(Guard{50.0f, 7.0f, 63.0f}, 1.5f));
     Check("break: not a guard that is gone, or none",
           !Breaks(Guard{37.5f, 0.0f, 63.0f}, 10.0f) && !Breaks(Guard{0.0f, 0.0f, 63.0f}, 10.0f));
     Check("break: not with no wear", !Breaks(Guard{37.5f, 3.0f, 63.0f}, 0.0f) &&
                                          !Breaks(Guard{37.5f, 3.0f, 63.0f}, std::nanf("")));
     Check("break: the breaking hit takes all that is left",
-          BreakingBlock(Guard{37.5f, 12.5f, 63.0f}, 10.0f) >= 12.5f &&
-              BreakingBlock(Guard{37.5f, 2.0f, 63.0f}, 25.0f) == 25.0f);
+          BreakingBlock(Guard{75.0f, 12.5f, 63.0f}, 10.0f) >= 12.5f &&
+              BreakingBlock(Guard{50.0f, 2.0f, 63.0f}, 25.0f) == 25.0f);
     Check("wear: never below 0, never above the most",
           Left(Guard{50.0f, 5.0f, 10.0f}, 60.0f) == 0.0f &&
               Left(Guard{50.0f, 50.0f, 10.0f}, -20.0f) == 50.0f);

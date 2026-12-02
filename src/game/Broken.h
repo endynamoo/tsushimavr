@@ -48,40 +48,41 @@ inline bool IsBroken(const Guard& guard) {
            guard.left <= kEmpty && std::isfinite(guard.health) && guard.health > 0.0f;
 }
 
-// guard_break.txt: a swing that his shield or weapon stops wears his block points down.
-// The game's heavy attacks take 18.75 to 31.25 of them, and the one that broke a guard
-// 62.5; enemies have 25 to 100. So a slow blow takes kWearLeast and a hard one kWearMost:
-// two hard swings break a 37.5 guard (bout 19: one at 35 left 2.5, one short), about four a
-// 100 one. A stab drives a little more into it, and so do both hands on the hilt.
+// guard_break.txt: a swing that his shield or weapon stops wears his block points down,
+// by a share of the most he has: guards are 25 to 175 (bout 20, on Hard: 50, 75 and 175),
+// and each should break in about three hard cuts. A slow blow takes kWearLeast of them and
+// a hard one kWearMost; a stab drives a little more into it, and so do both hands on the
+// hilt. A swing that leaves less than kBreakBelow of them breaks it.
 //
 // A swing that only wears the guard sets his block points through the game's own setter
 // (+0x69DF00), with no hit: a hit with no health damage still played his hit reaction (bout
-// 19), not a block. The swing that leaves less than kBreakBelow is a hit with block damage
-// enough for the game's own guard-break branch (BreakingBlock).
+// 19), not a block. The swing that breaks it is a hit with block damage enough for the
+// game's own guard-break branch (BreakingBlock).
 inline constexpr float kWearSlow = 1000.0f;  // cm/s where the blade meets, and slower
 inline constexpr float kWearFast = 4000.0f;  // and faster
-inline constexpr float kWearLeast = 10.0f;
-inline constexpr float kWearMost = 25.0f;
+inline constexpr float kWearLeast = 0.14f;   // of the most
+inline constexpr float kWearMost = 0.35f;
 inline constexpr float kWearThrust = 1.25f;
 inline constexpr float kWearTwoHands = 1.25f;
-inline constexpr float kBreakBelow = 5.0f;  // block points: less than this left breaks it
+inline constexpr float kBreakBelow = 0.10f;  // of the most: less than this left breaks it
 
-// Block damage for a swing that his guard stopped, or 0. `meant`: as fast as a hit the
-// player meant (Swing.h); a touch wears nothing.
-inline float Wear(float speed, bool thrust, bool twoHands, bool meant) {
-    if (!meant || !std::isfinite(speed) || !(speed > 0.0f)) {
+// Block damage for a swing that a guard of `most` block points stopped, or 0. `meant`: as
+// fast as a hit the player meant (Swing.h); a touch wears nothing.
+inline float Wear(float most, float speed, bool thrust, bool twoHands, bool meant) {
+    if (!meant || !std::isfinite(speed) || !(speed > 0.0f) || !std::isfinite(most) ||
+        !(most > 0.0f)) {
         return 0.0f;
     }
     float t = (speed - kWearSlow) / (kWearFast - kWearSlow);
     t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-    float wear = kWearLeast + (kWearMost - kWearLeast) * t;
+    float share = kWearLeast + (kWearMost - kWearLeast) * t;
     if (thrust) {
-        wear *= kWearThrust;
+        share *= kWearThrust;
     }
     if (twoHands) {
-        wear *= kWearTwoHands;
+        share *= kWearTwoHands;
     }
-    return wear;
+    return most * share;
 }
 
 // What the game's damage function leaves (+0x694080: block + damage, kept in 0..most).
@@ -96,13 +97,13 @@ inline float Left(const Guard& guard, float wear) {
 // Whether this wear breaks his guard: it leaves less than kBreakBelow of a guard he has.
 inline bool Breaks(const Guard& guard, float wear) {
     return guard.most > 0.0f && guard.left > kEmpty && std::isfinite(wear) && wear > 0.0f &&
-           Left(guard, wear) < kBreakBelow;
+           Left(guard, wear) < kBreakBelow * guard.most;
 }
 
 // The block damage of the hit that breaks it: at least what is left, as the game's guard
 // break wants (+0x8549C7), and at least the wear.
 inline float BreakingBlock(const Guard& guard, float wear) {
-    const float enough = guard.left + kBreakBelow;
+    const float enough = guard.left + kBreakBelow * guard.most;
     return wear > enough ? wear : enough;
 }
 
