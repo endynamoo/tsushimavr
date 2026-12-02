@@ -6166,6 +6166,8 @@ void ControlThread() {
         blockhit::SetOn(GetFileAttributesW((g_dir + L"physical_blocks.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
         // real_hits.txt makes real swings hit enemies.
+        realhit::SetGuards(GetFileAttributesW((g_dir + L"enemy_guards.txt").c_str()) !=
+                           INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.

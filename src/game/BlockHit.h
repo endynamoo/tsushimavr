@@ -31,6 +31,10 @@ struct Met {
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
 
+// Shows something else that stopped the blade in the same way: sparks, a push by `move`
+// (cm/s), and a clash in the controllers.
+void Show(blade::Guard guard, bool twoHands, const float at[3], const float move[3]);
+
 // The camera update only: the blade is meeting this person's attack, or just did, so it
 // does not hit them.
 bool Clashes(uintptr_t person);

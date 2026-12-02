@@ -42,6 +42,9 @@ public:
         return point >= 0 && point < kPoints ? speed_[point] : 0.0f;
     }
 
+    // Something stopped this stroke, so it hits nobody any more. The next one can.
+    bool spent() const { return spent_; }
+
     bool thrust() const { return thrust_; }
     float travel() const { return travel_; }  // cm forward in this thrust
 
@@ -128,6 +131,7 @@ public:
         if (!active_ && tip >= kStart) {
             active_ = true;
             targets_ = 0;
+            spent_ = false;
             swept_ = hand_ = 0.0f;
             std::memcpy(tipFrom_, tipWas, sizeof(tipFrom_));
             std::memcpy(handFrom_, handWas, sizeof(handFrom_));
@@ -141,7 +145,7 @@ public:
 
     // True once for each target in each swing, if `point` is fast enough there.
     bool Hit(uintptr_t target, int point) {
-        if (!active_ || target == 0 || !(speed(point) >= kTouch)) {
+        if (!active_ || spent_ || target == 0 || !(speed(point) >= kTouch)) {
             return false;
         }
         for (int i = 0; i < targets_; ++i) {
@@ -171,10 +175,21 @@ public:
         return true;
     }
 
+    // The same, but a guard stopped it: it counts as the hit on this target, and ends what
+    // this stroke can do.
+    bool Guarded(uintptr_t target, int point) {
+        if (!Hit(target, point)) {
+            return false;
+        }
+        spent_ = true;
+        return true;
+    }
+
     // Put away, dropped, or not known. The number goes on.
     void Stop() {
         known_ = false;
         active_ = false;
+        spent_ = false;
         since_ = 0.0f;
         targets_ = 0;
         thrust_ = false;
@@ -203,6 +218,7 @@ private:
 
     bool known_ = false;
     bool active_ = false;
+    bool spent_ = false;
     bool thrust_ = false;
     float travel_ = 0.0f;
     float swept_ = 0.0f;

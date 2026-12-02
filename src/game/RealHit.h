@@ -13,6 +13,8 @@ namespace tsv::realhit {
 void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
+// Shields and enemies' drawn weapons stop the blade (EnemyGuard.h).
+void SetGuards(bool on);
 
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand.

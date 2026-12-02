@@ -138,6 +138,36 @@ void TestHit() {
     Check("hit: not without end", !b.swing.Hit(99, kPoints - 1));
 }
 
+void TestGuarded() {
+    Blade b;
+    b.Move(0.0f, 4);
+    Check("guarded: not without a swing", !b.swing.Guarded(7, kPoints - 1) && !b.swing.spent());
+    b.Move(600.0f, 10);
+    Check("guarded: not where it is slow", !b.swing.Guarded(7, 0) && !b.swing.spent());
+    Check("guarded: no target", !b.swing.Guarded(0, kPoints - 1) && !b.swing.spent());
+    Check("guarded: someone before it is hit", b.swing.Hit(6, kPoints - 1));
+    Check("guarded: not who was hit already", !b.swing.Guarded(6, kPoints - 1) &&
+                                                  !b.swing.spent());
+    const uint32_t number = b.swing.number();
+    Check("guarded: it stops the stroke", b.swing.Guarded(7, kPoints - 1) && b.swing.spent());
+    Check("guarded: which hits nobody else",
+          b.swing.active() && !b.swing.Hit(8, kPoints - 1) && !b.swing.Guarded(8, kPoints - 1));
+    b.Move(600.0f, 6);
+    Check("guarded: nor later in it", b.swing.active() && b.swing.spent() &&
+                                          b.swing.number() == number &&
+                                          !b.swing.Hit(8, kPoints - 1));
+    b.Move(-600.0f, 6);
+    Check("guarded: the next stroke can hit", b.swing.number() == number + 1 &&
+                                                  !b.swing.spent() &&
+                                                  b.swing.Hit(8, kPoints - 1));
+    Check("guarded: but not who guarded, so soon", !b.swing.Hit(7, kPoints - 1));
+    b.Move(-600.0f, 30);
+    Check("guarded: who guarded, after 0.4 s", b.swing.Hit(7, kPoints - 1));
+    Check("guarded: once more", b.swing.Guarded(9, kPoints - 1) && b.swing.spent());
+    b.swing.Stop();
+    Check("guarded: not after it was put away", !b.swing.spent());
+}
+
 // A straight blade that moves by `move` (cm/s) in Jin's space.
 struct Straightly {
     Swing swing;
@@ -580,6 +610,7 @@ int main() {
     TestStartAndEnd();
     TestPairs();
     TestHit();
+    TestGuarded();
     TestThrust();
     TestShake();
     TestJumps();

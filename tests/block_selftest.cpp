@@ -1,4 +1,5 @@
-// Offline checks for physical blocks (src/game/BladeBlock.h).
+// Offline checks for physical blocks (src/game/BladeBlock.h), and for enemies who guard
+// (src/game/EnemyGuard.h).
 
 #include <cmath>
 #include <cstdio>
@@ -7,6 +8,7 @@
 
 #include "game/BladeBlock.h"
 #include "game/Clash.h"
+#include "game/EnemyGuard.h"
 #include "game/Recoil.h"
 
 using namespace tsv::blade;
@@ -23,6 +25,8 @@ void Check(const char* name, bool ok) {
         std::printf("FAIL %s\n", name);
     }
 }
+
+bool Near(float a, float b) { return std::fabs(a - b) < 0.05f; }
 
 constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 
@@ -498,9 +502,129 @@ void TestCover() {
     Check("cover: not at an unreadable time", !cover.Covers(6.1) && !cover.Clashes(6.1));
 }
 
+void TestGuardTypes() {
+    using namespace tsv::enemyguard;
+    const int shields[] = {17, 18, 56};
+    const int weapons[] = {7, 8, 9, 15, 16, 33, 44, 45, 48, 49, 50, 53, 59};
+    for (int type = -2; type <= 80; ++type) {
+        bool shield = false, weapon = false;
+        for (const int t : shields) {
+            shield |= t == type;
+        }
+        for (const int t : weapons) {
+            weapon |= t == type;
+        }
+        Check("guard: which are shields", IsShield(type) == shield);
+        Check("guard: which are weapons", IsWeapon(type) == weapon);
+    }
+}
+
+void TestGuardEnds() {
+    using namespace tsv::enemyguard;
+    // Its Z points along world X, and it is at 10, 20, 130.
+    const float m[16] = {0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 10, 20, 130, 1};
+    float a[3], b[3];
+    Check("guard: a halberd's ends", Ends(m, -115.0f, 139.6f, a, b));
+    Check("guard: its low end", Near(a[0], -105.0f) && Near(a[1], 20.0f) && Near(a[2], 130.0f));
+    Check("guard: its high end", Near(b[0], 149.6f) && Near(b[1], 20.0f) && Near(b[2], 130.0f));
+    Check("guard: a saber's ends", Ends(m, -14.2f, 76.7f, a, b) && Near(a[0], -4.2f) &&
+                                       Near(b[0], 86.7f));
+    Check("guard: no box, as a sheath has", !Ends(m, 0.0f, 0.0f, a, b));
+    Check("guard: a box the wrong way round", !Ends(m, 50.0f, -50.0f, a, b));
+    Check("guard: 30 cm is enough", Ends(m, 0.0f, 30.0f, a, b) && !Ends(m, 0.0f, 29.9f, a, b));
+    Check("guard: 400 cm is the most",
+          Ends(m, -200.0f, 200.0f, a, b) && !Ends(m, -200.0f, 200.1f, a, b));
+    Check("guard: a box that is not a number", !Ends(m, kNan, 50.0f, a, b));
+    for (const float size : {0.4f, 2.1f, kNan}) {
+        float bad[16];
+        for (int i = 0; i < 16; ++i) {
+            bad[i] = m[i];
+        }
+        bad[8] = size;
+        Check("guard: not a matrix", !Ends(bad, -14.2f, 76.7f, a, b));
+    }
+    for (const int at : {12, 13, 14}) {
+        float bad[16];
+        for (int i = 0; i < 16; ++i) {
+            bad[i] = m[i];
+        }
+        bad[at] = kNan;
+        Check("guard: no place", !Ends(bad, -14.2f, 76.7f, a, b));
+    }
+}
+
+void TestGuards() {
+    using namespace tsv::enemyguard;
+    // The player's blade points along X, from the hilt to where it would hit. The weapon is
+    // in front of the target, and `off` degrees from a right angle to the cut.
+    const float hilt[3] = {0.0f, 0.0f, 130.0f}, at[3] = {120.0f, 0.0f, 130.0f};
+    const float down[3] = {0.0f, 0.0f, -900.0f};
+    tsv::blade::Crossing out;
+    const auto weapon = [&](float off, float apart, float x, const float move[3]) {
+        const float r = off / 57.29578f;
+        const float way[3] = {0.0f, std::cos(r), std::sin(r)};
+        float a[3], b[3];
+        for (int k = 0; k < 3; ++k) {
+            const float middle = k == 0 ? x : k == 2 ? 130.0f : 0.0f;
+            a[k] = middle - 45.0f * way[k];
+            b[k] = middle + 45.0f * way[k];
+        }
+        for (float* end : {a, b}) {
+            end[0] += apart;
+        }
+        return Guards(a, b, hilt, at, move, &out);
+    };
+    Check("guard: level, against a cut from above", weapon(0.0f, 0.0f, 80.0f, down));
+    Check("guard: where they cross", Near(out.distance, 0.0f) && Near(out.at[0], 80.0f) &&
+                                         Near(out.at[1], 0.0f) && Near(out.at[2], 130.0f));
+    Check("guard: 44 degrees", weapon(44.0f, 0.0f, 80.0f, down) && Near(out.off, 44.0f));
+    Check("guard: -44 degrees", weapon(-44.0f, 0.0f, 80.0f, down) && Near(out.off, 44.0f));
+    Check("guard: not 46 degrees", !weapon(46.0f, 0.0f, 80.0f, down) && Near(out.off, 46.0f));
+    Check("guard: not along the cut", !weapon(90.0f, 0.0f, 80.0f, down));
+    // Past the place that is hit: as far behind the target as this.
+    Check("guard: 24.9 cm away", weapon(0.0f, 24.9f, 120.0f, down) && Near(out.distance, 24.9f));
+    Check("guard: not 25.1 cm away", !weapon(0.0f, 25.1f, 120.0f, down));
+    Check("guard: not behind the player's hand", !weapon(0.0f, -30.0f, 0.0f, down));
+    const float across[3] = {0.0f, 900.0f, 0.0f};
+    Check("guard: an upright one, against a cut from the side",
+          weapon(90.0f, 0.0f, 80.0f, across));
+    Check("guard: a level one does not stop that", !weapon(0.0f, 0.0f, 80.0f, across));
+    const float thrust[3] = {900.0f, 0.0f, 0.0f};
+    Check("guard: either stops a thrust", weapon(0.0f, 0.0f, 80.0f, thrust) &&
+                                              weapon(90.0f, 0.0f, 80.0f, thrust));
+    const float still[3] = {}, bad[3] = {kNan, 0.0f, 0.0f};
+    Check("guard: no move", !weapon(0.0f, 0.0f, 80.0f, still));
+    Check("guard: a move that is not a number", !weapon(0.0f, 0.0f, 80.0f, bad));
+    // A halberd's end far from its middle.
+    const float a[3] = {90.0f, -230.0f, 130.0f}, b[3] = {90.0f, 20.0f, 130.0f};
+    Check("guard: the end of a long one", Guards(a, b, hilt, at, down, &out));
+    Check("guard: no length of its own", !Guards(a, a, hilt, at, down, &out));
+    Check("guard: no blade", !Guards(a, b, hilt, hilt, down, &out));
+}
+
+void TestGuardNext() {
+    using namespace tsv::enemyguard;
+    const float from[3] = {10.0f, 0.0f, 100.0f}, to[3] = {110.0f, 0.0f, 100.0f};
+    float out[3] = {};
+    const float at[3] = {50.0f, 3.0f, 99.0f};
+    Check("guard: on from there, on the line", Next(from, to, at, out) && Near(out[0], 55.0f) &&
+                                                   Near(out[1], 0.0f) && Near(out[2], 100.0f));
+    const float behind[3] = {0.0f, 0.0f, 100.0f};
+    Check("guard: never back", Next(from, to, behind, out) && Near(out[0], 15.0f));
+    const float close[3] = {105.1f, 0.0f, 100.0f}, before[3] = {104.9f, 0.0f, 100.0f};
+    Check("guard: not past the end", !Next(from, to, close, out) && Next(from, to, before, out));
+    const float bad[3] = {kNan, 0.0f, 0.0f};
+    Check("guard: no way, or not a number",
+          !Next(from, from, at, out) && !Next(from, to, bad, out) && !Next(from, bad, at, out));
+}
+
 }  // namespace
 
 int main() {
+    TestGuardTypes();
+    TestGuardEnds();
+    TestGuards();
+    TestGuardNext();
     TestClassify();
     TestCross();
     TestRecent();

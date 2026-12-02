@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -12,6 +13,7 @@
 #include "common/Log.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
+#include "game/EnemyGuard.h"
 #include "game/GroundRay.h"
 #include "xr/HeadTracking.h"
 
@@ -71,6 +73,13 @@ constexpr uintptr_t kItems = 0x40;
 constexpr uintptr_t kItemCount = 0x48;
 constexpr int32_t kMostItems = 64;
 constexpr int32_t kKatana = 7;  // the type of thing
+// In the same holder: what is drawn. Read live for Jin. If it is not the same for others,
+// their weapons do not guard, and the log says where they are instead.
+constexpr uintptr_t kDrawn = 0x2B8;
+constexpr uintptr_t kFirstPlace = 0x1E8, kLastPlace = 0x400;
+constexpr uintptr_t kMatrix = 0x150;  // in a thing: rows X, Y, Z and its place
+constexpr uintptr_t kAttack = 0x778;  // in a weapon: 1 while its attack can hit
+constexpr uintptr_t kBox = 0x290;     // in a thing's data: its box, as x y z 1, twice
 constexpr uintptr_t kPartsOf = 0x300;  // in an object: its collision parts
 constexpr size_t kRequestSize = 0x140;  // the game's is less than 0x120
 
@@ -78,6 +87,7 @@ SafetyHookMid g_hook;
 uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_on{false};
+std::atomic<bool> g_guards{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
@@ -287,6 +297,7 @@ bool g_lastKnown = false;
 float g_since = 0.0f;  // s since g_last
 uint32_t g_swingNumber = 0;
 uint32_t g_attackId = 0;
+bool g_twoHands = false;
 uintptr_t g_followed = 0;  // its health is logged a little later
 float g_before = 0.0f;
 ULONGLONG g_followTick = 0;
@@ -320,19 +331,108 @@ uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* par
                : 0;
 }
 
-// What somebody carries, such as a shield, does not stop the blade yet. Only logged.
-void LogCarried(uintptr_t jin, uintptr_t ignore, uintptr_t target, const float hilt[3],
-                const float at[3]) {
-    groundray::BladeHit ray;
-    uintptr_t parts = 0, thing = 0, vtable = 0;
+struct Guard {
     int32_t type = 0;
-    if (groundray::CastCarried(hilt, at, ignore, jin, &ray) && ray.part &&
-        ReadValue(ray.part + 0x10, &parts) && ReadValue(parts + 0x10, &thing) &&
-        ReadValue(thing, &vtable) && vtable == g_base + kWeaponVtable &&
-        TypeOf(thing, &type)) {
-        Log("real hit: through a carried thing of type %d (%s)", type,
-            OwnerOfWeapon(thing) == target ? "the target's own" : "somebody else's");
+    float at[3] = {};
+};
+
+// The thing that a ray met, if somebody who is alive carries it, and its type. Or 0.
+uintptr_t CarriedIn(const groundray::BladeHit& ray, int32_t* type) {
+    uintptr_t parts = 0, thing = 0, vtable = 0;
+    if (!ray.part || !ReadValue(ray.part + 0x10, &parts) || !ReadValue(parts + 0x10, &thing)) {
+        return 0;
     }
+    const uintptr_t owner = OwnerOfWeapon(thing);
+    return owner && ReadValue(owner, &vtable) && vtable == g_base + kPersonVtable &&
+                   Health(owner) > 0.0f && TypeOf(thing, type)
+               ? thing
+               : 0;
+}
+
+// Whoever carries it: a shield that covers somebody else stops the blade too.
+bool ShieldBetween(uintptr_t jin, uintptr_t ignore, const float hilt[3], const float at[3],
+                   Guard* guard) {
+    float from[3] = {hilt[0], hilt[1], hilt[2]};
+    for (int i = 0; i < enemyguard::kMostThings; ++i) {
+        groundray::BladeHit ray;
+        if (!groundray::CastCarried(from, at, ignore, jin, &ray) ||
+            !CarriedIn(ray, &guard->type)) {
+            return false;  // nothing, or the target itself
+        }
+        if (enemyguard::IsShield(guard->type)) {
+            std::memcpy(guard->at, ray.at, sizeof(guard->at));
+            return true;
+        }
+        float next[3];
+        if (!enemyguard::Next(from, at, ray.at, next)) {
+            return false;
+        }
+        std::memcpy(from, next, sizeof(from));
+    }
+    return false;
+}
+
+// Where a weapon is in its owner's holder, if it is not drawn. For the log.
+void LogPlaces(uintptr_t holder, uintptr_t weapon, int32_t type) {
+    char places[96] = "";
+    size_t used = 0;
+    for (uintptr_t place = kFirstPlace; place < kLastPlace && used + 8 < sizeof(places);
+         place += 8) {
+        uintptr_t there = 0;
+        if (ReadValue(holder + place, &there) && there == weapon) {
+            used += std::snprintf(places + used, sizeof(places) - used, " +0x%X",
+                                  static_cast<unsigned>(place));
+        }
+    }
+    Log("guard: its weapon of type %d is not drawn, it is at%s", type,
+        used ? places : " none of the places");
+}
+
+// The target's own weapon, if that is in the way and it is not attacking with it.
+bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
+                   const float move[3], Guard* guard) {
+    uintptr_t holder = 0, owner = 0, items = 0, drawn = 0;
+    int32_t count = 0;
+    if (!ReadValue(target + kHolder, &holder) || !ReadValue(holder + 0x28, &owner) ||
+        owner != target || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems ||
+        !ReadValue(holder + kDrawn, &drawn)) {
+        return false;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t weapon = 0, data = 0;
+        int32_t type = 0;
+        if (!ReadValue(items + i * sizeof(weapon), &weapon) ||
+            OwnerOfWeapon(weapon) != target || !TypeOf(weapon, &type) ||
+            !enemyguard::IsWeapon(type)) {
+            continue;
+        }
+        if (weapon != drawn) {
+            LogPlaces(holder, weapon, type);
+            continue;
+        }
+        uint8_t attack = 1;
+        float matrix[16], box[8], a[3], b[3];
+        if (!ReadValue(weapon + kAttack, &attack) ||
+            !Read(weapon + kMatrix, matrix, sizeof(matrix)) ||
+            !ReadValue(weapon + 0x28, &data) || !Read(data + kBox, box, sizeof(box)) ||
+            !enemyguard::Ends(matrix, box[2], box[6], a, b)) {
+            Log("guard: its weapon of type %d cannot be read", type);
+            continue;
+        }
+        blade::Crossing crossing;
+        const bool guards = enemyguard::Guards(a, b, hilt, at, move, &crossing);
+        Log("guard: its weapon of type %d (%.0f cm long): %.1f cm away, %.1f deg from a right "
+            "angle to the swing%s",
+            type, box[6] - box[2], crossing.distance, crossing.off,
+            attack != 0 ? ", but it attacks" : "");
+        if (guards && attack == 0) {
+            guard->type = type;
+            std::memcpy(guard->at, crossing.at, sizeof(guard->at));
+            return true;
+        }
+    }
+    return false;
 }
 
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
@@ -434,6 +534,23 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     hit.speed[3] = 3.0f;  // as in every hit that was recorded
     hit.target = target;
     hit.targetPart = ray.part;
+    Guard guard;
+    if (g_guards.load(std::memory_order_relaxed) &&
+        (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
+         WeaponBetween(target, hilt, ray.at, hit.speed, &guard))) {
+        if (!g_swing.Guarded(target, point)) {
+            return false;
+        }
+        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d",
+            g_swing.number(), static_cast<unsigned long long>(target), Health(target),
+            guard.type);
+        const float back[3] = {-hit.speed[0], -hit.speed[1], -hit.speed[2]};
+        blockhit::Show(blade::Guard::Block, g_twoHands, guard.at, back);
+        g_followed = target;
+        g_before = Health(target);
+        g_followTick = GetTickCount64();
+        return true;
+    }
     if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
         return false;
     }
@@ -450,7 +567,6 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
         g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
-    LogCarried(jin, ignore, target, hilt, ray.at);
     if (!MakeHit(hit)) {
         return false;
     }
@@ -485,6 +601,12 @@ void Remove() {
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetGuards(bool on) {
+    if (g_guards.exchange(on) != on) {
+        Log("guard: shields and weapons stop swings: %s", on ? "ON" : "off");
     }
 }
 
@@ -525,6 +647,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::memcpy(model, g_model, sizeof(model));
         std::memcpy(world, g_world, sizeof(world));
     }
+    g_twoHands = twoHands;
     const bool blade = known && !dead;
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
@@ -545,7 +668,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_lastKnown && most < 0.001f) {
         return;  // the other image of a stereo pair
     }
-    if (g_lastKnown && g_swing.active() && most <= swing::kFarthest) {
+    if (g_lastKnown && g_swing.active() && !g_swing.spent() && most <= swing::kFarthest) {
         // Where the blade went, and where it is now: more than the drawn one (BladeReach.h).
         swing::Ray rays[swing::kMostRays];
         const int count = swing::Rays(g_last, world, rays);

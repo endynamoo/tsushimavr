@@ -180,16 +180,7 @@ bool Meets(uintptr_t request) {
         return false;
     }
     weapon->cover.Set(now);
-    {
-        std::lock_guard lock(g_metMutex);
-        ++g_met.number;
-        g_met.guard = guard;
-        g_met.twoHands = g_twoHands;
-        std::memcpy(g_met.at, at.at, sizeof(g_met.at));
-        std::memcpy(g_met.move, at.move, sizeof(g_met.move));
-        g_metTime = now;
-    }
-    xr::Clash(guard, g_twoHands);
+    Show(guard, g_twoHands, at.at, at.move);
     return true;
 }
 
@@ -233,6 +224,19 @@ bool Last(Met* met, float* age) {
     *met = g_met;
     *age = static_cast<float>(Now() - g_metTime);
     return true;
+}
+
+void Show(blade::Guard guard, bool twoHands, const float at[3], const float move[3]) {
+    {
+        std::lock_guard lock(g_metMutex);
+        ++g_met.number;
+        g_met.guard = guard;
+        g_met.twoHands = twoHands;
+        std::memcpy(g_met.at, at, sizeof(g_met.at));
+        std::memcpy(g_met.move, move, sizeof(g_met.move));
+        g_metTime = Now();
+    }
+    xr::Clash(guard, twoHands);
 }
 
 bool Clashes(uintptr_t person) {
