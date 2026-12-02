@@ -1126,6 +1126,15 @@ All [static]. Leads for making enemies go into the game's own guard state.
   on such a swing plays his **staggering hit** [owner, bout 34], not a guard, and makes
   enemies more passive. Kept for strong two-hand swings (2500 cm/s). Still wanted: the
   hook that plays his block (the guard reaction) on an ordinary stopped swing.
+- **Where the game's block is decided** [rec, bouts 35-36, gamepad attacks on a big
+  swordsman and spearmen, blocked and deflected]: a blocked or deflected attack makes no
+  record at the damage step `+0x694080`, and `+0x6A36A0` (the blocked-hit maker) is never
+  called. Landed gamepad hits came as flags `03C00041` or `19C00841` (heavy armour), -63.
+  The melee hit `+0x870CE0` ends in `+0x846670`, which only posts event 0x13 to the
+  attacker's component (`+0x7E05F0(component, 0x13, 1, 2, &hit)`); so the guard check is in
+  a listener of that event, between the melee hit and the damage step. Next: find the
+  listeners of event 0x13 (the dispatcher `+0x7E05F0`, and `+0x7E0240(component, id)` that
+  asks whether one exists), and in them the test of the target's guard.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
