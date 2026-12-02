@@ -1086,7 +1086,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             gamemove::kLetGoForXMs);
     }
     if (suffering && !chosen) {
-        Why("a downed enemy: only a stab ends his suffering", target, vtable);
+        Why("a downed enemy: finishers.txt is off, so nothing ends his suffering", target, vtable);
         return false;
     }
     if (chosen) {
@@ -1096,7 +1096,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // Ending his suffering has no hit of the player's to fall back on: he has no health.
         StartMove(kind, target, suffering ? nullptr : &hit, letGo);
         if (kind == gamemove::Kind::EndSuffering) {
-            Log("finisher: swing %u a stab into a suffering enemy: X for the game's end-suffering "
+            Log("finisher: swing %u into a suffering enemy: X held for the game's end-suffering "
                 "on %llX (life state %d, %.2f health)",
                 g_swingNumber, static_cast<unsigned long long>(target), LifeOf(target), g_before);
         } else if (kind == gamemove::Kind::Execution) {
@@ -1129,11 +1129,13 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     if (!target) {
         return false;
     }
+    // The end of suffering wants X held (GameMove.h); the rest a tap.
+    const unsigned pressMs =
+        kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
     if (letGoOfLb) {
-        input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, kFinisherPressMs,
-                                        gamemove::kLetGoHoldMs);
+        input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs, gamemove::kLetGoHoldMs);
     } else {
-        input::PressAttack(kFinisherPressMs);
+        input::PressAttack(pressMs);
     }
     std::lock_guard guard(g_moveLock);
     g_pendingHit = fallback ? *fallback : Hit{};

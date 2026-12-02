@@ -215,9 +215,9 @@ void TestGameMove() {
         Check("choose: before the slow motion and a broken guard",
               Choose(true, true, true, true, true, &kind, true) && kind == Kind::EndSuffering);
         kind = Kind::Standoff;
-        Check("choose: a cut into him is nothing",
-              !Choose(false, false, false, false, true, &kind, true) && kind == Kind::Standoff &&
-                  !Choose(true, false, false, true, true, &kind, true));
+        Check("choose: a cut into him ends it too (bout 36: easier)",
+              Choose(false, false, false, false, true, &kind, true) &&
+                  kind == Kind::EndSuffering);
     }
     // Ending the suffering (bout 21: life state 2 at 0 health for 27 s, 3 once dead).
     {

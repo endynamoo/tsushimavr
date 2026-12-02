@@ -21,6 +21,10 @@
 // +0x3DFC is 2: 0 alive, 3 dead; bout 21, 25D7832F000 lay 27 s in it) is the game's
 // "end suffering" on X (hit flags 03400001, the kill 547 ms after X). A stab into him is
 // that move. His health is already 0, so it has landed when he is dead (MoveValue).
+// The owner, bout 36: it must be easier. Any swing into him starts it now, not only a stab
+// (three cuts were refused), and X is held kEndSufferingPressMs, as the game expects X held
+// for it (three of four 150 ms taps started it and lost it; the one that landed did 562 ms
+// after X).
 //
 // X while LB is down does nothing: the game keeps Jin in his guard. In bouts 13 to 22 the
 // finisher's X landed 14 times, always 250 to 266 ms after X, and missed 15 times. In 14
@@ -33,6 +37,7 @@
 // startMs goes back to the player at once (Event::NotStarted), not after landMs.
 namespace tsv::gamemove {
 
+inline constexpr unsigned kEndSufferingPressMs = 900;
 inline constexpr uintptr_t kLifeState = 0x3DFC;  // int: 0 alive, 2 downed, 3 dead
 inline constexpr int32_t kDowned = 2;
 inline constexpr int32_t kDead = 3;
@@ -97,15 +102,12 @@ inline Profile ProfileOf(Kind kind) {
 }
 
 // Which of the game's moves a real hit becomes (finishers.txt), or false for its own hit.
-// A stab into a suffering enemy ends his suffering; then the game's slow motion after a
+// Any swing into a suffering enemy ends his suffering; then the game's slow motion after a
 // perfect parry or dodge, a stab into a broken guard, and a swing that the game's own
 // attack would kill.
 inline bool Choose(bool slowMotion, bool dodge, bool thrust, bool broken, bool kills,
                    Kind* kind, bool suffering = false) {
     if (suffering) {
-        if (!thrust) {
-            return false;
-        }
         *kind = Kind::EndSuffering;
     } else if (slowMotion) {
         *kind = dodge ? Kind::DodgeDash : Kind::Counter;
