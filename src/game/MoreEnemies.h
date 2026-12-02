@@ -5,7 +5,8 @@
 // spawns, it waits a random cooldown before it may spawn again, and nothing new spawns
 // while the world has as many pawns as a threshold. Both come from the game's data. This
 // shortens the cooldowns and raises the thresholds, in registers, as the game uses them:
-// it writes no memory. See "Open-world spawns" in docs/RE-NOTES.md. No game or Windows
+// it writes no memory. Each pool also keeps only so many groups alive at once; that is
+// raised as the pool is made (ADD_POOL). See "Open-world spawns" in docs/RE-NOTES.md. No game or Windows
 // code here, so the logic can be tested on its own (more_attackers_selftest).
 
 #include <cmath>
@@ -26,16 +27,26 @@ inline constexpr uintptr_t kSuppressAt = 0x9FA14F;
 inline constexpr uintptr_t kUnspawnAt = 0x9FEEE1;
 inline constexpr uintptr_t kPawnCount = 0x33B4948;  // int: every spawned pawn (inferred)
 inline constexpr uintptr_t kClock = 0x1489DF4;
+// Mid hook in the pool's constructor (+0x9F1B80, its only caller ADD_POOL at +0x9F3E78),
+// at `mov ebx,r8d` (+0x9F1B96): r9d is how many groups of the pool may live at once
+// (pool+0x28). The constructor makes the pool's slots (+0x1048, 0x50 bytes each) for
+// that many, so it is raised there, before they are made, and never later.
+inline constexpr uintptr_t kPoolMadeAt = 0x9F1B96;
 
-// "<how often> <how many>", both optional.
-inline constexpr float kDefaultOften = 4.0f;  // cooldowns are a quarter as long
-inline constexpr float kDefaultMany = 2.0f;   // twice the pawns before spawning stops
+// "<how often> <how many> <groups>", all optional.
+inline constexpr float kDefaultOften = 8.0f;   // cooldowns are an eighth as long
+inline constexpr float kDefaultMany = 4.0f;    // four times the pawns before spawning stops
+inline constexpr float kDefaultGroups = 2.0f;  // each pool keeps twice the groups alive
 inline constexpr float kMostOften = 20.0f;
 inline constexpr float kMostMany = 10.0f;
+inline constexpr float kMostGroups = 4.0f;
+inline constexpr int32_t kMostLive = 32;      // groups of one pool, after raising
+inline constexpr int64_t kLeastWait = 720;    // half a second: no cooldown is made shorter
 
 struct Settings {
     float often = kDefaultOften;
     float many = kDefaultMany;
+    float groups = kDefaultGroups;
 };
 
 // 1 is the game's own; less than 1 is 1, more than the most is the most.
@@ -52,9 +63,9 @@ inline Settings Parse(const char* text) {
         return s;
     }
     const char* at = text;
-    float read[2] = {};
+    float read[3] = {};
     int n = 0;
-    while (n < 2 && *at) {
+    while (n < 3 && *at) {
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -66,19 +77,20 @@ inline Settings Parse(const char* text) {
     }
     if (n > 0) s.often = Valid(read[0], kDefaultOften, kMostOften);
     if (n > 1) s.many = Valid(read[1], kDefaultMany, kMostMany);
+    if (n > 2) s.groups = Valid(read[2], kDefaultGroups, kMostGroups);
     return s;
 }
 
 // When the pool may spawn again: `until` is the game's, `now` the clock it started from.
-// The wait is divided by `often`, but is never less than a second (or the game's own, if
-// that is less).
+// The wait is divided by `often`, but is never less than half a second (or the game's
+// own, if that is less).
 inline int32_t Cooldown(int32_t until, int32_t now, float often) {
     const int64_t wait = static_cast<int64_t>(until) - now;
     if (wait <= 0 || !(often > 1.0f)) {
         return until;
     }
     int64_t shorter = static_cast<int64_t>(static_cast<double>(wait) / often + 0.5);
-    const int64_t least = wait < kTicksPerSecond ? wait : kTicksPerSecond;
+    const int64_t least = wait < kLeastWait ? wait : kLeastWait;
     if (shorter < least) {
         shorter = least;
     }
@@ -94,6 +106,18 @@ inline int32_t Threshold(int32_t game, float many) {
     }
     const double raised = std::ceil(static_cast<double>(game) * many);
     return raised >= static_cast<double>(INT32_MAX) ? INT32_MAX : static_cast<int32_t>(raised);
+}
+
+// How many groups of a pool may live at once, multiplied, but no more than kMostLive (or
+// the game's own, if that is more). The game's 0, nonsense and "no limit" (INT32_MAX: the
+// pool has no slots) stay as they are.
+inline int32_t Live(int32_t game, float groups) {
+    if (game <= 0 || game == INT32_MAX || !(groups > 1.0f)) {
+        return game;
+    }
+    const double raised = std::ceil(static_cast<double>(game) * groups);
+    const int32_t most = game > kMostLive ? game : kMostLive;
+    return raised >= static_cast<double>(most) ? most : static_cast<int32_t>(raised);
 }
 
 // In the mod (MoreEnemies.cpp). base: the game's image. Each hook is made only if the

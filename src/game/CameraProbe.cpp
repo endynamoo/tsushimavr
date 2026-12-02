@@ -6509,9 +6509,10 @@ void ControlThread() {
                                 INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
-        // more_attackers.txt: "<melee> <archers> <together>", each optional. More melee
-        // enemies and archers attack at once, and archers shoot while the melee enemies
-        // attack (MoreAttackers.h).
+        // more_attackers.txt: "<melee> <archers> <together> <free archers>", each
+        // optional. More melee enemies and archers attack at once, archers shoot while the
+        // melee enemies attack, and archers are not counted in the melee attack slots
+        // (MoreAttackers.h).
         {
             std::ifstream file(g_dir + L"more_attackers.txt");
             const bool on = static_cast<bool>(file);
@@ -6521,8 +6522,9 @@ void ControlThread() {
             }
             attackers::Set(on, attackers::Parse(text.c_str()));
         }
-        // more_enemies.txt: "<how often> <how many>", each optional. The open world's
-        // wandering groups and ambushes spawn more often, and more of them (MoreEnemies.h).
+        // more_enemies.txt: "<how often> <how many> <groups>", each optional. The open
+        // world's wandering groups and ambushes spawn more often, more of them, and more
+        // of each pool at once (MoreEnemies.h).
         {
             std::ifstream file(g_dir + L"more_enemies.txt");
             const bool on = static_cast<bool>(file);

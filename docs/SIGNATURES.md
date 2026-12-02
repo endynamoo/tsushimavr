@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**94 of 99** offsets have a unique pattern.
+**99 of 104** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -106,10 +106,15 @@ globals, tables and vtables).
 | ArcherCountRead | `+0xAE994C` | Direct | `F3 0F 10 B4 88 C0 28 22 01 F3 41 0F 5D F0` | 0 | reads the archer counts (+0x12228C0) | `docs/RE-NOTES.md` |
 | OneArcherJump | `+0xAE99C8` | Direct | `74 ?? 48 8B 45 B8 48 3B 05 ?? ?? ?? ??` | 0 | je: the one-archer rule | `src/game/MoreAttackers.h` |
 | LocalHero | `+0x34C6F20` | RIP (60 uses) | `48 8B 15 ?? ?? ?? ?? 48 3B F2 74 ??` | 0 | pointer to the local hero (Jin) | `src/game/MoreAttackers.cpp` |
+| ChooseMelee | `+0xAE8AC0` | Direct | `48 8B C4 88 50 10 55 57 41 55 48 8D 6C 24 80` | 0 | CHOOSE_MELEE_ATTACKERS (director, others, trainer, rule, out) | `src/game/MoreAttackers.cpp` |
+| WaveRuleRead | `+0xAE8B5C` | Direct | `0F B6 84 02 78 90 AE 00 8B 8C 82 6C 90 AE 00` | 0 | reads the melee chooser's rule by wave kind (+0xAE9078) | `src/game/MoreAttackers.h` |
+| ArrowWaveScriptCall | `+0xCE7BAE` | Direct | `48 83 C4 68 C3 48 89 4C 24 50 48 8D 54 24 50 89 4C 24 58 49 8B C9 E8 ?? ?? ?? ?? 48 83 C4 68 C3 CC CC E9 ?? ?? ?? ?? CC CC CC CC CC CC CC CC CC CC CC 48 83 EC 68` | 0 | return address: the script's arrow wave | `src/game/MoreAttackers.cpp` |
 | PoolCooldownWrite | `+0x9FD021` | Direct | `89 86 C0 10 00 00 44 8B 87 34 02 00 00` | 0 | hook: eax = when a systemic pool may spawn again | `src/game/MoreEnemies.h` |
 | SystemicSuppressCheck | `+0x9FA14F` | Direct | `8B 87 D0 01 00 00 39 05 ?? ?? ?? ??` | 6 | hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD | `src/game/MoreEnemies.h` |
 | SystemicUnspawnCheck | `+0x9FEEE1` | Direct | `39 05 ?? ?? ?? ?? 0F 8C ?? ?? ?? ?? 4D 8B 06` | 0 | hook: eax = UNSPAWN_SYSTEMICS_NPC_THRESHOLD | `src/game/MoreEnemies.h` |
 | PawnCount | `+0x33B4948` | RIP (4 uses) | `FF 05 ?? ?? ?? ?? 83 BB 88 3E 00 00 FF` | 0 | int: spawned pawns, compared with those thresholds | `src/game/MoreEnemies.h` |
+| PoolMade | `+0x9F1B96` | Direct | `41 8B D8 48 89 6C 24 68 48 8B EA 48 89 74 24 70` | 0 | hook: r9d = how many groups of a new pool may live at once | `src/game/MoreEnemies.h` |
+| PoolRoomCheck | `+0x9FE576` | Direct | `41 8B 47 28 41 39 87 68 10 00 00 0F 8D ?? ?? ?? ??` | 0 | the only read of that count: the pool has room | `docs/RE-NOTES.md` |
 | SystemicManager | `+0x34DA090` | RIP (12 uses) | `4C 89 2D ?? ?? ?? ?? 45 8B 85 B8 01 00 00` | 0 | pointer to the CSystemicManager | `docs/RE-NOTES.md` |
 | SystemicManagerVtable | `+0x12132F8` | RIP (1 uses) | `89 B7 C8 01 00 00 48 8D 05 ?? ?? ?? ??` | 6 | vtable of CSystemicManager | `docs/RE-NOTES.md` |
 | GrassTile | `+0x798863` | Direct | `F3 44 0F 10 2D ?? ?? ?? ?? 44 0F 29 B4 24 E0 00 00 00` | 9 | hook: xmm13 = 1250^2 | `src/game/GrassDetail.h` |

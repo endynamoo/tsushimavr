@@ -946,6 +946,45 @@ trainer, 1 to 4 melee, at most 64 members) into `SetArrowWave` with the archers 
 Not known: whether the script then keeps an arrow wave as long as a melee wave, and
 whether it asks for melee again at once. The log has a line for each mixed wave.
 
+### Archers in the melee slots (2026-12-02, after bouts 11 to 13)
+
+[static], with the logs as evidence. Bout 13 (`more_attackers.txt` "20 4 1") had every
+mixed wave with **one** melee attacker of 4 or 5 members ("2 archer(s) shoot while 1
+attack (of 5)"), and bout 11 ("3 2 1") two or three. Why:
+
+- The melee chooser `+0xAE8AC0` takes the kind of the wave now running (the newest in
+  the director's ring of 16: `+0x450` index, `+0x454` count, `+0x458` waves; pushed at
+  `+0xCCFB3E`) and picks a rule with the byte table `+0xAE9078` (read at `+0xAE8B5C`,
+  jump table `+0xAE906C`): rule 1 for a melee wave (kind 0) and a dog attack (17), 0 for
+  arrows (2) and most others, -1 for the rest. Bytes: `00 02 01 02 01 01 02 01 01 01 02 01
+  02 01 02 02 02 00`, 0 = rule 1, 1 = rule 0, 2 = rule -1.
+- A group's score `+0xAEB5A0`, lower is better, is: how far its cost is from the budget
+  (curve `.data +0x18090C8`: 0 within 2, 3 at 5 or more), how near its nearest member is
+  (`+0x18090B8`, 0 to 1 from 4 to 10 m), and, by rule (`+0xAEB7C7`), its size (rule 0
+  `+0x1222710` 0, 0.5, 1, 1.5 by 0..3+ members; rule 1 `+0x1222740` 0, -0.5, -1, -2), the
+  members who attacked in the last wave (`dir+0x4E0`; rule 0 `+0x1222700` 0 to -1.5, kept;
+  rule 1 `+0x1222730` 0 to 2, new faces), and a third count (`+0x1222720`/`+0x1222750`).
+  A group better by 1 or more always wins (`.data +0x18090F8`), closer ones by chance.
+- Under rule 0 the chooser may also simply give the last wave's attackers again
+  (`+0xAE8EA6..+0xAE8F61`).
+- So while an arrow wave runs, the next melee wave is chosen by rule 0: small groups, the
+  same attacker again. The mod's mixed waves are arrow waves, so every wave after the first
+  was. With the budget raised by 20, every group is far from it (3 for all), and the size
+  term alone makes one attacker the best: "20" gave the fewest attackers. With +3 the
+  budget is near the cost of 3 or 4 swordsmen (6), so bigger groups still won.
+- The script's own arrow waves (`SET_ARROW_ATTACK_WAVE`, thunk `+0xCE7B50`, calls
+  `+0xAF1AD0` from `+0xCE7BA9` and `+0xCE7BC4`, returns `+0xCE7BAE`, `+0xCE7BC9`) may pass
+  no melee list: then every melee enemy gets role 2 (wait) while the archers shoot.
+- Archers are never melee candidates: the chooser takes members whose kind has flag 0x20
+  (or 0x100 with its bool) (`+0xAEBE10`, flags `.data +0x180CE10`); archers are 0x4000249.
+
+What the fourth number of `more_attackers.txt` (on by default) does: the arrow wave's byte
+`+0xAE907A` becomes 0 (rule 1, as a melee wave), written with `VirtualProtect` and given
+back when it is off; and a script arrow wave with no melee list gets the attackers that
+`ChooseMelee(dir, true, -1, -1, out)` picks (as `CHOOSE_ATTACKERS_FROM_WAVEK(0)` does,
+`+0xAEEF49`), less any archer. The out list has room for 64, and the chooser grows it only
+below 4 (`+0xAE8AFF`) or past its capacity (`+0xA3FADF`).
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`
@@ -969,9 +1008,21 @@ fit):
   so it very likely counts every spawned pawn, villagers and horses too (inferred).
 - Pools (ADD_POOL): `manager+0x198`, count `+0x1A0`, stride 0x10D0. In a pool: `+0x10` and
   `+0x14` the shortest and longest cooldown in seconds (at least 0.1, `+0x9F3DC8`), `+0x20`
-  kind, `+0x28` how many may live at once (do not raise it: the pool's slots are made for
-  that many), `+0x2C` spacing, `+0x1068` how many live, `+0x10C0` the clock time when it may
-  spawn again (-14400 at first).
+  kind, `+0x28` how many may live at once (do not raise it later: the pool's slots are made
+  for that many), `+0x2C` spacing, `+0x1068` how many live, `+0x10C0` the clock time when it
+  may spawn again (-14400 at first).
+- The pool's constructor `+0x9F1B80` (only caller: ADD_POOL, `+0x9F3E78`, with r9d = the
+  count) keeps r9d in `+0x28` (`+0x9F1C14`) and makes that many slots, 0x50 bytes each, at
+  `+0x1048` (count `+0x1050`, capacity `+0x105C`; `+0x9F1CB0..+0x9F1D4C`); "no limit"
+  (0x7FFFFFFF) makes none. The copy constructor (`+0x9F1950`) copies the count and the
+  slots together. The only other read of `+0x28` is the room check `+0x9FE576`. So the
+  count can be raised in the constructor, before the slots are made.
+- The manager's own state (`+0x230`, set by `+0x9FC8F0`, run by `+0x9FE4A0`): 2 wait for a
+  pool (`+0x234`), 3 the pool's cooldown is set (`+0x9FCFB2`, so the cooldown hook runs on
+  every try, spawned or not), then it gives up (back to 1, 2) when the pool is full
+  (`+0x9FE576`) or the place is masked (`pool+0x38` against flags of objects near the
+  hero, `+0x9FE598..+0x9FE646`), else 4 or 5 (stream the group, `+0x9FD038`), then 6
+  (spawn, `+0x9FA780`).
 - The picker `+0x9F82F0` goes round the pools and skips one whose time has not come
   (`+0x9F834D`). When a pool spawns, `+0x9FCFB2..+0x9FD021` sets
   `pool+0x10C0 = clock + random(lo..hi) * 1440 + 0.5` (the clock `+0x1489DF4` counts 1440 a
@@ -981,9 +1032,21 @@ fit):
 
 What `more_enemies.txt` does, with mid hooks and no writes to memory:
 `+0x9FD021` (`mov [rsi+0x10C0],eax`) shortens the wait in eax (from the clock in ebx) by
-the first number, but never under a second; `+0x9FA14F` and `+0x9FEEE1`
+the first number, but never under half a second; `+0x9FA14F` and `+0x9FEEE1`
 (`cmp [pawn count],eax`) multiply both thresholds by the second number, leaving "no
-limit" alone.
+limit" alone; `+0x9F1B96` (`mov ebx,r8d` in the pool's constructor) multiplies r9d, how
+many groups of the new pool may live at once, by the third (at most 32; 0 and "no limit"
+stay).
 
-Not known: the data's real cooldowns and thresholds (the log shows them), so which limit
-holds spawns back; what `pool+0x30` (150 m by default) is.
+From bouts 11 to 13 ("4 2"): the thresholds are 30 (new systemics) and 40 (unspawn),
+raised to 60 and 80; cooldowns are 4 to 5 s (one pool 0.1 s), shortened to about 1.1 s;
+the cooldown hook ran about 14 times a second (every try, see the states above), yet the
+pawn count stayed at 42 to 46 for minutes, with pools logged "1 of 1 live" and "2 of 2
+live". So neither the cooldowns nor the thresholds held it there. The likely cap is the
+pools' own counts (`+0x28`, 1 to 6 per pool), and the masked places; nothing else in the
+exe compares the pawn count (only the two threshold checks read `+0x33B4948`). Looked at
+and not a cap: the pawn count's add and take (`+0x6983B0`, `+0x698830`, no pool or array),
+the request queue (`manager+0x248`, `+0x9FE250`). Not looked at: the streaming of the
+groups' characters (states 4 and 5) and `+0x9FA780`'s own place search.
+
+Not known: what `pool+0x30` (150 m by default) is, and which masks `pool+0x38` holds.

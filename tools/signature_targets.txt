@@ -95,11 +95,16 @@ MeleeBudget           0x1222760 data  src/game/MoreAttackers.h    melee attack b
 ArcherCountRead       0xAE994C  code  docs/RE-NOTES.md            reads the archer counts (+0x12228C0)
 OneArcherJump         0xAE99C8  code  src/game/MoreAttackers.h    je: the one-archer rule
 LocalHero             0x34C6F20 data  src/game/MoreAttackers.cpp  pointer to the local hero (Jin)
+ChooseMelee           0xAE8AC0  code  src/game/MoreAttackers.cpp  CHOOSE_MELEE_ATTACKERS (director, others, trainer, rule, out)
+WaveRuleRead          0xAE8B5C  code  src/game/MoreAttackers.h    reads the melee chooser's rule by wave kind (+0xAE9078)
+ArrowWaveScriptCall   0xCE7BAE  code  src/game/MoreAttackers.cpp  return address: the script's arrow wave
 # Enemies: open-world spawns (MoreEnemies.h)
 PoolCooldownWrite     0x9FD021  code  src/game/MoreEnemies.h      hook: eax = when a systemic pool may spawn again
 SystemicSuppressCheck 0x9FA14F  code  src/game/MoreEnemies.h      hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD
 SystemicUnspawnCheck  0x9FEEE1  code  src/game/MoreEnemies.h      hook: eax = UNSPAWN_SYSTEMICS_NPC_THRESHOLD
 PawnCount             0x33B4948 data  src/game/MoreEnemies.h      int: spawned pawns, compared with those thresholds
+PoolMade              0x9F1B96  code  src/game/MoreEnemies.h      hook: r9d = how many groups of a new pool may live at once
+PoolRoomCheck         0x9FE576  code  docs/RE-NOTES.md            the only read of that count: the pool has room
 SystemicManager       0x34DA090 data  docs/RE-NOTES.md            pointer to the CSystemicManager
 SystemicManagerVtable 0x12132F8 data  docs/RE-NOTES.md            vtable of CSystemicManager
 # Picture and audio

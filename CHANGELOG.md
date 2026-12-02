@@ -65,6 +65,28 @@ has releases.
 
 Not tested in the game yet: both are off unless their file is in the game folder.
 
+- **Archers no longer take the melee attack slots** (fourth number of
+  `more_attackers.txt`, on unless it is 0). The game chooses the next melee attackers by
+  a rule that depends on the wave now running: after a melee wave it prefers groups of 4
+  and new faces, after an arrow wave one attacker, often the same one again. The mixed
+  waves are arrow waves, so bout 13 ("20 4 1") had one melee attacker in every wave, and a
+  big budget made that worse, not better (every group is then equally far from it, and the
+  size alone decides). Now an arrow wave counts as a melee wave for that choice (one byte
+  of the game's rule table, given back when the file is removed), and the script's own
+  arrow waves without melee attackers get the ones the game's melee chooser picks, so the
+  rest no longer stand and wait while the archers shoot. The log has "archers not counted"
+  at start and "archer wave N: A archer(s) shoot and M melee attack too" for each.
+- **Twice as many enemies again in the open world** (`more_enemies.txt`, now
+  "<how often> <how many> <groups>", 8, 4 and 2 without them): pools wait an eighth as
+  long, but at least half a second (was a quarter and a second), the pawn counts at which
+  spawning stops are four times the game's (was twice), and each pool may keep twice as
+  many groups alive at once. The bouts showed the pawn count stuck at 42 to 46 with full
+  pools ("2 of 2 live") while the thresholds were 60 and 80: the pools' own counts were the
+  likely cap. That count is raised as the game makes a pool, before it makes the pool's
+  slots for it, so only pools made while the file is there are bigger (`MoreEnemies.h`).
+- `more_attackers_selftest` 74 checks (was 50), 5 new signature targets, and "Archers in
+  the melee slots" and the systemic manager's states in `docs/RE-NOTES.md`.
+
 - **More enemies attack at once (`more_attackers.txt`)**: "<melee> <archers> <together>",
   each optional, 3, 2 and 1 without them. The game's melee budget against the player is
   raised by the first number (5 to 9 becomes 8 to 12, so three or four swordsmen attack

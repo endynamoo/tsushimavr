@@ -2,8 +2,8 @@
 
 // More enemies attack at once (more_attackers.txt). The game's encounter director lets a
 // few melee enemies attack at a time, by a budget, and a few archers, by a count. This
-// raises both, and lets archers shoot while the melee enemies attack. See "Attackers" in
-// docs/RE-NOTES.md. No game or Windows code here, so the logic can be tested on its own
+// raises both, lets archers shoot while the melee enemies attack, and keeps archers out
+// of the melee attack slots. See "Enemies who attack" in docs/RE-NOTES.md. No game or Windows code here, so the logic can be tested on its own
 // (more_attackers_selftest).
 
 #include <cmath>
@@ -30,7 +30,22 @@ inline constexpr float kGameArchers[kArcherCounts] = {1.5f, 1.75f, 2.5f, 4.0f,
 inline constexpr uintptr_t kOneArcher = 0xAE99C8;
 inline constexpr uint8_t kJe = 0x74, kJmp = 0xEB;
 
-// What more_attackers.txt asks for: "<melee> <archers> <together>", all optional.
+// Archers not counted. The melee chooser (+0xAE8AC0) scores each group by a rule that
+// depends on the kind of wave now running: a byte per kind at +0xAE9078 (0 to 17), read
+// at +0xAE8B5C, picks it. 0 (a melee wave runs) prefers groups of 4 and new faces; 1 (an arrow wave and most
+// others) prefers one attacker, and may give the last wave's attackers again (+0xAE8EA6).
+// So while archers shoot, the next melee wave is one enemy: an archer takes the slots.
+// The byte of the arrow wave (kind 2) becomes 0, the melee wave's rule.
+inline constexpr uintptr_t kWaveRules = 0xAE9078;
+inline constexpr int kWaveKinds = 18;
+inline constexpr uint8_t kGameWaveRules[kWaveKinds] = {0, 2, 1, 2, 1, 1, 2, 1, 1,
+                                                       1, 2, 1, 2, 1, 2, 2, 2, 0};
+inline constexpr int kArrowWave = 2;
+inline constexpr uintptr_t kArrowRule = kWaveRules + kArrowWave;
+inline constexpr uint8_t kMeleeRule = 0, kOtherRule = 1;
+
+// What more_attackers.txt asks for: "<melee> <archers> <together> <free archers>", all
+// optional.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -42,6 +57,7 @@ struct Settings {
     float melee = kDefaultMelee;
     float archers = kDefaultArchers;
     bool together = true;  // archers shoot during the melee enemies' attacks
+    bool free = true;      // archers are not counted in the melee attack slots
 };
 
 // A number from the file, or the default when there is none or it is not a number. Out of
@@ -60,9 +76,9 @@ inline Settings Parse(const char* text) {
         return s;
     }
     const char* at = text;
-    float read[3] = {};
+    float read[4] = {};
     int n = 0;
-    while (n < 3 && *at) {
+    while (n < 4 && *at) {
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -75,7 +91,22 @@ inline Settings Parse(const char* text) {
     if (n > 0) s.melee = Valid(read[0], kDefaultMelee, kMostMelee);
     if (n > 1) s.archers = Valid(read[1], kDefaultArchers, kMostArchers);
     if (n > 2) s.together = read[2] != 0.0f;
+    if (n > 3) s.free = read[3] != 0.0f;
     return s;
+}
+
+// The melee chooser's score of a group, lower is better [static, +0xAEB5A0], without the
+// distance and the two smaller terms: how far its cost is from the budget (0 within 2,
+// up to 3 at 5 or more away, curve .data +0x18090C8) and its size (+0x1222710 under the
+// "other" rule, +0x1222740 under the melee rule). Only for the tests: it shows why a big
+// budget alone gives one attacker while an arrow wave runs, and groups of 4 after the fix.
+inline float GroupScore(float budget, float cost, int size, uint8_t rule) {
+    const float gap = std::fabs(budget - cost);
+    const float off = gap <= 2.0f ? 0.0f : (gap >= 5.0f ? 3.0f : gap - 2.0f);
+    static constexpr float kOther[4] = {0.0f, 0.5f, 1.0f, 1.5f};
+    static constexpr float kMelee[4] = {0.0f, -0.5f, -1.0f, -2.0f};
+    const int i = size < 0 ? 0 : (size > 3 ? 3 : size);
+    return off + (rule == kMeleeRule ? kMelee[i] : (rule == kOtherRule ? kOther[i] : 0.0f));
 }
 
 // The tables to write. `game` is what the game has (kGameBudget, kGameArchers).

@@ -106,13 +106,46 @@ int main() {
         Check("the budget is 11 floats", kBudgets * 4 == 0x2C);
         Check("the one-archer jump", kOneArcher == 0xAE99C8 && kJe == 0x74 && kJmp == 0xEB);
     }
+    // Archers not counted.
+    {
+        Check("archers are not counted without a fourth number", Parse("20 4 1").free);
+        Check("a fourth 0 counts them, as the game", !Parse("20 4 1 0").free);
+        Check("and the others stay", Parse("20 4 1 0").melee == kMostMelee &&
+                                         Parse("20 4 1 0").together);
+        Check("the arrow wave's rule byte", kArrowRule == 0xAE907A &&
+                                                kGameWaveRules[kArrowWave] == kOtherRule);
+        Check("a melee wave has the melee rule", kGameWaveRules[0] == kMeleeRule);
+        // Swordsmen against the player: one costs 2 + 1 = 3, four of one kind 2 + 4 = 6.
+        // With 5 in the fight the game's budget is 6.
+        const float big = 6.0f + kMostMelee;
+        Check("+20 while an arrow wave runs: one attacker wins",
+              GroupScore(big, 3.0f, 1, kOtherRule) < GroupScore(big, 6.0f, 4, kOtherRule),
+              GroupScore(big, 3.0f, 1, kOtherRule));
+        Check("+20 with archers not counted: four win",
+              GroupScore(big, 6.0f, 4, kMeleeRule) < GroupScore(big, 3.0f, 1, kMeleeRule),
+              GroupScore(big, 6.0f, 4, kMeleeRule));
+        Check("+3 while an arrow wave runs: four already win",
+              GroupScore(9.0f, 6.0f, 4, kOtherRule) < GroupScore(9.0f, 3.0f, 1, kOtherRule));
+        Check("the game's own budget: three of one kind (cost 5) and one are even",
+              GroupScore(6.0f, 5.0f, 3, kOtherRule) == GroupScore(6.0f, 3.0f, 1, kOtherRule));
+        Check("no rule: the size does not count",
+              GroupScore(big, 3.0f, 1, 2) == GroupScore(big, 6.0f, 4, 2));
+    }
     // more_enemies.txt (MoreEnemies.h)
     {
         namespace en = tsv::enemies;
         const en::Settings none = en::Parse("");
         Check("enemies: defaults", none.often == en::kDefaultOften && none.many == en::kDefaultMany);
+        Check("enemies: defaults are twice the first build's (4 2)",
+              en::kDefaultOften == 8.0f && en::kDefaultMany == 4.0f &&
+                  en::kDefaultGroups == 2.0f && none.groups == en::kDefaultGroups);
         const en::Settings two = en::Parse("8 3");
-        Check("enemies: two numbers", two.often == 8.0f && two.many == 3.0f);
+        Check("enemies: two numbers", two.often == 8.0f && two.many == 3.0f &&
+                                          two.groups == en::kDefaultGroups);
+        const en::Settings three = en::Parse("8 4 3\n");
+        Check("enemies: three numbers", three.groups == 3.0f, three.groups);
+        Check("enemies: groups are held to 1..4",
+              en::Parse("8 4 0").groups == 1.0f && en::Parse("8 4 99").groups == en::kMostGroups);
         const en::Settings low = en::Parse("0.5 -2");
         Check("enemies: less than 1 is the game's own", low.often == 1.0f && low.many == 1.0f);
         const en::Settings high = en::Parse("1e9 inf");
@@ -124,9 +157,14 @@ int main() {
         Check("cooldown: 1 changes nothing", en::Cooldown(minute, now, 1.0f) == minute);
         Check("cooldown: 4 times as often is a quarter",
               en::Cooldown(minute, now, 4.0f) == now + 15 * 1440, en::Cooldown(minute, now, 4.0f));
-        Check("cooldown: never under a second",
-              en::Cooldown(now + 2 * 1440, now, 20.0f) == now + 1440);
-        Check("cooldown: a game's wait under a second stays",
+        Check("cooldown: 8 times as often is an eighth",
+              en::Cooldown(minute, now, 8.0f) == now + 60 * 1440 / 8);
+        Check("cooldown: never under half a second",
+              en::Cooldown(now + 2 * 1440, now, 20.0f) == now + 720);
+        Check("cooldown: 4 to 5 s at 8 times is half a second to 0.6 s",
+              en::Cooldown(now + 4 * 1440, now, 8.0f) == now + 720 &&
+                  en::Cooldown(now + 5 * 1440, now, 8.0f) == now + 900);
+        Check("cooldown: a game's wait under half a second stays",
               en::Cooldown(now + 144, now, 20.0f) == now + 144);
         Check("cooldown: one already over stays", en::Cooldown(now - 5, now, 4.0f) == now - 5);
         Check("cooldown: the clock's start (-14400)",
@@ -140,6 +178,15 @@ int main() {
         Check("threshold: 0 stays", en::Threshold(0, 2.0f) == 0);
         Check("threshold: 1 changes nothing", en::Threshold(20, 1.0f) == 20);
         Check("threshold: never wraps", en::Threshold(2000000000, 10.0f) == INT32_MAX);
+        Check("live: x2", en::Live(2, 2.0f) == 4, en::Live(2, 2.0f));
+        Check("live: rounds up", en::Live(3, 1.5f) == 5, en::Live(3, 1.5f));
+        Check("live: 1 changes nothing", en::Live(6, 1.0f) == 6);
+        Check("live: 0 and less stay", en::Live(0, 2.0f) == 0 && en::Live(-1, 2.0f) == -1);
+        Check("live: no limit stays (no slots)", en::Live(INT32_MAX, 2.0f) == INT32_MAX);
+        Check("live: held to the most", en::Live(20, 4.0f) == en::kMostLive);
+        Check("live: a game's own above the most stays", en::Live(40, 2.0f) == 40);
+        Check("live: not a number changes nothing", en::Live(3, NAN) == 3);
+        Check("enemies: pool hook", en::kPoolMadeAt == 0x9F1B96);
         Check("enemies: hook sites", en::kCooldownAt == 0x9FD021 && en::kSuppressAt == 0x9FA14F &&
                                          en::kUnspawnAt == 0x9FEEE1);
     }
