@@ -48,6 +48,11 @@ std::mutex g_lock;
 FILE* g_file = nullptr;
 uint32_t g_count = 0;
 uint8_t g_snap[kSnapBytes];
+std::atomic<bool> g_recording{false};
+std::atomic<uintptr_t> g_foe{0};  // the last enemy Jin fought
+FILE* g_states = nullptr;
+uint32_t g_stateCount = 0;
+constexpr uint32_t kMostStates = 12000;  // 10 minutes, about 100 MB
 
 // No C++ objects in here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -79,7 +84,7 @@ std::wstring GameDir() {
 }
 
 void OnDamage(safetyhook::Context& ctx) {
-    if (!g_on.load(std::memory_order_relaxed)) {
+    if (!g_on.load(std::memory_order_relaxed) && !g_recording.load(std::memory_order_relaxed)) {
         return;
     }
     const uintptr_t target = ctx.rcx;
@@ -95,6 +100,12 @@ void OnDamage(safetyhook::Context& ctx) {
     Read(hit + 0x28, &h.state, 4);
     Read(hit + 0x48, &h.attacker, 8);
     h.attackerVtable = VtableOf(h.attacker);
+    if (h.attackerVtable == kHeroVtable && h.targetVtable != kHeroVtable) {
+        g_foe.store(target, std::memory_order_relaxed);
+    } else if (h.targetVtable == kHeroVtable && h.attacker &&
+               h.attackerVtable != kHeroVtable) {
+        g_foe.store(h.attacker, std::memory_order_relaxed);
+    }
     float health[2] = {};  // max, current
     Read(target + 0x1970, health, sizeof(health));
 
@@ -142,10 +153,71 @@ void Install(uintptr_t base) {
 void Remove() {
     g_on.store(false);
     g_hook = {};
+    g_recording.store(false);
     std::lock_guard guard(g_lock);
     if (g_file) {
         std::fclose(g_file);
         g_file = nullptr;
+    }
+    if (g_states) {
+        std::fclose(g_states);
+        g_states = nullptr;
+    }
+}
+
+namespace {
+void WriteState(const char* magic, uintptr_t object, uint64_t tick) {
+    SnapHeader h{};
+    std::memcpy(h.magic, magic, 4);
+    h.index = g_stateCount;
+    h.tick = tick;
+    h.target = object;
+    h.targetVtable = VtableOf(object);
+    std::memset(g_snap, 0, sizeof(g_snap));
+    for (size_t at = 0; at < kSnapBytes; at += 0x200) {
+        Read(object + at, g_snap + at, 0x200);
+    }
+    h.size = static_cast<uint32_t>(kSnapBytes);
+    std::fwrite(&h, sizeof(h), 1, g_states);
+    std::fwrite(g_snap, 1, kSnapBytes, g_states);
+}
+}  // namespace
+
+void SetRecording(bool on) {
+    if (g_recording.load() == on) {
+        return;
+    }
+    std::lock_guard guard(g_lock);
+    if (on && !g_states) {
+        g_states = _wfopen((GameDir() + L"state_snaps.bin").c_str(), L"ab");
+    }
+    g_recording.store(on && g_states != nullptr);
+    Log("hitlog: Jin and the last enemy are recorded 20 times a second: %s",
+        g_recording.load() ? "ON" : "off");
+}
+
+void Sample(uintptr_t jin) {
+    if (!g_recording.load(std::memory_order_relaxed) || !jin) {
+        return;
+    }
+    static uint64_t last = 0;
+    const uint64_t tick = GetTickCount64();
+    if (tick - last < 50) {
+        return;
+    }
+    last = tick;
+    std::lock_guard guard(g_lock);
+    if (!g_states || g_stateCount >= kMostStates) {
+        return;
+    }
+    WriteState("JIN1", jin, tick);
+    const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
+    if (foe) {
+        WriteState("FOE1", foe, tick);
+    }
+    ++g_stateCount;
+    if (g_stateCount % 20 == 0) {
+        std::fflush(g_states);
     }
 }
 

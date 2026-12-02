@@ -25,7 +25,21 @@ has releases.
 - **Stabs land**: 15 cm of reach with the hand moving 11 cm and 7 cm of blade in. The
   reach no longer starts again when the hand wobbles for one image.
 - Sparks are white with an almost white glow, and about 15% bigger.
+- With the game's parry, the left grip no longer presses LB while the sword is drawn, so
+  one hand cannot get the game's parry.
+- A spear or halberd guards only within 80 cm of where it is held, not its whole length.
+- The 0.6 s without hits starts only when a guard lands (a parry, a met attack, or a block
+  whose hit comes), not when the block is pressed ahead.
+- **Counters after a perfect parry (a framework, `finishers.txt`)**: in the slow motion
+  after a perfect parry that the blade made, a swing at the enemy presses X, and the game
+  does its own dash strike. The game has Jin's body, eased in and out, until the strike is
+  over (`NativeFinisher.h`), and the view stays in his head. If it has not landed within
+  0.3 s, the swing's own hit is made. Other swings hit as before; killing swings no longer
+  press X, which left Jin in an attack that missed. Perfect dodges come once the game's
+  slow motion can be read. `first_person_cameras.txt`
+  keeps other camera owners in his head too.
 - `hit_log.txt`: a diagnostic that logs every hit with its flags and amounts.
+  `record_states.txt` records Jin and the last enemy he fought 20 times a second.
 
 ### Signatures and pointer chains
 

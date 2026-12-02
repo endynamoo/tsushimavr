@@ -18,6 +18,10 @@ inline constexpr float kStep = 5.0f;   // cm past something that does not guard
 inline constexpr int kMostThings = 4;  // that a ray looks past or at
 inline constexpr float kLongest = 400.0f;  // cm: a longer weapon is not read right
 inline constexpr float kShortest = 30.0f;
+// A pole held in the middle (spear, halberd) guards only near the hands: its place is
+// there, and its ends reach far past them. Longer than kPole, only this far from it counts.
+inline constexpr float kPole = 150.0f;
+inline constexpr float kHands = 80.0f;
 
 // The game's types of carried things.
 inline bool IsShield(int32_t type) {
@@ -55,6 +59,13 @@ inline bool Ends(const float matrix[16], float low, float high, float a[3], floa
     if (!(size > 0.5f && size < 2.0f) || !(length >= kShortest && length <= kLongest) ||
         !std::isfinite(matrix[12] + matrix[13] + matrix[14])) {
         return false;
+    }
+    if (length > kPole) {
+        low = std::fmax(low, -kHands);
+        high = std::fmin(high, kHands);
+        if (!(high - low >= kShortest)) {
+            return false;
+        }
     }
     for (int k = 0; k < 3; ++k) {
         a[k] = matrix[12 + k] + matrix[8 + k] * low;

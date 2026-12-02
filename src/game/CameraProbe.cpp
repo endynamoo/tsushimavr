@@ -44,6 +44,7 @@
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
+#include "game/NativeFinisher.h"
 #include "game/NativeHold.h"
 #include "game/NativeHorse.h"
 #include "game/NativeLegs.h"
@@ -428,6 +429,13 @@ const char* KindName(CameraKind kind) {
                                       : (kind == CameraKind::Scripted ? "scripted" : "other");
 }
 
+// Camera owners (return addresses of View::SetPose) that stay in Jin's head as the
+// gameplay one does: a finisher in 3D, not the game's flat shot of it.
+// first_person_cameras.txt, one hex offset a line. None by default.
+std::atomic<uint32_t> g_firstPersonSites[8]{};
+
+bool HeroInFinisher();
+
 // Unknown owners of the main view count as scripted: the virtual screen is always
 // safe, while driving an unknown camera from the head is not.
 CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
@@ -436,7 +444,16 @@ CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
     if (!mainView || view != mainView || returnRva == kWarpReturn) {
         return CameraKind::Other;
     }
-    return returnRva == kGameplayReturn ? CameraKind::Player : CameraKind::Scripted;
+    if (returnRva == kGameplayReturn) {
+        return CameraKind::Player;
+    }
+    // first_person_cameras.txt: other owners kept in Jin's head, such as a finisher's.
+    for (const std::atomic<uint32_t>& site : g_firstPersonSites) {
+        if (returnRva != 0 && site.load(std::memory_order_relaxed) == returnRva) {
+            return CameraKind::Player;
+        }
+    }
+    return CameraKind::Scripted;
 }
 
 std::atomic<uintptr_t> g_lockedView{0};
@@ -1142,6 +1159,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         static nativeposture::UprightWeight seat;
         static nativeclimb::ClimbGate climb;
         static nativeclimb::RollGate roll;
+        static nativefinisher::FinisherGate finisher;
         static float heldControl = 1.0f;
         static nativeclimb::HideGate hide;
         static bool heldHidden = false;
@@ -1246,7 +1264,13 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                     roll.rolling() ? "START, the game has his arms" : "END", hipsHeight,
                     walk.speed());
             }
-            heldControl = std::fmin(climb.control(), roll.control());
+            const bool wasFinishing = finisher.finishing();
+            finisher.Update(HeroInFinisher(), riding != 0, dt);
+            if (finisher.finishing() != wasFinishing) {
+                Log("finisher: %s", finisher.finishing() ? "START, the game has his body" : "END");
+            }
+            heldControl =
+                std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());
             if (riding == 0 && !climb.climbing() && !roll.rolling() && !airborne) {
                 g_roomOkTick.store(GetTickCount64(), std::memory_order_relaxed);
             }
@@ -1779,9 +1803,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // With physical blocks, a left hand on the hilt is not the game's block. Without them,
     // the player wants the game's there.
     const bool physicalBlocks = blockhit::On();
+    // With the game's parry, only the blade presses LB while the sword is drawn: the left
+    // grip would let the game parry for one hand (it judges only when LB goes down).
     buttons.inReach[0] = out.inReach[0] ||
                          (physicalBlocks && out.state == State::Held &&
-                          (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach));
+                          (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach ||
+                           blockhit::GameParry()));
     buttons.inReach[1] = out.inReach[1];
     buttons.draw = out.pressDraw;
     xr::SetSword(buttons);
@@ -3796,6 +3823,10 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
     return headDistance < 250.0f * 250.0f && rootDistance < 200.0f * 200.0f;
 }
 
+// Whether the game runs a finisher with Jin: one that a killing swing started (RealHit.h).
+// The game's own sign of one is not known yet; record_states.txt records what to look for.
+bool HeroInFinisher() { return realhit::Finishing(); }
+
 // Logs each (view, caller) pair once, and every change of the active main camera.
 void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
     static std::mutex mutex;
@@ -4225,6 +4256,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchHands(onHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
+        hitlog::Sample(jinKnown ? jin : 0);
         // Both hands: the left one holds the hilt, and the player's real left hand is on it
         // too, not only its grip held from further off (one hand would swing it then).
         realhit::Update(jinKnown ? jin : 0, ignore,
@@ -6173,6 +6205,8 @@ void ControlThread() {
         // real_hits.txt makes real swings hit enemies.
         realhit::SetGuards(GetFileAttributesW((g_dir + L"enemy_guards.txt").c_str()) !=
                            INVALID_FILE_ATTRIBUTES);
+        realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
@@ -6184,6 +6218,26 @@ void ControlThread() {
                 std::memcpy(lead, in, sizeof(lead));
             }
             blockhit::SetParryLeads(lead[0], lead[1], lead[2]);
+        }
+        // first_person_cameras.txt: camera owners kept in Jin's head (hex offsets).
+        {
+            uint32_t sites[8] = {};
+            std::ifstream file(g_dir + L"first_person_cameras.txt");
+            int n = 0;
+            std::string word;
+            while (n < 8 && file >> word) {
+                const uint32_t site = static_cast<uint32_t>(std::strtoul(word.c_str(), nullptr, 16));
+                if (site != 0 && site != kWarpReturn) {
+                    sites[n++] = site;
+                }
+            }
+            bool changed = false;
+            for (int i = 0; i < 8; ++i) {
+                changed |= g_firstPersonSites[i].exchange(sites[i]) != sites[i];
+            }
+            if (changed) {
+                Log("camlock: %d more camera owner(s) stay in Jin's head", n);
+            }
         }
         // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
         {
@@ -6202,6 +6256,9 @@ void ControlThread() {
         // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
         hitlog::SetOn(GetFileAttributesW((g_dir + L"hit_log.txt").c_str()) !=
                       INVALID_FILE_ATTRIBUTES);
+        // record_states.txt: Jin and the last enemy, 20 times a second (HitLog.h).
+        hitlog::SetRecording(GetFileAttributesW((g_dir + L"record_states.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES);
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
         const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES;

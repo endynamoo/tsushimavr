@@ -561,8 +561,13 @@ void TestGuardEnds() {
     const float m[16] = {0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 10, 20, 130, 1};
     float a[3], b[3];
     Check("guard: a halberd's ends", Ends(m, -115.0f, 139.6f, a, b));
-    Check("guard: its low end", Near(a[0], -105.0f) && Near(a[1], 20.0f) && Near(a[2], 130.0f));
-    Check("guard: its high end", Near(b[0], 149.6f) && Near(b[1], 20.0f) && Near(b[2], 130.0f));
+    // Only 80 cm each way from its place (the hands) guards.
+    Check("guard: its low end, near the hands", Near(a[0], -70.0f) && Near(a[1], 20.0f) &&
+                                                     Near(a[2], 130.0f));
+    Check("guard: its high end, near the hands", Near(b[0], 90.0f) && Near(b[1], 20.0f) &&
+                                                      Near(b[2], 130.0f));
+    Check("guard: a pole held at one end still guards near the hands",
+          Ends(m, 0.0f, 255.0f, a, b) && Near(a[0], 10.0f) && Near(b[0], 90.0f));
     Check("guard: a saber's ends", Ends(m, -14.2f, 76.7f, a, b) && Near(a[0], -4.2f) &&
                                        Near(b[0], 86.7f));
     Check("guard: no box, as a sheath has", !Ends(m, 0.0f, 0.0f, a, b));

@@ -7,6 +7,7 @@
 #include <initializer_list>
 
 #include "game/NativeClimb.h"
+#include "game/NativeFinisher.h"
 
 using namespace tsv::nativeclimb;
 
@@ -25,7 +26,40 @@ void Check(const char* name, bool ok, float value = 0.0f) {
 
 }  // namespace
 
+// Finishers: the game takes his body, gives it back, and never keeps it past kLongest.
+void TestFinisher() {
+    using tsv::nativefinisher::FinisherGate;
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        FinisherGate gate;
+        for (int i = 0; i < 60; ++i) gate.Update(false, false, dt);
+        Check("finisher: nothing, the player's body", !gate.finishing() && gate.control() == 1.0f);
+        for (int i = 0; i < static_cast<int>(fps); ++i) gate.Update(true, false, dt);
+        Check("finisher: the game has his body in one second",
+              gate.finishing() && gate.control() == 0.0f, gate.control());
+        gate.Update(false, false, dt);
+        Check("finisher: it ends with the sign", !gate.finishing() && gate.control() < 0.2f);
+        for (int i = 0; i < static_cast<int>(2 * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher: and the player has it back", gate.control() == 1.0f, gate.control());
+        for (int i = 0; i < static_cast<int>(10 * fps); ++i) gate.Update(true, false, dt);
+        Check("finisher: never longer than 8 s", !gate.finishing() && gate.control() > 0.99f,
+              gate.control());
+        gate.Update(false, false, dt);
+        gate.Update(true, false, dt);
+        Check("finisher: the next one starts again", gate.finishing());
+        gate.Update(true, true, dt);
+        Check("finisher: riding ends it at once", !gate.finishing() && gate.control() == 1.0f);
+        gate.Update(true, false, dt);
+        gate.Update(true, false, 1.0f);
+        Check("finisher: so does a gap", !gate.finishing() && gate.control() == 1.0f);
+        FinisherGate bad;
+        bad.Update(true, false, std::nanf(""));
+        Check("finisher: not a number changes nothing", !bad.finishing() && bad.control() == 1.0f);
+    }
+}
+
 int main() {
+    TestFinisher();
     for (const float fps : {60.0f, 72.0f, 144.0f}) {
         const float dt = 1.0f / fps;
         ClimbGate gate;

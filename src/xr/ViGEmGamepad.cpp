@@ -172,8 +172,13 @@ namespace {
 std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
+std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_releaseLbUntil{0};
 }  // namespace
+
+void PressAttack(unsigned ms) {
+    g_pressXUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
 
 void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms) {
     const uint64_t now = GetTickCount64();
@@ -198,7 +203,8 @@ void Update(const GamepadState& state) {
         return;
     }
     GamepadState effective = state;
-    if (g_attackPulse.exchange(false, std::memory_order_relaxed)) {
+    if (g_attackPulse.exchange(false, std::memory_order_relaxed) ||
+        GetTickCount64() < g_pressXUntil.load(std::memory_order_relaxed)) {
         effective.x = true;
     }
     if (GetTickCount64() < g_pressAUntil.load(std::memory_order_relaxed)) {

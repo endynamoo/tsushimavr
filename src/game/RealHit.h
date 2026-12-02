@@ -15,6 +15,10 @@ void Remove();
 void SetOn(bool on);
 // Shields and enemies' drawn weapons stop the blade (EnemyGuard.h).
 void SetGuards(bool on);
+// finishers.txt: a swing that would kill presses X instead, for the game's finisher.
+void SetFinishers(bool on);
+// Whether such a finisher runs now (from the press until just after the enemy is dead).
+bool Finishing();
 
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand.

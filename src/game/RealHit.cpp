@@ -15,6 +15,7 @@
 #include "game/BlockHit.h"
 #include "game/EnemyGuard.h"
 #include "game/GroundRay.h"
+#include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::realhit {
@@ -299,6 +300,19 @@ float g_since = 0.0f;  // s since g_last
 uint32_t g_swingNumber = 0;
 uint32_t g_attackId = 0;
 bool g_twoHands = false;
+std::atomic<bool> g_finishers{false};
+Hit g_pendingHit;  // the camera update only
+
+std::atomic<uintptr_t> g_finishTarget{0};
+std::atomic<ULONGLONG> g_finishTick{0};
+std::atomic<ULONGLONG> g_finishDead{0};
+constexpr unsigned kFinisherPressMs = 150;
+constexpr ULONGLONG kFinisherLongestMs = 2500;
+constexpr ULONGLONG kFinisherAfterMs = 400;
+constexpr ULONGLONG kFinisherLandMs = 300;   // the counter lands by then, or the hit is made
+constexpr ULONGLONG kFinisherStrikeMs = 700;  // after it lands, the rest of its move
+std::atomic<float> g_finishHealth{0.0f};
+std::atomic<ULONGLONG> g_finishLanded{0};
 uintptr_t g_followed = 0;  // its health is logged a little later
 float g_before = 0.0f;
 ULONGLONG g_followTick = 0;
@@ -572,6 +586,23 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
         g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
+    // finishers.txt: in the slow motion after a perfect parry, the swing is the game's own
+    // counter (its dash strike) instead, which always lands; the game takes Jin's body for it
+    // (NativeFinisher.h). If it has not landed in a moment, this hit is made after all.
+    if (g_finishers.load(std::memory_order_relaxed) && blockhit::CounterWindow()) {
+        input::PressAttack(kFinisherPressMs);
+        g_pendingHit = hit;
+        g_finishHealth.store(g_before, std::memory_order_relaxed);
+        g_finishLanded.store(0, std::memory_order_relaxed);
+        g_finishTarget.store(target, std::memory_order_relaxed);
+        g_finishDead.store(0, std::memory_order_relaxed);
+        g_finishTick.store(GetTickCount64(), std::memory_order_relaxed);
+        blockhit::CounterUsed();
+        Log("finisher: swing %u after a perfect parry: X for the game's counter on %llX",
+            g_swingNumber, static_cast<unsigned long long>(target));
+        xr::HitPulse(1.0f);
+        return true;
+    }
     if (!MakeHit(hit)) {
         return false;
     }
@@ -609,6 +640,51 @@ void SetOn(bool on) {
     }
 }
 
+void SetFinishers(bool on) {
+    if (g_finishers.exchange(on) != on) {
+        Log("finisher: killing swings are the game's attack: %s", on ? "ON" : "off");
+    }
+}
+
+bool Finishing() {
+    const ULONGLONG tick = g_finishTick.load(std::memory_order_relaxed);
+    if (!tick) {
+        return false;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now - tick > kFinisherLongestMs) {
+        g_finishTick.store(0, std::memory_order_relaxed);
+        return false;
+    }
+    // Until a moment after the enemy is dead.
+    const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
+    const float health = Health(target);
+    ULONGLONG landed = g_finishLanded.load(std::memory_order_relaxed);
+    if (!landed && health < g_finishHealth.load(std::memory_order_relaxed)) {
+        landed = now;
+        g_finishLanded.store(now, std::memory_order_relaxed);
+    }
+    if (!landed && now - tick > kFinisherLandMs) {
+        return false;  // the update makes the player's hit instead, and ends it
+    }
+    if (landed && health > 0.0f && now - landed > kFinisherStrikeMs) {
+        g_finishTick.store(0, std::memory_order_relaxed);
+        return false;
+    }
+    if (!(Health(target) > 0.0f)) {
+        ULONGLONG dead = g_finishDead.load(std::memory_order_relaxed);
+        if (!dead) {
+            g_finishDead.store(now, std::memory_order_relaxed);
+            dead = now;
+        }
+        if (now - dead > kFinisherAfterMs) {
+            g_finishTick.store(0, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    return true;
+}
+
 void SetGuards(bool on) {
     if (g_guards.exchange(on) != on) {
         Log("guard: shields and weapons stop swings: %s", on ? "ON" : "off");
@@ -644,6 +720,20 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
     }
     const ULONGLONG now = GetTickCount64();
+    // A counter that did not land: the player's own hit, after all.
+    {
+        const ULONGLONG tick = g_finishTick.load(std::memory_order_relaxed);
+        if (tick && !g_finishLanded.load(std::memory_order_relaxed) &&
+            now - tick > kFinisherLandMs) {
+            g_finishTick.store(0, std::memory_order_relaxed);
+            const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
+            if (Health(target) < g_finishHealth.load(std::memory_order_relaxed)) {
+                Log("finisher: the counter landed late");
+            } else if (Health(target) > 0.0f && MakeHit(g_pendingHit)) {
+                Log("finisher: the counter did not land: the player's hit is made");
+            }
+        }
+    }
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {

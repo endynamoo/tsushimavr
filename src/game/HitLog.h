@@ -14,4 +14,10 @@ void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
 
+// record_states.txt: Jin and the last enemy he fought (the last one he hit, or that hit
+// him), 20 times a second, to state_snaps.bin in the same format ("JIN1" and "FOE1"). To
+// find what says "a finisher", or "guarding", by comparing those times with the others.
+void SetRecording(bool on);
+void Sample(uintptr_t jin);
+
 }  // namespace tsv::hitlog

@@ -59,6 +59,8 @@ constexpr unsigned kHoldMs = 1600;  // a block: held through the hit, so not a p
 constexpr float kComing = 150.0f;   // cm: an attack this near, closing in, is about to land
 constexpr ULONGLONG kGuardCooldownMs = 600;  // no hits by Jin this long after he guards
 std::atomic<ULONGLONG> g_guardedTick{0};
+std::atomic<ULONGLONG> g_perfectTick{0};  // a perfect parry was pressed
+constexpr ULONGLONG kCounterMs = 2000;
 constexpr unsigned kGapMs = 40;     // LB let go between a block and the parry after it
 constexpr double kRearm = 1.4;      // s after a press with no window, the next can come
 constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the game cannot use
@@ -279,6 +281,7 @@ void TakeWindows(uintptr_t jin, double now) {
         if (open && !weapon->open) {
             weapon->openedAt = now;
             if (weapon->pressed) {
+                g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);  // it lands
                 Log("parry: the game's hit window opened %.0f ms after LB (for a %s)",
                     (now - weapon->pressedAt) * 1000.0, blade::Name(weapon->pressGuard));
             }
@@ -331,7 +334,12 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     weapon->pressed = true;
     weapon->pressedAt = now;
     weapon->pressGuard = guard;
-    g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);
+    if (guard != blade::Guard::Block) {
+        g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);  // a parry, now
+    }
+    if (guard == blade::Guard::Perfect) {
+        g_perfectTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     if (upgrade) {
         // Let go of the block for a moment, so the game sees a new press: its parry.
         input::ReleaseThenHoldLeftShoulder(kGapMs, kTapMs);
@@ -454,6 +462,10 @@ void SetOn(bool on) {
 
 bool On() { return g_on.load(std::memory_order_relaxed); }
 
+bool GameParry() {
+    return g_on.load(std::memory_order_relaxed) && g_gameParry.load(std::memory_order_relaxed);
+}
+
 void SetGameParry(bool on) {
     if (g_gameParry.exchange(on) != on) {
         Log("parry: the game's own parry, with LB: %s", on ? "ON" : "off");
@@ -472,6 +484,13 @@ void SetParryLeads(float perfect, float soft, float block) {
             soft * 1000.0f, block * 1000.0f);
     }
 }
+
+bool CounterWindow() {
+    const ULONGLONG tick = g_perfectTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick < kCounterMs;
+}
+
+void CounterUsed() { g_perfectTick.store(0, std::memory_order_relaxed); }
 
 bool Guarding() {
     const ULONGLONG tick = g_guardedTick.load(std::memory_order_relaxed);

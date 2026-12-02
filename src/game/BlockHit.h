@@ -43,6 +43,7 @@ bool Clashes(uintptr_t person);
 // pad, and let the game make its own block, soft parry or perfect parry, with the enemy's
 // reaction. A hit that comes before the press is still met as before.
 void SetGameParry(bool on);
+bool GameParry();
 
 // How long before the blades meet LB goes down for a perfect parry, a soft parry and a block
 // (seconds, 0 to 1). parry_timing.txt.
@@ -51,6 +52,11 @@ void SetParryLeads(float perfect, float soft, float block);
 // Jin guarded (LB, or the blade met an attack) in the last 0.6 s: his blade does not hit
 // then, so a parry does not also cut the enemy down.
 bool Guarding();
+
+// The slow motion after a perfect parry that the blade made (game_parry.txt): a swing then
+// is the game's counter (RealHit.h). From the press, for 2 s; once.
+bool CounterWindow();
+void CounterUsed();
 
 // The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
 void SetParrySwing(float soft, float perfect);

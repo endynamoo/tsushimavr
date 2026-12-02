@@ -32,6 +32,8 @@ void Update(const GamepadState& state);
 // Presses A or B for the player, long enough for the game to see it.
 void PressA();
 void PressB();
+// Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
+void PressAttack(unsigned ms);
 // Holds LB for `ms` from now (a longer hold replaces a shorter one). For the game's own
 // block and parry, when the real blade meets an attack (BlockHit.h).
 void HoldLeftShoulder(unsigned ms);
