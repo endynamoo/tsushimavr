@@ -391,6 +391,86 @@ float MoveValue(gamemove::Kind kind, uintptr_t target) {
 
 // The camera update's own.
 swing::Swing g_swing;
+
+// aim_target.txt (SetAimTarget): the enemies Jin fought lately, and the one a VR swing aims at.
+constexpr int kFoes = 8;
+constexpr uintptr_t kAttackTarget = 0x530;  // in Jin's holder: X's target (bout 45 scan)
+constexpr float kAimReach = 450.0f;         // cm from Jin
+constexpr uint64_t kAimMs = 1500;           // how long a swing's aim stays
+std::atomic<bool> g_aimOn{false};
+std::atomic<uintptr_t> g_foes[kFoes];
+std::atomic<uint32_t> g_foeNext{0};
+uintptr_t g_aimed = 0;      // the foe we put there
+uint64_t g_aimedTick = 0;
+bool g_wasActive = false;
+
+bool WriteTarget(uintptr_t slot, uintptr_t value) {
+    if (slot < 0x10000) {
+        return false;
+    }
+    __try {
+        *reinterpret_cast<volatile uintptr_t*>(slot) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// At the start of each VR swing: the nearest living foe within reach becomes Jin's attack
+// target; ours is taken back after kAimMs if the game has not changed it.
+void Aim(uintptr_t jin, uint64_t now) {
+    uintptr_t holder = 0;
+    if (!ReadValue(jin + kHolder, &holder) || holder < 0x10000) {
+        return;
+    }
+    const uintptr_t slot = holder + kAttackTarget;
+    uintptr_t current = 0;
+    ReadValue(slot, &current);
+    if (g_aimed && (now - g_aimedTick > kAimMs || !g_aimOn.load(std::memory_order_relaxed))) {
+        if (current == g_aimed) {
+            WriteTarget(slot, 0);
+            current = 0;
+        }
+        g_aimed = 0;
+    }
+    const bool active = g_swing.active();
+    const bool started = active && !g_wasActive;
+    g_wasActive = active;
+    if (!started || !g_aimOn.load(std::memory_order_relaxed) || (current && current != g_aimed)) {
+        return;
+    }
+    float at[3] = {};
+    if (!Read(jin + 0x180, at, sizeof(at))) {
+        return;
+    }
+    uintptr_t best = 0;
+    float bestCm = kAimReach;
+    for (auto& f : g_foes) {
+        const uintptr_t foe = f.load(std::memory_order_relaxed);
+        uintptr_t vt = 0;
+        float there[3] = {}, health[2] = {};
+        if (!foe || !ReadValue(foe, &vt) || vt != g_base + kPersonVtable ||
+            !Read(foe + 0x180, there, sizeof(there)) || !Read(foe + 0x1970, health, sizeof(health)) ||
+            !(health[1] > 0.0f)) {
+            continue;
+        }
+        const float d[3] = {there[0] - at[0], there[1] - at[1], there[2] - at[2]};
+        const float cm = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (cm < bestCm) {
+            bestCm = cm;
+            best = foe;
+        }
+    }
+    if (best && WriteTarget(slot, best)) {
+        static int logged = 0;
+        if (logged++ < 40) {
+            Log("guard: aim: swing at %llX (%.0f cm) is Jin's attack target now",
+                static_cast<unsigned long long>(best), bestCm);
+        }
+        g_aimed = best;
+        g_aimedTick = now;
+    }
+}
 float g_last[swing::kPoints][3] = {};  // in the world
 bool g_lastKnown = false;
 float g_since = 0.0f;  // s since g_last
@@ -1201,6 +1281,24 @@ void SetOn(bool on) {
     }
 }
 
+void SetAimTarget(bool on) {
+    if (g_aimOn.exchange(on) != on) {
+        Log("guard: aim_target.txt: VR swings set Jin's attack target: %s", on ? "ON" : "off");
+    }
+}
+
+void NoteFoe(uintptr_t foe) {
+    if (!foe) {
+        return;
+    }
+    for (auto& f : g_foes) {
+        if (f.load(std::memory_order_relaxed) == foe) {
+            return;
+        }
+    }
+    g_foes[g_foeNext.fetch_add(1) % kFoes].store(foe, std::memory_order_relaxed);
+}
+
 void SetHitKind(int kind) {
     if (g_hitKind.exchange(kind) != kind) {
         Log("guard: hit_kind.txt: the player's hits carry move kind %d at request +0x10%s", kind,
@@ -1407,6 +1505,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     Follow(now);
     FollowWear(now);
     g_swing.Update(model, dt);
+    Aim(jin, now);
     {
         bool jump = false;
         float speeds[swing::kPoints];

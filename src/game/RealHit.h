@@ -36,6 +36,11 @@ void SetExtraTag(uint64_t tag);
 void SetGuardReact(bool on);
 // hit_kind.txt: the move kind written at request +0x10 for the player's hits; -1 leaves it.
 void SetHitKind(int kind);
+// aim_target.txt: a VR swing puts the nearest enemy Jin fought into his attack target
+// ([Jin+0x9C8]+0x530), as X does (bout 45), so the enemy sees the attack coming.
+void SetAimTarget(bool on);
+// An enemy Jin hit or was hit by (any thread).
+void NoteFoe(uintptr_t foe);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);

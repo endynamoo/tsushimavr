@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
+#include "game/RealHit.h"
 
 namespace tsv::hitlog {
 namespace {
@@ -52,6 +53,12 @@ constexpr uint8_t kHitEventBytes[12] = {0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43,
                                         0x18, 0x49, 0x89, 0x53, 0x10, 0x48};
 constexpr uint32_t kRecordVtable = 0x11F3B70;
 safetyhook::MidHook g_eventHook;
+// +0x84CC90(pooled request): `mov byte [rcx+0x110], 1; ret`, cancels a request before it
+// becomes a hit (static: how the game's blocks happen, +0x870CE0). The request body is at
+// +0x30: target +0x48, attacker +0x58.
+constexpr uintptr_t kCancel = 0x84CC90;
+constexpr uint8_t kCancelBytes[8] = {0xC6, 0x81, 0x10, 0x01, 0x00, 0x00, 0x01, 0xC3};
+safetyhook::MidHook g_cancelHook;
 // +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
 // enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
 constexpr uintptr_t kHasTag = 0x8E8330;
@@ -187,6 +194,18 @@ void Route(const safetyhook::Context& ctx, char* text, size_t size) {
 void OnDamage(safetyhook::Context& ctx) {
     const uintptr_t target = ctx.rcx;
     const uintptr_t hit = ctx.rdx;
+    {
+        // Every enemy Jin fights, for the aim of his VR swings (realhit::NoteFoe).
+        uintptr_t by = 0;
+        if (Read(hit + 0x48, &by, 8)) {
+            const uintptr_t t = VtableOf(target), b = VtableOf(by);
+            if (b == kHeroVtable && t == kEnemyVtable) {
+                realhit::NoteFoe(target);
+            } else if (t == kHeroVtable && b == kEnemyVtable) {
+                realhit::NoteFoe(by);
+            }
+        }
+    }
     if (g_watch.load(std::memory_order_relaxed)) {
         uint32_t flags = 0;
         float amount = -1.0f;
@@ -556,6 +575,23 @@ void OnBlockedMaker(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(p[3]), at[0], at[1], at[2]);
 }
 
+void OnCancel(safetyhook::Context& ctx) {
+    if (!g_stateOn.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t target = 0, by = 0, from = 0;
+    Read(ctx.rcx + 0x48, &target, 8);
+    Read(ctx.rcx + 0x58, &by, 8);
+    Read(ctx.rsp, &from, 8);
+    const bool jinHits = VtableOf(by) == kHeroVtable, jinHit = VtableOf(target) == kHeroVtable;
+    static std::atomic<int> lines{0};
+    if ((jinHits || jinHit) && lines.fetch_add(1) < 200) {
+        Log("cancel: a request %s %llX was cancelled by +%llX (attacker %llX)",
+            jinHits ? "BY JIN on" : "ON JIN by", static_cast<unsigned long long>(jinHits ? target : by),
+            static_cast<unsigned long long>(from - g_base), static_cast<unsigned long long>(by));
+    }
+}
+
 void OnHitEvent(safetyhook::Context& ctx) {
     if (!g_stateOn.load(std::memory_order_relaxed)) {
         return;
@@ -636,6 +672,11 @@ void Install(uintptr_t base) {
         g_eventHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kHitEvent), &OnHitEvent);
     }
     Log("hitevent: %s", g_eventHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
+    if (std::memcmp(reinterpret_cast<const void*>(base + kCancel), kCancelBytes,
+                    sizeof(kCancelBytes)) == 0) {
+        g_cancelHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCancel), &OnCancel);
+    }
+    Log("cancel: %s", g_cancelHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
@@ -650,6 +691,7 @@ void Remove() {
     g_blockedHook = {};
     g_contactHook = {};
     g_eventHook = {};
+    g_cancelHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);
