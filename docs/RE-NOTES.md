@@ -1161,6 +1161,16 @@ All [static]. Leads for making enemies go into the game's own guard state.
   attacks Jin blocked), amount 0 at `+0xE0` (the script works it out) and 2 at `+0xF8`; the
   mod's carry an id, `+0x3C` 0, `+0x40` 0, its amount (25) and 3. `+0x70`/`+0x80` hold a
   move key in both. First try: `hit_kind.txt` writes 9 at request `+0x10`.
+  Bout 42 with 9: no change the owner could see (guard sparks, enemies did not sense the
+  attack); not verified that the 9 arrived (the contact probe logged none of the mod's).
+- **Exact routes** [rec, bout 43, unwound with the unwind tables]: the game's gamepad hits
+  and the mod's hits take the SAME route: `+0x59E670` (frame update) → `+0x85AE40` (queue,
+  ret `+0x85B024`) → `+0x8504D0` (ret `+0x850677`) → `+0x85A4F0` (ret `+0x85A524`) →
+  `+0x85A770` (ret `+0x85A9A9`) → `+0x694080`; and both fire event 0x15 (`+0x846700`) into
+  the script. (The bout 39-42 routes through the script VM were stale stack.) `+0x85A4F0`
+  delivers only when the record has flags (`& 0x9FFFFFFF`), and the game's blocked attacks
+  never reach `+0x694080`: so the block is decided in `+0x850880(global, request, record)`,
+  which `+0x8504D0` calls to fill the record, or in the weapon callbacks after it.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
