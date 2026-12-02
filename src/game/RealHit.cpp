@@ -47,6 +47,10 @@ constexpr Code kTags{0x859540, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 
 constexpr Code kFlag{0x8597C0, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x03, 0x88, 0x51}};
 constexpr Code kSubmit{0x85A5D0, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
 constexpr Code kRelease{0x842420, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
+// Adds one tag (a hash) to a request: the game's melee hit adds its move's this way
+// (`+0x870FD2`). hit_tag.txt, an experiment toward enemies who guard (RE-NOTES.md "Tag
+// 0x0027FF8070A4ED1C").
+constexpr Code kAddTag{0x859030, {0x48, 0x8B, 0xC4, 0x53, 0x57, 0x48, 0x83, 0xEC, 0x58, 0x83, 0x79, 0x08}};
 constexpr Code kFreeTags{0x4BE470, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x62, 0x62}};
 constexpr Code kSideOfTarget{0x847910, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xB9, 0xB8, 0x00, 0x00}};
 constexpr Code kSideOfWeapon{0x847980, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0x48, 0x85, 0xC9}};
@@ -71,6 +75,9 @@ using FlagFn = void (*)(void* request, bool flag);
 using SubmitFn = void (*)(void* request, int mode);
 using ReleaseFn = void (*)(uintptr_t references, void* slot);
 using FreeTagsFn = void (*)(uintptr_t tags);
+using AddTagFn = void (*)(void* request, uint64_t hash);
+std::atomic<uint64_t> g_extraTag{0};  // hit_tag.txt: added to every hit, 0 none
+std::atomic<bool> g_addTagReady{false};
 using SideFn = int (*)(uintptr_t object);
 using AllowedFn = bool (*)(int weapon, int target);
 using PartFn = uintptr_t (*)(uintptr_t weapon, int64_t which);
@@ -264,6 +271,10 @@ bool Ask(const Hit& hit) {
             Function<AmountFn>(kBlockAmount)(g_request, hit.block);
         }
         Function<TagsFn>(kTags)(g_request, &hit.tags);
+        const uint64_t extra = g_extraTag.load(std::memory_order_relaxed);
+        if (extra != 0 && g_addTagReady.load(std::memory_order_relaxed)) {
+            Function<AddTagFn>(kAddTag)(g_request, extra);
+        }
         Function<FlagFn>(kFlag)(g_request, true);
         Function<SubmitFn>(kSubmit)(g_request, 0);
         return true;
@@ -1124,6 +1135,8 @@ void Install(uintptr_t base) {
             return;
         }
     }
+    g_addTagReady.store(std::memcmp(reinterpret_cast<const void*>(base + kAddTag.offset),
+                                    kAddTag.bytes, sizeof(kAddTag.bytes)) == 0);
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
     g_ready.store(static_cast<bool>(g_hook));
     Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
@@ -1146,6 +1159,18 @@ void Remove() {
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetExtraTag(uint64_t tag) {
+    if (g_extraTag.exchange(tag) != tag) {
+        if (tag) {
+            Log("guard: hit_tag.txt ON: every hit of the player's also carries tag %016llX%s",
+                static_cast<unsigned long long>(tag),
+                g_addTagReady.load() ? "" : " (but NOT ready: +0x859030 is not as expected)");
+        } else {
+            Log("guard: hit_tag.txt off");
+        }
     }
 }
 

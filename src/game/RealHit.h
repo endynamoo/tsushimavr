@@ -29,6 +29,8 @@ void SetDamageByHit(bool on);
 // horses that are not Jin's, ...), by how hard they land (AnimalKind.h). Off: the blade
 // leaves them alone, as it leaves Jin's own horse always.
 void SetAnimals(bool on);
+// hit_tag.txt: one more tag (a hash) on every hit of the player's; 0 none. An experiment.
+void SetExtraTag(uint64_t tag);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);

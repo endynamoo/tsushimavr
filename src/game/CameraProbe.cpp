@@ -8211,6 +8211,18 @@ void ControlThread() {
         // animal_hits.txt: real swings hit animals too (AnimalKind.h).
         realhit::SetAnimals(GetFileAttributesW((g_dir + L"animal_hits.txt").c_str()) !=
                             INVALID_FILE_ATTRIBUTES);
+        // hit_tag.txt: a tag hash in hex for every hit (empty: the one asked before the
+        // guard-break branch, 0027FF8070A4ED1C). An experiment toward enemies who guard.
+        {
+            uint64_t tag = 0;
+            std::ifstream file(g_dir + L"hit_tag.txt");
+            if (file) {
+                std::string text;
+                file >> text;
+                tag = text.empty() ? 0x0027FF8070A4ED1Cull : std::strtoull(text.c_str(), nullptr, 16);
+            }
+            realhit::SetExtraTag(tag);
+        }
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
