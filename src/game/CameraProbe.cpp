@@ -3917,6 +3917,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
 void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
 void WatchBowJob(uintptr_t job, uintptr_t joints);
 void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
+void PublishKnuckles(uintptr_t job, uintptr_t joints);
 
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
@@ -4063,6 +4064,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         Log("camlock: collapsing jin's head joints in the model-space pose (check on "
             "screen)");
     }
+    PublishKnuckles(job, joints);  // vr_bow.txt: the arrow's line, from his drawn hands
     CullNearEye(job, joints, count, frame);
     if (hidden) {
         HideBody(job, joints, count);  // after every other edit
@@ -4659,6 +4661,7 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
     reach.swordOut = draw.state == nativedraw::State::Held ||
                      draw.state == nativedraw::State::Drawing ||
                      draw.state == nativedraw::State::Sliding;
+    reach.scabbardFirst = draw.inReach[0];
     uint32_t bowJoint = 0, quiverJoint = 0;
     float bow[3]{}, quiver[3]{}, spot[3]{};
     const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
@@ -4666,7 +4669,6 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
     if (valid[0]) {
         bowgrips::FromEye(eye, bowgrips::kBowSpot, spot);
         reach.bow = bowgrips::Measure(wrists[0], bowKnown, bow, true, spot, grips.bowReach);
-        reach.bow.in = reach.bow.in && !draw.inReach[0];  // the scabbard's first
     }
     const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
     const bool hip = grips.quiver == bowgrips::Quiver::Hip;
@@ -4688,14 +4690,62 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
                         reach.quiver.spot <= 2.0f * grips.quiverReach);
     if (close && now - logged >= 1000) {
         logged = now;
+        static const char* const kStates[] = {"not known", "STORED",   "DRAWING", "SLIDING",
+                                              "HELD",      "SHEATHED", "DROPPED"};
+        const int state = static_cast<int>(draw.state);
+        uint64_t drawTick = 0;
+        const vrbow::DrawOutput bowDraw = xr::BowDraw(&drawTick);
+        const bool fresh = drawTick != 0 && now - drawTick <= 200;
         Log("bow: reach: left wrist %.0f cm from the bow on his back (joint %u, at %.0f %.0f "
-            "%.0f) and %.0f from the shoulder spot%s; right wrist %.0f cm from the quiver (type "
-            "13, joint %u, at %.0f %.0f %.0f) and %.0f from its spot%s; eye at %.0f %.0f %.0f",
+            "%.0f) and %.0f from the shoulder spot%s%s; right wrist %.0f cm from the quiver "
+            "(type 13, joint %u, at %.0f %.0f %.0f) and %.0f from its spot%s; eye at %.0f %.0f "
+            "%.0f; the sword %s (%s)%s; the bow %s, %s",
             reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot,
-            reach.bow.in ? " IN REACH" : "", reach.quiver.object, quiverJoint, quiver[0],
-            quiver[1], quiver[2], reach.quiver.spot, reach.quiver.in ? " IN REACH" : "",
-            eye[0], eye[1], eye[2]);
+            reach.bow.in ? " IN REACH" : "",
+            reach.scabbardFirst ? " (the scabbard goes first)" : "", reach.quiver.object,
+            quiverJoint, quiver[0], quiver[1], quiver[2], reach.quiver.spot,
+            reach.quiver.in ? " IN REACH" : "", eye[0], eye[1], eye[2],
+            reach.swordOut ? "OUT" : "away", state >= 0 && state < 7 ? kStates[state] : "?",
+            reach.swordOut && !grips.withSword ? ", the grips take nothing" : "",
+            fresh && bowDraw.bow ? "HELD" : "not held",
+            fresh ? vrbow::StageName(bowDraw.stage) : "no draw");
     }
+}
+
+// The index fingers' base joints (the knuckles): the hand's joint and 4 (FingerPose.h's
+// chain), 517 on the left hand and 565 on the right. The arrow rests on the left one and is
+// nocked at the right one.
+constexpr uint32_t kKnuckles[2] = {fingers::kHands[0] + fingers::kChain[0][1],
+                                   fingers::kHands[1] + fingers::kChain[0][1]};
+
+// The arrow's line from Jin's drawn hands, in the world: from the right index knuckle (the
+// nock) through the left one (the arrow rest). Published by each pose of Jin (left image),
+// after every edit of his hands, for the aim (AimBow).
+struct Knuckles {
+    uint64_t tick = 0;
+    float nock[3] = {};
+    float rest[3] = {};
+};
+std::mutex g_knucklesMutex;
+Knuckles g_knuckles;
+
+void PublishKnuckles(uintptr_t job, uintptr_t joints) {
+    const vrbow::Config config = xr::BowConfig();
+    if (!config.on) {
+        return;
+    }
+    float root[16]{}, at[2][3]{}, world[2][3]{};
+    if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
+        !ReadFloats(joints + kKnuckles[0] * 0x40 + 0x30, at[0], 3) ||
+        !ReadFloats(joints + kKnuckles[1] * 0x40 + 0x30, at[1], 3)) {
+        return;
+    }
+    nativedraw::ToModel(at[0], root, world[0]);
+    nativedraw::ToModel(at[1], root, world[1]);
+    std::lock_guard lock(g_knucklesMutex);
+    g_knuckles.tick = GetTickCount64();
+    std::memcpy(g_knuckles.rest, world[0], sizeof(world[0]));
+    std::memcpy(g_knuckles.nock, world[1], sizeof(world[1]));
 }
 
 // What the bow's skeleton job needs from Jin's pose: where the bow is and where the right
@@ -4718,7 +4768,7 @@ void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
     if (!bowOut || !config.on) {
         return;
     }
-    float root[16]{}, hand[16]{};
+    float root[16]{}, nock[3]{};
     uint32_t joint = 0;
     const uintptr_t bow = FindThing(kBowType, &joint);
     float bowAt[3]{};
@@ -4726,14 +4776,10 @@ void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
         !ReadFloats(bow + 0x150 + 0x30, bowAt, 3)) {
         return;
     }
-    // The fist: the right hand's fingers are along its -X (NativeArms.h).
-    constexpr float kFist = 7.0f;
-    if (ReadFloats(joints + nativesword::kHands[1] * 0x40, hand, 16)) {
-        float local[3], world[3];
-        for (int k = 0; k < 3; ++k) {
-            local[k] = hand[12 + k] - hand[k] * kFist;
-        }
-        nativedraw::ToModel(local, root, world);
+    // The nock: the right index knuckle, as the arrow's line has it (PublishKnuckles).
+    if (ReadFloats(joints + kKnuckles[1] * 0x40 + 0x30, nock, 3)) {
+        float world[3];
+        nativedraw::ToModel(nock, root, world);
         std::lock_guard lock(g_bowStringMutex);
         g_bowString.tick = GetTickCount64();
         std::memcpy(g_bowString.bow, bowAt, sizeof(bowAt));
@@ -4970,14 +5016,203 @@ void ProbeBow() {
 // each drawn image, and kept for vrbow::kLaunchWindowMs after it.
 struct BowShot {
     uint64_t tick = 0;       // the last drawn image, ms; 0 for none
-    float dir[3] = {};       // from the drawing hand through the bow hand, smoothed
-    float bowHand[3] = {};   // world, cm
+    float dir[3] = {};       // the arrow's line (vr_bow.txt's 7th number), smoothed
+    float bowHand[3] = {};   // world, cm: the left controller
     float tension = 0.0f;
     uint64_t looseTick = 0;  // when RT was let go
+    // Both lines, unsmoothed: from the right controller through the left one, and from the
+    // right index knuckle through the left one (Jin's drawn hands).
+    float controllers[3] = {};
+    bool knuckleValid = false;
+    float knuckles[3] = {};
+    float rest[3] = {};      // the left index knuckle, world
+    bool byKnuckles = false;  // `dir` is the knuckles' line
+    bool moveStart = false;   // the arrow is moved to start at `rest` (7th number 2)
 };
 std::mutex g_bowShotMutex;
 BowShot g_bowShot;
 std::atomic<uintptr_t> g_turnedArrow{0};  // the last arrow OnArrowTurn turned
+
+// An arrow of Jin's just launched, followed for a moment (FollowArrow): where the game
+// really sends it, and to put its start on the arrow's line (7th number 2).
+struct ArrowWatch {
+    uintptr_t arrow = 0;
+    uintptr_t vtable = 0;
+    uint64_t tick = 0;      // its launch, ms
+    int step = 0;           // 0 waiting for the next image, 1 for 120 ms later, 2 done
+    BowShot shot;
+    float first[3] = {};    // its place on the next image (after any move)
+    uint64_t firstTick = 0;
+};
+std::mutex g_arrowWatchMutex;
+ArrowWatch g_arrowWatch;
+
+// The game's HUD maps (its "UI maps"): an array of 0x58 pointers, one for each map in the
+// list that +0x8320C0 names (from "OverlayTitleE3" at .data +0x17A6640). 16 is "Reticle"
+// and 17 "ReticleBow". A map is shown by +0x6F7C80 (and two others), which set its byte
+// +0x75E, and hidden by +0x6F9120(map), which clears it and fades it out [static].
+constexpr uint32_t kUiMapGetter = 0x99A110;  // cmp edx, 57h; ...; lea rcx, [maps]
+constexpr uint8_t kUiMapGetterBytes[] = {0x83, 0xFA, 0x57, 0x77, 0x0F, 0x48,
+                                         0x63, 0xC2, 0x48, 0x8D, 0x0D};
+constexpr uint32_t kUiMaps = 0x347AAF8;
+constexpr uint32_t kUiMapHide = 0x6F9120;
+constexpr uint8_t kUiMapHideBytes[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x80,
+                                       0xB9, 0x5E, 0x07, 0x00, 0x00, 0x00};
+constexpr uint32_t kUiMapOpen = 0x75E;
+constexpr int kUiReticle = 16, kUiReticleBow = 17;
+uintptr_t g_uiMaps = 0;
+using UiMapHide = void(__fastcall*)(uintptr_t map);
+UiMapHide g_uiMapHide = nullptr;
+
+bool HideUiMapSafely(uintptr_t map) {
+    __try {
+        g_uiMapHide(map);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// vr_bow.txt's 8th number: while the bow is out, the game's aiming reticle in the middle of
+// the view is hidden (1 the bow's, 2 also the general one). Its centre is the head's, not
+// the arrow's. On the camera's thread, each image: a map the game opened is closed again.
+void HideReticle(const vrbow::Config& config, bool bowOut, uint64_t now) {
+    static bool wasOpen[2] = {};
+    static uint64_t openLogged[2] = {};
+    static int hidden[2] = {};
+    static uint64_t countTick = 0;
+    if (!g_uiMaps || !g_uiMapHide) {
+        return;
+    }
+    const int maps[2] = {kUiReticleBow, kUiReticle};
+    const char* const names[2] = {"ReticleBow", "Reticle"};
+    for (int i = 0; i < 2; ++i) {
+        uintptr_t map = 0;
+        uint8_t open = 0;
+        if (!ReadPointer(g_uiMaps + maps[i] * sizeof(uintptr_t), &map) || !map ||
+            !ReadBytes(map + kUiMapOpen, &open, 1)) {
+            continue;
+        }
+        // Its changes, at most once a second (it may open again each image).
+        if ((open != 0) != wasOpen[i] && now - openLogged[i] >= 1000) {
+            openLogged[i] = now;
+            wasOpen[i] = open != 0;
+            Log("bow: the game's %s (HUD map %d) %s%s", names[i], maps[i],
+                open ? "OPENED" : "closed", bowOut ? ", with the bow out" : "");
+        }
+        const bool hide = config.on && bowOut && config.reticle >= i + 1;
+        if (hide && open && HideUiMapSafely(map)) {
+            if (hidden[i]++ == 0) {
+                Log("bow: the game's %s hidden (vr_bow.txt's 8th number %d)", names[i],
+                    config.reticle);
+            }
+        }
+    }
+    if ((hidden[0] > 0 || hidden[1] > 0) && now - countTick >= 5000) {
+        countTick = now;
+        Log("bow: reticles hidden %d (bow) and %d (general) times in 5 s; more than a few means "
+            "the game opens them again each image", hidden[0], hidden[1]);
+        hidden[0] = hidden[1] = 0;
+    }
+}
+
+// The arrow on the image after its launch, and 120 ms later: where the game put it and
+// where it flies, against the knuckles' line and the controllers'. With the 7th number at 2
+// it is moved, on that first image, onto the line through the left knuckle.
+void FollowArrow(uint64_t now) {
+    std::lock_guard lock(g_arrowWatchMutex);
+    ArrowWatch& w = g_arrowWatch;
+    if (!w.arrow || w.step >= 2 || now <= w.tick) {
+        return;
+    }
+    uintptr_t vtable = 0, parent = 0;
+    uint8_t attached = 0;
+    float place[3]{}, placed[3]{}, launched[3]{}, velocity[3]{}, matrix[3]{};
+    if (!ReadPointer(w.arrow, &vtable) || vtable != w.vtable ||
+        !ReadFloats(w.arrow + 0x120, place, 3) || !ReadFloats(w.arrow + 0x370, velocity, 3)) {
+        Log("bow: ARROW %llX is gone after %llu ms", static_cast<unsigned long long>(w.arrow),
+            static_cast<unsigned long long>(now - w.tick));
+        w.step = 2;
+        return;
+    }
+    ReadPointer(w.arrow + 0x38, &parent);
+    ReadBytes(w.arrow + 0xF4, &attached, 1);
+    ReadFloats(w.arrow + 0x630, placed, 3);
+    ReadFloats(w.arrow + 0x640, launched, 3);
+    ReadFloats(w.arrow + 0x150 + 0x30, matrix, 3);
+    const BowShot& shot = w.shot;
+    const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] +
+                                  velocity[2] * velocity[2]);
+    float h = 0.0f, p = 0.0f;
+    vrbow::Angles(velocity, &h, &p);
+    const float toKnuckles = shot.knuckleValid ? vrbow::AngleBetween(velocity, shot.knuckles)
+                                               : -1.0f;
+    const float toControllers = vrbow::AngleBetween(velocity, shot.controllers);
+    float along = 0.0f;
+    const float off = shot.knuckleValid ? vrbow::FromLine(place, shot.rest, shot.knuckles, &along)
+                                        : -1.0f;
+    const bool free = parent == 0 || attached == 0;
+    if (w.step == 0) {
+        // Onto the line through the left knuckle, where it is along it now.
+        bool moved = false;
+        float shift[3]{};
+        if (shot.moveStart && shot.knuckleValid && free && off >= 0.0f && off < 50.0f) {
+            // Onto `dir` through the knuckle: the line the arrow was given (the knuckles'
+            // line, smoothed).
+            float at[3];
+            vrbow::FromLine(place, shot.rest, shot.dir, &along);
+            for (int k = 0; k < 3; ++k) {
+                at[k] = shot.rest[k] + shot.dir[k] * along;
+                shift[k] = at[k] - place[k];
+            }
+            moved = WriteFloat(w.arrow + 0x120, at[0]) && WriteFloat(w.arrow + 0x124, at[1]) &&
+                    WriteFloat(w.arrow + 0x128, at[2]);
+            for (int k = 0; k < 3 && moved; ++k) {
+                WriteFloat(w.arrow + 0x630 + k * 4, placed[k] + shift[k]);
+                WriteFloat(w.arrow + 0x640 + k * 4, launched[k] + shift[k]);
+                place[k] = at[k];
+            }
+        }
+        Log("bow: ARROW %llX on the next image (%llu ms): at (%.0f, %.0f, %.0f) (+0x120; its "
+            "matrix (%.0f, %.0f, %.0f)), %s; launched from +0x630 (%.0f, %.0f, %.0f) and +0x640 "
+            "(%.0f, %.0f, %.0f); flies %.1f/%.1f at %.0f cm/s (+0x370): %.1f deg from the "
+            "knuckles' line and %.1f from the controllers'; %.1f cm off the knuckles' line, %.0f "
+            "along it from the left knuckle%s",
+            static_cast<unsigned long long>(w.arrow),
+            static_cast<unsigned long long>(now - w.tick), place[0], place[1], place[2],
+            matrix[0], matrix[1], matrix[2], free ? "free" : "STILL ATTACHED", placed[0],
+            placed[1], placed[2], launched[0], launched[1], launched[2], h / vrbow::kDegree,
+            p / vrbow::kDegree, speed, toKnuckles / vrbow::kDegree,
+            toControllers / vrbow::kDegree, off, along,
+            moved ? "; MOVED onto it" : (shot.moveStart ? "; not moved" : ""));
+        if (moved) {
+            Log("bow: ARROW %llX moved %.1f cm, to start on the line through the left knuckle",
+                static_cast<unsigned long long>(w.arrow),
+                std::sqrt(shift[0] * shift[0] + shift[1] * shift[1] + shift[2] * shift[2]));
+        }
+        std::memcpy(w.first, place, sizeof(w.first));
+        w.firstTick = now;
+        w.step = 1;
+        return;
+    }
+    if (now - w.firstTick < 120) {
+        return;
+    }
+    const float travel[3] = {place[0] - w.first[0], place[1] - w.first[1], place[2] - w.first[2]};
+    const float moved = std::sqrt(travel[0] * travel[0] + travel[1] * travel[1] +
+                                  travel[2] * travel[2]);
+    float th = 0.0f, tp = 0.0f;
+    vrbow::Angles(travel, &th, &tp);
+    Log("bow: ARROW %llX %llu ms later: flew %.0f cm, %.1f/%.1f: %.1f deg from the knuckles' "
+        "line and %.1f from the controllers'; now %.1f cm off the knuckles' line (%.0f along "
+        "it)",
+        static_cast<unsigned long long>(w.arrow),
+        static_cast<unsigned long long>(now - w.firstTick), moved, th / vrbow::kDegree,
+        tp / vrbow::kDegree,
+        shot.knuckleValid ? vrbow::AngleBetween(travel, shot.knuckles) / vrbow::kDegree : -1.0f,
+        vrbow::AngleBetween(travel, shot.controllers) / vrbow::kDegree, off, along);
+    w.step = 2;
+}
 
 // VR archery (vr_bow.txt, VrBow.h). The arrow is the line from the right hand through the
 // left. While the bow is drawn:
@@ -5014,6 +5249,12 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
     const float fov = g_nativeFov.load(std::memory_order_relaxed);
     const bool drawn = stage == vrbow::Stage::Drawing || stage == vrbow::Stage::Full;
     const bool wasDrawn = lastStage == vrbow::Stage::Drawing || lastStage == vrbow::Stage::Full;
+    FollowArrow(now);
+    if (config.on) {
+        uint32_t bowJoint = 0;
+        const bool bowOut = FindBow(&bowJoint) && bowJoint == nativesword::kProps[1];
+        HideReticle(config, stage != vrbow::Stage::Idle || bowOut, now);
+    }
 
     if (stage != vrbow::Stage::Idle && lastStage == vrbow::Stage::Idle) {
         raisedTick = now;
@@ -5057,11 +5298,31 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
     float dir[3] = {}, want[3] = {};
     const bool line = tracked && vrbow::ArrowLine(hands[0], hands[1], dir) &&
                       vrbow::AimFrom(base + 12, hands[0], dir, config.aimDistance, want);
+    // The knuckles' line: from Jin's drawn right index knuckle through his left one.
+    Knuckles knuckles;
+    {
+        std::lock_guard shared(g_knucklesMutex);
+        knuckles = g_knuckles;
+    }
+    float knuckleDir[3] = {};
+    const bool knuckleLine = knuckles.tick != 0 && now - knuckles.tick <= 100 &&
+                             vrbow::ArrowLine(knuckles.rest, knuckles.nock, knuckleDir);
+    const bool byKnuckles = config.line >= 1 && knuckleLine;
     float arrowHeading = 0.0f, arrowPitch = 0.0f, wantHeading = 0.0f, wantPitch = 0.0f;
+    float knuckleHeading = 0.0f, knucklePitch = 0.0f;
+    if (knuckleLine) {
+        vrbow::Angles(knuckleDir, &knuckleHeading, &knucklePitch);
+    }
+    const float apartLines =
+        line && knuckleLine ? vrbow::AngleBetween(dir, knuckleDir) / vrbow::kDegree : -1.0f;
     if (line) {
         vrbow::Angles(dir, &arrowHeading, &arrowPitch);
         vrbow::Angles(want, &wantHeading, &wantPitch);
         smooth.Update(wantHeading, wantPitch, dt);
+    }
+    if (byKnuckles) {
+        arrowSmooth.Update(knuckleHeading, knucklePitch, dt);
+    } else if (line) {
         arrowSmooth.Update(arrowHeading, arrowPitch, dt);
     }
     const float offHeading = cameramath::WrapRadians(smooth.heading() - cameraHeading);
@@ -5078,7 +5339,7 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
             }
         }
     }
-    if (drawn && line && config.launch) {
+    if (drawn && (line || byKnuckles) && config.launch) {
         // For the arrow's launch, on the game's thread.
         const float h = arrowSmooth.heading(), p = arrowSmooth.pitch();
         std::lock_guard shared(g_bowShotMutex);
@@ -5087,6 +5348,12 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
         g_bowShot.dir[1] = std::cos(p) * std::sin(h);
         g_bowShot.dir[2] = std::sin(p);
         std::memcpy(g_bowShot.bowHand, hands[0], sizeof(g_bowShot.bowHand));
+        std::memcpy(g_bowShot.controllers, dir, sizeof(g_bowShot.controllers));
+        g_bowShot.knuckleValid = knuckleLine;
+        std::memcpy(g_bowShot.knuckles, knuckleDir, sizeof(g_bowShot.knuckles));
+        std::memcpy(g_bowShot.rest, knuckles.rest, sizeof(g_bowShot.rest));
+        g_bowShot.byKnuckles = byKnuckles;
+        g_bowShot.moveStart = byKnuckles && config.line == 2;
         g_bowShot.tension = draw.tension;
     }
     if (wasDrawn && !drawn) {
@@ -5094,26 +5361,32 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
             std::lock_guard shared(g_bowShotMutex);
             g_bowShot.looseTick = now;
         }
-        Log("bow: loosed or let down: the arrow's line %.1f/%.1f (smoothed %.1f/%.1f), the "
+        Log("bow: loosed or let down: the controllers' line %.1f/%.1f, the knuckles' line "
+            "%.1f/%.1f%s (%.1f deg apart), the launch gets %.1f/%.1f (smoothed, the %s), the "
             "head %.1f; the game camera %.1f deg to the side and %.1f up from the aim%s",
             arrowHeading / vrbow::kDegree, arrowPitch / vrbow::kDegree,
+            knuckleHeading / vrbow::kDegree, knucklePitch / vrbow::kDegree,
+            knuckleLine ? "" : " (NOT KNOWN)", apartLines,
             arrowSmooth.heading() / vrbow::kDegree, arrowSmooth.pitch() / vrbow::kDegree,
-            gaze / vrbow::kDegree, offHeading / vrbow::kDegree, offPitch / vrbow::kDegree,
-            config.launch ? "; the launch gets the arrow's line" : " (mode without the launch)");
+            byKnuckles ? "knuckles'" : "controllers'", gaze / vrbow::kDegree,
+            offHeading / vrbow::kDegree, offPitch / vrbow::kDegree,
+            config.launch ? "" : " (mode without the launch)");
         steer.Reset();
     }
     const uint64_t every = stage == vrbow::Stage::Ready ? 1000 : 250;
     if (now - logTick >= every || stage != lastStage) {
         logTick = now;
         constexpr float r = 1.0f / vrbow::kDegree;
-        Log("bow: %s draw=%.0fcm tension=%.2f%s arrow=%.1f/%.1f smoothed=%.1f/%.1f%s "
-            "camera=%.1f/%.1f off=%.1f/%.1f stick=%.2f,%.2f view=%.1f jin=%.1f fov=%.3f mode=%d",
+        Log("bow: %s draw=%.0fcm tension=%.2f%s controllers=%.1f/%.1f knuckles=%.1f/%.1f%s "
+            "(%.1f deg apart) smoothed=%.1f/%.1f%s camera=%.1f/%.1f off=%.1f/%.1f "
+            "stick=%.2f,%.2f view=%.1f jin=%.1f fov=%.3f mode=%d line=%d",
             vrbow::StageName(stage), draw.apart * 100.0f, draw.tension,
-            tracked ? "" : " UNTRACKED", arrowHeading * r, arrowPitch * r,
+            tracked ? "" : " UNTRACKED", arrowHeading * r, arrowPitch * r, knuckleHeading * r,
+            knucklePitch * r, knuckleLine ? "" : " (not known)", apartLines,
             arrowSmooth.heading() * r, arrowSmooth.pitch() * r,
-            drawn && line && config.launch ? " (for the launch)" : "", cameraHeading * r,
+            drawn && config.launch ? " (for the launch)" : "", cameraHeading * r,
             cameraPitch * r, offHeading * r, offPitch * r, stick.x, stick.y, gaze * r,
-            jinFront * r, fov, config.mode);
+            jinFront * r, fov, config.mode, config.line);
     }
     lastStage = stage;
 }
@@ -5213,11 +5486,12 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     // arrows launched along the hands curved back to the cursor. Arrived at once, it flies
     // by its velocity (RE-NOTES.md "In flight"); its aim point goes onto the hands' line.
     bool freed = false;
+    const float* from = shot.moveStart ? shot.rest : at;  // where the arrow's line starts
     if (wrote) {
-        const float reach = std::hypot(point[0] - at[0], point[1] - at[1], point[2] - at[2]);
+        const float reach = std::hypot(point[0] - from[0], point[1] - from[1], point[2] - from[2]);
         float onLine[3];
         for (int k = 0; k < 3; ++k) {
-            onLine[k] = at[k] + shot.dir[k] * (std::isfinite(reach) ? reach : 0.0f);
+            onLine[k] = from[k] + shot.dir[k] * (std::isfinite(reach) ? reach : 0.0f);
         }
         freed = WriteFloat(out + 0x10, 0.0f) /* the int 0: arrived */ && WriteFloat(out + 0x20, onLine[0]) &&
                 WriteFloat(out + 0x24, onLine[1]) && WriteFloat(out + 0x28, onLine[2]);
@@ -5225,26 +5499,45 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     if (ctx.r14) {
         ReadBytes(static_cast<uintptr_t>(ctx.r14) + 0x30, &kind, 4);  // the aim's kind
     }
-    float h = 0.0f, p = 0.0f, gh = 0.0f, gp = 0.0f;
+    float h = 0.0f, p = 0.0f, gh = 0.0f, gp = 0.0f, ch = 0.0f, cp = 0.0f, kh = 0.0f, kp = 0.0f;
     vrbow::Angles(shot.dir, &h, &p);
     vrbow::Angles(game, &gh, &gp);
+    vrbow::Angles(shot.controllers, &ch, &cp);
+    vrbow::Angles(shot.knuckles, &kh, &kp);
     const uint64_t now = GetTickCount64();
-    Log("bow: ARROW %llX launched along the hands%s: %.1f/%.1f, the game's aim %.1f/%.1f (%.1f "
-        "deg apart), %.0f cm/s, turned %s; from (%.0f, %.0f, %.0f), %.0f cm from the bow hand; "
-        "aim kind %d, arrival %d%s, point (%.0f, %.0f, %.0f); %llu ms after the last drawn image, "
-        "%lld after RT up, tension %.2f",
-        static_cast<unsigned long long>(arrow), wrote ? "" : " (NOT WRITTEN)", h / vrbow::kDegree,
-        p / vrbow::kDegree, gh / vrbow::kDegree, gp / vrbow::kDegree,
+    Log("bow: ARROW %llX launched along the %s%s: %.1f/%.1f, the game's aim %.1f/%.1f (%.1f "
+        "deg apart), %.0f cm/s, turned %s; from (%.0f, %.0f, %.0f), %.0f cm from the bow hand "
+        "and %.1f from the left knuckle; aim kind %d, arrival %d%s, point (%.0f, %.0f, %.0f); "
+        "%llu ms after the last drawn image, %lld after RT up, tension %.2f",
+        static_cast<unsigned long long>(arrow), shot.byKnuckles ? "knuckles" : "controllers",
+        wrote ? "" : " (NOT WRITTEN)", h / vrbow::kDegree, p / vrbow::kDegree,
+        gh / vrbow::kDegree, gp / vrbow::kDegree,
         vrbow::AngleBetween(game, mine) / vrbow::kDegree,
         std::sqrt(game[0] * game[0] + game[1] * game[1] + game[2] * game[2]),
         turned ? "yes" : "no", at[0], at[1], at[2],
         std::hypot(at[0] - shot.bowHand[0], at[1] - shot.bowHand[1], at[2] - shot.bowHand[2]),
+        shot.knuckleValid ? std::hypot(at[0] - shot.rest[0], at[1] - shot.rest[1],
+                                       at[2] - shot.rest[2])
+                          : -1.0f,
         kind, target, freed ? " (freed: it is not steered to it)" : " (still steered)", point[0],
         point[1], point[2],
         static_cast<unsigned long long>(now - shot.tick),
         shot.looseTick ? static_cast<long long>(now) - static_cast<long long>(shot.looseTick)
                        : -1LL,
         shot.tension);
+    Log("bow: ARROW %llX lines: the controllers' %.1f/%.1f, the knuckles' %.1f/%.1f%s, %.1f deg "
+        "apart; its start %.1f cm off the knuckles' line",
+        static_cast<unsigned long long>(arrow), ch / vrbow::kDegree, cp / vrbow::kDegree,
+        kh / vrbow::kDegree, kp / vrbow::kDegree, shot.knuckleValid ? "" : " (NOT KNOWN)",
+        shot.knuckleValid ? vrbow::AngleBetween(shot.controllers, shot.knuckles) / vrbow::kDegree
+                          : -1.0f,
+        shot.knuckleValid ? vrbow::FromLine(at, shot.rest, shot.knuckles, nullptr) : -1.0f);
+    std::lock_guard watch(g_arrowWatchMutex);
+    g_arrowWatch = ArrowWatch();
+    g_arrowWatch.arrow = arrow;
+    ReadPointer(arrow, &g_arrowWatch.vtable);
+    g_arrowWatch.tick = now;
+    g_arrowWatch.shot = shot;
 }
 
 // infinite_arrows.txt (InfiniteArrows.h): the inventory's two count setters, +0x52CAF0
@@ -7618,15 +7911,16 @@ void ControlThread() {
             hitlog::WatchBlocks(on);
         }
         // vr_bow.txt: VR archery (VrBow.h). "<mode 0-3> <aim distance m> <full stick
-        // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0>", all optional.
+        // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-2>
+        // <reticle 0-2>", all optional.
         {
             const bool exists = GetFileAttributesW((g_dir + L"vr_bow.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-            float numbers[6] = {};
+            float numbers[8] = {};
             int count = 0;
             if (exists) {
                 std::ifstream file(g_dir + L"vr_bow.txt");
-                while (count < 6 && file >> numbers[count]) {
+                while (count < 8 && file >> numbers[count]) {
                     ++count;
                 }
             }
@@ -7635,16 +7929,23 @@ void ControlThread() {
             if (bow.on != was.on || bow.mode != was.mode ||
                 bow.aimDistance != was.aimDistance || bow.fullStick != was.fullStick ||
                 bow.invertPitch != was.invertPitch || bow.bowInHand != was.bowInHand ||
-                bow.grips != was.grips) {
+                bow.grips != was.grips || bow.line != was.line || bow.reticle != was.reticle) {
                 if (bow.on) {
                     Log("bow: vr_bow.txt ON: mode %d (arrows launched along the hands %s, "
                         "stick on the game camera %s), through %.0f m ahead, full stick at "
-                        "%.0f deg off, pitch %s, bow in the left hand %s, %s; launch hooks %s",
+                        "%.0f deg off, pitch %s, bow in the left hand %s, %s, the arrow's line "
+                        "%s, the game's reticle %s; launch hooks %s",
                         bow.mode, bow.launch ? "yes" : "no", bow.steer ? "yes" : "no",
                         bow.aimDistance / 100.0f, bow.fullStick,
                         bow.invertPitch ? "INVERTED" : "normal", bow.bowInHand ? "yes" : "no",
                         bow.grips ? "taken with the GRIPS (LG the bow, RG an arrow)"
                                   : "raised with the TRIGGERS (LT, then RT)",
+                        bow.line == 0   ? "from the controllers"
+                        : bow.line == 1 ? "from the index knuckles"
+                                        : "from the index knuckles, starting at the left one",
+                        bow.reticle == 0   ? "shown"
+                        : bow.reticle == 1 ? "hidden (the bow's)"
+                                           : "hidden (the bow's and the general one)",
                         g_arrowTurnHook && g_arrowLaunchHook ? "in" : "NOT INSTALLED");
                 } else {
                     Log("bow: vr_bow.txt off");
@@ -7654,14 +7955,15 @@ void ControlThread() {
         }
         // bow_grips.txt: the bow with the grips (BowGrips.h). "<quiver 0 hip / 1 shoulder /
         // 2 none> <bow reach cm> <quiver reach cm> <string joint -1 off / 0 found / N> <max
-        // draw cm> <arrow in the quiver 0/1>", all optional.
+        // draw cm> <arrow in the quiver 0/1> <player's LT 0 kept / 1 passes> <with the sword
+        // 1 takes / 0 not>", all optional.
         {
-            float numbers[6] = {};
+            float numbers[8] = {};
             int count = 0;
             if (GetFileAttributesW((g_dir + L"bow_grips.txt").c_str()) !=
                 INVALID_FILE_ATTRIBUTES) {
                 std::ifstream file(g_dir + L"bow_grips.txt");
-                while (count < 6 && file >> numbers[count]) {
+                while (count < 8 && file >> numbers[count]) {
                     ++count;
                 }
             }
@@ -7670,18 +7972,21 @@ void ControlThread() {
             static bool loggedGrips = false;
             if (!loggedGrips || grips.quiver != was.quiver || grips.bowReach != was.bowReach ||
                 grips.quiverReach != was.quiverReach || grips.stringJoint != was.stringJoint ||
-                grips.maxDraw != was.maxDraw || grips.arrowInQuiver != was.arrowInQuiver) {
+                grips.maxDraw != was.maxDraw || grips.arrowInQuiver != was.arrowInQuiver ||
+                grips.playerLT != was.playerLT || grips.withSword != was.withSword) {
                 loggedGrips = true;
                 Log("bow: grips: the bow within %.0f cm of the left wrist (on his back, or "
                     "behind the left shoulder), the quiver %s within %.0f cm of the right "
-                    "wrist, the string %s, pulled at most %.0f cm, the arrow %s (bow_grips.txt "
-                    "%s)",
+                    "wrist, the string %s, pulled at most %.0f cm, the arrow %s, the player's "
+                    "LT %s, with the sword out the grips %s (bow_grips.txt %s)",
                     grips.bowReach, bowgrips::QuiverName(grips.quiver), grips.quiverReach,
                     grips.stringJoint < 0    ? "left alone"
                     : grips.stringJoint == 0 ? "joint found from the game's draw"
                                              : "joint from bow_grips.txt",
                     grips.maxDraw,
                     grips.arrowInQuiver ? "in the quiver until taken" : "as the game holds it",
+                    grips.playerLT ? "passes to the game" : "kept from the game",
+                    grips.withSword ? "still take (the game puts it away)" : "take nothing",
                     count > 0 ? "read" : "not there or empty: defaults");
                 if (grips.stringJoint > 0) {
                     Log("bow: grips: the string is joint %d of the bow's skeleton",
@@ -8212,6 +8517,20 @@ void Start(const std::wstring& moduleDir) {
         g_arrowTurnHook = safetyhook::create_mid(base + kArrowTurn, &OnArrowTurn);
         g_arrowLaunchHook = safetyhook::create_mid(base + kArrowLaunch, &OnArrowLaunch);
     }
+    // The game's HUD maps, to hide the aiming reticle (vr_bow.txt's 8th number).
+    if (std::memcmp(base + kUiMapGetter, kUiMapGetterBytes, sizeof(kUiMapGetterBytes)) == 0 &&
+        std::memcmp(base + kUiMapHide, kUiMapHideBytes, sizeof(kUiMapHideBytes)) == 0) {
+        int32_t disp = 0;
+        std::memcpy(&disp, base + kUiMapGetter + sizeof(kUiMapGetterBytes), 4);
+        const uint32_t maps = kUiMapGetter + 8 + 7 + disp;  // the lea is 7 bytes, at +8
+        if (maps == kUiMaps) {
+            g_uiMaps = reinterpret_cast<uintptr_t>(base) + maps;
+            g_uiMapHide = reinterpret_cast<UiMapHide>(base + kUiMapHide);
+        }
+    }
+    Log("bow: the game's HUD maps %s (+0x%X, hide +0x%X)",
+        g_uiMapHide ? "found: the aiming reticle can be hidden" : "NOT found (other bytes)",
+        kUiMaps, kUiMapHide);
     if (g_arrowTurnHook && g_arrowLaunchHook) {
         Log("bow: the arrow's launch hooked (+0x%X, +0x%X)", kArrowTurn, kArrowLaunch);
     } else {

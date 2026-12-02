@@ -587,6 +587,9 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     static bool wasRT = false;
     static uint64_t rtTick = 0;
     static uint64_t drawnLog = 0;
+    static uint64_t secondBuzz[2] = {};  // a refused take buzzes twice
+    static bool ltWas = false;
+    static uint64_t ltLogged = 0, unknownLogged = 0;
     if (reset) {
         machine = bowgrips::Grips();
         wasRT = false;
@@ -608,6 +611,21 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
                  HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
     in.now = now;
     const bowgrips::Output out = machine.Update(config, gripConfig, in);
+
+    // The player's own LT (bow_grips.txt's 7th number): kept from the game while Jin's arms
+    // are posed, so that only the left grip at the bow brings the bow out. In menus and
+    // cutscenes (nothing measured) it passes.
+    const bool lt = pad->leftTrigger > 0.3f;
+    if (lt && !gripConfig.playerLT && in.reach.known && !out.holdLT) {
+        pad->leftTrigger = 0.0f;
+        g_leftTriggerTick.store(0, std::memory_order_relaxed);
+        if (!ltWas && now - ltLogged >= 1000) {
+            ltLogged = now;
+            Log("bow: LT pressed: kept from the game (grips: LG at the bow on his back brings "
+                "it out; bow_grips.txt's 7th number 1 lets LT through)");
+        }
+    }
+    ltWas = lt;
 
     vrbow::DrawOutput draw;
     draw.stage = out.stage;
@@ -641,22 +659,40 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
 
     const float cm = out.apart * 100.0f;
     const bowgrips::Reaches& r = in.reach;
+    // A refused take near the thing (or where nothing is measured): said, and a double buzz.
+    const auto refused = [&](int hand, const char* grip, const char* thing,
+                             const bowgrips::Reach& at, float reach) {
+        const bool close = bowgrips::Near(at, reach);
+        const bool unknown = out.refusal == bowgrips::Refusal::NotKnown ||
+                             out.refusal == bowgrips::Refusal::HandLost;
+        if (close) {
+            PulseHand(hand, 0.5f, 25000000);
+            secondBuzz[hand] = now + 90;
+        }
+        if (close || (unknown && now - unknownLogged >= 1000)) {
+            unknownLogged = unknown ? now : unknownLogged;
+            Log("bow: %s pressed %.0f cm from %s and %.0f from its spot (within %.0f cm takes "
+                "it; -1 is not known): REFUSED, %s; the sword %s%s", grip, at.object, thing,
+                at.spot, reach, bowgrips::RefusalName(out.refusal), r.swordOut ? "out" : "away",
+                out.bow ? ", the bow held" : "");
+        }
+    };
+    for (int hand = 0; hand < 2; ++hand) {
+        if (secondBuzz[hand] != 0 && now >= secondBuzz[hand]) {
+            secondBuzz[hand] = 0;
+            PulseHand(hand, 0.5f, 25000000);
+        }
+    }
     switch (out.event) {
         case bowgrips::Event::TookBow:
             Log("bow: LG took the bow (%.0f cm from the bow on his back, %.0f from the spot "
-                "behind the left shoulder; -1 is not known): LT held for the game",
-                r.bow.object, r.bow.spot);
+                "behind the left shoulder; -1 is not known): LT held for the game%s",
+                r.bow.object, r.bow.spot,
+                out.swordOut ? "; the sword was out: the game puts it away for the bow" : "");
             PulseHand(0, 0.6f, 40000000);
             break;
         case bowgrips::Event::BowMissed:
-            // Only near misses: LB is also the game's block.
-            if (r.known && !r.swordOut &&
-                ((r.bow.spot >= 0.0f && r.bow.spot <= 2.0f * gripConfig.bowReach) ||
-                 (r.bow.object >= 0.0f && r.bow.object <= 2.0f * gripConfig.bowReach))) {
-                Log("bow: LG pressed %.0f cm from the bow on his back and %.0f from the spot "
-                    "behind the left shoulder: not in reach (within %.0f cm takes it)",
-                    r.bow.object, r.bow.spot, gripConfig.bowReach);
-            }
+            refused(0, "LG", "the bow on his back", r.bow, gripConfig.bowReach);
             break;
         case bowgrips::Event::PutAway:
             Log("bow: LG let go: the bow put away (LT up)%s",
@@ -665,16 +701,23 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             break;
         case bowgrips::Event::TookArrow:
             Log("bow: RG took an arrow from the quiver (%s; %.0f cm from the game's quiver, "
-                "%.0f from the spot)%s",
+                "%.0f from the spot)%s%s",
                 bowgrips::QuiverName(gripConfig.quiver), r.quiver.object, r.quiver.spot,
-                out.bow ? "" : ", before the bow");
+                out.bow ? "" : ", before the bow",
+                out.swordOut && !out.bow
+                    ? "; the sword is out: the game puts it away when LG takes the bow"
+                    : "");
             PulseHand(1, 0.5f, 30000000);
             break;
         case bowgrips::Event::ArrowMissed:
-            Log("bow: RG pressed %.0f cm from the game's quiver and %.0f from the spot (%s), "
-                "hands %.0f cm apart: no arrow (within %.0f cm of the quiver takes one)",
-                r.quiver.object, r.quiver.spot, bowgrips::QuiverName(gripConfig.quiver), cm,
-                gripConfig.quiverReach);
+            if (gripConfig.quiver == bowgrips::Quiver::None) {
+                Log("bow: RG pressed with hands %.0f cm apart: not at the string (within %.0f "
+                    "cm nocks)", cm, config.nockRadius * 100.0f);
+                PulseHand(1, 0.5f, 25000000);
+                secondBuzz[1] = now + 90;
+            } else {
+                refused(1, "RG", "the game's quiver", r.quiver, gripConfig.quiverReach);
+            }
             break;
         case bowgrips::Event::Nocked:
             Log("bow: nocked, hands %.0f cm apart", cm);

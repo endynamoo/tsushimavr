@@ -6,6 +6,40 @@ has releases.
 
 ## [Unreleased]
 
+### The bow after bouts 21 and 22 (not tested in the headset)
+
+- **The grips take the bow with the sword out** (bout 22: the owner had the katana drawn,
+  and every press of the left grip at the bow was dropped without a word). The left grip at
+  the bow now takes it anyway and holds LT, and the game puts the sword away for the bow, as
+  it does for its own LT. The mod's sword logic takes that as put away (stored), not as a
+  sword to draw again: before, it pressed LB to draw it back for 0.8 s while the bow came
+  up. The right grip at the quiver takes an arrow with the sword out too; the sword goes away
+  when the left grip takes the bow. `bow_grips.txt`'s 8th number 0 brings back the old way.
+- **No grip press is dropped silently**: a press within twice the reach that takes nothing is
+  logged with its reason (out of reach, the scabbard first, the hand not tracked, nothing
+  measured, the sword out) and buzzes twice in that hand.
+- **The player's own LT no longer brings the bow out in the grips mode** while Jin's arms
+  are posed (in menus and cutscenes it still passes): only the left grip at the bow does.
+  `bow_grips.txt`'s 7th number 1 lets it through.
+- The once-a-second `bow: reach:` line also gives the sword's state and the bow's draw.
+- **The arrow's line runs along the index knuckles** (bout 21: "the bow shoots from a
+  different ray; it should be lined up with the index knuckle"). The arrows were launched
+  from the bow object (joint 639) along the line between the controllers' grip centres,
+  smoothed, which came out 9 to 16 degrees from where Jin's drawn hands pointed the arrow.
+  Now the line runs from Jin's drawn right index knuckle (joint 565, the nock) through his
+  left one (joint 517, the arrow rest), as posed each image, and the arrow is moved on the
+  image after its launch to start on that line at the left knuckle. `vr_bow.txt`'s 7th
+  number: 0 the controllers (as before), 1 the knuckles, 2 that and the start (the default).
+  Each shot logs both lines and the angle between them, and where the arrow really is and
+  flies (`+0x120`, `+0x630`, `+0x640`, `+0x370`) on the next image and 120 ms later.
+- **The bow's aiming reticle is hidden** while the bow is out (`vr_bow.txt`'s 8th number:
+  0 shown, 1 the bow's, 2 also the general one, the default). It is the game's HUD map 17
+  ("ReticleBow"; 16 is "Reticle"), closed with the game's own hide (`+0x6F9120`) whenever
+  it is open; RE-NOTES.md "The HUD maps". Five signature targets added; all but the name
+  function have a unique pattern (131 of 140 offsets now).
+- `bow_grips_selftest` has 76 checks, `vr_bow_selftest` 93, and `native_draw_selftest` one
+  more for the put-away.
+
 ### After bout 21: parries that slip
 
 The player: a one-hand parry "can slip out still". In bouts 13 to 21, 23 attacks were left
@@ -68,8 +102,8 @@ menu, a death, a let-go picked up at once and the end of a bout.
   and no shot is made. The aim is the hands' line, through the arrow's launch, as before.
 - While the bow is held neither grip reaches the game (LB, RB), nor does the player's right
   trigger, so nothing else can shoot. A grip pressed elsewhere is the game's, as before. The
-  left grip near the scabbard is still the sword's, and the bow cannot be taken with the
-  sword in the right hand.
+  left grip near the scabbard is still the sword's. (After bout 22 the bow can also be
+  taken with the sword in the right hand: see above.)
 - **The arrow waits in the quiver**: until the right grip takes one, the arrow that the game
   gives the right hand while the bow is out (joint 637) is shown at the quiver.
 - **The string follows the right hand**: the bow has its own skeleton, which is found as the

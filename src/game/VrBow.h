@@ -58,6 +58,14 @@ struct Config {
     // The hands (6th number): true takes the bow and the arrows with the grips (BowGrips.h,
     // the default), false raises it with the left trigger and draws with the right one.
     bool grips = true;
+    // The arrow's line (7th number): 0 from the right controller through the left one (the
+    // first builds), 1 from the right index knuckle (the nock) through the left one (the
+    // arrow rest) of Jin's drawn hands, 2 that, and the arrow starts at the left knuckle (the
+    // default; after bout 21).
+    int line = 2;
+    // The game's aiming reticle while the bow is out (8th number): 0 shown, 1 the bow's
+    // ("ReticleBow") hidden, 2 that and the general one ("Reticle") hidden (the default).
+    int reticle = 2;
     // Metres between the hands.
     float nockRadius = 0.20f;
     float drawStart = 0.28f;
@@ -66,8 +74,8 @@ struct Config {
 };
 
 // vr_bow.txt: "<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
-// <bow in hand 0/1> <grips 1 / triggers 0>", all optional. Out-of-range numbers keep the
-// default.
+// <bow in hand 0/1> <grips 1 / triggers 0> <line 0-2> <reticle 0-2>", all optional.
+// Out-of-range numbers keep the default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
@@ -90,6 +98,12 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     }
     if (count > 5) {
         config.grips = numbers[5] != 0.0f;
+    }
+    if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 2.0f) {
+        config.line = static_cast<int>(numbers[6]);
+    }
+    if (count > 7 && numbers[7] >= 0.0f && numbers[7] <= 2.0f) {
+        config.reticle = static_cast<int>(numbers[7]);
     }
     return config;
 }
@@ -298,6 +312,19 @@ inline bool LaunchVelocity(const float game[3], const float dir[3], float out[3]
         out[i] = line[i] * speed;
     }
     return true;
+}
+
+// How far `point` is from the line through `origin` along `dir` (a unit vector), and how
+// far along it, in `along` (may be null).
+inline float FromLine(const float point[3], const float origin[3], const float dir[3],
+                      float* along) {
+    const float v[3] = {point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]};
+    const float t = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+    if (along) {
+        *along = t;
+    }
+    const float off[3] = {v[0] - dir[0] * t, v[1] - dir[1] * t, v[2] - dir[2] * t};
+    return std::sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
 }
 
 // The angle between two directions, radians (0 if either is nothing).

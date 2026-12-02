@@ -153,6 +153,13 @@ CraftInventory        0x1CE05A0 data  docs/RE-NOTES.md          the inventory th
 CraftKindNames        0x17AB380 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
 ArrowCountKeep        0x52CB51  code  src/game/InfiniteArrows.h hook: ecx = the old count, esi = the new one, rbp = the kind
 ArrowSpilledKeep      0x52CCE4  code  src/game/InfiniteArrows.h hook: the same for the horse's count
+
+# The game's HUD maps (vr_bow.txt's 8th number hides the aiming reticle, maps 16 and 17)
+UiMapGetter           0x99A110  code  src/game/CameraProbe.cpp  returns HUD map edx (0 to 0x57) from the array below
+UiMaps                0x347AAF8 data  src/game/CameraProbe.cpp  the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow)
+UiMapHide             0x6F9120  code  src/game/CameraProbe.cpp  hides a HUD map: clears +0x75E, fades it out
+UiMapShow             0x6F7C80  code  docs/RE-NOTES.md          shows a HUD map: sets +0x75E (one of three ways)
+UiMapName             0x8320C0  code  docs/RE-NOTES.md          a HUD map's name, from the table at .data +0x17A6640
 ShadowDistance        0x1498844 data  src/game/ShadowDistance.h the sun's shadow distance (CSM2)
 ShadowBoxDistance     0x1498848 data  docs/RE-NOTES.md          CSM3, a box for some shadow passes
 GrassPoints           0x113A930 data  docs/RE-NOTES.md          grass blade points and batch sizes

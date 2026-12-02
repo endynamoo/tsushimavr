@@ -54,6 +54,8 @@ struct Archer {
         in.reach.known = known;
         in.reach.bow.in = bowInReach;
         in.reach.quiver.in = quiverInReach;
+        in.reach.bow.spot = bowInReach ? 10.0f : 60.0f;
+        in.reach.quiver.spot = quiverInReach ? 10.0f : 60.0f;
         in.reach.swordOut = swordOut;
         in.tracked = tracked;
         in.bowHand[0] = 0.0f;
@@ -205,7 +207,58 @@ void TestMisses() {
         a.bowInReach = true;
         a.grip[0] = true;
         a.Step();
-        Check("with the sword in hand the left grip is the sword's", !a.last.bow);
+        Check("with the sword in hand the left grip still takes the bow (bout 22)",
+              a.last.bow && a.last.holdLT && a.last.event == Event::TookBow && a.last.swordOut);
+        a.quiverInReach = true;
+        a.grip[1] = true;
+        a.Step();
+        Check("with the sword in hand the right grip still takes an arrow",
+              a.last.arrow && a.last.event == Event::TookArrow && a.last.swordOut);
+    }
+    {
+        Archer a;
+        a.config.withSword = false;
+        a.swordOut = true;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        Check("8th number 0: with the sword in hand the left grip takes nothing, and says why",
+              !a.last.bow && a.last.event == Event::BowMissed &&
+                  a.last.refusal == grips::Refusal::SwordOut);
+    }
+    {
+        Archer a;
+        a.quiverInReach = false;
+        a.grip[1] = true;
+        a.Step();
+        Check("right grip away from the quiver without the bow: missed, RB reaches the game",
+              a.last.event == Event::ArrowMissed && !a.last.takeRight &&
+                  a.last.refusal == grips::Refusal::OutOfReach);
+    }
+    {
+        grips::Reaches r;
+        grips::Config config;
+        grips::Reach at;
+        Check("refusal: not measured", grips::Take(r, at, true, config) ==
+                                           grips::Refusal::NotKnown);
+        r.known = true;
+        Check("refusal: hand lost", grips::Take(r, at, true, config) ==
+                                        grips::Refusal::HandLost);
+        at.spot = 50.0f;
+        Check("refusal: out of reach", grips::Take(r, at, true, config) ==
+                                           grips::Refusal::OutOfReach);
+        Check("near: within twice the reach", grips::Near(at, 30.0f) && !grips::Near(at, 20.0f));
+        at.in = true;
+        r.scabbardFirst = true;
+        Check("refusal: the scabbard first (left only)",
+              grips::Take(r, at, true, config) == grips::Refusal::ScabbardFirst &&
+                  grips::Take(r, at, false, config) == grips::Refusal::None);
+        const float eight[8] = {0, 30, 25, 0, 70, 1, 1, 0};
+        const grips::Config parsed = grips::Parse(eight, 8);
+        Check("parse: the player's LT and the sword", parsed.playerLT && !parsed.withSword);
+        const grips::Config plain = grips::Parse(eight, 6);
+        Check("parse: LT kept and the sword allowed by default",
+              !plain.playerLT && plain.withSword);
     }
     {
         Archer a;

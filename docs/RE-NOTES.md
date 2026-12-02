@@ -1158,6 +1158,35 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
   `+0xBB0870`, `+0xBB0BE0`). The mod walks list 0: the new entries at its end each frame,
   and 2048 more round and round, and keeps up to 32 ammo whose entry and vtable match.
 - Not known: the shooter. `+0x5A0` is not it (it is what it hit).
+- **Jin's own launch** (`+0x873070`, after bout 21). The new arrow starts at `+0x640`,
+  which in bout 21 was the bow object's place (joint 639) to the centimetre, 7 cm from the
+  left controller. The mod's two hooks there (`ArrowTurn`, `ArrowLaunch`) give it the
+  direction; `vr_bow.txt`'s 7th number at 2 then moves it, on the next image, onto the line
+  through the left index knuckle (`+0x120`, and `+0x630`/`+0x640` by as much), and the log
+  reads `+0x120`, `+0x630`, `+0x640` and `+0x370` then and 120 ms later.
+
+## The HUD maps (2026-12-02, after bout 21)
+
+All [static], from the pinned exe. Used by `vr_bow.txt`'s 8th number
+(`src/game/CameraProbe.cpp`, `HideReticle`) to hide the bow's aiming reticle, which sits in
+the middle of the flat view and has nothing to do with where the arrow goes in VR.
+
+- **The names.** `+0x8320C0` names a HUD map from a table at `.data +0x17A6640` that
+  starts with "OverlayTitleE3". 2 is "ArrowHudSelect", 3 "BowHudSelect", 11 "HitMarker",
+  16 "Reticle", 17 "ReticleBow" and 20 "ThrowAimArc".
+- **The maps.** `+0x99A110` returns map `edx` (0 to 0x57) from an array of 0x58 pointers
+  at `+0x347AAF8` (`cmp edx, 57h; ja; movsxd; lea rcx, [maps]; mov rax, [rcx+rax*8]`);
+  `+0x659550` sets one. The maps' classes have the ids 0x2E to 0x30 (vtable `+0x20`).
+- **Shown and hidden.** `+0x6F7C80(map)` shows a map if its byte `+0x75E` is 0: it sets
+  it, calls vtable `+0x220` and starts the fade-in `+0x76C`. `+0x6F7FD0` and `+0x8C1DC0`
+  also set it. `+0x6F9120(map)` hides one whose `+0x75E` is 1: it clears it, calls vtable
+  `+0x228` and starts the fade-out `+0x770`. 57 places call the first and 75 the second.
+  The byte `+0x75F` is read by the options menu (`+0x538E26`); not known what it is.
+- The mod calls `+0x6F9120` from the camera's thread, as it does the game's rays. Not
+  known yet: whether the game opens the reticle again each image while the bow is up (the
+  log counts the hides), and whether the hide's fade shows.
+- Not useful: the script names "SwitchReticle", "EnableReticleContext" and the script
+  variable "VEC_AIM_RETICLE" (registered at `+0x25CB3C`).
 
 ## Arrows, darts and bombs in the inventory (2026-12-02)
 

@@ -54,11 +54,19 @@ struct Config {
     int stringJoint = 0;
     float maxDraw = 70.0f;      // cm the string can be pulled from where it rests
     bool arrowInQuiver = true;  // the arrow (joint 637) waits in the quiver until taken
+    // The player's own LT (7th number): false (the default) keeps it from the game, so only
+    // the left grip at the bow brings it out; true lets it raise the bow as in the game.
+    bool playerLT = false;
+    // With the sword in his hand (8th number): true (the default) the grips still take the
+    // bow and an arrow, and the game puts the sword away as it does for its LT; false they
+    // take nothing until the sword is put away (bout 22's build).
+    bool withSword = true;
 };
 
 // bow_grips.txt: "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm>
-// <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1>", all optional.
-// Out-of-range numbers keep the default.
+// <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1> <player's LT
+// 0 kept / 1 passes> <with the sword 1 takes / 0 not>", all optional. Out-of-range numbers
+// keep the default.
 inline Config Parse(const float* numbers, int count) {
     Config config;
     if (count > 0 && numbers[0] >= 0.0f && numbers[0] <= 2.0f) {
@@ -78,6 +86,12 @@ inline Config Parse(const float* numbers, int count) {
     }
     if (count > 5) {
         config.arrowInQuiver = numbers[5] != 0.0f;
+    }
+    if (count > 6) {
+        config.playerLT = numbers[6] != 0.0f;
+    }
+    if (count > 7) {
+        config.withSword = numbers[7] != 0.0f;
     }
     return config;
 }
@@ -129,8 +143,57 @@ struct Reaches {
     bool known = false;
     Reach bow;       // the left wrist to the bow on his back, and to kBowSpot
     Reach quiver;    // the right wrist to the game's quiver, and to the quiver's spot
-    bool swordOut = false;  // the sword is in the right hand: the left grip is for it
+    bool swordOut = false;  // the sword is in his hand (drawn, held or on its way out)
+    bool scabbardFirst = false;  // the left hand is in reach of the scabbard: that goes first
 };
+
+// Why a grip took nothing.
+enum class Refusal {
+    None,
+    NotKnown,       // the pose thread measured nothing lately
+    HandLost,       // that hand is not tracked
+    OutOfReach,
+    ScabbardFirst,  // the left hand is at the scabbard (the sword's draw goes first)
+    SwordOut,       // the sword is in his hand and bow_grips.txt's 8th number is 0
+};
+
+inline const char* RefusalName(Refusal why) {
+    switch (why) {
+        case Refusal::None: return "none";
+        case Refusal::NotKnown: return "the places are not measured (no pose lately)";
+        case Refusal::HandLost: return "the hand is not tracked";
+        case Refusal::OutOfReach: return "out of reach";
+        case Refusal::ScabbardFirst: return "the scabbard is in reach and goes first";
+        case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
+    }
+    return "?";
+}
+
+// Whether a grip pressed at `reach` takes the thing, and why not.
+inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Config& config) {
+    if (!r.known) {
+        return Refusal::NotKnown;
+    }
+    if (reach.object < 0.0f && reach.spot < 0.0f) {
+        return Refusal::HandLost;
+    }
+    if (left && r.scabbardFirst) {
+        return Refusal::ScabbardFirst;
+    }
+    if (!reach.in) {
+        return Refusal::OutOfReach;
+    }
+    if (r.swordOut && !config.withSword) {
+        return Refusal::SwordOut;
+    }
+    return Refusal::None;
+}
+
+// Within twice the reach, by the object or the spot: a press there is meant for the thing.
+inline bool Near(const Reach& reach, float radius) {
+    return (reach.object >= 0.0f && reach.object <= 2.0f * radius) ||
+           (reach.spot >= 0.0f && reach.spot <= 2.0f * radius);
+}
 
 // ---------------------------------------------------------------------------------------
 // The grips.
@@ -138,10 +201,11 @@ struct Reaches {
 enum class Event {
     None,
     TookBow,       // the left grip took the bow
-    BowMissed,     // the left grip was pressed away from the bow (it reaches the game)
+    BowMissed,     // the left grip took nothing (`refusal`; it reaches the game)
     PutAway,       // the left grip let go of the bow
     TookArrow,     // the right grip took an arrow from the quiver
-    ArrowMissed,   // the right grip was pressed with the bow held, away from the quiver
+    ArrowMissed,   // the right grip took no arrow (`refusal`; without the bow it reaches the
+                   // game)
     Nocked,
     Drawing,       // RT down
     Full,
@@ -190,6 +254,8 @@ struct Output {
     float tension = 0.0f;    // 0 at the start of the draw, 1 at full draw
     float loosed = 0.0f;     // with Loose: the most tension of that draw
     uint64_t heldMs = 0;     // with Loose: how long RT was held
+    Refusal refusal = Refusal::None;  // with BowMissed and ArrowMissed
+    bool swordOut = false;   // with TookBow and TookArrow: the sword was in his hand
 };
 
 class Grips {
@@ -206,10 +272,12 @@ public:
 
         // The left grip: the bow.
         if (pressed[0] && !bow_) {
-            if (in.reach.known && in.reach.bow.in && !in.reach.swordOut) {
+            out.refusal = Take(in.reach, in.reach.bow, true, config);
+            if (out.refusal == Refusal::None) {
                 bow_ = true;
                 leftTaken_ = true;
                 out.event = Event::TookBow;
+                out.swordOut = in.reach.swordOut;
             } else {
                 out.event = Event::BowMissed;
             }
@@ -238,12 +306,14 @@ public:
                     rightTaken_ = true;
                     out.event = Event::ArrowMissed;
                 }
-            } else if (in.reach.known && in.reach.quiver.in && !in.reach.swordOut) {
+            } else if ((out.refusal = Take(in.reach, in.reach.quiver, false, config)) ==
+                       Refusal::None) {
                 arrow_ = true;
                 rightTaken_ = true;
                 out.event = Event::TookArrow;
-            } else if (bow_) {
-                rightTaken_ = true;  // with the bow out RB never reaches the game
+                out.swordOut = in.reach.swordOut;
+            } else {
+                rightTaken_ = rightTaken_ || bow_;  // with the bow out RB never reaches the game
                 out.event = Event::ArrowMissed;
             }
         }

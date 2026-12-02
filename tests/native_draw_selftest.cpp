@@ -1115,6 +1115,13 @@ void TestGate() {
         q.Run(1500);
         Check("gate: gives up if the game refuses",
               q.out.state == State::Stored && q.drawPresses == 2 && !q.out.pressDraw);
+        Player b;  // the bow came up (bout 22): the game put the sword away for it
+        DrawIt(&b);
+        b.in.busy = true;
+        b.in.drawn = 0;
+        b.Run(1500);
+        Check("gate: put away for the bow, not drawn again",
+              b.out.state == State::Stored && b.drawPresses == 1 && !b.out.pressDraw);
     }
 }
 

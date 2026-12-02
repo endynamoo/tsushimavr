@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**132 of 143** offsets have a unique pattern.
+**136 of 148** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -158,6 +158,11 @@ globals, tables and vtables).
 | CraftKindNames | `+0x17AB380` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
 | ArrowCountKeep | `+0x52CB51` | Direct | `8B 4C 08 08 89 8C 24 80 00 00 00 3B F1` | 4 | hook: ecx = the old count, esi = the new one, rbp = the kind | `src/game/InfiniteArrows.h` |
 | ArrowSpilledKeep | `+0x52CCE4` | Direct | `8B 8C 08 14 01 00 00 89 8C 24 80 00 00 00` | 7 | hook: the same for the horse's count | `src/game/InfiniteArrows.h` |
+| UiMapGetter | `+0x99A110` | Direct | `83 FA 57 77 ?? 48 63 C2 48 8D 0D ?? ?? ?? ??` | 0 | returns HUD map edx (0 to 0x57) from the array below | `src/game/CameraProbe.cpp` |
+| UiMaps | `+0x347AAF8` | RIP (6 uses) | `48 8D 0D ?? ?? ?? ?? 48 63 C2 49 8B D8` | 0 | the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow) | `src/game/CameraProbe.cpp` |
+| UiMapHide | `+0x6F9120` | Direct | `40 57 48 83 EC 30 80 B9 5E 07 00 00 00` | 0 | hides a HUD map: clears +0x75E, fades it out | `src/game/CameraProbe.cpp` |
+| UiMapShow | `+0x6F7C80` | Direct | `40 53 48 83 EC 30 80 B9 5E 07 00 00 00 48 8B D9 0F 85 ?? ?? ?? ??` | 0 | shows a HUD map: sets +0x75E (one of three ways) | `docs/RE-NOTES.md` |
+| UiMapName | `+0x8320C0` | code | **none:** no unique pattern within 96 bytes |  | a HUD map's name, from the table at .data +0x17A6640 | `docs/RE-NOTES.md` |
 | ShadowDistance | `+0x1498844` | RIP (11 uses) | `F3 0F 10 05 ?? ?? ?? ?? 41 0F 28 E3` | 0 | the sun's shadow distance (CSM2) | `src/game/ShadowDistance.h` |
 | ShadowBoxDistance | `+0x1498848` | RIP (1 uses) | `F3 0F 10 05 ?? ?? ?? ?? 48 8D 55 30` | 0 | CSM3, a box for some shadow passes | `docs/RE-NOTES.md` |
 | GrassPoints | `+0x113A930` | data | **none:** no code reaches it directly |  | grass blade points and batch sizes | `docs/RE-NOTES.md` |

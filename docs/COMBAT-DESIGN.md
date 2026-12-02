@@ -211,7 +211,8 @@ default; `vr_bow.txt`'s 6th number at 0 brings back the triggers above.
   30 cm. The mod then holds LT for as long as the grip is held, the game's way to bring the
   bow out. Letting go of the left grip anywhere puts it away (LT up), as letting go of the
   right grip lets go of the sword; the bow is not dropped. The left grip near the scabbard
-  is still the sword's, and with the sword in the right hand the bow cannot be taken.
+  is still the sword's. With the sword in the right hand the bow is taken all the same,
+  and the game puts the sword away for it (after bout 22).
 - **An arrow:** the right grip at the quiver takes one: the game's quiver (type 13 in Jin's
   things, on joint 5, at his hips; taken to be the quiver) or a spot at the right hip
   (`kHipQuiver`), within 25 cm; or a spot behind the right shoulder (`bow_grips.txt` 1). With
@@ -275,6 +276,79 @@ Steps for the next test:
 7. **Put away.** Let go of the left grip: `bow: LG let go: the bow put away (LT up)`. The
    sword should then draw from the hip as before.
 8. Send the log and a clip, with where the hands were when the bow and the arrow were taken.
+
+### Bouts 21 and 22
+
+**Bout 21** ("the bow now shoots from a different ray ... it should be lined up with the
+index knuckle"; three shots, the triggers build). Each arrow started at the bow object
+(joint 639): the `ARROW` line's start, read from the arrow's `+0x640`, was the bow's place
+to the centimetre, 7 cm from the left controller. Its direction was the line from the right
+controller's grip centre through the left one's, smoothed, which came out 9.5, 14.0 and
+16.4 degrees from the game's own aim. So the ray was right for the controllers but not for
+Jin: the controllers' grip centres are inside the handles, not where his drawn hands hold
+the arrow, the arrow that is shown (joint 637) points where the game's grip puts it, and
+the smoothing lags. In the clip the game's white bow reticle (an X with an arc) stayed in
+the middle of the view, which is where the head looks, not where the arrow goes.
+
+Now (`vr_bow.txt`'s 7th number): the line runs from Jin's drawn right index knuckle (joint
+565, the nock) through his left one (joint 517, the arrow rest), read each image after the
+mod has posed his hands. At 2, the default, the arrow is also moved on the image after its
+launch so that it starts on that line, at the left knuckle. 0 is the controllers' line as
+in bout 21. The 8th number hides the game's aiming reticle while the bow is out (0 shown,
+1 the bow's, 2 also the general one, the default), with the game's own hide.
+
+**Bout 22** ("doesn't feel or look different"; the grips build). The reach lines said `IN
+REACH` 88 times, but no grip ever took anything: the sword was drawn (HELD from 13:19:57
+to 13:22:12), and the grips refused with the sword out and said nothing. The bow then came
+out with the game's own LT, the game put the sword away for it, and the mod drew it again
+for 0.8 s (`draw: the game put the sword away by itself: drawing it again`) before it gave
+up. The six arrows were shot with LT and RT. The bow's skeleton was found (9 joints: 3 and
+7 at plus and minus 73 cm look like the limbs' tips, 4 and 8 at (-22.7, 0, ±0.2) may be the
+string's middle); the string was never moved, as no arrow was taken with the grip. Now:
+
+- The grips take the bow and an arrow with the sword out; the game puts the sword away for
+  the bow, and the mod leaves it put away (`bow_grips.txt`'s 8th number 0: the old way).
+- Every grip press within twice the reach that takes nothing says why, and buzzes twice.
+- The player's own LT does not reach the game while Jin's arms are posed (the 7th number
+  1 lets it through).
+- The reach line gives the sword's state and the bow's draw.
+
+Steps for the next test (expected lines):
+
+1. Start: `bow: vr_bow.txt ON: ..., taken with the GRIPS (LG the bow, RG an arrow), the
+   arrow's line from the index knuckles, starting at the left one, the game's reticle hidden
+   (the bow's and the general one); launch hooks in`, `bow: grips: ..., the player's LT kept
+   from the game, with the sword out the grips still take (the game puts it away) ...`, and
+   `bow: the game's HUD maps found: the aiming reticle can be hidden (+0x347AAF8, hide
+   +0x6F9120)`. If it says `NOT found`, the reticle stays.
+2. **LT alone.** Press LT on foot: `bow: LT pressed: kept from the game ...`, and the bow
+   does not come out.
+3. **The bow with the sword drawn.** Draw the sword, then reach over the left shoulder and
+   squeeze LG: `bow: LG took the bow (...): LT held for the game; the sword was out: the
+   game puts it away for the bow`. Then `draw: STORED ...`, no `drawing it again`, and no
+   LB press from the sword. The reach line before it ends with `the sword OUT (HELD); the
+   bow not held, no draw` or similar.
+4. **A miss.** Squeeze LG a hand's width short of the bow: two short buzzes and `bow: LG
+   pressed N cm from the bow on his back and M from its spot (within 30 cm takes it; -1 is
+   not known): REFUSED, out of reach; the sword ...`.
+5. **The reticle.** With the bow out: `bow: the game's ReticleBow (HUD map 17) OPENED, with
+   the bow out`, `bow: the game's ReticleBow hidden (vr_bow.txt's 8th number 2)`, and every
+   5 s `bow: reticles hidden A (bow) and B (general) times in 5 s`. A and B near 1 mean it
+   stays hidden; in the hundreds mean the game opens it each image (say if it flickers).
+   Say whether the white X with the arc is gone.
+6. **The knuckle line.** Draw and loose. `bow: loosed or let down: the controllers' line
+   H/P, the knuckles' line H/P (D deg apart), the launch gets H/P (smoothed, the knuckles')`,
+   then `bow: ARROW X launched along the knuckles: ... from (...), N cm from the bow hand and
+   M from the left knuckle ...` and `bow: ARROW X lines: the controllers' ..., the knuckles'
+   ..., D deg apart; its start N cm off the knuckles' line`. On the next image: `bow: ARROW X
+   on the next image (T ms): at (...) (+0x120 ...), free; launched from +0x630 (...) and
+   +0x640 (...); flies H/P at V cm/s (+0x370): A deg from the knuckles' line and B from the
+   controllers'; C cm off the knuckles' line ...; MOVED onto it` and `bow: ARROW X moved N
+   cm, to start on the line through the left knuckle`; 120 ms later `bow: ARROW X 120 ms
+   later: flew N cm, H/P: A deg from the knuckles' line ...`. A near 0 both times means the
+   arrow leaves along the knuckles; say whether it looks lined up with the left index
+   knuckle. `STILL ATTACHED` or `not moved` means the start could not be moved.
+7. Send the log and a clip.
 
 ## 5. Ghost tools and traversal
 
