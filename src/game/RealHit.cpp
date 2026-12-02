@@ -318,7 +318,11 @@ std::atomic<ULONGLONG> g_finishDead{0};
 constexpr unsigned kFinisherPressMs = 150;
 constexpr ULONGLONG kFinisherLongestMs = 2500;
 constexpr ULONGLONG kFinisherAfterMs = 400;
-constexpr ULONGLONG kFinisherLandMs = 300;   // the counter lands by then, or the hit is made
+// The game's attack lands by then, or the player's hit is made. Its finisher landed 250 ms
+// after X (2026-12-02); its counter, a dash, takes longer.
+constexpr ULONGLONG kFinisherLandMs = 450;
+constexpr ULONGLONG kCounterLandMs = 800;
+std::atomic<ULONGLONG> g_finishLandMs{kFinisherLandMs};
 constexpr ULONGLONG kFinisherStrikeMs = 700;  // after it lands, the rest of its move
 std::atomic<float> g_finishHealth{0.0f};
 std::atomic<ULONGLONG> g_finishLanded{0};
@@ -597,6 +601,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
     // damage_by_hit.txt: by how hard, and where (Damage.h).
     damage::Landed landed;
+    const float plain = hit.amount;  // the game's own attack does this much
     {
         float feet[3] = {};
         const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
@@ -611,10 +616,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             landed.move[k] = hit.speed[k];
         }
         if (g_damageByHit.load(std::memory_order_relaxed)) {
-            const float weapon = hit.amount;
-            hit.amount = damage::Amount(weapon, landed.speed, height);
+            hit.amount = damage::Amount(plain, landed.speed, height);
             Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
-                damage::Name(landed.part), height, landed.speed, hit.amount, weapon);
+                damage::Name(landed.part), height, landed.speed, hit.amount, plain);
         }
         landed.amount = hit.amount;
         landed.killed = !(g_before > hit.amount);
@@ -623,8 +627,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // strike), or when the swing would kill (its finisher), the swing is the game's own
     // attack instead; the game takes Jin's body for it (NativeFinisher.h). If it has not
     // landed in a moment, this hit is made after all, so the enemy does not walk away.
+    // The game plays its finisher only when its own attack kills, and that does the
+    // weapon's plain damage: with more health left, X is only an attack (2026-12-02: four
+    // presses at 44 to 68 health, none a finisher).
     const bool counter = blockhit::CounterWindow();
-    if (g_finishers.load(std::memory_order_relaxed) && (counter || landed.killed)) {
+    const bool gameKills = !(g_before > plain);
+    if (g_finishers.load(std::memory_order_relaxed) && (counter || gameKills)) {
         input::PressAttack(kFinisherPressMs);
         g_pendingHit = hit;
         g_finishHealth.store(g_before, std::memory_order_relaxed);
@@ -632,6 +640,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_finishTarget.store(target, std::memory_order_relaxed);
         g_finishDead.store(0, std::memory_order_relaxed);
         g_finishTick.store(GetTickCount64(), std::memory_order_relaxed);
+        g_finishLandMs.store(counter ? kCounterLandMs : kFinisherLandMs,
+                             std::memory_order_relaxed);
         if (counter) {
             blockhit::CounterUsed();
         }
@@ -725,7 +735,7 @@ bool Finishing() {
         landed = now;
         g_finishLanded.store(now, std::memory_order_relaxed);
     }
-    if (!landed && now - tick > kFinisherLandMs) {
+    if (!landed && now - tick > g_finishLandMs.load(std::memory_order_relaxed)) {
         return false;  // the update makes the player's hit instead, and ends it
     }
     if (landed && health > 0.0f && now - landed > kFinisherStrikeMs) {
@@ -785,7 +795,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     {
         const ULONGLONG tick = g_finishTick.load(std::memory_order_relaxed);
         if (tick && !g_finishLanded.load(std::memory_order_relaxed) &&
-            now - tick > kFinisherLandMs) {
+            now - tick > g_finishLandMs.load(std::memory_order_relaxed)) {
             g_finishTick.store(0, std::memory_order_relaxed);
             const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
             if (Health(target) < g_finishHealth.load(std::memory_order_relaxed)) {
