@@ -215,6 +215,7 @@ void PulseHand(int hand, float amplitude, uint64_t durationNs) {
 std::mutex g_clashMutex;
 blade::Guard g_clashGuard = blade::Guard::None;
 bool g_clashBoth = false;
+float g_clashScale = 1.0f;
 LARGE_INTEGER g_clashStart{};  // 0: none
 
 std::atomic<float> g_hitPulse{0.0f};
@@ -238,7 +239,7 @@ void BuzzHands() {
             const float age =
                 static_cast<float>(static_cast<double>(time.QuadPart - g_clashStart.QuadPart) /
                                    static_cast<double>(frequency.QuadPart));
-            const float strength = clash::Strength(age, g_clashGuard);
+            const float strength = clash::Scaled(age, g_clashGuard, g_clashScale);
             if (strength > 0.0f) {
                 PulseHand(1, strength, 25000000);
                 if (g_clashBoth) {
@@ -2803,10 +2804,11 @@ void ThreadMain() {
 
 }  // namespace
 
-void Clash(blade::Guard guard, bool twoHands) {
+void Clash(blade::Guard guard, bool twoHands, float scale) {
     std::lock_guard lock(g_clashMutex);
     g_clashGuard = guard;
     g_clashBoth = twoHands;
+    g_clashScale = scale;
     QueryPerformanceCounter(&g_clashStart);
 }
 

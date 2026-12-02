@@ -20,6 +20,15 @@ bool On();  // it is on, and ready: the game's own block can be left out
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
 
+// What stopped the blade.
+enum class Source : uint8_t {
+    Met,        // the mod met an attack on Jin (the game never got its hit)
+    GameParry,  // the game's own guard, from LB (game_parry.txt), as the attack lands
+    GameBlock,  // the game blocked a hit on Jin (flags 03800000, no damage)
+    Guarded,    // an enemy's weapon or shield stopped the player's swing (EnemyGuard.h)
+};
+const char* Name(Source source);
+
 // The last attack that was met. Any thread.
 struct Met {
     uint32_t number = 0;  // from 1, and a new one for each
@@ -27,13 +36,26 @@ struct Met {
     bool twoHands = false;
     float at[3] = {};    // in the world (cm)
     float move[3] = {};  // how the enemy's blade moved there (cm/s), or 0
+    float away[3] = {};  // from the attacker to Jin, if `move` is not known, or 0
+    int32_t type = -1;   // the game's type of what met the blade (EnemyGuard.h), or -1
+    float length = 0.0f;  // cm, or 0
+    Source source = Source::Met;
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
 
-// Shows something else that stopped the blade in the same way: sparks, a push by `move`
-// (cm/s), and a clash in the controllers.
-void Show(blade::Guard guard, bool twoHands, const float at[3], const float move[3]);
+// Shows something that stopped the blade: sparks (not for the game's own guards, which
+// have theirs), a push (Recoil.h) and a clash in the controllers. `number` is set here.
+void Show(const Met& met);
+
+// recoil.txt: the push is by the weapon, its speed and the guard, and moves the hand too
+// (Recoil.h Plan). `strength` and `settle` are its numbers, made valid here.
+void SetRecoil(bool on, float strength, float settle);
+bool RecoilOn(float* strength = nullptr, float* settle = nullptr);  // false when off
+
+// Any thread (the game's damage function): a hit on Jin by `attacker` that the game
+// blocked. For recoil.txt, picked up by the camera update.
+void BlockedOnJin(uintptr_t attacker);
 
 // The camera update only: the blade is meeting this person's attack, or just did, so it
 // does not hit them.

@@ -573,8 +573,16 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d",
             g_swing.number(), static_cast<unsigned long long>(target), Health(target),
             guard.type);
-        const float back[3] = {-hit.speed[0], -hit.speed[1], -hit.speed[2]};
-        blockhit::Show(blade::Guard::Block, g_twoHands, guard.at, back);
+        blockhit::Met met;
+        met.guard = blade::Guard::Block;
+        met.twoHands = g_twoHands;
+        met.type = guard.type;
+        met.source = blockhit::Source::Guarded;
+        for (int k = 0; k < 3; ++k) {
+            met.at[k] = guard.at[k];
+            met.move[k] = -hit.speed[k];  // back the way it came
+        }
+        blockhit::Show(met);
         g_followed = target;
         g_before = Health(target);
         g_followTick = GetTickCount64();

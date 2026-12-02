@@ -53,4 +53,12 @@ inline float Strength(float age, blade::Guard guard) {
     return strength < kLeast ? 0.0f : strength;
 }
 
+// The same, `scale` times as strong (recoil.txt: a heavy or fast weapon is felt more, from
+// 0.25 to 2), and never more than 1.
+inline float Scaled(float age, blade::Guard guard, float scale) {
+    scale = std::isfinite(scale) ? std::fmin(2.0f, std::fmax(0.25f, scale)) : 1.0f;
+    const float strength = std::fmin(1.0f, Strength(age, guard) * scale);
+    return strength < kLeast ? 0.0f : strength;
+}
+
 }  // namespace tsv::clash

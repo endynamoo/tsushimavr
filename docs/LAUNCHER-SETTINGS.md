@@ -110,6 +110,11 @@ setting:
 | How strong, how long and how fast the clash of a block is in the controllers | `RingFor`, `kHit`, `kBeat`, `kDepth` and `kLeft` in `Clash.h` | 0.6, 0.42 or 0.26 s, 18 Hz, and 0.7 for the left hand | confirmed in the headset |
 | Sparks and a push when the blade blocks | `no_block_effects.txt` turns them off | on | on or off |
 | How far a block, a soft parry and a perfect parry push the blade, and with both hands | `AngleFor` and `kBothHands` in `Recoil.h` | 18, 12 and 5 degrees, and 0.6 of that | confirmed in the headset |
+| Recoil: blocks and parries push the blade and the right hand back by the enemy's weapon, its speed and the guard | `recoil.txt` turns it on: `<strength> <return seconds>` | off; 1 and 0.3 s | 0 to 3, and 0.15 to 0.6 s |
+| How hard each weapon pushes: sword, pole, shield, heavy (mace, axe) | `Mass` in `Recoil.h` | 1, 1.25, 1.35 and 1.7 | not set yet |
+| How far a sword's block with one hand turns the blade and moves the hand, and the most | `kAngle`, `kShift`, `kMost` and `kMostShift` in `Recoil.h` | 18 degrees and 6 cm; 25 degrees and 12 cm | not set yet |
+| How the enemy's speed where they meet counts | `kSpeed` and `SpeedShare` in `Recoil.h` | 800 cm/s is 1; 0.75 to 1.5 times | not set yet |
+| How much sooner a soft and a perfect parry come back | `SettleShare` in `Recoil.h` | 0.85 and 0.6 of the time | not set yet |
 | How many sparks there are, how fast and how long, and how big the flash is | `kSparks`, `kSlowest`, `kFastest`, `kLongest` and `kFlash` in `SparkMath.h` | 48, 2.5 to 9 m/s, 0.6 s and 26 cm | confirmed in the headset |
 | Physical blocks (the enemies do not react yet) | `physical_blocks.txt` turns it on | off | on or off |
 | How far the tip and the hand move before a cut counts | `kCut` and `kHand` in `Swing.h` | 120 and 30 cm | confirmed in the headset |

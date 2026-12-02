@@ -76,6 +76,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"real_hits.txt", Kind::On, L"Real swings of the katana hit enemies", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"physical_blocks.txt", Kind::On, L"Block and parry with the real blade", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"no_block_effects.txt", Kind::Off, L"Sparks and a push when the blade blocks", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Combat, L"recoil.txt", Kind::On, L"Blocks push the blade and hand back by the enemy's weapon", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
         // Hands
         {Tab::Hands, L"anchors.txt", Kind::On, L"Hands use the game's grips on the hilt and scabbard", 0, {}, {}, {}, Rule::None, false, true},

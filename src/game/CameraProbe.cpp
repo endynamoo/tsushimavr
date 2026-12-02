@@ -534,6 +534,11 @@ std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
+// The push on the hand that holds the drawn blade (recoil.txt, Recoil.h), in the world (cm):
+// KickBlade sets it, and the next image's right arm goes with it (PoseJinArms).
+std::mutex g_recoilMutex;
+float g_recoilShift[3] = {};
+uint64_t g_recoilTick = 0;  // 0: none
 constexpr float kBothHandsCm = 12.0f;  // the real left hand this near the hilt: both hands
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
@@ -2273,6 +2278,21 @@ void FeelTouch(int side, float self, float surface) {
     }
 }
 
+// The hand's push now (recoil.txt), in the world (cm). False if there is none.
+bool RecoilShift(float out[3]) {
+    std::lock_guard lock(g_recoilMutex);
+    std::memcpy(out, g_recoilShift, sizeof(g_recoilShift));
+    return g_recoilTick != 0 && GetTickCount64() - g_recoilTick <= 100;
+}
+
+void SetRecoilShift(const float* shift) {
+    std::lock_guard lock(g_recoilMutex);
+    for (int k = 0; k < 3; ++k) {
+        g_recoilShift[k] = shift ? shift[k] : 0.0f;
+    }
+    g_recoilTick = shift ? GetTickCount64() : 0;
+}
+
 // Poses one arm. False if it could not be.
 bool PoseOneArm(uintptr_t joints, uint32_t count, int side, float control,
                 const nativespine::Torso& torso, nativearms::HandTarget target, float* error,
@@ -2307,6 +2327,7 @@ struct LateArm {
     nativespine::Torso torso;
     nativearms::HandTarget real{};    // the player's
     nativearms::HandTarget target{};  // and where the drawn one starts from
+    float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
 };
 
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
@@ -2463,6 +2484,18 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             nativedraw::ToModel(draw.anchor, scabbard, held);
             for (int i = 0; i < 3; ++i) {
                 target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight;
+            }
+        }
+        // recoil.txt: the hand that holds the drawn blade goes back with its push, and the
+        // blade with it. Not while the game has his arms, or in its finisher or counter.
+        if (side == 1 && draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
+            control >= 1.0f && blockhit::RecoilOn() && !realhit::Finishing()) {
+            float shift[3];
+            if (RecoilShift(shift)) {
+                toModel(shift, late->recoil);
+                for (int k = 0; k < 3; ++k) {
+                    target.wrist[k] += late->recoil[k];
+                }
             }
         }
         // Only the drawn hand stops. The sword has used the player's own above.
@@ -3088,7 +3121,10 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
 }
 
 // Pushes the drawn blade when it meets an attack. Only what is shown: real hits and blocks
-// use the blade from before this (ShowBlade), so that the push itself is no swing.
+// use the blade from before this (ShowBlade), so that the push itself is no swing. With
+// recoil.txt the push is by what met it (Recoil.h Plan), and the right hand goes back too
+// (in the next image, PoseJinArms). Never while the game has his arms, or in its finisher or
+// counter.
 void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
     static std::mutex mutex;
     static recoil::Recoil push;
@@ -3103,34 +3139,56 @@ void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
     lastTime = time;
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const uint32_t sword = nativesword::kProps[0];
-    float root[16]{}, joint[16]{}, world[16]{}, model[16]{}, turn[3]{};
+    float root[16]{}, joint[16]{}, world[16]{}, model[16]{}, turn[3]{}, shift[3]{};
     blockhit::Met met;
     float age = 0.0f;
     const bool any = blockhit::Last(&met, &age);
     const bool fresh = any && met.number != seen;
     seen = any ? met.number : seen;
-    if (!held || !g_blockEffects.load(std::memory_order_relaxed) ||
+    float strength = 1.0f, settle = recoil::kSettle;
+    const bool full = blockhit::RecoilOn(&strength, &settle);
+    const bool own = g_control.load(std::memory_order_relaxed) >= 1.0f && !realhit::Finishing();
+    if (!held || !own || !g_blockEffects.load(std::memory_order_relaxed) ||
         !ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
         !ReadFloats(joints + sword * 0x40, joint, 16) || !nativesword::Rigid(joint)) {
         push = recoil::Recoil();
+        SetRecoilShift(nullptr);
         return;
     }
     nativedraw::Compose(joint, root, world);
-    float kicked = 0.0f;
-    if (fresh && age < 0.2f) {
-        kicked = recoil::AngleFor(met.guard, met.twoHands);
-        const bool pushed = push.Push(world + 8, met.move, kicked);
-        Log("block: the blade is pushed up to %.0f deg%s", kicked * 57.2957795f,
+    const float pivotZ = g_anchors.load(std::memory_order_relaxed)
+                             ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
+                             : nativeweight::kPivot[2];
+    if (fresh && age < 0.2f && full) {
+        recoil::Hit hit;
+        hit.guard = met.guard;
+        hit.twoHands = met.twoHands;
+        hit.weapon = recoil::ClassOf(met.type, met.length);
+        hit.speed = std::sqrt(nativeweight::Dot(met.move, met.move));
+        hit.lever = recoil::LeverOf(world, pivotZ, met.at);
+        const recoil::Kick kick = recoil::Plan(hit, strength, settle);
+        // Where the enemy's weapon went; if that is not known, from him to Jin.
+        const bool moving = hit.speed >= blade::kMoving;
+        const bool pushed = push.Push(world + 8, moving ? met.move : met.away, kick);
+        Log("recoil: a %s by %s, from a %s (type %d, %.0f cm) at %.0f cm/s%s, %.0f cm along "
+            "the blade, %s: %.1f cm / %.1f deg, back in %.2f s, felt x%.2f%s",
+            blade::Name(met.guard), blockhit::Name(met.source), recoil::Name(hit.weapon),
+            met.type, met.length, hit.speed, moving ? "" : " (not known: away from him)",
+            hit.lever, met.twoHands ? "both hands" : "one hand", kick.shift,
+            kick.angle * 57.2957795f, kick.settle, kick.felt,
+            pushed ? "" : ", but it could not be pushed that way");
+    } else if (fresh && age < 0.2f) {
+        const recoil::Kick kick = recoil::Legacy(met.guard, met.twoHands);
+        const bool pushed = push.Push(world + 8, met.move, kick);
+        Log("block: the blade is pushed up to %.0f deg%s", kick.angle * 57.2957795f,
             pushed ? "" : ", but not this way");
     }
-    if (!push.Update(dt, turn)) {
+    if (!push.Update(dt, turn, shift)) {
+        SetRecoilShift(nullptr);
         return;
     }
-    recoil::Apply(turn,
-                  g_anchors.load(std::memory_order_relaxed)
-                      ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
-                      : nativeweight::kPivot[2],
-                  world);
+    SetRecoilShift(full ? shift : nullptr);
+    recoil::Apply(turn, pivotZ, world);
     if (nativesword::Carry(world, root, kIdentity, model)) {
         WriteJoint(joints, sword, model);
     }
@@ -3825,6 +3883,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     const bool bladeHeld =
         draw.state == nativedraw::State::Held &&
         ReadFloats(joints + nativesword::kProps[0] * 0x40, unpushed, 16);
+    for (int k = 0; k < 3 && bladeHeld; ++k) {
+        unpushed[12 + k] -= late.recoil[k];  // nor the hand's push (recoil.txt)
+    }
     KickBlade(job, joints, bladeHeld);  // the last change to the sword
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
@@ -4516,7 +4577,10 @@ void OnSetPose(SafetyHookContext& ctx) {
             blockhit::Met met;
             float age = 0.0f;
             sparks::Burst burst;
-            if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age)) {
+            // The game's own guards have the game's own sparks.
+            if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age) &&
+                met.source != blockhit::Source::GameParry &&
+                met.source != blockhit::Source::GameBlock) {
                 // Away from the attack, and up.
                 float speed = 0.0f;
                 for (float v : met.move) {
@@ -6506,6 +6570,25 @@ void ControlThread() {
                 in[1] = read[1];
             }
             blockhit::SetParrySwing(in[0], in[1]);
+        }
+        // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
+        // parries push the blade and the hand by the weapon, its speed and the guard.
+        {
+            const bool on = GetFileAttributesW((g_dir + L"recoil.txt").c_str()) !=
+                            INVALID_FILE_ATTRIBUTES;
+            float strength = 1.0f, settle = recoil::kSettle;
+            if (on) {
+                std::ifstream file(g_dir + L"recoil.txt");
+                float read = 0.0f;
+                if (file >> read) {
+                    strength = read;
+                    if (file >> read) {
+                        settle = read;
+                    }
+                }
+            }
+            blockhit::SetRecoil(on, strength, settle);
+            hitlog::WatchBlocks(on);
         }
         // game_parry.txt: the blade presses LB, and the game makes its own parry.
         blockhit::SetGameParry(GetFileAttributesW((g_dir + L"game_parry.txt").c_str()) !=

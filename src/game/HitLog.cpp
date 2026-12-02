@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/BlockHit.h"
 
 namespace tsv::hitlog {
 namespace {
@@ -50,6 +51,8 @@ uint32_t g_count = 0;
 uint8_t g_snap[kSnapBytes];
 std::atomic<bool> g_recording{false};
 std::atomic<uintptr_t> g_foe{0};  // the last enemy Jin fought
+std::atomic<bool> g_watch{false};  // WatchBlocks
+constexpr uint32_t kBlockedFlags = 0x03800000;  // a hit on Jin that his guard stopped
 FILE* g_states = nullptr;
 uint32_t g_stateCount = 0;
 constexpr uint32_t kMostStates = 12000;  // 10 minutes, about 100 MB
@@ -84,11 +87,21 @@ std::wstring GameDir() {
 }
 
 void OnDamage(safetyhook::Context& ctx) {
+    const uintptr_t target = ctx.rcx;
+    const uintptr_t hit = ctx.rdx;
+    if (g_watch.load(std::memory_order_relaxed)) {
+        uint32_t flags = 0;
+        float amount = -1.0f;
+        uintptr_t attacker = 0;
+        if (VtableOf(target) == kHeroVtable && Read(hit + 0x90, &flags, 4) &&
+            flags == kBlockedFlags && Read(hit + 0x94, &amount, 4) && amount == 0.0f &&
+            Read(hit + 0x48, &attacker, 8) && attacker) {
+            blockhit::BlockedOnJin(attacker);
+        }
+    }
     if (!g_on.load(std::memory_order_relaxed) && !g_recording.load(std::memory_order_relaxed)) {
         return;
     }
-    const uintptr_t target = ctx.rcx;
-    const uintptr_t hit = ctx.rdx;
     SnapHeader h{};
     std::memcpy(h.magic, "HIT1", 4);
     h.tick = GetTickCount64();
@@ -220,6 +233,8 @@ void Sample(uintptr_t jin) {
         std::fflush(g_states);
     }
 }
+
+void WatchBlocks(bool on) { g_watch.store(on, std::memory_order_relaxed); }
 
 void SetOn(bool on) {
     if (g_on.load() == on || !g_hook) {

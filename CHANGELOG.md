@@ -139,6 +139,26 @@ Not tested in the game yet: both are off unless their file is in the game folder
   keeps other camera owners in his head too.
 - `hit_log.txt`: a diagnostic that logs every hit with its flags and amounts.
   `record_states.txt` records Jin and the last enemy he fought 20 times a second.
+- **Recoil by the weapon (`recoil.txt`, `Recoil.h`)**: when the blade blocks or parries,
+  it and the right hand are pushed the way the enemy's weapon moved where they met, and
+  come back to the player's hand on a critically damped spring: the most at about 0.05 s,
+  back within 5% in 0.3 s. A sword's block with one hand turns the blade 18 degrees, as
+  before, and moves the hand 6 cm. A pole pushes 1.25 times as hard, a shield 1.35 times
+  and a brute's mace or axe 1.7 times; an attack at 800 cm/s counts as 1, from 0.75 to 1.5
+  times by its speed. A soft parry is two thirds of a block and a perfect parry 5/18, and
+  they come back in 0.85 and 0.6 of the time; both hands take 40% of it. Met near the tip
+  the blade turns more and the hand moves less, near the hilt the other way. Never more
+  than 25 degrees and 12 cm, however many pushes come together. The left hand holds the
+  blade, so it goes along. `recoil.txt` can hold `<strength> <return seconds>` (1 and 0.3,
+  from 0 to 3 and 0.15 to 0.6 s).
+  It comes from the mod's own blocks, from an enemy's weapon or shield that stops a swing,
+  and from the game's guards with LB (`game_parry.txt`): a block when the game makes its
+  blocked hit on Jin (flags `03800000`, no damage, now watched without `hit_log.txt`), a
+  parry when the blades touch (20 cm) or 0.05 s after they were to meet, unless Jin lost
+  health. Not while the game has his arms, nor in a finisher or counter. The clash in the
+  controllers is as strong as the weapon (up to 1.6 times, `Clash.h Scaled`), and for the
+  game's guards it comes when they land, not when LB goes down. Without the file, only the
+  blade turns, as before. `recoil_selftest` (99 checks).
 
 ### Signatures and pointer chains
 

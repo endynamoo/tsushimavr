@@ -13,6 +13,9 @@ namespace tsv::hitlog {
 void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
+// recoil.txt: hits on Jin that his guard stopped (flags 03800000, no damage) go to
+// blockhit::BlockedOnJin, logged or not.
+void WatchBlocks(bool on);
 
 // record_states.txt: Jin and the last enemy he fought (the last one he hit, or that hit
 // him), 20 times a second, to state_snaps.bin in the same format ("JIN1" and "FOE1"). To

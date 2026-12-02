@@ -380,6 +380,14 @@ void TestBest() {
 
 void TestRecoil() {
     using namespace tsv::recoil;
+    // The old push (without recoil.txt), by its angle alone.
+    const auto old = [](float angle) {
+        Kick kick;
+        kick.angle = angle;
+        kick.spring = kSpring;
+        kick.damping = kDamping;
+        return kick;
+    };
     const float degree = 0.01745329f;
     Check("push: stronger for a worse block",
           std::fabs(AngleFor(Guard::Block, false) - 18 * degree) < 1e-5f &&
@@ -394,7 +402,7 @@ void TestRecoil() {
         for (const float angle : {5 * degree, 18 * degree}) {
             Recoil r;
             Check("push: none at first", !r.Update(1.0f / rate, turn) && turn[0] == 0.0f);
-            Check("push: can be", r.Push(way, move, angle));
+            Check("push: can be", r.Push(way, move, old(angle)));
             float most = 0.0f, back = 0.0f, when = 0.0f;
             bool ended = false;
             for (int i = 1; i <= static_cast<int>(1.5f * rate); ++i) {
@@ -418,7 +426,7 @@ void TestRecoil() {
     Recoil many;
     float most = 0.0f;
     for (int i = 0; i < 60; ++i) {
-        many.Push(way, move, 18 * degree);
+        many.Push(way, move, old(18 * degree));
         many.Update(1.0f / 90.0f, turn);
         most = std::fmax(most, std::sqrt(tsv::nativeweight::Dot(turn, turn)));
     }
@@ -432,16 +440,17 @@ void TestRecoil() {
     const float none[3] = {}, along[3] = {0, 0, -900}, nearly[3] = {20, 0, -900};
     const float bad[3] = {kNan, 0, 1};
     Check("push: not along the blade, or by nothing",
-          !r.Push(way, along, 0.2f) && !r.Push(way, nearly, 0.2f) && !r.Push(way, none, 0.2f) &&
-              !r.Push(none, move, 0.2f));
+          !r.Push(way, along, old(0.2f)) && !r.Push(way, nearly, old(0.2f)) &&
+              !r.Push(way, none, old(0.2f)) && !r.Push(none, move, old(0.2f)));
     Check("push: nor by something unreadable, or too far",
-          !r.Push(way, bad, 0.2f) && !r.Push(bad, move, 0.2f) && !r.Push(way, move, kNan) &&
-              !r.Push(way, move, 0.0f) && !r.Push(way, move, 3.0f));
+          !r.Push(way, bad, old(0.2f)) && !r.Push(bad, move, old(0.2f)) &&
+              !r.Push(way, move, old(kNan)) && !r.Push(way, move, old(0.0f)) &&
+              !r.Push(way, move, old(3.0f)));
     Check("push: so nothing moved", !r.Update(0.01f, turn));
-    r.Push(way, move, 0.2f);
+    r.Push(way, move, old(0.2f));
     r.Update(0.02f, turn);
     Check("push: a gap ends it", !r.Update(2.0f, turn) && !r.Update(0.01f, turn));
-    r.Push(way, move, 0.2f);
+    r.Push(way, move, old(0.2f));
     Check("push: and so does an unreadable time", !r.Update(kNan, turn) && !r.Update(0.01f, turn));
 
     // The grip stays where the hand is, and the sword stays a sword.

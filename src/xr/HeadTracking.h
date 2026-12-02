@@ -15,8 +15,8 @@ namespace tsv::xr {
 // orientation. Requires the game's D3D12 device/queue (probe::Device/Queue).
 void Start();
 // What the controllers do when the blade meets an attack (Clash.h): the right one, and with
-// both hands on the hilt the left one too.
-void Clash(blade::Guard guard, bool twoHands);
+// both hands on the hilt the left one too. `scale`: how much harder it is felt (recoil.txt).
+void Clash(blade::Guard guard, bool twoHands, float scale = 1.0f);
 // One pulse for the right hand, when its blade hits somebody, 0 to 1.
 void HitPulse(float strength);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each
