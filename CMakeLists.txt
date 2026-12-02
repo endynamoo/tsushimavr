@@ -20,6 +20,7 @@ add_library(tsushimavr SHARED
     src/game/CameraProbe.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
+    src/game/FakeAttack.cpp
     src/game/MoreAttackers.cpp
     src/game/MoreEnemies.cpp
     src/game/RoomMove.cpp

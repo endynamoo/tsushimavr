@@ -69,6 +69,7 @@
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
 #include "game/RealHit.h"
+#include "game/FakeAttack.h"
 #include "game/Recoil.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
@@ -8250,6 +8251,8 @@ void ControlThread() {
                               INVALID_FILE_ATTRIBUTES);
         realhit::SetBrowse(GetFileAttributesW((g_dir + L"react_browse.txt").c_str()) !=
                            INVALID_FILE_ATTRIBUTES);
+        fakeattack::SetOn(GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) !=
+                          INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
@@ -9054,6 +9057,7 @@ void Start(const std::wstring& moduleDir) {
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
+    fakeattack::Install(reinterpret_cast<uintptr_t>(base));
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
 
@@ -9108,6 +9112,7 @@ void Stop() {
     realhit::Remove();
     blockhit::Remove();
     hitlog::Remove();
+    fakeattack::Remove();
     attackers::Remove();
     enemies::Remove();
 }

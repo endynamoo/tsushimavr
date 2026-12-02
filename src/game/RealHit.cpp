@@ -17,6 +17,7 @@
 #include "game/BlockHit.h"
 #include "game/Broken.h"
 #include "game/ContactSparks.h"
+#include "game/FakeAttack.h"
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
@@ -827,8 +828,15 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     const bool started = active && !g_wasActive;
     g_wasActive = active;
     static uint64_t lastWarn = 0;
+    // fake_attack.txt: Jin's light opener, or his heavy attack for a strong two-hand swing
+    // (bout 55 keys), at every foe in the cone, meeting them 0.4 s from the swing's start.
+    constexpr uint64_t kLightKey = 0x790CCCB07CE20218ull;
+    constexpr uint64_t kHeavyKey = 0x522BABA1B8C7943Cull;
+    constexpr float kFakeImpact = 0.4f;
+    fakeattack::Update(active);
     if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed) &&
-         !g_soloOn.load(std::memory_order_relaxed) && !g_browseOn.load(std::memory_order_relaxed)) ||
+         !g_soloOn.load(std::memory_order_relaxed) && !g_browseOn.load(std::memory_order_relaxed) &&
+         !fakeattack::On()) ||
         !active || (!started && now - lastWarn < kWarnEveryMs)) {
         return;
     }
@@ -842,6 +850,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     const float look[2] = {std::cos(gaze), std::sin(gaze)};
     uintptr_t best = 0;
     float bestCm = kAimReach;
+    uintptr_t coned[fakeattack::kMostFoes] = {};
+    int conedCount = 0;
     for (auto& f : g_foes) {
         const uintptr_t foe = f.load(std::memory_order_relaxed);
         uintptr_t vt = 0;
@@ -859,6 +869,9 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         if (cm < kAimReach && inCone && started) {
             PlayReaction(foe, jin);
             PlaySolo(foe);
+            if (conedCount < fakeattack::kMostFoes) {
+                coned[conedCount++] = foe;
+            }
         }
         if (cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
@@ -868,6 +881,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
             bestCm = cm;
             best = foe;
         }
+    }
+    if (started && conedCount > 0 && fakeattack::On()) {
+        const bool heavy = twoHands && g_swing.speed(swing::kPoints - 1) >= kStaggerSpeed;
+        fakeattack::Begin(jin, FindKatana(jin), coned, conedCount, heavy ? kHeavyKey : kLightKey,
+                          kFakeImpact);
     }
     if (best && started && g_browseOn.load(std::memory_order_relaxed)) {
         Browse(best);
