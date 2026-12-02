@@ -1,12 +1,27 @@
 # Settings for the launcher
 
-The launcher is the last thing to be built. This is the list of what it should offer, so
-that nothing is missed. **Add every new setting or adjusted value here, in the same
-commit.** The defaults and ranges come from the code.
+The launcher, `TsushimaVR.exe` (`src/launcher`), offers the settings in the tables with
+a file. **Add every new setting or adjusted value here, in the same commit, and a setting
+with a file to `Settings()` in `src/launcher/LauncherCore.h` and to the names in
+`tools/uninstall.ps1`.** `launcher_selftest` fails if the mod does not read a file in the
+launcher's list, or if the uninstall script does not remove it. The defaults and ranges
+come from the code.
 
-Until then, a setting is a file in the game folder, next to `tsushimavr.asi`. Most are
-read again while playing. An "off" file only has to exist, and can be empty. Files that
-are only for tests and development are not listed.
+A setting is a file in the game folder, next to `tsushimavr.asi`. Most are read again
+while playing. An "off" file only has to exist, and can be empty. Files that are only for
+tests and development are not listed.
+
+## The launcher's own
+
+| Setting | File | Default |
+|---|---|---|
+| Play flat: the mod does nothing at all | `flat_mode.txt` (read when the game starts) | VR |
+| The headset's OpenXR runtime, if not Windows' active one | `xr_runtime.txt`: the path of its `.json` (read when the game starts) | Windows' active runtime |
+| The game's graphics settings for VR and for flat | the game's own, in the registry. The player's own are kept first in `tsushimavr_launcher.ini` | VR: as `tools/vr_graphics.ps1`. Flat: the player's own |
+| The tested settings for the alpha | **Use the tested settings** turns on those marked `tested` in `LauncherCore.h` | |
+
+Not in the launcher yet: the numbers that are still fixed in the code (below), and a
+render scale for the headset.
 
 ## Sword and scabbard
 
@@ -175,5 +190,7 @@ turn that off.
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
 
-`tools/vr_graphics.ps1` also changes the game's own graphics settings for VR. The
-launcher should offer that, with a way to put the old ones back.
+The launcher's Graphics page changes the game's own graphics settings, as
+`tools/vr_graphics.ps1` does, and can put the player's own back. **The values of the
+game's upscaling quality (`UpscaleQuality`) are taken from the order of its menu, and
+were not checked in the game.**

@@ -1,0 +1,256 @@
+# Local release pipeline: build a dev release of a commit (by default GitHub's main) from a
+# clean copy, run every self-test, and package the zip that a new player gets. It can then
+# install that zip into the game folder as a new player would, with the development files
+# set aside, and put the development setup back afterwards.
+#
+#   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1              # build origin/main
+#   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -IfNew       # only if main moved
+#   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Install     # then install it
+#   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -RestoreDev  # undo -Install
+#
+# Run it after every merge into main. Everything it makes is in build\release (ignored):
+#   <sha>\src       the commit, from `git archive` (only what is committed)
+#   <sha>\package   what goes into the game folder
+#   TsushimaVR-dev-<date>-<sha>.zip, with manifest.txt inside
+#   devstate        the development files while a release is installed (-Install)
+#
+# -Install and -RestoreDev change the game folder: they refuse while the game runs.
+# -GameDir is for tests with another folder; -GraphicsKey likewise uses another key under HKCU.
+param(
+    [string]$Ref = 'origin/main',
+    [switch]$IfNew,
+    [switch]$Force,
+    [switch]$Install,
+    [switch]$RestoreDev,
+    [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\Ghost of Tsushima DIRECTOR'S CUT",
+    [string]$GraphicsKey = "Software\Sucker Punch Productions\Ghost of Tsushima DIRECTOR'S CUT\Graphics",
+    [string]$OpenXrSource = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$out = Join-Path $repo 'build\release'
+$devstate = Join-Path $out 'devstate'
+New-Item -ItemType Directory -Force $out | Out-Null
+
+# The ASI loader: Ultimate ASI Loader v10.0.4 (MIT), the build that the development setup
+# was tested with. It is installed as d3d12.dll, which the game loads from its folder.
+$loaderUrl = 'https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/download/v10.0.4/Ultimate-ASI-Loader-NoPDB_x64.zip'
+$loaderZipSha = 'aed4a9ed3fe76cbd5ae7e62a25eccafdd05e0b5b585ff1995e51455ff387a4fb'
+$loaderDllSha = 'aefcb1f8f74bf998c3f0ccf1576174da31bdb07ee37fb332aca184842bb97ffb'
+
+function Step([string]$text) { Write-Host "== $text" -ForegroundColor Cyan }
+
+function Quote([string]$arg) { if ($arg -match '[\s"]') { '"' + $arg.Replace('"', '\"') + '"' } else { $arg } }
+
+# Runs a program with its output in a log. Returns its exit code.
+function Invoke-Logged([string]$exe, [string[]]$arguments, [string]$log) {
+    $line = ($arguments | ForEach-Object { Quote $_ }) -join ' '
+    $options = @{ FilePath = $exe; NoNewWindow = $true; Wait = $true; PassThru = $true
+                  RedirectStandardOutput = $log; RedirectStandardError = "$log.err" }
+    if ($line) { $options.ArgumentList = $line }
+    $p = Start-Process @options
+    return $p.ExitCode
+}
+
+# Only a game that runs from this folder: another copy does not matter.
+function Test-GameRunning {
+    $exe = Join-Path $GameDir 'GhostOfTsushima.exe'
+    foreach ($p in Get-Process GhostOfTsushima -ErrorAction SilentlyContinue) {
+        if (-not $p.Path -or $p.Path -eq $exe) { return $true }
+    }
+    return $false
+}
+
+function Sha256([string]$path) { return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() }
+
+# The names and patterns of the mod's files, from the uninstall script itself, so that the
+# two lists cannot differ.
+function Get-ModFiles([string]$uninstallScript) {
+    $text = Get-Content -LiteralPath $uninstallScript -Raw
+    $names = [regex]::Match($text, '(?s)\$names = @\((.*?)\r?\n\)').Groups[1].Value
+    $patterns = [regex]::Match($text, '\$patterns = @\((.*?)\)').Groups[1].Value
+    return @{
+        Names = [regex]::Matches(($names -replace '(?m)#.*$', ''), "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }
+        Patterns = [regex]::Matches($patterns, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }
+    }
+}
+
+# --- Put the development setup back -------------------------------------------------------
+
+if ($RestoreDev) {
+    if (-not (Test-Path -LiteralPath (Join-Path $devstate 'from.txt'))) { throw 'No release is installed by this script (build\release\devstate is empty).' }
+    if (Test-GameRunning) { throw 'Close the game first.' }
+    $from = (Get-Content -LiteralPath (Join-Path $devstate 'from.txt') -Raw).Trim()
+    if ($from -ne $GameDir) { throw "The development files are from $from, not $GameDir." }
+    Step 'Removing the release with its own uninstall script'
+    $script = Join-Path $GameDir 'TsushimaVR-uninstall.ps1'
+    if (Test-Path -LiteralPath $script) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Yes -NoPause -GraphicsKey $GraphicsKey
+        if ($LASTEXITCODE -ne 0) { throw 'The uninstall script failed: see above. The development files are still in build\release\devstate.' }
+        Start-Sleep -Seconds 5  # it removes itself a moment later
+    } else {
+        Write-Host 'The release was already uninstalled (as a player might).'
+    }
+    Step 'Putting the development files back'
+    $files = Join-Path $devstate 'files'
+    foreach ($file in Get-ChildItem -LiteralPath $files -Recurse -File) {
+        $relative = $file.FullName.Substring($files.Length + 1)
+        $target = Join-Path $GameDir $relative
+        New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+        Move-Item -LiteralPath $file.FullName -Destination $target -Force
+    }
+    $reg = Join-Path $devstate 'graphics.reg'
+    if (Test-Path -LiteralPath $reg) {
+        $code = Invoke-Logged 'reg.exe' @('import', $reg) (Join-Path $out 'reg_import.log')
+        if ($code -ne 0) { throw "The graphics settings could not be put back: import $reg by hand." }
+    }
+    Remove-Item -Recurse -Force $devstate
+    Write-Host 'The development setup is back.' -ForegroundColor Green
+    exit 0
+}
+
+# --- Build and package --------------------------------------------------------------------
+
+Step "Finding $Ref"
+if ($Ref -like 'origin/*') {
+    $code = Invoke-Logged 'git' @('-C', $repo, 'fetch', 'origin') (Join-Path $out 'fetch.log')
+    if ($code -ne 0) { throw 'git fetch failed: see build\release\fetch.log' }
+}
+$sha = (& git -C $repo rev-parse --verify "$Ref^{commit}").Trim()
+if ($LASTEXITCODE -ne 0 -or $sha.Length -ne 40) { throw "No such commit: $Ref" }
+$short = $sha.Substring(0, 7)
+$subject = (& git -C $repo log -1 --format=%s $sha).Trim()
+Write-Host "$short  $subject"
+
+$work = Join-Path $out $short
+$zipName = "TsushimaVR-dev-$(Get-Date -Format yyyyMMdd)-$short.zip"
+$existing = Get-ChildItem -LiteralPath $out -Filter "TsushimaVR-dev-*-$short.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+$last = Join-Path $out 'last.txt'
+if ($IfNew -and (Test-Path -LiteralPath $last) -and (Get-Content -LiteralPath $last -Raw).Trim() -eq $sha -and $existing) {
+    Write-Host "Already released: $($existing.Name)"
+    if (-not $Install) { exit 0 }
+}
+
+if ($existing -and -not $Force) {
+    $zip = $existing.FullName
+    Write-Host "Using the release that was already built: $($existing.Name)"
+} else {
+    if (Test-Path -LiteralPath $work) { Remove-Item -Recurse -Force $work }
+    $src = Join-Path $work 'src'
+    New-Item -ItemType Directory -Force $src | Out-Null
+
+    Step 'A clean copy of the commit'
+    $archive = Join-Path $work 'source.zip'
+    $code = Invoke-Logged 'git' @('-C', $repo, 'archive', '--format=zip', '-o', $archive, $sha) (Join-Path $work 'archive.log')
+    if ($code -ne 0) { throw 'git archive failed' }
+    Expand-Archive -LiteralPath $archive -DestinationPath $src
+    Remove-Item -LiteralPath $archive
+
+    Step 'Configuring and building from scratch (Release)'
+    $build = Join-Path $src 'build'
+    $configure = @('-S', $src, '-B', $build)
+    if ($OpenXrSource) { $configure += "-DFETCHCONTENT_SOURCE_DIR_OPENXR=$OpenXrSource" }
+    $code = Invoke-Logged 'cmake' $configure (Join-Path $work 'configure.log')
+    if ($code -ne 0) { throw "CMake failed: see $work\configure.log" }
+    $code = Invoke-Logged 'cmake' @('--build', $build, '--config', 'Release', '--parallel') (Join-Path $work 'build.log')
+    if ($code -ne 0) { throw "The build failed: see $work\build.log" }
+    $bin = Join-Path $build 'bin'
+
+    Step 'Self-tests'
+    $results = @()
+    $failed = 0
+    foreach ($test in Get-ChildItem -LiteralPath $bin -Filter '*_selftest.exe') {
+        $log = Join-Path $work ($test.BaseName + '.log')
+        $code = Invoke-Logged $test.FullName @() $log
+        $summary = (Get-Content -LiteralPath $log | Select-Object -Last 1)
+        if ($code -ne 0) { $failed++; Write-Host "FAIL $($test.BaseName): $summary" -ForegroundColor Red }
+        $results += "$($test.BaseName): $(if ($code -eq 0) { 'pass' } else { 'FAIL' })  $summary"
+    }
+    Write-Host "$($results.Count - $failed)/$($results.Count) pass"
+    if ($failed -gt 0 -or $results.Count -eq 0) { throw 'Self-tests failed: no release was made.' }
+
+    Step 'The ASI loader'
+    $loaderDir = Join-Path $out 'loader'
+    $loader = Join-Path $loaderDir 'dinput8.dll'
+    if (-not (Test-Path -LiteralPath $loader) -or (Sha256 $loader) -ne $loaderDllSha) {
+        if (Test-Path -LiteralPath $loaderDir) { Remove-Item -Recurse -Force $loaderDir }
+        New-Item -ItemType Directory -Force $loaderDir | Out-Null
+        $loaderZip = Join-Path $loaderDir 'loader.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri $loaderUrl -OutFile $loaderZip
+        if ((Sha256 $loaderZip) -ne $loaderZipSha) { throw 'The ASI loader download is not the pinned one.' }
+        Expand-Archive -LiteralPath $loaderZip -DestinationPath $loaderDir
+        if ((Sha256 $loader) -ne $loaderDllSha) { throw 'The ASI loader is not the pinned one.' }
+    }
+
+    Step 'Packaging'
+    $package = Join-Path $work 'package'
+    New-Item -ItemType Directory -Force $package | Out-Null
+    foreach ($name in 'tsushimavr.asi', 'tsushimavr.ini', 'TsushimaVR.exe', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat') {
+        Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $package
+    }
+    Copy-Item -LiteralPath $loader -Destination (Join-Path $package 'd3d12.dll')
+    $tested = Start-Process -FilePath (Join-Path $bin 'TsushimaVR.exe') -ArgumentList "--write-tested-settings `"$package`"" -Wait -PassThru
+    if ($tested.ExitCode -ne 0) { throw 'The tested settings could not be written.' }
+    $docs = Join-Path $package 'TsushimaVR'
+    New-Item -ItemType Directory -Force $docs | Out-Null
+    Copy-Item -LiteralPath (Join-Path $src 'LICENSE'), (Join-Path $src 'THIRD_PARTY_NOTICES.md') -Destination $docs
+    Copy-Item -LiteralPath (Join-Path $src 'docs\INSTALL.md') -Destination (Join-Path $package 'TsushimaVR-INSTALL.md')
+
+    $manifest = @("TsushimaVR dev release", "commit: $sha", "subject: $subject",
+                  "built: $(Get-Date -Format 'yyyy-MM-dd HH:mm')", '', 'self-tests:') + $results + @('', 'files (sha256):')
+    foreach ($file in Get-ChildItem -LiteralPath $package -Recurse -File) {
+        $manifest += "$(Sha256 $file.FullName)  $($file.FullName.Substring($package.Length + 1))"
+    }
+    $manifest | Set-Content -LiteralPath (Join-Path $docs 'manifest.txt') -Encoding UTF8
+
+    $zip = Join-Path $out $zipName
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+    Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip
+    Set-Content -LiteralPath $last -Value $sha
+    Write-Host "Release: $zip" -ForegroundColor Green
+}
+
+if (-not $Install) { exit 0 }
+
+# --- Install it as a new player would -----------------------------------------------------
+
+Step "Installing as a new player, in $GameDir"
+if (-not (Test-Path -LiteralPath (Join-Path $GameDir 'GhostOfTsushima.exe'))) { throw "The game is not in $GameDir" }
+if (Test-GameRunning) { throw 'Close the game first.' }
+if (Test-Path -LiteralPath (Join-Path $devstate 'from.txt')) { throw 'A release is installed already: run -RestoreDev first.' }
+
+# 1. Set the development files aside: everything the uninstall script would remove, and the
+#    loader. The graphics settings are kept as a .reg file.
+$files = Join-Path $devstate 'files'
+New-Item -ItemType Directory -Force $files | Out-Null
+Set-Content -LiteralPath (Join-Path $devstate 'from.txt') -Value $GameDir
+$code = Invoke-Logged 'reg.exe' @('export', "HKCU\$GraphicsKey", (Join-Path $devstate 'graphics.reg'), '/y') (Join-Path $out 'reg_export.log')
+if ($code -ne 0) { Write-Host 'No graphics settings to keep (the game was never started).' }
+$extract = Join-Path $out 'zip-check'
+if (Test-Path -LiteralPath $extract) { Remove-Item -Recurse -Force $extract }
+Expand-Archive -LiteralPath $zip -DestinationPath $extract
+$mod = Get-ModFiles (Join-Path $extract 'TsushimaVR-uninstall.ps1')
+$aside = @()
+foreach ($name in $mod.Names + @('d3d12.dll', 'dinput8.dll', 'assets\proxy_body.bin', 'assets\proxy_body.json', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat', 'TsushimaVR-INSTALL.md')) {
+    foreach ($candidate in (Join-Path $GameDir $name), (Join-Path $GameDir "$name.off")) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $aside += Get-Item -LiteralPath $candidate }
+    }
+}
+foreach ($pattern in $mod.Patterns) { $aside += Get-ChildItem -LiteralPath $GameDir -Filter $pattern -File }
+$docsDir = Join-Path $GameDir 'TsushimaVR'
+if (Test-Path -LiteralPath $docsDir) { $aside += Get-ChildItem -LiteralPath $docsDir -Recurse -File }
+foreach ($file in $aside | Sort-Object FullName -Unique) {
+    $relative = $file.FullName.Substring($GameDir.TrimEnd('\').Length + 1)
+    $target = Join-Path $files $relative
+    New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+    Move-Item -LiteralPath $file.FullName -Destination $target
+}
+Write-Host "Development files set aside: $(@($aside | Sort-Object FullName -Unique).Count) (in build\release\devstate)"
+
+# 2. The zip, as a player unzips it into the game folder.
+Expand-Archive -LiteralPath $zip -DestinationPath $GameDir -Force
+Remove-Item -Recurse -Force $extract
+Write-Host "Installed $(Split-Path -Leaf $zip)." -ForegroundColor Green
+Write-Host "Now be a new player: open TsushimaVR.exe in the game folder, or start the game from Steam."
+Write-Host "Afterwards: tools\dev_release.ps1 -RestoreDev puts the development setup back."

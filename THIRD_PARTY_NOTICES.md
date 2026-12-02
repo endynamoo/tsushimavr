@@ -12,15 +12,14 @@ upstream repositories and, where vendored, beside the source.
 | Zydis (amalgamated in safetyhook) | `externals/safetyhook/Zydis.*` | MIT | Copyright (c) 2014-2023 Florian Bernd, Joel Höner |
 | ViGEmClient | `externals/ViGEmClient` | MIT | Copyright (c) 2018 Benjamin Höglinger-Stelzer |
 
-## Vendored binary (development only)
+## Bundled binary (in release zips, not in this repository)
 
-| Component | Location | License | Copyright |
+| Component | How | License | Copyright |
 |---|---|---|---|
-| Ultimate ASI Loader | `externals/asi/dinput8.dll` | MIT | Copyright (c) 2016 ThirteenAG |
+| Ultimate ASI Loader v10.0.4 | `tools/dev_release.ps1` downloads `Ultimate-ASI-Loader-NoPDB_x64.zip` from ThirteenAG/Ultimate-ASI-Loader's GitHub release, checks its pinned SHA-256, and ships its `dinput8.dll` as `d3d12.dll` | MIT | Copyright (c) 2016 ThirteenAG |
 
-The development install uses Ultimate ASI Loader as the loader proxy. It is not
-part of the mod's source and will be replaced by our own proxy DLL before a
-release.
+It loads the mod. It is not part of the mod's source, and could later be replaced by our
+own proxy DLL.
 
 ## Fetched at configure time
 

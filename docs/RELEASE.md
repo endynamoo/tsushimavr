@@ -1,0 +1,63 @@
+# Dev releases
+
+`tools/dev_release.ps1` is the local release pipeline. It is run on the development PC
+after every merge into `main`, to see what a new player gets and goes through. Nothing it
+makes is published: it is all in `build\release`, which git ignores.
+
+## After a merge into main
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -IfNew
+```
+
+1. **Fetch** `origin`, and take `origin/main` (or `-Ref <commit>`). With `-IfNew`, it stops
+   if that commit was released already.
+2. **A clean copy** of the commit with `git archive`: only what is committed, without
+   local files, settings or earlier builds.
+3. **Configure and build from scratch** (Release). CMake downloads the OpenXR loader, as
+   on a new machine. `-OpenXrSource <folder>` uses a local copy instead.
+4. **Every self-test.** If one fails, there is no release.
+5. **The ASI loader:** Ultimate ASI Loader v10.0.4, downloaded from its GitHub release and
+   checked against a pinned SHA-256. It is the build that the development setup uses.
+6. **The zip,** `build\release\TsushimaVR-dev-<date>-<commit>.zip`, with the files of
+   [INSTALL.md](INSTALL.md): the mod, the loader as `d3d12.dll`, the launcher, the
+   uninstaller, the tested settings (written by `TsushimaVR.exe --write-tested-settings`,
+   so that there is one list), the licences, and `TsushimaVR\manifest.txt` with the
+   commit, the self-test results and every file's SHA-256.
+
+The logs of each step are in `build\release\<commit>`.
+
+## As a new player
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Install
+```
+
+With the game closed, this:
+
+1. **Sets the development files aside** in `build\release\devstate`: every file that the
+   uninstaller would remove (its list is read from the zip's own uninstaller), the
+   loader, and the game's graphics settings, as a `.reg` file.
+2. **Unzips the release** into the game folder, as a player would.
+
+Then be a new player: read `TsushimaVR-INSTALL.md`, open `TsushimaVR.exe`, and play. Try
+the uninstaller too, as a player would: `-RestoreDev` works either way.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -RestoreDev
+```
+
+This runs the release's own uninstaller if it is still there, moves the development files
+back, and imports the graphics settings that were kept.
+
+`-Install` refuses while a release is installed, and both refuse while the game runs.
+`-GameDir` and `-GraphicsKey` are for tests with another folder and another registry key.
+
+## What it does not show
+
+- **A different PC.** The prerequisites (ViGEmBus, the Visual C++ runtime, an OpenXR
+  runtime) are already installed on the development PC. The launcher's Play page shows
+  what it finds, but only another PC, or a virtual machine without them, shows a player
+  who lacks them.
+- **A different game version.** Only the supported one is installed here.
+- **A download.** The zip is not published: that needs its own approval.

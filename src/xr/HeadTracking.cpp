@@ -24,12 +24,14 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #include "common/Log.h"
+#include "core/ModSwitches.h"
 #include "game/BowPhysics.h"
 #include "game/CameraProbe.h"
 #include "game/MeleePhysics.h"
@@ -2800,6 +2802,39 @@ void TouchBuzz(int hand, float strength) {
     }
 }
 
+namespace {
+
+// xr_runtime.txt, from the launcher: the OpenXR loader reads XR_RUNTIME_JSON from this
+// process when the instance is made, so this has to come before that.
+void UseChosenRuntime() {
+    std::ifstream file(g_exeDir + modswitch::kRuntimeFile, std::ios::binary);
+    if (!file) {
+        Log("xr: the runtime that Windows has as active is used");
+        return;
+    }
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    const std::string path = modswitch::RuntimePath(text);
+    std::wstring wide;
+    if (!path.empty()) {
+        const int size = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+        if (size > 1) {
+            wide.resize(static_cast<size_t>(size));
+            MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wide.data(), size);
+            wide.resize(static_cast<size_t>(size) - 1);
+        }
+    }
+    if (wide.empty() || GetFileAttributesW(wide.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        Log("xr: %ls has no runtime that exists, so the one Windows has as active is used",
+            modswitch::kRuntimeFile);
+        return;
+    }
+    SetEnvironmentVariableW(L"XR_RUNTIME_JSON", wide.c_str());
+    Log("xr: the runtime chosen in the launcher is used: %s", path.c_str());
+}
+
+}  // namespace
+
 void Start() {
     if (g_running.exchange(true)) {
         return;
@@ -2812,6 +2847,7 @@ void Start() {
             g_exeDir.resize(slash + 1);
         }
     }
+    UseChosenRuntime();
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
     g_thread = std::thread(ThreadMain);

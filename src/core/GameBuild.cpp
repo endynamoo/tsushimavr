@@ -7,14 +7,15 @@
 #include <cstring>
 
 #include "common/Log.h"
+#include "core/ModSwitches.h"
 
 namespace tsv::build {
 namespace {
 
-constexpr const char* kPinnedLabel = "v1053.9.0623.1807";
-constexpr const char* kPinnedSha256 =
-    "ed0931b6f6d3ca3874baf39ebc16d95ff0e93296891182f96c3a790da7109f63";
-constexpr uint64_t kPinnedSize = 29324752;
+// The launcher checks the same build (ModSwitches.h).
+constexpr const char* kPinnedLabel = modswitch::kPinnedLabel;
+constexpr const char* kPinnedSha256 = modswitch::kPinnedSha256;
+constexpr uint64_t kPinnedSize = modswitch::kPinnedSize;
 
 Identity g_identity;
 bool g_checked = false;
