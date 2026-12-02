@@ -327,6 +327,9 @@ std::atomic<bool> g_finishers{false};
 float g_worldSpeed[swing::kPoints] = {};
 float g_worldWas[swing::kPoints][3] = {};
 bool g_worldKnown = false;
+float g_run = 0.0f;  // cm/s Jin goes, eased
+float g_jinWas[3] = {};
+bool g_jinKnown = false;
 float Meets(int point) {
     const float own = g_swing.speed(point);
     const float world = point >= 0 && point < swing::kPoints ? g_worldSpeed[point] : 0.0f;
@@ -542,14 +545,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         length += (tip[k] - hilt[k]) * (tip[k] - hilt[k]);
     }
     deep /= std::fmax(1.0f, std::sqrt(length));
-    if (!g_swing.MayHit(deep)) {
+    if (!g_swing.MayHit(deep, g_run)) {
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 500) {
             logged = GetTickCount64();
             Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward, "
-                "%.0f deep)",
+                "%.0f deep; %.0f needed, running %.0f cm/s)",
                 g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
-                g_swing.travel(), deep);
+                g_swing.travel(), deep, swing::CutNeeded(g_run), g_run);
         }
         return false;
     }
@@ -940,6 +943,18 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         }
         std::memcpy(g_worldWas, world, sizeof(world));
         g_worldKnown = true;
+        float at[3];
+        if (Read(jin + 0x180, at, sizeof(at)) && dt > 0.0f) {
+            const float d[3] = {at[0] - g_jinWas[0], at[1] - g_jinWas[1], 0.0f};
+            const float speed = std::sqrt(d[0] * d[0] + d[1] * d[1]) / dt;
+            if (g_jinKnown && speed < swing::kFastest) {
+                g_run += (speed - g_run) * (1.0f - std::exp(-dt / 0.15f));
+            } else {
+                g_run = 0.0f;
+            }
+            std::memcpy(g_jinWas, at, sizeof(at));
+            g_jinKnown = true;
+        }
     }
     g_since = std::fmin(g_since + dt, swing::kStill);
     float most = 0.0f;

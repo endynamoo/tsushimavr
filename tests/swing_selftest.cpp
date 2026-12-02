@@ -873,6 +873,10 @@ void TestMeant() {
 int main() {
     TestDamage();
     TestMeant();
+    Check("run: standing still needs the whole sweep", tsv::swing::CutNeeded(0.0f) == tsv::swing::kCut);
+    Check("run: a sprint at 550 cm/s lets 111 cm through", tsv::swing::CutNeeded(550.0f) <= 111.0f);
+    Check("run: never less than 80 cm", tsv::swing::CutNeeded(5000.0f) == tsv::swing::kCutRunning &&
+                                           tsv::swing::CutNeeded(kNan) == tsv::swing::kCut);
     TestCombatPace();
     TestStartAndEnd();
     TestPairs();

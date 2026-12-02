@@ -194,6 +194,9 @@ Not tested in the game yet: both are off unless their file is in the game folder
   stopped a swing in the last 1.5 s, or X missed him in the last 4 s. Also if his weapon was
   held across the blade within 60 cm in the last 0.5 s: in bout 17 a katana 37 cm from
   the blade blocked X with sparks.
+- **Shorter cuts while running**: a cut needs its tip to sweep 120 cm against Jin's body,
+  6 cm less for each 100 cm/s he runs, down to 80: in bout 18 a cut while sprinting at
+  550 cm/s swept 111 cm and was taken for a flick.
 - **Cuts while running**: a hit is judged by how fast the blade goes through the world,
   with Jin's own run, when that is more than the swing alone: at a sprint a 500 cm/s
   swing meets the enemy at about 1,100 cm/s, but was no hit.

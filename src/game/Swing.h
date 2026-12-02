@@ -53,6 +53,15 @@ inline constexpr float kWobble = 0.3f;     // of a move along the blade: a thrus
 // A cut counts once the tip is this far from where the stroke started, and the hand too.
 // In a straight line, so shaking does not add up, and nor does turning only the wrist.
 inline constexpr float kCut = 120.0f;  // cm
+// Running, his own move carries the blade into the enemy: the sweep against his body may
+// be shorter (2026-12-02, bout 18: a cut while sprinting at 550 cm/s swept 111 cm and was
+// called a flick). Less kRunShare cm for each cm/s he runs, down to kCutRunning.
+inline constexpr float kRunShare = 0.06f;
+inline constexpr float kCutRunning = 80.0f;
+inline float CutNeeded(float run) {
+    const float r = std::isfinite(run) ? std::fmax(0.0f, run) : 0.0f;
+    return std::fmax(kCutRunning, kCut - kRunShare * r);
+}
 inline constexpr float kHand = 30.0f;  // cm
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
@@ -83,9 +92,10 @@ public:
 
     // A flick or a poke may not hit, and nor may pulling it back out. `deep` is how much of
     // the drawn blade is past the place where it met someone (cm).
-    bool MayHit(float deep) const {
+    // `run`: how fast Jin himself goes (cm/s).
+    bool MayHit(float deep, float run = 0.0f) const {
         return thrust_ ? travel_ >= kThrust && hand_ >= kThrustHand && deep >= kDeep
-                       : swept_ >= kCut && hand_ >= kHand;
+                       : swept_ >= CutNeeded(run) && hand_ >= kHand;
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the
