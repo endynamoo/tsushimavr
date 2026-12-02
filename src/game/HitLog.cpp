@@ -221,6 +221,19 @@ void OnMeleeTag(safetyhook::Context& ctx) {
     Read(hit + 0x58, &target, 8);
     Read(hit + 0x80, &key, 8);
     const uint32_t av = VtableOf(attacker), tv = VtableOf(target);
+    // Jin's first hits in full: the melee component (rbp) and the head of the hit before
+    // its request (+0x30), to send the player's hits through this same door later.
+    static std::atomic<int> dumps{0};
+    if (av == kHeroVtable && dumps.fetch_add(1) < 6) {
+        uint64_t head[6] = {}, tail[8] = {};
+        Read(hit, head, sizeof(head));
+        Read(hit + 0x30, tail, sizeof(tail));
+        Log("meleetag: Jin's hit %llX by component %llX (vt +0x%X): head %llX %llX %llX %llX "
+            "%llX %llX; request %llX %llX %llX %llX %llX %llX %llX %llX",
+            static_cast<unsigned long long>(hit), static_cast<unsigned long long>(ctx.rbp),
+            VtableOf(ctx.rbp), head[0], head[1], head[2], head[3], head[4], head[5], tail[0],
+            tail[1], tail[2], tail[3], tail[4], tail[5], tail[6], tail[7]);
+    }
     // Each attacker kind and tag once.
     static std::mutex lock;
     static uint64_t seen[256];
