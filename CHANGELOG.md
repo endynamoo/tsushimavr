@@ -41,6 +41,8 @@ has releases.
 
 ### README
 
+- **The night of 2026-12-01:** 41 working hours, and the launcher, the uninstaller and dev
+  releases in the progress table.
 - **Up to date with the code at the end of 2026-12-01:** what was there when the day's goal
   started, what is there now, and 40 working hours in all. The combat clips' captions, the
   status, the known limits and the roadmap now include physical combat.
