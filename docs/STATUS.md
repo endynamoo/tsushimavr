@@ -226,6 +226,7 @@ second, with no restart. Delete a file to return to the default.
 | `no_thatch_hop.txt` | Climb down thatch as the game does, without the hop |
 | `no_thatch_hide.txt` | Always show Jin's body on thatch |
 | `no_roll_release.txt` | Keep the player's arms in rolls |
+| `no_move_view.txt` | Smooth the view in the game's own moves (finishers, counters, dash strikes) as everywhere else, instead of holding it on Jin's head |
 | `no_pair_hold.txt` | Let Jin and his horse move between the two eyes' images |
 | `no_horse_hold.txt` | Let only the horse move between them |
 | `no_horse_back.txt` | Send the stick to the game as it is on the horse, so pulling back turns it around |

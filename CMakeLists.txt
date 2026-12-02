@@ -196,6 +196,17 @@ set_target_properties(camera_math_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the view in the game's own moves (header only). Run:
+#   build\bin\move_view_selftest.exe
+add_executable(move_view_selftest tests/move_view_selftest.cpp)
+target_include_directories(move_view_selftest PRIVATE src)
+target_compile_options(move_view_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(move_view_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the native arm solver (header only). Run:
 #   build\bin\native_arms_selftest.exe
 add_executable(native_arms_selftest tests/native_arms_selftest.cpp)

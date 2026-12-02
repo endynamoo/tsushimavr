@@ -34,6 +34,8 @@ void SetAnimals(bool on);
 int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead).
 bool Finishing();
+// The name of the last of the game's moves that ran, such as "finisher" or "counter".
+const char* MoveName();
 // The enemy of the game's move that runs, if the two float together for it, or 0.
 uintptr_t FinishTarget();
 // Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,

@@ -1099,6 +1099,11 @@ uintptr_t FinishTarget() {
 
 bool Finishing() { return g_moving.load(std::memory_order_relaxed); }
 
+const char* MoveName() {
+    std::lock_guard guard(g_moveLock);
+    return g_move.profile().name;
+}
+
 bool StartGameMove(gamemove::Kind kind, uintptr_t target) {
     const bool started = StartMove(kind, target, nullptr);
     if (started) {

@@ -98,7 +98,8 @@ $names = @(
     'pose_trace.txt', 'proj_slice1.txt', 'proj_test.txt', 'proxy_arms_rest.txt',
     'proxy_body.txt', 'proxy_render.txt', 'recenter.txt', 'riding_hide.txt', 'rig_scan.txt',
     'stereo_ipd.txt', 'stereo_toe.txt', 'training_mode.txt', 'view_patch.txt',
-    'block_records.txt', 'combat_records.txt', 'pad_cmd.txt', 'unsupported_build.txt'
+    'block_records.txt', 'combat_records.txt', 'pad_cmd.txt', 'unsupported_build.txt',
+    'no_move_view.txt'
 )
 $patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt')
 $removed = 0

@@ -189,6 +189,15 @@ class HeadAnchor {
 public:
     void Reset() { valid_ = false; }
 
+    // Goes on from this offset of the head from the root (cm), as if it had always been
+    // there: no jump where the anchor was placed some other way (MoveView.h).
+    void Seed(const float offset[3]) {
+        valid_ = true;
+        for (int i = 0; i < 3; ++i) {
+            offset_[i] = offset[i];
+        }
+    }
+
     // root and head come from the same skeleton pose; liveRoot is the newest root.
     void Update(const float liveRoot[3], const float root[3], const float head[3], float dt,
                 float out[3]) {

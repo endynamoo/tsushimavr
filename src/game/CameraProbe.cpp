@@ -65,6 +65,7 @@
 #include "game/InfiniteArrows.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
+#include "game/MoveView.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
 #include "game/RoomFollow.h"
@@ -512,6 +513,8 @@ std::atomic<bool> g_squareOn{true};     // no_square.txt turns it off
 std::atomic<bool> g_reachBuffer{true};  // no_reach_buffer.txt turns it off
 std::atomic<bool> g_climbRelease{true};  // no_climb_release.txt turns it off
 std::atomic<bool> g_rollRelease{true};   // no_roll_release.txt turns it off
+// In the game's own moves the view is on Jin's head, unsmoothed (MoveView.h).
+std::atomic<bool> g_moveView{true};      // no_move_view.txt turns it off
 std::atomic<bool> g_thatchHop{true};     // no_thatch_hop.txt turns it off
 std::atomic<bool> g_thatchHide{true};    // no_thatch_hide.txt turns it off
 // Off: it takes his shadow too, which the player wants kept. riding_hide.txt turns it
@@ -5343,7 +5346,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     static cameramath::ViewHeading viewHeading;
     static float lastEye[3]{};
     static uint64_t lastVrTick = 0;
-    static cameramath::HeadAnchor headAnchor;
+    static moveview::MoveAnchor headAnchor;  // HeadAnchor, and his head in the game's moves
     static cameramath::RideHeight rideHeight;
     static LARGE_INTEGER lastAnchorTime{};
     // Matched-pair stereo: consecutive game frames render the left and right eye
@@ -5378,6 +5381,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             float liveRoot[3], root[3], headBone[3];
             float front = heading;  // the game camera's, if Jin cannot be read
             PrepareHeadJoints();
+            const bool inMove = HeroInFinisher();  // one of the game's own moves
             onHero = ReadHero(view, liveRoot, root, headBone, &front);
             if (onHero) {
                 jinFront = front;
@@ -5394,10 +5398,8 @@ void OnSetPose(SafetyHookContext& ctx) {
                     static_cast<double>(time.QuadPart - lastAnchorTime.QuadPart) /
                     static_cast<double>(frequency.QuadPart));
                 lastAnchorTime = time;
-                if (dt > 0.5f) {
-                    headAnchor.Reset();
-                }
-                headAnchor.Update(liveRoot, root, headBone, dt, eye + 12);
+                headAnchor.Update(liveRoot, root, headBone, dt, inMove,
+                                  g_moveView.load(std::memory_order_relaxed), eye + 12);
                 // On the horse its root carries the slopes at once, and the gait's
                 // bounce on top is smoothed (RideHeight). Still one anchor: this only
                 // refines the height HeadAnchor gives.
@@ -5414,8 +5416,18 @@ void OnSetPose(SafetyHookContext& ctx) {
                     rideHeight.Reset();
                 }
             } else {
-                headAnchor.Reset();
+                headAnchor.Lost(inMove);
                 rideHeight.Reset();
+            }
+            moveview::Stats moveStats;
+            if (headAnchor.Finished(inMove, &moveStats)) {
+                Log("view: in the game's %s the view was up to %.1f cm from Jin's head "
+                    "(%s; the old smoothing alone: %.1f cm), his newest root up to %.1f cm "
+                    "from his pose's; %d images, %d without Jin",
+                    realhit::MoveName(), moveStats.lag, moveStats.oldLag,
+                    g_moveView.load(std::memory_order_relaxed) ? "on his head"
+                                                               : "smoothed, no_move_view.txt",
+                    moveStats.rootGap, moveStats.images, moveStats.lost);
             }
             // Recentering, a teleport, or a return from a menu or cutscene faces the
             // way Jin faces; otherwise only the player's own turns change it. The game
@@ -7974,6 +7986,12 @@ void ControlThread() {
                             INVALID_FILE_ATTRIBUTES;
         if (g_rollRelease.exchange(rollOn) != rollOn) {
             Log("roll: release %s", rollOn ? "on" : "off");
+        }
+        // no_move_view.txt smooths the view in the game's moves too, as before.
+        const bool moveViewOn = GetFileAttributesW((g_dir + L"no_move_view.txt").c_str()) ==
+                                INVALID_FILE_ATTRIBUTES;
+        if (g_moveView.exchange(moveViewOn) != moveViewOn) {
+            Log("view: on Jin's head in the game's moves %s", moveViewOn ? "on" : "off");
         }
         // no_climb_release.txt keeps the player's pose while he climbs.
         const bool climbOn = GetFileAttributesW((g_dir + L"no_climb_release.txt").c_str()) ==

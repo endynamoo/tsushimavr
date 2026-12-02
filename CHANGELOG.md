@@ -6,6 +6,24 @@ has releases.
 
 ## [Unreleased]
 
+### The view in the game's moves (after bout 21, not tested in the headset)
+
+- **In the game's own moves the view stays on Jin's head** (`MoveView.h`): in finishers,
+  counters, dash strikes and executions the eye is his newest root plus his head's place
+  in his latest pose, each image, with the player's headset pose on top as always. Until
+  now the head's place was smoothed over 0.25 s there too, as it is for walking, so the
+  view trailed his head as the game threw his body about: in moves the `centre:` lines of
+  bouts 19 to 21 had his drawn head 10 to 18 cm from the view and left there (outside
+  moves auto-centre moves his body under the view instead), and in bout 19 the view
+  drifted toward a stone lantern as he lunged about 3.4 m. It slides onto his head in 0.06 s at the start of a move and back to the
+  smoothing in 0.35 s after its end, which goes on from where the view is, so nothing
+  jumps. The view still turns only with the player. Both eyes of a stereo pair keep one
+  view and one pose of Jin, as before.
+- One `view:` line a move: how far the view was from his head at most, how far the old
+  smoothing alone would have been, how far his newest root was from his pose's, and the
+  images without Jin.
+- `no_move_view.txt` smooths the view in moves as before. Outside moves nothing changes.
+
 ### The bow with the grips (first version, not tested in the headset)
 
 - **The bow is taken and drawn with the grips, as the sword is** (the new default of
@@ -37,6 +55,7 @@ has releases.
   quiver) are where the player reaches; whether the bow's skeleton job is found, and which of
   its joints is the string; whether a joint written there moves the string on screen; how
   the arrow looks in the quiver. Each has a log line (COMBAT-DESIGN.md §4).
+
 
 ### After bout 20
 
