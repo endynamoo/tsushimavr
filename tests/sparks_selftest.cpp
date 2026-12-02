@@ -115,7 +115,7 @@ void TestProject() {
                                 shown.strength == 1.0f);
     Check("project: the flash is in the middle",
           shown.flash[0] == 0.0f && shown.flash[1] == 0.0f &&
-              std::fabs(shown.flash[2] - 0.26f) < 1e-4f &&
+              std::fabs(shown.flash[2] - sparks::kFlash / 100.0f) < 1e-4f &&
               std::fabs(shown.flash[3] - std::exp(-0.05f / 0.06f)) < 1e-4f);
     Check("project: the image's shape", std::fabs(shown.aspect - 1.2f) < 1e-5f);
     int seen = 0;
@@ -133,7 +133,7 @@ void TestProject() {
     }
     Check("project: all of them", seen == sparks::kSparks);
     sparks::Project(At(200.0f, 1.0f, 7), 0.05f, kCamera, 1.2f, 1.0f, &far_);
-    Check("project: smaller further away", std::fabs(far_.flash[2] - 0.13f) < 1e-4f &&
+    Check("project: smaller further away", std::fabs(far_.flash[2] - sparks::kFlash / 200.0f) < 1e-4f &&
                                                far_.look[3][0] < 0.7f * shown.look[3][0]);
     sparks::Project(At(100.0f, 0.5f, 7), 0.05f, kCamera, 1.2f, 1.0f, &far_);
     Check("project: weaker with less power",
@@ -498,7 +498,9 @@ void TestDraw() {
                                                  plain(at(-0.4f, -0.4f)));
         Check("draw: not past its ends", plain(at(0.75f, 0.75f)) && plain(at(0.05f, 0.05f)));
         const uint8_t* edge = at(0.43f, 0.40f);
-        Check("draw: orange round it", edge[0] > edge[1] + 8);
+        // White and steel round it (green as high as red), not orange. The background is blue.
+        std::printf("  draw: red %d and green %d round it\n", edge[0], edge[1]);
+        Check("draw: steel round it, not orange", edge[0] > 8 && edge[1] + 6 >= edge[0]);
         int changed = 0, wrong = 0;
         for (int y = 0; y < static_cast<int>(kHeight); ++y) {
             for (int x = 0; x < static_cast<int>(kWidth); ++x) {

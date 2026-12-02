@@ -39,4 +39,23 @@ void Show(blade::Guard guard, bool twoHands, const float at[3], const float move
 // does not hit them.
 bool Clashes(uintptr_t person);
 
+// game_parry.txt: when the blade is set to meet an enemy's attack, press LB on the virtual
+// pad, and let the game make its own block, soft parry or perfect parry, with the enemy's
+// reaction. A hit that comes before the press is still met as before.
+void SetGameParry(bool on);
+
+// How long before the blades meet LB goes down for a perfect parry, a soft parry and a block
+// (seconds, 0 to 1). parry_timing.txt.
+void SetParryLeads(float perfect, float soft, float block);
+
+// Jin guarded (LB, or the blade met an attack) in the last 0.6 s: his blade does not hit
+// then, so a parry does not also cut the enemy down.
+bool Guarding();
+
+// The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
+void SetParrySwing(float soft, float perfect);
+
+// Any thread: a weapon's hit window opened or closed (+0x87C000), enemies' too.
+void WindowChanged(uintptr_t weapon, bool open);
+
 }  // namespace tsv::blockhit

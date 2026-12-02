@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 
@@ -11,6 +12,7 @@
 #include "common/Log.h"
 #include "game/BladeBlock.h"
 #include "xr/HeadTracking.h"
+#include "xr/ViGEmGamepad.h"
 
 namespace tsv::blockhit {
 namespace {
@@ -39,7 +41,119 @@ struct Weapon {
     blade::Motion motion;
     blade::Cover cover;
     uint32_t id = kNoId;  // the last attack that was looked at
+    bool open = false;     // its hit window, as last told
+    bool pressed = false;  // LB was pressed for this window (game_parry.txt)
+    blade::Guard pressGuard = blade::Guard::None;
+    double openedAt = 0.0;
+    double pressedAt = 0.0;
 };
+
+// Windows that opened or closed, from any thread, for the camera update to pick up.
+constexpr int kPending = 16;
+std::atomic<uint64_t> g_pending[kPending];  // the weapon, and bit 0 = open
+std::atomic<uint32_t> g_pendingNext{0};
+std::atomic<bool> g_gameParry{false};
+constexpr float kNearJin = 600.0f;  // cm: the attacker is no further than this
+constexpr unsigned kTapMs = 150;    // a parry
+constexpr unsigned kHoldMs = 1600;  // a block: held through the hit, so not a parry
+constexpr float kComing = 150.0f;   // cm: an attack this near, closing in, is about to land
+constexpr ULONGLONG kGuardCooldownMs = 600;  // no hits by Jin this long after he guards
+std::atomic<ULONGLONG> g_guardedTick{0};
+constexpr unsigned kGapMs = 40;     // LB let go between a block and the parry after it
+constexpr double kRearm = 1.4;      // s after a press with no window, the next can come
+constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the game cannot use
+// How long before the blades meet LB goes down, by what the blade makes of the attack
+// (parry_timing.txt: perfect, soft and block, in seconds). The pad takes a frame or two.
+std::atomic<float> g_lead[3] = {0.10f, 0.25f, 1.20f};
+// parry_swing.txt: <soft> <perfect>, the swing speeds in cm/s.
+std::atomic<float> g_swing[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+
+// Where the player's blade tip was just now, from its hilt, for how fast it turns. A push
+// or a thrust moves the hilt with it, so it is not a swing.
+constexpr int kTips = 32;
+struct Tip {
+    double time = 0.0;
+    float at[3] = {};
+};
+Tip g_tips[kTips];
+int g_tipNext = 0;
+
+void AddTip(double now, const float hilt[3], const float tip[3]) {
+    g_tipNext = (g_tipNext + 1) % kTips;
+    g_tips[g_tipNext].time = now;
+    for (int k = 0; k < 3; ++k) {
+        g_tips[g_tipNext].at[k] = tip[k] - hilt[k];
+    }
+}
+
+// How the tip moves round the hilt now (cm/s), over 0.02 to 0.06 s. Zero if not known.
+void TipVelocity(float out[3]) {
+    out[0] = out[1] = out[2] = 0.0f;
+    const Tip& a = g_tips[g_tipNext];
+    for (int j = 1; j < kTips; ++j) {
+        const Tip& b = g_tips[(g_tipNext - j + kTips) % kTips];
+        if (b.time <= 0.0 || a.time - b.time > 0.06) {
+            return;
+        }
+        if (a.time - b.time >= 0.02) {
+            const float dt = static_cast<float>(a.time - b.time);
+            for (int k = 0; k < 3; ++k) {
+                out[k] = (a.at[k] - b.at[k]) / dt;
+            }
+            return;
+        }
+    }
+}
+
+// How far the blade turned in the last 0.3 s (degrees): the most between any place then and
+// now.
+float Turned(double now) {
+    const Tip& latest = g_tips[g_tipNext];
+    const float* b = latest.at;
+    const float lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    float most = 0.0f;
+    for (int i = 1; i < kTips; ++i) {
+        const Tip& a = g_tips[(g_tipNext - i + kTips) % kTips];
+        if (a.time <= 0.0 || now - a.time > 0.3) {
+            break;
+        }
+        const float la = std::sqrt(a.at[0] * a.at[0] + a.at[1] * a.at[1] + a.at[2] * a.at[2]);
+        if (!(la > 1.0f && lb > 1.0f)) {
+            continue;
+        }
+        const float c = (a.at[0] * b[0] + a.at[1] * b[1] + a.at[2] * b[2]) / (la * lb);
+        const float angle = std::acos(std::fmin(1.0f, std::fmax(-1.0f, c))) * 57.29578f;
+        most = std::isfinite(angle) && angle > most ? angle : most;
+    }
+    return most;
+}
+
+// The tip's fastest speed round the hilt in the last 0.15 s (cm/s), each over at least
+// 0.02 s.
+float Swing(double now) {
+    float fastest = 0.0f;
+    for (int i = 0; i < kTips; ++i) {
+        const Tip& a = g_tips[(g_tipNext - i + kTips) % kTips];
+        if (a.time <= 0.0 || now - a.time > 0.15) {
+            break;
+        }
+        for (int j = i + 1; j < kTips; ++j) {
+            const Tip& b = g_tips[(g_tipNext - j + kTips) % kTips];
+            if (b.time <= 0.0 || a.time - b.time > 0.06) {
+                break;
+            }
+            if (a.time - b.time < 0.02) {
+                continue;
+            }
+            const float dx = a.at[0] - b.at[0], dy = a.at[1] - b.at[1], dz = a.at[2] - b.at[2];
+            const float speed = std::sqrt(dx * dx + dy * dy + dz * dz) /
+                                static_cast<float>(a.time - b.time);
+            fastest = std::isfinite(speed) && speed > fastest ? speed : fastest;
+            break;
+        }
+    }
+    return fastest;
+}
 
 SafetyHookInline g_hook;
 uintptr_t g_base = 0;
@@ -134,7 +248,104 @@ Weapon* Follow(uintptr_t address) {
     use->motion = blade::Motion();
     use->cover = blade::Cover();
     use->id = kNoId;
+    use->open = false;
+    use->pressed = false;
+    use->pressGuard = blade::Guard::None;
+    use->openedAt = 0.0;
+    use->pressedAt = 0.0;
     return use;
+}
+
+// Windows that opened or closed since the last frame. Enemies' only, and near Jin.
+void TakeWindows(uintptr_t jin, double now) {
+    for (std::atomic<uint64_t>& slot : g_pending) {
+        const uint64_t value = slot.exchange(0, std::memory_order_acquire);
+        if (!value) {
+            continue;
+        }
+        const uintptr_t address = static_cast<uintptr_t>(value & ~1ull);
+        const bool open = (value & 1) != 0;
+        const uintptr_t owner = OwnerOf(address);
+        float a[3] = {}, b[3] = {};
+        if (!owner || owner == jin || !Read(owner + 0x180, a, sizeof(a)) ||
+            !Read(jin + 0x180, b, sizeof(b))) {
+            continue;
+        }
+        const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+        if (dx * dx + dy * dy + dz * dz > kNearJin * kNearJin) {
+            continue;
+        }
+        Weapon* weapon = Follow(address);
+        if (open && !weapon->open) {
+            weapon->openedAt = now;
+            if (weapon->pressed) {
+                Log("parry: the game's hit window opened %.0f ms after LB (for a %s)",
+                    (now - weapon->pressedAt) * 1000.0, blade::Name(weapon->pressGuard));
+            }
+        }
+        if (!open && weapon->open) {
+            weapon->pressed = false;  // that attack is over: the next one gets its own press
+        }
+        weapon->open = open;
+    }
+}
+
+// game_parry.txt: the blade is set to meet this weapon's open attack, so press LB once for it.
+void Press(Weapon* weapon, uintptr_t owner, double now) {
+    if (!g_gameParry.load(std::memory_order_relaxed)) {
+        return;
+    }
+    if (weapon->pressed && !weapon->open && now - weapon->pressedAt > kRearm) {
+        weapon->pressed = false;  // it never came
+    }
+    // A block held early can still become a parry, once, if the swing comes after it.
+    if (weapon->pressed && weapon->pressGuard != blade::Guard::Block) {
+        return;
+    }
+    blade::Crossing at;
+    float eta = 0.0f;
+    if (!weapon->recent.Closing(now, &at, &eta)) {
+        return;
+    }
+    const float swing = Swing(now);
+    blade::Guard guard =
+        blade::ClassifySwing(at.off, swing, g_twoHands, g_swing[0].load(std::memory_order_relaxed),
+                             g_swing[1].load(std::memory_order_relaxed), Turned(now));
+    {
+        float mine[3];
+        TipVelocity(mine);
+        guard = blade::Against(guard, mine, at.move);
+    }
+    if (guard == blade::Guard::None || (weapon->pressed && guard == blade::Guard::Block)) {
+        return;
+    }
+    const float lead = g_lead[guard == blade::Guard::Perfect ? 0
+                              : guard == blade::Guard::Soft  ? 1
+                                                             : 2]
+                           .load(std::memory_order_relaxed);
+    const bool coming = at.distance <= kComing * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
+    if (!(coming || (weapon->open && at.distance <= blade::kNear))) {
+        return;
+    }
+    const bool upgrade = weapon->pressed;
+    weapon->pressed = true;
+    weapon->pressedAt = now;
+    weapon->pressGuard = guard;
+    g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);
+    if (upgrade) {
+        // Let go of the block for a moment, so the game sees a new press: its parry.
+        input::ReleaseThenHoldLeftShoulder(kGapMs, kTapMs);
+    } else {
+        input::HoldLeftShoulder(guard == blade::Guard::Block ? kHoldMs : kTapMs);
+    }
+    xr::Clash(guard, g_twoHands);
+    Log("parry: LB%s for an attack by %llX, %s %.0f ms into its window, %.0f ms before they meet: %s "
+        "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)",
+        upgrade ? " AGAIN (the block becomes a parry)" : "",
+        static_cast<unsigned long long>(owner), weapon->open ? "in" : "BEFORE",
+        weapon->open ? (now - weapon->openedAt) * 1000.0 : 0.0, eta * 1000.0f,
+        blade::Name(guard), at.distance, at.off, swing, Turned(now),
+        g_twoHands ? "both hands" : "one hand");
 }
 
 // Whether the real blade meets the attack that this request is for.
@@ -153,6 +364,20 @@ bool Meets(uintptr_t request) {
     }
     Weapon* weapon = Follow(address);
     const double now = Now();
+    if (g_gameParry.load(std::memory_order_relaxed) && weapon->pressed &&
+        now - weapon->pressedAt >= kTooLate) {
+        if (weapon->id != id) {
+            weapon->id = id;
+            g_before = Health();
+            g_checkTick = GetTickCount64();
+            g_rest = 0;
+            Log("parry: the attack by %llX goes to the game (LB was pressed %.0f ms before, for "
+                "a %s), health %.1f",
+                static_cast<unsigned long long>(owner), (now - weapon->pressedAt) * 1000.0,
+                blade::Name(weapon->pressGuard), g_before);
+        }
+        return false;
+    }
     if (weapon->cover.Covers(now)) {
         ++g_rest;
         return true;
@@ -167,6 +392,18 @@ bool Meets(uintptr_t request) {
     if (held) {
         Look(weapon, now);
         guard = blade::Meet(weapon->recent, now, g_twoHands, &at);
+        // With the game's parry, the grade is by the swing there too, not the angle alone:
+        // a blade held still is a block.
+        if (guard != blade::Guard::None && g_gameParry.load(std::memory_order_relaxed)) {
+            const float swing = Swing(now);
+            guard = blade::ClassifySwing(at.off, swing, g_twoHands,
+                                         g_swing[0].load(std::memory_order_relaxed),
+                                         g_swing[1].load(std::memory_order_relaxed), Turned(now));
+            float mine[3];
+            TipVelocity(mine);
+            guard = blade::Against(guard, mine, at.move);
+            Log("block: no LB in time, so the mod meets it: swing %.0f cm/s", swing);
+        }
     }
     g_before = Health();
     g_checkTick = GetTickCount64();
@@ -180,6 +417,7 @@ bool Meets(uintptr_t request) {
         return false;
     }
     weapon->cover.Set(now);
+    g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);
     Show(guard, g_twoHands, at.at, at.move);
     return true;
 }
@@ -215,6 +453,51 @@ void SetOn(bool on) {
 }
 
 bool On() { return g_on.load(std::memory_order_relaxed); }
+
+void SetGameParry(bool on) {
+    if (g_gameParry.exchange(on) != on) {
+        Log("parry: the game's own parry, with LB: %s", on ? "ON" : "off");
+    }
+}
+
+void SetParryLeads(float perfect, float soft, float block) {
+    const float in[3] = {perfect, soft, block};
+    bool changed = false;
+    for (int k = 0; k < 3; ++k) {
+        const float value = std::isfinite(in[k]) ? std::fmin(std::fmax(in[k], 0.0f), 1.0f) : 0.0f;
+        changed |= g_lead[k].exchange(value) != value;
+    }
+    if (changed) {
+        Log("parry: LB goes down %.0f, %.0f and %.0f ms before the blades meet", perfect * 1000.0f,
+            soft * 1000.0f, block * 1000.0f);
+    }
+}
+
+bool Guarding() {
+    const ULONGLONG tick = g_guardedTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick < kGuardCooldownMs;
+}
+
+void SetParrySwing(float soft, float perfect) {
+    soft = std::isfinite(soft) ? std::fmin(std::fmax(soft, 0.0f), 10000.0f) : blade::kSoftSwing;
+    perfect = std::isfinite(perfect) ? std::fmin(std::fmax(perfect, soft), 10000.0f)
+                                     : blade::kPerfectSwing;
+    const bool softChanged = g_swing[0].exchange(soft) != soft;
+    const bool perfectChanged = g_swing[1].exchange(perfect) != perfect;
+    if (softChanged || perfectChanged) {
+        Log("parry: a soft parry needs a swing of %.0f cm/s, a perfect one %.0f", soft, perfect);
+    }
+}
+
+void WindowChanged(uintptr_t weapon, bool open) {
+    if (!g_gameParry.load(std::memory_order_relaxed) || !g_on.load(std::memory_order_relaxed) ||
+        !weapon) {
+        return;
+    }
+    const uint32_t slot = g_pendingNext.fetch_add(1, std::memory_order_relaxed) % kPending;
+    g_pending[slot].store((static_cast<uint64_t>(weapon) & ~1ull) | (open ? 1 : 0),
+                          std::memory_order_release);
+}
 
 bool Last(Met* met, float* age) {
     std::lock_guard lock(g_metMutex);
@@ -291,6 +574,8 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     g_bladeTick = tick;
     g_twoHands = twoHands;
     const double now = Now();
+    AddTip(now, hilt, tip);
+    TakeWindows(jin, now);
     for (Weapon& weapon : g_weapons) {
         if (!weapon.weapon) {
             continue;
@@ -300,6 +585,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
             weapon = Weapon();
         } else {
             Look(&weapon, now);
+            Press(&weapon, owner, now);
         }
     }
 }

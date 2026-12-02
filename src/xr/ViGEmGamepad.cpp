@@ -171,7 +171,19 @@ void Stop() {
 namespace {
 std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
+std::atomic<uint64_t> g_holdLbUntil{0};
+std::atomic<uint64_t> g_releaseLbUntil{0};
 }  // namespace
+
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms) {
+    const uint64_t now = GetTickCount64();
+    g_releaseLbUntil.store(now + gapMs, std::memory_order_relaxed);
+    g_holdLbUntil.store(now + gapMs + ms, std::memory_order_relaxed);
+}
+
+void HoldLeftShoulder(unsigned ms) {
+    g_holdLbUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
 
 void PressA() {
     g_pressAUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
@@ -195,12 +207,18 @@ void Update(const GamepadState& state) {
     if (GetTickCount64() < g_pressBUntil.load(std::memory_order_relaxed)) {
         effective.b = true;
     }
+    if (GetTickCount64() < g_releaseLbUntil.load(std::memory_order_relaxed)) {
+        effective.leftShoulder = false;
+    } else if (GetTickCount64() < g_holdLbUntil.load(std::memory_order_relaxed)) {
+        effective.leftShoulder = true;
+    }
     static GamepadState previous{};
     if (effective.a && !previous.a) Log("input: A pressed");
     if (effective.b && !previous.b) Log("input: B pressed");
     if (effective.x && !previous.x) Log("input: X pressed");
     if (effective.y && !previous.y) Log("input: Y pressed");
     if (effective.start && !previous.start) Log("input: START pressed");
+    if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
     if (effective.leftThumb && !previous.leftThumb) Log("input: L3 pressed");
     if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
     if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");

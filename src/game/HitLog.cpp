@@ -1,0 +1,164 @@
+#include "game/HitLog.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+
+#include <safetyhook.hpp>
+
+#include "common/Log.h"
+
+namespace tsv::hitlog {
+namespace {
+
+// (target, hit): the damage function of people and Jin. See "Real hits" in RE-NOTES.md.
+constexpr uintptr_t kDamage = 0x694080;
+constexpr uint8_t kDamageBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
+                                      0x55, 0x41, 0x56, 0x48, 0x8D, 0x6C};
+constexpr uintptr_t kHeroVtable = 0x1202ED0;
+constexpr size_t kSnapBytes = 0x2000;
+constexpr int kMostSnaps = 400;  // about 3.3 MB
+
+#pragma pack(push, 1)
+struct SnapHeader {
+    char magic[4];       // "HIT1"
+    uint32_t index;
+    uint64_t tick;       // GetTickCount64
+    uint64_t target;
+    uint32_t targetVtable;  // offset in the image, or 0
+    uint32_t flags;      // hit +0x90
+    float amounts[5];    // hit +0x94 .. +0xA4
+    uint32_t id;         // hit +0x2C
+    uint32_t state;      // hit +0x28
+    uint64_t attacker;   // hit +0x48
+    uint32_t attackerVtable;
+    uint32_t size;       // bytes that follow
+};
+#pragma pack(pop)
+
+SafetyHookMid g_hook;
+uintptr_t g_base = 0;
+uintptr_t g_end = 0;
+std::atomic<bool> g_on{false};
+std::mutex g_lock;
+FILE* g_file = nullptr;
+uint32_t g_count = 0;
+uint8_t g_snap[kSnapBytes];
+
+// No C++ objects in here: it must not need unwinding.
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uint32_t VtableOf(uintptr_t object) {
+    uintptr_t vtable = 0;
+    if (!Read(object, &vtable, sizeof(vtable)) || vtable < g_base || vtable >= g_end) {
+        return 0;
+    }
+    return static_cast<uint32_t>(vtable - g_base);
+}
+
+std::wstring GameDir() {
+    wchar_t buffer[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, buffer, ARRAYSIZE(buffer));
+    std::wstring path(buffer, length);
+    const size_t slash = path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? L"" : path.substr(0, slash + 1);
+}
+
+void OnDamage(safetyhook::Context& ctx) {
+    if (!g_on.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const uintptr_t target = ctx.rcx;
+    const uintptr_t hit = ctx.rdx;
+    SnapHeader h{};
+    std::memcpy(h.magic, "HIT1", 4);
+    h.tick = GetTickCount64();
+    h.target = target;
+    h.targetVtable = VtableOf(target);
+    Read(hit + 0x90, &h.flags, 4);
+    Read(hit + 0x94, h.amounts, sizeof(h.amounts));
+    Read(hit + 0x2C, &h.id, 4);
+    Read(hit + 0x28, &h.state, 4);
+    Read(hit + 0x48, &h.attacker, 8);
+    h.attackerVtable = VtableOf(h.attacker);
+    float health[2] = {};  // max, current
+    Read(target + 0x1970, health, sizeof(health));
+
+    std::lock_guard guard(g_lock);
+    h.index = g_count++;
+    const bool byJin = h.attackerVtable == kHeroVtable;
+    const bool onJin = h.targetVtable == kHeroVtable;
+    Log("hitlog: %u %s target %llX (vt +0x%X, health %.1f/%.1f) by %llX (vt +0x%X) id %u "
+        "state %u flags %08X amounts %.2f %.2f %.2f %.2f %.2f",
+        h.index, byJin ? "BY JIN" : (onJin ? "ON JIN" : "other"),
+        static_cast<unsigned long long>(target), h.targetVtable, health[1], health[0],
+        static_cast<unsigned long long>(h.attacker), h.attackerVtable, h.id, h.state, h.flags,
+        h.amounts[0], h.amounts[1], h.amounts[2], h.amounts[3], h.amounts[4]);
+    if (!g_file || h.index >= kMostSnaps) {
+        return;
+    }
+    std::memset(g_snap, 0, sizeof(g_snap));
+    // Read page by page, so one unreadable page does not lose the rest.
+    for (size_t at = 0; at < kSnapBytes; at += 0x200) {
+        Read(target + at, g_snap + at, 0x200);
+    }
+    h.size = static_cast<uint32_t>(kSnapBytes);
+    std::fwrite(&h, sizeof(h), 1, g_file);
+    std::fwrite(g_snap, 1, kSnapBytes, g_file);
+    std::fflush(g_file);
+}
+
+}  // namespace
+
+void Install(uintptr_t base) {
+    g_base = base;
+    auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    g_end = base + nt->OptionalHeader.SizeOfImage;
+    if (std::memcmp(reinterpret_cast<const void*>(base + kDamage), kDamageBytes,
+                    sizeof(kDamageBytes)) != 0) {
+        Log("hitlog: NOT ready, +0x%llX is not as expected",
+            static_cast<unsigned long long>(kDamage));
+        return;
+    }
+    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDamage), &OnDamage);
+    Log("hitlog: %s", g_hook ? "ready (hit_log.txt turns it on)" : "NOT ready");
+}
+
+void Remove() {
+    g_on.store(false);
+    g_hook = {};
+    std::lock_guard guard(g_lock);
+    if (g_file) {
+        std::fclose(g_file);
+        g_file = nullptr;
+    }
+}
+
+void SetOn(bool on) {
+    if (g_on.load() == on || !g_hook) {
+        return;
+    }
+    std::lock_guard guard(g_lock);
+    if (on && !g_file) {
+        g_file = _wfopen((GameDir() + L"hit_snaps.bin").c_str(), L"ab");
+    }
+    g_on.store(on);
+    Log("hitlog: hits are logged: %s", on ? "ON" : "off");
+}
+
+}  // namespace tsv::hitlog

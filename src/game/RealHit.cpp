@@ -162,6 +162,7 @@ uintptr_t FindKatana(uintptr_t jin) {
 void OnWindow(SafetyHookContext& ctx) {
     // Enemies' weapons come here too. Whose it is, is checked again for each hit.
     const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    blockhit::WindowChanged(ctx.rcx, (ctx.rdx & 0xFF) != 0);
     if (jin && OwnerOfWeapon(ctx.rcx) == jin &&
         g_seen.exchange(ctx.rcx, std::memory_order_relaxed) != ctx.rcx) {
         Log("real hit: Jin's weapon is %llX", static_cast<unsigned long long>(ctx.rcx));
@@ -451,6 +452,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     if (!(Health(target) > 0.0f)) {
         Why("no health", target, vtable);
+        return false;
+    }
+    if (blockhit::Guarding()) {
+        Why("Jin guarded just now", target, vtable);
         return false;
     }
     float deep = 0.0f, length = 0.0f;

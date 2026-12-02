@@ -22,6 +22,7 @@ add_library(tsushimavr SHARED
     src/game/RealHit.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
+    src/game/HitLog.cpp
     src/game/EnemyScan.cpp
     src/game/HandMount.cpp
     src/game/ProxyBody.cpp

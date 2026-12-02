@@ -30,6 +30,42 @@ bool Near(float a, float b) { return std::fabs(a - b) < 0.05f; }
 
 constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 
+// The game's parry: held still is a block, however good the angle; speed makes the parry.
+void TestClassifySwing() {
+    (void)0;
+    Check("swing: held still at a right angle is a block",
+          ClassifySwing(0.0f, 0.0f, true) == Guard::Block);
+    Check("swing: a quick swing is a soft parry", ClassifySwing(30.0f, 1500.0f, true) == Guard::Soft);
+    Check("swing: a fast swing with both hands is perfect",
+          ClassifySwing(20.0f, 3000.0f, true) == Guard::Perfect);
+    Check("swing: one hand is only a block", ClassifySwing(5.0f, 9000.0f, false) == Guard::Block);
+    Check("swing: a fast swing at a bad angle is soft", ClassifySwing(40.0f, 9000.0f, true) == Guard::Soft);
+    Check("swing: past 45 degrees, nothing", ClassifySwing(50.0f, 300.0f, true) == Guard::None);
+    Check("swing: not a number, nothing", ClassifySwing(std::nanf(""), 300.0f, true) == Guard::None &&
+                                             ClassifySwing(5.0f, std::nanf(""), true) == Guard::None);
+    Check("swing: a fast swing that does not turn the blade is not perfect",
+          ClassifySwing(5.0f, 9000.0f, true, kSoftSwing, kPerfectSwing, 30.0f) == Guard::Soft &&
+              ClassifySwing(5.0f, 9000.0f, true, kSoftSwing, kPerfectSwing, 46.0f) ==
+                  Guard::Perfect);
+    {
+        const float down[3] = {0.0f, 0.0f, -800.0f}, up[3] = {0.0f, 0.0f, 900.0f},
+                    across[3] = {900.0f, 0.0f, 0.0f}, still[3] = {};
+        Check("against: swinging up into a downward attack parries",
+              Against(Guard::Perfect, up, down) == Guard::Perfect &&
+                  Against(Guard::Soft, up, down) == Guard::Soft);
+        Check("against: swinging down with it is a block",
+              Against(Guard::Perfect, down, down) == Guard::Block);
+        Check("against: across it is a block", Against(Guard::Soft, across, down) == Guard::Block);
+        Check("against: an attack's way not known is a block",
+              Against(Guard::Soft, up, still) == Guard::Block);
+        Check("against: a block stays one, and none stays none",
+              Against(Guard::Block, up, down) == Guard::Block &&
+                  Against(Guard::None, up, down) == Guard::None);
+    }
+    Check("swing: its own speeds", ClassifySwing(5.0f, 300.0f, true, 100.0f, 400.0f) == Guard::Soft &&
+                                       ClassifySwing(5.0f, 90.0f, true, 100.0f, 400.0f) == Guard::Block);
+}
+
 void TestClassify() {
     struct Case {
         float off;
@@ -621,6 +657,7 @@ void TestGuardNext() {
 }  // namespace
 
 int main() {
+    TestClassifySwing();
     TestGuardTypes();
     TestGuardEnds();
     TestGuards();

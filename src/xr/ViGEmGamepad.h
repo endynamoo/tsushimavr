@@ -32,6 +32,11 @@ void Update(const GamepadState& state);
 // Presses A or B for the player, long enough for the game to see it.
 void PressA();
 void PressB();
+// Holds LB for `ms` from now (a longer hold replaces a shorter one). For the game's own
+// block and parry, when the real blade meets an attack (BlockHit.h).
+void HoldLeftShoulder(unsigned ms);
+// Lets go of LB for `gapMs` (whatever the grip does), then holds it for `ms`.
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms);
 void PulseAttack();
 void FocusGame();
 

@@ -17,16 +17,21 @@ inline constexpr float kStart = 300.0f;   // cm/s at the tip: a swing starts
 inline constexpr float kEnd = 120.0f;     // and ends, so that the next one can hit again
 inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less is no hit
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
-// thrust, and not a cut. It only counts after this much forward, and this deep.
+// thrust, and not a cut. It only counts after this much forward (an arm that reaches out,
+// not a wrist), with the hand that far too, and this deep. Measured in Jin's space, so
+// walking into someone with the blade held out is not one.
 inline constexpr float kAlong = 0.7071f;
-inline constexpr float kThrust = 90.0f;  // cm
+inline constexpr float kThrust = 15.0f;  // cm
+inline constexpr float kThrustHand = 11.0f;  // cm
+inline constexpr float kPullBack = 1.5f;   // cm back in one image: the thrust is over
+inline constexpr float kWobble = 0.3f;     // of a move along the blade: a thrust still
 // A cut counts once the tip is this far from where the stroke started, and the hand too.
 // In a straight line, so shaking does not add up, and nor does turning only the wrist.
 inline constexpr float kCut = 120.0f;  // cm
 inline constexpr float kHand = 30.0f;  // cm
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
-inline constexpr float kDeep = 45.0f;    // cm of the drawn blade past where it goes in
+inline constexpr float kDeep = 7.0f;      // cm of the drawn blade past where it goes in
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
 inline constexpr float kFastest = 6000.0f;  // cm/s: more is a jump, and not a swing
@@ -54,7 +59,8 @@ public:
     // A flick or a poke may not hit, and nor may pulling it back out. `deep` is how much of
     // the drawn blade is past the place where it met someone (cm).
     bool MayHit(float deep) const {
-        return thrust_ ? travel_ >= kThrust && deep >= kDeep : swept_ >= kCut && hand_ >= kHand;
+        return thrust_ ? travel_ >= kThrust && hand_ >= kThrustHand && deep >= kDeep
+                       : swept_ >= kCut && hand_ >= kHand;
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the
@@ -112,8 +118,17 @@ public:
             size += way * way;
         }
         along = size > 1.0f ? along / std::sqrt(size) : 0.0f;
-        thrust_ = std::fabs(along) >= kAlong * moved[kPoints - 1];
-        travel_ = thrust_ && along > 0.0f ? travel_ + along : 0.0f;
+        // A hand in the headset wobbles: one image to the side, or a little back, takes that
+        // off the way forward, and only pulling back starts it again.
+        const bool forward = std::fabs(along) >= kAlong * moved[kPoints - 1];
+        if (forward && along > 0.0f) {
+            travel_ += along;
+        } else if (along < -kPullBack) {
+            travel_ = 0.0f;
+        } else {
+            travel_ = std::fmax(0.0f, travel_ + std::fmin(along, 0.0f));
+        }
+        thrust_ = forward || (travel_ > 0.0f && std::fabs(along) >= kWobble * moved[kPoints - 1]);
         // More than 90 degrees from the way it went: the stroke is over, however fast it is.
         float same = 0.0f, tipWas[3], handWas[3];
         for (int k = 0; k < 3; ++k) {

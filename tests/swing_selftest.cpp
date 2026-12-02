@@ -196,25 +196,44 @@ void TestThrust() {
         b.Move(none, 4);
         b.Move(forward, 4, images);
         Check("thrust: a poke is a thrust", b.swing.active() && b.swing.thrust());
-        Check("thrust: 20 cm is only a poke, however deep", !b.swing.MayHit(80.0f));
+        Check("thrust: under 15 cm of reach and 11 of the hand is only a poke",
+              b.swing.travel() <= 25.5f &&
+                  b.swing.MayHit(80.0f) ==
+                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
         b.Move(forward, 16, images);
         Check("thrust: how far it went", std::fabs(b.swing.travel() - 100.0f) < 0.5f);
-        Check("thrust: far enough and deep enough", b.swing.MayHit(45.1f));
-        Check("thrust: not deep enough", !b.swing.MayHit(44.9f) && !b.swing.MayHit(-60.0f) &&
+        Check("thrust: far enough and deep enough", b.swing.MayHit(7.1f));
+        Check("thrust: not deep enough", !b.swing.MayHit(6.9f) && !b.swing.MayHit(-60.0f) &&
                                              !b.swing.MayHit(kNan));
         b.Move(back, 4, images);
         Check("thrust: not when it is pulled out",
               b.swing.active() && b.swing.thrust() && b.swing.travel() == 0.0f &&
                   !b.swing.MayHit(80.0f));
-        b.Move(forward, 4, images);
-        Check("thrust: the next one starts again", !b.swing.MayHit(80.0f));
+        b.Move(forward, 3, images);
+        Check("thrust: the next one starts again",
+              b.swing.travel() <= 25.5f &&
+                  b.swing.MayHit(80.0f) ==
+                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
     }
-    Straightly edge;  // just before 90 cm, and just after
+    {
+        // A wobbly stab: forward, a little to the side, forward again. It adds up.
+        const float side[3] = {0.0f, 150.0f, 0.0f}, slant[3] = {450.0f, 120.0f, 0.0f};
+        Straightly w;
+        w.Move(none, 4);
+        w.Move(forward, 2);
+        w.Move(slant, 1);
+        w.Move(side, 1);
+        w.Move(forward, 3);
+        Check("thrust: a wobbly stab still adds up", w.swing.thrust() && w.swing.travel() >= 20.0f);
+        w.Move(back, 1);
+        Check("thrust: pulling back starts it again", w.swing.travel() == 0.0f);
+    }
+    Straightly edge;  // under 15 cm, and past it
     edge.Move(none, 4);
-    edge.Move(forward, 17);
-    Check("thrust: not at 85 cm", !edge.swing.MayHit(50.0f));
     edge.Move(forward, 2);
-    Check("thrust: at 95 cm", edge.swing.MayHit(50.0f));
+    Check("thrust: not at 10 cm", !edge.swing.MayHit(50.0f));
+    edge.Move(forward, 3);
+    Check("thrust: at 25 cm", edge.swing.MayHit(50.0f));
     // Some to the side is still a thrust. More to the side than forward is a cut.
     for (const float turn : {0.0f, 30.0f, 44.0f, 46.0f, 60.0f, 90.0f}) {
         for (const float way : {1.0f, -1.0f}) {
@@ -267,11 +286,11 @@ void TestThrust() {
     // After a rest, or when it is put away, the way before it does not count.
     Straightly rest;
     rest.Move(none, 4);
-    rest.Move(forward, 17);
+    rest.Move(forward, 3);
     rest.Move(none, 12);
     Check("thrust: a rest ends it", rest.swing.travel() == 0.0f && !rest.swing.thrust());
     rest.Move(forward, 3);
-    Check("thrust: 85 and 15 cm with a rest in between are two pokes",
+    Check("thrust: 15 and 15 cm with a rest in between are two pokes",
           !rest.swing.MayHit(80.0f));
     rest.Move(forward, 5);
     rest.swing.Stop();

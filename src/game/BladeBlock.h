@@ -44,6 +44,52 @@ inline Guard Classify(float off, bool twoHands) {
     return off <= kPerfect && twoHands ? Guard::Perfect : Guard::Soft;
 }
 
+// The game's parry (game_parry.txt): what a met attack becomes, by how fast the player's
+// blade swings into it (cm/s of its tip round its hilt, its fastest just now: a push does
+// not count) as well as its angle. Holding the blade
+// still is a block; a quick swing a soft parry; a fast one, with both hands and near a right
+// angle, a perfect parry. Fast is a firm strike, not one that would hurt the hand.
+inline constexpr float kSoftSwing = 1200.0f;
+inline constexpr float kPerfectSwing = 2400.0f;
+
+// A perfect parry also needs the blade to turn this much (degrees) in the swing: the wrist
+// turns into it, so holding still and pushing does not count.
+inline constexpr float kPerfectTurn = 45.0f;
+inline constexpr float kPerfectOff = 35.0f;  // degrees from a right angle, at most
+
+inline Guard ClassifySwing(float off, float swing, bool twoHands, float soft = kSoftSwing,
+                           float perfect = kPerfectSwing, float turned = 180.0f) {
+    if (!(off >= 0.0f && off <= kBlock) || !(swing >= 0.0f)) {
+        return Guard::None;
+    }
+    if (!twoHands) {
+        return Guard::Block;  // a parry takes both hands
+    }
+    if (swing >= perfect && off <= kPerfectOff && turned >= kPerfectTurn) {
+        return Guard::Perfect;
+    }
+    return swing >= soft ? Guard::Soft : Guard::Block;
+}
+
+// A parry swings into the attack: the player's blade (`mine`, cm/s of its tip round the
+// hilt) against the way the enemy's moves (`theirs`), not across it. Swinging the same
+// way as the attack, or when the attack's way is not known, it is only a block.
+inline Guard Against(Guard guard, const float mine[3], const float theirs[3]) {
+    if (guard != Guard::Soft && guard != Guard::Perfect) {
+        return guard;
+    }
+    float dot = 0.0f, a = 0.0f, b = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        dot += mine[k] * theirs[k];
+        a += mine[k] * mine[k];
+        b += theirs[k] * theirs[k];
+    }
+    if (!(a > 1.0f && b >= kMoving * kMoving) || !std::isfinite(dot)) {
+        return Guard::Block;
+    }
+    return dot < -0.17f * std::sqrt(a * b) ? guard : Guard::Block;  // within 80 degrees
+}
+
 struct Crossing {
     float distance = 1.0e9f;  // cm, between the two blades
     float off = 90.0f;        // degrees from a right angle to the attack
@@ -226,9 +272,35 @@ public:
         return best;
     }
 
+    // The newest crossing, and how long until the blades meet at the speed they are closing
+    // now (seconds; a large number when they are not closing). From the newest sample and
+    // one 0.02 to 0.1 s before it. False with fewer than two samples in that time.
+    bool Closing(double now, Crossing* latest, float* eta) const {
+        if (count_ < 2 || !(now - time_[next_] <= kRecent)) {
+            return false;
+        }
+        *latest = crossing_[next_];
+        for (int i = 1; i < count_; ++i) {
+            const int at = (next_ - i + kSamples) % kSamples;
+            const double dt = time_[next_] - time_[at];
+            if (dt < 0.02) {
+                continue;
+            }
+            if (dt > 0.1) {
+                break;
+            }
+            const float speed =
+                static_cast<float>((crossing_[at].distance - latest->distance) / dt);
+            *eta = speed > kClosing ? latest->distance / speed : 1.0e9f;
+            return std::isfinite(*eta);
+        }
+        return false;
+    }
+
     void Clear() { count_ = 0; }
 
 private:
+    static constexpr float kClosing = 100.0f;  // cm/s: slower than this is not an attack
     static constexpr int kSamples = 64;  // 0.25 s at up to 256 a second
     double time_[kSamples] = {};
     Crossing crossing_[kSamples];

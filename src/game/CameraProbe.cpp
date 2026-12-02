@@ -54,6 +54,7 @@
 #include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
+#include "game/HitLog.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
 #include "game/RoomFollow.h"
@@ -494,6 +495,7 @@ std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
+constexpr float kBothHandsCm = 12.0f;  // the real left hand this near the hilt: both hands
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
@@ -4223,8 +4225,11 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchHands(onHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
+        // Both hands: the left one holds the hilt, and the player's real left hand is on it
+        // too, not only its grip held from further off (one hand would swing it then).
         realhit::Update(jinKnown ? jin : 0, ignore,
-                        g_leftOnHilt.load(std::memory_order_relaxed));
+                        g_leftOnHilt.load(std::memory_order_relaxed) &&
+                            g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
         const float halfIpd = xr::HalfIpdMetres();
@@ -6170,6 +6175,33 @@ void ControlThread() {
                            INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
+        // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
+        {
+            float lead[3] = {0.10f, 0.25f, 1.20f};
+            std::ifstream file(g_dir + L"parry_timing.txt");
+            float in[3];
+            if (file >> in[0] >> in[1] >> in[2]) {
+                std::memcpy(lead, in, sizeof(lead));
+            }
+            blockhit::SetParryLeads(lead[0], lead[1], lead[2]);
+        }
+        // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
+        {
+            float in[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+            std::ifstream file(g_dir + L"parry_swing.txt");
+            float read[2];
+            if (file >> read[0] >> read[1]) {
+                in[0] = read[0];
+                in[1] = read[1];
+            }
+            blockhit::SetParrySwing(in[0], in[1]);
+        }
+        // game_parry.txt: the blade presses LB, and the game makes its own parry.
+        blockhit::SetGameParry(GetFileAttributesW((g_dir + L"game_parry.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES);
+        // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
+        hitlog::SetOn(GetFileAttributesW((g_dir + L"hit_log.txt").c_str()) !=
+                      INVALID_FILE_ATTRIBUTES);
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
         const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES;
@@ -6585,6 +6617,7 @@ void Start(const std::wstring& moduleDir) {
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
+    hitlog::Install(reinterpret_cast<uintptr_t>(base));
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
@@ -6636,6 +6669,7 @@ void Stop() {
     roommove::Remove();
     realhit::Remove();
     blockhit::Remove();
+    hitlog::Remove();
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

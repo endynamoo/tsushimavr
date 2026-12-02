@@ -6,6 +6,27 @@ has releases.
 
 ## [Unreleased]
 
+### Guards and parries
+
+- **Enemies' shields and drawn weapons stop the player's swings** (`EnemyGuard.h`).
+- **The game's own block, soft parry and perfect parry, from the real blade**
+  (`game_parry.txt`). When the blade is set to meet an attack, the mod presses LB on the
+  virtual pad, and the game does the rest: the enemy's reaction, slow motion, sounds and
+  its count of blocks. The game judges a parry by when LB goes down, so a block presses
+  about 1.2 s ahead and holds it, and a parry lets go for 40 ms and presses again at the
+  parry's moment (`parry_timing.txt`).
+- What the blade makes of an attack: held still, a block; a two-handed swing up into it
+  (the tip round the hilt at 12 m/s, `parry_swing.txt`), a soft parry; a hard one (24 m/s)
+  that turns the wrist 45 degrees, at most 35 degrees from a right angle, a perfect parry.
+  Pushing or thrusting the blade does not count as a swing, one hand is always a block, and
+  both hands means the real left hand on the hilt (within 12 cm), not only its grip.
+- After any guard, Jin's blade does not hit for 0.6 s, so a parry does not also cut the
+  enemy down.
+- **Stabs land**: 15 cm of reach with the hand moving 11 cm and 7 cm of blade in. The
+  reach no longer starts again when the hand wobbles for one image.
+- Sparks are white with an almost white glow, and about 15% bigger.
+- `hit_log.txt`: a diagnostic that logs every hit with its flags and amounts.
+
 ### Signatures and pointer chains
 
 - **A byte signature for 82 of the 85 game offsets the mod uses or names**

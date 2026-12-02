@@ -15,13 +15,13 @@ namespace tsv::sparks {
 
 inline constexpr int kSparks = 48;
 inline constexpr float kLongest = 0.6f;     // s that a spark lasts, at most
-inline constexpr float kStreak = 0.035f;    // s of its way that is drawn behind it
+inline constexpr float kStreak = 0.04f;     // s of its way that is drawn behind it
 inline constexpr float kSlowest = 250.0f;   // cm/s at first, for the strongest burst
 inline constexpr float kFastest = 900.0f;
 inline constexpr float kDrag = 4.0f;        // 1/s
 inline constexpr float kGravity = 980.0f;   // cm/s^2
-inline constexpr float kRadius = 0.5f;      // cm: the bright middle of a streak
-inline constexpr float kFlash = 26.0f;      // cm: the flash of the strongest burst
+inline constexpr float kRadius = 0.575f;    // cm: the bright middle of a streak
+inline constexpr float kFlash = 30.0f;      // cm: the flash of the strongest burst
 inline constexpr float kFlashFade = 0.06f;  // s
 inline constexpr float kFlashEnd = 0.25f;   // s
 inline constexpr float kNearest = 5.0f;     // cm in front of the eye

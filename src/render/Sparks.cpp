@@ -40,6 +40,9 @@ VSOut VSMain(uint id : SV_VertexID) {
     o.position = float4(o.place.x / info.x, o.place.y, 0.0, 1.0);
     return o;
 }
+// 70% steel (a cool grey) and 30% white.
+static const float3 kGlow = float3(0.88, 0.91, 0.96);  // almost white, a hint of steel
+
 float4 PSMain(VSOut i) : SV_TARGET {
     float2 p = i.place;
     float3 light = 0.0;
@@ -51,18 +54,21 @@ float4 PSMain(VSOut i) : SV_TARGET {
             float2 off = p - (streak[k].xy + ab * t);
             float radius = max(size.x, info.y);
             float d = dot(off, off) / (radius * radius);
-            // White and yellow in the middle, orange round it, and weaker at the tail.
-            float3 color = float3(1.0, 0.85, 0.5) * exp(-d) +
-                           float3(1.0, 0.4, 0.05) * (0.35 * exp(-d / 9.0));
+            // A wide white-hot middle, an almost white glow round it, and weaker at the
+            // tail.
+            float3 color = float3(1.0, 1.0, 1.0) * exp(-0.6 * d) +
+                           kGlow * (0.45 * exp(-d / 9.0));
             light += color * (size.y * lerp(0.2, 1.0, t));
         }
     }
     if (flash.w > 0.0) {
         float2 off = (p - flash.xy) / max(flash.z, 1e-5);
         float d = dot(off, off);
-        light += flash.w * (float3(1.0, 0.95, 0.8) * exp(-12.0 * d) +
-                            float3(1.0, 0.55, 0.15) * (0.5 * exp(-3.0 * d)));
+        light += flash.w * (float3(1.0, 1.0, 1.0) * exp(-12.0 * d) +
+                            kGlow * (0.5 * exp(-3.0 * d)));
     }
+    // Blinding, but not more than full white: what is over it fades to white, not past it.
+    light = 1.0 - exp(-1.6 * light);
     return float4(light, 0.0);
 }
 )";
