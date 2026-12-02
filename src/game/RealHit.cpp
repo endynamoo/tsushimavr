@@ -319,8 +319,9 @@ constexpr unsigned kFinisherPressMs = 150;
 constexpr ULONGLONG kFinisherLongestMs = 2500;
 constexpr ULONGLONG kFinisherAfterMs = 400;
 // The game's attack lands by then, or the player's hit is made. Its finisher landed 250 ms
-// after X (2026-12-02); its counter, a dash, takes longer.
-constexpr ULONGLONG kFinisherLandMs = 450;
+// after X; one at 16 health had not landed by 450 ms (2026-12-02). Its counter, a dash,
+// takes longer.
+constexpr ULONGLONG kFinisherLandMs = 900;
 constexpr ULONGLONG kCounterLandMs = 800;
 std::atomic<ULONGLONG> g_finishLandMs{kFinisherLandMs};
 constexpr ULONGLONG kFinisherStrikeMs = 700;  // after it lands, the rest of its move

@@ -60,7 +60,7 @@ has releases.
   0.3 s, the swing's own hit is made. Other swings hit as before; killing swings no longer
   slow motion can be read. A swing also presses X for the game's finisher when the
   game's own attack, with the weapon's plain damage, would kill: the game plays its
-  finisher only then. If that has not landed within 0.45 s (0.8 s for the counter), the
+  finisher only then. If that has not landed within 0.9 s (0.8 s for the counter), the
   swing's own hit is made and the player has Jin back.
 - **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does a weapon's own damage
   with real swings, 0.6 to 1.5 times it by the blade's speed (10 to 50 m/s), twice to
