@@ -45,6 +45,7 @@
 #include "game/BladeTouch.h"
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
+#include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
@@ -2443,6 +2444,10 @@ struct LateArm {
 
 void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
                      const float eye[3], const nativedraw::SwordDraw::Output& draw);
+void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
+                    const float grips[2][3], const bool valid[2], const float leftHand[16],
+                    bool leftTracked, const float eye[3],
+                    const nativedraw::SwordDraw::Output& draw);
 
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -2481,6 +2486,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     int posed[2] = {0, 0};
     float error[2] = {0.0f, 0.0f};
     float lift[2] = {0.0f, 0.0f};
+    float gripsAt[2][3]{};  // the controllers' grips, for the gadgets
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -2495,6 +2501,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             turned[i] = frame.eyeFromRoot[i] + turned[i] * 100.0f;  // from Jin's root
         }
         toModel(turned, grip);
+        std::memcpy(gripsAt[side], grip, sizeof(grip));
         float axes[3][3];
         for (int axis = 0; axis < 3; ++axis) {
             float unit[3] = {0.0f, 0.0f, 0.0f};
@@ -2540,6 +2547,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         float eye[3];  // the view, in his model space
         toModel(frame.eyeFromRoot, eye);
         MeasureBowReach(world, wrists, frame.valid, eye, draw);  // vr_bow.txt, the grips
+        MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye,
+                       draw);  // torso_gadgets.txt
     }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] &&
@@ -4949,6 +4958,156 @@ void PublishKnuckles(uintptr_t job, uintptr_t joints) {
     g_knuckles.tick = GetTickCount64();
     std::memcpy(g_knuckles.rest, world[0], sizeof(world[0]));
     std::memcpy(g_knuckles.nock, world[1], sizeof(world[1]));
+}
+
+// ---------------------------------------------------------------------------------------
+// Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h, docs/TORSO-GADGETS.md).
+
+// Jin's health, or -1.
+float JinHealth() {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    float health = -1.0f;
+    if (!pawn || !ReadFloats(pawn + 0x1974, &health, 1)) {
+        return -1.0f;
+    }
+    return health;
+}
+
+// The kunai count (craft item 15) in each of the inventory's three banks, as candidates:
+// which bank is Jin's is decided by flags not read here (RE-NOTES.md "Arrows, darts and
+// bombs in the inventory"). -1 for one that cannot be read. Only read.
+void KunaiCounts(int out[3]) {
+    constexpr uintptr_t kInventory = 0x1CE05A0;
+    constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
+    constexpr uintptr_t kKunai = 15;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = -1;
+        if (g_mainImageBase) {
+            ReadBytes(g_mainImageBase + kInventory + kBanks[i] + 8 + kKunai * 4, &out[i], 4);
+        }
+    }
+}
+
+// How far each controller's grip is from each place on Jin's body, in his model space, for
+// the gadgets (read by PlayGadgets). `joints` are joints 0 to 10 as posed (model space),
+// `torso` the chest's axes, `grips` the controllers' grips and `leftHand` the left hand as
+// drawn (X along the fingers), `eye` the view. Also, after a press the gadgets made: what
+// it did (Jin's health after a heal; the kunai counts and his things after a throw).
+void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
+                    const float grips[2][3], const bool valid[2], const float leftHand[16],
+                    bool leftTracked, const float eye[3],
+                    const nativedraw::SwordDraw::Output& draw) {
+    namespace tg = torsogadgets;
+    const tg::Config config = xr::GadgetConfig();
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    static bool placesLogged = false;
+    if (!config.on) {
+        placesLogged = false;
+        return;
+    }
+    tg::Body body;
+    for (int i = 0; i < 3; ++i) {
+        body.chest[i] = joints[nativespine::kChest * 16 + 12 + i];
+        body.hips[i] = joints[3 * 16 + 12 + i];
+        body.forward[i] = torso.forward[i];
+        body.left[i] = torso.left[i];
+        body.up[i] = torso.up[i];
+        body.wrist[i] = leftHand[12 + i];
+        body.wristForward[i] = leftHand[i];
+    }
+    body.wristKnown = leftTracked;
+    tg::Reaches reach;
+    reach.known = true;
+    tg::Unknown(&reach);
+    float places[tg::kItems][3]{};
+    bool placed[tg::kItems] = {};
+    for (int i = 0; i < tg::kItems; ++i) {
+        placed[i] = tg::PlacePoint(body, tg::kPlaces[i], places[i]);
+    }
+    for (int side = 0; side < 2; ++side) {
+        reach.busy[side] = draw.inReach[side];
+        if (!valid[side]) {
+            continue;
+        }
+        for (int i = 0; i < tg::kItems; ++i) {
+            // The forearm's darts are for the other hand only.
+            if (placed[i] && !(side == 0 && tg::kPlaces[i].anchor == tg::Anchor::Wrist)) {
+                reach.distance[side][i] = tg::Distance(grips[side], places[i]);
+            }
+        }
+    }
+    xr::SetGadgetReach(reach);
+
+    const uint64_t now = GetTickCount64();
+    const int gourd = static_cast<int>(tg::Item::Gourd);
+    const int kunai = static_cast<int>(tg::Item::Kunai);
+    if (!placesLogged) {
+        placesLogged = true;
+        Log("gadgets: places in Jin's model space: the gourd at (%.0f, %.0f, %.0f) %s, the "
+            "kunai at (%.0f, %.0f, %.0f) %s; the chest (joint 10) at (%.0f, %.0f, %.0f), the "
+            "hips (joint 3) at (%.0f, %.0f, %.0f), the eye at (%.0f, %.0f, %.0f)",
+            places[gourd][0], places[gourd][1], places[gourd][2], tg::kPlaces[gourd].where,
+            places[kunai][0], places[kunai][1], places[kunai][2], tg::kPlaces[kunai].where,
+            body.chest[0], body.chest[1], body.chest[2], body.hips[0], body.hips[1],
+            body.hips[2], eye[0], eye[1], eye[2]);
+    }
+    // Once a second while a hand is near a place: how near, to place them.
+    static uint64_t logged = 0;
+    bool close = false;
+    for (int side = 0; side < 2; ++side) {
+        for (int i = 0; i < tg::kItems; ++i) {
+            const float d = reach.distance[side][i];
+            close = close || (tg::kPlaces[i].built && d >= 0.0f && d <= 2.0f * config.reach);
+        }
+    }
+    if (close && now - logged >= 1000) {
+        logged = now;
+        Log("gadgets: reach: LG %.0f cm from the gourd and %.0f from the kunai%s; RG %.0f and "
+            "%.0f%s (within %.0f takes)",
+            reach.distance[0][gourd], reach.distance[0][kunai],
+            reach.busy[0] ? ", in the sword's reach" : "", reach.distance[1][gourd],
+            reach.distance[1][kunai], reach.busy[1] ? ", in the sword's reach" : "",
+            config.reach);
+    }
+
+    // After a press: what came of it.
+    static uint64_t seen = 0;
+    static tg::Item what = tg::Item::None;
+    static float healthBefore = -1.0f;
+    static int countsBefore[3] = {-1, -1, -1};
+    static bool carriedLogged = true;
+    static bool afterLogged = true;
+    tg::Item item = tg::Item::None;
+    const uint64_t press = xr::GadgetPress(&item);
+    if (press != 0 && press != seen) {
+        seen = press;
+        what = item;
+        healthBefore = JinHealth();
+        KunaiCounts(countsBefore);
+        carriedLogged = item == tg::Item::Gourd;
+        afterLogged = false;
+    }
+    if (!carriedLogged && now - seen >= 300) {
+        carriedLogged = true;
+        LogCarried("0.3 s after a gadget's RB");  // does the game put a kunai in his hand?
+    }
+    if (!afterLogged && now - seen >= 1500) {
+        afterLogged = true;
+        if (what == tg::Item::Gourd) {
+            const float health = JinHealth();
+            Log("gadgets: Jin's health %.1f at the heal press, %.1f 1.5 s later (%s)",
+                healthBefore, health,
+                health > healthBefore + 0.01f ? "HEALED" : "no heal seen");
+        } else {
+            int counts[3];
+            KunaiCounts(counts);
+            Log("gadgets: the kunai count in the inventory's three banks (+0xC50, +0x2F40, "
+                "+0x4AE0): %d %d %d at the throw, %d %d %d 1.5 s later; Jin's health %.1f",
+                countsBefore[0], countsBefore[1], countsBefore[2], counts[0], counts[1],
+                counts[2], JinHealth());
+        }
+    }
 }
 
 // What the bow's skeleton job needs from Jin's pose: where the bow is and where the right
@@ -8208,6 +8367,40 @@ void ControlThread() {
                 }
             }
             xr::SetBowGrips(grips);
+        }
+        // torso_gadgets.txt: gadgets taken from places on Jin's body with the grips
+        // (TorsoGadgets.h). "<reach cm> <throw m/s> <drink s> <heal 0 D-pad up / 1 down /
+        // 2 left / 3 right> <mouth cm>", all optional; off without the file.
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            float numbers[5] = {};
+            int count = 0;
+            if (exists) {
+                std::ifstream file(g_dir + L"torso_gadgets.txt");
+                while (count < 5 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            const torsogadgets::Config gadgets = torsogadgets::Parse(exists, numbers, count);
+            const torsogadgets::Config was = xr::GadgetConfig();
+            if (gadgets.on != was.on || gadgets.reach != was.reach ||
+                gadgets.throwSpeed != was.throwSpeed ||
+                gadgets.drinkSeconds != was.drinkSeconds || gadgets.heal != was.heal ||
+                gadgets.mouthRadius != was.mouthRadius) {
+                if (gadgets.on) {
+                    Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of the gourd (on "
+                        "the belt, right of the buckle) or a kunai (on the chest strap, left "
+                        "of the breastbone) takes it; the gourd held within %.0f cm of the "
+                        "mouth for %.1f s presses %s (the heal); a kunai let go at %.1f m/s "
+                        "or more presses RB (the game's throw of its selected tool)",
+                        gadgets.reach, gadgets.mouthRadius, gadgets.drinkSeconds,
+                        torsogadgets::HealButtonName(gadgets.heal), gadgets.throwSpeed);
+                } else {
+                    Log("gadgets: torso_gadgets.txt off");
+                }
+            }
+            xr::SetGadgets(gadgets);
         }
         // infinite_arrows.txt: Jin's arrows are not used up ("all": no ammo is), for bow
         // tests (InfiniteArrows.h). Removed, they are spent again.

@@ -6,6 +6,35 @@ has releases.
 
 ## [Unreleased]
 
+### Gadgets and healing on the body (first slice, not tested in the headset)
+
+Off unless `torso_gadgets.txt` is in the game folder. Can be added or removed while playing.
+The design, with the whole body map, is in `docs/TORSO-GADGETS.md`.
+
+- **The healing gourd**, on the belt right of the buckle: a grip within 12 cm of it takes it
+  (a light tick when a hand comes near, a firmer pulse on taking). Held within 14 cm of the
+  mouth for 0.5 s, with gulps felt in the hand, it presses the game's heal (D-pad up, 150
+  ms), once per gourd and at most every 2 s.
+- **Kunai**, on the chest strap left of the breastbone: taken the same way with either hand,
+  and thrown by letting go while the hand moves at 1.8 m/s or more (the fastest in the last
+  0.12 s): the mod presses RB, the game's throw of the tool it has selected, so the kunai
+  must be chosen on the game's wheel for now. Let go slower, it is put back.
+- The sword's reach and the bow come first: a hand in the sword's reach takes the hilt or the
+  scabbard, while the bow is held nothing is taken, and the left hand at the bow and the right
+  hand at the quiver take those. A grip that took a gadget does not reach the game (LB, RB)
+  until it is let go; elsewhere the grips are LB and RB as before.
+- `torso_gadgets.txt` (optional numbers): "<reach cm> <throw m/s> <drink s> <heal 0 D-pad up /
+  1 down / 2 left / 3 right> <mouth cm>". The logic is in `TorsoGadgets.h`, and
+  `torso_gadgets_selftest` checks it (86 checks).
+- Logs for every step (`gadgets: RG took the gourd`, `gadgets: drank: heal pressed`,
+  `gadgets: kunai thrown at N m/s ...`), the places once, the distances once a second while a
+  hand is near, and what came of each press: Jin's health 1.5 s after a heal, his things 0.3 s
+  after a throw (does the game put a kunai in his hand?) and the kunai count in each of the
+  inventory's three banks.
+- **Not known yet:** whether D-pad up heals and RB throws when the mod sends them; how the
+  game's wheel picks the kunai; whether the places are where the player reaches; what is
+  seen in the hand (nothing is drawn yet). Steps in `docs/TORSO-GADGETS.md` §8.
+
 ### Finishers that did not happen (after bout 22, not tested in the headset)
 
 - **No X for the game's finisher while LB is down** (`GameMove.h` `GuardStopsX`): the game

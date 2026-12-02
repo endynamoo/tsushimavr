@@ -352,6 +352,9 @@ Steps for the next test (expected lines):
 
 ## 5. Ghost tools and traversal
 
+Taking the tools and the healing gourd from places on Jin's body with the grips, and
+throwing or drinking them: [TORSO-GADGETS.md](TORSO-GADGETS.md).
+
 - **Kunai**: physical throw; arc and spin; sticks where it lands.
 - **Smoke bomb**: throw to ground; radius from impact; wind affects drift.
 - **Grappling hook**: aim and throw with the off-hand; reel with a pull gesture; the

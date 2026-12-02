@@ -4,6 +4,7 @@
 
 #include "game/BowGrips.h"
 #include "game/CameraMath.h"
+#include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
 #include "xr/RideSteer.h"
 #include "xr/SwordButtons.h"
@@ -58,6 +59,15 @@ vrbow::DrawOutput BowDraw(uint64_t* tick);
 void SetBowGrips(const bowgrips::Config& config);
 bowgrips::Config BowGripConfig();
 void SetBowReach(const bowgrips::Reaches& reach);
+// Gadgets taken from places on Jin's body (torso_gadgets.txt, game/TorsoGadgets.h): their
+// settings, from the settings loop, and how far each hand is from each place, from the pose
+// (they count for 0.2 s).
+void SetGadgets(const torsogadgets::Config& config);
+torsogadgets::Config GadgetConfig();
+void SetGadgetReach(const torsogadgets::Reaches& reach);
+// The last press made for a gadget (a heal, or RB for a throw): when (GetTickCount64, 0
+// never) and for what.
+uint64_t GadgetPress(torsogadgets::Item* item);
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);

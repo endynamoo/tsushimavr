@@ -175,6 +175,13 @@ uint64_t g_bowReachTick = 0;
 std::atomic<uint64_t> g_bowGripTick{0};  // while the left grip holds the bow
 std::atomic<float> g_bowSteer[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_bowSteerTick{0};
+// Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h).
+std::mutex g_gadgetMutex;
+torsogadgets::Config g_gadgetConfig;  // under g_gadgetMutex, as the two below
+torsogadgets::Reaches g_gadgetReach;
+uint64_t g_gadgetReachTick = 0;
+std::atomic<uint64_t> g_gadgetPressTick{0};
+std::atomic<int> g_gadgetPressItem{static_cast<int>(torsogadgets::Item::None)};
 bool TrainingMode();
 bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
@@ -879,6 +886,159 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
     }
 }
 
+// Gadgets taken from places on Jin's body with the grips (TorsoGadgets.h,
+// torso_gadgets.txt): the gourd drunk at the mouth presses the game's heal, a kunai thrown
+// presses RB. After the sword and the bow, which come first. `grips` are the player's own.
+void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
+    namespace tg = torsogadgets;
+    static tg::Gadgets machine;
+    static bool wasOn = false;
+    static bool wasRB = false;
+    static uint64_t gulp[2] = {};
+    const uint64_t now = GetTickCount64();
+    tg::Config config;
+    tg::Input in;
+    {
+        std::lock_guard lock(g_gadgetMutex);
+        config = g_gadgetConfig;
+        if (g_gadgetReachTick != 0 && now - g_gadgetReachTick <= 200) {
+            in.reach = g_gadgetReach;
+        }
+    }
+    if (!config.on) {
+        if (wasOn) {
+            machine = tg::Gadgets();
+            wasRB = false;
+        }
+        wasOn = false;
+        return;
+    }
+    wasOn = true;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        if (g_vrBowConfig.on && g_vrBowConfig.grips && g_bowReachTick != 0 &&
+            now - g_bowReachTick <= 200) {
+            in.bowPlace[0] = g_bowReach.bow.in;
+            in.bowPlace[1] = g_bowReach.quiver.in;
+        }
+    }
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    in.bowHeld = bowTick != 0 && now - bowTick <= 200;
+    for (int side = 0; side < 2; ++side) {
+        in.reach.busy[side] = in.reach.busy[side] || (sword.known && sword.inReach[side]);
+        in.hand[side].grip = grips[side];
+        float q[4];
+        in.hand[side].tracked = g_handPoseValid[side].load(std::memory_order_relaxed) &&
+                                HandPose(side, in.hand[side].position, q);
+    }
+    float head[3], headQ[4];
+    if (HeadPose(head, headQ)) {
+        in.mouthKnown = true;
+        tg::MouthPoint(head, headQ, in.mouth);
+        const float forward[3] = {0.0f, 0.0f, -1.0f};
+        tg::Rotate(headQ, forward, in.viewForward);
+    }
+    in.now = now;
+    const tg::Output out = machine.Update(config, in);
+
+    if (out.hand[0].take) {
+        pad->leftShoulder = false;
+    }
+    if (out.hand[1].take) {
+        pad->rightShoulder = false;
+    }
+    if (out.rb) {
+        pad->rightShoulder = true;
+    }
+    if (out.heal) {
+        switch (config.heal) {
+            case tg::HealButton::Up: pad->dpadUp = true; break;
+            case tg::HealButton::Down: pad->dpadDown = true; break;
+            case tg::HealButton::Left: pad->dpadLeft = true; break;
+            case tg::HealButton::Right: pad->dpadRight = true; break;
+        }
+    }
+    if (out.rb != wasRB) {
+        Log("gadgets: RB %s", out.rb ? "down for the throw" : "up");
+        wasRB = out.rb;
+    }
+
+    for (int side = 0; side < 2; ++side) {
+        const tg::HandOutput& hand = out.hand[side];
+        const char* grip = side == 0 ? "LG" : "RG";
+        const int index = static_cast<int>(hand.item);
+        const char* where = index >= 0 && index < tg::kItems ? tg::kPlaces[index].where : "";
+        switch (hand.event) {
+            case tg::Event::Near:
+                Log("gadgets: %s near the %s (%.0f cm from its place %s)", grip,
+                    tg::Noun(hand.item), hand.distance, where);
+                PulseHand(side, 0.15f, 12000000);
+                break;
+            case tg::Event::Took:
+                Log("gadgets: %s took the %s (%.0f cm from its place %s); the grip does not "
+                    "reach the game while it is held",
+                    grip, tg::Noun(hand.item), hand.distance, where);
+                PulseHand(side, 0.55f, 35000000);
+                break;
+            case tg::Event::Dry:
+                Log("gadgets: %s at the %s: none left (dry)", grip, tg::Noun(hand.item));
+                PulseHand(side, 0.25f, 150000000);
+                break;
+            case tg::Event::AtMouth:
+                Log("gadgets: %s brought the gourd to the mouth (%.0f cm): drinking for %.1f s",
+                    grip, hand.mouth, config.drinkSeconds);
+                gulp[side] = now;
+                break;
+            case tg::Event::LeftMouth:
+                Log("gadgets: %s took the gourd from the mouth %.0f%% through the drink: no "
+                    "heal",
+                    grip, hand.drink * 100.0f);
+                break;
+            case tg::Event::Drank:
+                if (hand.pressed) {
+                    Log("gadgets: drank: heal pressed (%s for %llu ms)",
+                        tg::HealButtonName(config.heal),
+                        static_cast<unsigned long long>(config.healMs));
+                    g_gadgetPressItem.store(index, std::memory_order_relaxed);
+                    g_gadgetPressTick.store(now, std::memory_order_release);
+                    PulseHand(side, 0.8f, 60000000);
+                } else {
+                    Log("gadgets: drank, but %llu ms after the last heal (at least %llu): not "
+                        "pressed",
+                        static_cast<unsigned long long>(hand.sinceHeal),
+                        static_cast<unsigned long long>(config.healGapMs));
+                    PulseHand(side, 0.25f, 30000000);
+                }
+                break;
+            case tg::Event::Thrown:
+                Log("gadgets: %s thrown at %.1f m/s by %s, %.0f deg right of the view and %.0f "
+                    "up: RB pressed (the game throws the tool it has selected)",
+                    tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up);
+                g_gadgetPressItem.store(index, std::memory_order_relaxed);
+                g_gadgetPressTick.store(now, std::memory_order_release);
+                PulseHand(side, 0.6f, 30000000);
+                break;
+            case tg::Event::PutBack:
+                if (hand.item == tg::Item::Gourd) {
+                    Log("gadgets: %s let go of the gourd: put back", grip);
+                } else {
+                    Log("gadgets: %s let go of the %s at %.1f m/s (%.1f throws): put back", grip,
+                        tg::Noun(hand.item), hand.speed, config.throwSpeed);
+                }
+                PulseHand(side, 0.2f, 15000000);
+                break;
+            case tg::Event::None:
+                break;
+        }
+        // Gulps while it is drunk.
+        if (hand.held == tg::Item::Gourd && hand.drink > 0.0f && hand.drink < 1.0f &&
+            now - gulp[side] >= 160) {
+            gulp[side] = now;
+            PulseHand(side, 0.2f, 15000000);
+        }
+    }
+}
+
 void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
@@ -1116,6 +1276,7 @@ void PollActions(XrTime time) {
     }
     lastSword = sword;
     PlayBow(&pad, right.x, right.y, grips);
+    PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
     BuzzHands();  // after the sword's pulses, which keep it waiting
     input::Update(pad);
 
@@ -3250,6 +3411,28 @@ void SetBowReach(const bowgrips::Reaches& reach) {
     std::lock_guard lock(g_vrBowMutex);
     g_bowReach = reach;
     g_bowReachTick = GetTickCount64();
+}
+
+void SetGadgets(const torsogadgets::Config& config) {
+    std::lock_guard lock(g_gadgetMutex);
+    g_gadgetConfig = config;
+}
+
+torsogadgets::Config GadgetConfig() {
+    std::lock_guard lock(g_gadgetMutex);
+    return g_gadgetConfig;
+}
+
+void SetGadgetReach(const torsogadgets::Reaches& reach) {
+    std::lock_guard lock(g_gadgetMutex);
+    g_gadgetReach = reach;
+    g_gadgetReachTick = GetTickCount64();
+}
+
+uint64_t GadgetPress(torsogadgets::Item* item) {
+    const uint64_t tick = g_gadgetPressTick.load(std::memory_order_acquire);
+    *item = static_cast<torsogadgets::Item>(g_gadgetPressItem.load(std::memory_order_relaxed));
+    return tick;
 }
 
 void SetBowSteer(float x, float y) {
