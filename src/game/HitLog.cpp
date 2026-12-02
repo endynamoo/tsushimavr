@@ -137,10 +137,10 @@ void OnDamage(safetyhook::Context& ctx) {
     if (g_stateOn.load(std::memory_order_relaxed)) {
         uint32_t f = 0;
         uintptr_t by = 0;
-        static std::atomic<int> routes{0};
-        if (Read(hit + 0x90, &f, 4) && !(f & 0x10000000) && Read(hit + 0x48, &by, 8) &&
+        static std::atomic<int> routes{0}, ours{0};
+        if (Read(hit + 0x90, &f, 4) && Read(hit + 0x48, &by, 8) &&
             VtableOf(by) == kHeroVtable && VtableOf(target) == kEnemyVtable &&
-            routes.fetch_add(1) < 4) {
+            ((f & 0x10000000) ? ours.fetch_add(1) < 3 : routes.fetch_add(1) < 4)) {
             char text[600];
             size_t used = 0;
             int found = 0;
@@ -153,7 +153,8 @@ void OnDamage(safetyhook::Context& ctx) {
                     ++found;
                 }
             }
-            Log("meleeroute: Jin's game hit (flags %08X) on %llX:%s", f,
+            Log("meleeroute: %s hit (flags %08X) on %llX:%s",
+                (f & 0x10000000) ? "the mod's" : "Jin's game", f,
                 static_cast<unsigned long long>(target), text);
         }
     }
