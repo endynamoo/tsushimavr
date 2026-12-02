@@ -104,8 +104,9 @@ Not tested in the game yet: both are off unless their file is in the game folder
   (`+0x1489E00`) is 0.1 for about 1 s after a real perfect parry or perfect dodge. A swing
   in it, if it began within 0.4 s of an LB or B press, presses X for the game's counter or
   dash strike, once; enemies' weapons and shields do not stop swings in any slow motion.
-  Killing swings elsewhere are plain hits: X there was a normal attack that often missed.
-  The mod's own grade of a parry is no longer trusted for this.
+  A killing swing elsewhere still presses X for the game's finisher, and its own hit is
+  made if that has not landed in 0.45 s. The mod's own grade of a parry is no longer
+  trusted for this. The log shows the time scale as it changes.
 - **Spears in parries**: an enemy weapon meets the blade along its whole length, from its
   box, not only the first 100 cm, so a spear's point is seen coming.
 - **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does a weapon's own damage

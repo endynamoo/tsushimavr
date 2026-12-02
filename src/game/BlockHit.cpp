@@ -520,6 +520,22 @@ void UpdateSlowMotion() {
     const ULONGLONG now = GetTickCount64();
     std::lock_guard guard(g_slowLock);
     const bool was = g_slow.slow();
+    // What the time scale does, to check the read: each change of more than 0.05, at most
+    // 4 times a second, and once if it can not be read.
+    static float logged = 1.0f;
+    static ULONGLONG loggedTick = 0;
+    static bool unreadLogged = false;
+    if (!known && !unreadLogged) {
+        unreadLogged = true;
+        Log("slow motion: the game's time scale can not be read");
+    } else if (known && std::isfinite(scale) && std::fabs(scale - logged) > 0.05f &&
+               now - loggedTick >= 250) {
+        Log("slow motion: the game's time scale is %.2f (LB or B %lld ms ago)", scale,
+            input::LastGuardPress() ? static_cast<long long>(now - input::LastGuardPress())
+                                    : -1LL);
+        logged = scale;
+        loggedTick = now;
+    }
     g_scaleKnown = known;
     if (g_slow.Update(known ? scale : NAN, now, input::LastGuardPress())) {
         Log("slow motion: the game's own, %llu ms after LB or B (a perfect parry or dodge): "

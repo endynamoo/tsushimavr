@@ -321,7 +321,7 @@ constexpr ULONGLONG kFinisherAfterMs = 400;
 // The game's attack lands by then, or the player's hit is made. Its finisher landed 250 ms
 // after X; one at 16 health had not landed by 450 ms (2026-12-02). Its counter, a dash,
 // takes longer.
-constexpr ULONGLONG kFinisherLandMs = 900;
+constexpr ULONGLONG kFinisherLandMs = 450;
 constexpr ULONGLONG kCounterLandMs = 800;
 std::atomic<ULONGLONG> g_finishLandMs{kFinisherLandMs};
 constexpr ULONGLONG kFinisherStrikeMs = 700;  // after it lands, the rest of its move
@@ -629,12 +629,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // strike), or when the swing would kill (its finisher), the swing is the game's own
     // attack instead; the game takes Jin's body for it (NativeFinisher.h). If it has not
     // landed in a moment, this hit is made after all, so the enemy does not walk away.
-    // Only in the game's own slow motion after a perfect parry or dodge: there its attack
-    // is a counter or a dash strike, and a killing one its finisher. Elsewhere X was a
-    // plain attack that often missed, even at 9 health (2026-12-02), so the swing hits.
+    // In the game's own slow motion after a perfect parry or dodge its attack is a counter
+    // or a dash strike. A swing that the game's own attack would kill is also its attack,
+    // for its finisher: it plays one only on an enemy it has staggered, so X may only be
+    // an attack that misses, and then the swing's own hit is made soon (kFinisherLandMs).
     const bool counter = blockhit::CounterWindow();
     const bool gameKills = !(g_before > plain);
-    if (g_finishers.load(std::memory_order_relaxed) && counter) {
+    if (g_finishers.load(std::memory_order_relaxed) && (counter || gameKills)) {
         input::PressAttack(kFinisherPressMs);
         g_pendingHit = hit;
         g_finishHealth.store(g_before, std::memory_order_relaxed);
@@ -648,7 +649,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             blockhit::CounterUsed();
         }
         Log("finisher: swing %u %s: X for the game's own on %llX", g_swingNumber,
-            gameKills ? "in the game's slow motion, and would kill" : "in the game's slow motion",
+            counter ? (gameKills ? "in the game's slow motion, and would kill"
+                                 : "in the game's slow motion")
+                    : "would kill",
             static_cast<unsigned long long>(target));
         xr::HitPulse(1.0f);
         return true;
