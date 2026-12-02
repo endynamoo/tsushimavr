@@ -1226,8 +1226,14 @@ void PollActions(XrTime time) {
         const bool riding = rideTick != 0 && GetTickCount64() - rideTick <= 200;
         const float speed = g_rideSpeed.load(std::memory_order_relaxed);
         const HorseBack::Mode before = horseBack.mode();
+        static uint64_t lastClick = 0;
+        const uint64_t clickNow = GetTickCount64();
+        if (pad.leftThumb) {
+            lastClick = clickNow;
+        }
+        const bool galloping = lastClick != 0 && clickNow - lastClick <= 500;
         const HorseBack::Output horse =
-            horseBack.Update(riding, speed, pad.leftStickX, pad.leftStickY, dt);
+            horseBack.Update(riding, speed, pad.leftStickX, pad.leftStickY, dt, galloping);
         if (horseBack.mode() != before) {
             Log("horse: %s (stick %.2f,%.2f -> %.2f,%.2f, %.0f cm/s)",
                 horseBack.mode() == HorseBack::Mode::Stopping  ? "STOPPING"

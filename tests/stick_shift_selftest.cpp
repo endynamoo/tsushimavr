@@ -50,7 +50,24 @@ struct Player {
 
 }  // namespace
 
+// Bout 28: a gallop click tilted the stick back (-0.35, -0.79) and the horse stopped.
+void TestGallopClick() {
+    using tsv::xr::HorseBack;
+    HorseBack back;
+    const float dt = 1.0f / 72.0f;
+    back.Update(true, 800.0f, 0.0f, 1.0f, dt);
+    HorseBack::Output out = back.Update(true, 800.0f, -0.35f, -0.79f, dt, true);
+    Check("gallop click: not a pull", back.mode() == HorseBack::Mode::Off && out.y < -0.5f);
+    out = back.Update(true, 800.0f, -0.35f, -0.79f, dt, false);
+    Check("gallop click: still held back after it, not a pull until let go",
+          back.mode() == HorseBack::Mode::Off);
+    back.Update(true, 800.0f, 0.0f, 0.0f, dt);
+    back.Update(true, 800.0f, 0.0f, -1.0f, dt);
+    Check("a real pull after letting go still stops", back.mode() == HorseBack::Mode::Stopping);
+}
+
 int main() {
+    TestGallopClick();
     {
         Player p;
         p.Run(500, false, 0.0f, 1.0f);

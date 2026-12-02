@@ -6,6 +6,15 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 28
+
+- **The gallop no longer stops the horse**: clicking the left stick for the gallop tilts a
+  Touch stick, and in bout 28 one click 24 degrees off straight back was taken for "pull
+  back to stop", so the stick was cut and the horse stood still. A click, and half a
+  second after it, is never a pull now, and the next pull needs the stick let go first.
+- Bout 28 confirmed: the finisher view is clean with the arms hidden near the eye; the
+  horse call on D-pad left works; no slowdown.
+
 ### After bout 27
 
 - **The view during the game's moves**: in finishers and counters on foot, the parts of
