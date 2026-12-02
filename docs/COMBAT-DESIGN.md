@@ -130,6 +130,51 @@ Design rules:
   the bone it strikes. If the game's projectile must be used, override spawn direction
   and speed at the muzzle/aim hook.
 
+### As built for the alpha (`vr_bow.txt`, `VrBow.h`), not tested in the game yet
+
+The game's own bow, arrows and damage. The left trigger raises the bow (the game's LT).
+The right trigger near the left hand (20 cm) nocks, pulling past 28 cm holds RT (the
+game's draw), 60 cm is full, and letting go of the trigger lets go of RT (the shot). While
+drawn, the right stick turns the game's camera until its middle looks through the point
+20 m ahead on the line from the right hand through the left. That assumes the game aims
+along its own camera, behind Jin; the VR view does not follow that camera. Whether it does
+is the first thing to test. The bow's model is not moved yet: the log lists what Jin
+carries, to find it.
+
+Steps for the first test:
+
+1. Put `vr_bow.txt` in the game folder (empty), or tick "VR archery" on the launcher's
+   Combat tab. Expect `bow: vr_bow.txt ON: steer the camera yes, through 20 m ahead, ...`.
+   In the game's settings, turn off any aim assist for the bow, and leave "invert" off.
+2. **The draw** (anywhere): hold the left trigger. Expect `bow: raised (LT)`, a list
+   `bow: carried (raised): ...` with one `bow:   thing ...` line each, and 1.5 s later
+   `bow: the game's FOV ... when raised, ... now` and the list again. Bring the right hand
+   to the left and press the right trigger: `bow: nocked`, a tick in the right hand. Pull
+   back: `bow: drawing, RT down at ... cm` (Jin should draw), then `bow: full draw` and a
+   click in both. Let go: `bow: LOOSE ...`, `bow: RT up after ... ms`, and Jin should shoot.
+   A press with the right hand far from the left: `bow: right trigger ... cm from the bow
+   hand: not nocked`, and nothing in the game.
+3. **Where arrows go, without steering**: write `0` in `vr_bow.txt`. Face a clear mark 15
+   to 30 m away (a tree, a wall). Look at the mark, but point the bow about 30 degrees to
+   its right, draw for a second and shoot. Note where the arrow lands: at the mark (where
+   the head looks), where the bow points, or elsewhere.
+4. **With steering**: empty `vr_bow.txt` again. The same: look at the mark, point the bow
+   30 degrees to its right, hold the draw a second, shoot. Then point the bow at the mark
+   while looking away from it, and shoot. Then high and low. In the `bow: drawing` lines,
+   `off=` (degrees from the aim, side/up) should fall below 1 within about a second, with
+   `stick=` non-zero while it moves. The view must not turn by itself during a draw.
+   `bow: the camera turned the wrong way for the pitch` means the game's pitch is the
+   other way round: write `1 20 12 1` and repeat.
+5. Report where the arrows landed in 3 and 4, whether the view moved by itself, how Jin's
+   arms and bow looked, and send the log.
+
+Reading it: arrows along the bow in step 4 confirm that the game aims along its camera.
+Arrows where the head looks in both 3 and 4 mean that it aims along the view the mod gives
+it, and the camera cannot be used; that needs a different approach (not built). The game's
+own crosshair is drawn in the middle of the image, where the head looks, so it can be
+ignored. The `thing` lines that change between the two lists, or whose joint is near the
+left hand, are the bow's.
+
 ## 5. Ghost tools and traversal
 
 - **Kunai**: physical throw; arc and spin; sticks where it lands.

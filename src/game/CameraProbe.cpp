@@ -67,6 +67,7 @@
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
 #include "game/TouchBuzz.h"
+#include "game/VrBow.h"
 #include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
@@ -4287,6 +4288,158 @@ void FollowSteps(bool onHero, const float lean[3], const float centre[16],
     }
 }
 
+// vr_bow.txt: what Jin carries, when the bow comes up and 1.5 s later, to find the bow's
+// object and the joint it hangs on (to put it in the left hand, as the sword is put in the
+// right). Only read. Each of his things: its type, the joint at +0xF0 (as for the carried
+// sword), and its place (+0x150 is its matrix); and the drawn slot +0x2B8 and +0x2A0.
+void LogCarried(const char* when) {
+    constexpr uintptr_t kHolder = 0x9C8, kItems = 0x40, kItemCount = 0x48;
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, holder = 0, items = 0, drawn = 0;
+    int32_t count = 0, changes = 0;
+    if (!pawn || !ReadPointer(pawn, &vtable) || vtable != g_mainImageBase + kHeroVtable ||
+        !ReadPointer(pawn + kHolder, &holder) || !holder ||
+        !ReadPointer(holder + kItems, &items) || !ReadBytes(holder + kItemCount, &count, 4) ||
+        count <= 0 || count > 64) {
+        Log("bow: carried (%s): Jin's things cannot be read", when);
+        return;
+    }
+    ReadPointer(holder + 0x2B8, &drawn);
+    ReadBytes(holder + 0x2A0, &changes, 4);
+    Log("bow: carried (%s): %d things, drawn slot %llX, +0x2A0=%d", when, count,
+        static_cast<unsigned long long>(drawn), changes);
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0, itemVtable = 0, data = 0;
+        int32_t type = -1;
+        uint32_t joint = 0;
+        float place[3] = {};
+        if (!ReadPointer(items + i * sizeof(uintptr_t), &item) || !item ||
+            !ReadPointer(item, &itemVtable)) {
+            continue;
+        }
+        if (ReadPointer(item + 0x28, &data) && data) {
+            ReadBytes(data + 0x330, &type, 4);
+        }
+        ReadBytes(item + 0xF0, &joint, 4);
+        ReadFloats(item + 0x150 + 0x30, place, 3);
+        Log("bow:   thing %d at %llX vtable +0x%llX type %d joint %u at (%.0f, %.0f, %.0f)", i,
+            static_cast<unsigned long long>(item),
+            static_cast<unsigned long long>(itemVtable - g_mainImageBase), type, joint,
+            place[0], place[1], place[2]);
+    }
+}
+
+// VR archery (vr_bow.txt, VrBow.h). While the bow is drawn, the right stick turns the game
+// camera until its middle is on the arrow's line (from the right hand through the left),
+// `aimDistance` ahead of the bow: the game is expected to aim along its own camera, behind
+// Jin. The VR view does not follow that camera unless the player turns (ViewHeading), so the
+// view stays. `base` is the game camera, `eye` where the recentred head is in the world,
+// `turn` the XR stage's heading in it. 4 log lines a second while nocked or drawn, 1 while
+// only raised.
+void AimBow(const float base[16], const float eye[3], const cameramath::Recenter& origin,
+            float turn, float gaze, float jinFront, uint64_t now) {
+    static std::mutex mutex;
+    static vrbow::AimSmooth smooth;
+    static vrbow::Steer steer;
+    static vrbow::Stage lastStage = vrbow::Stage::Idle;
+    static LARGE_INTEGER last{};
+    static uint64_t logTick = 0, raisedTick = 0;
+    static bool laterLogged = true;
+    static float fovRaised = 0.0f;
+    std::lock_guard lock(mutex);
+    const vrbow::Config config = xr::BowConfig();
+    uint64_t tick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&tick);
+    const vrbow::Stage stage =
+        config.on && tick != 0 && now - tick <= 100 ? draw.stage : vrbow::Stage::Idle;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    const float fov = g_nativeFov.load(std::memory_order_relaxed);
+    const bool drawn = stage == vrbow::Stage::Drawing || stage == vrbow::Stage::Full;
+    const bool wasDrawn = lastStage == vrbow::Stage::Drawing || lastStage == vrbow::Stage::Full;
+
+    if (stage != vrbow::Stage::Idle && lastStage == vrbow::Stage::Idle) {
+        raisedTick = now;
+        laterLogged = false;
+        fovRaised = fov;
+        LogCarried("raised");
+    }
+    if (!laterLogged && now - raisedTick >= 1500) {
+        laterLogged = true;
+        if (stage != vrbow::Stage::Idle) {
+            Log("bow: the game's FOV %.3f when raised, %.3f now (a change is its aim zoom)",
+                fovRaised, fov);
+            LogCarried("1.5 s later");
+        }
+    }
+    if (stage == vrbow::Stage::Idle) {
+        smooth.Reset();
+        steer.Reset();
+        lastStage = stage;
+        return;
+    }
+
+    const float cameraHeading = cameramath::Heading(base, base + 8);
+    const float cameraPitch = std::asin(std::fmax(-1.0f, std::fmin(1.0f, base[2])));
+    float hands[2][3]{}, q[4];
+    bool tracked = true;
+    for (int side = 0; side < 2; ++side) {
+        const uint64_t handTick = xr::HandPoseTickMs(side);
+        float onStage[3];
+        if (handTick == 0 || now - handTick > 100 || !xr::HandPose(side, onStage, q)) {
+            tracked = false;
+            continue;
+        }
+        vrbow::StageToWorld(onStage, origin.position, turn, eye, hands[side]);
+    }
+    float dir[3] = {}, want[3] = {};
+    const bool line = tracked && vrbow::ArrowLine(hands[0], hands[1], dir) &&
+                      vrbow::AimFrom(base + 12, hands[0], dir, config.aimDistance, want);
+    float arrowHeading = 0.0f, arrowPitch = 0.0f, wantHeading = 0.0f, wantPitch = 0.0f;
+    if (line) {
+        vrbow::Angles(dir, &arrowHeading, &arrowPitch);
+        vrbow::Angles(want, &wantHeading, &wantPitch);
+        smooth.Update(wantHeading, wantPitch, dt);
+    }
+    const float offHeading = cameramath::WrapRadians(smooth.heading() - cameraHeading);
+    const float offPitch = smooth.pitch() - cameraPitch;
+    vrbow::Steer::Output stick;
+    if (drawn && line) {
+        stick = steer.Update(config, offHeading, offPitch, cameraHeading, cameraPitch, dt);
+        xr::SetBowSteer(stick.x, stick.y);
+        for (int axis = 0; axis < 2; ++axis) {
+            if (stick.stoppedNow[axis]) {
+                Log("bow: the camera turned the wrong way for the %s: it is not steered until "
+                    "the next draw%s", axis == 0 ? "heading" : "pitch",
+                    axis == 1 ? " (vr_bow.txt's 4th number turns the pitch the other way)" : "");
+            }
+        }
+    }
+    if (wasDrawn && !drawn) {
+        Log("bow: loosed or let down with the camera %.1f deg to the side and %.1f up from the "
+            "aim; a full stick turned it %.0f and %.0f deg/s",
+            offHeading / vrbow::kDegree, offPitch / vrbow::kDegree, steer.Rate(0),
+            steer.Rate(1));
+        steer.Reset();
+    }
+    const uint64_t every = stage == vrbow::Stage::Ready ? 1000 : 250;
+    if (now - logTick >= every || stage != lastStage) {
+        logTick = now;
+        constexpr float r = 1.0f / vrbow::kDegree;
+        Log("bow: %s draw=%.0fcm tension=%.2f%s arrow=%.1f/%.1f want=%.1f/%.1f "
+            "camera=%.1f/%.1f off=%.1f/%.1f stick=%.2f,%.2f%s view=%.1f jin=%.1f fov=%.3f",
+            vrbow::StageName(stage), draw.apart * 100.0f, draw.tension,
+            tracked ? "" : " UNTRACKED", arrowHeading * r, arrowPitch * r, wantHeading * r,
+            wantPitch * r, cameraHeading * r, cameraPitch * r, offHeading * r, offPitch * r,
+            stick.x, stick.y, config.steer ? "" : " (steer off)", gaze * r, jinFront * r, fov);
+    }
+    lastStage = stage;
+}
+
 void OnSetPose(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     uintptr_t returnAddress = 0;
@@ -4365,6 +4518,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     float viewAspect = 0.0f;
     bool onHero = false;
     float heroRoot[3]{};
+    float jinFront = NAN;  // the way Jin faces, for the bow's log
     cameramath::HeadSample head;
     if (xr::ImmersiveWanted() && !g_cutsceneHold.load(std::memory_order_relaxed) &&
         xr::LatestHead(&head) && ReadFloats(view + 0x680, tangents, 2) &&
@@ -4383,6 +4537,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             PrepareHeadJoints();
             onHero = ReadHero(view, liveRoot, root, headBone, &front);
             if (onHero) {
+                jinFront = front;
                 for (int i = 0; i < 3; ++i) {
                     heroRoot[i] = liveRoot[i];
                 }
@@ -4545,8 +4700,11 @@ void OnSetPose(SafetyHookContext& ctx) {
                 frame.recenter[i] = origin.position[i];
                 frame.lean[i] = lean[i];
             }
-            std::lock_guard lock(g_handMutex);
-            g_handFrame = frame;
+            {
+                std::lock_guard lock(g_handMutex);
+                g_handFrame = frame;
+            }
+            AimBow(base, eye + 12, origin, facing - origin.yaw, gaze, jinFront, now);
         }
         LARGE_INTEGER cameraTime{};
         QueryPerformanceCounter(&cameraTime);
@@ -6593,6 +6751,35 @@ void ControlThread() {
             }
             blockhit::SetRecoil(on, strength, settle);
             hitlog::WatchBlocks(on);
+        }
+        // vr_bow.txt: VR archery (VrBow.h). "<steer 0/1> <aim distance m> <full stick
+        // degrees> <invert pitch 0/1>", all optional.
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"vr_bow.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            float numbers[4] = {};
+            int count = 0;
+            if (exists) {
+                std::ifstream file(g_dir + L"vr_bow.txt");
+                while (count < 4 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            const vrbow::Config bow = vrbow::Parse(exists, numbers, count);
+            const vrbow::Config was = xr::BowConfig();
+            if (bow.on != was.on || bow.steer != was.steer ||
+                bow.aimDistance != was.aimDistance || bow.fullStick != was.fullStick ||
+                bow.invertPitch != was.invertPitch) {
+                if (bow.on) {
+                    Log("bow: vr_bow.txt ON: steer the camera %s, through %.0f m ahead, full "
+                        "stick at %.0f deg off, pitch %s",
+                        bow.steer ? "yes" : "NO (only logs)", bow.aimDistance / 100.0f,
+                        bow.fullStick, bow.invertPitch ? "INVERTED" : "normal");
+                } else {
+                    Log("bow: vr_bow.txt off");
+                }
+            }
+            xr::SetBow(bow);
         }
         // game_parry.txt: the blade presses LB, and the game makes its own parry.
         blockhit::SetGameParry(GetFileAttributesW((g_dir + L"game_parry.txt").c_str()) !=

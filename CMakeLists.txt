@@ -496,6 +496,18 @@ set_target_properties(stick_shift_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for VR archery: the draw, the aim and the stick that turns the camera
+# (header only). Run:
+#   build\bin\vr_bow_selftest.exe
+add_executable(vr_bow_selftest tests/vr_bow_selftest.cpp)
+target_include_directories(vr_bow_selftest PRIVATE src)
+target_compile_options(vr_bow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(vr_bow_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # The launcher, TsushimaVR.exe: settings, the headset's runtime, VR or flat, the game's
 # graphics settings, and Steam. It is installed next to the game with the uninstall
 # script, which is copied here under its installed name.

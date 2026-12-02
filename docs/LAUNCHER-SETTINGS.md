@@ -126,6 +126,9 @@ setting:
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
 | More enemies attack at once: melee budget, archers, archers with melee | `more_attackers.txt` with "<melee> <archers> <together>" | off (3, 2, 1 when on) | 0 to 20, 0 to 6, 0 or 1; not tested in the game |
 | More enemies in the open world: how often, how many | `more_enemies.txt` with "<how often> <how many>" | off (4, 2 when on) | 1 to 20, 1 to 10; not tested in the game |
+| VR archery: the right hand nocks and draws the game's bow, and the camera aims along the hands | `vr_bow.txt` with "<steer 0/1> <aim distance m> <full stick degrees> <invert pitch 0/1>" | off (1, 20, 12, 0 when on) | 0 or 1, 2 to 200, 2 to 90, 0 or 1; not tested in the game |
+| How near the hands nock, where the draw starts and where it is full, and the least hold of RT | `nockRadius`, `drawStart`, `fullDraw` and `minHoldMs` in `VrBow.h` | 20, 28 and 60 cm, 0.18 s | not set yet |
+| How fast the aim follows the hands, and the least and the dead band of the stick | `AimSmooth` speed, `kLeast`, `kNear` and `kFar` in `VrBow.h` | 15 a second, 0.22, 0.4 to 1 degree | not set yet |
 | How much further (past the tip) and wider (to each side) the blade is for hits | `kLonger` and `kWider` in `BladeReach.h` | 90 and 20 cm | confirmed in the headset |
 | How fast the tip is when a swing starts and ends, and the blade where it hits | `kStart`, `kEnd` and `kTouch` in `Swing.h` | 300, 120 and 250 cm/s | confirmed in the headset, with the limits for cuts and thrusts |
 | Empty hands stop at Jin's body, each other, the hilt and the scabbard | `self_touch.txt` turns it on | off | on or off |

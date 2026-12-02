@@ -163,6 +163,14 @@ uint32_t g_frameCounter = 0;
 
 bool g_bowHeld = false;
 float g_bowMaxDraw = 0.0f;
+// VR archery (vr_bow.txt, VrBow.h).
+std::mutex g_vrBowMutex;
+vrbow::Config g_vrBowConfig;
+vrbow::DrawOutput g_vrBowDraw;
+uint64_t g_vrBowDrawTick = 0;
+std::atomic<bool> g_vrBowOn{false};
+std::atomic<float> g_bowSteer[2] = {0.0f, 0.0f};
+std::atomic<uint64_t> g_bowSteerTick{0};
 bool TrainingMode();
 bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
@@ -542,6 +550,115 @@ XrVector2f VectorState(XrAction action, XrPath hand) {
     return state.currentState;
 }
 
+// VR archery (vr_bow.txt, VrBow.h). After the sword, so the bow has the last word on RT and
+// the right stick. While the left trigger holds the bow up (the game's LT, as before), the
+// right trigger no longer reaches the game: it nocks and draws, and the mod holds RT for the
+// draw. While drawn, the right stick turns the game camera to the bow's line (the camera
+// hook works that out, AimBow), unless the player pushes the stick.
+void PlayBow(input::GamepadState* pad, float stickX, float stickY) {
+    static vrbow::Draw draw;
+    static bool wasRT = false;
+    static uint64_t rtTick = 0;
+    static bool wasOn = false;
+    vrbow::Config config;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        config = g_vrBowConfig;
+    }
+    const uint64_t now = GetTickCount64();
+    if (!config.on) {
+        if (wasOn) {
+            draw = vrbow::Draw();
+            wasRT = false;
+            std::lock_guard lock(g_vrBowMutex);
+            g_vrBowDraw = vrbow::DrawOutput();
+            g_vrBowDrawTick = 0;
+        }
+        wasOn = false;
+        return;
+    }
+    wasOn = true;
+    vrbow::DrawInput in;
+    in.bowUp = pad->leftTrigger > 0.3f;
+    float q[4];
+    in.tracked = g_handPoseValid[0].load(std::memory_order_relaxed) &&
+                 g_handPoseValid[1].load(std::memory_order_relaxed) &&
+                 HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
+    in.trigger = pad->rightTrigger;
+    in.now = now;
+    const vrbow::DrawOutput out = draw.Update(config, in);
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        g_vrBowDraw = out;
+        g_vrBowDrawTick = now;
+    }
+    if (out.stage != vrbow::Stage::Idle || out.holdRT) {
+        pad->rightTrigger = out.holdRT ? 1.0f : 0.0f;
+    }
+    const bool drawn = out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full;
+    const uint64_t steerTick = g_bowSteerTick.load(std::memory_order_acquire);
+    if (drawn && config.steer && steerTick != 0 && now - steerTick <= 150 &&
+        std::hypot(stickX, stickY) < 0.3f) {
+        pad->rightStickX = g_bowSteer[0].load(std::memory_order_relaxed);
+        pad->rightStickY = g_bowSteer[1].load(std::memory_order_relaxed);
+    }
+
+    const float cm = out.apart * 100.0f;
+    switch (out.event) {
+        case vrbow::Event::Raised:
+            Log("bow: raised (LT), hands %.0f cm apart%s", cm, in.tracked ? "" : ", NOT tracked");
+            break;
+        case vrbow::Event::Lowered:
+            Log("bow: lowered (LT let go)");
+            break;
+        case vrbow::Event::Nocked:
+            Log("bow: nocked, hands %.0f cm apart", cm);
+            PulseHand(1, 0.35f, 15000000);
+            break;
+        case vrbow::Event::Missed:
+            Log("bow: right trigger %.0f cm from the bow hand: not nocked (within %.0f cm "
+                "nocks)", cm, config.nockRadius * 100.0f);
+            break;
+        case vrbow::Event::Unnocked:
+            Log("bow: let go at %.0f cm, before the draw: no shot", cm);
+            break;
+        case vrbow::Event::Drawing:
+            Log("bow: drawing, RT down at %.0f cm", cm);
+            PulseHand(1, 0.25f, 10000000);
+            break;
+        case vrbow::Event::Full:
+            Log("bow: full draw at %.0f cm", cm);
+            PulseHand(1, 0.7f, 20000000);
+            PulseHand(0, 0.5f, 20000000);
+            break;
+        case vrbow::Event::Loose:
+            Log("bow: LOOSE at %.0f cm, tension %.2f (most), RT held %llu ms%s", cm, out.loosed,
+                static_cast<unsigned long long>(out.heldMs),
+                out.holdRT ? ", kept down to the least hold" : "");
+            PulseHand(1, 1.0f, 50000000);
+            PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
+            break;
+        case vrbow::Event::None:
+            break;
+    }
+    if (out.holdRT != wasRT) {
+        if (!out.holdRT) {
+            Log("bow: RT up after %llu ms", static_cast<unsigned long long>(now - rtTick));
+        }
+        rtTick = now;
+        wasRT = out.holdRT;
+    }
+    // The string's tension in both hands, under any pulse.
+    if (drawn && out.event == vrbow::Event::None) {
+        if (now >= g_pulseEnd[1]) {
+            Vibrate(1, 0.08f + 0.3f * out.tension, 30000000);
+        }
+        if (out.tension > 0.05f && now >= g_pulseEnd[0]) {
+            Vibrate(0, 0.15f * out.tension, 30000000);
+        }
+    }
+}
+
 void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
@@ -777,6 +894,7 @@ void PollActions(XrTime time) {
         }
     }
     lastSword = sword;
+    PlayBow(&pad, right.x, right.y);
     BuzzHands();  // after the sword's pulses, which keep it waiting
     input::Update(pad);
 
@@ -825,7 +943,11 @@ void PollActions(XrTime time) {
     float handPosition[3]{};
     float handOrientation[4]{};
     const float rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
-    if (rightTrigger > 0.5f && HandPose(0, handPosition, handOrientation) &&
+    // The old draw-and-release scaffold; with vr_bow.txt, PlayBow has the bow instead.
+    if (g_vrBowOn.load(std::memory_order_relaxed)) {
+        g_bowHeld = false;
+        g_bowMaxDraw = 0.0f;
+    } else if (rightTrigger > 0.5f && HandPose(0, handPosition, handOrientation) &&
         HandPose(1, handPosition, handOrientation)) {
         float bowPosition[3]{};
         float bowOrientation[4]{};
@@ -2867,6 +2989,29 @@ void Clash(blade::Guard guard, bool twoHands, float scale) {
 }
 
 void HitPulse(float strength) { g_hitPulse.store(strength, std::memory_order_relaxed); }
+
+void SetBow(const vrbow::Config& config) {
+    std::lock_guard lock(g_vrBowMutex);
+    g_vrBowConfig = config;
+    g_vrBowOn.store(config.on, std::memory_order_relaxed);
+}
+
+vrbow::Config BowConfig() {
+    std::lock_guard lock(g_vrBowMutex);
+    return g_vrBowConfig;
+}
+
+vrbow::DrawOutput BowDraw(uint64_t* tick) {
+    std::lock_guard lock(g_vrBowMutex);
+    *tick = g_vrBowDrawTick;
+    return g_vrBowDraw;
+}
+
+void SetBowSteer(float x, float y) {
+    g_bowSteer[0].store(x, std::memory_order_relaxed);
+    g_bowSteer[1].store(y, std::memory_order_relaxed);
+    g_bowSteerTick.store(GetTickCount64(), std::memory_order_release);
+}
 
 void TouchBuzz(int hand, float strength) {
     if (hand >= 0 && hand < 2) {

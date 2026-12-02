@@ -6,6 +6,41 @@ has releases.
 
 ## [Unreleased]
 
+### VR archery
+
+Not tested in the game yet: off unless `vr_bow.txt` is in the game folder.
+
+- **The hands draw the game's own bow** (`VrBow.h`). The left trigger raises it, as before
+  (the game's LT). Then the right trigger, pressed with the right hand within 20 cm of the
+  left, nocks; pulling back past 28 cm holds the game's RT, which draws; at 60 cm both hands
+  click; letting go of the right trigger lets go of RT, and the game shoots. RT stays down
+  for at least 0.18 s, so a quick shot still reaches the game. While the bow is up, the
+  right trigger never reaches the game by itself, and a press far from the bow does nothing.
+  Lowering the bow (LT) lets go of RT at once. The string's tension is felt in both
+  controllers, and the release as a snap.
+- **Aim along the hands, not the head**, the way VR mods aim in flat games (UEVR's
+  two-handed aim, the Cyberpunk 2077 VR port's muzzle ray): the arrow is the line from the
+  right hand through the left. While drawn, the right stick turns the game's camera until
+  its middle looks through the point on that line 20 m ahead of the bow (the camera is
+  behind Jin, so looking along the line itself would miss by its offset). The VR view does
+  not follow the game's camera unless the player turns, so nothing moves for the player.
+  The aim is smoothed as UEVR does (15 a second: 63% in 67 ms). The stick's push grows from
+  0.22 (past the game's dead zone) to full at 12 degrees off, and stops within 0.4 degrees.
+  If the camera turns the wrong way for 3 degrees (the game's invert setting), that axis
+  stops until the next draw and the log says so. The player's own push on the right stick
+  always wins.
+- **Not known yet, and logged for the first test**: whether the game aims its arrows along
+  its own camera (as expected) or along the view the mod gives it. Four `bow:` lines a
+  second while drawn give the arrow's line, the camera's aim, how far off it is, the stick,
+  the view, the way Jin faces and the game's FOV; the turn speed of a full stick is logged
+  after each shot. When the bow comes up and 1.5 s later, the log lists what Jin carries
+  (type, joint, place), to find the bow's object and joint, so that it can be put in the
+  left hand as the sword is put in the right. Until then, the arms follow the hands.
+- `vr_bow.txt`: `<steer 0/1> <aim distance m> <full stick degrees> <invert pitch 0/1>`, all
+  optional (1, 20, 12, 0). `0` alone keeps the draw and the logs without turning the
+  camera. With it, the old draw-and-release scaffold (`bow: release ...`) is off.
+  `vr_bow_selftest` (69 checks). Steps for the test are in COMBAT-DESIGN.md, section 4.
+
 ### Riding camera and steering
 
 - **One thing moves the view on the horse, as on foot.** The headset and the right stick
