@@ -1013,6 +1013,29 @@ the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
   guard [rec]: over bout 20, 3 of 6 stops by a weapon came in type 9 and 4 of 16 landed
   hits did too, and stops by a shield came with no move at all.
 
+### Looking for "he guards" by name (2026-12-02, after bout 26)
+
+All [static]. Leads for making enemies go into the game's own guard state.
+
+- The exe's enum names are one array of 3,919 string pointers at `+0x17A7C78`. Parsers
+  compare a string against a slice of it (`lea r14, start; lea rbp, end`, then a `strcmp`
+  loop). The slice from name 2183 to 2540 (358 names, parsed at `+0x8182F7`) holds the
+  animation actions (`ActionMelee`, `ActionReaction`, ...), behaviour tags (`Vulnerable`,
+  `Aggressive`, `Defensive`, `Iai`, `Primed`), then **`BlockNone`, `BlockLight`,
+  `BlockHeavy`, `BlockBoth`** (values 181 to 184 in that slice), then the
+  `<Weapon>Available` / `<Weapon>Equipped` flags, archetypes and hero states. So whether
+  he blocks light, heavy or both attacks looks like one of his behaviour tags.
+- Not it: `+0x8EADB0(person, id)` returns the float at `person + 0x43A8 + id*4` (a stats
+  array; the damage step reads ids 0xB5 to 0xB9 there, at `+0x8572EA`); those ids are
+  not the tag values above.
+- Also in the names: `AnyBlock` (with `AnyAttack`, `Damage`, `Break`, `Kill`, `Stun`), the
+  pad inputs `PressBlock` / `HoldBlock` / `ReleaseBlock` / `DownBlock` (the hero's), and
+  `InfiniteBlock` and `NoBlockOrParry`, which are loaded by code at `+0x830957` and
+  `+0x82D0EF`.
+- Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
+  (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
+  (`InfiniteBlock`).
+
 ## Enemies who attack (2026-12-02)
 
 All [static], from the pinned exe; nothing here has been seen in the game yet. Used by
