@@ -31,6 +31,13 @@ constexpr uintptr_t kMeleeTag = 0x870FC8;
 constexpr uint8_t kMeleeTagBytes[12] = {0x48, 0x83, 0xFA, 0xFF, 0x74, 0x09,
                                         0x48, 0x8D, 0x4F, 0x30, 0xE8, 0x59};
 constexpr uint32_t kEnemyVtable = 0x112DBC0;
+// +0x6A36A0(source, at): the game's only maker of blocked hits (a pooled hit, `Blocked` set
+// with the point, submitted). Bout 35: a gamepad attack an enemy blocked made no hit at the
+// damage step, so the block is decided before it; melee_tags.txt logs each call and caller.
+constexpr uintptr_t kBlockedMaker = 0x6A36A0;
+constexpr uint8_t kBlockedMakerBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x57,
+                                            0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B};
+safetyhook::MidHook g_blockedHook;
 // +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
 // enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
 constexpr uintptr_t kHasTag = 0x8E8330;
@@ -306,6 +313,25 @@ void WatchTags() {
     std::memcpy(last, now, sizeof(last));
 }
 
+void OnBlockedMaker(safetyhook::Context& ctx) {
+    if (!g_stateOn.load(std::memory_order_relaxed) || g_stateLines.load() > 400) {
+        return;
+    }
+    uintptr_t back = 0;
+    float at[3] = {};
+    Read(ctx.rsp, &back, 8);
+    Read(ctx.rdx, at, sizeof(at));
+    // The source's first pointers, to see whose it is.
+    uintptr_t p[4] = {};
+    Read(ctx.rcx, p, sizeof(p));
+    g_stateLines.fetch_add(1);
+    Log("blockedhit: from +0x%llX, source %llX (vt +0x%X; %llX %llX %llX), at (%.1f %.1f %.1f)",
+        static_cast<unsigned long long>(back >= g_base && back < g_end ? back - g_base : back),
+        static_cast<unsigned long long>(ctx.rcx), VtableOf(ctx.rcx),
+        static_cast<unsigned long long>(p[1]), static_cast<unsigned long long>(p[2]),
+        static_cast<unsigned long long>(p[3]), at[0], at[1], at[2]);
+}
+
 void Install(uintptr_t base) {
     g_base = base;
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -322,6 +348,12 @@ void Install(uintptr_t base) {
         g_stateHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kMeleeTag), &OnMeleeTag);
     }
     Log("meleetag: %s", g_stateHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
+    if (std::memcmp(reinterpret_cast<const void*>(base + kBlockedMaker), kBlockedMakerBytes,
+                    sizeof(kBlockedMakerBytes)) == 0) {
+        g_blockedHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kBlockedMaker),
+                                               &OnBlockedMaker);
+    }
+    Log("blockedhit: %s", g_blockedHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
@@ -333,6 +365,7 @@ void Remove() {
     g_on.store(false);
     g_stateOn.store(false);
     g_stateHook = {};
+    g_blockedHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);
