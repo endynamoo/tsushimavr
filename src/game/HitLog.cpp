@@ -132,6 +132,31 @@ void OnDamage(safetyhook::Context& ctx) {
             blockhit::BlockedOnJin(attacker);
         }
     }
+    // melee_tags.txt: the route of the game's own hits by Jin (not the mod's, which carry
+    // 0x10000000): the code addresses on the stack, the first few times.
+    if (g_stateOn.load(std::memory_order_relaxed)) {
+        uint32_t f = 0;
+        uintptr_t by = 0;
+        static std::atomic<int> routes{0};
+        if (Read(hit + 0x90, &f, 4) && !(f & 0x10000000) && Read(hit + 0x48, &by, 8) &&
+            VtableOf(by) == kHeroVtable && VtableOf(target) == kEnemyVtable &&
+            routes.fetch_add(1) < 4) {
+            char text[600];
+            size_t used = 0;
+            int found = 0;
+            text[0] = 0;
+            for (uintptr_t at = ctx.rsp; at < ctx.rsp + 0x1800 && found < 24; at += 8) {
+                uintptr_t v = 0;
+                if (Read(at, &v, 8) && v > g_base + 0x1000 && v < g_base + 0x1100000) {
+                    used += std::snprintf(text + used, sizeof(text) - used, " +%llX",
+                                          static_cast<unsigned long long>(v - g_base));
+                    ++found;
+                }
+            }
+            Log("meleeroute: Jin's game hit (flags %08X) on %llX:%s", f,
+                static_cast<unsigned long long>(target), text);
+        }
+    }
     if (!g_on.load(std::memory_order_relaxed) && !g_recording.load(std::memory_order_relaxed)) {
         return;
     }
