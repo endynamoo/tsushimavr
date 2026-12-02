@@ -497,7 +497,7 @@ DWORD WINAPI HashThread(LPVOID) {
         *text = L"Supported (" + Wide(modswitch::kPinnedLabel) + L")";
     else
         *text = L"not the one the mod supports (" + Wide(modswitch::kPinnedLabel) +
-                L"). VR may not work: play flat, or wait for an update.";
+                L"). The mod stays off, and the game is played flat, until an update.";
     PostMessageW(g_window, kHashed, 0, reinterpret_cast<LPARAM>(text));
     return 0;
 }

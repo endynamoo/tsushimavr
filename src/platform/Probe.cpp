@@ -1933,7 +1933,8 @@ void LoadConfig() {
     }
 }
 
-// flat_mode.txt was there at the start: nothing was hooked or started.
+// Nothing was hooked or started: flat_mode.txt was there, or the game is not the
+// supported build.
 bool g_flat = false;
 
 }  // namespace
@@ -1950,12 +1951,21 @@ bool Start() {
     }
 
     LoadConfig();
-    OpenCbvFile();
     LogEnvironment();
     Log("probe: starting");
 
-    // Exact-build gate: game-memory hooks are only installed on the pinned exe.
+    // Exact-build gate. On another build, the mod stays off as in flat mode: its offsets
+    // would point into the wrong objects. unsupported_build.txt is for developers who
+    // check a new build: then only the game-memory hooks are left out, as before.
     const bool buildSupported = build::Check();
+    if (!buildSupported &&
+        GetFileAttributesW((g_dir + L"unsupported_build.txt").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        g_flat = true;
+        Log("probe: not the supported build (%s): the mod stays off, and the game is played flat",
+            build::PinnedLabel());
+        return true;
+    }
+    OpenCbvFile();
 
     HMODULE systemD3D12 = LoadLibraryExW(L"C:\\Windows\\System32\\d3d12.dll", nullptr,
                                         LOAD_LIBRARY_SEARCH_SYSTEM32);
