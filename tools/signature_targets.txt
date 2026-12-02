@@ -1,0 +1,100 @@
+# Every game offset the mod uses or names, for tools/make_signatures.py.
+# Build v1053.9.0623.1807. One per line: name  offset  kind  source  description
+# kind: code = an instruction in .text (a function, a hook point or a return address)
+#       data = a global, a table or a vtable, found through the code that uses it
+#
+# Camera and view
+SetPose               0x806E50  code  src/game/CameraProbe.cpp  View::SetPose(view, matrix)
+SetFov                0x806F50  code  src/game/CameraProbe.cpp  View::SetFov(view, radians)
+RebuildProjection     0x807F30  code  src/game/CameraProbe.cpp  builds view+0x200 from tanH and tanV
+MainView              0x1EDBCC0 data  src/game/CameraProbe.cpp  pointer to the main View
+ViewVtable            0x1143850 data  docs/RE-NOTES.md          vtable of View
+GameplayCameraReturn  0x673FC1  code  src/game/CameraProbe.cpp  SetPose return address: the gameplay camera
+MenuCameraReturn      0xA38841  code  docs/RE-NOTES.md          SetPose return address: menus and menu-like screens
+WarpCameraReturn      0x916C4C  code  src/game/CameraProbe.cpp  SetPose return address: a spawn or warp
+WarpReadsMainView     0x916C2F  code  src/game/CameraProbe.cpp  the spawn/warp code that reads the main view
+CutsceneFovShared     0xA33174  code  docs/RE-NOTES.md          shares a function with the cutscene FOV code (not seen live)
+RenderCamera          0xAB3C3E  code  src/game/CameraProbe.cpp  mid hook: the render camera
+# Every other call of View::SetPose (return addresses: the camera's possible owners).
+# One of the 0xA3xxxx ones is the cutscene camera; which one is not known yet.
+PoseOwner5A0515       0x5A0515  code  docs/SIGNATURES.md        SetPose return: unknown owner
+PoseOwnerExtraViews   0x642BF0  code  docs/SIGNATURES.md         SetPose return: the loop that poses extra views (seen live)
+PoseOwnerA3332D       0xA3332D  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA333A9       0xA333A9  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA3477F       0xA3477F  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA34C8A       0xA34C8A  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA358FF       0xA358FF  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+# Every call of View::SetFov (return addresses)
+FovOwnerGameplay      0x673FE2  code  docs/SIGNATURES.md        SetFov return: the gameplay camera
+FovOwner99AC6D        0x99AC6D  code  docs/SIGNATURES.md        SetFov return: unknown
+FovOwnerA32564        0xA32564  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
+FovOwnerCutscene      0xA33219  code  docs/SIGNATURES.md        SetFov return: GoTFix's cutscene FOV
+FovOwnerA3333A        0xA3333A  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
+FovOwnerA3478C        0xA3478C  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
+FovOwnerMenu          0xA38850  code  docs/SIGNATURES.md        SetFov return: menus
+# Skeleton
+PaletteBuildJob       0xB2E090  code  src/game/CameraProbe.cpp  the skeleton job
+ModelPoseBuilder      0xEDEEF0  code  src/game/CameraProbe.cpp  local joints to model-space matrices
+ModelPoseDone         0xB2E1BC  code  src/game/CameraProbe.cpp  hook: model-space pose complete (edit here)
+WorldPoseDone         0xB2E309  code  src/platform/CallSiteState.h  hook: world matrices complete
+BoneNodePalette       0x93AE40  code  src/game/CameraProbe.cpp  bone node reads the palette at +0x278
+BoneNodePalette2      0x93AEF0  code  src/game/CameraProbe.cpp  bone attachment route
+# Characters
+HeroVtable            0x1202ED0 data  src/game/CameraProbe.cpp  Jin's pawn (type 15)
+HorseVtable           0x125E700 data  src/game/CameraProbe.cpp  Jin's horse
+PersonVtable          0x112DBC0 data  src/game/RealHit.cpp      enemies and other people on foot
+PawnVtable2           0x11728D0 data  src/game/EnemyScan.cpp    a pawn type (constructor seen)
+PawnVtable4           0x1295C88 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
+PawnVtable5           0x1295D48 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
+PawnVtable6           0x1295E08 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
+SetMaxHealth          0x69F600  code  src/game/EnemyScan.cpp    writes actor+0x1970
+SetCurrentHealth      0x69F3D0  code  src/game/EnemyScan.cpp    writes actor+0x1974
+MoveCopy              0x93F600  code  src/game/RoomMove.h       copies Jin's next position over his current one
+RoomMoveHook          0x93F765  code  src/game/RoomMove.cpp     hook: after the next position is checked
+# Carried objects and the sword
+CarriedVtable         0x11F6C90 data  src/game/RealHit.cpp      Jin's sword, scabbard and other carried things
+PutAwayCheck          0x8E7630  code  src/game/NativeDraw.h     the idle put-away check
+PutAwayTimer          0x900F4F  code  src/game/NativeDraw.h     hook: mov edx, ebx; call PutAwayCheck
+PutAwayLimit          0x1122150 data  src/game/NativeDraw.h     the shared 15 s limit (not written)
+Clock                 0x1489DF4 data  src/game/NativeDrop.h     the game's clock, 1440 a second
+SurfaceNames          0x17A1910 data  src/game/NativeDrop.h     the table of surface type names (only named in a comment)
+FastTravelFlag        0x831C30  code  src/game/NativeDrop.h     names the restart flags (0x10 FastTravel, 0x100 SkipCutscene)
+TryFastTravel         0xCEA770  code  docs/RE-NOTES.md          TRY_FAST_TRAVEL
+TryFastTravel2        0x8E7500  code  docs/RE-NOTES.md          called by TRY_FAST_TRAVEL
+# Rays and the world
+Ray                   0x594F80  code  src/game/GroundRay.cpp    the game's ray
+RayFilter             0x594DC0  code  src/game/GroundRay.cpp    the ray's filter
+RayInside             0x5953A5  code  src/game/GroundRay.cpp    inside the ray
+World                 0x1EDDCC0 data  src/game/GroundRay.cpp    the world
+Surface               0x9E4510  code  src/game/GroundRay.cpp    a hit's surface type
+Terrain               0x62FCF0  code  src/game/GroundRay.cpp    terrain height
+# Hits and blocks
+WeaponHit             0x8750A0  code  src/game/RealHit.cpp      a sword's hit request
+HitSetup              0x84B600  code  src/game/RealHit.cpp      hit step: setup
+HitTarget             0x859C60  code  src/game/RealHit.cpp      hit step: target
+HitWeapon             0x859AA0  code  src/game/RealHit.cpp      hit step: weapon
+HitPlace              0x859730  code  src/game/RealHit.cpp      hit step: place
+HitAmount             0x858FB0  code  src/game/RealHit.cpp      hit step: amount
+HitTags               0x859540  code  src/game/RealHit.cpp      hit step: tags
+HitFlag               0x8597C0  code  src/game/RealHit.cpp      hit step: flag
+HitSubmit             0x85A5D0  code  src/game/RealHit.cpp      hit step: submit (also BlockHit.cpp)
+HitRelease            0x842420  code  src/game/RealHit.cpp      hit step: release
+HitFreeTags           0x4BE470  code  src/game/RealHit.cpp      hit step: free tags
+SideOfTarget          0x847910  code  src/game/RealHit.cpp      a target's side
+SideOfWeapon          0x847980  code  src/game/RealHit.cpp      a weapon's side
+HitAllowed            0x846990  code  src/game/RealHit.cpp      whether two sides may hit
+BodyPart              0x58D380  code  src/game/RealHit.cpp      a hit's body part
+NewHitId              0x84DA50  code  src/game/RealHit.cpp      a new hit id
+HitWindow             0x87C000  code  src/game/RealHit.cpp      the attack window
+# Picture and audio
+GrassTile             0x798863  code  src/game/GrassDetail.h    hook: xmm13 = 1250^2
+GrassDraw             0x79A0C2  code  src/game/GrassDetail.h    hook: xmm13 = 1250, xmm14 = 1000
+ShadowDistance        0x1498844 data  src/game/ShadowDistance.h the sun's shadow distance (CSM2)
+ShadowBoxDistance     0x1498848 data  docs/RE-NOTES.md          CSM3, a box for some shadow passes
+GrassPoints           0x113A930 data  docs/RE-NOTES.md          grass blade points and batch sizes
+GrassTileLevel        0x79882E  code  docs/RE-NOTES.md          picks each grass tile's detail level
+QualityPresets        0x462260  code  docs/RE-NOTES.md          applies the quality presets
+AntiAliasNames        0x1485588 data  docs/RE-NOTES.md          names of the anti-aliasing modes
+AudioSetPositionStub  0xF12BF0  code  src/game/AudioProbe.cpp   exported stub, jumps to the body
+AudioSetPosition      0xF12C10  code  src/game/AudioProbe.cpp   sets a sound's position
+AudioListener         0x5B929E  code  src/game/AudioProbe.cpp   registers "Listener"

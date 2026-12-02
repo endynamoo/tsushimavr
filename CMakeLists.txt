@@ -490,6 +490,20 @@ add_custom_command(TARGET tsushimavr_launcher POST_BUILD
     COMMENT "Copying the uninstall script"
 )
 
+# Offline checks for the signatures that find the game's code again after an update
+# (src/core/Signatures.h, made by tools/make_signatures.py). With the game's exe it checks
+# every one against it. Run:
+#   build\bin\signatures_selftest.exe [path\to\GhostOfTsushima.exe]
+add_executable(signatures_selftest tests/signatures_selftest.cpp)
+target_include_directories(signatures_selftest PRIVATE src)
+target_compile_definitions(signatures_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_options(signatures_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(signatures_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the launcher (header only). With the source folder, it also checks
 # that the mod reads every setting the launcher writes, and that the uninstall script
 # removes it. Run:

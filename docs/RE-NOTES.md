@@ -6,7 +6,9 @@ findings, not yet production hooks.
 ## Current findings (2026-11-29)
 
 Start here. Where older sections below disagree, this one is right. Everything is
-for build `v1053.9.0623.1807`; offsets are module-relative.
+for build `v1053.9.0623.1807`; offsets are module-relative. Every offset the mod uses
+has a signature in [SIGNATURES.md](SIGNATURES.md), and the ways to its data are in
+[POINTER-CHAINS.md](POINTER-CHAINS.md).
 
 Each finding says how it is known:
 
@@ -42,6 +44,11 @@ The main view is the pointer at `+0x1EDBCC0` [live], a `View` object with vtable
   and `+0x916C4C` a one-off spawn or warp [live]. `+0xA33174` shares a function
   with the cutscene FOV code [static]; it has not been seen live. Unknown owners
   are treated as scripted.
+- Only 11 places call SetPose and 7 call SetFov [static]; see
+  [POINTER-CHAINS.md](POINTER-CHAINS.md#the-camera). The cutscene camera is probably one
+  of the six `+0xA3xxxx` callers, near GoTFix's cutscene FOV place `+0xA33211`, which
+  passes the cutscene's FOV to SetFov [static]. All seven GoTFix patterns match exactly
+  once on this build [static].
 - The game moves Jin relative to this view. Also rotating the stick toward the gaze
   applied the turn twice [live].
 - In a 20-second trace at about 140 fps, all 2352 camera updates paired one to one

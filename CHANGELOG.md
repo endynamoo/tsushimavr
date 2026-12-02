@@ -6,6 +6,31 @@ has releases.
 
 ## [Unreleased]
 
+### Signatures and pointer chains
+
+- **A byte signature for 82 of the 85 game offsets the mod uses or names**
+  (`src/core/Signatures.h`, `docs/SIGNATURES.md`), made from the exe by
+  `tools/make_signatures.py`. They find the same code and data again after a game update
+  moves it. The mod still uses its fixed offsets: nothing changes in the game yet. The
+  three without one are tables of names that no code reaches directly.
+- `src/core/SigScan.h`: a scanner for them that the mod can use later, and
+  `signatures_selftest` (29 self-tests): every signature matches exactly once in the
+  pinned exe and gives back its offset (628 checks). It also checks that each offset is
+  still written in the file that uses it. Four deliberate mistakes were all caught.
+- `docs/POINTER-CHAINS.md`: from the main view to Jin, his horse, what he carries, the
+  camera, enemies and the globals, with how each is known.
+- **The camera's owners:** only 11 places in the game call `View::SetPose`, and 7 call
+  `View::SetFov`. Four owners were known; the cutscene camera is probably one of six
+  unknown ones near the cutscene FOV code. All seven GoTFix patterns (including the
+  cutscene FOV, letterbox and movie player) match exactly once on this build.
+- **Fix:** `EnemyScan.cpp` listed three pawn vtables 0x10 past the ones their
+  constructors store, so those types could never match. Untested on live actors.
+
+### README controls
+
+- A **Controls** section after the timeline: the controller table (also in
+  `docs/STATUS.md`).
+
 ### Launcher, uninstaller and dev releases
 
 - **The launcher, `TsushimaVR.exe`.** It finds the game through Steam, and shows whether

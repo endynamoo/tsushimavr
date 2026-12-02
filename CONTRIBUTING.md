@@ -78,7 +78,11 @@ Every change must keep these green:
 .\build\bin\proxy_input_selftest.exe
 .\build\bin\proxy_pose_selftest.exe
 .\build\bin\launcher_selftest.exe
+.\build\bin\signatures_selftest.exe
 ```
+
+`signatures_selftest` also checks every signature against the game's exe when it finds
+one (Steam's default folder, `TSUSHIMAVR_GAME_EXE`, or a path as its argument).
 
 and, in-game, the startup log lines:
 
@@ -116,6 +120,7 @@ install.
 | `tools/dev_release.ps1` | The local release pipeline. Run it after every merge into `main`: it builds `origin/main` from a clean copy, runs every self-test and packages the zip that a player gets (`build/release`). `-Install` then installs that zip into the game folder as a new player would, with the development files set aside, and `-RestoreDev` puts them back. See [docs/RELEASE.md](docs/RELEASE.md). |
 | `tools/uninstall.ps1` | The uninstaller that is shipped as `TsushimaVR-uninstall.ps1`, with a `.bat` to start it. |
 | `tools/analyze_pose_trace.py` | Measures camera-to-image latency from a recorded trace. |
+| `tools/make_signatures.py` | Makes a byte signature for every game offset in `tools/signature_targets.txt` (`src/core/Signatures.h`, `docs/SIGNATURES.md`). After a game update, `--exe <new exe> --verify` shows which ones are still found, and where. Needs `pefile`, `capstone` and `numpy`. When you add an offset to the mod, add it to the targets and run the script again. |
 
 ## Repository layout
 

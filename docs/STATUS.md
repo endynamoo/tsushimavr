@@ -322,3 +322,5 @@ sending a PR. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Research](RESEARCH.md) — game facts, reference projects, licenses
 - [RE notes](RE-NOTES.md) — signatures, offsets, structures (per game build)
 - [Builds](BUILDS.md) — pinned game builds and compatibility
+- [Signatures](SIGNATURES.md) / [Pointer chains](POINTER-CHAINS.md) — finding every
+  offset again after a game update
