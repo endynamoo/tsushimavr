@@ -1045,6 +1045,9 @@ All [static]. Leads for making enemies go into the game's own guard state.
   rest). Untried: setting it on an enemy, to see whether he then blocks the game's own
   attacks every time. The player's swings are not the game's attacks, so his AI is still
   not told one is coming; that notice is the missing piece.
+- **Wrong: `[person + 0xB8]` is not that AI object** [rec, bout 27]. Read on four enemies
+  it gave `0F0F0F0F` at `+0x218` (a fill pattern), and setting 0x800000 there changed
+  nothing. What `+0x917B30` and `+0x9156BE` get in `rcx` / `rsi` is still to be found.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
