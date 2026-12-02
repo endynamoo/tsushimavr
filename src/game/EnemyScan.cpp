@@ -42,9 +42,11 @@ constexpr uintptr_t kRigOffset = 0x38;
 constexpr uintptr_t kPaletteStride = 0x40;
 
 // Pawn vtables whose type getter (vtable+0x20) returns 14..17. The first three
-// have confirmed constructor xrefs; the 0x1295xxx cluster is a static guess.
+// have confirmed constructor xrefs. The 0x1295xxx cluster was a static guess 0x10 too
+// far: its constructors (+0xCC3850, +0xCC3620, +0xCC3520) store these three (2026-12-01,
+// tools/make_signatures.py). Not yet seen on a live actor.
 constexpr uintptr_t kPawnVtableRvas[] = {
-    0x112DBC0, 0x11728D0, 0x1202ED0, 0x1295C98, 0x1295D58, 0x1295E18,
+    0x112DBC0, 0x11728D0, 0x1202ED0, 0x1295C88, 0x1295D48, 0x1295E08,
 };
 
 constexpr float kRadiusCm = 3000.0f;      // 30 m around the player
