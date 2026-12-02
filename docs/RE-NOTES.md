@@ -1032,6 +1032,19 @@ All [static]. Leads for making enemies go into the game's own guard state.
   pad inputs `PressBlock` / `HoldBlock` / `ReleaseBlock` / `DownBlock` (the hero's), and
   `InfiniteBlock` and `NoBlockOrParry`, which are loaded by code at `+0x830957` and
   `+0x82D0EF`.
+- **An NPC's behaviour flags** are a dword at `[person + 0xB8] + 0x218` (the AI object at
+  person `+0xB8`), named by `+0x830871` (value to name): `PreferAsSquadLeader` 0x8000,
+  `DieInOneHit` 0x10000, `AllowStandOff` 0x20000, `AllowDropLoot` 0x40000, `AllowHeroMount`
+  0x80000, `SuppressDamageDismount` 0x100000, `ForceWeaponEquipped` 0x200000,
+  `ForcePlayerMarker` 0x400000, **`InfiniteBlock` 0x800000**, `IgnoreAttractNoise`
+  0x1000000, `Distracted` 0x2000000, `BattleAwareness` 0x4000000, `DuelAwareness`
+  0x8000000, `DisableGroundSmoothing` 0x20000000, `OnlySensesHeroes` 0x40000000.
+- `InfiniteBlock` is tested in two places only: `+0x9156BE` (set: a value from the
+  difficulty, through the hero's vtable `+0x248` and `+0x819EF0`, instead of 3; likely his
+  block budget) and `+0x917B74` (for AI state `[ai + 0x208]` 1 to 12, set skips the
+  rest). Untried: setting it on an enemy, to see whether he then blocks the game's own
+  attacks every time. The player's swings are not the game's attacks, so his AI is still
+  not told one is coming; that notice is the missing piece.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
