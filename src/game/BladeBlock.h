@@ -229,6 +229,58 @@ inline Crossing Cross(const Motion& motion, const float a0[3], const float a1[3]
     return out;
 }
 
+// How soon a point (a spear's tip) reaches Jin: from its distance to him over time.
+// A thrust comes along the spear, so where it crosses the blade hardly moves, and the
+// crossing's own time to meet is not known (2026-12-02: it was 1e12 ms).
+class Approach {
+public:
+    static constexpr float kClosing = 150.0f;  // cm/s toward him: slower is not coming
+    static constexpr float kEase = 0.06f;      // s
+
+    // Seconds until it reaches him, or a big number.
+    float Update(double time, float distance) {
+        if (!std::isfinite(time) || !std::isfinite(distance)) {
+            return eta_ = kNever;
+        }
+        if (known_ && time > time_ && time - time_ < 0.25) {
+            const float dt = static_cast<float>(time - time_);
+            const float speed = (distance_ - distance) / dt;
+            speed_ += (speed - speed_) * (1.0f - std::exp(-dt / kEase));
+        } else {
+            speed_ = 0.0f;
+        }
+        known_ = true;
+        time_ = time;
+        distance_ = distance;
+        eta_ = speed_ >= kClosing ? std::fmax(0.0f, distance) / speed_ : kNever;
+        return eta_;
+    }
+    float eta() const { return eta_; }
+    float distance() const { return distance_; }
+
+    static constexpr float kNever = 1.0e9f;
+
+private:
+    bool known_ = false;
+    double time_ = 0.0;
+    float distance_ = 0.0f;
+    float speed_ = 0.0f;
+    float eta_ = kNever;
+};
+
+// A pole's attack (a spear, a naginata) is often one the game does not let LB stop: four
+// thrusts went through held blocks (2026-12-02). With the blade set against it, the mod
+// presses B for the game's dodge instead, kDodgeLead before the tip arrives, which the
+// game may take as a perfect dodge.
+inline constexpr float kDodgeLead = 0.25f;   // s
+inline constexpr float kDodgeNear = 60.0f;   // cm between the blades: set against it
+inline constexpr float kDodgeReach = 350.0f; // cm from the tip to him: farther is not yet
+
+inline bool PoleDodge(float bladesApart, float eta, float tipToJin) {
+    return std::isfinite(bladesApart) && bladesApart <= kDodgeNear && std::isfinite(eta) &&
+           eta <= kDodgeLead && std::isfinite(tipToJin) && tipToJin <= kDodgeReach;
+}
+
 // How one enemy's blade and the player's have been just now.
 class Recent {
 public:

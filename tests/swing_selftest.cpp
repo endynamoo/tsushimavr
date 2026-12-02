@@ -757,8 +757,25 @@ void TestCombatPace() {
     }
 }
 
+// Which hits were meant (Swing.h Meant), from the log of 2026-12-02.
+void TestMeant() {
+    using tsv::swing::Meant;
+    const unsigned long long never = ~0ULL;
+    Check("meant: a firm cut", Meant(1034.0f, false, never, false));
+    Check("meant: not a slow one through a second enemy", !Meant(801.0f, false, never, false));
+    Check("meant: not 372 cm/s just after a guard", !Meant(372.0f, false, 580, false) &&
+                                                       !Meant(945.0f, false, 300, false));
+    Check("meant: a hard cut just after a guard", Meant(2647.0f, false, 430, false));
+    Check("meant: a counter in the slow motion right after the guard",
+          Meant(900.0f, false, 20, true));
+    Check("meant: a thrust keeps the low bar", Meant(452.0f, true, never, false) &&
+                                                  !Meant(200.0f, true, never, false));
+    Check("meant: not a number is no hit", !Meant(kNan, false, never, false));
+}
+
 int main() {
     TestDamage();
+    TestMeant();
     TestCombatPace();
     TestStartAndEnd();
     TestPairs();

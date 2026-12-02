@@ -109,6 +109,13 @@ Not tested in the game yet: both are off unless their file is in the game folder
   trusted for this. The log shows the time scale as it changes.
 - **Spears in parries**: an enemy weapon meets the blade along its whole length, from its
   box, not only the first 100 cm, so a spear's point is seen coming.
+- **Spears and naginatas are dodged, not blocked**: four spear thrusts went through held
+  blocks. With the blade set against a pole's attack, the mod presses B a quarter of a
+  second before its point arrives (from how fast the point nears Jin), which the game
+  may take as a perfect dodge, with its slow motion and dash strike.
+- **Hits the player did not mean**: a cut needs 850 cm/s where it meets, and 1,500 cm/s
+  within 0.5 s of a guard (not in a counter); thrusts keep the old 250. Slow hits had come
+  from a long swing slowing through a second enemy and from raising the blade to guard.
 - **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does a weapon's own damage
   with real swings, 0.6 to 1.5 times it by the blade's speed (10 to 50 m/s), twice to
   the head and three quarters to the legs (`Damage.h`). Each landed hit is kept

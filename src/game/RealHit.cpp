@@ -585,6 +585,22 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_followTick = GetTickCount64();
         return true;
     }
+    {
+        const ULONGLONG pressed = input::LastGuardPress();
+        const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
+        const float speed = g_swing.speed(point);
+        if (!swing::Meant(speed, g_swing.thrust(), since, blockhit::CounterWindow())) {
+            static ULONGLONG logged = 0;
+            if (GetTickCount64() - logged >= 250) {
+                logged = GetTickCount64();
+                Log("real hit: swing %u at %llX not meant: %s at %.0f cm/s%s",
+                    g_swing.number(), static_cast<unsigned long long>(target),
+                    g_swing.thrust() ? "a thrust" : "a cut", speed,
+                    since < swing::kAfterGuardMs ? " just after a guard" : "");
+            }
+            return false;
+        }
+    }
     if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
         return false;
     }

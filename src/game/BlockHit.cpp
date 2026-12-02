@@ -35,6 +35,7 @@ constexpr uintptr_t kBox = 0x290;      // in a weapon's data: its box, as x y z 
 constexpr float kShortest = 20.0f;     // cm: a box shorter or longer is not a weapon's
 constexpr float kLongest = 400.0f;
 constexpr float kPoleLength = 150.0f;  // longer: a spear or a naginata
+constexpr float kChest = 120.0f;       // cm above his feet
 constexpr int kWeapons = 16;
 constexpr ULONGLONG kFollowMs = 60000;
 constexpr ULONGLONG kFreshMs = 100;
@@ -44,6 +45,9 @@ struct Weapon {
     ULONGLONG tick = 0;
     blade::Recent recent;
     bool long_ = false;  // logged as a long one
+    float length = 0.0f;  // cm, from its box, or 0
+    blade::Approach approach;  // its tip toward Jin
+    bool dodged = false;       // B was pressed for this attack
     blade::Motion motion;
     blade::Cover cover;
     uint32_t id = kNoId;  // the last attack that was looked at
@@ -242,6 +246,7 @@ void Look(Weapon* weapon, double now) {
         box[6] - box[2] <= kLongest) {
         low = box[2];
         high = box[6];
+        weapon->length = high - low;
         if (high - low > kPoleLength && !weapon->long_) {
             weapon->long_ = true;
             Log("parry: a weapon %.0f cm long (%.0f to %.0f): its whole length meets the blade",
@@ -251,6 +256,20 @@ void Look(Weapon* weapon, double now) {
     const float from[3] = {m[12] + way[0] * low, m[13] + way[1] * low, m[14] + way[2] * low};
     const float tip[3] = {m[12] + way[0] * high, m[13] + way[1] * high, m[14] + way[2] * high};
     weapon->motion.Add(now, m + 12, way);
+    if (weapon->length > kPoleLength) {
+        float jin[3];
+        if (g_jin && Read(g_jin + 0x180, jin, sizeof(jin))) {
+            jin[2] += kChest;
+            // The point: whichever end is nearer him.
+            const float* ends[2] = {from, tip};
+            float nearest = 1.0e9f;
+            for (const float* end : ends) {
+                const float d[3] = {end[0] - jin[0], end[1] - jin[1], end[2] - jin[2]};
+                nearest = std::fmin(nearest, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+            }
+            weapon->approach.Update(now, nearest);
+        }
+    }
     weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, g_hilt, g_tip, low));
 }
 
@@ -274,6 +293,9 @@ Weapon* Follow(uintptr_t address) {
     use->id = kNoId;
     use->open = false;
     use->long_ = false;
+    use->length = 0.0f;
+    use->approach = blade::Approach();
+    use->dodged = false;
     use->pressed = false;
     use->pressGuard = blade::Guard::None;
     use->openedAt = 0.0;
@@ -311,6 +333,7 @@ void TakeWindows(uintptr_t jin, double now) {
         }
         if (!open && weapon->open) {
             weapon->pressed = false;  // that attack is over: the next one gets its own press
+            weapon->dodged = false;
         }
         weapon->open = open;
     }
@@ -323,6 +346,25 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     }
     if (weapon->pressed && !weapon->open && now - weapon->pressedAt > kRearm) {
         weapon->pressed = false;  // it never came
+    }
+    // A pole's attack: B for the game's dodge, not LB (BladeBlock.h PoleDodge).
+    if (weapon->length > kPoleLength) {
+        if (weapon->dodged && !weapon->open && now - weapon->pressedAt > kRearm) {
+            weapon->dodged = false;  // it never came
+        }
+        const blade::Crossing closest = weapon->recent.Nearest(now);
+        if (!weapon->dodged &&
+            blade::PoleDodge(closest.distance, weapon->approach.eta(), weapon->approach.distance())) {
+            weapon->dodged = true;
+            weapon->pressedAt = now;
+            input::PressB();
+            xr::Clash(blade::Guard::Block, g_twoHands);
+            Log("parry: B for a pole's attack by %llX (%.0f cm long): its point is %.0f cm away, "
+                "%.0f ms out; the blades %.1f cm apart",
+                static_cast<unsigned long long>(owner), weapon->length,
+                weapon->approach.distance(), weapon->approach.eta() * 1000.0f, closest.distance);
+        }
+        return;
     }
     // A block held early can still become a parry, once, if the swing comes after it.
     if (weapon->pressed && weapon->pressGuard != blade::Guard::Block) {

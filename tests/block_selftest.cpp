@@ -698,8 +698,29 @@ void TestSlowMotion() {
     }
 }
 
+// A spear's thrust: dodge it (BladeBlock.h Approach, PoleDodge).
+void TestPoleDodge() {
+    using namespace tsv::blade;
+    Approach a;
+    float eta = 0.0f;
+    for (int i = 0; i <= 12; ++i) {
+        eta = a.Update(i / 60.0, 300.0f - 600.0f * i / 60.0f);  // 6 m/s toward him
+    }
+    Check("pole: a thrust's time to arrive", std::fabs(eta - 0.3f) < 0.05f);
+    Approach still;
+    for (int i = 0; i <= 12; ++i) {
+        eta = still.Update(i / 60.0, 200.0f);
+    }
+    Check("pole: a still spear never arrives", eta >= Approach::kNever);
+    Check("pole: B with the blade against it, just before", PoleDodge(30.0f, 0.2f, 120.0f));
+    Check("pole: not with the blade away from it", !PoleDodge(90.0f, 0.2f, 120.0f));
+    Check("pole: not too early", !PoleDodge(30.0f, 0.6f, 120.0f) && !PoleDodge(30.0f, 0.2f, 500.0f));
+    Check("pole: not a number, no B", !PoleDodge(kNan, 0.2f, 120.0f) && !PoleDodge(30.0f, kNan, 120.0f));
+}
+
 int main() {
     TestSlowMotion();
+    TestPoleDodge();
     TestClassifySwing();
     TestGuardTypes();
     TestGuardEnds();

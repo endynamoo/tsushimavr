@@ -16,6 +16,29 @@ inline constexpr int kPoints = 9;         // along the blade, the tip last
 inline constexpr float kStart = 300.0f;   // cm/s at the tip: a swing starts
 inline constexpr float kEnd = 120.0f;     // and ends, so that the next one can hit again
 inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less is no hit
+// A cut needs more: slow moves of the blade were hits the player did not mean, such as a
+// long swing slowing through a second enemy, or raising the blade to guard (2026-12-02:
+// 372 to 945 cm/s, while meant cuts were 1,034 to 5,220). Thrusts keep kTouch.
+inline constexpr float kCutTouch = 850.0f;
+// Just after a guard (LB or B) the blade is often still on its way: a cut then must be
+// clearly meant.
+inline constexpr float kGuardedTouch = 1500.0f;
+inline constexpr unsigned long long kAfterGuardMs = 500;
+
+// Whether a blade meeting a target this fast is a hit the player meant. `sinceGuard`: ms
+// since LB or B went down, or a big number. `counter`: in the game's own slow motion.
+inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool counter) {
+    if (!std::isfinite(speed)) {
+        return false;
+    }
+    if (thrust) {
+        return speed >= kTouch;
+    }
+    if (!counter && sinceGuard < kAfterGuardMs) {
+        return speed >= kGuardedTouch;
+    }
+    return speed >= kCutTouch;
+}
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
 // thrust, and not a cut. It only counts after this much forward (an arm that reaches out,
 // not a wrist), with the hand that far too, and this deep. Measured in Jin's space, so
