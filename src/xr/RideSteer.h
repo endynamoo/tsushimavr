@@ -65,8 +65,8 @@ inline void AimStick(float x, float y, float aim, float view, float* outX, float
 
 // ride_steer.txt: <straight band deg> <turn rate deg/s> <lead deg>.
 struct SteerTuning {
-    float band = 20.0f * kSteerDegree;  // a push this close to straight ahead holds it
-    float rate = 90.0f * kSteerDegree;  // radians a second, at a push fully to the side
+    float band = 10.0f * kSteerDegree;  // a push this close to straight ahead holds it (was 20: veering was hard)
+    float rate = 120.0f * kSteerDegree;  // radians a second, at a push fully to the side (was 90)
     float lead = 30.0f * kSteerDegree;  // how far the heading may run ahead of the horse
 };
 inline bool ValidBand(float degrees) {

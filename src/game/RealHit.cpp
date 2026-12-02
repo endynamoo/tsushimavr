@@ -310,6 +310,32 @@ uint32_t g_swingNumber = 0;
 uint32_t g_attackId = 0;
 bool g_twoHands = false;
 std::atomic<bool> g_finishers{false};
+// How fast each point of the blade goes through the world, with Jin's own run (cm/s): a
+// cut while sprinting meets the enemy that much harder, but the swing alone measures it
+// against Jin (2026-12-02: cuts while sprinting were not hits). The camera update only.
+float g_worldSpeed[swing::kPoints] = {};
+float g_worldWas[swing::kPoints][3] = {};
+bool g_worldKnown = false;
+float Meets(int point) {
+    const float own = g_swing.speed(point);
+    const float world = point >= 0 && point < swing::kPoints ? g_worldSpeed[point] : 0.0f;
+    return std::isfinite(world) ? std::fmax(own, world) : own;
+}
+// A finisher's X on an enemy who guards is blocked, and so is the hit made after it
+// (2026-12-02, bout 16: a shield bearer at 1.5 health took three X presses, two were
+// blocked with sparks, and Jin swung at him each time). So no X for a kill on an enemy
+// whose guard stopped a swing just now, or after X missed him.
+constexpr ULONGLONG kGuardedMs = 1500;
+constexpr ULONGLONG kMissedMs = 4000;
+std::atomic<uintptr_t> g_guardedTarget{0};
+std::atomic<ULONGLONG> g_guardedAt{0};
+std::atomic<uintptr_t> g_missedTarget{0};
+std::atomic<ULONGLONG> g_missedAt{0};
+bool Lately(const std::atomic<uintptr_t>& who, const std::atomic<ULONGLONG>& when,
+            uintptr_t target, ULONGLONG ms) {
+    return who.load(std::memory_order_relaxed) == target &&
+           GetTickCount64() - when.load(std::memory_order_relaxed) < ms;
+}
 Hit g_pendingHit;  // under g_moveLock
 bool g_pendingKnown = false;
 std::atomic<bool> g_damageByHit{false};
@@ -578,6 +604,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (!g_swing.Guarded(target, point)) {
             return false;
         }
+        g_guardedTarget.store(target, std::memory_order_relaxed);
+        g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
         Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d",
             g_swing.number(), static_cast<unsigned long long>(target), Health(target),
             guard.type);
@@ -599,7 +627,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     {
         const ULONGLONG pressed = input::LastGuardPress();
         const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
-        const float speed = g_swing.speed(point);
+        const float speed = Meets(point);
         if (!swing::Meant(speed, g_swing.thrust(), since, blockhit::CounterWindow())) {
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 250) {
@@ -662,7 +690,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // for its finisher: it plays one only on an enemy it has staggered, so X may only be
     // an attack that misses, and then the swing's own hit is made soon (kFinisherLandMs).
     const bool counter = blockhit::CounterWindow();
-    const bool gameKills = !(g_before > plain);
+    const bool kills = !(g_before > plain);
+    const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
+    const bool missed = Lately(g_missedTarget, g_missedAt, target, kMissedMs);
+    const bool gameKills = kills && !guarding && !missed;
+    if (kills && !counter && !gameKills && g_finishers.load(std::memory_order_relaxed)) {
+        Log("finisher: swing %u would kill %llX, but %s: the player's own hit", g_swingNumber,
+            static_cast<unsigned long long>(target),
+            guarding ? "his guard stopped a swing just now" : "the game's X missed him lately");
+    }
     if (g_finishers.load(std::memory_order_relaxed) && (counter || gameKills)) {
         const gamemove::Kind kind =
             counter ? (blockhit::CounterIsDodge() ? gamemove::Kind::DodgeDash
@@ -820,6 +856,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 Log("finisher: the game's %s landed %llu ms after X", name,
                     static_cast<unsigned long long>(g_move.landedAfter()));
             } else if (event == gamemove::Event::Missed) {
+                g_missedTarget.store(target, std::memory_order_relaxed);
+                g_missedAt.store(now, std::memory_order_relaxed);
                 if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
                     Log("finisher: the game's %s did not land in %u ms: the player's hit is made",
                         name, g_move.profile().landMs);
@@ -855,6 +893,22 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     Follow(now);
     g_swing.Update(model, dt);
+    {
+        bool jump = false;
+        float speeds[swing::kPoints];
+        for (int i = 0; i < swing::kPoints; ++i) {
+            const float d[3] = {world[i][0] - g_worldWas[i][0], world[i][1] - g_worldWas[i][1],
+                                world[i][2] - g_worldWas[i][2]};
+            const float moved = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            speeds[i] = dt > 0.0f ? moved / dt : 0.0f;
+            jump = jump || moved > swing::kFarthest || !(speeds[i] <= swing::kFastest);
+        }
+        for (int i = 0; i < swing::kPoints; ++i) {
+            g_worldSpeed[i] = g_worldKnown && !jump && dt > 0.0f ? speeds[i] : 0.0f;
+        }
+        std::memcpy(g_worldWas, world, sizeof(world));
+        g_worldKnown = true;
+    }
     g_since = std::fmin(g_since + dt, swing::kStill);
     float most = 0.0f;
     for (int i = 0; i < swing::kPoints && g_lastKnown; ++i) {

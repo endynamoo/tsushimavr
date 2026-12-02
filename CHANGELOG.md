@@ -130,6 +130,16 @@ Not tested in the game yet: both are off unless their file is in the game folder
   trusted for this. The log shows the time scale as it changes.
 - **Spears in parries**: an enemy weapon meets the blade along its whole length, from its
   box, not only the first 100 cm, so a spear's point is seen coming.
+- **No finisher X on an enemy who guards**: in bout 16 only the first finisher and counter
+  played; 7 of 9 X presses for a kill hit nothing in 450 ms, and the recording showed why
+  for one: a shield bearer at 1.5 health blocked X twice with sparks, and the hit made
+  after each, while Jin swung at him. A kill is the player's own hit if the enemy's guard
+  stopped a swing in the last 1.5 s, or X missed him in the last 4 s.
+- **Cuts while running**: a hit is judged by how fast the blade goes through the world,
+  with Jin's own run, when that is more than the swing alone: at a sprint a 500 cm/s
+  swing meets the enemy at about 1,100 cm/s, but was no hit.
+- **Easier veering on the horse**: a push 10 degrees off straight turns it (was 20), and
+  a push fully to the side turns 120 degrees a second (was 90).
 - **The game's finishers and counters play to their end**: Jin was handed back 0.4 s
   after the kill, in the middle of the game's animation. The finisher now holds 1.6 s
   after it lands, the counter 1.2 s and the dash strike 1.0 s, and the game has 90% of

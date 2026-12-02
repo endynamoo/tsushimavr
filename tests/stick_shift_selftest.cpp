@@ -375,7 +375,7 @@ int main() {
             Check("steered from the horse, a 15-degree thumb goes round", turned > 2.0f * pi);
         }
         // Now the same thumb holds the heading, with a wobble, while looking around.
-        for (const float bias : {-19.0f, -10.0f, 0.0f, 15.0f, 19.0f}) {
+        for (const float bias : {-9.0f, -5.0f, 0.0f, 7.0f, 9.0f}) {
             Horse horse;
             horse.heading = 1.0f;
             RideAim aim;
@@ -426,15 +426,15 @@ int main() {
             }
             Check("a full push to the side turns as fast as the horse can",
                   lastTurn > 130.0f * deg && lastTurn < 190.0f * deg);
-            // In proportion past the band: 45 degrees is (45-20)/(90-20) of the rate.
+            // In proportion past the band: 45 degrees is (45-10)/(90-10) of the rate.
             Check("the turn rate past the band",
                   std::fabs(tsv::xr::TurnRate(45.0f * deg, tuning) -
-                            tuning.rate * 25.0f / 70.0f) < 1.0e-4f);
-            Check("none within the band", tsv::xr::TurnRate(-19.0f * deg, tuning) == 0.0f);
+                            tuning.rate * 35.0f / 80.0f) < 1.0e-4f);
+            Check("none within the band", tsv::xr::TurnRate(-9.0f * deg, tuning) == 0.0f);
             Check("a push to the right turns right",
                   tsv::xr::TurnRate(-60.0f * deg, tuning) < 0.0f);
             Check("it starts from nothing at the band",
-                  tsv::xr::TurnRate(21.0f * deg, tuning) < 0.03f);
+                  tsv::xr::TurnRate(11.0f * deg, tuning) < 0.03f);
         }
         // Back to straight after a turn: it holds about where the horse is, no further.
         {
