@@ -82,13 +82,17 @@ inline float Strength(Kind kind) {
     switch (kind) {
         case Kind::Hard: return 1.0f;
         case Kind::Wood: return 0.6f;
-        case Kind::Ground: return 0.45f;
-        case Kind::Unknown: return 0.6f;
+        case Kind::Ground: return 0.0f;  // not the ground: tree, wall and rock only
+        case Kind::Unknown: return 0.6f;  // part of trees (bout 21)
         default: return 0.0f;
     }
 }
 
-inline constexpr float kImpact = 40.0f;     // cm/s into it at least, for a burst as it touches
+// Bout 23: "tiny and only on tree/wall/rock", "from swing/thrust, not simply from being in
+// contact", "1 spark per hit". So one small burst when a swing or thrust comes into it at
+// kImpact or more, none while it rests or scrapes, and the next only after it has left.
+inline constexpr float kSize = 0.5f;        // the burst's size (SparkMath.h Burst::size)
+inline constexpr float kImpact = 150.0f;    // cm/s into it at least: a swing or a thrust
 inline constexpr float kHardest = 600.0f;   // cm/s: the strongest burst
 inline constexpr float kScrape = 30.0f;     // cm/s along it at least, for a stream
 inline constexpr float kFastScrape = 500.0f;
@@ -122,7 +126,7 @@ public:
         }
         since_ += dt;
         const Kind kind = KindOf(touch.surface);
-        const bool ok = touch.on && kind != Kind::None &&
+        const bool ok = touch.on && kind != Kind::None && Strength(kind) > 0.0f &&
                         std::isfinite(touch.at[0] + touch.at[1] + touch.at[2]);
         if (!ok) {
             quiet_ += dt;
@@ -132,7 +136,7 @@ public:
             return false;
         }
         quiet_ = 0.0f;
-        const bool fresh = !touching_ || Distance(touch.at, last_) > kElsewhere;
+        const bool fresh = !touching_;  // one per hit: a new one only after it has left
         touching_ = true;
         const float slide = std::sqrt(Dot(touch.slide, touch.slide));
         float power = 0.0f;
@@ -144,11 +148,7 @@ public:
             }
             power = 0.35f + 0.65f * Clamp((touch.impact - kImpact) / (kHardest - kImpact));
         } else {
-            if (!(slide >= kScrape) || since_ < kStream) {
-                return false;
-            }
-            power = 0.2f + 0.4f * Clamp(slide / kFastScrape);
-            scrape = true;
+            return false;  // resting or scraping: no more (one per hit)
         }
         power = std::fmax(0.05f, std::fmin(1.0f, power * Strength(kind)));
         *made = Made();
@@ -161,6 +161,7 @@ public:
         }
         m.burst.power = power;
         m.burst.seed = 0x9E3779B9u * ++count_;
+        m.burst.size = kSize;
         m.tick = scrape ? 0.15f + 0.25f * power : 0.25f + 0.5f * power;
         m.scrape = scrape;
         since_ = 0.0f;

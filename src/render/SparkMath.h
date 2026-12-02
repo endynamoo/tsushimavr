@@ -31,6 +31,10 @@ struct Burst {
     float away[3] = {};  // where most of them go: any length, and 0 is up
     float power = 0.0f;  // 0 (off) to 1
     uint32_t seed = 0;
+    // How big: 1 for parries and clashes; less for the blade on the world (sparks.txt,
+    // bout 23: "tiny", "resolution by a factor of 2"): thinner streaks that go less far,
+    // and no flash below 1.
+    float size = 1.0f;
 };
 
 // In one image, as in GlowMath.h: X and Y are 0 in the middle, up is +1 at the top, and X
@@ -73,7 +77,7 @@ inline void Place(const Burst& burst, int spark, float age, float out[3]) {
     }
     size = std::fmax(0.05f, std::sqrt(size));
     const float speed = (kSlowest + (kFastest - kSlowest) * Random(burst.seed, spark, 3)) *
-                        (0.5f + 0.5f * burst.power);
+                        (0.5f + 0.5f * burst.power) * std::fmin(1.0f, std::fmax(0.1f, burst.size));
     const float gone = (1.0f - std::exp(-kDrag * age)) / kDrag;
     for (int k = 0; k < 3; ++k) {
         out[k] = burst.at[k] + way[k] / size * speed * gone;
@@ -111,7 +115,8 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
     const float bright = 0.5f + 0.5f * burst.power;
     bool any = false;
     float scale = 0.0f;
-    if (age < kFlashEnd &&
+    const float size = std::fmin(1.0f, std::fmax(0.1f, burst.size));
+    if (size >= 1.0f && age < kFlashEnd &&
         ToImage(burst.at, camera, tanV, &out->flash[0], &out->flash[1], &scale)) {
         out->flash[2] = kFlash * bright * scale;
         out->flash[3] = bright * std::exp(-age / kFlashFade);
@@ -125,7 +130,7 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
         if (left > 0.0f &&
             ToImage(tail, camera, tanV, &out->streak[i][0], &out->streak[i][1], &tailScale) &&
             ToImage(head, camera, tanV, &out->streak[i][2], &out->streak[i][3], &scale)) {
-            out->look[i][0] = kRadius * scale;
+            out->look[i][0] = kRadius * scale * size;
             out->look[i][1] = bright * left * left;
             any = true;
         }

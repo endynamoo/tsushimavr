@@ -74,11 +74,12 @@ void TestStream() {
                                         !made.scrape && made.tick > 0.0f);
     const float strong = made.burst.power;
     Check("touch: off the surface", made.burst.away[0] < 0.0f);
-    b.Update(At(50.0f, kStone, 100.0f, 0.0f), dt, &made);
+    b.Update(At(50.0f, kStone, 200.0f, 0.0f), dt, &made);
     Check("touch: slower is weaker", made.burst.power < strong && made.burst.power > 0.0f);
     Check("touch: wood is weaker than stone",
           Stream().Update(At(50.0f, kWood, 400.0f, 0.0f), dt, &made) &&
               made.burst.power < strong);
+    Check("touch: tiny (bout 23)", made.burst.size < 1.0f);
 
     // Held still against it: nothing more.
     int more = 0;
@@ -87,27 +88,28 @@ void TestStream() {
     }
     Check("touch: held still, no more", more == 0);
 
-    // A scrape for one second: a stream, not one for each image.
+    // Bout 23: "1 spark per hit", "not simply from being in contact". A scrape for one
+    // second after a hit: only the hit's burst.
     Stream s;
     int bursts = 0;
     for (int i = 0; i < 90; ++i) {
         Touch t = At(50.0f, kMetal, i == 0 ? 300.0f : 0.0f, 150.0f);
-        t.at[1] = 150.0f * dt * static_cast<float>(i) * 0.1f;  // it moves a little
+        t.at[1] = 150.0f * dt * static_cast<float>(i);  // it slides 150 cm
         bursts += s.Update(t, dt, &made) ? 1 : 0;
     }
-    std::printf("scrape: %d bursts in a second\n", bursts);
-    Check("scrape: a stream", bursts >= 8 && bursts <= 14);
-    Check("scrape: sparks go the way it slides", made.scrape && made.burst.away[1] > 0.0f);
-    Check("scrape: a smaller tick than a touch", made.tick < 0.5f);
+    Check("scrape: one burst for the hit, none for the scrape", bursts == 1);
 
-    // A gentle touch, and then a scrape: no burst for the touch.
+    // A gentle touch or a slow push (under a swing's speed), then a scrape: nothing.
     Stream g;
-    Check("gentle: no burst", !g.Update(At(50.0f, kStone, 10.0f, 0.0f), dt, &made));
+    Check("gentle: no burst", !g.Update(At(50.0f, kStone, 100.0f, 0.0f), dt, &made));
     int later = 0;
     for (int i = 0; i < 20; ++i) {
         later += g.Update(At(50.0f, kStone, 10.0f, 200.0f), dt, &made) ? 1 : 0;
     }
-    Check("gentle: then a scrape streams", later >= 1);
+    Check("gentle: and no scrape stream", later == 0);
+
+    // Not the ground (tree, wall and rock only).
+    Check("ground: none", !Stream().Update(At(50.0f, kGrass, 500.0f, 0.0f), dt, &made));
 
     // Nothing from water, a body or what is not known.
     Stream n;
@@ -126,9 +128,10 @@ void TestStream() {
     }
     Check("again: a new touch after a moment off",
           o.Update(At(50.0f, kStone, 400.0f, 0.0f), dt, &made));
-    // Elsewhere at once: new too.
-    Check("again: elsewhere is new", o.Update(At(90.0f, kStone, 400.0f, 0.0f), dt, &made));
-    Check("again: each has its own seed", o.count() == 3);
+    // Elsewhere at once, still touching: the same hit, no more.
+    Check("again: sliding elsewhere is not a new hit",
+          !o.Update(At(90.0f, kStone, 400.0f, 0.0f), dt, &made));
+    Check("again: each has its own seed", o.count() == 2);
 
     // Not a number.
     Stream bad;

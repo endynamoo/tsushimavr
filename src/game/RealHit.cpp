@@ -717,7 +717,9 @@ void PersonSparks(uintptr_t target, const groundray::BladeHit& ray, const float 
     }
     last = target;
     lastTick = now;
-    if (!blockhit::ContactSparks() || !contactsparks::Armour(ray.surface)) {
+    // Bout 23: blade-on-surface sparks are for tree, wall and rock only; armour is counted
+    // for the log but sparks no more (parries and clashes still do, elsewhere).
+    if (true) {
         blockhit::Contact(nullptr, ray.surface, true);
         return;
     }

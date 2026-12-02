@@ -23,6 +23,11 @@ has releases.
   longer has the game put the sword away. LT waits; letting go of RG drops the sword, as
   anywhere away from the scabbard, and then LT brings the bow out ("bow: the sword left
   the right hand: LT held"). (In a left-hand mode, later, the grips swap.)
+- **Sparks: tiny, one per hit, tree, wall and rock only**: a swing or thrust that comes
+  into the world at 150 cm/s or more makes one small burst (half the streak width and
+  reach, no flash); resting on it, scraping along it, or sliding to another spot makes
+  none until the blade has left. Not the ground, and no more from armour or people;
+  parries and clashes keep their own sparks.
 
 ### Gadgets and healing on the body (first slice, not tested in the headset)
 
