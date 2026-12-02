@@ -64,18 +64,19 @@ void TestClassOf() {
 void TestPlan() {
     // A block with one hand, by a sword at a plain cut's speed: the old push, and 6 cm.
     const Kick base = Plan(HitBy(Guard::Block, Weapon::Sword));
-    Check("plan: a sword's block turns 18 degrees", std::fabs(base.angle - 18 * kDegree) < 1e-4f);
-    Check("plan: and pushes the hand 6 cm", std::fabs(base.shift - 6.0f) < 1e-3f);
-    Check("plan: back in 0.3 s, critically damped",
-          std::fabs(base.settle - 0.3f) < 1e-5f && base.damping == 1.0f &&
-              std::fabs(base.spring - kSettleTimes / 0.3f) < 1e-3f);
+    Check("plan: a sword's block turns 30 degrees", std::fabs(base.angle - 30 * kDegree) < 1e-4f);
+    Check("plan: and pushes the hand 12 cm", std::fabs(base.shift - 12.0f) < 1e-3f);
+    Check("plan: back in 0.4 s, critically damped",
+          std::fabs(base.settle - 0.4f) < 1e-5f && base.damping == 1.0f &&
+              std::fabs(base.spring - kSettleTimes / 0.4f) < 1e-3f);
     Check("plan: felt as before", std::fabs(base.felt - 1.0f) < 1e-5f);
     // The same angles as the old push, by the guard.
     for (const Guard guard : {Guard::Block, Guard::Soft, Guard::Perfect}) {
         for (const bool both : {false, true}) {
-            Check("plan: a sword turns as far as the old push",
+            Check("plan: a sword turns 30/18 of the old one-hand push",
                   std::fabs(Plan(HitBy(guard, Weapon::Sword, kSpeed, both)).angle -
-                            Legacy(guard, both).angle) < 1e-4f);
+                            Legacy(guard, false).angle * (30.0f / 18.0f) *
+                                (both ? kBothHands : 1.0f)) < 1e-4f);
         }
     }
     const Kick soft = Plan(HitBy(Guard::Soft, Weapon::Sword));
@@ -85,11 +86,11 @@ void TestPlan() {
               soft.shift > perfect.shift && perfect.angle > 0.0f);
     Check("plan: a perfect parry snaps back soonest",
           perfect.settle < soft.settle && soft.settle < base.settle &&
-              std::fabs(perfect.settle - 0.18f) < 1e-4f);
+              std::fabs(perfect.settle - 0.24f) < 1e-4f);
     const Kick both = Plan(HitBy(Guard::Block, Weapon::Sword, kSpeed, true));
-    Check("plan: both hands take 40% of it",
-          std::fabs(both.angle - 0.6f * base.angle) < 1e-4f &&
-              std::fabs(both.shift - 0.6f * base.shift) < 1e-4f);
+    Check("plan: both hands take 25% of it",
+          std::fabs(both.angle - 0.75f * base.angle) < 1e-4f &&
+              std::fabs(both.shift - 0.75f * base.shift) < 1e-4f);
     // By the weapon.
     float last = 0.0f;
     for (const Weapon weapon : {Weapon::Sword, Weapon::Pole, Weapon::Shield, Weapon::Heavy}) {
@@ -99,7 +100,7 @@ void TestPlan() {
     }
     const Kick heavy = Plan(HitBy(Guard::Block, Weapon::Heavy));
     Check("plan: a brute's club, blocked with one hand: as far as it goes",
-          std::fabs(heavy.angle - kMost) < 1e-5f && std::fabs(heavy.shift - 1.7f * 6.0f) < 1e-3f);
+          std::fabs(heavy.angle - kMost) < 1e-5f && std::fabs(heavy.shift - 1.7f * 12.0f) < 1e-3f);
     Check("plan: and felt more, up to 1.6",
           std::fabs(heavy.felt - 1.6f) < 1e-5f &&
               Plan(HitBy(Guard::Block, Weapon::Pole)).felt > 1.0f);
@@ -111,8 +112,8 @@ void TestPlan() {
     const Kick nan = Plan(HitBy(Guard::Block, Weapon::Sword, kNan));
     Check("plan: faster, more", slow.shift < base.shift && fast.shift > base.shift);
     Check("plan: from 0.75 to 1.5 times",
-          std::fabs(slow.shift - 0.75f * 6.0f) < 1e-3f &&
-              std::fabs(fastest.shift - 1.5f * 6.0f) < 1e-3f && fastest.felt <= 1.5f + 1e-5f &&
+          std::fabs(slow.shift - 0.75f * 12.0f) < 1e-3f &&
+              std::fabs(fastest.shift - 1.5f * 12.0f) < 1e-3f && fastest.felt <= 1.5f + 1e-5f &&
               slow.felt >= 0.6f);
     Check("plan: a speed that is not known counts as a plain cut",
           unknown.shift == base.shift && nan.shift == base.shift && nan.angle == base.angle);
@@ -127,10 +128,10 @@ void TestPlan() {
                                                       std::fabs(middle.shift - soft.shift) < 1e-4f);
     // recoil.txt.
     const Kick strong = Plan(HitBy(Guard::Soft, Weapon::Sword), 2.0f);
-    const Kick slower = Plan(HitBy(Guard::Block, Weapon::Sword), 1.0f, 0.4f);
+    const Kick slower = Plan(HitBy(Guard::Block, Weapon::Sword), 1.0f, 0.5f);
     Check("plan: its strength", std::fabs(strong.shift - 2.0f * soft.shift) < 1e-4f &&
                                     std::fabs(strong.angle - 2.0f * soft.angle) < 1e-4f);
-    Check("plan: its time back", std::fabs(slower.settle - 0.4f) < 1e-5f &&
+    Check("plan: its time back", std::fabs(slower.settle - 0.5f) < 1e-5f &&
                                      slower.spring < base.spring);
     const Kick most = Plan(HitBy(Guard::Block, Weapon::Heavy, 5000.0f), 3.0f);
     Check("plan: never further than the most",
@@ -206,15 +207,15 @@ void TestCourse() {
         Check("course: it does not swing past the player's hand", course.under < 0.01f);
         Check("course: back within 5% in about its time",
               course.within > 0.8f * kick.settle && course.within < 1.15f * kick.settle);
-        Check("course: and then over, within 0.6 s",
-              course.over > course.within && course.over < 0.6f);
+        Check("course: and then over, within 0.8 s",
+              course.over > course.within && course.over < 0.8f);
         Check("course: the same at any frame rate",
               std::fabs(course.shift - at72.shift) < 0.03f * kick.shift);
     }
     const Kick perfect = Plan(HitBy(Guard::Perfect, Weapon::Sword, kSpeed, true));
     const Course snap = Follow(perfect, 90.0f, way, push);
     Check("course: a perfect parry hardly moves, and snaps back",
-          snap.shift < 1.5f && snap.within < 0.2f && snap.over < 0.4f);
+          snap.shift < 3.5f && snap.within < 0.27f && snap.over < 0.55f);
     const Kick longest = Plan(HitBy(Guard::Block, Weapon::Heavy, 5000.0f), 3.0f, 99.0f);
     const Course heavy = Follow(longest, 90.0f, way, push);
     Check("course: even the slowest is over within 1.2 s", heavy.over > 0.0f && heavy.over < 1.2f);

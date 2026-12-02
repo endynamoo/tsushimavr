@@ -109,6 +109,15 @@ Not tested in the game yet: both are off unless their file is in the game folder
   trusted for this. The log shows the time scale as it changes.
 - **Spears in parries**: an enemy weapon meets the blade along its whole length, from its
   box, not only the first 100 cm, so a spear's point is seen coming.
+- **The game's finishers and counters play to their end**: Jin was handed back 0.4 s
+  after the kill, in the middle of the game's animation. The finisher now holds 1.6 s
+  after it lands, the counter 1.2 s and the dash strike 1.0 s, and the game has 90% of
+  the turn of the hands and blade.
+- **No hit in the middle of a parry**: a cut within 0.7 s of a guard (LB or B) is no hit,
+  unless it is the game's counter: a parry and a cut at once killed enemies mid-parry.
+  Otherwise a cut lands from 550 cm/s.
+- **Stronger recoil**: 30 degrees and 12 cm for a sword's block with one hand (was 18 and
+  6), up to 45 degrees and 25 cm; both hands take a quarter of it; back in 0.4 s.
 - **The dodge's dash strike plays out**: it lands about 0.85 s after X, but the mod
   gave the game only 0.8 s, then took Jin back and made the player's own hit as he
   struck. The game's own moves are now one class (GameMove.h: finisher, counter, dash

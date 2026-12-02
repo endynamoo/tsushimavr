@@ -23,7 +23,7 @@ inline constexpr float kCutTouch = 550.0f;  // was 850: real swings were missed 
 // Just after a guard (LB or B) the blade is often still on its way: a cut then must be
 // clearly meant.
 inline constexpr float kGuardedTouch = 1000.0f;
-inline constexpr unsigned long long kAfterGuardMs = 500;
+inline constexpr unsigned long long kAfterGuardMs = 700;
 
 // Whether a blade meeting a target this fast is a hit the player meant. `sinceGuard`: ms
 // since LB or B went down, or a big number. `counter`: in the game's own slow motion.
@@ -31,11 +31,13 @@ inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool 
     if (!std::isfinite(speed)) {
         return false;
     }
+    // None at all just after a guard, unless it is the game's counter: a parry and a
+    // cut at once killed enemies in the middle of the game's parry (2026-12-02).
+    if (!counter && sinceGuard < kAfterGuardMs) {
+        return false;
+    }
     if (thrust) {
         return speed >= kTouch;
-    }
-    if (!counter && sinceGuard < kAfterGuardMs) {
-        return speed >= kGuardedTouch;
     }
     return speed >= kCutTouch;
 }

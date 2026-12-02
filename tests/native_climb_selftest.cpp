@@ -38,8 +38,8 @@ void TestGameMove() {
               m.Update(1850, 150.0f) == Event::Nothing && m.running());
         Check("move: and lands at 0.85 s", m.Update(1860, 87.6f) == Event::Landed &&
                                               m.landedAfter() == 860);
-        Check("move: it plays out", m.Update(2300, 87.6f) == Event::Nothing && m.running());
-        Check("move: then the player has him", m.Update(2500, 87.6f) == Event::Done && !m.running());
+        Check("move: it plays out", m.Update(2800, 87.6f) == Event::Nothing && m.running());
+        Check("move: then the player has him", m.Update(2900, 87.6f) == Event::Done && !m.running());
         Check("move: the dash moves Jin itself", !ProfileOf(Kind::DodgeDash).pulls);
     }
     {
@@ -51,8 +51,8 @@ void TestGameMove() {
         GameMove m;
         m.Start(Kind::Finisher, 1000, 10.0f);
         m.Update(1250, 0.0f);
-        Check("move: a kill holds a moment", m.Update(1600, 0.0f) == Event::Nothing);
-        Check("move: then ends", m.Update(1700, 0.0f) == Event::Done);
+        Check("move: a kill holds the whole animation", m.Update(2700, 0.0f) == Event::Nothing);
+        Check("move: then ends", m.Update(2900, 0.0f) == Event::Done);
     }
     {
         GameMove m;

@@ -24,10 +24,12 @@ struct Profile {
 
 inline Profile ProfileOf(Kind kind) {
     switch (kind) {
-        case Kind::Finisher: return {"finisher", 450, 700, true};
-        case Kind::Counter: return {"counter", 800, 700, true};
-        case Kind::DodgeDash: return {"dash strike", 1300, 600, false};
-        case Kind::Standoff: return {"standoff strike", 1500, 800, false};
+        // After it lands, the game's animation runs on: ending 0.4 s after the kill cut
+        // every finisher and counter short (2026-12-02, bout 15).
+        case Kind::Finisher: return {"finisher", 450, 1600, true};
+        case Kind::Counter: return {"counter", 800, 1200, true};
+        case Kind::DodgeDash: return {"dash strike", 1300, 1000, false};
+        case Kind::Standoff: return {"standoff strike", 1500, 1600, false};
     }
     return {"move", 450, 700, true};
 }
@@ -74,15 +76,10 @@ public:
             }
             return Event::Nothing;
         }
-        if (!(health > 0.0f)) {
-            if (!dead_) {
-                dead_ = now;
-            }
-            if (now - dead_ > kAfterDeathMs) {
-                phase_ = Phase::None;
-                return Event::Done;
-            }
-        } else if (now - landed_ > profile_.afterMs) {
+        if (!(health > 0.0f) && !dead_) {
+            dead_ = now;
+        }
+        if (now - landed_ > profile_.afterMs) {
             phase_ = Phase::None;
             return Event::Done;
         }

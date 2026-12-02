@@ -22,15 +22,16 @@
 namespace tsv::recoil {
 
 inline constexpr float kDegree = 0.01745329f;
-inline constexpr float kAngle = 18.0f * kDegree;  // a block with one hand: the most a sword gives
-inline constexpr float kShift = 6.0f;              // cm the hand goes back then
-inline constexpr float kMost = 25.0f * kDegree;    // rad, also for several pushes
-inline constexpr float kMostShift = 12.0f;         // cm, the same
+inline constexpr float kAngle = 30.0f * kDegree;  // was 18: too weak (2026-12-02)
+//  // a block with one hand: the most a sword gives
+inline constexpr float kShift = 12.0f;             // cm the hand goes back then
+inline constexpr float kMost = 45.0f * kDegree;    // rad, also for several pushes
+inline constexpr float kMostShift = 25.0f;         // cm, the same
 inline constexpr float kStep = 0.001f;             // s, so that the frame rate does not matter
-inline constexpr float kBothHands = 0.6f;          // of the push
+inline constexpr float kBothHands = 0.75f;          // of the push
 inline constexpr float kSpeed = 800.0f;  // cm/s of the enemy's weapon where they meet: a cut
 inline constexpr float kLever = 45.0f;   // cm from the middle of the grip to where they meet
-inline constexpr float kSettle = 0.3f;   // s until it is nearly back (recoil.txt)
+inline constexpr float kSettle = 0.4f;   // s until it is nearly back (recoil.txt)
 inline constexpr float kSettleTimes = 5.75f;  // spring times s: back to 5% of its most then
 
 // The old push: only the blade, a little springy (it passes the middle by 1.5%).
@@ -43,7 +44,7 @@ inline float AngleFor(blade::Guard guard, bool twoHands) {
                           : guard == blade::Guard::Soft    ? 12.0f
                           : guard == blade::Guard::Perfect ? 5.0f
                                                            : 0.0f;
-    return degrees * kDegree * (twoHands ? kBothHands : 1.0f);
+    return degrees * kDegree * (twoHands ? 0.6f : 1.0f);  // the old push, without recoil.txt
 }
 
 enum class Weapon { Sword, Pole, Heavy, Shield };
