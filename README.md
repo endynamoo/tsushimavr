@@ -53,12 +53,31 @@ Physical combat is unfinished and off by default: see the
 | **2026-11-22 to 27** | A proxy body and IK experiments, and a check that the mod only touches the one game build it knows |
 | **2026-11-29** | First person from the headset with 6DoF, stereo 3D, Jin's own arms and body following yours, riding, thatched roofs, and longer shadows and grass |
 | **2026-11-30** | The katana by hand: draw, put away, drop, throw, pull back and stick in the ground, with weight. Room scale with stepping feet, hands that stop at solid things, and first fingers |
-| **2026-12-01** | Grips on the hilt and scabbard. Real hits, and blocks and parries with the real blade, with sparks and a clash in the controllers. A launcher, an uninstaller and a dev release pipeline. 28 self-tests |
+| **2026-12-01** | Grips on the hilt and scabbard. Real hits, and blocks and parries with the real blade, with sparks and a clash in the controllers. A launcher, an uninstaller and a dev release pipeline. Signatures for 82 game offsets, so a game update can be followed. 29 self-tests |
 | **Next** | Enemies that guard, damage by how hard and where a swing hits, reactions to parries, sword physics, staying in range of enemies, three hand problems with surfaces, VR interactions, cutscenes, the intro mission and the open world, and a new player's install of the zip |
 | **2026-12-04** | **Open alpha:** a zip with the tested settings on. Whether there is also an installer is decided on the day |
 | **After** | The beta, with polish for the hands |
 
 The gates for the alpha are in [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md).
+
+## Controls
+
+| Controller | Action |
+|---|---|
+| Left stick | Move where you look |
+| Right stick | Turn |
+| Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
+| Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
+| Left stick click | L3 (run, gallop) |
+| Left menu button | START |
+| A / B (right), X / Y (left) | A / B, X / Y |
+| Triggers | LT, RT |
+| Right grip | Hold it to draw and keep hold of the katana. Let go to drop, throw or put it away. Near a dropped katana, pulls it to your hand. Otherwise RB |
+| Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
+| Left stick click, with the scabbard held | Push the hilt up with your thumb |
+
+The settings files, and what each one does, are in the
+[current status](docs/STATUS.md#live-settings). The launcher changes them too.
 
 ## More
 
@@ -67,6 +86,8 @@ The gates for the alpha are in [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md).
 - [Installing](docs/INSTALL.md) and [dev releases](docs/RELEASE.md)
 - [Contributing](CONTRIBUTING.md): building, self-tests, scripts and the repository's
   layout
+- [Signatures](docs/SIGNATURES.md) and [pointer chains](docs/POINTER-CHAINS.md): finding the
+  game's code and data again after an update
 - [Changelog](CHANGELOG.md) and the [documentation](docs/STATUS.md#documentation)
 
 ## Non-goals
