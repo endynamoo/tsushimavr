@@ -25,6 +25,10 @@ void SetGuardBreak(bool on);
 void SetFinishers(bool on);
 // damage_by_hit.txt: a real hit's damage by how hard and where it lands (Damage.h).
 void SetDamageByHit(bool on);
+// animal_hits.txt: real swings hit animals too (deer, boars, bears, wolves, dogs, foxes,
+// horses that are not Jin's, ...), by how hard they land (AnimalKind.h). Off: the blade
+// leaves them alone, as it leaves Jin's own horse always.
+void SetAnimals(bool on);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);

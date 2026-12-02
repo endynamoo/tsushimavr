@@ -284,6 +284,17 @@ set_target_properties(native_horse_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for animals and the real sword (header only). Run:
+#   build\bin\animal_selftest.exe
+add_executable(animal_selftest tests/animal_selftest.cpp)
+target_include_directories(animal_selftest PRIVATE src)
+target_compile_options(animal_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(animal_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for what Jin holds (header only). Run:
 #   build\bin\native_sword_selftest.exe
 add_executable(native_sword_selftest tests/native_sword_selftest.cpp)

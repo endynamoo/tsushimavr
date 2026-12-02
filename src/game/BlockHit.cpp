@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/AnimalKind.h"
 #include "game/BladeBlock.h"
 #include "game/Recoil.h"
 #include "xr/HeadTracking.h"
@@ -225,6 +226,48 @@ uintptr_t OwnerOf(uintptr_t weapon) {
                    ReadValue(weapon + 0x5A8, &holder) && ReadValue(holder + 0x28, &owner)
                ? owner
                : 0;
+}
+
+// The kind of animal that `pawn` is (AnimalKind.h), or null for a person or anything else.
+const char* AnimalOf(uintptr_t pawn) {
+    uintptr_t vtable = 0;
+    int32_t archetype = -1;
+    if (!g_base || !ReadValue(pawn, &vtable) || vtable < g_base) {
+        return nullptr;
+    }
+    animal::Seen seen;
+    seen.target = pawn;
+    seen.cls = animal::ClassOf(vtable - g_base);
+    seen.archetype = animal::IsCharacter(seen.cls) &&
+                             ReadValue(pawn + animal::kArchetype, &archetype)
+                         ? archetype
+                         : -1;
+    return animal::IsAnimal(seen) ? animal::KindOf(seen) : nullptr;
+}
+
+// A hit on Jin that comes from no weapon: an animal's bite or claws, perhaps. The blade
+// cannot meet those yet; the log says what they come from, once for each attack.
+void NoteUnmet(uintptr_t by, uint32_t id) {
+    static uint32_t lastId = kNoId;
+    static ULONGLONG logged = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (id == lastId || now - logged < 250) {
+        return;
+    }
+    lastId = id;
+    logged = now;
+    uintptr_t vtable = 0;
+    ReadValue(by, &vtable);
+    const unsigned long long rva = vtable > g_base ? vtable - g_base : 0;
+    if (const char* kind = AnimalOf(by)) {
+        Log("animal attack: a %s (%llX) hits Jin with no weapon (attack %u): the blade cannot "
+            "meet it yet",
+            kind, static_cast<unsigned long long>(by), id);
+    } else {
+        Log("block: a hit on Jin from %llX (vtable +0x%llX), which is no weapon (attack %u): "
+            "not met",
+            static_cast<unsigned long long>(by), rva, id);
+    }
 }
 
 double Now() {
@@ -529,7 +572,11 @@ bool Meets(uintptr_t request) {
         return false;
     }
     const uintptr_t owner = OwnerOf(address);
-    if (!owner || owner == g_jin) {
+    if (!owner) {
+        NoteUnmet(address, id);
+        return false;
+    }
+    if (owner == g_jin) {
         return false;
     }
     Weapon* weapon = Follow(address);
@@ -578,9 +625,11 @@ bool Meets(uintptr_t request) {
     g_before = Health();
     g_checkTick = GetTickCount64();
     g_rest = 0;
-    Log("block: an attack by %llX: %s (%.1f cm apart, %.1f deg from a right angle to the "
+    const char* kind = AnimalOf(owner);
+    Log("block: an attack by %llX%s%s: %s (%.1f cm apart, %.1f deg from a right angle to the "
         "attack, %.1f between the blades, %s), health %.1f",
-        static_cast<unsigned long long>(owner), blade::Name(guard), at.distance, at.off,
+        static_cast<unsigned long long>(owner), kind ? ", an animal: " : "",
+        kind ? kind : "", blade::Name(guard), at.distance, at.off,
         at.blades,
         !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before);
     if (guard == blade::Guard::None) {

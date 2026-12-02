@@ -951,7 +951,8 @@ the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
   (`+0x1984`) when they are whole again, and sends event 0xB with the old and new value
   [static]. The damage function uses it.
 - **`+0x3E84`** is his archetype (the script property "archetype", `+0xBF65E0`), set by
-  `+0x69DD50`; the damage step checks it for 0x13 [static]. Not a guard state.
+  `+0x69DD50` [static]. Not a guard state. (The damage step's 0x13 at `+0x850EDD` is a value
+  on its stack, `[rsp+0x3E84]`, not this; see "Animals" for what the archetypes are.)
 
 ## Enemies who attack (2026-12-02)
 
@@ -1193,3 +1194,68 @@ the request queue (`manager+0x248`, `+0x9FE250`). Not looked at: the streaming o
 groups' characters (states 4 and 5) and `+0x9FA780`'s own place search.
 
 Not known: what `pool+0x30` (150 m by default) is, and which masks `pool+0x38` holds.
+
+## Animals (2026-12-02)
+
+All [static], from the pinned exe; nothing here has been seen in the game yet, and the logs
+of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKind.h`,
+`RealHit.cpp`).
+
+- **No class of their own.** The class names at `.data +0x17A82E0` give the ids that the
+  vtables' `+0x20` return: `CStep` 0xE (14, vtable `+0x112DBC0`, getter `+0x815980`),
+  `CHero` 0xF (`+0x1202ED0`), `CHorse` 0x10 (`+0x125E700`, the shared `mov eax,0x10` at
+  `+0x465040`), `CStepSwap` 0x11 (`+0x11728D0`), `CBird` 0x12 (`+0x128A348`) and `CBoid`
+  0x1A (`+0x12879E0`). Only four things call the `CStep` constructors (`+0x689840`,
+  `+0x68B3E0`): `CStep`'s own allocator `+0x823AF0`, `CStepSwap`'s `+0x823C80` (0x4070
+  bytes), `CHero`'s `+0x8DEA80` and `CHorse`'s `+0xB76BD0`. So deer, boars, bears, wolves,
+  dogs and foxes are characters (very likely `CStep`, the people's class), told apart by
+  their archetype; horses are `CHorse`, which is a `CStep` too. `CBird` is made from
+  `+0xB487B0`, not a character: birds have no health at `+0x1974` and are not handled.
+- **The archetype** is the int at `+0x3E84`: getter `+0xBF65E0`, setter `+0x69DD50`
+  (which compares it with 0x4A, Shaman). Its 82 names are the table at `+0x17B5430`, which
+  `+0x817A80` reads to turn a name into a number; `+0xB60AE0` takes it up to 0x51 and gives
+  its data, kept at `+0x3FE8`. Code compares it with 4 (Dog, `+0x87FDED`, `+0x94E286`), 8
+  (Snake, `+0xA42435`), 0xB (Horse, `+0xA4B03F`, `+0xA6307F`) and 0xD (Samurai,
+  `+0x698407`). The numbers: 0 Skirmisher, 1 Shieldman, 2 Spearman, 3 Archer, **4 Dog,
+  5 Deer, 6 Bear**, 7 Khan, **8 Snake, 9 Boar**, 10 Brute, **11 Horse**, 12 Hero, 13 Samurai,
+  14 PedMale, 15 PedFemale, **16 Fox, 17 LeopardCat, 18 Monkey, 19 Ox, 20 Pheasant,
+  21 Salamander, 22 Serow, 23 Tanuki, 24 Wolf**, 25 DualSword ... **54 OniDog** ... 81
+  PirateArcher (the whole list is in `AnimalKind.h`).
+- **The game's flags of each archetype** are the u32 table at `+0x180CE10`, read by
+  `+0xB3DFC0` (also the melee chooser's "kind flags", see "Archers in the melee slots").
+  Bit 0x1 is set for every person and 0x2 for every animal, never both; the high bits sort
+  the animals: 0x08000000 Horse and Ox, 0x10000000 Dog, Wolf and OniDog, 0x20000000 Bear,
+  0x40000000 the wild ones (Deer, Snake, Boar, Fox, LeopardCat, Monkey, Pheasant,
+  Salamander, Serow, Tanuki). The mod reads the table at start and uses animals only if it
+  is as expected.
+- **Health** is the person's, `+0x1970` and `+0x1974` (the fields are `CStep`'s).
+- **The damage function** (vtable `+0x1D8`) is `+0x694080` for `CStep`, `CStepSwap`,
+  `CHero` and `CHorse` alike; `CBird`'s is `+0x58A080`, its base's. So the mod's hit request
+  reaches an animal the way it reaches an enemy. Whether the game then takes health from a
+  horse is not known.
+- **May Jin hit it:** `+0x847910` gives a target's side: 0 with no team component
+  (`+0xB8`), else 1 or 2 by whether its team is the hero's, 3 or 4 for a hero (type 15).
+  `+0x846990` reads the 6-by-6 table at `+0x11F3127`: Jin's weapon (side 4) may hit sides 0,
+  1 and 2, so any animal.
+- **Hit spheres are not needed:** the blade finds what it meets with the game's rays, whose
+  `object` is a collision part (stride 0x28, list at `+0x318`, its `+0x10` the object's
+  `+0x300`). Horses' parts have flags 0x1, 0x2 and 0x28 [live, 2026-11-30]; that animals'
+  have 0x2 like people's is inferred, since they are the same class.
+- **Before this,** the real blade's target test was only "vtable `+0x112DBC0`", so animals
+  that are `CStep` were probably already hit, as people (with guards and finishers). Now
+  they are only hit with `animal_hits.txt`, and never as people.
+- **Jin's own horse:** the one he rides is at Jin `+0xAE8` [live]. On foot: the byte at
+  `+0x41B0` of a `CHorse` is the script property IS_HERO_HORSE. The registrar stores 0x41B0
+  at `+0x199993`, in the descriptor just before the name IS_HERO_HORSE (`+0x199A8E`), with
+  its setter `+0xB7DFA0` (`cmp [rcx+0x41B0],dl; mov [rcx+0x41B0],dl`); the descriptors hold
+  the field before the name, as SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD's 0x1D0 does. `CHorse`'s
+  slot `+0x198` (`+0xB80160`) reads it beside comparing `[[horse+0x1670]+0x1D0]` with the
+  hero (`[+0x34C6F20]`). The meaning is inferred from the name; the mod also leaves alone the
+  last horse Jin rode.
+- **Their attacks: not found.** The mod meets an attack on Jin only when its request's
+  `+0x30` is a weapon (vtable `+0x11F6C90`) whose holder (`+0x5A8`) has an owner. If an
+  animal's bite is such a weapon, it is met as a person's is (the log names the animal). If
+  not, the log says "animal attack: ... with no weapon". To meet those, still needed: what
+  the request's `+0x30` is for a bite, when it can land (a hit window like a weapon's
+  `+0x778`, or the first request), and a place to follow instead of a blade (the head or
+  jaw joint of each kind's skeleton, as `NativeHorse.h` maps the horse's 122 joints).

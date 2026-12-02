@@ -17,7 +17,7 @@ be advertised. These are its goals as of 2026-12-01. They replace the list of
 | **Combat:** finishers and counters in 3D | Working in the headset: the game's finisher and its counter after a perfect parry. Still to do: the dash strike after a perfect dodge |
 | **Combat:** enemies who guard, on every difficulty | Their weapons and shields stop swings. More enemies attack at once, with archers (`more_attackers.txt`), and more spawn (`more_enemies.txt`): needs more testing |
 | **Combat:** the bow, drawn and aimed with the hands | `vr_bow.txt`. The draw works (bouts 17 and 19). The arrows followed the head (bout 19), so the game's arrow launch is now given the hands' line and the game's speed; and the sword's code no longer moves the bow (joint 639) to the scabbard, so the bow should stay in the left hand. Neither tested yet (steps in COMBAT-DESIGN.md). The long bow uses the same buttons, not tested |
-| **Combat:** passive and hostile animals can be attacked | Not started |
+| **Combat:** passive and hostile animals can be attacked | Built, not tried in the headset (`animal_hits.txt`): real cuts and stabs hit deer, boars, bears, wolves, dogs, foxes and other horses, never Jin's own. Still to do: blocking the attacks of bears, wolves and boars, which needs what the game's bites are (RE-NOTES.md "Animals") |
 | **Combat:** sword physics, so that the blade does not go through things | Started |
 | VR interactions | Not started |
 | Cutscenes | Scripted cameras are on a virtual screen. The goal is to see them as Jin |

@@ -19,6 +19,34 @@ has releases.
   frame toward its target until an arrival time it is given at launch. The launch now
   gives it an arrival already past, so it flies by its velocity, with its aim point moved
   onto the hands' line. The `ARROW` log line says "freed".
+### Animals can be hit (first version, not tested in the headset)
+
+Off unless `animal_hits.txt` is in the game folder, with `real_hits.txt`. Can be added or
+removed while playing.
+
+- **Real cuts and stabs hit animals as they hit enemies** (`AnimalKind.h`, `RealHit.cpp`):
+  deer, boars, bears, wolves, dogs, foxes, monkeys, serows, oxen, horses that are not Jin's,
+  and the other animals the game has. The game has no class for animals: they are
+  characters like people, told apart by their archetype (+0x3E84) and the game's own flags
+  for it (+0x180CE10, 0x2 for animals). The mod checks those flags at start, and uses
+  animals only if they are as expected (RE-NOTES.md "Animals").
+- The same swing rules as for enemies (a cut must be meant and long enough, the speed bars
+  of `Swing.h`, nothing just after a guard), through the game's own hit, with damage by how
+  hard the blade lands (as `Damage.h`, the same for every place: 15 at 10 m/s, 25 at 25 m/s
+  and 37.5 at 50 m/s with the katana). No guard, finisher or execution for an animal.
+- **Never Jin's own horse:** not the one he rides (+0xAE8), not the last one he rode, and
+  not one that the game marks as the hero's (IS_HERO_HORSE, +0x41B0 of a horse).
+- **While riding,** only the swing itself counts against an animal: the horse's speed does
+  not make a blade that is held still a hit, and the run does not shorten the cut.
+- Without `animal_hits.txt`, the blade now leaves animals alone; before, deer and wolves
+  were probably hit as people.
+- Log lines: `animal hit: ready`, `hit: animal Wolf (hostile) swing ...`, then `hit:
+  animal Wolf ... went from 60.00 to 39.00 health`, and `real hit: none, Jin's own horse`.
+  With `physical_blocks.txt`, a hit on Jin that comes from no weapon is logged (`animal
+  attack: a Wolf ... hits Jin with no weapon`), to find out how the blade could meet bites.
+  `animal_selftest` checks the logic (102 checks).
+- **Not known yet:** whether the game takes health from horses; how animals' attacks reach
+  Jin, so whether they can be blocked yet; birds are not characters and are not hit.
 
 ### The sword stops at solid things (first version, not tested in the headset)
 

@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**120 of 127** offsets have a unique pattern.
+**127 of 135** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -64,6 +64,14 @@ globals, tables and vtables).
 | PawnVtable6 | `+0x1295E08` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? C6 83 50 07 00 00 00` | 0 | a pawn type, from its constructor | `src/game/EnemyScan.cpp` |
 | SetMaxHealth | `+0x69F600` | Direct | `48 8B C4 48 89 58 08 57 48 81 EC E0 00 00 00 0F 29 70 E8 48 8B D9` | 0 | writes actor+0x1970 | `src/game/EnemyScan.cpp` |
 | SetCurrentHealth | `+0x69F3D0` | Direct | `48 89 5C 24 08 57 48 81 EC D0 00 00 00 48 8B D9` | 0 | writes actor+0x1974 | `src/game/EnemyScan.cpp` |
+| ArchetypeFlags | `+0x180CE10` | RIP (1 uses) | `4C 8D 35 ?? ?? ?? ?? 0F 1F 80 00 00 00 00 44 8D 5B FF` | 0 | u32 flags of each of the 82 archetypes: 0x1 people, 0x2 animals | `src/game/AnimalKind.h` |
+| ArchetypeFlagsOf | `+0xB3DFC0` | Direct | `83 F9 FF 75 ?? 33 C0 C3 48 63 C1 48 8D 0D ?? ?? ?? ?? 8B 04 81 C3 CC CC CC CC CC CC CC CC CC CC 48 83 EC 38` | 0 | an archetype's flags, from that table | `docs/RE-NOTES.md` |
+| ArchetypeNames | `+0x17B5430` | data | **none:** 1 references, none with a unique pattern |  | names of the 82 archetypes, in order | `docs/RE-NOTES.md` |
+| SetArchetype | `+0x69DD50` | Direct | `48 89 74 24 10 57 48 83 EC 20 48 8B F9 8B F2 8B 89 84 3E 00 00` | 0 | sets a character's archetype (+0x3E84) | `docs/RE-NOTES.md` |
+| ArchetypeData | `+0xB60AE0` | Direct | `48 8B 05 ?? ?? ?? ?? 48 85 C0 74 ?? 83 F9 51` | 0 | an archetype's data (kept at character +0x3FE8) | `docs/RE-NOTES.md` |
+| SetHeroHorse | `+0xB7DFA0` | Direct | `40 57 48 83 EC 20 48 8B F9 38 91 B0 41 00 00` | 0 | sets a horse's IS_HERO_HORSE byte (+0x41B0) | `src/game/AnimalKind.h` |
+| StepConstructor | `+0x689840` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 0F 29 74 24 20` | 0 | CStep's constructor: CStepSwap, CHero and CHorse call it | `docs/RE-NOTES.md` |
+| BirdVtable | `+0x128A348` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 8B FA 48 89 01 48 8D 91 D0 05 00 00` | 0 | CBird (type 18): not a character | `docs/RE-NOTES.md` |
 | MoveCopy | `+0x93F600` | Direct | `40 53 48 83 EC 30 48 8B 01 48 8B D9 0F 29 74 24 20 FF 90 B8 01 00 00` | 0 | copies Jin's next position over his current one | `src/game/RoomMove.h` |
 | RoomMoveHook | `+0x93F765` | Direct | `0F 10 83 20 02 00 00 48 8D 8B 30 01 00 00` | 0 | hook: after the next position is checked | `src/game/RoomMove.cpp` |
 | CarriedVtable | `+0x11F6C90` | RIP (2 uses) | `48 89 BB A8 05 00 00 48 8D 05 ?? ?? ?? ??` | 7 | Jin's sword, scabbard and other carried things | `src/game/RealHit.cpp` |

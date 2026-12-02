@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
@@ -102,6 +103,8 @@ std::atomic<bool> g_on{false};
 std::atomic<bool> g_guards{false};
 std::atomic<bool> g_guardBreak{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
+std::atomic<bool> g_animals{false};       // animal_hits.txt
+std::atomic<bool> g_animalsReady{false};  // the game's archetype flags are as expected
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
 std::atomic<uintptr_t> g_seen{0};   // the newest weapon that Jin attacked with
@@ -401,6 +404,7 @@ std::atomic<bool> g_moving{false};
 std::atomic<bool> g_movePulls{false};
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback);
 uintptr_t g_followed = 0;  // its health is logged a little later
+const char* g_followedKind = nullptr;  // an animal's kind, or null for a person
 float g_before = 0.0f;
 ULONGLONG g_followTick = 0;
 double g_slowest = 0.0;  // microseconds
@@ -415,9 +419,15 @@ void Stop() {
 void Follow(ULONGLONG now) {
     if (g_followed && now - g_followTick >= 300) {
         uintptr_t vtable = 0;
-        if (ReadValue(g_followed, &vtable) && vtable == g_base + kPersonVtable) {
-            Log("real hit: %llX went from %.2f to %.2f health",
-                static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+        if (ReadValue(g_followed, &vtable) && vtable >= g_base &&
+            animal::IsCharacter(animal::ClassOf(vtable - g_base))) {
+            if (g_followedKind) {
+                Log("hit: animal %s %llX went from %.2f to %.2f health", g_followedKind,
+                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+            } else {
+                Log("real hit: %llX went from %.2f to %.2f health",
+                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+            }
         }
         g_followed = 0;
     }
@@ -453,14 +463,41 @@ void FollowWear(ULONGLONG now) {
     g_worn = 0;
 }
 
-// The person that a ray met, or 0: for a wall or a tree, for example.
-uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* parts) {
+// The character that a ray met (a person, an animal or a horse, AnimalKind.h), or 0: for a
+// wall or a tree, for example. Never Jin.
+uintptr_t CharacterIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* parts,
+                      animal::Class* cls = nullptr) {
     uintptr_t target = 0, vtable = 0;
-    return ray.part && ReadValue(ray.part + 0x10, parts) && ReadValue(*parts + 0x10, &target) &&
-                   target != jin && ReadValue(target, &vtable) &&
-                   vtable == g_base + kPersonVtable
-               ? target
-               : 0;
+    if (!ray.part || !ReadValue(ray.part + 0x10, parts) || !ReadValue(*parts + 0x10, &target) ||
+        target == jin || !ReadValue(target, &vtable) || vtable < g_base) {
+        return 0;
+    }
+    const animal::Class c = animal::ClassOf(vtable - g_base);
+    if (cls) {
+        *cls = c;
+    }
+    return animal::IsCharacter(c) ? target : 0;
+}
+
+// Jin's horses (AnimalKind.h): the camera update's own.
+animal::Mounts g_mounts;
+
+// What the blade met, and whether it may hit it.
+animal::Target Judge(uintptr_t target, animal::Class cls, animal::Seen* seen) {
+    seen->target = target;
+    seen->cls = cls;
+    seen->mount = g_mounts.mount();
+    seen->lastMount = g_mounts.last();
+    int32_t archetype = -1;
+    seen->archetype = ReadValue(target + animal::kArchetype, &archetype) ? archetype : -1;
+    uint8_t hero = 0;
+    seen->heroHorse = cls == animal::Class::Horse &&
+                      ReadValue(target + animal::kHeroHorse, &hero) && hero != 0;
+    if (!g_animalsReady.load(std::memory_order_relaxed)) {
+        // The archetypes are not known: people as before, and no horse.
+        return cls == animal::Class::Step ? animal::Target::Person : animal::Target::None;
+    }
+    return animal::Judge(*seen, g_animals.load(std::memory_order_relaxed));
 }
 
 struct Guard {
@@ -658,12 +695,28 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
           const float from[3], const float to[3], const float hilt[3], const float tip[3]) {
-    uintptr_t parts = 0;
-    const uintptr_t vtable = g_base + kPersonVtable;
-    const uintptr_t target = PersonIn(jin, ray, &parts);
+    uintptr_t parts = 0, vtable = 0;
+    animal::Class cls = animal::Class::Other;
+    const uintptr_t target = CharacterIn(jin, ray, &parts, &cls);
     if (!target) {
         return false;
     }
+    ReadValue(target, &vtable);
+    animal::Seen seen;
+    const animal::Target judged = Judge(target, cls, &seen);
+    if (judged == animal::Target::None) {
+        return false;
+    }
+    if (judged == animal::Target::OwnHorse) {
+        Why(seen.target == seen.mount ? "the horse Jin rides" : "Jin's own horse", target, vtable);
+        return false;
+    }
+    if (judged == animal::Target::Off) {
+        Why("an animal, and animal_hits.txt is off", target, vtable);
+        return false;
+    }
+    const bool isAnimal = judged == animal::Target::Animal;
+    const bool riding = g_mounts.riding();
     if (parts != target + kPartsOf) {
         Why("the part is not the target's", target, vtable);
         return false;
@@ -682,14 +735,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         length += (tip[k] - hilt[k]) * (tip[k] - hilt[k]);
     }
     deep /= std::fmax(1.0f, std::sqrt(length));
-    if (!g_swing.MayHit(deep, g_run)) {
+    const float run = isAnimal ? animal::RunCredit(riding, g_run) : g_run;
+    if (!g_swing.MayHit(deep, run)) {
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 500) {
             logged = GetTickCount64();
             Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward, "
                 "%.0f deep; %.0f needed, running %.0f cm/s)",
                 g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
-                g_swing.travel(), deep, swing::CutNeeded(g_run), g_run);
+                g_swing.travel(), deep, swing::CutNeeded(run), run);
         }
         return false;
     }
@@ -700,7 +754,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     groundray::BladeHit between;
     uintptr_t other = 0;
     if (groundray::CastBlade(hilt, ray.at, ignore, &between) &&
-        !PersonIn(jin, between, &other)) {
+        !CharacterIn(jin, between, &other)) {
         Why("something is in between", target, vtable);
         return false;
     }
@@ -761,7 +815,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In the game's slow motion the enemy is open: no guard of his stops the swing. Nor
     // when the game has broken his guard (Broken.h).
     const bool guardBroken = Broken(target);
-    if (g_guards.load(std::memory_order_relaxed) && !blockhit::SlowMotion() && !guardBroken &&
+    if (!isAnimal && g_guards.load(std::memory_order_relaxed) && !blockhit::SlowMotion() &&
+        !guardBroken &&
         (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
          WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
         Facing(guard.owner ? guard.owner : target, hilt, guard.type)) {
@@ -784,6 +839,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         blockhit::Show(met);
         g_followed = target;
+        g_followedKind = nullptr;
         g_before = Health(target);
         g_followTick = GetTickCount64();
         if (g_guardBreak.load(std::memory_order_relaxed)) {
@@ -794,7 +850,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     {
         const ULONGLONG pressed = input::LastGuardPress();
         const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
-        const float speed = Meets(point);
+        const float speed =
+            isAnimal ? animal::MeetSpeed(riding, g_swing.speed(point),
+                                         point >= 0 && point < swing::kPoints
+                                             ? g_worldSpeed[point]
+                                             : 0.0f)
+                     : Meets(point);
         if (!swing::Meant(speed, g_swing.thrust(), since, blockhit::CounterWindow())) {
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 250) {
@@ -817,8 +878,28 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     hit.id = g_attackId;
     roommove::NoteFoe(target);
     g_followed = target;
+    g_followedKind = isAnimal ? animal::KindOf(seen) : nullptr;
     g_before = Health(target);
     g_followTick = GetTickCount64();
+    if (isAnimal) {
+        // The player's own hit, by how hard it lands (AnimalKind.h Amount): no guard,
+        // finisher or execution, and not kept for LastHits (a person's body parts).
+        const float plain = hit.amount;
+        const float speed = g_swing.speed(point);
+        hit.amount = animal::Amount(plain, speed);
+        Log("hit: animal %s (%s) swing %u id %u target %llX (%.2f health) point %d at %.0f "
+            "cm/s%s: %s, %.1f of the weapon's %.0f (%.0f cm swept, %.0f by the hand, %.0f "
+            "forward, %.0f deep)",
+            animal::KindOf(seen), animal::Temper(seen.archetype), g_swingNumber, hit.id,
+            static_cast<unsigned long long>(target), g_before, point, speed,
+            riding ? ", riding" : "", g_swing.thrust() ? "thrust" : "cut", hit.amount, plain,
+            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
+        if (!MakeHit(hit)) {
+            return false;
+        }
+        xr::HitPulse(1.0f);
+        return true;
+    }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
         "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
@@ -932,6 +1013,15 @@ void Install(uintptr_t base) {
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
     g_ready.store(static_cast<bool>(g_hook));
     Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
+    // Animals are told apart by the game's own flags of their archetype (AnimalKind.h).
+    uint32_t flags[animal::kArchetypes] = {};
+    const bool same = Read(base + animal::kFlagsTable, flags, sizeof(flags)) &&
+                      animal::SameFlags(flags, animal::kArchetypes);
+    g_animalsReady.store(g_hook && same);
+    Log("animal hit: %s", !g_hook ? "NOT ready"
+                          : same  ? "ready (animal_hits.txt turns it on)"
+                                  : "NOT ready, the archetype flags at +0x180CE10 are not as "
+                                    "expected: no animal is hit, and people as before");
 }
 
 void Remove() {
@@ -942,6 +1032,13 @@ void Remove() {
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetAnimals(bool on) {
+    if (g_animals.exchange(on) != on) {
+        Log("animal hit: real swings hit animals: %s%s", on ? "ON" : "off",
+            on && !g_animalsReady.load() ? " (but NOT ready)" : "");
     }
 }
 
@@ -1021,6 +1118,16 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (jin && g_jin.exchange(jin, std::memory_order_relaxed) != jin) {
         g_seen.store(0, std::memory_order_relaxed);  // after a load, for example
         g_followed = 0;
+    }
+    if (jin) {
+        uintptr_t mount = 0;
+        const uintptr_t was = g_mounts.mount();
+        ReadValue(jin + animal::kMount, &mount);
+        g_mounts.Update(jin, mount);
+        if (mount != was && mount) {
+            Log("animal hit: Jin rides %llX, his own horse: never hit",
+                static_cast<unsigned long long>(mount));
+        }
     }
     float health = 1.0f;
     const bool dead = jin && ReadValue(jin + kHealth, &health) && health <= 0.0f;

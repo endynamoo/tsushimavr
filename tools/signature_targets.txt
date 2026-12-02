@@ -49,6 +49,15 @@ PawnVtable5           0x1295D48 data  src/game/EnemyScan.cpp    a pawn type, fro
 PawnVtable6           0x1295E08 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
 SetMaxHealth          0x69F600  code  src/game/EnemyScan.cpp    writes actor+0x1970
 SetCurrentHealth      0x69F3D0  code  src/game/EnemyScan.cpp    writes actor+0x1974
+# Animals (AnimalKind.h): characters told apart by their archetype (+0x3E84)
+ArchetypeFlags        0x180CE10 data  src/game/AnimalKind.h     u32 flags of each of the 82 archetypes: 0x1 people, 0x2 animals
+ArchetypeFlagsOf      0xB3DFC0  code  docs/RE-NOTES.md          an archetype's flags, from that table
+ArchetypeNames        0x17B5430 data  docs/RE-NOTES.md          names of the 82 archetypes, in order
+SetArchetype          0x69DD50  code  docs/RE-NOTES.md          sets a character's archetype (+0x3E84)
+ArchetypeData         0xB60AE0  code  docs/RE-NOTES.md          an archetype's data (kept at character +0x3FE8)
+SetHeroHorse          0xB7DFA0  code  src/game/AnimalKind.h     sets a horse's IS_HERO_HORSE byte (+0x41B0)
+StepConstructor       0x689840  code  docs/RE-NOTES.md          CStep's constructor: CStepSwap, CHero and CHorse call it
+BirdVtable            0x128A348 data  docs/RE-NOTES.md          CBird (type 18): not a character
 MoveCopy              0x93F600  code  src/game/RoomMove.h       copies Jin's next position over his current one
 RoomMoveHook          0x93F765  code  src/game/RoomMove.cpp     hook: after the next position is checked
 # Carried objects and the sword
