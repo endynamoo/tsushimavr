@@ -9056,8 +9056,9 @@ void Start(const std::wstring& moduleDir) {
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
-    hitlog::Install(reinterpret_cast<uintptr_t>(base));
+    // Before the hit log: its probes patch the start of +0xB15FB0, which this checks.
     fakeattack::Install(reinterpret_cast<uintptr_t>(base));
+    hitlog::Install(reinterpret_cast<uintptr_t>(base));
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
 
