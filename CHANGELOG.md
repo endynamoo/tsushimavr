@@ -14,6 +14,12 @@ has releases.
 - Enemy guard hunt: `melee_tags.txt` logs the reaction tags of the game's melee hits and
   the last foe's behaviour tags as they change; `hit_tag.txt` takes any tag in hex.
   Neither tag tried so far made an enemy guard (bouts 29 and 32; RE-NOTES.md).
+- **A strong two-hand swing into an enemy's guard staggers him**: at 2500 cm/s or more with
+  both hands, the swing his guard stops is also a hit with no damage and the game's
+  blocked-hit tag, which plays his staggering hit (bout 34). Other stopped swings only wear
+  his block points, as before. `guard_react.txt` with 0 turns the stagger off.
+- Bout 33: spearmen do raise the game's own guard; bout 34: the blocked hit on every stopped
+  swing made enemies more passive, so it is kept for strong swings only.
 
 ### After bout 28
 

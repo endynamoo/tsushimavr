@@ -1118,6 +1118,14 @@ All [static]. Leads for making enemies go into the game's own guard state.
   `+0x8182F7`) look like the values of an animation-graph variable; setting it on the
   enemy may show his guard pose whatever his AI thinks. To find: where a person's graph
   keeps that variable, and what writes it.
+- **Not that either** [rec, bout 33]: `+0x8E8330(enemy, 0..0x116)` returned no tag at all
+  for the enemies fought (it walks `[person+0xB8]` and component 13), so their guard is not
+  read there.
+- **Spearmen raise the game's own guard** [owner, bout 33], but a swing it stopped was no
+  hit, so they did not react. A hit with no damage and the blocked tag `0x0027FF8070A4ED1C`
+  on such a swing plays his **staggering hit** [owner, bout 34], not a guard, and makes
+  enemies more passive. Kept for strong two-hand swings (2500 cm/s). Still wanted: the
+  hook that plays his block (the guard reaction) on an ordinary stopped swing.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).

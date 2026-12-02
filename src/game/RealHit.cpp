@@ -79,8 +79,10 @@ using AddTagFn = void (*)(void* request, uint64_t hash);
 std::atomic<uint64_t> g_extraTag{0};  // hit_tag.txt: added to every hit, 0 none
 std::atomic<bool> g_addTagReady{false};
 // The tag of a blocked hit: with it the game drops a hit's damage and shows the guard's
-// sparks (bout 29), and a guarding enemy plays his block (RE-NOTES.md "Tag ...").
+// sparks (bout 29); on a guarding enemy it plays a staggering hit (bout 34). The owner: that
+// stagger is for strong two-hand swings into his guard; other stopped swings are no hit.
 constexpr uint64_t kBlockedTag = 0x0027FF8070A4ED1Cull;
+constexpr float kStaggerSpeed = 2500.0f;  // cm/s at the meeting point, both hands
 std::atomic<bool> g_guardReact{true};  // guard_react.txt with 0 turns it off
 using SideFn = int (*)(uintptr_t object);
 using AllowedFn = bool (*)(int weapon, int target);
@@ -700,6 +702,9 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
         return;
     }
     const bool breaks = broken::Breaks(was, wear);
+    const bool staggers = !breaks && g_twoHands && speed >= kStaggerSpeed &&
+                          g_guardReact.load(std::memory_order_relaxed) &&
+                          g_addTagReady.load(std::memory_order_relaxed);
     if (breaks) {
         Hit worn = hit;
         worn.id = Function<NewIdFn>(kNewId)();
@@ -712,11 +717,9 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
         Log("guard: swing %u could not set the block points of %llX", g_swing.number(),
             static_cast<unsigned long long>(hit.target));
         return;
-    } else if (g_guardReact.load(std::memory_order_relaxed) &&
-               g_addTagReady.load(std::memory_order_relaxed)) {
-        // The owner, bout 33: a guarding spearman showed his guard but did not react to the
-        // swings it stopped. A blocked hit (no damage; the wear is set above) lets the game
-        // play his block.
+    } else if (staggers) {
+        // A strong two-hand swing into his guard staggers him (the owner, bout 34): a hit
+        // with no damage and the blocked tag (the wear is set above).
         Hit blocked = hit;
         blocked.id = Function<NewIdFn>(kNewId)();
         blocked.amount = 0.0f;
@@ -735,10 +738,9 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
         g_swing.number(), static_cast<unsigned long long>(hit.target), wear,
         thrust ? "a thrust" : "a cut", speed, g_twoHands ? ", both hands" : "", was.left,
         was.most,
-        breaks ? "BREAKS it, a hit with the rest as block damage"
-        : g_guardReact.load(std::memory_order_relaxed) && g_addTagReady.load(std::memory_order_relaxed)
-            ? "worn, a blocked hit for his block"
-            : "worn, no hit");
+        breaks     ? "BREAKS it, a hit with the rest as block damage"
+        : staggers ? "worn, and a strong two-hand swing: a blocked hit, he staggers"
+                   : "worn, no hit");
 }
 
 // sparks.txt: the blade met a part of `target` on its way from `from` to `to`. Armour sparks,
@@ -1190,8 +1192,8 @@ void SetOn(bool on) {
 
 void SetGuardReact(bool on) {
     if (g_guardReact.exchange(on) != on) {
-        Log("guard: a swing his guard stops is %s", on ? "a blocked hit, for his block (ON)"
-                                                       : "no hit (guard_react.txt 0)");
+        Log("guard: a strong two-hand swing his guard stops %s",
+            on ? "staggers him (ON)" : "is no hit like the rest (guard_react.txt 0)");
     }
 }
 
