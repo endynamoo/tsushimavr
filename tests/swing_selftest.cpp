@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "game/BladeReach.h"
+#include "game/CombatPace.h"
 #include "game/Damage.h"
 #include "game/Swing.h"
 
@@ -626,34 +627,139 @@ void TestReach() {
 
 }  // namespace
 
-// Damage by how hard and where (damage_by_hit.txt). Jin does half the weapon's damage.
+// Damage by how hard and where (damage_by_hit.txt).
 void TestDamage() {
     using namespace tsv::damage;
-    Check("damage: a firm cut to the body is half the weapon's",
-          std::fabs(Amount(25.0f, 2500.0f, 110.0f) - 12.5f) < 0.01f);
-    Check("damage: a light one 0.6 of that",
-          std::fabs(Amount(25.0f, 1000.0f, 110.0f) - 7.5f) < 0.01f &&
-              std::fabs(Amount(25.0f, 300.0f, 110.0f) - 7.5f) < 0.01f);
+    Check("damage: a firm cut to the body is the weapon's own",
+          std::fabs(Amount(25.0f, 2500.0f, 110.0f) - 25.0f) < 0.01f);
+    Check("damage: a light one 0.6 of it",
+          std::fabs(Amount(25.0f, 1000.0f, 110.0f) - 15.0f) < 0.01f &&
+              std::fabs(Amount(25.0f, 300.0f, 110.0f) - 15.0f) < 0.01f);
     Check("damage: a hard one 1.5, and no more",
-          std::fabs(Amount(25.0f, 5000.0f, 110.0f) - 18.75f) < 0.01f &&
-              std::fabs(Amount(25.0f, 9000.0f, 110.0f) - 18.75f) < 0.01f);
+          std::fabs(Amount(25.0f, 5000.0f, 110.0f) - 37.5f) < 0.01f &&
+              std::fabs(Amount(25.0f, 9000.0f, 110.0f) - 37.5f) < 0.01f);
     Check("damage: it rises with speed",
           Amount(25.0f, 1500.0f, 110.0f) < Amount(25.0f, 2000.0f, 110.0f) &&
               Amount(25.0f, 3000.0f, 110.0f) < Amount(25.0f, 4000.0f, 110.0f));
-    Check("damage: the head takes twice", std::fabs(Amount(25.0f, 2500.0f, 170.0f) - 25.0f) < 0.01f);
+    Check("damage: the head takes twice", std::fabs(Amount(25.0f, 2500.0f, 170.0f) - 50.0f) < 0.01f);
     Check("damage: the neck is still the body", PartAt(153.0f) == Part::Body);
     Check("damage: the legs three quarters",
-          std::fabs(Amount(25.0f, 2500.0f, 50.0f) - 9.375f) < 0.01f);
+          std::fabs(Amount(25.0f, 2500.0f, 50.0f) - 18.75f) < 0.01f);
     Check("damage: the parts' edges", PartAt(159.9f) == Part::Body && PartAt(160.0f) == Part::Head &&
                                           PartAt(84.9f) == Part::Legs && PartAt(85.0f) == Part::Body);
     Check("damage: not a number is the body, and the lightest",
-          PartAt(kNan) == Part::Body && std::fabs(Amount(25.0f, kNan, kNan) - 7.5f) < 0.01f);
+          PartAt(kNan) == Part::Body && std::fabs(Amount(25.0f, kNan, kNan) - 15.0f) < 0.01f);
     Check("damage: always at least 1",
           Amount(0.0f, 2500.0f, 110.0f) == 1.0f && Amount(kNan, 2500.0f, 110.0f) == 1.0f);
 }
 
+// Combat pace and the finisher pull (CombatPace.h).
+void TestCombatPace() {
+    using namespace tsv::combatpace;
+    const float dt = 1.0f / 60.0f;
+    {
+        Pace pace;
+        float step[2] = {0.0f, 0.0f};
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: a 1.5 m/s combat walk becomes 4.5 m/s", std::fabs(step[0] / dt - 450.0f) < 5.0f &&
+                                                              std::fabs(step[1]) < 1e-6f);
+    }
+    {
+        Pace pace;
+        float step[2] = {0.0f, 0.0f};
+        step[0] = 150.0f * dt;
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: eased in, not at once", step[0] / dt > 150.0f && step[0] / dt < 300.0f);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 0.0f;
+            step[1] = 150.0f * dt;
+            pace.Update(step, dt, 0.5f, true, true);
+        }
+        Check("pace: half the stick, half the pace", std::fabs(step[1] / dt - 225.0f) < 5.0f);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 100.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: at most 3 times", std::fabs(step[0] / dt - 300.0f) < 5.0f);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        step[0] = 600.0f * dt;
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: a dodge is left alone, even while easing", std::fabs(step[0] / dt - 600.0f) < 0.5f);
+    }
+    {
+        Pace calm, busy, still, idle;
+        float a[2] = {150.0f * dt, 0.0f}, b[2] = {150.0f * dt, 0.0f};
+        float c[2] = {5.0f * dt, 0.0f}, d[2] = {150.0f * dt, 0.0f};
+        for (int i = 0; i < 60; ++i) {
+            a[0] = b[0] = d[0] = 150.0f * dt;
+            c[0] = 5.0f * dt;
+            calm.Update(a, dt, 1.0f, false, true);
+            busy.Update(b, dt, 1.0f, true, false);
+            still.Update(c, dt, 1.0f, true, true);
+            idle.Update(d, dt, 0.1f, true, true);
+        }
+        Check("pace: not out of combat", std::fabs(a[0] / dt - 150.0f) < 0.5f);
+        Check("pace: not in a finisher or on the horse", std::fabs(b[0] / dt - 150.0f) < 0.5f);
+        Check("pace: not standing", std::fabs(c[0] / dt - 5.0f) < 0.5f);
+        Check("pace: not without the stick", std::fabs(d[0] / dt - 150.0f) < 0.5f);
+    }
+    {
+        Pace pace;
+        float step[2] = {kNan, 0.0f};
+        pace.Update(step, dt, kNan, true, true);
+        Check("pace: not a number changes nothing", pace.scale() == 1.0f);
+    }
+    {
+        const float jin[2] = {0.0f, 0.0f}, foe[2] = {300.0f, 0.0f};
+        float j[2], f[2];
+        Pull(jin, foe, dt, true, j, f);
+        Check("pull: toward each other, half each", j[0] > 0.0f && f[0] < 0.0f &&
+                                                       std::fabs(j[0] + f[0]) < 1e-4f &&
+                                                       std::fabs(j[1]) < 1e-6f);
+        Check("pull: no faster than 6 m/s", (j[0] - f[0]) / dt <= kPullFastest + 0.5f);
+        Pull(jin, foe, dt, false, j, f);
+        Check("pull: Jin all the way if the enemy cannot be moved", j[0] > 0.0f && f[0] == 0.0f);
+        float a[2] = {0.0f, 0.0f}, b[2] = {300.0f, 0.0f};
+        for (int i = 0; i < 300; ++i) {
+            Pull(a, b, dt, true, j, f);
+            a[0] += j[0];
+            b[0] += f[0];
+        }
+        Check("pull: they meet at kContact, and stop", std::fabs(b[0] - a[0] - kContact) < 0.5f &&
+                                                          b[0] - a[0] >= kContact - 1e-3f);
+        const float near[2] = {100.0f, 0.0f};
+        Pull(jin, near, dt, true, j, f);
+        Check("pull: nothing once they are close", j[0] == 0.0f && f[0] == 0.0f);
+        const float bad[2] = {kNan, 0.0f};
+        Pull(jin, bad, dt, true, j, f);
+        Check("pull: not a number, nothing", j[0] == 0.0f && f[0] == 0.0f);
+    }
+}
+
 int main() {
     TestDamage();
+    TestCombatPace();
     TestStartAndEnd();
     TestPairs();
     TestHit();

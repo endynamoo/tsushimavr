@@ -1271,6 +1271,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             }
             heldControl =
                 std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());
+            roommove::SetScene(riding == 0 && !climb.climbing() && !roll.rolling() &&
+                                   !finisher.finishing(),
+                               finisher.finishing() ? realhit::FinishTarget() : 0);
             if (riding == 0 && !climb.climbing() && !roll.rolling() && !airborne) {
                 g_roomOkTick.store(GetTickCount64(), std::memory_order_relaxed);
             }
@@ -6207,6 +6210,8 @@ void ControlThread() {
                            INVALID_FILE_ATTRIBUTES);
         realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
+        roommove::SetPace(GetFileAttributesW((g_dir + L"combat_pace.txt").c_str()) !=
+                          INVALID_FILE_ATTRIBUTES);
         realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=

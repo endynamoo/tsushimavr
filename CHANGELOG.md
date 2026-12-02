@@ -38,10 +38,17 @@ has releases.
   slow motion can be read. A swing that would kill also presses X, for the game's
   finisher; if that has not landed within 0.3 s, the swing's own killing hit is made and
   the player has Jin back, so he is never left in an attack that missed.
-- **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does half a weapon's damage
-  with real swings, 0.6 to 1.5 times that by the blade's speed (10 to 50 m/s), twice to
+- **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does a weapon's own damage
+  with real swings, 0.6 to 1.5 times it by the blade's speed (10 to 50 m/s), twice to
   the head and three quarters to the legs (`Damage.h`). Each landed hit is kept
-  (`realhit::LastHits`) for a later dismemberment system. `first_person_cameras.txt`
+  (`realhit::LastHits`) for a later dismemberment system.
+- **His pace in a fight (`combat_pace.txt`)**: the game's combat stance walks Jin at
+  about 1.5 m/s. While its combat flag (Jin `+0x5AC` bit `0x20`) is set and he is on foot,
+  his own slow steps are made longer, up to 4.5 m/s with the stick all the way, eased in
+  and out. Runs, dodges and lunges are left alone (`CombatPace.h`).
+- **Finishers pull the two together**: in a finisher, Jin and the enemy float toward each
+  other until they are 110 cm apart, through the hook that moves Jin (`RoomMove.cpp`). If
+  the enemy does not go through that hook, Jin goes all the way. `first_person_cameras.txt`
   keeps other camera owners in his head too.
 - `hit_log.txt`: a diagnostic that logs every hit with its flags and amounts.
   `record_states.txt` records Jin and the last enemy he fought 20 times a second.

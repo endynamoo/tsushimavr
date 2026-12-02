@@ -703,6 +703,10 @@ void SetFinishers(bool on) {
     }
 }
 
+uintptr_t FinishTarget() {
+    return Finishing() ? g_finishTarget.load(std::memory_order_relaxed) : 0;
+}
+
 bool Finishing() {
     const ULONGLONG tick = g_finishTick.load(std::memory_order_relaxed);
     if (!tick) {

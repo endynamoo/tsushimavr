@@ -9,8 +9,8 @@
 // cuts met at 16 to 53 m/s: 10 m/s is a light one, 25 a firm one, 50 a hard one.
 // Where: the height of the place above the target's feet. A person is about 170 cm tall;
 // at 148 to 153 cm a blade meets the neck and shoulders, not yet the head.
-// Jin does half the weapon's damage with real swings (the player asked for him "twice as
-// weak": with full damage most enemies fell in one to three cuts).
+// Jin does the weapon's own damage with real swings, by how hard and where. (At 1.5 to 3
+// times it, the player found him far too strong; at half, too weak.)
 namespace tsv::damage {
 
 enum class Part { Legs, Body, Head };
@@ -22,7 +22,7 @@ inline constexpr float kLight = 1000.0f;     // cm/s: that, or slower
 inline constexpr float kFirm = 2500.0f;      // cm/s: the weapon's own damage
 inline constexpr float kHard = 5000.0f;      // cm/s: the most
 inline constexpr float kStrongest = 1.5f;
-inline constexpr float kStrength = 0.5f;     // of the weapon's damage, for every real hit
+inline constexpr float kStrength = 1.0f;     // of the weapon's damage, for every real hit
 
 inline Part PartAt(float height) {
     if (!std::isfinite(height)) {
@@ -68,8 +68,7 @@ inline const char* Name(Part part) {
     return part == Part::Head ? "head" : part == Part::Legs ? "legs" : "body";
 }
 
-// The damage of a hit: Jin's share of the weapon's own, scaled. At least 1, so that a hit
-// always counts.
+// The damage of a hit: the weapon's own, scaled. At least 1, so that a hit always counts.
 inline float Amount(float weapon, float speed, float height) {
     const float out = weapon * kStrength * SpeedScale(speed) * PartScale(PartAt(height));
     return std::isfinite(out) && out >= 1.0f ? out : 1.0f;

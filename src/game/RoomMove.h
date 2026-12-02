@@ -17,6 +17,14 @@ bool Ready();
 // Jin, or 0. The hook runs for other objects too, and leaves them alone.
 void SetJin(uintptr_t pawn);
 
+// combat_pace.txt: in a fight, Jin's slow combat walk is made his usual pace (CombatPace.h).
+void SetPace(bool on);
+// How far the move stick is pushed, 0 to 1. Without a new one, it is 0 after 0.1 s.
+void SetStick(float amount);
+// `free`: on foot, and not climbing, rolling or in a finisher. `finishing`: the enemy in a
+// finisher, or 0; the two float together until they meet.
+void SetScene(bool free, uintptr_t finishing);
+
 // How far he still has to go (cm in the world, X and Y), or zero. Without a new one, it
 // stops after 0.1 s.
 void Ask(const float left[2]);

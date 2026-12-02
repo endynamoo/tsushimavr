@@ -26,6 +26,8 @@ void SetDamageByHit(bool on);
 int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead).
 bool Finishing();
+// The enemy of the finisher that runs, or 0.
+uintptr_t FinishTarget();
 
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand.

@@ -38,6 +38,7 @@
 #include "game/MeshRenderer.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
+#include "game/RoomMove.h"
 #include "game/Clash.h"
 #include "render/Highlight.h"
 #include "render/Sparks.h"
@@ -579,6 +580,7 @@ void PollActions(XrTime time) {
     const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
     pad.leftStickX = left.x;
     pad.leftStickY = left.y;
+    roommove::SetStick(std::sqrt(left.x * left.x + left.y * left.y));
     // The stick goes through unrotated. The game moves Jin relative to the main
     // view, which already faces where the player looks (measured 2026-11-29: with
     // a gaze correction here, travel was off by exactly that correction).
