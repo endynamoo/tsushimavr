@@ -4897,6 +4897,20 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     ReadFloats(arrow + 0x640, at, 3);  // where it was launched from
     ReadBytes(out + 0x10, &target, 4);
     ReadFloats(out + 0x20, point, 3);
+    // The game steers an aimed arrow each frame to its target until its arrival (+0x10, the
+    // game clock in 1/1440 s, given to the arrow at +0x730 by +0xBAC130), so in bout 20 the
+    // arrows launched along the hands curved back to the cursor. Arrived at once, it flies
+    // by its velocity (RE-NOTES.md "In flight"); its aim point goes onto the hands' line.
+    bool freed = false;
+    if (wrote) {
+        const float reach = std::hypot(point[0] - at[0], point[1] - at[1], point[2] - at[2]);
+        float onLine[3];
+        for (int k = 0; k < 3; ++k) {
+            onLine[k] = at[k] + shot.dir[k] * (std::isfinite(reach) ? reach : 0.0f);
+        }
+        freed = WriteFloat(out + 0x10, 0.0f) /* the int 0: arrived */ && WriteFloat(out + 0x20, onLine[0]) &&
+                WriteFloat(out + 0x24, onLine[1]) && WriteFloat(out + 0x28, onLine[2]);
+    }
     if (ctx.r14) {
         ReadBytes(static_cast<uintptr_t>(ctx.r14) + 0x30, &kind, 4);  // the aim's kind
     }
@@ -4906,7 +4920,7 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     const uint64_t now = GetTickCount64();
     Log("bow: ARROW %llX launched along the hands%s: %.1f/%.1f, the game's aim %.1f/%.1f (%.1f "
         "deg apart), %.0f cm/s, turned %s; from (%.0f, %.0f, %.0f), %.0f cm from the bow hand; "
-        "aim kind %d, target %d, point (%.0f, %.0f, %.0f); %llu ms after the last drawn image, "
+        "aim kind %d, arrival %d%s, point (%.0f, %.0f, %.0f); %llu ms after the last drawn image, "
         "%lld after RT up, tension %.2f",
         static_cast<unsigned long long>(arrow), wrote ? "" : " (NOT WRITTEN)", h / vrbow::kDegree,
         p / vrbow::kDegree, gh / vrbow::kDegree, gp / vrbow::kDegree,
@@ -4914,7 +4928,8 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
         std::sqrt(game[0] * game[0] + game[1] * game[1] + game[2] * game[2]),
         turned ? "yes" : "no", at[0], at[1], at[2],
         std::hypot(at[0] - shot.bowHand[0], at[1] - shot.bowHand[1], at[2] - shot.bowHand[2]),
-        kind, target, point[0], point[1], point[2],
+        kind, target, freed ? " (freed: it is not steered to it)" : " (still steered)", point[0],
+        point[1], point[2],
         static_cast<unsigned long long>(now - shot.tick),
         shot.looseTick ? static_cast<long long>(now) - static_cast<long long>(shot.looseTick)
                        : -1LL,
@@ -7271,17 +7286,17 @@ void ControlThread() {
             }
             xr::SetBow(bow);
         }
-        // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s>", each optional. The
-        // blade in an arrow's path, or held across it, presses LB just before it lands
-        // (ArrowDeflect.h).
+        // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
+        // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
+        // lands (ArrowPath.h).
         {
             const bool exists = GetFileAttributesW((g_dir + L"arrow_deflect.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-            float numbers[3] = {};
+            float numbers[5] = {};
             int count = 0;
             if (exists) {
                 std::ifstream file(g_dir + L"arrow_deflect.txt");
-                while (count < 3 && file >> numbers[count]) {
+                while (count < 5 && file >> numbers[count]) {
                     ++count;
                 }
             }

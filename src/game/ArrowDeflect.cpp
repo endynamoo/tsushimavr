@@ -105,6 +105,7 @@ struct Arrow {
     float nearest = 1.0e9f;  // cm, the blade from its path, at best
     float health = 0.0f;
     double crossed = -1.0;  // when the blade was last in its path
+    float swat = 0.0f;      // cm/s, the tip's fastest while it was in its path
     double landAt = 0.0;
     bool pressed = false;
     bool upgraded = false;
@@ -415,8 +416,9 @@ void Outcome(Arrow& arrow, double now, bool twoHands) {
         }
     } else {
         Log("arrow: the one from %.1f m %s, no LB: the blade came %.0f cm from its path at "
-            "best, health %.1f -> %.1f",
-            arrow.from, hit ? "HIT Jin" : "missed him", arrow.nearest, arrow.health, health);
+            "best, swatting at %.0f cm/s there, health %.1f -> %.1f",
+            arrow.from, hit ? "HIT Jin" : "missed him", arrow.nearest, arrow.swat, arrow.health,
+            health);
     }
 }
 
@@ -511,11 +513,21 @@ void Follow(Arrow& arrow, double now, const float chest[3], const float* hilt, c
         Judge(place, in.impact, hilt, tip, hiltMove, tipMove, in.eta, config.radius);
     arrow.nearest = std::fmin(arrow.nearest, judged.distance);
     if (judged.why == Why::Across || judged.why == Why::Swing) {
+        if (arrow.crossed < 0.0 || now - arrow.crossed > kRemember) {
+            arrow.swat = 0.0f;
+        }
         arrow.crossed = now;
+        if (std::isfinite(swing)) {
+            arrow.swat = std::fmax(arrow.swat, swing);
+        }
     } else if (judged.why == Why::None && arrow.crossed >= 0.0 && now - arrow.crossed <= kRemember) {
         judged.why = Why::Crossed;
     }
-    const Grade grade = GradeOf(judged.why, swing);
+    // The swat: its fastest in the path just now, as a ball meets the racket mid swing.
+    if (judged.why == Why::Crossed && arrow.swat > swing) {
+        swing = arrow.swat;
+    }
+    const Grade grade = GradeOf(judged.why, swing, config.swat, config.perfect);
     if (grade == Grade::None || !PressNow(in.eta, LeadOf(grade, config)) || !MayPress()) {
         return;
     }
@@ -585,7 +597,8 @@ void Set(const Config& config) {
     {
         std::lock_guard lock(g_configLock);
         changed = use.on != g_config.on || use.radius != g_config.radius ||
-                  use.lead != g_config.lead || use.perfectLead != g_config.perfectLead;
+                  use.lead != g_config.lead || use.perfectLead != g_config.perfectLead ||
+                  use.swat != g_config.swat || use.perfect != g_config.perfect;
         g_config = use;
     }
     g_on.store(use.on, std::memory_order_relaxed);
@@ -593,9 +606,10 @@ void Set(const Config& config) {
         return;
     }
     if (use.on) {
-        Log("arrows: arrow_deflect.txt ON: the blade within %.0f cm of an arrow's path deflects "
-            "it; LB goes down %.0f ms before it lands, %.0f ms for a swing (perfect)",
-            use.radius, use.lead * 1000.0f, use.perfectLead * 1000.0f);
+        Log("arrows: arrow_deflect.txt ON: the blade swatting within %.0f cm of an arrow's path "
+            "at %.0f cm/s or more deflects it (%.0f for perfect); LB goes down %.0f ms before it "
+            "lands, %.0f ms for a perfect",
+            use.radius, use.swat, use.perfect, use.lead * 1000.0f, use.perfectLead * 1000.0f);
     } else {
         Log("arrows: arrow deflection off");
     }

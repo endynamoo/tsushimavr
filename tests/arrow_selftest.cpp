@@ -51,6 +51,12 @@ void TestParse() {
     const Config fallback = Parse(true, bad, 2);
     Check("parse: not a number keeps the default",
           fallback.radius == kRadius && fallback.lead == kDeflectLead);
+    Check("parse: the swat bars default", plain.swat == kSwat && plain.perfect == kSwing);
+    const float five[5] = {30.0f, 0.2f, 0.1f, 600.0f, 1200.0f};
+    const Config bars = Parse(true, five, 5);
+    Check("parse: the swat bars", bars.swat == 600.0f && bars.perfect == 1200.0f);
+    const float upside[5] = {30.0f, 0.2f, 0.1f, 1800.0f, 1000.0f};
+    Check("parse: perfect is never below the swat", Parse(true, upside, 5).perfect == 1800.0f);
     const float one[1] = {40.0f};
     Check("parse: only the radius", Parse(true, one, 1).radius == 40.0f &&
                                         Parse(true, one, 1).lead == kDeflectLead);
@@ -158,11 +164,20 @@ void TestJudge() {
 
 void TestTiming() {
     Check("grade: no blade, nothing", GradeOf(Why::None, 5000.0f) == Grade::None);
-    Check("grade: held, a deflect", GradeOf(Why::Guard, 100.0f) == Grade::Deflect);
-    Check("grade: swung, perfect", GradeOf(Why::Swing, 1500.0f) == Grade::Perfect &&
-                                       GradeOf(Why::Across, kSwing) == Grade::Perfect);
-    Check("grade: a swing that is not a number is a deflect",
-          GradeOf(Why::Crossed, kNan) == Grade::Deflect);
+    Check("grade: a blade only held in the way, nothing (bout 20: too easy)",
+          GradeOf(Why::Guard, 100.0f) == Grade::None &&
+              GradeOf(Why::Across, 316.0f) == Grade::None);
+    Check("grade: a swat, a deflect", GradeOf(Why::Across, kSwat) == Grade::Deflect &&
+                                          GradeOf(Why::Crossed, 1200.0f) == Grade::Deflect);
+    Check("grade: a hard swat, perfect", GradeOf(Why::Swing, 1500.0f) == Grade::Perfect &&
+                                             GradeOf(Why::Across, kSwing) == Grade::Perfect);
+    Check("grade: a swing that is not a number is nothing",
+          GradeOf(Why::Crossed, kNan) == Grade::None);
+    Check("grade: the file's bars", GradeOf(Why::Across, 600.0f, 500.0f, 2000.0f) ==
+                                         Grade::Deflect &&
+                                     GradeOf(Why::Across, 2000.0f, 500.0f, 2000.0f) ==
+                                         Grade::Perfect &&
+                                     GradeOf(Why::Across, 400.0f, 500.0f, 2000.0f) == Grade::None);
     Config config;
     Check("lead: by the grade", LeadOf(Grade::Perfect, config) == kPerfectLead &&
                                     LeadOf(Grade::Deflect, config) == kDeflectLead);

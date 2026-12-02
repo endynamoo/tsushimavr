@@ -6,6 +6,20 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 20
+
+- **Arrows are swatted, not stopped by a blade in the way**: in bout 20 arrows were
+  deflected by a blade moving only 270 to 316 cm/s ("too easy"). The blade must now swat
+  the arrow, its tip at 900 cm/s or more where it meets its path (the fastest in the last
+  0.3 s counts, as a ball meets the racket mid swing); 1500 cm/s or more is a perfect
+  deflect. A blade only held in the way does nothing. `arrow_deflect.txt` takes the two
+  bars as its 4th and 5th numbers. A missed arrow's log line gives the swat's speed.
+- **Arrows no longer curve back to the cursor**: the launch along the hands worked (5
+  arrows, 13 to 37 degrees from the game's aim), but the game steers an aimed arrow each
+  frame toward its target until an arrival time it is given at launch. The launch now
+  gives it an arrival already past, so it flies by its velocity, with its aim point moved
+  onto the hands' line. The `ARROW` log line says "freed".
+
 ### The sword stops at solid things (first version, not tested in the headset)
 
 - **The drawn katana stops at walls, rocks, trees and other solid things, as the hands do**

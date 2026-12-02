@@ -4,9 +4,11 @@
 // (arrow_deflect.txt). Only the arithmetic is here: ArrowDeflect.cpp reads the game's
 // arrows (RE-NOTES.md "Arrows in flight"), and tests/arrow_selftest.cpp checks this.
 //
-// Two ways count: the blade swung at the arrow (it is in the arrow's path now, will be
-// within 0.2 s, or was within 0.3 s), or the blade held up across the line from the arrow
-// to his chest, in front of him. A swing deflects with the tighter, perfect timing.
+// The blade must be swung at the arrow, like swatting a ball with a racket: it is in the
+// arrow's path now, will be within 0.2 s, or was within 0.3 s (or is up across the line in
+// front of him), and its tip moved at kSwat or more there. A blade only held in the way
+// does nothing (bout 20: arrows were deflected by a blade moving 270 to 316 cm/s, "too
+// easy"). A fast swat, kSwing or more, deflects with the tighter, perfect timing.
 
 #include <cmath>
 
@@ -17,7 +19,8 @@ inline constexpr float kRadius = 30.0f;        // cm from the blade to the arrow
 inline constexpr float kGuardRadius = 45.0f;   // cm, for a blade held across, with kRadius
 inline constexpr float kInFront = 15.0f;       // cm before his chest, toward the arrow
 inline constexpr float kAcross = 0.866f;       // cos 30 deg: a held blade is not along the path
-inline constexpr float kSwing = 1200.0f;       // cm/s of the tip: a swing at it, so perfect
+inline constexpr float kSwat = 900.0f;         // cm/s of the tip: slower deflects nothing
+inline constexpr float kSwing = 1500.0f;       // cm/s of the tip: a hard swat, so perfect
 inline constexpr float kLookAhead = 0.2f;      // s that a swing is followed ahead
 inline constexpr double kRemember = 0.3;       // s that a blade which crossed the path counts
 inline constexpr float kMinSpeed = 1500.0f;    // cm/s: slower is not an arrow
@@ -27,12 +30,15 @@ inline constexpr float kLate = 0.03f;          // s: a press later than this is 
 inline constexpr float kDeflectLead = 0.20f;   // s before it lands that LB goes down
 inline constexpr float kPerfectLead = 0.10f;
 
-// arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s>", each optional.
+// arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect cm/s>",
+// each optional.
 struct Config {
     bool on = false;
     float radius = kRadius;
     float lead = kDeflectLead;
     float perfectLead = kPerfectLead;
+    float swat = kSwat;
+    float perfect = kSwing;
 };
 
 inline Config Parse(bool exists, const float* numbers, int count) {
@@ -47,6 +53,8 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     config.radius = take(0, 10.0f, 80.0f, kRadius);
     config.lead = take(1, 0.0f, 1.0f, kDeflectLead);
     config.perfectLead = take(2, 0.0f, config.lead, std::fmin(kPerfectLead, config.lead));
+    config.swat = take(3, 0.0f, 4000.0f, kSwat);
+    config.perfect = take(4, config.swat, 6000.0f, std::fmax(kSwing, config.swat));
     return config;
 }
 
@@ -235,13 +243,13 @@ inline const char* Name(Grade grade) {
     }
 }
 
-// A blade that swings at it (the tip at kSwing or more, Jin's own run left out) deflects
-// it perfectly; one held there deflects it.
-inline Grade GradeOf(Why why, float swing) {
-    if (why == Why::None) {
+// A blade that swats at it (the tip at `swat` or more, Jin's own run left out) deflects
+// it; a hard swat (`perfect` or more) deflects it perfectly. Slower does nothing.
+inline Grade GradeOf(Why why, float swing, float swat = kSwat, float perfect = kSwing) {
+    if (why == Why::None || !std::isfinite(swing) || swing < swat) {
         return Grade::None;
     }
-    return std::isfinite(swing) && swing >= kSwing ? Grade::Perfect : Grade::Deflect;
+    return swing >= perfect ? Grade::Perfect : Grade::Deflect;
 }
 
 inline float LeadOf(Grade grade, const Config& config) {
