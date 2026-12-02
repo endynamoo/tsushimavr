@@ -105,4 +105,23 @@ inline bool Next(const float from[3], const float to[3], const float at[3], floa
     return true;
 }
 
+// A guard stops only what comes from in front of him. The first row of a person's matrix
+// (+0x150) is where he faces: in 4,762 recorded moments of a fight (2026-12-02) it pointed
+// within 30 degrees of Jin 76% of the time, and within 90 degrees 90%. Seen from above,
+// `from` (the blade's hilt) must be within kFront of it, around `place` (his +0x180).
+// Unreadable: in front, as before.
+inline constexpr float kFront = 100.0f;  // degrees either side
+
+inline bool FromFront(const float forward[3], const float place[3], const float from[3],
+                      float most = kFront) {
+    const float fx = forward[0], fy = forward[1];
+    const float dx = from[0] - place[0], dy = from[1] - place[1];
+    const float f = std::sqrt(fx * fx + fy * fy), d = std::sqrt(dx * dx + dy * dy);
+    if (!std::isfinite(f + d) || !(f > 0.1f) || !(d > 1.0f)) {
+        return true;
+    }
+    const float cosine = (fx * dx + fy * dy) / (f * d);
+    return cosine >= std::cos(most * 3.14159265f / 180.0f);
+}
+
 }  // namespace tsv::enemyguard

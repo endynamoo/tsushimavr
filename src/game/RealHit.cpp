@@ -561,6 +561,25 @@ bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
     return false;
 }
 
+// Whether `owner` faces the blade that comes from `hilt` (EnemyGuard.h): a guard stops only
+// what comes from in front of him. The log says when one does not.
+bool Facing(uintptr_t owner, const float hilt[3], int32_t type) {
+    float forward[3] = {}, place[3] = {};
+    if (!Read(owner + 0x150, forward, sizeof(forward)) ||
+        !Read(owner + 0x180, place, sizeof(place)) ||
+        enemyguard::FromFront(forward, place, hilt)) {
+        return true;
+    }
+    static ULONGLONG logged = 0;
+    if (GetTickCount64() - logged >= 500) {
+        logged = GetTickCount64();
+        Log("guard: the %s of %llX does not stop swing %u: it comes from behind him",
+            enemyguard::IsShield(type) ? "shield" : "weapon",
+            static_cast<unsigned long long>(owner), g_swing.number());
+    }
+    return false;
+}
+
 // guard_break.txt: a swing that `owner`'s guard stopped wears his block points down, through
 // the game's own hit with no health damage and block damage by how hard it was (Broken.h).
 // At 0 the game breaks his guard itself; then his guard stops nothing, and a stab is the
@@ -712,7 +731,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     const bool guardBroken = Broken(target);
     if (g_guards.load(std::memory_order_relaxed) && !blockhit::SlowMotion() && !guardBroken &&
         (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
-         WeaponBetween(target, hilt, ray.at, hit.speed, &guard))) {
+         WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
+        Facing(guard.owner ? guard.owner : target, hilt, guard.type)) {
         if (!g_swing.Guarded(target, point)) {
             return false;
         }

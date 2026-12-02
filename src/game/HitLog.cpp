@@ -24,6 +24,11 @@ constexpr uint8_t kDamageBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
                                       0x55, 0x41, 0x56, 0x48, 0x8D, 0x6C};
 constexpr uintptr_t kHeroVtable = 0x1202ED0;
 constexpr size_t kSnapBytes = 0x2000;
+// The enemy's state records go further: what says that he guards was not in his first
+// 0x2000 bytes (20 blocked X presses against 248 other moments, 2026-12-02), and the game's
+// damage code reads him up to +0x3EB8 (+0x3DFC, +0x3EB0, +0x3EB8). The header's size says
+// how many bytes follow.
+constexpr size_t kFoeBytes = 0x4000;
 constexpr int kMostSnaps = 400;  // about 3.3 MB
 
 #pragma pack(push, 1)
@@ -50,7 +55,7 @@ std::atomic<bool> g_on{false};
 std::mutex g_lock;
 FILE* g_file = nullptr;
 uint32_t g_count = 0;
-uint8_t g_snap[kSnapBytes];
+uint8_t g_snap[kFoeBytes];
 std::atomic<bool> g_recording{false};
 std::atomic<uintptr_t> g_foe{0};  // the last enemy Jin fought
 std::atomic<bool> g_watch{false};  // WatchBlocks
@@ -184,7 +189,7 @@ void Remove() {
 }
 
 namespace {
-void WriteState(const char* magic, uintptr_t object, uint64_t tick) {
+void WriteState(const char* magic, uintptr_t object, uint64_t tick, size_t bytes) {
     SnapHeader h{};
     std::memcpy(h.magic, magic, 4);
     h.index = g_stateCount;
@@ -192,12 +197,25 @@ void WriteState(const char* magic, uintptr_t object, uint64_t tick) {
     h.target = object;
     h.targetVtable = VtableOf(object);
     std::memset(g_snap, 0, sizeof(g_snap));
-    for (size_t at = 0; at < kSnapBytes; at += 0x200) {
+    for (size_t at = 0; at < bytes; at += 0x200) {
         Read(object + at, g_snap + at, 0x200);
     }
-    h.size = static_cast<uint32_t>(kSnapBytes);
+    h.size = static_cast<uint32_t>(bytes);
     std::fwrite(&h, sizeof(h), 1, g_states);
-    std::fwrite(g_snap, 1, kSnapBytes, g_states);
+    std::fwrite(g_snap, 1, bytes, g_states);
+}
+
+// Whether his drawn weapon's attack can hit now (weapon +0x778, as RealHit reads it): a
+// moment when he attacks, and so does not guard. For finding his guard state in the
+// records. -1 if it cannot be read.
+int Attacking(uintptr_t person) {
+    uintptr_t holder = 0, drawn = 0;
+    uint8_t attack = 0;
+    return Read(person + 0x9C8, &holder, sizeof(holder)) &&
+                   Read(holder + 0x2B8, &drawn, sizeof(drawn)) &&
+                   Read(drawn + 0x778, &attack, sizeof(attack))
+               ? (attack != 0 ? 1 : 0)
+               : -1;
 }
 }  // namespace
 
@@ -228,10 +246,21 @@ void Sample(uintptr_t jin) {
     if (!g_states || g_stateCount >= kMostStates) {
         return;
     }
-    WriteState("JIN1", jin, tick);
+    WriteState("JIN1", jin, tick, kSnapBytes);
     const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
     if (foe) {
-        WriteState("FOE1", foe, tick);
+        WriteState("FOE1", foe, tick, kFoeBytes);
+        static uintptr_t attackFoe = 0;
+        static int lastAttack = -2;
+        const int attack = Attacking(foe);
+        if (foe != attackFoe || attack != lastAttack) {
+            if (foe == attackFoe) {
+                Log("hitlog: enemy %llX attacks: %s", static_cast<unsigned long long>(foe),
+                    attack > 0 ? "yes" : (attack == 0 ? "no" : "unknown"));
+            }
+            attackFoe = foe;
+            lastAttack = attack;
+        }
         // His block points as they change, and when his guard is broken (Broken.h): how
         // long it stays broken, and what breaks it, were seen only once.
         static uintptr_t lastFoe = 0;

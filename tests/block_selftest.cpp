@@ -565,6 +565,31 @@ void TestGuardTypes() {
     }
 }
 
+// A guard stops only what comes from in front of him.
+void TestGuardFront() {
+    using namespace tsv::enemyguard;
+    const float forward[3] = {1.0f, 0.0f, 0.0f};  // he faces +X
+    const float place[3] = {100.0f, 50.0f, 0.0f};
+    const float ahead[3] = {200.0f, 50.0f, 150.0f};
+    const float side[3] = {100.0f, 150.0f, 150.0f};
+    const float wide[3] = {90.0f, 150.0f, 150.0f};    // 96 degrees
+    const float behind[3] = {0.0f, 50.0f, 150.0f};
+    const float back[3] = {50.0f, 100.0f, 150.0f};    // 135 degrees
+    Check("front: straight ahead", FromFront(forward, place, ahead));
+    Check("front: from the side", FromFront(forward, place, side));
+    Check("front: a little past it", FromFront(forward, place, wide));
+    Check("front: not from behind", !FromFront(forward, place, behind));
+    Check("front: nor behind a shoulder", !FromFront(forward, place, back));
+    Check("front: height does not matter",
+          FromFront(forward, place, ahead) && !FromFront(forward, place, behind));
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    const float nan3[3] = {kNan, 0.0f, 0.0f};
+    Check("front: no facing, as before", FromFront(up, place, behind) &&
+                                             FromFront(nan3, place, behind));
+    Check("front: on top of him, as before", FromFront(forward, place, place));
+    Check("front: a narrower one", !FromFront(forward, place, side, 60.0f));
+}
+
 void TestGuardEnds() {
     using namespace tsv::enemyguard;
     // Its Z points along world X, and it is at 10, 20, 130.
@@ -737,6 +762,7 @@ int main() {
     TestPoleDodge();
     TestClassifySwing();
     TestGuardTypes();
+    TestGuardFront();
     TestGuardEnds();
     TestGuards();
     TestGuardNext();

@@ -20,6 +20,9 @@ void WatchBlocks(bool on);
 // record_states.txt: Jin and the last enemy he fought (the last one he hit, or that hit
 // him), 20 times a second, to state_snaps.bin in the same format ("JIN1" and "FOE1"). To
 // find what says "a finisher", or "guarding", by comparing those times with the others.
+// The enemy's records are 0x4000 bytes from 2026-12-02 (bout 18 on), Jin's 0x2000: the
+// header's size says which. The log has a line when his block points change and when his
+// drawn weapon's attack starts and ends ("attacks: yes" is a moment he does not guard).
 void SetRecording(bool on);
 void Sample(uintptr_t jin);
 
