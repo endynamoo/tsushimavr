@@ -1257,11 +1257,17 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                                   g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
                 } else {
                     std::snprintf(why, sizeof(why),
-                                  "it did not land in %u ms (Jin's action changed %lld ms after X)",
-                                  g_move.profile().landMs,
+                                  "it did not land (Jin's action changed %lld ms after X)",
                                   static_cast<long long>(g_move.actionAfter()));
                 }
-                if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
+                // A move that started is the game's: no hit of the player's into the middle of
+                // it (bout 23: a hit made in a paired move, then a crash).
+                const bool started = g_move.actionAfter() >= 0;
+                if (started) {
+                    Log("finisher: the game's %s: %s: handed back, no hit of the player's (the "
+                        "game's move had started)",
+                        name, why);
+                } else if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
                     Log("finisher: the game's %s: %s: handed back, the player's hit is made",
                         name, why);
                 } else {

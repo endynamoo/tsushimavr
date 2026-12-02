@@ -6,6 +6,15 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 23: a crash after a guard break
+
+- **No hit of the player's into the game's own move**: in bout 23 a shield bearer's guard
+  broke, a killing cut pressed X, and the game started a paired move with him (Jin's
+  action changed 16 ms after X), which had not landed by 450 ms. The mod handed back and
+  made the player's own hit in the middle of it; the game crashed as the pair ended. A
+  move whose X started something now has 1.6 s to land, and if it still does not, it is
+  handed back with no hit of the player's.
+
 ### Gadgets and healing on the body (first slice, not tested in the headset)
 
 Off unless `torso_gadgets.txt` is in the game folder. Can be added or removed while playing.

@@ -124,6 +124,11 @@ inline float MoveValue(Kind kind, float health, int32_t life) {
 
 inline constexpr uint32_t kAfterDeathMs = 400;  // the enemy is dead: a moment more
 inline constexpr uint32_t kLongestMs = 3000;    // a safety net
+// Once X has started an action of Jin's, the game is playing its move (a guard-broken
+// enemy's finisher is a paired move that took more than 450 ms: bout 23, 13:52:00, where
+// handing back and making the player's hit in the middle of it was followed by a crash).
+// It then has this long to land.
+inline constexpr uint32_t kStartedLandMs = 1600;
 
 enum class Phase { None, Waiting, Landed };
 // Missed: it did not land in landMs. NotStarted: its X did not even start an action of
@@ -173,7 +178,10 @@ public:
                 phase_ = Phase::None;
                 return Event::NotStarted;
             }
-            if (now - started_ > profile_.landMs) {
+            const uint32_t landBy =
+                actionAt_ ? (profile_.landMs > kStartedLandMs ? profile_.landMs : kStartedLandMs)
+                          : profile_.landMs;
+            if (now - started_ > landBy) {
                 phase_ = Phase::None;
                 return Event::Missed;
             }

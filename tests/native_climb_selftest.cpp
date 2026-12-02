@@ -56,7 +56,7 @@ void TestGameMove() {
                              float health, uint64_t* endedAt) {
             GameMove m;
             m.Start(Kind::Finisher, 1000, health, before);
-            for (uint64_t t = 1000; t <= 1000 + 800; t += 2) {  // the camera update
+            for (uint64_t t = 1000; t <= 1000 + 2000; t += 2) {  // the camera update
                 const uint64_t in = t - 1000;
                 const int64_t action = in >= changeMs ? after : before;
                 const float now = in >= landMs ? 0.0f : health;
@@ -82,9 +82,13 @@ void TestGameMove() {
         // bout 15, swing 122: the action changed only between 119 and 182 ms (LB let go).
         Check("start: a change after 150 ms is too late",
               play(0x768, 0x76A, 182, 9999, 0.35f, &at) == Event::NotStarted && at == 150);
-        // A change for something else (a hit on Jin) and still no landing: the old 450 ms.
-        Check("start: a start that does not land is still a miss at 450 ms",
-              play(0x100, 0x101, 40, 9999, 9.0f, &at) == Event::Missed && at > 450);
+        // X started something that never lands: the game's move, given kStartedLandMs.
+        Check("start: a start that does not land is a miss only after kStartedLandMs",
+              play(0x100, 0x101, 40, 9999, 9.0f, &at) == Event::Missed && at > kStartedLandMs);
+        // bout 23, 13:52:00: a guard-broken enemy, his action changed 16 ms after X, the
+        // paired move had not landed at 450 ms (then a hit into it, and a crash). It waits.
+        Check("start: a started paired move is not handed back at 450 ms",
+              play(0x300, 0x301, 16, 900, 13.74f, &at) == Event::Landed && at == 900);
         // Unreadable: as before, only the 450 ms.
         GameMove blind;
         blind.Start(Kind::Finisher, 1000, 9.0f, kUnknown);
