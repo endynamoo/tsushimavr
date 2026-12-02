@@ -8224,6 +8224,14 @@ void ControlThread() {
             }
             realhit::SetExtraTag(tag);
         }
+        {
+            int react = 1;
+            std::ifstream file(g_dir + L"guard_react.txt");
+            if (file) {
+                file >> react;
+            }
+            realhit::SetGuardReact(react != 0);
+        }
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>

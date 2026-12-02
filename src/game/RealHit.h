@@ -31,6 +31,8 @@ void SetDamageByHit(bool on);
 void SetAnimals(bool on);
 // hit_tag.txt: one more tag (a hash) on every hit of the player's; 0 none. An experiment.
 void SetExtraTag(uint64_t tag);
+// guard_react.txt with 0: a swing a guard stops is no hit (default: a blocked hit).
+void SetGuardReact(bool on);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);

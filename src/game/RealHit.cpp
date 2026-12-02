@@ -78,6 +78,10 @@ using FreeTagsFn = void (*)(uintptr_t tags);
 using AddTagFn = void (*)(void* request, uint64_t hash);
 std::atomic<uint64_t> g_extraTag{0};  // hit_tag.txt: added to every hit, 0 none
 std::atomic<bool> g_addTagReady{false};
+// The tag of a blocked hit: with it the game drops a hit's damage and shows the guard's
+// sparks (bout 29), and a guarding enemy plays his block (RE-NOTES.md "Tag ...").
+constexpr uint64_t kBlockedTag = 0x0027FF8070A4ED1Cull;
+std::atomic<bool> g_guardReact{true};  // guard_react.txt with 0 turns it off
 using SideFn = int (*)(uintptr_t object);
 using AllowedFn = bool (*)(int weapon, int target);
 using PartFn = uintptr_t (*)(uintptr_t weapon, int64_t which);
@@ -209,6 +213,7 @@ struct Hit {
     float amount = 0.0f;
     float block = 0.0f;  // block damage (Broken.h), or none
     TagList tags{};
+    uint64_t extraTag = 0;  // one more tag for this hit only (+0x859030), or none
     alignas(16) float at[4] = {};
     alignas(16) float speed[4] = {};
     alignas(16) float out[4] = {};
@@ -272,8 +277,13 @@ bool Ask(const Hit& hit) {
         }
         Function<TagsFn>(kTags)(g_request, &hit.tags);
         const uint64_t extra = g_extraTag.load(std::memory_order_relaxed);
-        if (extra != 0 && g_addTagReady.load(std::memory_order_relaxed)) {
-            Function<AddTagFn>(kAddTag)(g_request, extra);
+        if (g_addTagReady.load(std::memory_order_relaxed)) {
+            if (extra != 0) {
+                Function<AddTagFn>(kAddTag)(g_request, extra);
+            }
+            if (hit.extraTag != 0 && hit.extraTag != extra) {
+                Function<AddTagFn>(kAddTag)(g_request, hit.extraTag);
+            }
         }
         Function<FlagFn>(kFlag)(g_request, true);
         Function<SubmitFn>(kSubmit)(g_request, 0);
@@ -702,6 +712,19 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
         Log("guard: swing %u could not set the block points of %llX", g_swing.number(),
             static_cast<unsigned long long>(hit.target));
         return;
+    } else if (g_guardReact.load(std::memory_order_relaxed) &&
+               g_addTagReady.load(std::memory_order_relaxed)) {
+        // The owner, bout 33: a guarding spearman showed his guard but did not react to the
+        // swings it stopped. A blocked hit (no damage; the wear is set above) lets the game
+        // play his block.
+        Hit blocked = hit;
+        blocked.id = Function<NewIdFn>(kNewId)();
+        blocked.amount = 0.0f;
+        blocked.block = 0.0f;
+        blocked.extraTag = kBlockedTag;
+        if (!MakeHit(blocked)) {
+            return;
+        }
     }
     g_worn = hit.target;
     g_wornSwing = g_swing.number();
@@ -712,7 +735,10 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
         g_swing.number(), static_cast<unsigned long long>(hit.target), wear,
         thrust ? "a thrust" : "a cut", speed, g_twoHands ? ", both hands" : "", was.left,
         was.most,
-        breaks ? "BREAKS it, a hit with the rest as block damage" : "worn, no hit");
+        breaks ? "BREAKS it, a hit with the rest as block damage"
+        : g_guardReact.load(std::memory_order_relaxed) && g_addTagReady.load(std::memory_order_relaxed)
+            ? "worn, a blocked hit for his block"
+            : "worn, no hit");
 }
 
 // sparks.txt: the blade met a part of `target` on its way from `from` to `to`. Armour sparks,
@@ -1159,6 +1185,13 @@ void Remove() {
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetGuardReact(bool on) {
+    if (g_guardReact.exchange(on) != on) {
+        Log("guard: a swing his guard stops is %s", on ? "a blocked hit, for his block (ON)"
+                                                       : "no hit (guard_react.txt 0)");
     }
 }
 
