@@ -1060,6 +1060,13 @@ All [static]. Leads for making enemies go into the game's own guard state.
   and `CReactToDangerBehaviorNode`; their data names include
   `DisableAttacksWhileBlockingAttack`, `SuppressRestoreBlock` and
   `WaitForNonBlockableAbility` (next to `InfiniteBlock`).
+- **Tag `0x0027FF8070A4ED1C`** is asked of the hit (`+0x84E060(hit, tag)`, "has this tag")
+  just before the guard-break branch (`+0x85498F`; the answer goes to r13), and also at
+  `+0x84E522`, `+0x8520A1`, `+0x853B07` (in a tag list walk), `+0x851F36` and
+  `+0xB5E08E` [static]. None of them adds it, so it most likely comes in with the
+  attacker's move (the tag the melee hit copies from his move table). Its meaning is not
+  known: a "blockable" or "light/heavy" kind of attack is the guess. A hit of the mod's
+  with and without it would tell.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
