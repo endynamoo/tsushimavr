@@ -1108,6 +1108,16 @@ All [static]. Leads for making enemies go into the game's own guard state.
   finisher); each with its own row key (a hashed move). Enemies' hits on Jin carried
   none (-1); enemy-on-animal hits had theirs. Next: one of Jin's on the mod's hits, by
   `hit_tag.txt`.
+- **Tried, bout 32**: `hit_tag.txt` = `1EA08C9B5E44C7E2` (one of Jin's): the hits were
+  unchanged (flags `11C01041`, damage taken); no guard pose, no new reaction. The block
+  points the owner saw go down are the mod's own guard wear (`SetBlock`). So a move's
+  reaction tag alone does not make the enemy guard either. More of Jin's tags seen:
+  `A31F02AE690C90BD`, `093811C4E4F84788`, `10B26DFD165E9647`.
+- **Next lead: the animation side.** The owner wants the guard *state* shown. The names
+  `BlockNone` / `BlockLight` / `BlockHeavy` / `BlockBoth` (181-184 in the slice parsed at
+  `+0x8182F7`) look like the values of an animation-graph variable; setting it on the
+  enemy may show his guard pose whatever his AI thinks. To find: where a person's graph
+  keeps that variable, and what writes it.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
