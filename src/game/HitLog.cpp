@@ -46,6 +46,12 @@ constexpr uintptr_t kContact = 0x8504D0;
 constexpr uint8_t kContactBytes[12] = {0x48, 0x89, 0x7C, 0x24, 0x18, 0x41,
                                        0x56, 0x48, 0x83, 0xEC, 0x20, 0x48};
 safetyhook::MidHook g_contactHook;
+// +0x846700(component, a, b): fires event 0x15 (the script's hit event) with a and b.
+constexpr uintptr_t kHitEvent = 0x846700;
+constexpr uint8_t kHitEventBytes[12] = {0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43,
+                                        0x18, 0x49, 0x89, 0x53, 0x10, 0x48};
+constexpr uint32_t kRecordVtable = 0x11F3B70;
+safetyhook::MidHook g_eventHook;
 // +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
 // enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
 constexpr uintptr_t kHasTag = 0x8E8330;
@@ -127,6 +133,57 @@ std::wstring GameDir() {
     return slash == std::wstring::npos ? L"" : path.substr(0, slash + 1);
 }
 
+// The exact callers of the damage step, by the unwind tables (the exe's and the mod's):
+// "+X" the exe, "m+X" the mod, "?" no table.
+void Route(const safetyhook::Context& ctx, char* text, size_t size) {
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_FULL;
+    c.Rip = g_base + kDamage;
+    c.Rsp = ctx.rsp;
+    c.Rbp = ctx.rbp;
+    c.Rbx = ctx.rbx;
+    c.Rsi = ctx.rsi;
+    c.Rdi = ctx.rdi;
+    c.R12 = ctx.r12;
+    c.R13 = ctx.r13;
+    c.R14 = ctx.r14;
+    c.R15 = ctx.r15;
+    static const uintptr_t self = reinterpret_cast<uintptr_t>(&Route);
+    HMODULE mod = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(self), &mod);
+    const uintptr_t modBase = reinterpret_cast<uintptr_t>(mod);
+    size_t used = 0;
+    text[0] = 0;
+    __try {
+        for (int frame = 0; frame < 20 && c.Rip && used + 24 < size; ++frame) {
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
+            if (c.Rip >= g_base && c.Rip < g_end) {
+                used += std::snprintf(text + used, size - used, " +%llX",
+                                      static_cast<unsigned long long>(c.Rip - g_base));
+            } else if (imageBase && imageBase == modBase) {
+                used += std::snprintf(text + used, size - used, " m+%llX",
+                                      static_cast<unsigned long long>(c.Rip - modBase));
+            } else {
+                used += std::snprintf(text + used, size - used, " ?%llX",
+                                      static_cast<unsigned long long>(c.Rip));
+            }
+            if (!entry) {
+                c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
+                c.Rsp += 8;
+                continue;
+            }
+            void* handlerData = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, entry, &c, &handlerData,
+                             &establisher, nullptr);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        std::snprintf(text + used, size - used, " (stopped)");
+    }
+}
+
 void OnDamage(safetyhook::Context& ctx) {
     const uintptr_t target = ctx.rcx;
     const uintptr_t hit = ctx.rdx;
@@ -150,17 +207,7 @@ void OnDamage(safetyhook::Context& ctx) {
             VtableOf(by) == kHeroVtable && VtableOf(target) == kEnemyVtable &&
             ((f & 0x10000000) ? ours.fetch_add(1) < 3 : routes.fetch_add(1) < 4)) {
             char text[600];
-            size_t used = 0;
-            int found = 0;
-            text[0] = 0;
-            for (uintptr_t at = ctx.rsp; at < ctx.rsp + 0x1800 && found < 24; at += 8) {
-                uintptr_t v = 0;
-                if (Read(at, &v, 8) && v > g_base + 0x1000 && v < g_base + 0x1100000) {
-                    used += std::snprintf(text + used, sizeof(text) - used, " +%llX",
-                                          static_cast<unsigned long long>(v - g_base));
-                    ++found;
-                }
-            }
+            Route(ctx, text, sizeof(text));
             Log("meleeroute: %s hit (flags %08X) on %llX:%s",
                 (f & 0x10000000) ? "the mod's" : "Jin's game", f,
                 static_cast<unsigned long long>(target), text);
@@ -379,6 +426,28 @@ void OnBlockedMaker(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(p[3]), at[0], at[1], at[2]);
 }
 
+void OnHitEvent(safetyhook::Context& ctx) {
+    if (!g_stateOn.load(std::memory_order_relaxed)) {
+        return;
+    }
+    for (const uintptr_t record : {ctx.rdx, ctx.r8}) {
+        uint32_t flags = 0;
+        uintptr_t by = 0, target = 0;
+        if (VtableOf(record) != kRecordVtable || !Read(record + 0x90, &flags, 4) ||
+            !Read(record + 0x48, &by, 8) || VtableOf(by) != kHeroVtable) {
+            continue;
+        }
+        Read(record + 0x58, &target, 8);
+        static std::atomic<int> mods{0}, games{0};
+        if ((flags & 0x10000000) ? mods.fetch_add(1) < 6 : games.fetch_add(1) < 6) {
+            Log("hitevent: %s hit (flags %08X) on %llX goes to the script",
+                (flags & 0x10000000) ? "the mod's" : "Jin's game", flags,
+                static_cast<unsigned long long>(target));
+        }
+        return;
+    }
+}
+
 void OnContact(safetyhook::Context& ctx) {
     if (!g_stateOn.load(std::memory_order_relaxed)) {
         return;
@@ -432,6 +501,11 @@ void Install(uintptr_t base) {
         g_contactHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kContact), &OnContact);
     }
     Log("contact: %s", g_contactHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
+    if (std::memcmp(reinterpret_cast<const void*>(base + kHitEvent), kHitEventBytes,
+                    sizeof(kHitEventBytes)) == 0) {
+        g_eventHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kHitEvent), &OnHitEvent);
+    }
+    Log("hitevent: %s", g_eventHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
@@ -445,6 +519,7 @@ void Remove() {
     g_stateHook = {};
     g_blockedHook = {};
     g_contactHook = {};
+    g_eventHook = {};
     g_hook = {};
     g_recording.store(false);
     std::lock_guard guard(g_lock);
