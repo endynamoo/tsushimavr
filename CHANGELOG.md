@@ -41,6 +41,11 @@ has releases.
 
 ### README
 
+- **Condensed to the clips and a timeline to the open alpha** (520 lines to 99). All five
+  GIFs stay, with shorter captions. What works, the known limits, the controls, the
+  settings, the roadmap, the requirements and the vision moved word for word to
+  `docs/STATUS.md`; installing for development, the scripts and the repository's layout to
+  `CONTRIBUTING.md`.
 - **The night of 2026-12-01:** 41 working hours, and the launcher, the uninstaller and dev
   releases in the progress table.
 - **Up to date with the code at the end of 2026-12-01:** what was there when the day's goal
