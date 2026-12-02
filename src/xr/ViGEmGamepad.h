@@ -38,11 +38,18 @@ void PressAttack(unsigned ms);
 unsigned long long LastGuardPress();
 // Whether that press was B (a dodge), not LB.
 bool LastGuardWasDodge();
-// Holds LB for `ms` from now (a longer hold replaces a shorter one). For the game's own
-// block and parry, when the real blade meets an attack (BlockHit.h).
+// Holds LB for `ms` from now, or longer if it was already held longer: a shorter hold
+// never cuts a longer one short (PadHold.h). For the game's own block and parry, when the
+// real blade meets an attack (BlockHit.h).
 void HoldLeftShoulder(unsigned ms);
-// Lets go of LB for `gapMs` (whatever the grip does), then holds it for `ms`.
-void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms);
+// Lets go of LB for `gapMs` (whatever the grip does), then holds it for `ms`, or, with
+// `keepLonger`, for as long as it was already to be held if that is longer (a block that
+// becomes a soft parry goes on being a block after the new press).
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = false);
+// Whether LB is down on the pad as last sent to the game (the player's grip or the mod's).
+bool LeftShoulderDown();
+// How much longer the mod itself holds LB (ms), 0 if it does not.
+unsigned long long LeftShoulderHoldLeft();
 void PulseAttack();
 void FocusGame();
 

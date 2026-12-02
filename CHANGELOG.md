@@ -6,6 +6,36 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 21: parries that slip
+
+The player: a one-hand parry "can slip out still". In bouts 13 to 21, 23 attacks were left
+to the game's guard (LB on the virtual pad) and 19 of them hit Jin anyway: 11 of 15 with
+one hand, 8 of 8 with both. Not one was the sword leaving the hand: the 4 drops were a
+menu, a death, a let-go picked up at once and the end of a bout.
+
+- **A block is never cut short by another press** (`PadHold.h`, `ViGEmGamepad.cpp`): a new
+  hold of LB replaced the old one, so a 150 ms parry press let go of a block held for
+  another attacker, and a block that became a soft parry was let go 190 ms after the new
+  press (3 of 3 such soft parries, in bouts 15, 17 and 21, lost health 587 to 1154 ms
+  later). A shorter hold now never ends a longer one, and a soft parry made from a block
+  goes on as the block. A perfect one still lets go, for the game's counter.
+- **A hit is left to the game only while its LB can still guard it** (`BladeBlock.h`
+  `PressCounts`, `BlockHit.cpp`): a block only while LB is down, a parry's short press for
+  0.4 s after it. Otherwise the mod meets the hit itself, as before `game_parry.txt`. In
+  bout 14 a block pressed 4095 ms before, its LB long let go, was left to the game and Jin
+  lost 30. A press that is never used is now also cleared during a dodge or slow motion.
+- **A "parry slip:" line in the log**, once for each guard, when Jin loses health or the
+  sword leaves his hand within 1 s of the blade being set against an attack: the guard,
+  one or both hands, LB for the game or met by the mod, the last hit that was not met
+  and whether it was the same attacker, LB down or up and how long the mod still holds
+  it, the attack's press and hit window, the last B, slow motion, the blade and recoil.
+- **Not fixed: attacks the game will not let a block stop.** In bout 21 (13:01:59 and
+  13:10:14, both one hand, LB held 829 to 1263 ms) the spearmen's weapons showed the
+  game's blue glint just before the hit went through the held block. The mod cannot see
+  the glint yet, so a one-hand guard (always a block) cannot stop those; the new line will
+  show them as "LB down" slips.
+- `block_selftest` checks the holds, `PressCounts` and the slip rule (36 of 36 pass).
+
 ### The view in the game's moves (after bout 21, not tested in the headset)
 
 - **In the game's own moves the view stays on Jin's head** (`MoveView.h`): in finishers,

@@ -12,6 +12,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "xr/PadHold.h"
 
 namespace tsv::input {
 namespace {
@@ -177,20 +178,34 @@ std::atomic<uint64_t> g_pressBUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_releaseLbUntil{0};
+std::atomic<bool> g_lbDown{false};  // LB as last sent to the game
 }  // namespace
 
 void PressAttack(unsigned ms) {
     g_pressXUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
-void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms) {
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger) {
     const uint64_t now = GetTickCount64();
-    g_releaseLbUntil.store(now + gapMs, std::memory_order_relaxed);
-    g_holdLbUntil.store(now + gapMs + ms, std::memory_order_relaxed);
+    const hold::Repress repress = hold::ReleaseThenHold(
+        g_holdLbUntil.load(std::memory_order_relaxed), now, gapMs, ms, keepLonger);
+    g_releaseLbUntil.store(repress.releaseUntil, std::memory_order_relaxed);
+    g_holdLbUntil.store(repress.holdUntil, std::memory_order_relaxed);
 }
 
 void HoldLeftShoulder(unsigned ms) {
-    g_holdLbUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    uint64_t until = g_holdLbUntil.load(std::memory_order_relaxed);
+    while (!g_holdLbUntil.compare_exchange_weak(until, hold::Extend(until, now, ms),
+                                                std::memory_order_relaxed)) {
+    }
+}
+
+bool LeftShoulderDown() { return g_lbDown.load(std::memory_order_relaxed); }
+
+unsigned long long LeftShoulderHoldLeft() {
+    return hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),
+                      g_releaseLbUntil.load(std::memory_order_relaxed), GetTickCount64());
 }
 
 void PressA() {
@@ -250,6 +265,7 @@ void Update(const GamepadState& state) {
         EnsureGameFocus();
     }
     previous = effective;
+    g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
     XUSB_REPORT report{};
     if (effective.a) report.wButtons |= XUSB_GAMEPAD_A;
     if (effective.b) report.wButtons |= XUSB_GAMEPAD_B;

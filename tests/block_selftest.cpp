@@ -11,6 +11,7 @@
 #include "game/Clash.h"
 #include "game/EnemyGuard.h"
 #include "game/Recoil.h"
+#include "xr/PadHold.h"
 
 using namespace tsv::blade;
 
@@ -757,7 +758,50 @@ void TestPoleDodge() {
     Check("pole: a point past its tip", std::fabs(PointToBlade(past, hilt, tip) - 50.0f) < 0.01f);
 }
 
+// LB's hold on the pad, and when a press still lets the game guard (the parry slips of
+// bouts 14 to 21).
+void TestPadHold() {
+    namespace hold = tsv::input::hold;
+    Check("hold: a block's 1600 ms from 1000", hold::Extend(0, 1000, 1600) == 2600);
+    Check("hold: a parry's 150 ms does not cut a block short",
+          hold::Extend(2600, 1200, 150) == 2600);
+    Check("hold: a later block goes on longer", hold::Extend(2600, 2000, 1600) == 3600);
+    const hold::Repress soft = hold::ReleaseThenHold(2600, 1500, 40, 150, true);
+    Check("hold: a soft parry lets go for 40 ms", soft.releaseUntil == 1540);
+    Check("hold: and the block goes on after it", soft.holdUntil == 2600);
+    const hold::Repress perfect = hold::ReleaseThenHold(2600, 1500, 40, 150, false);
+    Check("hold: a perfect parry holds 150 ms only", perfect.holdUntil == 1690);
+    const hold::Repress late = hold::ReleaseThenHold(1600, 1500, 40, 150, true);
+    Check("hold: kept, but never shorter than the press", late.holdUntil == 1690);
+    Check("hold: none left while let go", hold::Left(2600, 1540, 1520) == 0);
+    Check("hold: what is left", hold::Left(2600, 1540, 2000) == 600);
+    Check("hold: none after it", hold::Left(2600, 1540, 2600) == 0 && hold::Left(0, 0, 5) == 0);
+
+    Check("press: a block with LB down counts", PressCounts(Guard::Block, 1.2, true));
+    Check("press: a block with LB up does not (bout 14, 4095 ms)",
+          !PressCounts(Guard::Block, 4.095, false));
+    Check("press: a block just pressed but LB up does not", !PressCounts(Guard::Block, 0.1, false));
+    Check("press: a parry's short press counts after it is let go",
+          PressCounts(Guard::Soft, 0.3, false) && PressCounts(Guard::Perfect, 0.2, false));
+    Check("press: not long after", !PressCounts(Guard::Soft, 0.6, false));
+    Check("press: a parry still held counts", PressCounts(Guard::Soft, 1.1, true));
+    Check("press: none, or not a number, does not",
+          !PressCounts(Guard::None, 0.1, true) && !PressCounts(Guard::Block, kNan, true) &&
+              !PressCounts(Guard::Block, -0.1, true));
+
+    Check("slip: health lost 0.3 s after a guard", IsSlip(0.3, 47.5f, 5.0f, false));
+    Check("slip: the sword left the hand", IsSlip(0.9, 100.0f, 100.0f, true));
+    Check("slip: no loss is no slip", !IsSlip(0.3, 100.0f, 100.0f, false));
+    Check("slip: a gain is no slip", !IsSlip(0.3, 155.0f, 175.0f, false));
+    Check("slip: too long after the guard", !IsSlip(1.2, 100.0f, 50.0f, true));
+    Check("slip: not before it", !IsSlip(-0.1, 100.0f, 50.0f, true));
+    Check("slip: not numbers", !IsSlip(kNan, 100.0f, 50.0f, true) &&
+                                   !IsSlip(0.3, kNan, 50.0f, false) &&
+                                   !IsSlip(0.3, 100.0f, kNan, false));
+}
+
 int main() {
+    TestPadHold();
     TestSlowMotion();
     TestPoleDodge();
     TestClassifySwing();

@@ -90,4 +90,8 @@ void SetParrySwing(float soft, float perfect);
 // Any thread: a weapon's hit window opened or closed (+0x87C000), enemies' too.
 void WindowChanged(uintptr_t weapon, bool open);
 
+// Any thread: the drawn sword left Jin's hand (`why` must stay valid: a literal). Within
+// 1 s of a guard, the camera update logs a "parry slip:" line.
+void NoteSwordLeft(const char* why);
+
 }  // namespace tsv::blockhit

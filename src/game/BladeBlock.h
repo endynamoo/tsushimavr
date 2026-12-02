@@ -420,4 +420,32 @@ private:
     bool set_ = false;
 };
 
+// game_parry.txt: whether LB, pressed `since` s ago for `guard`, still lets the game guard
+// the hit that comes now (`lbDown`: LB is down on the pad now). A block only while LB is
+// down: the game does not block with it up. A parry is judged when LB goes down, so its
+// short press counts a little after it is let go. Otherwise the mod meets the hit itself,
+// as it did before game_parry.txt. In bout 14 (11:18:48.630) a block pressed 4095 ms
+// before, its LB long let go, was left to the game and Jin lost 30 health.
+inline constexpr double kParryCounts = 0.4;  // s after a parry's press
+inline bool PressCounts(Guard guard, double since, bool lbDown) {
+    if (!(since >= 0.0) || guard == Guard::None) {
+        return false;
+    }
+    if (guard == Guard::Block) {
+        return lbDown;
+    }
+    return lbDown || since <= kParryCounts;
+}
+
+// A parry slip (the log's "parry slip:" line): within this long after the blade was set
+// against an attack (LB pressed, or the mod met it), Jin lost health or the sword left
+// his hand.
+inline constexpr double kSlipWindow = 1.0;  // s
+inline bool IsSlip(double sinceGuard, float healthBefore, float healthNow, bool swordLeft) {
+    if (!(sinceGuard >= 0.0 && sinceGuard <= kSlipWindow)) {
+        return false;
+    }
+    return swordLeft || healthNow < healthBefore - 0.01f;  // false for numbers that are not
+}
+
 }  // namespace tsv::blade

@@ -202,6 +202,29 @@ std::mutex g_metMutex;
 Met g_met;
 double g_metTime = 0.0;
 
+// For the "parry slip:" line: the last time the blade was set against an attack, and the
+// last hit on Jin that was not met. The camera update only.
+struct LastGuard {
+    double at = -1.0;  // Now(), or below 0 for none
+    uintptr_t owner = 0;
+    uintptr_t weapon = 0;
+    blade::Guard guard = blade::Guard::None;
+    bool twoHands = false;
+    bool byMod = false;  // the mod met it (no LB)
+    float health = 0.0f;
+};
+LastGuard g_lastGuard;
+struct LastUnmet {
+    double at = -1.0;
+    uintptr_t owner = 0;
+    const char* why = "";
+    double sincePress = -1.0;  // s since LB went down for it, or below 0
+};
+LastUnmet g_lastUnmet;
+bool g_slipLogged = false;  // for g_lastGuard
+std::atomic<ULONGLONG> g_swordLeftTick{0};
+std::atomic<const char*> g_swordLeftWhy{""};
+
 // No C++ objects in here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) {
@@ -283,6 +306,76 @@ float Health() {
 }
 
 bool HasBlade() { return g_bladeTick != 0 && GetTickCount64() - g_bladeTick <= kFreshMs; }
+
+void NoteGuard(const Weapon* weapon, uintptr_t owner, blade::Guard guard, bool byMod,
+               double now) {
+    g_lastGuard.at = now;
+    g_lastGuard.owner = owner;
+    g_lastGuard.weapon = weapon ? weapon->weapon : 0;
+    g_lastGuard.guard = guard;
+    g_lastGuard.twoHands = g_twoHands;
+    g_lastGuard.byMod = byMod;
+    g_lastGuard.health = Health();
+    g_slipLogged = false;
+}
+
+void NoteHitNotMet(uintptr_t owner, const char* why, double sincePress, double now) {
+    g_lastUnmet.at = now;
+    g_lastUnmet.owner = owner;
+    g_lastUnmet.why = why;
+    g_lastUnmet.sincePress = sincePress;
+}
+
+// One line with what the blade, LB and the attack were doing when a guard slipped: Jin
+// lost health, or the sword left his hand, within 1 s of the blade being set against an
+// attack (BladeBlock.h IsSlip). Once for each guard.
+void CheckSlip(const char* what, float before, float now, bool swordLeft) {
+    const double time = Now();
+    if (g_slipLogged || g_lastGuard.at < 0.0 ||
+        !blade::IsSlip(time - g_lastGuard.at, before, now, swordLeft)) {
+        return;
+    }
+    g_slipLogged = true;
+    const Weapon* weapon = nullptr;
+    for (const Weapon& each : g_weapons) {
+        if (each.weapon && each.weapon == g_lastGuard.weapon) {
+            weapon = &each;
+        }
+    }
+    const ULONGLONG tick = GetTickCount64();
+    const ULONGLONG guardPress = input::LastGuardPress();
+    const bool unmetRecent = g_lastUnmet.at >= 0.0 && time - g_lastUnmet.at <= blade::kSlipWindow;
+    const blade::Crossing nearest = weapon ? weapon->recent.Nearest(time) : blade::Crossing();
+    Log("parry slip: %s %.0f ms after a %s with %s (%s) against %llX (type %d, %.0f cm); "
+        "the last hit not met: %s%s by %llX %.0f ms ago, %.0f ms after its LB; LB %s now, "
+        "the mod holds it %llu ms more; that attack: pressed %s, %.0f ms ago, window %s, opened "
+        "%.0f ms after the press; last %s %lld ms ago, slow motion %d; blade %s, %s now, "
+        "nearest %.1f cm; recoil %s; health %.1f -> %.1f (%.1f at the guard)",
+        what, (time - g_lastGuard.at) * 1000.0, blade::Name(g_lastGuard.guard),
+        g_lastGuard.twoHands ? "both hands" : "one hand",
+        g_lastGuard.byMod ? "the mod met it" : "LB for the game",
+        static_cast<unsigned long long>(g_lastGuard.owner), weapon ? weapon->type : -1,
+        weapon ? weapon->length : 0.0f, unmetRecent ? g_lastUnmet.why : "none",
+        unmetRecent && g_lastUnmet.owner == g_lastGuard.owner ? " (the same attacker)"
+        : unmetRecent                                          ? " (ANOTHER attacker)"
+                                                               : "",
+        static_cast<unsigned long long>(unmetRecent ? g_lastUnmet.owner : 0),
+        unmetRecent ? (time - g_lastUnmet.at) * 1000.0 : -1.0,
+        unmetRecent ? g_lastUnmet.sincePress * 1000.0 : -1.0,
+        input::LeftShoulderDown() ? "down" : "UP", input::LeftShoulderHoldLeft(),
+        weapon && weapon->pressed ? "yes" : "no",
+        weapon && weapon->pressed ? (time - weapon->pressedAt) * 1000.0 : -1.0,
+        weapon && weapon->open ? "OPEN" : "shut",
+        weapon && weapon->pressed && weapon->openedAt >= weapon->pressedAt
+            ? (weapon->openedAt - weapon->pressedAt) * 1000.0
+            : -1.0,
+        input::LastGuardWasDodge() ? "B" : "LB",
+        guardPress ? static_cast<long long>(tick - guardPress) : -1LL, SlowMotion() ? 1 : 0,
+        HasBlade() ? "in the hand" : "NOT in the hand", g_twoHands ? "both hands" : "one hand",
+        nearest.distance < 1.0e8f ? nearest.distance : -1.0f,
+        g_recoil.load(std::memory_order_relaxed) ? "on" : "off", before, now,
+        g_lastGuard.health);
+}
 
 void Look(Weapon* weapon, double now) {
     float m[16];
@@ -399,14 +492,16 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (!g_gameParry.load(std::memory_order_relaxed)) {
         return;
     }
+    // Before the dodge and slow motion below, so a press that was never used does not
+    // stay set through them (bout 14: one 4095 ms old was still taken for the hit).
+    if (weapon->pressed && !weapon->open && now - weapon->pressedAt > kRearm) {
+        weapon->pressed = false;  // it never came
+    }
     // Not over the player's own dodge (B), or in the game's slow motion after one or a
     // perfect parry: LB then turned the dash strike into a guard (2026-12-02).
     if (SlowMotion() || (input::LastGuardWasDodge() &&
                          GetTickCount64() - input::LastGuardPress() < kAfterDodgeMs)) {
         return;
-    }
-    if (weapon->pressed && !weapon->open && now - weapon->pressedAt > kRearm) {
-        weapon->pressed = false;  // it never came
     }
     // A block held early can still become a parry, once, if the swing comes after it.
     if (weapon->pressed && weapon->pressGuard != blade::Guard::Block) {
@@ -466,11 +561,15 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         g_perfectTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
     if (upgrade) {
-        // Let go of the block for a moment, so the game sees a new press: its parry.
-        input::ReleaseThenHoldLeftShoulder(kGapMs, kTapMs);
+        // Let go of the block for a moment, so the game sees a new press: its parry. A soft
+        // parry goes on as the block after it, if the swing came early (3 of 3 such parries
+        // lost health when the block was let go 190 ms after the new press). Not a perfect
+        // one: LB is let go for the game's slow-motion counter, as before.
+        input::ReleaseThenHoldLeftShoulder(kGapMs, kTapMs, guard == blade::Guard::Soft);
     } else {
         input::HoldLeftShoulder(guard == blade::Guard::Block ? kHoldMs : kTapMs);
     }
+    NoteGuard(weapon, owner, guard, false, now);
     if (!g_recoil.load(std::memory_order_relaxed)) {
         xr::Clash(guard, g_twoHands);  // with recoil.txt, when it lands (Land)
     }
@@ -582,8 +681,20 @@ bool Meets(uintptr_t request) {
     Weapon* weapon = Follow(address);
     const double now = Now();
     if (g_gameParry.load(std::memory_order_relaxed) && weapon->pressed &&
+        now - weapon->pressedAt >= kTooLate &&
+        !blade::PressCounts(weapon->pressGuard, now - weapon->pressedAt,
+                            input::LeftShoulderDown())) {
+        // The game cannot guard it with LB up: the mod meets it, as before game_parry.txt.
+        Log("parry: the attack by %llX comes %.0f ms after LB for a %s, and LB is up: the "
+            "mod meets it",
+            static_cast<unsigned long long>(owner), (now - weapon->pressedAt) * 1000.0,
+            blade::Name(weapon->pressGuard));
+        weapon->pressed = false;
+    }
+    if (g_gameParry.load(std::memory_order_relaxed) && weapon->pressed &&
         now - weapon->pressedAt >= kTooLate) {
         if (weapon->id != id) {
+            NoteHitNotMet(owner, "left to the game's guard", now - weapon->pressedAt, now);
             weapon->id = id;
             g_before = Health();
             g_checkTick = GetTickCount64();
@@ -633,8 +744,10 @@ bool Meets(uintptr_t request) {
         at.blades,
         !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before);
     if (guard == blade::Guard::None) {
+        NoteHitNotMet(owner, held ? "the blade did not meet it" : "no blade", -1.0, now);
         return false;
     }
+    NoteGuard(weapon, owner, guard, true, now);
     weapon->cover.Set(now);
     weapon->landed = true;  // the mod's own: the game's guard does not land as well
     g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);
@@ -793,6 +906,11 @@ void WindowChanged(uintptr_t weapon, bool open) {
                           std::memory_order_release);
 }
 
+void NoteSwordLeft(const char* why) {
+    g_swordLeftWhy.store(why ? why : "the sword left his hand", std::memory_order_relaxed);
+    g_swordLeftTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
 bool Last(Met* met, float* age) {
     std::lock_guard lock(g_metMutex);
     if (g_met.number == 0) {
@@ -908,9 +1026,16 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     }
     const ULONGLONG tick = GetTickCount64();
     if (g_checkTick != 0 && tick - g_checkTick >= 300) {
-        Log("block: 0.3 s later, health %.1f (it was %.1f), %d more requests left out", Health(),
+        const float health = Health();
+        Log("block: 0.3 s later, health %.1f (it was %.1f), %d more requests left out", health,
             g_before, g_rest);
         g_checkTick = 0;
+        CheckSlip("Jin lost health", g_before, health, false);
+    }
+    const ULONGLONG left = g_swordLeftTick.exchange(0, std::memory_order_relaxed);
+    if (left != 0 && tick - left <= 200) {
+        const float health = Health();
+        CheckSlip(g_swordLeftWhy.load(std::memory_order_relaxed), health, health, true);
     }
     if (!hilt || !tip) {
         if (g_bladeTick != 0) {

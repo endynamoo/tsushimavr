@@ -1847,6 +1847,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
+        blockhit::NoteSwordLeft("the sword left his hand (dropped)");
     }
     if (out.state != State::Dropped && out.state != State::Unknown && fallen.active()) {
         Log("drop: the sword is back (%s, %.0f cm from the hand%s)",
