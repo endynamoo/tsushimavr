@@ -49,4 +49,13 @@ bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHi
 bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintptr_t jin,
                  BladeHit* out);
 
+// What stops the drawn sword (BladeTouch.h): things with any of `mask`'s flags (the hands
+// use 0x2), but not people, horses or other animals (it cuts them, RealHit.cpp), not what
+// anybody carries (shields and weapons guard in EnemyGuard.h), not Jin, grass or water.
+// What has the surface type Body is gone through too, in case a kind of animal is not known.
+// `surface` gets the surface type of what is met, or -1 if it is not known.
+inline constexpr uint32_t kSolidFlag = 0x2;
+bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
+               float at[3], float normal[3], int* surface);
+
 }  // namespace tsv::groundray

@@ -350,6 +350,17 @@ set_target_properties(hand_touch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the drawn katana that stops at solid things. Run:
+#   build\bin\blade_touch_selftest.exe
+add_executable(blade_touch_selftest tests/blade_touch_selftest.cpp)
+target_include_directories(blade_touch_selftest PRIVATE src)
+target_compile_options(blade_touch_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blade_touch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for fingers that bend round things. Run:
 #   build\bin\finger_pose_selftest.exe
 add_executable(finger_pose_selftest tests/finger_pose_selftest.cpp)

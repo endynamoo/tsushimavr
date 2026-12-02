@@ -104,12 +104,19 @@ constexpr uintptr_t kCarriedVtable = 0x11F6C90;  // Jin's sword, scabbard and so
 // Measured on 2026-11-30 (RE-NOTES.md): walls, rocks, trees, posts, people and horses have
 // it. Grass, water, and the place of one invisible wall did not.
 constexpr uint32_t kTouchFlag = 0x2;
+constexpr int kBodySurface = 8;  // "Body": people and horses (RE-NOTES.md)
 
 struct TouchFilter {
     uint32_t mask;
     uintptr_t ignore;
     uintptr_t jin;  // 0: nothing that anybody carries. Otherwise, only nothing of Jin's.
+    bool noPawns = false;  // not people, horses or other animals either
 };
+
+// Pawns: people (+0x112DBC0), Jin (+0x1202ED0), the others whose type getter returns 14 to
+// 17 (EnemyScan.cpp), and horses (+0x125E700).
+constexpr uintptr_t kPawnVtables[] = {0x112DBC0, 0x11728D0, 0x1202ED0, 0x1295C88,
+                                      0x1295D48, 0x1295E08, 0x125E700};
 
 uintptr_t At(uintptr_t address) { return *reinterpret_cast<const uintptr_t*>(address); }
 
@@ -131,6 +138,14 @@ bool OnTouchFilter(const TouchFilter* filter, uintptr_t entry) {
     if (At(owner) == g_base + kCarriedVtable) {
         const uintptr_t holder = filter->jin ? At(owner + 0x5A8) : 0;
         return holder && At(holder + 0x28) != filter->jin;
+    }
+    if (filter->noPawns) {
+        const uintptr_t vtable = At(owner);
+        for (const uintptr_t pawn : kPawnVtables) {
+            if (vtable == g_base + pawn) {
+                return false;
+            }
+        }
     }
     const uintptr_t body = At(owner + 0x328);
     return owner != filter->ignore &&
@@ -285,6 +300,64 @@ bool CastTouch(const float from[3], const float to[3], uintptr_t ignore, float a
 
 bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out) {
     return CastCarried(from, to, ignore, 0, out);
+}
+
+bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
+               float at[3], float normal[3], int* surface) {
+    *surface = -1;
+    if (!CanCast() || !ignore || !mask) {
+        return false;
+    }
+    float start[3];
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(from[i]) || !std::isfinite(to[i])) {
+            return false;
+        }
+        start[i] = from[i];
+    }
+    const TouchFilter data{mask, ignore, 0, true};
+    const Filter filter{reinterpret_cast<uintptr_t>(&OnTouchFilter),
+                        reinterpret_cast<uintptr_t>(&data)};
+    const bool surfaces = g_surfaces.load(std::memory_order_relaxed);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        alignas(16) const float begin[4] = {start[0], start[1], start[2], 1.0f};
+        alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
+        alignas(16) float hit[4]{};
+        alignas(16) float direction[4]{};
+        void* object = nullptr;
+        int part = -1;
+        t_ours = true;
+        const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+            reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction,
+            &object, &part, nullptr);
+        int type = -1;
+        if (found && object && surfaces) {
+            type = reinterpret_cast<SurfaceFn>(g_base + kSurface)(object, part, hit);
+        }
+        t_ours = false;
+        if (!found) {
+            return false;
+        }
+        if (type != kBodySurface) {
+            std::memcpy(at, hit, 3 * sizeof(float));
+            std::memcpy(normal, direction, 3 * sizeof(float));
+            *surface = type;
+            return true;
+        }
+        // A body that the filter did not know: on from just past it.
+        const float way[3] = {to[0] - start[0], to[1] - start[1], to[2] - start[2]};
+        const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        const float done = std::sqrt((hit[0] - start[0]) * (hit[0] - start[0]) +
+                                     (hit[1] - start[1]) * (hit[1] - start[1]) +
+                                     (hit[2] - start[2]) * (hit[2] - start[2]));
+        if (!(length > 0.0f) || !(length - done > 1.0f)) {
+            return false;
+        }
+        for (int i = 0; i < 3; ++i) {
+            start[i] = hit[i] + way[i] / length;
+        }
+    }
+    return false;
 }
 
 bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintptr_t jin,

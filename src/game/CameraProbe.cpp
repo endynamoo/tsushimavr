@@ -42,6 +42,7 @@
 #include "game/GrassDetail.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
+#include "game/BladeTouch.h"
 #include "game/HandTouch.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
@@ -557,6 +558,12 @@ std::atomic<bool> g_openHand{false};       // open_hand.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
 std::atomic<bool> g_selfTouch{false};      // self_touch.txt turns it on
 std::atomic<bool> g_touchHaptics{true};    // no_touch_haptics.txt turns it off
+std::atomic<bool> g_physicalSword{false};  // physical_sword.txt turns it on
+// Its numbers: how readily the sword turns round the hand (cm, see BladeTouch.h), and the
+// flags of what stops it (groundray::CastSolid).
+std::atomic<float> g_swordTurnLength{bladetouch::kTurnLength};
+std::atomic<uint32_t> g_swordMask{groundray::kSolidFlag};
+std::atomic<bool> g_swordTouching{false};  // it is held out of something now
 std::atomic<float> g_handEmpty[2] = {0.0f, 0.0f};  // how far each hand holds nothing, 0 to 1
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
@@ -1604,6 +1611,17 @@ bool g_touchActive[2] = {};
 uint64_t g_touchTick[2] = {};
 handtouch::Contact g_touchContact[2];
 uint64_t g_contactTick = 0;
+// The drawn katana stops at solid things too (BladeTouch.h, physical_sword.txt). The pose
+// says where the player's sword is, the camera update finds what it meets, and the pose
+// moves and turns the right hand that holds it.
+std::mutex g_swordTouchMutex;
+float g_swordTouchPose[16] = {};  // the player's sword, in the world
+bladetouch::Shape g_swordTouchShape;
+bool g_swordTouchActive = false;
+uint64_t g_swordTouchTick = 0;
+bladetouch::Contact g_swordContact;
+uint64_t g_swordContactTick = 0;
+const char* g_swordTouchWhy = "";  // why it is off now, for the log
 // The same for each finger: two points along it, and what is on the palm's side of them.
 constexpr int kFingerRays = 3;  // out of the palm at two joints, and along the finger
 std::atomic<float> g_fingerFree[2] = {0.0f, 0.0f};  // how far each hand is open and empty
@@ -2253,6 +2271,85 @@ float TouchHand(int side, const float world[16], bool active, nativearms::HandTa
     return buzz;
 }
 
+// Keeps the drawn katana out of solid things (BladeTouch.h): turns and moves the right hand
+// that holds it, before the arm is posed, so that the sword, which is placed from the drawn
+// hand, goes with it. `world` is Jin's root. `held`: the sword is in his hand, out of the
+// scabbard. `why` is null when it may stop, or why not. Returns how strongly the right
+// controller should buzz.
+float TouchSword(const float world[16], bool held, const char* why,
+                 nativearms::HandTarget* target) {
+    g_swordTouching.store(false, std::memory_order_relaxed);
+    if (!g_physicalSword.load(std::memory_order_relaxed)) {
+        return 0.0f;
+    }
+    const uint64_t now = GetTickCount64();
+    const float slide =
+        g_anchors.load(std::memory_order_relaxed) ? g_hiltSlide.load(std::memory_order_relaxed)
+                                                  : 0.0f;
+    float hand[16], model[16], sword[16];
+    const bool known = held && hilt::HandJoint(*target, hand) &&
+                       hilt::SwordFromHand(hand, slide, model);
+    bladetouch::Shape shape = bladetouch::Straight(hilt::Middle(slide));
+    const float radius = g_swordCurve.load(std::memory_order_relaxed);
+    const float level = g_swordLevel.load(std::memory_order_relaxed);
+    for (int i = 0; i < bladetouch::kPoints; ++i) {
+        shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+    }
+    bladetouch::Contact contact;
+    bool fresh = false;
+    {
+        std::lock_guard lock(g_swordTouchMutex);
+        const char* reason = !held ? "not in his hand" : !known ? "no grip" : why ? why : "";
+        if (std::strcmp(reason, g_swordTouchWhy) != 0) {
+            Log("swordtouch: %s%s", *reason ? "off, " : "ON", reason);
+            g_swordTouchWhy = reason;
+        }
+        g_swordTouchActive = known && !why;
+        g_swordTouchTick = now;
+        if (!known) {
+            return 0.0f;
+        }
+        nativedraw::Compose(model, world, sword);  // in the world
+        std::memcpy(g_swordTouchPose, sword, sizeof(sword));
+        g_swordTouchShape = shape;
+        fresh = g_swordContactTick != 0 && now - g_swordContactTick <= 100;
+        if (fresh) {
+            contact = g_swordContact;
+        }
+    }
+    if (!fresh) {
+        return 0.0f;
+    }
+    const bladetouch::Correction fix = bladetouch::Apply(
+        contact, sword, shape, g_swordTurnLength.load(std::memory_order_relaxed));
+    float pivot[3], wrist[3], moved[3], tip[3], drawnTip[3];
+    bladetouch::ToWorld(shape.local[bladetouch::kHand], sword, pivot);
+    bladetouch::ToWorld(shape.local[bladetouch::kTip], sword, tip);
+    bladetouch::Place(fix, pivot, tip, drawnTip);
+    nativedraw::ToModel(target->wrist, world, wrist);
+    bladetouch::Place(fix, pivot, wrist, moved);
+    if (!nativedraw::ToLocal(moved, world, target->wrist)) {
+        return 0.0f;
+    }
+    for (float* way : {target->fingers, target->thumb}) {
+        float inWorld[3] = {}, turned[3];
+        for (int row = 0; row < 3; ++row) {
+            for (int k = 0; k < 3; ++k) {
+                inWorld[k] += way[row] * world[row * 4 + k];
+            }
+        }
+        bladetouch::PlaceDirection(fix, inWorld, turned);
+        for (int row = 0; row < 3; ++row) {
+            way[row] = nativearms::Dot(turned, world + row * 4);
+        }
+    }
+    const float pushed = std::fmax(bladetouch::Distance(wrist, moved),
+                                   bladetouch::Distance(tip, drawnTip));
+    const bool touching = held && !why && pushed > 0.1f;
+    g_swordTouching.store(touching, std::memory_order_relaxed);
+    return touching ? touchbuzz::Strength(-pushed) : 0.0f;
+}
+
 // The stronger of the two, without small steps.
 void FeelTouch(int side, float self, float surface) {
     static std::mutex mutex;
@@ -2490,6 +2587,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight;
             }
         }
+        float swordBuzz = 0.0f;
         // recoil.txt: the hand that holds the drawn blade goes back with its push, and the
         // blade with it. Not while the game has his arms, or in its finisher or counter.
         if (side == 1 && draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
@@ -2502,13 +2600,31 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 }
             }
         }
+        // The sword in his right hand stops at solid things, and the hand goes with it. Not
+        // in the game's finishers and counters, climbs and rolls (it has his body then), and
+        // not while it is pulled to the hand or about to go in the scabbard.
+        if (side == 1) {
+            bool pulled = false;
+            {
+                std::lock_guard blade(g_bladeMutex);
+                pulled = g_forcePull.active();
+            }
+            const bool held = draw.state == nativedraw::State::Held && !(draw.place > 0.0f);
+            const char* why = realhit::Finishing()  ? "a finisher"
+                              : control < 1.0f      ? "the game has his arms"
+                              : realhit::JinIsDead() ? "Jin is dead"
+                              : pulled              ? "pulled to the hand"
+                              : draw.nearMouth      ? "at the scabbard"
+                                                    : nullptr;
+            swordBuzz = TouchSword(world, held, why, &target);
+        }
         // Only the drawn hand stops. The sword has used the player's own above.
         const float selfBuzz =
             StopAtSelf(side, joints, control,
                        side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight, &target);
         const float buzz = TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
                                    !(side == 1 && (anchored || draw.weight > 0.0f)), &target);
-        FeelTouch(side, selfBuzz, buzz);
+        FeelTouch(side, selfBuzz, std::fmax(buzz, swordBuzz));
         posed[side] = PoseOneArm(joints, count, side, control, torso, target, &error[side],
                                  &lift[side])
                           ? 1
@@ -3115,8 +3231,10 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
         std::lock_guard other(g_bladeMutex);
         pulled = g_forcePull.active();
     }
-    // Not on its way to or from the scabbard, or to the hand, or near the scabbard.
-    const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled;
+    // Not on its way to or from the scabbard, or to the hand, or near the scabbard. Not
+    // while it is held out of something (physical_sword.txt): it would trail into it.
+    const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled &&
+                    !g_swordTouching.load(std::memory_order_relaxed);
     nativedraw::Compose(joint, root, world);
     const float weight =
         nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed),
@@ -4246,6 +4364,121 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
     }
 }
 
+// Finds what the drawn katana meets (BladeTouch.h), for the pose (TouchSword). `view` is 0
+// when Jin cannot be read. Once a second while it touches, or has let go, it logs how far
+// the drawn sword is from the player's, why it let go, and the surfaces that it met.
+void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
+    static std::mutex mutex;
+    static bladetouch::Blade blade;
+    static LARGE_INTEGER last{};
+    static uint64_t logTick = 0;
+    static unsigned rays = 0, images = 0, touched = 0;
+    static unsigned met[nativedrop::kSurfaceCount + 1] = {};  // the last: not known
+    static unsigned released[bladetouch::Blade::kWhys] = {}, missed = 0;
+    static float most = 0.0f, mostTurn = 0.0f;
+    static double micros = 0.0, slowest = 0.0;
+    std::lock_guard lock(mutex);
+    if (!g_physicalSword.load(std::memory_order_relaxed)) {
+        blade = bladetouch::Blade();
+        std::memset(released, 0, sizeof(released));
+        missed = 0;
+        std::lock_guard shared(g_swordTouchMutex);
+        g_swordContact = bladetouch::Contact();
+        g_swordContactTick = 0;
+        return;
+    }
+    LARGE_INTEGER time{}, frequency{}, done{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    uintptr_t jin = 0, ignore = 0;
+    const bool known = ReadJin(view, &jin, &ignore) && groundray::CanCast();
+    float pose[16];
+    bladetouch::Shape shape;
+    bool active = false;
+    {
+        std::lock_guard shared(g_swordTouchMutex);
+        std::memcpy(pose, g_swordTouchPose, sizeof(pose));
+        shape = g_swordTouchShape;
+        active = known && g_swordTouchActive && g_swordTouchTick != 0 &&
+                 now - g_swordTouchTick <= 100;
+    }
+    // About the right shoulder: 25 cm below the eyes, and 18 cm to the side.
+    float anchor[3];
+    const float size = std::hypot(centre[4], centre[5]);
+    anchor[0] = centre[12] - (size > 0.1f ? centre[4] / size * 18.0f : 0.0f);
+    anchor[1] = centre[13] - (size > 0.1f ? centre[5] / size * 18.0f : 0.0f);
+    anchor[2] = centre[14] - 25.0f;
+    const uint32_t mask = g_swordMask.load(std::memory_order_relaxed);
+    blade.Update(anchor, pose, shape, active, dt,
+                 g_swordTurnLength.load(std::memory_order_relaxed),
+                 [ignore, mask](const float* from, const float* to, float* at, float* normal) {
+                     ++rays;
+                     int surface = -1;
+                     const bool hit =
+                         groundray::CastSolid(from, to, ignore, mask, at, normal, &surface);
+                     if (hit) {
+                         const bool named = surface >= 0 && surface < nativedrop::kSurfaceCount;
+                         ++met[named ? surface : nativedrop::kSurfaceCount];
+                     }
+                     return hit;
+                 });
+    {
+        std::lock_guard shared(g_swordTouchMutex);
+        g_swordContact = blade.contact();
+        g_swordContactTick = now;
+    }
+    QueryPerformanceCounter(&done);
+    const double spent = 1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
+                         static_cast<double>(frequency.QuadPart);
+    micros += spent;
+    slowest = std::fmax(slowest, spent);
+    ++images;
+    touched += blade.touching() ? 1 : 0;
+    most = std::fmax(most, blade.pushed());
+    mostTurn = std::fmax(mostTurn, bladetouch::Angle(blade.correction()));
+    if (now - logTick >= 1000) {
+        unsigned let[bladetouch::Blade::kWhys];
+        bool anyLet = false;
+        for (int i = 0; i < bladetouch::Blade::kWhys; ++i) {
+            let[i] = blade.letGo(i) - released[i];
+            anyLet = anyLet || let[i] > 0;
+            released[i] = blade.letGo(i);
+        }
+        if (touched > 0 || anyLet) {
+            char surfaces[256] = {};
+            size_t used = 0;
+            for (int i = 0; i <= nativedrop::kSurfaceCount && used + 40 < sizeof(surfaces); ++i) {
+                if (met[i] > 0) {
+                    used += std::snprintf(surfaces + used, sizeof(surfaces) - used, "%s%s %u",
+                                          used ? ", " : "",
+                                          i < nativedrop::kSurfaceCount
+                                              ? nativedrop::SurfaceName(i)
+                                              : "not known",
+                                          met[i]);
+                }
+            }
+            Log("swordtouch: touching in %u of %u images, up to %.1f cm and %.0f deg from the "
+                "player's sword, %d planes now; let go %u far, %u turned, %u round, %u in a "
+                "corner%s; %u between the points not found; %.1f rays and %.0f us an image, "
+                "%.0f us at most; met %s (flags 0x%X, turn length %.0f cm)",
+                touched, images, most, mostTurn * 57.2957795f, blade.contact().count, let[0],
+                let[1], let[2], let[3], blade.through() ? ", still in it" : "",
+                blade.missed() - missed, static_cast<double>(rays) / images, micros / images,
+                slowest, used ? surfaces : "nothing", mask,
+                g_swordTurnLength.load(std::memory_order_relaxed));
+        }
+        missed = blade.missed();
+        std::memset(met, 0, sizeof(met));
+        rays = images = touched = 0;
+        most = mostTurn = 0.0f;
+        micros = slowest = 0.0;
+        logTick = now;
+    }
+}
+
 // Room scale: asks for Jin to be moved under the player after a step. Once a second while
 // he is moved, it logs the most that the view moved by itself between two images.
 void FollowSteps(bool onHero, const float lean[3], const float centre[16],
@@ -4896,6 +5129,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
         TouchHands(onHero ? view : 0, centre, now);
+        TouchSwordWorld(onHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
         hitlog::Sample(jinKnown ? jin : 0);
@@ -7073,6 +7307,39 @@ void ControlThread() {
                                INVALID_FILE_ATTRIBUTES;
         if (g_handTouch.exchange(handTouch) != handTouch) {
             Log("touch: hands stop at solid things: %s", handTouch ? "ON" : "off");
+        }
+        // physical_sword.txt makes the drawn katana stop at solid things, with the hand.
+        // Optional: `<turn length> <flags>`, default `30 0x2` (BladeTouch.h, CastSolid).
+        {
+            std::ifstream file(g_dir + L"physical_sword.txt");
+            const bool on = static_cast<bool>(file);
+            float length = bladetouch::kTurnLength;
+            std::string flags;
+            uint32_t mask = groundray::kSolidFlag;
+            if (on && file >> length) {
+                if (file >> flags) {
+                    try {
+                        mask = static_cast<uint32_t>(std::stoul(flags, nullptr, 0));
+                    } catch (...) {
+                        mask = groundray::kSolidFlag;
+                    }
+                }
+            } else {
+                length = bladetouch::kTurnLength;
+            }
+            if (!(length >= 0.0f && length <= 200.0f)) {
+                length = bladetouch::kTurnLength;
+            }
+            if (mask == 0) {
+                mask = groundray::kSolidFlag;
+            }
+            const float oldLength = g_swordTurnLength.exchange(length);
+            const uint32_t oldMask = g_swordMask.exchange(mask);
+            if (g_physicalSword.exchange(on) != on || (on && (oldLength != length ||
+                                                              oldMask != mask))) {
+                Log("swordtouch: the sword stops at solid things: %s (turn length %.0f cm, "
+                    "flags 0x%X)", on ? "ON" : "off", length, mask);
+            }
         }
         // no_room_steps.txt lets his feet slide when he follows the player's steps.
         const bool roomSteps = GetFileAttributesW((g_dir + L"no_room_steps.txt").c_str()) ==

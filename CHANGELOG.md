@@ -6,6 +6,36 @@ has releases.
 
 ## [Unreleased]
 
+### The sword stops at solid things (first version, not tested in the headset)
+
+- **The drawn katana stops at walls, rocks, trees and other solid things, as the hands do**
+  (`physical_sword.txt` turns it on, and can be added or removed while playing). Six points
+  along it (the pommel, the hand, the guard, two on the blade and the tip) each go from
+  where they were last free to where the player has them, and a ray along the blade, and
+  one half way through a fast move, find what is between them, such as a post. The sword
+  moves as one piece and slides along what it meets. It turns round the hand as well as
+  moving it: a touch near the tip mostly turns it, and a thrust into a wall holds the hand
+  back. The right hand, and the left one on the hilt, are drawn where the stopped sword is
+  held, the controller buzzes as for the hands, and the blade does not trail while it is
+  held out of something.
+- **What it goes through:** people, horses and other animals (cuts and stabs still land),
+  what anybody carries (shields and weapons guard as before, `EnemyGuard.h`), grass and
+  water, and anything without the flag that the hands use (0x2, which the one invisible
+  wall that was measured did not have). It is off in the game's finishers and counters,
+  climbs and rolls, while the sword is pulled to the hand, near the scabbard's mouth, and
+  once Jin is dead.
+- It lets go, and glides to the player's sword, when it is more than 60 cm or 69 degrees
+  from it, or when the player's sword is round what stopped it. Let go inside something,
+  it goes on through until the player's sword is out again.
+- `physical_sword.txt` may hold `<turn length> <flags>` (default `30 0x2`): how readily it
+  turns rather than moves (0 only moves it), and the flags of what stops it. The log has a
+  `swordtouch:` line once a second while it touches: how far it is held off, why it let
+  go, the rays and time it took, and the surfaces it met. The logic is in `BladeTouch.h`
+  and `blade_touch_selftest` checks it (91 checks); the ray is `groundray::CastSolid`.
+- **Not known yet:** whether the ground has flag 0x2 (if the log never shows a ground
+  surface, try `30 0x3`), and how it looks without `anchors.txt`, when the game keeps its
+  own grip of the sword.
+
 ### Arrow deflection
 
 Off unless `arrow_deflect.txt` is in the game folder. Not tried in the game yet.
