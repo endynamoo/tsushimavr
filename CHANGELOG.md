@@ -83,6 +83,9 @@ Not tested in the game yet: both are off unless their file is in the game folder
   game's own attack, with the weapon's plain damage, would kill: the game plays its
   finisher only then. If that has not landed within 0.9 s (0.8 s for the counter), the
   swing's own hit is made and the player has Jin back.
+  While the game has Jin for its finisher or counter, the blade presses no LB: a guard
+  then turned the game's attack into a block. In the counter's slow motion, the enemy's
+  weapon and shield do not stop the swing.
 - **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does a weapon's own damage
   with real swings, 0.6 to 1.5 times it by the blade's speed (10 to 50 m/s), twice to
   the head and three quarters to the legs (`Damage.h`). Each landed hit is kept

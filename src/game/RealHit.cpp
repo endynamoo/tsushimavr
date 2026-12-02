@@ -568,7 +568,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     hit.target = target;
     hit.targetPart = ray.part;
     Guard guard;
-    if (g_guards.load(std::memory_order_relaxed) &&
+    // In the slow motion after a perfect parry, the enemy is open: no guard of his stops
+    // the swing, which is the game's counter (below).
+    if (g_guards.load(std::memory_order_relaxed) && !blockhit::CounterWindow() &&
         (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
          WeaponBetween(target, hilt, ray.at, hit.speed, &guard))) {
         if (!g_swing.Guarded(target, point)) {
@@ -815,7 +817,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::memcpy(world, g_world, sizeof(world));
     }
     g_twoHands = twoHands;
-    const bool blade = known && !dead;
+    // In the game's finisher or counter, no guard of the blade's: an LB press then turned
+    // the game's attack into a block (2026-12-02: LB 0.13 s after X, with both hands on the
+    // sword), so the player seemed to keep the move from the game.
+    const bool blade = known && !dead && !Finishing();
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
     if (dead || !g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
