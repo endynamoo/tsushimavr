@@ -65,8 +65,9 @@ inline void AimStick(float x, float y, float aim, float view, float* outX, float
 
 // ride_steer.txt: <straight band deg> <turn rate deg/s> <lead deg>.
 struct SteerTuning {
-    float band = 10.0f * kSteerDegree;  // a push this close to straight ahead holds it (was 20: veering was hard)
-    float rate = 120.0f * kSteerDegree;  // radians a second, at a push fully to the side (was 90)
+    // Bout 26: "a bit too sensitive to turn, make it easier" (was 10 and 120).
+    float band = 15.0f * kSteerDegree;  // a push this close to straight ahead holds it (was 20: veering was hard)
+    float rate = 80.0f * kSteerDegree;  // radians a second, at a push fully to the side
     float lead = 30.0f * kSteerDegree;  // how far the heading may run ahead of the horse
 };
 inline bool ValidBand(float degrees) {
@@ -81,8 +82,9 @@ inline bool ValidLead(float degrees) {
 }
 
 // How fast the held heading turns (radians a second, counter-clockwise) for a push at
-// `angle` from straight ahead: none within the band, then in proportion, up to the full
-// rate with the stick fully to the side.
+// `angle` from straight ahead: none within the band, then growing with the square of the
+// push past it (small pushes turn gently), up to the full rate with the stick fully to the
+// side.
 inline float TurnRate(float angle, const SteerTuning& tuning) {
     const float size = std::fabs(angle);
     if (!std::isfinite(size) || size <= tuning.band) {
@@ -91,7 +93,7 @@ inline float TurnRate(float angle, const SteerTuning& tuning) {
     const float quarter = 1.57079633f;
     const float span = quarter - tuning.band;
     const float share = span > 0.0f ? std::fmin(1.0f, (size - tuning.band) / span) : 1.0f;
-    return std::copysign(tuning.rate * share, angle);
+    return std::copysign(tuning.rate * share * share, angle);
 }
 
 class RideAim {
