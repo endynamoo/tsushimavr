@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**99 of 104** offsets have a unique pattern.
+**100 of 105** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -87,6 +87,7 @@ globals, tables and vtables).
 | HitWeapon | `+0x859AA0` | Direct | `48 89 5C 24 10 48 89 6C 24 18 48 89 7C 24 20 41 56 48 83 EC 20 83 79 08 01` | 0 | hit step: weapon | `src/game/RealHit.cpp` |
 | HitPlace | `+0x859730` | Direct | `8B 41 08 FF C0 83 F8 01 77 ?? 41 0F 10 01` | 0 | hit step: place | `src/game/RealHit.cpp` |
 | HitAmount | `+0x858FB0` | Direct | `83 79 08 01 77 ?? 8B 01 84 C0 78 ??` | 0 | hit step: amount | `src/game/RealHit.cpp` |
+| HitBlockAmount | `+0x858F70` | Direct | `83 79 08 01 77 ?? 8B 01 0F BA E0 0B` | 0 | hit step: block damage | `src/game/RealHit.cpp` |
 | HitTags | `+0x859540` | Direct | `48 89 74 24 10 57 48 83 EC 20 83 79 08 01` | 0 | hit step: tags | `src/game/RealHit.cpp` |
 | HitFlag | `+0x8597C0` | Direct | `8B 41 08 FF C0 83 F8 01 77 ?? 88 51 0C` | 0 | hit step: flag | `src/game/RealHit.cpp` |
 | HitSubmit | `+0x85A5D0` | Direct | `48 89 74 24 10 57 48 83 EC 20 83 79 08 00 8B F2` | 0 | hit step: submit (also BlockHit.cpp) | `src/game/RealHit.cpp` |

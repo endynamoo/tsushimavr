@@ -130,6 +130,42 @@ void TestBroken() {
           guard.health == 78.0f && guard.most == 50.0f && guard.left == 0.0f && IsBroken(guard));
     Check("broken: the offsets", kHealth == 0x1974 && kMostBlock == 0x197C && kBlock == 0x1980 &&
                                      kBlock - kHealth == 3 * sizeof(float));
+
+    // Wearing a guard down (guard_break.txt).
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Check("wear: a slow blow wears the least",
+          near(Wear(1000.0f, false, false, true), kWearLeast) &&
+              near(Wear(600.0f, false, false, true), kWearLeast));
+    Check("wear: a hard one the most", near(Wear(4000.0f, false, false, true), kWearMost) &&
+                                           near(Wear(9000.0f, false, false, true), kWearMost));
+    Check("wear: in between, by speed", near(Wear(2500.0f, false, false, true), 22.5f));
+    Check("wear: a stab drives more", near(Wear(1000.0f, true, false, true), 15.0f));
+    Check("wear: so do both hands", near(Wear(4000.0f, false, true, true), 43.75f) &&
+                                        near(Wear(4000.0f, true, true, true), 65.625f));
+    Check("wear: a touch that was not meant wears nothing",
+          Wear(3000.0f, false, false, false) == 0.0f);
+    Check("wear: nor a bad speed", Wear(std::nanf(""), false, false, true) == 0.0f &&
+                                       Wear(0.0f, true, true, true) == 0.0f &&
+                                       Wear(-500.0f, false, false, true) == 0.0f);
+    // The guards recorded in bout 17: 25 and 37.5 block points.
+    const Guard shield{37.5f, 37.5f, 63.0f};
+    Check("wear: two hard cuts break a 37.5 guard",
+          Left(Guard{37.5f, Left(shield, Wear(4000.0f, false, false, true)), 63.0f},
+               Wear(4000.0f, false, false, true)) == 0.0f);
+    Check("wear: one does not", near(Left(shield, Wear(4000.0f, false, false, true)), 2.5f) &&
+                                    !IsBroken(Guard{37.5f, 2.5f, 63.0f}));
+    Check("wear: one hard two-handed stab breaks a 25 guard",
+          Left(Guard{25.0f, 25.0f, 50.0f}, Wear(3000.0f, true, true, true)) == 0.0f);
+    int blows = 0;
+    for (Guard brute{100.0f, 100.0f, 184.0f}; !IsBroken(brute) && blows < 20; ++blows) {
+        brute.left = Left(brute, Wear(3000.0f, false, false, true));
+    }
+    Check("wear: a 100 guard takes four hard cuts", blows == 4, static_cast<float>(blows));
+    Check("wear: never below 0, never above the most",
+          Left(Guard{50.0f, 5.0f, 10.0f}, 60.0f) == 0.0f &&
+              Left(Guard{50.0f, 50.0f, 10.0f}, -20.0f) == 50.0f);
+    Check("wear: a bad amount changes nothing",
+          Left(Guard{50.0f, 30.0f, 10.0f}, std::nanf("")) == 30.0f);
 }
 
 void TestFinisher() {

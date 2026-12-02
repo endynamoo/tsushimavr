@@ -6898,6 +6898,9 @@ void ControlThread() {
                            INVALID_FILE_ATTRIBUTES);
         realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
+        // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
+        realhit::SetGuardBreak(GetFileAttributesW((g_dir + L"guard_break.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES);
         roommove::SetPace(GetFileAttributesW((g_dir + L"combat_pace.txt").c_str()) !=
                           INVALID_FILE_ATTRIBUTES);
         realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=

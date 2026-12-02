@@ -34,6 +34,9 @@ constexpr Code kTarget{0x859C60, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C
 constexpr Code kWeapon{0x859AA0, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89}};
 constexpr Code kPlace{0x859730, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x4A, 0x41, 0x0F}};
 constexpr Code kAmount{0x858FB0, {0x83, 0x79, 0x08, 0x01, 0x77, 0x13, 0x8B, 0x01, 0x84, 0xC0, 0x78, 0x0D}};
+// (request, amount): block damage, the hit's +0x98 (request +0xB8, flag bit 10). Its game
+// callers set it beside the amount, as above, when the value is more than 0.
+constexpr Code kBlockAmount{0x858F70, {0x83, 0x79, 0x08, 0x01, 0x77, 0x16, 0x8B, 0x01, 0x0F, 0xBA, 0xE0, 0x0B}};
 constexpr Code kTags{0x859540, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
 constexpr Code kFlag{0x8597C0, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x03, 0x88, 0x51}};
 constexpr Code kSubmit{0x85A5D0, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
@@ -92,6 +95,7 @@ uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_guards{false};
+std::atomic<bool> g_guardBreak{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
@@ -187,6 +191,7 @@ struct Hit {
     uintptr_t targetPart = 0;
     uint32_t id = 0;
     float amount = 0.0f;
+    float block = 0.0f;  // block damage (Broken.h), or none
     TagList tags{};
     alignas(16) float at[4] = {};
     alignas(16) float speed[4] = {};
@@ -246,6 +251,9 @@ bool Ask(const Hit& hit) {
         Function<WeaponFn>(kWeapon)(g_request, hit.weapon, hit.weaponPart, -1);
         Function<PlaceFn>(kPlace)(g_request, hit.at, hit.speed, hit.out);
         Function<AmountFn>(kAmount)(g_request, hit.amount);
+        if (hit.block > 0.0f) {
+            Function<AmountFn>(kBlockAmount)(g_request, hit.block);
+        }
         Function<TagsFn>(kTags)(g_request, &hit.tags);
         Function<FlagFn>(kFlag)(g_request, true);
         Function<SubmitFn>(kSubmit)(g_request, 0);
@@ -398,6 +406,36 @@ void Follow(ULONGLONG now) {
     }
 }
 
+// A guard worn by a stopped swing (guard_break.txt): what the game made of it, a moment
+// later.
+uintptr_t g_worn = 0;
+uint32_t g_wornSwing = 0;
+float g_wornFrom = 0.0f;
+float g_wornExpected = 0.0f;
+ULONGLONG g_wornTick = 0;
+
+void FollowWear(ULONGLONG now) {
+    if (!g_worn || now - g_wornTick < 150) {
+        return;
+    }
+    uintptr_t vtable = 0;
+    if (ReadValue(g_worn, &vtable) && vtable == g_base + kPersonVtable) {
+        const broken::Guard after = GuardOf(g_worn);
+        if (after.left == g_wornFrom) {
+            Log("guard: swing %u did not wear the guard of %llX: still %.2f of %.2f (%.2f "
+                "expected)",
+                g_wornSwing, static_cast<unsigned long long>(g_worn), after.left, after.most,
+                g_wornExpected);
+        } else {
+            Log("guard: swing %u wore his guard from %.2f to %.2f of %.2f (%.2f expected), "
+                "%.2f health%s",
+                g_wornSwing, g_wornFrom, after.left, after.most, g_wornExpected, after.health,
+                broken::IsBroken(after) ? ": his guard is BROKEN" : "");
+        }
+    }
+    g_worn = 0;
+}
+
 // The person that a ray met, or 0: for a wall or a tree, for example.
 uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* parts) {
     uintptr_t target = 0, vtable = 0;
@@ -411,6 +449,7 @@ uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* par
 struct Guard {
     int32_t type = 0;
     float at[3] = {};
+    uintptr_t owner = 0;  // whose shield or weapon it is
 };
 
 // The thing that a ray met, if somebody who is alive carries it, and its type. Or 0.
@@ -438,6 +477,10 @@ bool ShieldBetween(uintptr_t jin, uintptr_t ignore, const float hilt[3], const f
         }
         if (enemyguard::IsShield(guard->type)) {
             std::memcpy(guard->at, ray.at, sizeof(guard->at));
+            uintptr_t parts = 0, thing = 0;
+            guard->owner = ReadValue(ray.part + 0x10, &parts) && ReadValue(parts + 0x10, &thing)
+                               ? OwnerOfWeapon(thing)
+                               : 0;
             return true;
         }
         float next[3];
@@ -510,11 +553,54 @@ bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
         }
         if (guards && attack == 0) {
             guard->type = type;
+            guard->owner = target;
             std::memcpy(guard->at, crossing.at, sizeof(guard->at));
             return true;
         }
     }
     return false;
+}
+
+// guard_break.txt: a swing that `owner`'s guard stopped wears his block points down, through
+// the game's own hit with no health damage and block damage by how hard it was (Broken.h).
+// At 0 the game breaks his guard itself; then his guard stops nothing, and a stab is the
+// game's execution.
+void WearGuard(const Hit& hit, uintptr_t owner, int point) {
+    if (owner != hit.target) {
+        Log("guard: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
+            g_swing.number(), static_cast<unsigned long long>(owner),
+            static_cast<unsigned long long>(hit.target));
+        return;
+    }
+    const ULONGLONG pressed = input::LastGuardPress();
+    const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
+    const float speed = Meets(point);
+    const bool thrust = g_swing.thrust();
+    const float wear =
+        broken::Wear(speed, thrust, g_twoHands, swing::Meant(speed, thrust, since, false));
+    const broken::Guard was = GuardOf(hit.target);
+    if (!(was.most > 0.0f) || !(wear > 0.0f)) {
+        Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
+            g_swing.number(), thrust ? "a thrust" : "a cut", speed,
+            since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
+        return;
+    }
+    Hit worn = hit;
+    worn.id = Function<NewIdFn>(kNewId)();
+    worn.amount = 0.0f;
+    worn.block = wear;
+    if (!MakeHit(worn)) {
+        return;
+    }
+    g_worn = hit.target;
+    g_wornSwing = g_swing.number();
+    g_wornFrom = was.left;
+    g_wornExpected = broken::Left(was, wear);
+    g_wornTick = GetTickCount64();
+    Log("guard: swing %u at %llX: %.1f block damage (%s at %.0f cm/s%s), %.2f of %.2f left",
+        g_swing.number(), static_cast<unsigned long long>(hit.target), wear,
+        thrust ? "a thrust" : "a cut", speed, g_twoHands ? ", both hands" : "", was.left,
+        was.most);
 }
 
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
@@ -648,6 +734,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_followed = target;
         g_before = Health(target);
         g_followTick = GetTickCount64();
+        if (g_guardBreak.load(std::memory_order_relaxed)) {
+            WearGuard(hit, guard.owner, point);
+        }
         return true;
     }
     {
@@ -779,8 +868,8 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback) {
 void Install(uintptr_t base) {
     g_base = base;
     for (const Code* code :
-         {&kSetup, &kTarget, &kWeapon, &kPlace, &kAmount, &kTags, &kFlag, &kSubmit, &kRelease,
-          &kFreeTags, &kSideOfTarget, &kSideOfWeapon, &kAllowed, &kPart, &kNewId, &kWindow}) {
+         {&kSetup, &kTarget, &kWeapon, &kPlace, &kAmount, &kBlockAmount, &kTags, &kFlag,
+          &kSubmit, &kRelease, &kFreeTags, &kSideOfTarget, &kSideOfWeapon, &kAllowed, &kPart, &kNewId, &kWindow}) {
         if (std::memcmp(reinterpret_cast<const void*>(base + code->offset), code->bytes,
                         sizeof(code->bytes)) != 0) {
             Log("real hit: NOT ready, +0x%llX is not as expected",
@@ -848,6 +937,13 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target) {
 void SetGuards(bool on) {
     if (g_guards.exchange(on) != on) {
         Log("guard: shields and weapons stop swings: %s", on ? "ON" : "off");
+    }
+}
+
+void SetGuardBreak(bool on) {
+    if (g_guardBreak.exchange(on) != on) {
+        Log("guard: swings that a guard stops wear it down, and break it: %s",
+            on ? "ON" : "off");
     }
 }
 
@@ -927,6 +1023,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         return;
     }
     Follow(now);
+    FollowWear(now);
     g_swing.Update(model, dt);
     {
         bool jump = false;

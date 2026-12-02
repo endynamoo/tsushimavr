@@ -75,6 +75,7 @@ HitTarget             0x859C60  code  src/game/RealHit.cpp      hit step: target
 HitWeapon             0x859AA0  code  src/game/RealHit.cpp      hit step: weapon
 HitPlace              0x859730  code  src/game/RealHit.cpp      hit step: place
 HitAmount             0x858FB0  code  src/game/RealHit.cpp      hit step: amount
+HitBlockAmount        0x858F70  code  src/game/RealHit.cpp      hit step: block damage
 HitTags               0x859540  code  src/game/RealHit.cpp      hit step: tags
 HitFlag               0x8597C0  code  src/game/RealHit.cpp      hit step: flag
 HitSubmit             0x85A5D0  code  src/game/RealHit.cpp      hit step: submit (also BlockHit.cpp)

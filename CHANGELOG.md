@@ -257,6 +257,19 @@ Not tested in the game yet: both are off unless their file is in the game folder
 - `record_states.txt` logs each change of the last enemy's block points, and when his
   guard is broken and no longer broken; `hit_log.txt` lines end with the target's block
   points.
+- **Swings wear a guard down and break it (`guard_break.txt`)**: in bout 17 no guard ever
+  broke, as real hits do no block damage and the player cannot press the game's heavy
+  attack. Now a swing that an enemy's own shield or weapon stops makes the game's hit
+  with no health damage and block damage (hit `+0x98`, set with `+0x858F70` on the
+  request, as the game's own callers do), as the game's blocked attacks do: 10 at
+  1,000 cm/s or slower, up to 35 at 4,000 cm/s, 1.5 times for a stab and 1.25 times with
+  both hands (`Broken.h`). Two hard cuts break a 37.5 guard, four a 100 one. A touch
+  that would not have been a meant hit wears nothing. When the block damage reaches what
+  is left, the game's damage step takes its own guard-break branch (`+0x8549C7`), so
+  his stagger should be the game's; once broken, his guard stops nothing and a stab is
+  the execution. The log says "guard: swing N at X: D block damage", then "wore his
+  guard from A to B of M" and "his guard is BROKEN", or that the game took none.
+  `HitBlockAmount` is in the signatures.
 - **More of the game's move in its finishers and counters**: the player keeps 30% of the
   turn of the hands and blade, not 50%.
 - **Hits the player did not mean**: a cut needs 850 cm/s where it meets, and 1,500 cm/s

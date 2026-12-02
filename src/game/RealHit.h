@@ -18,6 +18,9 @@ void Remove();
 void SetOn(bool on);
 // Shields and enemies' drawn weapons stop the blade (EnemyGuard.h).
 void SetGuards(bool on);
+// guard_break.txt: a swing that an enemy's shield or weapon stops wears his block points
+// down through the game's own hit, with no health damage (Broken.h), until his guard breaks.
+void SetGuardBreak(bool on);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
 // damage_by_hit.txt: a real hit's damage by how hard and where it lands (Damage.h).
