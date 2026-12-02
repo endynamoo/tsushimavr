@@ -1067,6 +1067,13 @@ All [static]. Leads for making enemies go into the game's own guard state.
   attacker's move (the tag the melee hit copies from his move table). Its meaning is not
   known: a "blockable" or "light/heavy" kind of attack is the guess. A hit of the mod's
   with and without it would tell.
+- **Tried, bout 29 (`hit_tag.txt`)** [rec]: with `0x0027FF8070A4ED1C` added through
+  `+0x859030(request, hash)`, all 26 VR hits arrived with flags `11C01000` instead of
+  `11C01041`: the health and block amounts (flags 1 and 0x40) were dropped and no health
+  was lost (one slow hit lost 1.88). The enemies played no block or recoil; they went on
+  attacking. So the tag makes the damage step drop a hit's damage, but does not make the
+  enemy guard: it belongs to the outcome (a "no damage" mark, perhaps what a real block
+  leaves), not to what starts his guard. The switch is kept for trying other hashes.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
