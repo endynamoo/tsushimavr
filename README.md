@@ -10,9 +10,9 @@ physical steel, and a physical bow.
 
 **An open alpha is planned for Friday, 2026-12-04.**
 
-**Last update: the end of the day on 2026-12-01.**
+**Last update: the night of 2026-12-01.**
 
-**Total working hours so far: 40** (2026-12-01).
+**Total working hours so far: 41** (2026-12-01).
 
 ## Progress on 2026-12-01
 
@@ -27,12 +27,13 @@ headset on one computer.
 | **Katana** | Drawn, put away, dropped, thrown and stuck in the ground | Also a steady grip for one or both hands, a lighter blade, and it drops when Jin dies |
 | **Attacks** | Only with buttons | Real swings also do damage, through the game's own damage system. Pokes and shaking do not |
 | **Blocks** | Only the game's own, with a button | Also with the real blade: blocks, soft parries and perfect parries, with sparks, a push and a clash in the controllers |
-| **Self-tests** | 18 | 27 |
+| **Installing** | By hand, for developers | A launcher (`TsushimaVR.exe`) for VR or flat, the headset, graphics and every setting, an uninstaller, and a local pipeline that makes the player's zip after every merge. On other game versions, the mod stays off |
+| **Self-tests** | 18 | 28 |
 
 Room scale, hands that stop at solid things, and a first version of the fingers were made
 on 2026-11-30. They were added to `main` after the start.
 
-**Next for the alpha:** enemies that guard, damage by how hard a swing is and where it
+**Next for the alpha:** a new player's install of the zip in the headset, enemies that guard, damage by how hard a swing is and where it
 hits, reactions to parries, sword physics, staying in range of enemies, the hand
 problems listed below, VR interactions, cutscenes, the intro mission and the open
 world. See the [alpha criteria](docs/ALPHA-CRITERIA.md).
