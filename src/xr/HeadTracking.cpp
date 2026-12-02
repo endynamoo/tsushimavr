@@ -696,12 +696,16 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             PulseHand(hand, 0.5f, 25000000);
         }
     }
+    if (out.swordGone) {
+        Log("bow: the sword left the right hand: LT held, the bow comes out");
+        PulseHand(0, 0.4f, 20000000);
+    }
     switch (out.event) {
         case bowgrips::Event::TookBow:
             Log("bow: LG took the bow (%.0f cm from the bow on his back, %.0f from the spot "
                 "behind the left shoulder; -1 is not known): LT held for the game%s",
                 r.bow.object, r.bow.spot,
-                out.swordOut ? "; the sword was out: the game puts it away for the bow" : "");
+                out.swordOut ? "; the sword is out: LT waits until RG lets go of it (it drops)" : "");
             PulseHand(0, 0.6f, 40000000);
             break;
         case bowgrips::Event::BowMissed:

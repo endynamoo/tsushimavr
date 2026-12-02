@@ -264,6 +264,8 @@ struct Output {
     bool bow = false;        // the left hand has the bow
     bool arrow = false;      // the right hand has an arrow
     bool holdLT = false;     // the game's LT: its bow is out
+    bool waitingSword = false;  // the bow is taken, LT waits for the sword to leave the hand
+    bool swordGone = false;     // this update: the sword left the hand, LT goes down
     bool holdRT = false;     // the game's RT: its draw
     bool takeLeft = false;   // LB does not reach the game
     bool takeRight = false;  // RB does not reach the game
@@ -295,12 +297,20 @@ public:
                 leftTaken_ = true;
                 out.event = Event::TookBow;
                 out.swordOut = in.reach.swordOut;
+                // With the sword still in the right hand the bow waits: letting go of RG drops
+                // the sword (NativeDraw), and only then is LT held (the owner, bout 23).
+                waitSword_ = in.reach.swordOut;
             } else {
                 out.event = Event::BowMissed;
             }
         }
+        if (waitSword_ && in.reach.known && !in.reach.swordOut) {
+            waitSword_ = false;
+            out.swordGone = true;  // dropped or put away: LT now
+        }
         if (released[0] && bow_) {
             bow_ = false;
+            waitSword_ = false;
             out.event = Event::PutAway;
             if (stage_ != vrbow::Stage::Idle) {
                 stage_ = vrbow::Stage::Idle;  // the arrow goes with it
@@ -391,7 +401,8 @@ public:
         out.stage = stage_;
         out.bow = bow_;
         out.arrow = arrow_;
-        out.holdLT = bow_;
+        out.holdLT = bow_ && !waitSword_;
+        out.waitingSword = bow_ && waitSword_;
         out.holdRT = rtDown_;
         out.takeLeft = bow_ || leftTaken_;
         out.takeRight = bow_ || rightTaken_;
@@ -408,6 +419,7 @@ private:
     bool bow_ = false;
     bool arrow_ = false;
     bool leftTaken_ = false;
+    bool waitSword_ = false;  // the bow taken with the sword out: LT waits for it to go
     bool rightTaken_ = false;
     bool rtDown_ = false;
     uint64_t rtSince_ = 0;

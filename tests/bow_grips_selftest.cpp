@@ -207,8 +207,9 @@ void TestMisses() {
         a.bowInReach = true;
         a.grip[0] = true;
         a.Step();
-        Check("with the sword in hand the left grip still takes the bow (bout 22)",
-              a.last.bow && a.last.holdLT && a.last.event == Event::TookBow && a.last.swordOut);
+        Check("with the sword in hand the left grip still takes the bow, LT waiting for it",
+              a.last.bow && !a.last.holdLT && a.last.waitingSword &&
+                  a.last.event == Event::TookBow && a.last.swordOut);
         a.quiverInReach = true;
         a.grip[1] = true;
         a.Step();
@@ -480,8 +481,53 @@ void TestSwordOutTight() {
     Check("sword out: the quiver (right hand) is not tightened", Take(r, near, false, config) == Refusal::None);
 }
 
+// The owner (bout 23): the bow taken with the sword out waits for RG to let go of the sword
+// (it drops), then LT.
+void TestBowWaitsForSword() {
+    using namespace tsv::bowgrips;
+    Config config;
+    tsv::vrbow::Config bowConfig;
+    Grips grips;
+    Input in;
+    in.tracked = true;
+    in.reach.known = true;
+    in.reach.swordOut = true;
+    in.reach.bow.spot = 10.0f;
+    in.reach.bow.in = true;
+    in.grip[1] = true;  // RG holds the sword
+    in.now = 1000;
+    grips.Update(bowConfig, config, in);
+    in.grip[0] = true;  // LG at the bow
+    in.now = 1016;
+    Output out = grips.Update(bowConfig, config, in);
+    Check("sword out: LG takes the bow", out.event == Event::TookBow && out.bow);
+    Check("sword out: LT waits for the sword", !out.holdLT && out.waitingSword);
+    in.now = 1500;
+    out = grips.Update(bowConfig, config, in);
+    Check("sword out: still waiting while RG holds it", !out.holdLT);
+    in.grip[1] = false;  // RG lets go: the sword drops
+    in.reach.swordOut = false;
+    in.now = 1516;
+    out = grips.Update(bowConfig, config, in);
+    Check("sword dropped: LT now", out.holdLT && out.swordGone && !out.waitingSword);
+    in.now = 1532;
+    out = grips.Update(bowConfig, config, in);
+    Check("sword dropped: LT stays", out.holdLT && !out.swordGone);
+    // Sword away: LT at once.
+    Grips plain;
+    Input away = in;
+    away.grip[0] = false;
+    away.now = 2000;
+    plain.Update(bowConfig, config, away);
+    away.grip[0] = true;
+    away.now = 2016;
+    out = plain.Update(bowConfig, config, away);
+    Check("sword away: LT at once", out.event == Event::TookBow && out.holdLT);
+}
+
 int main() {
     TestSwordOutTight();
+    TestBowWaitsForSword();
     TestShot();
     TestQuickShot();
     TestLetDown();

@@ -19,6 +19,10 @@ has releases.
   the left hand must now be within 15 cm of the bow; a press farther off is logged, with
   no buzz. With the sword away the reach is now 45 cm, not 30: four reaches over the
   shoulder 44 to 59 cm from it were refused in bout 23.
+- **The sword drops for the bow**: the bow taken with the sword still in the right hand no
+  longer has the game put the sword away. LT waits; letting go of RG drops the sword, as
+  anywhere away from the scabbard, and then LT brings the bow out ("bow: the sword left
+  the right hand: LT held"). (In a left-hand mode, later, the grips swap.)
 
 ### Gadgets and healing on the body (first slice, not tested in the headset)
 
