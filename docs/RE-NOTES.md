@@ -1135,6 +1135,16 @@ All [static]. Leads for making enemies go into the game's own guard state.
   a listener of that event, between the melee hit and the damage step. Next: find the
   listeners of event 0x13 (the dispatcher `+0x7E05F0`, and `+0x7E0240(component, id)` that
   asks whether one exists), and in them the test of the target's guard.
+- **The hit event goes to script** [static]: `+0x7E05F0(component, id, …)` looks the event
+  up in a table of 0x18-byte rows at `+0x17EDB60` (event 0x13: hash `AEC0D3FA174063B5`;
+  0x14 `AEC0D3FA183CDA4D`) and finds its handler by hash in the component's script context
+  (`[component+0x20]`, `+0x843D40`). So what a hit becomes (block, deflect, reaction) is
+  chosen by game script, through natives such as `COMBAT_REACT_KIND`, `IMPACT_ANIMATION`,
+  `REVERSEK_FROM_BLOCK`, `TRY_ADD_STANDARD_REACTION_FLAVORS`, `FORCE_UNBLOCKABLE_ATTACKS`.
+- **But Jin's gamepad attacks do not pass `+0x870CE0`** [rec, bout 38]: 28 X presses, the
+  hook at `+0x870FC8` saw none of Jin's (only an enemy's hit on Jin); in bouts 31 and 35 it
+  saw some of Jin's, so that door serves only some of his hits. His ordinary attacks reach
+  the target another way, still to be found.
 - Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
   (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
   (`InfiniteBlock`).
