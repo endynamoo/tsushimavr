@@ -23,14 +23,15 @@ inline Kind KindOf(int surface) {
         case 2:   // Stone
         case 3:   // SolidMetal
         case 4:   // Ice
-        case 11:  // Gravel
         case 12:  // Tile
         case 23:  // RiverRock
             return Kind::Hard;
         case 5:  // Bamboo
         case 7:  // Wood
             return Kind::Wood;
+        // The ground never sparks (the owner, bout 23: "grass and dirt should not").
         case 9:   // Dirt
+        case 11:  // Gravel
         case 10:  // Grass: the ground where grass grows, not the blades of grass
         case 14:  // Sand
         case 15:  // Snow
