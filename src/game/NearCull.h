@@ -22,16 +22,22 @@ inline constexpr float kShrink = 1.0e-4f;
 inline bool ValidRadius(float cm) { return cm >= 0.0f && cm <= 40.0f; }
 
 // The arms (shoulder, upper arm, forearm) and hands, left then right. Each hand's block
-// is contiguous (RE-NOTES.md).
-inline bool Kept(uint32_t joint) {
+// is contiguous (RE-NOTES.md). `arms` false: the arms may be hidden too, only the hands
+// are kept (in the game's own moves, where his sleeves filled the view: bout 26).
+inline bool Kept(uint32_t joint, bool arms = true) {
     if (joint == 10 || (joint >= kHeadFirst && joint <= kHeadLast)) {
         return true;  // the chest carries the whole torso; the head is done elsewhere
     }
-    if (joint == 498 || joint == 499 || joint == 505 || (joint >= 513 && joint <= 537)) {
-        return true;
+    if ((joint >= 513 && joint <= 537) || (joint >= 561 && joint <= 585)) {
+        return true;  // the hands
     }
-    return joint == 545 || joint == 546 || joint == 553 || (joint >= 561 && joint <= 585);
+    return arms && (joint == 498 || joint == 499 || joint == 505 || joint == 545 ||
+                    joint == 546 || joint == 553);
 }
+
+// The radius in the game's moves (cm): the arms swing through the view, so more than in
+// the saddle.
+inline constexpr float kMoveRadius = 28.0f;
 
 class Cull {
 public:
@@ -48,7 +54,8 @@ public:
 
     // `joints` are model-space matrices (16 floats, position in 12-14) and `eye` is in
     // the same space. A radius of 0 hides nothing.
-    bool Apply(float* joints, uint32_t count, const float eye[3], float radius) {
+    bool Apply(float* joints, uint32_t count, const float eye[3], float radius,
+               bool keepArms = true) {
         count_ = 0;
         if (count <= kLast || !std::isfinite(eye[0]) || !std::isfinite(eye[1]) ||
             !std::isfinite(eye[2]) || !(radius > 0.0f)) {
@@ -56,7 +63,7 @@ public:
             return false;
         }
         for (uint32_t joint = kFirst; joint <= kLast; ++joint) {
-            if (Kept(joint)) {
+            if (Kept(joint, keepArms)) {
                 continue;
             }
             float* m = joints + joint * 16;

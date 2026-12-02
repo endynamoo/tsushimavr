@@ -48,7 +48,36 @@ bool Shrunk(const std::vector<float>& joints, uint32_t joint) {
 
 }  // namespace
 
+// Bout 26: in the game's moves his sleeves filled the view. Then the arms may go, never
+// the hands.
+void TestMoveArms() {
+    using namespace tsv::nearcull;
+    Check("ride: the arms are kept", Kept(499) && Kept(546) && Kept(520) && Kept(570));
+    Check("move: the arms may be hidden", !Kept(499, false) && !Kept(546, false) &&
+                                              !Kept(505, false) && !Kept(553, false));
+    Check("move: never the hands", Kept(520, false) && Kept(570, false) && Kept(513, false) &&
+                                       Kept(585, false));
+    Check("move: nor the chest or the head block", Kept(10, false) && Kept(17, false));
+    std::vector<float> joints(16 * (kLast + 1), 0.0f);
+    for (uint32_t j = 0; j <= kLast; ++j) {
+        float* m = joints.data() + j * 16;
+        m[0] = m[5] = m[10] = m[15] = 1.0f;
+        m[12] = 500.0f;  // far away
+    }
+    joints[499 * 16 + 12] = 5.0f;  // the upper arm by the eye
+    joints[520 * 16 + 12] = 5.0f;  // and a hand
+    const float eye[3] = {0.0f, 0.0f, 0.0f};
+    Cull ride;
+    ride.Apply(joints.data(), kLast + 1, eye, kRadius);
+    Check("ride: an arm by the eye stays", !ride.hidden(499));
+    Cull move;
+    move.Apply(joints.data(), kLast + 1, eye, kMoveRadius, false);
+    Check("move: an arm by the eye is hidden", move.hidden(499) && joints[499 * 16] < 0.01f);
+    Check("move: a hand by the eye is not", !move.hidden(520) && joints[520 * 16] == 1.0f);
+}
+
 int main() {
+    TestMoveArms();
     const float eye[3] = {0.0f, 0.0f, 0.0f};
     Cull cull;
 

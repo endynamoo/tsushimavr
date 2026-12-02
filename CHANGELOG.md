@@ -6,6 +6,17 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 27
+
+- **The view during the game's moves**: in finishers and counters on foot, the parts of
+  Jin's upper body within 28 cm of the eye are hidden, now the arms as well (his sleeves
+  filled the view); the hands, and so the sword, stay. In the saddle the arms stay, as
+  before.
+- **The horse call is D-pad left** (seen in bout 27), and turning sits between bouts 26 and
+  27: a 10 degree straight band, 100 deg/s, the power 1.5 of the push.
+- The `enemy_infinite_block.txt` experiment is removed: `person + 0xB8` is not his AI
+  object (its "flags" read `0F0F0F0F`), and it changed nothing.
+
 ### After bout 26
 
 - **The horse call**: a thumb on either controller's thumb rest, with that hand within 15 cm

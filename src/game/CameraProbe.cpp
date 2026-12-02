@@ -4095,9 +4095,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
 // In the saddle, hides what comes close to the eye (see NearCull.h). After every other
 // edit but hiding the body, so it sees where the parts really are.
 bool CullSafely(nearcull::Cull& cull, uintptr_t joints, uint32_t count, const float eye[3],
-                float radius) {
+                float radius, bool keepArms) {
     __try {
-        return cull.Apply(reinterpret_cast<float*>(joints), count, eye, radius);
+        return cull.Apply(reinterpret_cast<float*>(joints), count, eye, radius, keepArms);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -4108,8 +4108,11 @@ void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
     static nearcull::Cull cull;
     std::lock_guard lock(mutex);
     float world[16]{};  // Jin's root: rows forward, left, up, position
-    const float radius = g_cullRadius.load(std::memory_order_relaxed);
-    if (HeroRiding() != 1 || !(radius > 0.0f) || !frame.tick ||
+    // In the saddle, and in the game's own moves on foot (finishers, counters): there his
+    // arms swing through the view (bout 26), so they may be hidden too, further out.
+    const bool inMove = HeroRiding() == 0 && HeroInFinisher();
+    const float radius = inMove ? nearcull::kMoveRadius : g_cullRadius.load(std::memory_order_relaxed);
+    if ((HeroRiding() != 1 && !inMove) || !(radius > 0.0f) || !frame.tick ||
         GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
         cull.Clear();
         g_culled.store(0, std::memory_order_relaxed);
@@ -4119,7 +4122,7 @@ void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
     for (int row = 0; row < 3; ++row) {
         eye[row] = nativearms::Dot(frame.viewFromRoot, world + row * 4);
     }
-    if (!CullSafely(cull, joints, count, eye, radius)) {
+    if (!CullSafely(cull, joints, count, eye, radius, !inMove)) {
         cull.Clear();
     }
     g_culled.store(cull.count(), std::memory_order_relaxed);
@@ -4140,8 +4143,8 @@ void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
                 used += std::snprintf(list + used, sizeof(list) - used, " %u", joint);
             }
         }
-        Log("ride: %u joints near the eye hidden (within %.0f cm):%s", cull.count(), radius,
-            list);
+        Log("%s: %u joints near the eye hidden (within %.0f cm):%s", inMove ? "move" : "ride",
+            cull.count(), radius, list);
     }
 }
 
