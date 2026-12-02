@@ -11,9 +11,14 @@
 // Each kind has its own timing, from the logs of 2026-12-02: the finisher and the counter
 // landed 0.25 s after X; the dodge's dash strike 0.80 to 0.83 s after it, so ending at
 // 0.8 s cut it short and took Jin away from the game as it struck.
+//
+// The execution: a stab into an enemy whose guard is broken (Broken.h) is the game's
+// attack too, whatever his health. Its finisher landed 250 to 262 ms after X in all 11
+// logged, so it gets a little more than the finisher (the stagger may have pushed him a
+// step away), and the same time after, for an attack that hits without killing.
 namespace tsv::gamemove {
 
-enum class Kind { Finisher, Counter, DodgeDash, Standoff };
+enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution };
 
 struct Profile {
     const char* name;
@@ -30,8 +35,26 @@ inline Profile ProfileOf(Kind kind) {
         case Kind::Counter: return {"counter", 800, 1200, true};
         case Kind::DodgeDash: return {"dash strike", 1300, 1000, false};
         case Kind::Standoff: return {"standoff strike", 1500, 1600, false};
+        case Kind::Execution: return {"execution", 550, 1600, true};
     }
     return {"move", 450, 700, true};
+}
+
+// Which of the game's moves a real hit becomes (finishers.txt), or false for its own hit.
+// The game's slow motion after a perfect parry or dodge comes first, then a stab into a
+// broken guard, then a swing that the game's own attack would kill.
+inline bool Choose(bool slowMotion, bool dodge, bool thrust, bool broken, bool kills,
+                   Kind* kind) {
+    if (slowMotion) {
+        *kind = dodge ? Kind::DodgeDash : Kind::Counter;
+    } else if (thrust && broken) {
+        *kind = Kind::Execution;
+    } else if (kills) {
+        *kind = Kind::Finisher;
+    } else {
+        return false;
+    }
+    return true;
 }
 
 inline constexpr uint32_t kAfterDeathMs = 400;  // the enemy is dead: a moment more

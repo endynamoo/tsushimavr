@@ -877,6 +877,25 @@ mod does not hit while one has its hit window open). Enemies took damage and one
 [screen]. It is not known why some did 35, whether enemies block these hits, and what the
 game does with the speed and the direction.
 
+## Broken guards (2026-12-02)
+
+[rec] is from `record_states.txt` and `hit_log.txt` recordings (state and hit snapshots of
+the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
+
+- **Block points:** a person's most at `+0x197C` (25, 37.5, 50, 75 or 100 by type) and what
+  is left at `+0x1980` (the debug dump's `dmgstepcurblkp`). `+0x1978` read 25 in every
+  enemy. The dead read 0, and people who do not fight 0 of 0 [rec].
+- A hit's second amount (hit `+0x98`) is block damage. Real swings carry none. The game's
+  heavy attacks do (`19C00841` -31.25, `03C00041` -18.75 and -28.75), and a blocked attack
+  is `03800041` with no health lost [rec].
+- One guard break was recorded: a heavy attack `03C00141` (bit 0x100, seen only there) with
+  -62.5 took a swordsman from 50 to 0. He stayed at 0 for the 1.4 s until the game's
+  finisher; its next heavy attack, which did not kill, was a plain hit [rec]. Nothing
+  refilled block points in the seconds recorded; how long a break lasts is not known.
+- Not found: what makes the game's X on an enemy it would kill a finisher (`03C00001`, 250
+  to 262 ms after X) or nothing at all (11 of 20 presses hit nobody). Nothing in the first
+  0x2000 bytes of the enemy or Jin, nor distance or facing, separates them [rec].
+
 ## Enemies who attack (2026-12-02)
 
 All [static], from the pinned exe; nothing here has been seen in the game yet. Used by

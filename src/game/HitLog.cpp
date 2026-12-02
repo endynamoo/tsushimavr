@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -12,6 +13,7 @@
 
 #include "common/Log.h"
 #include "game/BlockHit.h"
+#include "game/Broken.h"
 
 namespace tsv::hitlog {
 namespace {
@@ -121,17 +123,20 @@ void OnDamage(safetyhook::Context& ctx) {
     }
     float health[2] = {};  // max, current
     Read(target + 0x1970, health, sizeof(health));
+    float blocks[4] = {};  // from +0x1974: health, ?, most block points, block points left
+    Read(target + broken::kHealth, blocks, sizeof(blocks));
 
     std::lock_guard guard(g_lock);
     h.index = g_count++;
     const bool byJin = h.attackerVtable == kHeroVtable;
     const bool onJin = h.targetVtable == kHeroVtable;
     Log("hitlog: %u %s target %llX (vt +0x%X, health %.1f/%.1f) by %llX (vt +0x%X) id %u "
-        "state %u flags %08X amounts %.2f %.2f %.2f %.2f %.2f",
+        "state %u flags %08X amounts %.2f %.2f %.2f %.2f %.2f block %.2f/%.2f",
         h.index, byJin ? "BY JIN" : (onJin ? "ON JIN" : "other"),
         static_cast<unsigned long long>(target), h.targetVtable, health[1], health[0],
         static_cast<unsigned long long>(h.attacker), h.attackerVtable, h.id, h.state, h.flags,
-        h.amounts[0], h.amounts[1], h.amounts[2], h.amounts[3], h.amounts[4]);
+        h.amounts[0], h.amounts[1], h.amounts[2], h.amounts[3], h.amounts[4], blocks[3],
+        blocks[2]);
     if (!g_file || h.index >= kMostSnaps) {
         return;
     }
@@ -227,6 +232,30 @@ void Sample(uintptr_t jin) {
     const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
     if (foe) {
         WriteState("FOE1", foe, tick);
+        // His block points as they change, and when his guard is broken (Broken.h): how
+        // long it stays broken, and what breaks it, were seen only once.
+        static uintptr_t lastFoe = 0;
+        static float lastLeft = 0.0f;
+        static bool lastBroken = false;
+        float fields[4] = {};
+        if (Read(foe + broken::kHealth, fields, sizeof(fields)) && std::isfinite(fields[3])) {
+            const broken::Guard guard = broken::FromBytes(fields);
+            const bool isBroken = broken::IsBroken(guard);
+            if (foe != lastFoe || guard.left != lastLeft || isBroken != lastBroken) {
+                if (foe == lastFoe) {
+                    Log("hitlog: enemy %llX block points %.2f -> %.2f of %.2f, %.2f health%s",
+                        static_cast<unsigned long long>(foe), lastLeft, guard.left, guard.most,
+                        guard.health,
+                        isBroken              ? ": his guard is BROKEN"
+                        : !lastBroken         ? ""
+                        : guard.health > 0.0f ? ": his guard is no longer broken"
+                                              : ": he is dead");
+                }
+                lastFoe = foe;
+                lastLeft = guard.left;
+                lastBroken = isBroken;
+            }
+        }
     }
     ++g_stateCount;
     if (g_stateCount % 20 == 0) {

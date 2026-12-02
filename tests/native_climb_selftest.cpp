@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <initializer_list>
 
+#include "game/Broken.h"
 #include "game/GameMove.h"
 #include "game/NativeClimb.h"
 #include "game/NativeFinisher.h"
@@ -62,6 +63,73 @@ void TestGameMove() {
         GameMove idle;
         Check("move: nothing without a start", idle.Update(5000, 1.0f) == Event::Nothing);
     }
+    // The execution: X into a broken guard, with the finisher's pull, and a little longer
+    // to land than the 250 to 262 ms of every logged finisher.
+    {
+        const Profile execution = ProfileOf(Kind::Execution);
+        Check("execution: pulls the two together", execution.pulls);
+        Check("execution: waits longer than any finisher took",
+              execution.landMs > 262 && execution.landMs >= ProfileOf(Kind::Finisher).landMs);
+        Check("execution: but not as long as the dash", execution.landMs < 1300);
+        GameMove m;
+        m.Start(Kind::Execution, 1000, 78.0f);
+        Check("execution: not landed at 0.45 s", m.Update(1450, 78.0f) == Event::Nothing);
+        Check("execution: an attack that does not kill lands",
+              m.Update(1500, 36.0f) == Event::Landed && m.landedAfter() == 500);
+        Check("execution: and plays out", m.Update(2150, 36.0f) == Event::Nothing && m.running());
+        Check("execution: then the player has him", m.Update(2250, 36.0f) == Event::Done);
+        GameMove missed;
+        missed.Start(Kind::Execution, 1000, 78.0f);
+        Check("execution: one that misses gives the player's hit",
+              missed.Update(1000 + execution.landMs + 1, 78.0f) == Event::Missed);
+        GameMove killed;
+        killed.Start(Kind::Execution, 1000, 36.0f);
+        killed.Update(1258, 0.0f);
+        Check("execution: a kill ends a moment after", killed.Update(1700, 0.0f) == Event::Done);
+    }
+    // Which move a real hit becomes.
+    {
+        Kind kind = Kind::Standoff;
+        Check("choose: a plain hit is the player's own",
+              !Choose(false, false, true, false, false, &kind) && kind == Kind::Standoff);
+        Check("choose: a cut into a broken guard that does not kill is too",
+              !Choose(false, false, false, true, false, &kind));
+        Check("choose: a stab into a broken guard is the execution",
+              Choose(false, false, true, true, false, &kind) && kind == Kind::Execution);
+        Check("choose: even one that would kill",
+              Choose(false, false, true, true, true, &kind) && kind == Kind::Execution);
+        Check("choose: a cut that would kill is the finisher",
+              Choose(false, false, false, true, true, &kind) && kind == Kind::Finisher);
+        Check("choose: the slow motion comes first",
+              Choose(true, false, true, true, true, &kind) && kind == Kind::Counter);
+        Check("choose: after a dodge, the dash",
+              Choose(true, true, true, true, false, &kind) && kind == Kind::DodgeDash);
+    }
+}
+
+// Broken guards (Broken.h), with the values recorded on 2026-12-02.
+void TestBroken() {
+    using namespace tsv::broken;
+    Check("broken: 0 of 50 block points, alive (the one recorded break)",
+          IsBroken(Guard{50.0f, 0.0f, 78.0f}) && IsBroken(Guard{50.0f, 0.0f, 36.0f}));
+    Check("broken: whole block points are not",
+          !IsBroken(Guard{50.0f, 50.0f, 36.0f}) && !IsBroken(Guard{100.0f, 100.0f, 150.0f}));
+    Check("broken: worn down is not yet",
+          !IsBroken(Guard{75.0f, 46.25f, 2.0f}) && !IsBroken(Guard{100.0f, 37.5f, 24.0f}) &&
+              !IsBroken(Guard{50.0f, 0.5f, 10.0f}));
+    Check("broken: below 0 is", IsBroken(Guard{50.0f, -12.5f, 30.0f}));
+    Check("broken: the dead read 0 and are not", !IsBroken(Guard{25.0f, 0.0f, 0.0f}));
+    Check("broken: people with no block points are not", !IsBroken(Guard{0.0f, 0.0f, 50.0f}));
+    Check("broken: unreadable is not",
+          !IsBroken(Guard{}) && !IsBroken(Guard{std::nanf(""), 0.0f, 10.0f}) &&
+              !IsBroken(Guard{50.0f, std::nanf(""), 10.0f}) &&
+              !IsBroken(Guard{50.0f, 0.0f, std::nanf("")}));
+    const float recorded[4] = {78.0f, 25.0f, 50.0f, 0.0f};  // +0x1974 .. +0x1980
+    const Guard guard = FromBytes(recorded);
+    Check("broken: read in the game's order",
+          guard.health == 78.0f && guard.most == 50.0f && guard.left == 0.0f && IsBroken(guard));
+    Check("broken: the offsets", kHealth == 0x1974 && kMostBlock == 0x197C && kBlock == 0x1980 &&
+                                     kBlock - kHealth == 3 * sizeof(float));
 }
 
 void TestFinisher() {
@@ -109,6 +177,7 @@ void TestFinisher() {
 int main() {
     TestFinisher();
     TestGameMove();
+    TestBroken();
     for (const float fps : {60.0f, 72.0f, 144.0f}) {
         const float dt = 1.0f / fps;
         ClimbGate gate;

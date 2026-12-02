@@ -160,6 +160,19 @@ Not tested in the game yet: both are off unless their file is in the game folder
   coming, and pressed LB only once the game's hit window was open, or 0.9 s early for a
   block let go before it landed. A pole's attack is now timed by how fast its point nears
   the player's blade, for blocks, soft and perfect parries alike.
+- **A stab into a broken guard is the game's execution (`finishers.txt`)**: an enemy whose
+  block points the game has taken to 0 (person `+0x1980`, of `+0x197C`, `Broken.h`) is
+  broken. A real thrust into him presses X and hands Jin to the game, with the finisher's
+  blend, pull and 30% of the hands' turn, whatever his health (GameMove.h: `Execution`).
+  It gets 0.55 s to land, against the 250 to 262 ms that every logged finisher took, and
+  0.7 s after; if it has not landed, the stab's own hit is made. A broken enemy's weapon
+  and shield no longer stop swings. The log says "a stab into a broken enemy" with his
+  block points, and each landing now gives the health left. Real swings do no block damage
+  yet, so for now only the game's own heavy attacks break a guard; one break was recorded
+  (`03C00141`, -62.5 of 50).
+- `record_states.txt` logs each change of the last enemy's block points, and when his
+  guard is broken and no longer broken; `hit_log.txt` lines end with the target's block
+  points.
 - **More of the game's move in its finishers and counters**: the player keeps 30% of the
   turn of the hands and blade, not 50%.
 - **Hits the player did not mean**: a cut needs 850 cm/s where it meets, and 1,500 cm/s

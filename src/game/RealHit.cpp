@@ -13,6 +13,7 @@
 #include "common/Log.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
+#include "game/Broken.h"
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
@@ -300,6 +301,16 @@ float Health(uintptr_t target) {
     float health = 0.0f;
     return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
 }
+
+// His guard, as the game keeps it (Broken.h). All 0 if it cannot be read.
+broken::Guard GuardOf(uintptr_t target) {
+    float fields[4] = {};
+    return Read(target + broken::kHealth, fields, sizeof(fields)) ? broken::FromBytes(fields)
+                                                                  : broken::Guard{};
+}
+
+// The game has broken his guard: he is alive and has no block points left.
+bool Broken(uintptr_t target) { return broken::IsBroken(GuardOf(target)); }
 
 // The camera update's own.
 swing::Swing g_swing;
@@ -597,8 +608,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     hit.target = target;
     hit.targetPart = ray.part;
     Guard guard;
-    // In the game's slow motion the enemy is open: no guard of his stops the swing.
-    if (g_guards.load(std::memory_order_relaxed) && !blockhit::SlowMotion() &&
+    // In the game's slow motion the enemy is open: no guard of his stops the swing. Nor
+    // when the game has broken his guard (Broken.h).
+    const bool guardBroken = Broken(target);
+    if (g_guards.load(std::memory_order_relaxed) && !blockhit::SlowMotion() && !guardBroken &&
         (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
          WeaponBetween(target, hilt, ray.at, hit.speed, &guard))) {
         if (!g_swing.Guarded(target, point)) {
@@ -689,6 +702,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // or a dash strike. A swing that the game's own attack would kill is also its attack,
     // for its finisher: it plays one only on an enemy it has staggered, so X may only be
     // an attack that misses, and then the swing's own hit is made soon (kFinisherLandMs).
+    // A stab into an enemy whose guard the game has broken is its execution, whatever his
+    // health: X, and the same blend as its finisher.
     const bool counter = blockhit::CounterWindow();
     const bool kills = !(g_before > plain);
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
@@ -699,20 +714,27 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             static_cast<unsigned long long>(target),
             guarding ? "his guard stopped a swing just now" : "the game's X missed him lately");
     }
-    if (g_finishers.load(std::memory_order_relaxed) && (counter || gameKills)) {
-        const gamemove::Kind kind =
-            counter ? (blockhit::CounterIsDodge() ? gamemove::Kind::DodgeDash
-                                                  : gamemove::Kind::Counter)
-                    : gamemove::Kind::Finisher;
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    if (g_finishers.load(std::memory_order_relaxed) &&
+        gamemove::Choose(counter, counter && blockhit::CounterIsDodge(), g_swing.thrust(),
+                         guardBroken, gameKills, &kind)) {
         if (counter) {
             blockhit::CounterUsed();
         }
         StartMove(kind, target, &hit);
-        Log("finisher: swing %u %s: X for the game's %s on %llX", g_swingNumber,
-            counter ? (gameKills ? "in the game's slow motion, and would kill"
-                                 : "in the game's slow motion")
-                    : "would kill",
-            gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target));
+        if (kind == gamemove::Kind::Execution) {
+            const broken::Guard was = GuardOf(target);
+            Log("finisher: swing %u a stab into a broken enemy: X for the game's execution on "
+                "%llX (block points %.2f of %.2f, %.2f health%s)",
+                g_swingNumber, static_cast<unsigned long long>(target), was.left, was.most,
+                g_before, gameKills ? ", and would kill" : "");
+        } else {
+            Log("finisher: swing %u %s: X for the game's %s on %llX", g_swingNumber,
+                counter ? (gameKills ? "in the game's slow motion, and would kill"
+                                     : "in the game's slow motion")
+                        : "would kill",
+                gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target));
+        }
         xr::HitPulse(1.0f);
         return true;
     }
@@ -853,8 +875,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             const gamemove::Event event = g_move.Update(now, Health(target));
             const char* name = g_move.profile().name;
             if (event == gamemove::Event::Landed) {
-                Log("finisher: the game's %s landed %llu ms after X", name,
-                    static_cast<unsigned long long>(g_move.landedAfter()));
+                Log("finisher: the game's %s landed %llu ms after X (%.2f health left)", name,
+                    static_cast<unsigned long long>(g_move.landedAfter()), Health(target));
             } else if (event == gamemove::Event::Missed) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
                 g_missedAt.store(now, std::memory_order_relaxed);
