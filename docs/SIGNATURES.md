@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**127 of 135** offsets have a unique pattern.
+**132 of 143** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -150,6 +150,14 @@ globals, tables and vtables).
 | GrassDraw | `+0x79A0C2` | Direct | `89 7C 24 7C 89 5C 24 78 66 0F 1F 44 00 00` | 0 | hook: xmm13 = 1250, xmm14 = 1000 | `src/game/GrassDetail.h` |
 | ArrowTurn | `+0x873209` | Direct | `0F 5C CB 0F 59 CA 0F 54 0D ?? ?? ?? ??` | 0 | hook: the launch turns the arrow along the view (xmm2 forward, xmm3 place) | `src/game/CameraProbe.cpp` |
 | ArrowLaunch | `+0x873335` | Direct | `E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70` | 5 | hook: the arrow's velocity at [rsp+0x70], before it takes it | `src/game/CameraProbe.cpp` |
+| CraftCountSet | `+0x52CAF0` | code | **none:** no unique pattern within 96 bytes |  | sets a craft item's count (inventory, kind, count, reason, flag) | `docs/RE-NOTES.md` |
+| CraftSpilledSet | `+0x52CC80` | code | **none:** no unique pattern within 96 bytes |  | sets what spilled over to the horse, the same way | `docs/RE-NOTES.md` |
+| CraftCountAdjust | `+0x8E2250` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | adds to a craft item's count (hero, kind, delta, reason, flag, spill) | `docs/RE-NOTES.md` |
+| CraftRefill | `+0x8E9120` | Direct | `48 89 5C 24 10 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 40` | 0 | moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27 | `docs/RE-NOTES.md` |
+| CraftInventory | `+0x1CE05A0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB 00 00 01 00` | 0 | the inventory that holds the counts | `docs/RE-NOTES.md` |
+| CraftKindNames | `+0x17AB380` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
+| ArrowCountKeep | `+0x52CB51` | Direct | `8B 4C 08 08 89 8C 24 80 00 00 00 3B F1` | 4 | hook: ecx = the old count, esi = the new one, rbp = the kind | `src/game/InfiniteArrows.h` |
+| ArrowSpilledKeep | `+0x52CCE4` | Direct | `8B 8C 08 14 01 00 00 89 8C 24 80 00 00 00` | 7 | hook: the same for the horse's count | `src/game/InfiniteArrows.h` |
 | ShadowDistance | `+0x1498844` | RIP (11 uses) | `F3 0F 10 05 ?? ?? ?? ?? 41 0F 28 E3` | 0 | the sun's shadow distance (CSM2) | `src/game/ShadowDistance.h` |
 | ShadowBoxDistance | `+0x1498848` | RIP (1 uses) | `F3 0F 10 05 ?? ?? ?? ?? 48 8D 55 30` | 0 | CSM3, a box for some shadow passes | `docs/RE-NOTES.md` |
 | GrassPoints | `+0x113A930` | data | **none:** no code reaches it directly |  | grass blade points and batch sizes | `docs/RE-NOTES.md` |

@@ -462,6 +462,17 @@ set_target_properties(recoil_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for infinite_arrows.txt: which arrow counts are kept. Run:
+#   build\bin\infinite_arrows_selftest.exe
+add_executable(infinite_arrows_selftest tests/infinite_arrows_selftest.cpp)
+target_include_directories(infinite_arrows_selftest PRIVATE src)
+target_compile_options(infinite_arrows_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(infinite_arrows_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the scabbard's highlight, drawn on the software device. Run:
 #   build\bin\highlight_selftest.exe
 add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp)

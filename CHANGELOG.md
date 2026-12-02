@@ -80,6 +80,25 @@ removed while playing.
 - **Not known yet:** whether the game takes health from horses; how animals' attacks reach
   Jin, so whether they can be blocked yet; birds are not characters and are not hit.
 
+### Infinite arrows, for bow tests
+
+Off unless `infinite_arrows.txt` is in the game folder. Not tried in the game yet.
+
+- **Jin's arrows are not used up** while the file is there, and are spent again once it is
+  removed (it can be added or removed while playing). All six kinds: the plain, fire, heavy,
+  piercing, explosive and spirit arrows, so the half bow's and the longbow's. With `all` in
+  the file, darts, kunai and bombs are not used up either. Pickups still add to them.
+- The game keeps them with Jin's other craft items, and every change of a count goes
+  through one of two setters, one for what Jin carries and one for what spilled over to his
+  horse on Iki (RE-NOTES.md "Arrows, darts and bombs in the inventory"). The mod hooks both
+  where the old count is read, and while the file is there a lower count of an arrow is not
+  written. The horse's arrows going back to Jin are still let through. Where the shot
+  itself spends the arrow was not found in the exe (most likely the game's scripts), so the
+  first test shows whether it goes through them.
+- The log has `bow: infinite arrows ON (...)` and `off`, and once a second at most a
+  `bow: infinite arrows: kept ArrowNormal at 20 (the game set 19, reason ...)` line. The
+  logic is in `InfiniteArrows.h` and `infinite_arrows_selftest` checks it (25 checks).
+
 ### The sword stops at solid things (first version, not tested in the headset)
 
 - **The drawn katana stops at walls, rocks, trees and other solid things, as the hands do**

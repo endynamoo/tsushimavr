@@ -62,6 +62,7 @@
 #include "game/NativeStep.h"
 #include "game/NearCull.h"
 #include "game/HitLog.h"
+#include "game/InfiniteArrows.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
@@ -100,6 +101,9 @@ SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
 SafetyHookMid g_arrowTurnHook;    // the arrow's launch turns it (vr_bow.txt)
 SafetyHookMid g_arrowLaunchHook;  // the arrow's launch velocity (vr_bow.txt)
+SafetyHookMid g_arrowCountHook;    // Jin's arrow counts are set (infinite_arrows.txt)
+SafetyHookMid g_arrowSpilledHook;  // the horse's, on Iki (infinite_arrows.txt)
+std::atomic<int> g_infiniteArrows{0};  // infinitearrows::Mode, as an int
 std::atomic<float> g_grassScale{1.0f};  // grass_detail.txt
 std::atomic<uint64_t> g_grassTileCalls{0};  // since it last changed
 std::atomic<uint64_t> g_grassDrawCalls{0};
@@ -5239,6 +5243,46 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
         shot.tension);
 }
 
+// infinite_arrows.txt (InfiniteArrows.h): the inventory's two count setters, +0x52CAF0
+// (Jin's) and +0x52CC80 (the horse's, on Iki), right after the old count is read. A lower
+// count for a covered kind becomes the old one again, so the setter writes nothing.
+std::atomic<uint64_t> g_keptLogged{0};
+std::atomic<uint32_t> g_keptSince{0};  // kept since the last log line
+
+void KeepArrows(SafetyHookContext& ctx, bool spilled) {
+    const auto mode =
+        static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
+    if (mode == infinitearrows::Mode::Off) {
+        return;
+    }
+    const int kind = static_cast<int>(ctx.rbp);
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    if (!infinitearrows::Covers(mode, kind) || wanted >= was) {
+        return;
+    }
+    uint64_t reason = 0;
+    ReadBytes(static_cast<uintptr_t>(ctx.rsp) + infinitearrows::kReasonAt, &reason, 8);
+    const int keep = infinitearrows::Keep(mode, kind, was, wanted, spilled, reason);
+    if (keep == wanted) {
+        return;  // the horse's arrows going back to Jin
+    }
+    ctx.rsi = (ctx.rsi & ~0xFFFFFFFFull) | static_cast<uint32_t>(keep);
+    const uint32_t since = g_keptSince.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_keptLogged.load(std::memory_order_relaxed);
+    if (now - last >= 1000 && g_keptLogged.compare_exchange_strong(last, now)) {
+        g_keptSince.store(0, std::memory_order_relaxed);
+        Log("bow: infinite arrows: kept %s at %d (the game set %d%s, reason %016llX); %u kept "
+            "since the last line",
+            infinitearrows::KindName(kind), was, wanted, spilled ? ", on the horse" : "",
+            static_cast<unsigned long long>(reason), since);
+    }
+}
+
+void OnArrowCount(SafetyHookContext& ctx) { KeepArrows(ctx, false); }
+void OnArrowSpilled(SafetyHookContext& ctx) { KeepArrows(ctx, true); }
+
 void OnSetPose(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     uintptr_t returnAddress = 0;
@@ -7633,6 +7677,30 @@ void ControlThread() {
             }
             xr::SetBowGrips(grips);
         }
+        // infinite_arrows.txt: Jin's arrows are not used up ("all": no ammo is), for bow
+        // tests (InfiniteArrows.h). Removed, they are spent again.
+        {
+            std::ifstream file(g_dir + L"infinite_arrows.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                std::getline(file, text, '\0');
+            }
+            const infinitearrows::Mode mode = infinitearrows::Parse(exists, text);
+            const int was = g_infiniteArrows.exchange(static_cast<int>(mode));
+            if (was != static_cast<int>(mode)) {
+                if (mode != infinitearrows::Mode::Off) {
+                    Log("bow: infinite arrows ON (%s: a lower count is not written; count hooks "
+                        "%s)",
+                        mode == infinitearrows::Mode::Arrows
+                            ? "the six kinds of arrows"
+                            : "arrows, darts, kunai and bombs",
+                        g_arrowCountHook && g_arrowSpilledHook ? "in" : "NOT INSTALLED");
+                } else {
+                    Log("bow: infinite arrows off (arrows are spent again)");
+                }
+            }
+        }
         // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
         // lands (ArrowPath.h).
@@ -8131,6 +8199,24 @@ void Start(const std::wstring& moduleDir) {
         g_arrowTurnHook = {};
         g_arrowLaunchHook = {};
         Log("bow: the arrow's launch NOT hooked (other bytes); arrows keep the game's aim");
+    }
+
+    // Optional (infinite_arrows.txt): the inventory's count setters. Both or neither.
+    if (std::memcmp(base + infinitearrows::kCountCheck, infinitearrows::kCountBytes,
+                    sizeof(infinitearrows::kCountBytes)) == 0 &&
+        std::memcmp(base + infinitearrows::kSpilledCheck, infinitearrows::kSpilledBytes,
+                    sizeof(infinitearrows::kSpilledBytes)) == 0) {
+        g_arrowCountHook = safetyhook::create_mid(base + infinitearrows::kCountHook, &OnArrowCount);
+        g_arrowSpilledHook =
+            safetyhook::create_mid(base + infinitearrows::kSpilledHook, &OnArrowSpilled);
+    }
+    if (g_arrowCountHook && g_arrowSpilledHook) {
+        Log("bow: the arrow counts hooked (+0x%X, +0x%X); infinite_arrows.txt keeps them",
+            infinitearrows::kCountHook, infinitearrows::kSpilledHook);
+    } else {
+        g_arrowCountHook = {};
+        g_arrowSpilledHook = {};
+        Log("bow: the arrow counts NOT hooked (other bytes); infinite_arrows.txt does nothing");
     }
 
     // Optional. Both or neither: one without the other would look wrong.

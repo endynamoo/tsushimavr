@@ -144,6 +144,15 @@ GrassDraw             0x79A0C2  code  src/game/GrassDetail.h    hook: xmm13 = 12
 # The arrow's launch (vr_bow.txt), in +0x873070
 ArrowTurn             0x873209  code  src/game/CameraProbe.cpp  hook: the launch turns the arrow along the view (xmm2 forward, xmm3 place)
 ArrowLaunch           0x873335  code  src/game/CameraProbe.cpp  hook: the arrow's velocity at [rsp+0x70], before it takes it
+# Arrows, darts and bombs in the inventory (infinite_arrows.txt)
+CraftCountSet         0x52CAF0  code  docs/RE-NOTES.md          sets a craft item's count (inventory, kind, count, reason, flag)
+CraftSpilledSet       0x52CC80  code  docs/RE-NOTES.md          sets what spilled over to the horse, the same way
+CraftCountAdjust      0x8E2250  code  docs/RE-NOTES.md          adds to a craft item's count (hero, kind, delta, reason, flag, spill)
+CraftRefill           0x8E9120  code  docs/RE-NOTES.md          moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27
+CraftInventory        0x1CE05A0 data  docs/RE-NOTES.md          the inventory that holds the counts
+CraftKindNames        0x17AB380 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
+ArrowCountKeep        0x52CB51  code  src/game/InfiniteArrows.h hook: ecx = the old count, esi = the new one, rbp = the kind
+ArrowSpilledKeep      0x52CCE4  code  src/game/InfiniteArrows.h hook: the same for the horse's count
 ShadowDistance        0x1498844 data  src/game/ShadowDistance.h the sun's shadow distance (CSM2)
 ShadowBoxDistance     0x1498848 data  docs/RE-NOTES.md          CSM3, a box for some shadow passes
 GrassPoints           0x113A930 data  docs/RE-NOTES.md          grass blade points and batch sizes

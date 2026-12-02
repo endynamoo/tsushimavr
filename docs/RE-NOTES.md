@@ -1147,6 +1147,58 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
   and 2048 more round and round, and keeps up to 32 ammo whose entry and vtable match.
 - Not known: the shooter. `+0x5A0` is not it (it is what it hit).
 
+## Arrows, darts and bombs in the inventory (2026-12-02)
+
+All [static], from the pinned exe; not seen in the game yet. Used by `infinite_arrows.txt`
+(`src/game/InfiniteArrows.h`, hooks in `CameraProbe.cpp`).
+
+- **Jin's ammo is craft items.** The craft item kinds (CIK) are an enum of 48 names at
+  `.data +0x17AB380` (the parser `+0x8176E0` walks `+0x17AB380..+0x17AB500`): 0
+  `ArrowNormal`, 1 `ArrowFire`, 2 `ArrowHeavy`, 3 `ArrowPiercing`, 4 `ArrowExplosive`, 5
+  `ArrowSpirit`, 6 to 9 the darts, 10 to 18 the bombs, kunai (`AmmoThrowingDagger`, 15) and
+  `AmmoFireBlade`, then the ingredients. The code treats the first 0x13 (19) as ammo: only
+  they spill over to the horse (`kind < 0x13` in `+0x8E2250` and `+0x8E37B0`), which is
+  Iki's "arrows over the most go to the horse".
+- **The counts.** In the inventory at `+0x1CE05A0`: one of three banks (`+0xC50`, or
+  `+0x4AE0` / `+0x2F40` when `+0x59A810` / `+0x59A800` of `+0x1EBD2C0` say so;
+  `+0x523D00(+0x1CE05C8)` returns the bank), Jin's count at bank `+8 + kind*4`, the horse's at bank
+  `+0x114 + kind*4`. The most he carries is the hero's `+0x40D8 + kind*4`; the horse's
+  share is that times the float `+0x45B8`, when the byte `+0x4258` is set.
+- **The setters.** `+0x52CAF0(inventory, kind, count, reason, flag)` writes Jin's count and
+  `+0x52CC80` the horse's, the same way: read the old count (`+0x52CB4D`, `+0x52CCDD`), keep
+  it at `[rsp+0x80]`, and if the new one (esi) differs, write it and post a change
+  (`+0x511210`, id 0x7B for Jin's). The reason is a 64-bit hash. Only three places call each: the adjust
+  `+0x8E2250`, the refill `+0x8E9120` and a script setter (`+0x8F6B00`, `+0x8F6B20`). The
+  bank offsets appear nowhere else in code that writes (searched for `0xC50`, `0x2F40`,
+  `0x4AE0` and their `+8` forms; the others are loads, save copies and a fill to the most).
+- **The adjust** `+0x8E2250(hero, kind, delta, reason, flag, spill)`: a negative delta with
+  `spill` set and the horse unlocked takes from the horse first, then from Jin (never below
+  0); a positive one fills Jin up to his most and spills the rest. Its calls: rewards
+  (`+0x6CC97D`, `+0x6D565B`), purchases (`+0x8DA358`, `+0x8DA45A`), loot (`+0xAA788B`) and
+  the script's `ADJUST_CRAFT_ITEM_COUNT` (`+0xCF803D`).
+- **The refill** `+0x8E9120` moves the horse's ammo back to Jin, up to his most, for all 48
+  kinds, with the reason `0x5A68BD323ED7BB27`.
+- **The script's craft item functions** (`CRAFT_ITEM_COUNT_CUR`, `_MAX`, `ADJUST_`, `SET_`,
+  registered in `+0xE7060`): the function stored with each name belongs to the next name,
+  the same shift by one as the systemic properties: `_MAX` is `+0xCEA7A0` (`+0x8E37B0`, the
+  hero's `+0x40D8`), `ADJUST_` `+0xCF8000` (`+0x8E2250`), `SET_` `+0xCEAC70` (`+0x8F6B00`
+  -> `+0x52CAF0`), `SET_CRAFT_ITEM_OVERFLOW_COUNT` `+0xCF86B0` (-> `+0x52CC80`).
+- **The shot.** No native code spends an arrow: the bow's launch (`+0x873070`) is only
+  reached from the script function at `+0xCE9400`, stored with `AIM_AT_TARGET`, so by the
+  shift `FIRE_AMMO(launcher, ammo, target)`, and nothing near it touches the counts. So the shot's spend is most likely the game's scripts calling `ADJUST_` or `SET_`,
+  which end in the two setters. Not confirmed: the reason hash a shot passes, and whether
+  the perk stat `RangedNotConsumeChance` (stat 148 of the enum at `.data +0x17B05E0`) is
+  rolled there too.
+- `INFINITE_ARROWS` (`+0x126DF48`) is not Jin's: it is a byte property of the hwacha class
+  (with `ARROW_AMMO_FACTORY`, `PRELOAD_ARROWS`, `OPERATOR`, `AMMO_CAPACITY`): `+0x5E1` by the
+  shift (`+0x5E2` is stored with it; `+0xBB7755` reads that one).
+- **The mod's hooks** (`infinite_arrows.txt`): `+0x52CB51` and `+0x52CCE4`, the store of the
+  old count, where rbp is the kind, ecx the old count, esi the new one and the reason at
+  `[rsp+0x98]` (the 4th argument's home). While on, a lower count of an arrow (or of any
+  ammo, with "all") is made the old one, so `cmp esi, ecx` finds them equal and nothing is
+  written. The refill's reason is let through on the horse's side. Each hook checks the
+  bytes from the `lea` before it through the `cmp`.
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`
