@@ -358,11 +358,44 @@ uintptr_t OurEntry(uintptr_t defComp) {
     return 0;
 }
 
+// An open entry (its end 0x7FFFFFFF) in `defComp`'s ring whose attacker has no exchange
+// (his comp +0x510 is null), or 0: the original reads [[person+0x9C8]+0x510]+0x30 for each
+// open entry with no check (+0xB12036..+0xB12044).
+uintptr_t UnsafeEntry(uintptr_t defComp) {
+    for (int i = 0; i < kRingSize; ++i) {
+        const uintptr_t e = defComp + kRing + 8 + static_cast<uintptr_t>(i) * 0x30;
+        uintptr_t person = 0, comp = 0, exchange = 1;
+        uint32_t end = 0;
+        if (!ReadValue(e + 0x2C, &end) || end != kOpen || !ReadValue(e, &person) || !person) {
+            continue;
+        }
+        if (!ReadValue(person + kComp, &comp) || !comp || !ReadValue(comp + kTarget, &exchange) ||
+            !exchange) {
+            return person;
+        }
+    }
+    return 0;
+}
+
 bool OnSoonest(uintptr_t defComp, int* tick, uintptr_t* entry) {
-    // The original reads Jin's +0x510 unchecked for his ring entries: never let it see null.
-    uintptr_t jinTarget = 1;
-    const uintptr_t jinComp = g_jinComp.load(std::memory_order_relaxed);
-    if (jinComp && ReadValue(jinComp + kTarget, &jinTarget) && !jinTarget && OurEntry(defComp)) {
+    // Never let the original see an open entry whose attacker has no exchange. Bout 84
+    // (2026-12-03) crashed at +0xB12044 when a finisher was cut short by the enemy's hit: the
+    // ring held open entries of earlier fake swings, with other keys than the current one,
+    // which the old check (Jin's +0x510 and OurEntry, the current key only) let through.
+    if (const uintptr_t person = UnsafeEntry(defComp)) {
+        static int logged = 0;
+        if (logged++ < 20) {
+            Log("fake attack: an attack check on %llX skipped: an open ring entry of %llX, whose "
+                "+0x510 is null (it would crash, +0xB12044)",
+                static_cast<unsigned long long>(defComp), static_cast<unsigned long long>(person));
+        }
+        // As the original's first writes (+0xB11FB4, +0xB11FBA): no time, no entry.
+        if (tick) {
+            *tick = -14400;
+        }
+        if (entry) {
+            *entry = 0;
+        }
         return false;
     }
     const bool found = g_soonestHook.call<bool>(defComp, tick, entry);
