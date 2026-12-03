@@ -974,6 +974,41 @@ void Remember(const damage::Landed& landed) {
     g_landed[g_landedNext++ % 16] = landed;
 }
 
+// Tighter aim for X (bout 68, 08:32:33: X aimed at the swing's enemy, but the game's move
+// started at another, and missed): a finisher only when no other living foe Jin fought lately
+// is nearer than the swing's enemy in the swing's direction (from Jin to where it hit, within
+// kConeCos). Returns that nearer foe, or 0.
+uintptr_t NearerInSwing(uintptr_t jin, uintptr_t target, const float hitAt[3], float* apart) {
+    float at[3] = {}, there[3] = {};
+    if (!jin || !Read(jin + 0x180, at, sizeof(at)) || !Read(target + 0x180, there, sizeof(there))) {
+        return 0;
+    }
+    const float way[2] = {hitAt[0] - at[0], hitAt[1] - at[1]};
+    const float wayCm = std::sqrt(way[0] * way[0] + way[1] * way[1]);
+    const float targetCm = std::hypot(there[0] - at[0], there[1] - at[1]);
+    if (!(wayCm > 1.0f) || !std::isfinite(targetCm)) {
+        return 0;
+    }
+    for (auto& f : g_foes) {
+        const uintptr_t foe = f.load(std::memory_order_relaxed);
+        uintptr_t vt = 0;
+        float place[3] = {}, health[2] = {};
+        if (!foe || foe == target || !ReadValue(foe, &vt) || vt != g_base + kPersonVtable ||
+            !Read(foe + 0x180, place, sizeof(place)) ||
+            !Read(foe + 0x1970, health, sizeof(health)) || !(health[1] > 0.0f)) {
+            continue;
+        }
+        const float d[2] = {place[0] - at[0], place[1] - at[1]};
+        const float cm = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        if (cm < targetCm && cm < kAimReach &&
+            (cm < 1.0f || (d[0] * way[0] + d[1] * way[1]) / (cm * wayCm) >= kConeCos)) {
+            *apart = targetCm - cm;
+            return foe;
+        }
+    }
+    return 0;
+}
+
 std::atomic<uint64_t> g_moveXAt{0};  // when the move's X goes in (the pull waits)
 std::atomic<uintptr_t> g_finishTarget{0};
 constexpr unsigned kFinisherPressMs = 150;
@@ -1621,12 +1656,24 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     const bool lowerForX = swingKills && g_before > plain;
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
     const bool missed = Lately(g_missedTarget, g_missedAt, target, kMissedMs);
-    const bool gameKills = kills && !guarding && !missed;
+    float nearerBy = 0.0f;
+    const uintptr_t nearer =
+        kills && !guarding && !missed && g_finishers.load(std::memory_order_relaxed)
+            ? NearerInSwing(g_jin.load(std::memory_order_relaxed), target, ray.at, &nearerBy)
+            : 0;
+    const bool gameKills = kills && !guarding && !missed && !nearer;
     if (kills && !counter && !gameKills && !suffering &&
         g_finishers.load(std::memory_order_relaxed)) {
-        Log("finisher: swing %u would kill %llX, but %s: the player's own hit", g_swingNumber,
-            static_cast<unsigned long long>(target),
-            guarding ? "his guard stopped a swing just now" : "the game's X missed him lately");
+        if (nearer) {
+            Log("finisher: swing %u would kill %llX, but %llX is %.0f cm nearer in the swing's "
+                "direction (the game's X could go to him): the player's own hit",
+                g_swingNumber, static_cast<unsigned long long>(target),
+                static_cast<unsigned long long>(nearer), nearerBy);
+        } else {
+            Log("finisher: swing %u would kill %llX, but %s: the player's own hit", g_swingNumber,
+                static_cast<unsigned long long>(target),
+                guarding ? "his guard stopped a swing just now" : "the game's X missed him lately");
+        }
     }
     gamemove::Kind kind = gamemove::Kind::Finisher;
     bool chosen = g_finishers.load(std::memory_order_relaxed) &&
@@ -2050,6 +2097,25 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::lock_guard guard(g_moveLock);
         if (g_move.running()) {
             const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
+            // X's target (+0x530) stays the swing's enemy until the move lands: written again
+            // whenever the game changes it, and logged at the landing or the miss.
+            static uint32_t rewrites = 0;
+            static uintptr_t gameTarget = 0;  // what the game had put there last
+            static uintptr_t keptFor = 0;
+            if (keptFor != target) {
+                keptFor = target;
+                rewrites = 0;
+                gameTarget = 0;
+            }
+            uintptr_t slotHolder = 0, inSlot = 0;
+            const bool slotKnown = jin && ReadValue(jin + kHolder, &slotHolder) &&
+                                   slotHolder >= 0x10000 &&
+                                   ReadValue(slotHolder + kAttackTarget, &inSlot);
+            if (slotKnown && g_move.phase() == gamemove::Phase::Waiting && target &&
+                inSlot != target && WriteTarget(slotHolder + kAttackTarget, target)) {
+                ++rewrites;
+                gameTarget = inSlot;
+            }
             const int64_t action = JinAction(jin);
             const gamemove::Event event =
                 g_move.Update(now, MoveValue(g_move.kind(), target), action);
@@ -2063,9 +2129,21 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             } else if (action != seenAction && action != gamemove::kUnknown) {
                 Log("finisher: Jin's action %lld in the game's %s (%s)",
                     static_cast<long long>(action), name,
-                    g_move.phase() == gamemove::Phase::Landed ? "after it landed"
-                                                              : "before it landed");
+                    event == gamemove::Event::Done      ? "at its end"
+                    : event == gamemove::Event::Landed  ? "as it landed"
+                    : g_move.phase() == gamemove::Phase::Landed ? "after it landed"
+                                                                : "before it landed");
                 seenAction = action;
+            }
+            if ((event == gamemove::Event::Landed || event == gamemove::Event::Missed ||
+                 event == gamemove::Event::NotStarted) &&
+                (rewrites > 0 || event != gamemove::Event::Landed || (slotKnown && inSlot != target))) {
+                Log("finisher: X's target at the %s: %llX (the swing's enemy %llX); the game changed "
+                    "it %u times, last to %llX, and it was written back",
+                    event == gamemove::Event::Landed ? "landing" : "miss",
+                    static_cast<unsigned long long>(slotKnown ? inSlot : 0),
+                    static_cast<unsigned long long>(target), rewrites,
+                    static_cast<unsigned long long>(gameTarget));
             }
             if (event == gamemove::Event::Landed) {
                 g_moveLanded.store(true, std::memory_order_relaxed);

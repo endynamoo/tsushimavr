@@ -93,17 +93,18 @@ inline Profile ProfileOf(Kind kind) {
         // every finisher and counter short (2026-12-02, bout 15).
         // Its X changed Jin's action within 68 ms in all 14 landings, and in none of the 15
         // misses within 119 ms: by 150 ms it has, or X did nothing.
-        // Ended by Jin's action (bout 65, 2026-12-03: more of the game's animation), a
-        // little less than the fixed time at the earliest and 0.4 s more at the latest.
-        case Kind::Finisher: return {"finisher", 450, 1600, true, 150, 900, 2000};
-        case Kind::Counter: return {"counter", 800, 1200, true, 0, 700, 1600};
-        case Kind::DodgeDash: return {"dash strike", 1300, 1000, false, 0, 600, 1400};
-        case Kind::Standoff: return {"standoff strike", 1500, 1600, false, 0, 900, 2000};
+        // Ended by Jin's action (bout 65, 2026-12-03: more of the game's animation). In
+        // bouts 68 and 69 the two finishers' actions changed 1536 and 1709 ms after they
+        // landed (nothing in between), and the dash strikes' 750 ms after, or not by 1400.
+        case Kind::Finisher: return {"finisher", 450, 1600, true, 150, 1200, 2400};
+        case Kind::Counter: return {"counter", 800, 1200, true, 0, 800, 1800};
+        case Kind::DodgeDash: return {"dash strike", 1300, 1000, false, 0, 600, 1600};
+        case Kind::Standoff: return {"standoff strike", 1500, 1600, false, 0, 1200, 2400};
         // Not checked early: no execution is in the state records yet.
-        case Kind::Execution: return {"execution", 550, 1600, true, 0, 900, 2000};
+        case Kind::Execution: return {"execution", 550, 1600, true, 0, 1200, 2400};
         // He lies on the ground: Jin goes to him by himself, and lifting a lying body
         // toward him would look wrong.
-        case Kind::EndSuffering: return {"end-suffering", 1000, 1600, false, 0, 900, 2000};
+        case Kind::EndSuffering: return {"end-suffering", 1000, 1600, false, 0, 1200, 2400};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }

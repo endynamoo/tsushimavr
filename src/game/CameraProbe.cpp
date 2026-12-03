@@ -1388,7 +1388,10 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             roommove::SetScene(riding == 0 && !climb.climbing() && !roll.rolling() &&
                                    !finisher.finishing(),
                                finisher.finishing() ? realhit::FinishTarget() : 0);
-            if (riding == 0 && !climb.climbing() && !roll.rolling() && !airborne) {
+            // Nor while the game's move plays freely: room scale moved him in it (bout 65,
+            // "room: STARTED" in a finisher); it catches up after.
+            if (riding == 0 && !climb.climbing() && !roll.rolling() && !airborne &&
+                !(movesFree && (finisher.finishing() || finisher.control() < 1.0f))) {
                 g_roomOkTick.store(GetTickCount64(), std::memory_order_relaxed);
             }
             const bool uprightOn = g_uprightOn.load(std::memory_order_relaxed) &&

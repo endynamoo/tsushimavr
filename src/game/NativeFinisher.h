@@ -20,7 +20,9 @@ public:
     // How much of the turn of his hands, and so of the blade, the player keeps: in a
     // finisher kKeepTurn of it, blended with the game's move (the player asked for it to
     // feel his, 2026-12-02), and all of it otherwise.
-    float turn() const { return control_ + (1.0f - control_) * kKeepTurn; }
+    // With the smooth ease (the game's moves play freely) the player keeps none of it:
+    // its animation looked better each time it had more of him (bouts 67 to 69).
+    float turn() const { return smooth_ ? control_ : control_ + (1.0f - control_) * kKeepTurn; }
 
     // `scripted` is the game's sign that a finisher runs. A gap (menu, load) or riding ends
     // it at once; so does kLongest, as a safety net.
@@ -74,7 +76,8 @@ public:
     // animations play more smoothly"): all of his body is the game's by the time its move
     // lands (250 ms after X), and the player's hands come back over a longer glide.
     static constexpr float kLetGoTime = 0.25f;
-    static constexpr float kTakeBackTime = 0.6f;
+    // Bouts 67 to 69: back later and more gently (was 0.6 s).
+    static constexpr float kTakeBackTime = 0.9f;
 
 private:
     bool finishing_ = false;

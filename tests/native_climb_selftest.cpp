@@ -397,14 +397,16 @@ void TestFinisher() {
         }
         Check("finisher smooth: the game's by 0.25 s", falls && gate.control() == 0.0f,
               gate.control());
+        Check("finisher smooth: the player keeps none of his hands' turn", gate.turn() == 0.0f,
+              gate.turn());
         gate.Update(false, false, dt);
         Check("finisher smooth: it ends with the sign, and eases back",
               !gate.finishing() && gate.control() < 0.01f, gate.control());
-        for (int i = 0; i < static_cast<int>(0.3f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher smooth: half back at 0.3 s", std::fabs(gate.control() - 0.5f) < 0.08f,
+        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: half back at 0.45 s", std::fabs(gate.control() - 0.5f) < 0.08f,
               gate.control());
-        for (int i = 0; i < static_cast<int>(0.35f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher smooth: all back by 0.65 s", gate.control() == 1.0f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.5f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: all back by 0.95 s", gate.control() == 1.0f, gate.control());
         gate.Update(true, false, dt);
         gate.Update(true, true, dt);
         Check("finisher smooth: riding ends it at once", gate.control() == 1.0f);
@@ -415,9 +417,9 @@ void TestFinisher() {
 void TestEndByAction() {
     using namespace tsv::gamemove;
     const Profile finisher = ProfileOf(Kind::Finisher);
-    Check("end: no sooner than before less 0.7 s, no later than 0.4 s more",
+    Check("end: no sooner than before less 0.7 s, no later than 0.8 s more (bouts 68, 69: 1.5 to 1.7 s)",
           finisher.endMinMs + 700 >= finisher.afterMs &&
-              finisher.endMaxMs <= finisher.afterMs + 400 &&
+              finisher.endMaxMs <= finisher.afterMs + 800 &&
               finisher.endMinMs < finisher.endMaxMs);
     {
         GameMove m;
