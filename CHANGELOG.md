@@ -6,6 +6,18 @@ has releases.
 
 ## [Unreleased]
 
+### Dependencies checked before Play
+
+- **No Visual C++ runtime needed**: `tsushimavr.asi` (with ViGEmClient and the OpenXR loader)
+  links the static C runtime, as the launcher did. On a PC without it the mod failed to load
+  with no message. The ASI grows from 2.2 to 2.6 MB.
+- **The launcher checks what VR needs**: ViGEmBus installed and running, and an OpenXR
+  runtime whose `.json` and `.dll` are there (both block Play in VR, with "fix it first" or
+  "play anyway"); the game version, the ASI loader, a writable game folder and other D3D
+  hooks warn. The System tab lists them, with **Get ViGEmBus...** (opens its official
+  release page; no driver is installed by the launcher) and **Set up OpenXR...**.
+- The mod's log says plainly when ViGEmBus is missing, too old or cannot be opened.
+
 ### NVIDIA crash at launch (first alpha report)
 
 - **OpenXR and the mod's draws get a DIRECT queue.** The mod took the first queue the game

@@ -27,6 +27,7 @@
 #include "core/LaunchProgress.h"
 #include "core/ModSwitches.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/Preflight.h"
 #include "launcher/SystemInfo.h"
 
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -37,6 +38,7 @@ using namespace tsv::launcher;
 namespace modswitch = tsv::modswitch;
 namespace progress = tsv::progress;
 namespace sysinfo = tsv::sysinfo;
+namespace preflight = tsv::preflight;
 
 constexpr const wchar_t* kGameGraphicsKey =
     L"Software\\Sucker Punch Productions\\Ghost of Tsushima DIRECTOR'S CUT\\Graphics";
@@ -79,6 +81,8 @@ enum : int {
     kIdRestore,
     kIdCopyReport,
     kIdRefreshSystem,
+    kIdGetViGEmBus,
+    kIdOpenXrHelp,
     kIdSettingBase = 1000,  // a setting's check box; its number boxes are +1 and +2
 };
 
@@ -246,12 +250,25 @@ bool ServiceInstalled(const wchar_t* name) {
     return service != nullptr;
 }
 
-bool VcRuntimeInstalled() {
-    wchar_t system[MAX_PATH]{};
-    GetSystemDirectoryW(system, MAX_PATH);
-    const std::wstring dir = WithSlash(system);
-    return Exists(dir + L"vcruntime140.dll") && Exists(dir + L"msvcp140.dll") &&
-           Exists(dir + L"vcruntime140_1.dll");
+bool ServiceRunning(const wchar_t* name) {
+    SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!manager) return false;
+    SC_HANDLE service = OpenServiceW(manager, name, SERVICE_QUERY_STATUS);
+    SERVICE_STATUS status{};
+    const bool running = service && QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_RUNNING;
+    if (service) CloseServiceHandle(service);
+    CloseServiceHandle(manager);
+    return running;
+}
+
+// Whether the launcher and the mod can write in the game folder (settings, logs). The test
+// file is deleted when its handle closes.
+bool FolderWritable(const std::wstring& game) {
+    HANDLE file = CreateFileW((game + L"tsushimavr_write_test.tmp").c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(file);
+    return true;
 }
 
 struct Runtimes {
@@ -596,6 +613,33 @@ LRESULT CALLBACK PageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     }
 }
 
+// --- What the mod needs before Play ---------------------------------------------------------
+
+std::vector<preflight::Item> Preflight(bool flat) {
+    preflight::Input in;
+    const std::wstring& game = g_state.game;
+    in.flat = flat;
+    in.gameFound = !game.empty();
+    in.buildText = g_buildText;
+    in.buildSupported = g_buildText.rfind(L"Supported", 0) == 0;
+    in.modInstalled = in.gameFound && Exists(game + L"tsushimavr.asi");
+    in.loader = in.gameFound ? AsiLoader(game) : std::wstring{};
+    in.vigemInstalled = ServiceInstalled(L"ViGEmBus");
+    in.vigemRunning = ServiceRunning(L"ViGEmBus");
+    // The runtime the mod will use: the one picked under Headset, or Windows' active one.
+    const std::wstring json = g_state.runtime.empty() ? g_runtimes.active : g_state.runtime;
+    if (!json.empty()) {
+        in.runtimeName = RuntimeName(json);
+        in.runtimeJson = Exists(json);
+        const std::wstring library =
+            preflight::LibraryFile(json, preflight::LibraryPath(Wide(ReadText(json))));
+        in.runtimeLibrary = !library.empty() && Exists(library);
+    }
+    in.folderWritable = in.gameFound && FolderWritable(game);
+    in.proxies = g_system.proxies;
+    return preflight::Check(in);
+}
+
 // --- Status ----------------------------------------------------------------------------
 
 void ShowStatus() {
@@ -609,24 +653,9 @@ void ShowStatus() {
         SetWindowTextW(g_status, text.c_str());
         return;
     }
-    line(g_buildText.rfind(L"Supported", 0) == 0 ? L"✓" : L"!", L"Game version: " + g_buildText);
-    line(Exists(game + L"tsushimavr.asi") ? L"✓" : L"✗",
-         Exists(game + L"tsushimavr.asi") ? L"The mod is installed (tsushimavr.asi)."
-                                          : L"The mod is not installed: tsushimavr.asi is missing.");
+    for (const preflight::Item& item : Preflight(Checked(g_modeFlat))) line(preflight::Mark(item.level), item.text);
     const std::wstring loader = AsiLoader(game);
-    line(loader.empty() ? L"✗" : L"✓",
-         loader.empty() ? L"No ASI loader: the game will not load the mod."
-                        : L"ASI loader: " + loader);
-    const bool vigem = ServiceInstalled(L"ViGEmBus");
-    line(vigem ? L"✓" : L"✗",
-         vigem ? L"ViGEmBus is installed (for the controllers)."
-               : L"ViGEmBus is missing: the VR controllers cannot move Jin.");
-    const bool vc = VcRuntimeInstalled();
-    line(vc ? L"✓" : L"✗", vc ? L"The Visual C++ runtime is installed."
-                              : L"The Visual C++ 2015-2022 runtime (x64) is missing.");
-    line(g_runtimes.paths.empty() ? L"✗" : L"✓",
-         g_runtimes.paths.empty() ? L"No OpenXR runtime: install your headset's PC software."
-                                  : L"Windows' active OpenXR runtime: " + RuntimeName(g_runtimes.active));
+    if (!loader.empty() && Exists(game + L"tsushimavr.asi")) line(L"✓", L"The mod is installed, with its ASI loader (" + loader + L").");
     const bool running = GameRunning();
     if (running) line(L"!", L"The game is running. Graphics settings change after it closes.");
     if (sysinfo::MustClose(g_system.clashes)) line(L"✗", sysinfo::CloseWarning(g_system.clashes));
@@ -634,9 +663,6 @@ void ShowStatus() {
         if (f.clash == sysinfo::Clash::Maybe) {
             line(L"!", f.name + L" is running: it draws in games. If the game crashes, close it.");
         }
-    }
-    for (const std::wstring& proxy : g_system.proxies) {
-        line(L"!", L"Also in the game folder: " + proxy + L". It hooks the game's picture as the mod does.");
     }
     bool found = false;
     const progress::Progress last = LastStart(game, &found);
@@ -671,6 +697,12 @@ std::wstring SystemSummary() {
     std::wstring text;
     const auto line = [&](const std::wstring& what) { text += what + L"\r\n"; };
     line(L"TsushimaVR system report");
+    line(L"");
+    line(L"Before Play:");
+    for (const preflight::Item& item : Preflight(g_state.flat)) {
+        line(std::wstring(L"  ") + preflight::Mark(item.level) + L"  " + item.text);
+    }
+    line(L"");
     if (g_system.main >= 0) {
         line(L"GPU: " + sysinfo::GpuLine(g_system.gpus[static_cast<size_t>(g_system.main)]));
     } else {
@@ -716,8 +748,34 @@ std::wstring SystemSummary() {
     return text;
 }
 
+HWND g_getViGEmBus, g_openXrHelp;
+
 void ShowSystem() {
     if (g_systemText) SetWindowTextW(g_systemText, SystemSummary().c_str());
+    bool vigem = false, openxr = false;
+    for (const preflight::Item& item : Preflight(false)) {
+        vigem = vigem || (item.level == preflight::Level::Block && item.fix == preflight::Fix::GetViGEmBus);
+        openxr = openxr || (item.level == preflight::Level::Block && item.fix == preflight::Fix::OpenXrHelp);
+    }
+    if (g_getViGEmBus) EnableWindow(g_getViGEmBus, vigem);
+    if (g_openXrHelp) EnableWindow(g_openXrHelp, openxr);
+}
+
+// No driver is installed without the player: the button opens ViGEmBus's official release
+// page, where they run its installer themselves.
+void GetViGEmBus() {
+    if (MessageBoxW(g_window,
+                    L"ViGEmBus lets the VR controllers press the game's buttons, as a game controller.\n\n"
+                    L"Its official release page opens in your browser. Download the .exe of the latest "
+                    L"release, run it, and accept its driver. Then press Check again on the System tab.",
+                    L"TsushimaVR", MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) {
+        ShellExecuteW(g_window, L"open", preflight::kViGEmBusUrl, nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
+
+void RunFix(preflight::Fix fix) {
+    if (fix == preflight::Fix::GetViGEmBus) GetViGEmBus();
+    if (fix == preflight::Fix::OpenXrHelp) Message(preflight::OpenXrHelpText());
 }
 
 // The last `count` lines of a text file.
@@ -1016,6 +1074,10 @@ void BuildSystemPage(HWND page) {
          16, 384, 744, 40);
     Make(page, L"BUTTON", L"Copy report", BS_PUSHBUTTON | WS_TABSTOP, 16, 430, 140, 30, kIdCopyReport);
     Make(page, L"BUTTON", L"Check again", BS_PUSHBUTTON | WS_TABSTOP, 166, 430, 120, 30, kIdRefreshSystem);
+    g_getViGEmBus = Make(page, L"BUTTON", L"Get ViGEmBus...", BS_PUSHBUTTON | WS_TABSTOP, 400, 430, 170, 30,
+                         kIdGetViGEmBus);
+    g_openXrHelp = Make(page, L"BUTTON", L"Set up OpenXR...", BS_PUSHBUTTON | WS_TABSTOP, 580, 430, 180, 30,
+                        kIdOpenXrHelp);
 }
 
 void ShowProfile() {
@@ -1202,6 +1264,25 @@ void Play() {
                     L"TsushimaVR", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
         ShowStatus();
         return;
+    }
+    // What the mod needs: without ViGEmBus or an OpenXR runtime, VR cannot work.
+    if (!Checked(g_modeFlat)) {
+        const std::vector<preflight::Item> items = Preflight(false);
+        if (preflight::Blocks(items)) {
+            std::wstring text = L"Missing for VR:\n";
+            for (const preflight::Item& item : items) {
+                if (item.level == preflight::Level::Block) text += L"\n- " + item.text;
+            }
+            text += L"\n\nYes: play anyway.   No: fix it first.";
+            const int answer = MessageBoxW(g_window, text.c_str(), L"TsushimaVR",
+                                           MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON2);
+            if (answer != IDYES) {
+                if (answer == IDNO) RunFix(preflight::FirstFix(items));
+                ShowStatus();
+                ShowSystem();
+                return;
+            }
+        }
     }
     // The last start never showed the headset a frame: offer the core of the mod only.
     bool safe = false;
@@ -1404,6 +1485,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdUninstall: Uninstall(); break;
                 case kIdBrowse: Browse(); break;
                 case kIdCopyReport: CopyReport(); break;
+                case kIdGetViGEmBus: GetViGEmBus(); break;
+                case kIdOpenXrHelp: Message(preflight::OpenXrHelpText()); break;
                 case kIdRefreshSystem:
                     g_system = FindSystem(g_state.game);
                     ShowSystem();

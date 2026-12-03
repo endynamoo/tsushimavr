@@ -133,8 +133,20 @@ bool Start() {
     }
     const VIGEM_ERROR connect = vigem_connect(g_client);
     if (!VIGEM_SUCCESS(connect)) {
-        Log("input: vigem_connect failed (0x%08X); is ViGEmBus installed?",
-            static_cast<unsigned>(connect));
+        if (connect == VIGEM_ERROR_BUS_NOT_FOUND) {
+            Log("input: ViGEmBus not installed: the VR controllers can't press the game's buttons; "
+                "the launcher's System tab installs it (vigem_connect 0x%08X)",
+                static_cast<unsigned>(connect));
+        } else if (connect == VIGEM_ERROR_BUS_VERSION_MISMATCH) {
+            Log("input: ViGEmBus is too old: the VR controllers can't press the game's buttons; "
+                "install the latest from the launcher's System tab (vigem_connect 0x%08X)",
+                static_cast<unsigned>(connect));
+        } else {
+            Log("input: ViGEmBus could not be opened: the VR controllers can't press the game's "
+                "buttons; restart the PC, or reinstall it from the launcher's System tab "
+                "(vigem_connect 0x%08X)",
+                static_cast<unsigned>(connect));
+        }
         vigem_free(g_client);
         g_client = nullptr;
         return false;
