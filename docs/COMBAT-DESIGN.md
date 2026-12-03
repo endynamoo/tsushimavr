@@ -82,6 +82,71 @@ a hard freeze feels better in VR.
   line is rewarded with a counter window.
 - No auto-rotation: the player's body faces where it faces.
 
+### 2.6 The combat arbiter (as built, 2026-12-03)
+
+Bouts 91 and 92 showed the swing systems acting on the same VR swing each on their own: 23
+swings became fake attacks, 9 paired reactions started, and 6 of them held Jin's body for 1.0
+to 2.3 s each (9 s of a 2-minute fight); each swing into the guard started the pair again, and
+the bow came out while a pair held him. The owner chose **"short pull, then me"**: the game
+plays the hit and the bounce, then the player's arms come straight back. One place now decides
+(`src/game/CombatArbiter.h`, pure and tested in `combat_arbiter_selftest`;
+`CombatArbiter.cpp` ties it to `RealHit.cpp`, `FakeAttack.cpp` and `CameraProbe.cpp`).
+
+**1. What is in the hands gates combat.** A swing makes enemies react only when the katana is
+drawn and held in the right hand, no bow is out (on joint 639) or held (the left trigger or
+grip), the right hand holds no torso gadget, and Jin is alive; and only when Jin's body is the
+player's (in the game's move or a pair's hold the blade moves with the game's animation, and
+its "swings" are not his). Gated: the captured and solo reactions (`pair_react.txt`,
+`react_solo.txt`), the warning and the aim (`aim_target.txt`), the evade (`enemy_dodge.txt`),
+the browse (`react_browse.txt`), the fake attack (`fake_attack.txt`), its pair
+(`fake_guard.txt`) and its events at the end (`fake_events.txt`). Real hits, blocks and their
+damage keep their own rules. With the blade out of the hand, a running fake attack winds down.
+
+**2. Who drives Jin's body** (`Owner`):
+
+| Owner | When | Body |
+|---|---|---|
+| Player | otherwise | the player's arms and body |
+| GameMove | the game's own move runs (`realhit::Finishing`: finishers, executions, X moves) | the game's, eased as before (let-go 0.25 s, take-back 0.9 s) |
+| Pair | a pair of ours holds Jin (the foe's pair state is not -1, his partner is Jin) and its outcome is 9 Blocked or 10 Reversed | the game's, let go in 0.15 s (`kPairLetGoTime`) |
+
+- **Limit:** a pair has his body for at most `kPairHoldMs` = 800 ms from its start; then the
+  mod ends it (`SetPairState(his comp, -1)`, as the old 1.5 s clean-up did), even if the
+  game's pair would go on, and the arms glide back (0.9 s).
+- **Break-out:** the player's own new swing during the hold ends the pair at once, and his
+  arms come back in 0.2 s (`kBreakOutTakeBackTime`) so that swing is his. During a hold the
+  blade is the game's, so its hit and bounce would look like a swing to `RealHit`; the
+  break-out applies `Swing.h`'s start and end to the player's tracked right hand in the room
+  instead: a stroke starts at 200 cm/s and ends below 100 cm/s or when it turns back
+  (`kHandStart`, `kHandEnd`). A stroke in the first 250 ms (`kBreakOutGraceMs`) is still the
+  swing that met the guard.
+- **Cooldown:** after a pair of ours stops holding Jin (its limit, a break-out, or the game),
+  no new pair starts for `kPairCooldownMs` = 1000 ms, nor while the game has his body, so
+  swings into a guard cannot chain holds. The fake attack itself still runs (its ring entries,
+  its events); only the pair is refused.
+- Any other pair of ours (not 9 or 10) ends by the same rules, but the body stays the player's.
+
+**3. One line for each swing**, when it is over (after a pair's hold has ended, at most 3 s):
+
+```
+combat: swing 12: sword, foes 1, outcome 9 Blocked, pair started, body pair 800 ms (limit), hits 0
+combat: swing 13: sword, foes 1, outcome 0 Damage, pair blocked by cooldown, body player, hits 1
+combat: swing 14: shut (the bow is out), foes 0, outcome none, pair not allowed, body player, hits 0
+```
+
+The outcome is the pair's when one started (the game's own decision), else what the blade met
+first. With them: `combat: body: a pair of ours (...) holds Jin ...` and `combat: body: the pair
+of ... let go of Jin after N ms (limit | broken out | the game ended it) ...`.
+
+**4. The body trace** ("track my position to the VRIK body"): while the game has his body and
+for 0.5 s after, 10 times a second, `body: owner <pair|move|player> game share S, head gap H
+cm, left hand gap L cm, right hand gap R cm (right hand V cm/s)`: the distance from the
+player's view and wrists (from the controllers, as the arms are posed) to Jin's drawn head and
+wrists (joints 18, 513, 561), in his model space (the same distances as in the world). The head
+gap includes the eye's offset from his head joint: compare with the `owner player` lines after
+a hold. On always for 150 lines a run; `combat_trace.txt` lifts the limit (a diagnostic, off
+in the launcher; the uninstall script removes it).
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with

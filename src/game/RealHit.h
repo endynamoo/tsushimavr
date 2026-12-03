@@ -80,6 +80,8 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand.
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]);
+// Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
+bool BladeInHand();
 
 // The camera update only: the game makes its own hits on that thread. `ignore` is what
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.

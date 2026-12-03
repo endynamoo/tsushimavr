@@ -20,6 +20,7 @@ add_library(tsushimavr SHARED
     src/game/CameraProbe.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
+    src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
@@ -558,6 +559,19 @@ add_executable(swing_aim_selftest tests/swing_aim_selftest.cpp)
 target_include_directories(swing_aim_selftest PRIVATE src)
 target_compile_options(swing_aim_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(swing_aim_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the combat arbiter: what is in the hands, who has Jin's body (a pair's
+# limit, the break-out, the cooldown), each swing's line and the 'body:' trace (header only).
+# Run:
+#   build\bin\combat_arbiter_selftest.exe
+add_executable(combat_arbiter_selftest tests/combat_arbiter_selftest.cpp)
+target_include_directories(combat_arbiter_selftest PRIVATE src)
+target_compile_options(combat_arbiter_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(combat_arbiter_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

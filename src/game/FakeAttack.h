@@ -39,14 +39,17 @@ inline constexpr uint64_t kGuardMemoryMs = 300;
 int GuardWindow(uintptr_t person, uint64_t* sinceMs = nullptr);
 
 // On the game thread, when a VR swing starts: Jin attacks `foes` (up to kMostFoes) with his
-// ability `key` (a row of his katana's ability table), meeting them in `seconds`.
+// ability `key` (a row of his katana's ability table), meeting them in `seconds`. A pair of
+// ours starts only if the combat arbiter allows it (arbiter::AskPairStart: not in its cooldown,
+// nor while the game has his body).
 inline constexpr int kMostFoes = 4;
 bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, uint64_t key,
            float seconds);
 // Each frame on the game thread: ends the fake attack once `swinging` is false or it ran long.
 void Update(bool swinging);
 
-// fake_events.txt (with fake_attack.txt): when a fake attack ends, each foe it met is told, as
+// fake_events.txt (with fake_attack.txt): when a fake attack ends with the katana still in the
+// right hand (arbiter::MayFightWithSword), each foe it met is told, as
 // SetMoveState tells the target of a real X (+0xB1F620 -> event 0x99 on +0x4E5580), that Jin's
 // move went to state 4 with its outcome; the foe's melee node then runs the game's own response
 // to that outcome (+0xA7DD30: his stance, mode, squad), as after a real X. Jin's comp shows the
@@ -65,9 +68,23 @@ void ExpectEndSuffering(uint64_t untilTick);
 
 // Any thread: a paired reaction the mod started (fake_guard.txt) holds Jin now: the foe's pair
 // state (+0x10B0) is not -1 and his partner (+0x10B8) is Jin. The game then moves Jin's body in
-// the pair (bout 91: a shield block pulled him in, and the player's arms fought it), so his
-// body is the game's, as in a finisher (CameraProbe.cpp HeroInFinisher).
+// the pair (bout 91: a shield block pulled him in, and the player's arms fought it). Who has
+// his body then is the combat arbiter's to say (CombatArbiter.h, HeldPair below).
 bool PairHoldsJin();
 int EndSufferingResult();
+
+// The combat arbiter (CombatArbiter.h), on the game thread: the newest pair of ours that holds
+// Jin now (as PairHoldsJin), when it started (GetTickCount64) and its outcome (9 Blocked, 10
+// Reversed, ...). False if none does.
+struct PairView {
+    uintptr_t foe = 0;
+    uint64_t startMs = 0;
+    int outcome = -1;
+};
+bool HeldPair(PairView* out);
+// The game thread: ends every pair of ours that holds Jin now, as the old ones are ended after
+// kPairMs (SetPairState(his comp, -1)), so the game stops pulling Jin. Their slots are kept
+// (what each foe met still goes to fake_events.txt). Returns how many were ended.
+int EndHeldPairs();
 
 }  // namespace tsv::fakeattack

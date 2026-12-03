@@ -16,6 +16,7 @@
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
+#include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
 #include "game/FakeAttack.h"
 #include "game/EnemyDodge.h"
@@ -433,6 +434,9 @@ std::atomic<uint32_t> g_foeNext{0};
 uintptr_t g_aimed = 0;      // the foe we put there
 uint64_t g_aimedTick = 0;
 bool g_wasActive = false;
+// The combat arbiter's word on the swing now (CombatArbiter.h, at its start): it may make
+// enemies react only with the katana in the right hand and Jin's body the player's.
+bool g_fightThisSwing = false;
 
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
     if (slot < 0x10000) {
@@ -872,7 +876,16 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     }
     const bool active = g_swing.active();
     const bool started = active && !g_wasActive;
+    if (!active && g_wasActive) {
+        arbiter::OnSwingEnd();
+    }
     g_wasActive = active;
+    // What is in the hands, and who has his body, decide whether this swing makes enemies
+    // react at all (the combat arbiter). Real hits keep their own rules (Meet).
+    if (started) {
+        g_fightThisSwing = arbiter::OnSwingStart(g_swing.number());
+    }
+    const bool fight = active && g_fightThisSwing;
     static uint64_t lastWarn = 0;
     // fake_attack.txt: Jin's light opener, or his heavy attack for a strong two-hand swing
     // (bout 55 keys), at every foe in the cone, meeting them 0.4 s from the swing's start.
@@ -913,8 +926,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         const bool inCone = !gazeKnown || flat < 1.0f ||
                             (d[0] * look[0] + d[1] * look[1]) / flat >= kConeCos;
         if (cm < kAimReach && inCone && started) {
-            PlayReaction(foe, jin);
-            PlaySolo(foe);
+            if (fight) {
+                PlayReaction(foe, jin);
+                PlaySolo(foe);
+            }
             if (conedCount < fakeattack::kMostFoes) {
                 coned[conedCount++] = foe;
             }
@@ -924,10 +939,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         // enemy_dodge.txt: the evade class asks the game and, when it says no, may evade anyway
         // (EnemyDodge.h); then the warning is not needed.
         uintptr_t holder = 0;
-        const bool evaded = started && cm < kAimReach && inCone && enemydodge::On() &&
+        const bool evaded = fight && started && cm < kAimReach && inCone && enemydodge::On() &&
                             ReadValue(foe + kHolder, &holder) &&
                             enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0);
-        if (!evaded && started && cm < kAimReach && inCone &&
+        if (fight && !evaded && started && cm < kAimReach && inCone &&
             g_dodgeReady.load(std::memory_order_relaxed) && g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
         }
@@ -936,7 +951,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
             best = foe;
         }
     }
-    if (started && conedCount > 0 && fakeattack::On()) {
+    if (started) {
+        arbiter::NoteFoes(conedCount);
+    }
+    if (fight && started && conedCount > 0 && fakeattack::On()) {
         for (int i = 1; i < conedCount; ++i) {  // the nearest first: he gets the paired reaction
             if (coned[i] == best) {
                 coned[i] = coned[0];
@@ -947,11 +965,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         fakeattack::Begin(jin, FindKatana(jin), coned, conedCount, heavy ? kHeavyKey : kLightKey,
                           kFakeImpact);
     }
-    if (best && started && g_browseOn.load(std::memory_order_relaxed)) {
+    if (fight && best && started && g_browseOn.load(std::memory_order_relaxed)) {
         Browse(best);
     }
-    if (best && g_aimOn.load(std::memory_order_relaxed) && (!current || current == g_aimed) &&
-        WriteTarget(slot, best)) {
+    if (fight && best && g_aimOn.load(std::memory_order_relaxed) &&
+        (!current || current == g_aimed) && WriteTarget(slot, best)) {
         static int logged = 0;
         if (logged++ < 40) {
             Log("guard: aim: swing at %llX (%.0f cm) is Jin's attack target now",
@@ -1609,6 +1627,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             WearGuard(hit, guard.owner, point);
         }
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
+        arbiter::NoteContact(9);
         return true;
     }
     {
@@ -1665,6 +1684,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (!MakeHit(hit)) {
             return false;
         }
+        arbiter::NoteHit();
         xr::HitPulse(1.0f);
         return true;
     }
@@ -1674,6 +1694,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
         g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
     fakeattack::NoteContact(target, 0);  // fake_events.txt: the hit landed (0 Damage)
+    arbiter::NoteContact(0);
     // damage_by_hit.txt: by how hard, and where (Damage.h).
     damage::Landed landed;
     const float plain = hit.amount;  // the game's own attack does this much
@@ -1811,12 +1832,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target),
                 g_before, lbState);
         }
+        arbiter::NoteHit();  // handed to the game's X
         xr::HitPulse(1.0f);
         return true;
     }
     if (!MakeHit(hit)) {
         return false;
     }
+    arbiter::NoteHit();
     Remember(landed);
     xr::HitPulse(1.0f);
     return true;
@@ -2151,6 +2174,11 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
     }
 }
 
+bool BladeInHand() {
+    std::lock_guard guard(g_lock);
+    return g_tick != 0 && GetTickCount64() - g_tick <= 100;
+}
+
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
@@ -2321,6 +2349,13 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (dead || !g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
         g_failed.load() || !jin || !ignore || !known || !groundray::CanCast()) {
         Stop();
+        // The swing is over with the blade out of the hand (put away, dropped, the bow out),
+        // and so is a fake attack of it: no blade, no swing (the combat arbiter).
+        if (g_wasActive) {
+            g_wasActive = false;
+            arbiter::OnSwingEnd();
+        }
+        fakeattack::Update(false);
         return;
     }
     Follow(now);

@@ -49,8 +49,10 @@ public:
         }
         if (smooth_) {
             // An ease both ways (smoothstep): no jump as it starts, none as it arrives.
-            share_ = finishing_ ? std::fmin(1.0f, share_ + dt / kLetGoTime)
-                                : std::fmax(0.0f, share_ - dt / kTakeBackTime);
+            share_ = finishing_ ? std::fmin(1.0f, share_ + dt / (quick_ ? kPairLetGoTime
+                                                                        : kLetGoTime))
+                                : std::fmax(0.0f, share_ - dt / (quickBack_ ? kBreakOutTakeBackTime
+                                                                            : kTakeBackTime));
             control_ = 1.0f - share_ * share_ * (3.0f - 2.0f * share_);
             return;
         }
@@ -65,6 +67,14 @@ public:
 
     // finishers.txt without finisher_old_feel.txt: the smooth ease (kLetGoTime, kTakeBackTime).
     void SetSmooth(bool on) { smooth_ = on; }
+    // A paired reaction of ours has his body (CombatArbiter.h Owner::Pair): its pull is short
+    // (at most 0.8 s), so with the smooth ease the game gets his body in kPairLetGoTime, faster
+    // than for a finisher (the owner, bout 92: "at least the same rate as finishers if not
+    // more"). The take-back is the same.
+    void SetQuickLetGo(bool on) { quick_ = on; }
+    // The player broke out of a pair of ours with a new swing (CombatArbiter.h): his arms come
+    // back in kBreakOutTakeBackTime, so that swing is his, not eaten by a 0.9 s glide.
+    void SetQuickTakeBack(bool on) { quickBack_ = on; }
 
     static constexpr float kLongest = 8.0f;   // seconds
     // Eased both ways, as an execution: into the game's move quickly but not at once, and back
@@ -78,6 +88,9 @@ public:
     static constexpr float kLetGoTime = 0.25f;
     // Bouts 67 to 69: back later and more gently (was 0.6 s).
     static constexpr float kTakeBackTime = 0.9f;
+    // A pair of ours (SetQuickLetGo), and the player's break-out of one (SetQuickTakeBack).
+    static constexpr float kPairLetGoTime = 0.15f;
+    static constexpr float kBreakOutTakeBackTime = 0.2f;
 
 private:
     bool finishing_ = false;
@@ -85,6 +98,8 @@ private:
     float control_ = 1.0f;
     float share_ = 0.0f;  // the game's share before the ease, with smooth_
     bool smooth_ = false;
+    bool quick_ = false;
+    bool quickBack_ = false;
 };
 
 }  // namespace tsv::nativefinisher

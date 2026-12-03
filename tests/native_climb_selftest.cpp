@@ -416,6 +416,45 @@ void TestFinisher() {
         gate.Update(true, true, dt);
         Check("finisher smooth: riding ends it at once", gate.control() == 1.0f);
     }
+    // A pair of ours (CombatArbiter.h): the game gets his body faster, and gives it back as
+    // after a finisher.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        FinisherGate gate;
+        gate.SetSmooth(true);
+        gate.SetQuickLetGo(true);
+        gate.Update(true, false, dt);
+        Check("finisher pair: no jump at its start either", gate.control() > 0.9f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.15f * fps) + 1; ++i) gate.Update(true, false, dt);
+        Check("finisher pair: the game's by 0.15 s", gate.control() == 0.0f, gate.control());
+        FinisherGate slow;
+        slow.SetSmooth(true);
+        for (int i = 0; i < static_cast<int>(0.15f * fps) + 2; ++i) slow.Update(true, false, dt);
+        Check("finisher pair: faster than a finisher", slow.control() > 0.05f, slow.control());
+        gate.SetQuickLetGo(false);  // the arbiter gives the body back
+        gate.Update(false, false, dt);
+        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher pair: the same take-back, half at 0.45 s",
+              std::fabs(gate.control() - 0.5f) < 0.08f, gate.control());
+        // The player's new swing broke out of the pair: his arms back by 0.2 s.
+        FinisherGate broke;
+        broke.SetSmooth(true);
+        broke.SetQuickLetGo(true);
+        for (int i = 0; i < static_cast<int>(fps); ++i) broke.Update(true, false, dt);
+        broke.SetQuickLetGo(false);
+        broke.SetQuickTakeBack(true);
+        broke.Update(false, false, dt);
+        Check("finisher pair: a break-out eases too (no jump)", broke.control() < 0.2f,
+              broke.control());
+        for (int i = 0; i < static_cast<int>(0.2f * fps); ++i) broke.Update(false, false, dt);
+        Check("finisher pair: a break-out gives the arms back by 0.2 s",
+              broke.control() == 1.0f, broke.control());
+        FinisherGate old;
+        old.SetQuickLetGo(true);  // the old feel has its own let-go
+        for (int i = 0; i < static_cast<int>(fps); ++i) old.Update(true, false, dt);
+        Check("finisher pair: the old feel is as it was", old.control() == 0.0f &&
+                                                             std::fabs(old.turn() - FinisherGate::kKeepTurn) < 0.01f);
+    }
 }
 
 // The game's move ends by Jin's action after it lands (SetEndByAction, bout 65).

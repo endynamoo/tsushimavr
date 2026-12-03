@@ -8,6 +8,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/CombatArbiter.h"
 
 namespace tsv::fakeattack {
 namespace {
@@ -1007,13 +1008,13 @@ alignas(16) const uint8_t kNoPair[kInfoSize] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0xFF, 0xFF, 0xFF, 0xFF};  // +0x20 = -1, the rest 0 (as +0xB2157E builds it)
 
-// Starts the planned reaction, as CommitPlan does for the enemy's row.
-void StartPair(uintptr_t jin, uintptr_t comp, uintptr_t katana, const Planned& p) {
+// Starts the planned reaction, as CommitPlan does for the enemy's row. True if he plays it.
+bool StartPair(uintptr_t jin, uintptr_t comp, uintptr_t katana, const Planned& p) {
     // SetPairState reads Jin's current weapon (comp+0x570, +0xB1F0C8) unchecked.
     uintptr_t* weapon = reinterpret_cast<uintptr_t*>(comp + 0x570);
     uintptr_t had = 0;
     if (!ReadValue(comp + 0x570, &had)) {
-        return;
+        return false;
     }
     __try {
         *reinterpret_cast<int32_t*>(p.foeComp + 0x1660) = p.id;
@@ -1021,7 +1022,7 @@ void StartPair(uintptr_t jin, uintptr_t comp, uintptr_t katana, const Planned& p
             *weapon = katana;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return;
+        return false;
     }
     CallPairState(p.foeComp, -1, kNoPair);
     CallPairState(p.foeComp, 0, p.info);
@@ -1054,6 +1055,23 @@ void StartPair(uintptr_t jin, uintptr_t comp, uintptr_t katana, const Planned& p
         }
         *slot = {p.foe, GetTickCount64(), p.outcome};
     }
+    return animation != 0;
+}
+
+// Whether `foe`'s pair still holds Jin (his pair state is not -1, his partner is Jin), and his
+// comp.
+bool Holds(uintptr_t foe, uintptr_t jin, uintptr_t* foeComp) {
+    uintptr_t comp = 0, partner = 0;
+    int state = -1;
+    if (foe && jin && ReadValue(foe + kComp, &comp) && comp >= 0x10000 &&
+        ReadValue(comp + 0x10B0, &state) && state != -1 && ReadValue(comp + 0x10B8, &partner) &&
+        partner == jin) {
+        if (foeComp) {
+            *foeComp = comp;
+        }
+        return true;
+    }
+    return false;
 }
 
 // Ends our pairs that still hold Jin after kPairMs (the game ends them when Jin's move ends).
@@ -1489,8 +1507,9 @@ void End() {
     }
     g_foeCount = 0;
     // As SetMoveState does after closing the ring entries: the move "went" through state 2 to 4
-    // for each foe it met (a Miss has no name to respond to, +0x12A2E50).
-    if (g_eventsOn.load(std::memory_order_relaxed)) {
+    // for each foe it met (a Miss has no name to respond to, +0x12A2E50). Only while the katana
+    // is still what the right hand fights with (the combat arbiter): not once the bow is out.
+    if (g_eventsOn.load(std::memory_order_relaxed) && arbiter::MayFightWithSword()) {
         for (int i = 0; i < kMostFoes; ++i) {
             if (met[i] && outcomes[i] >= 0 && outcomes[i] != 7 && outcomes[i] != 8) {
                 TellTarget(met[i], 2, -1);  // so that his node sees a change to 4 (node +0x404)
@@ -1769,8 +1788,29 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     for (int i = 0; i < g_foeCount; ++i) {
         Push(foes[i]);
     }
+    // The combat arbiter has the last word on a pair: none in its cooldown after the last one,
+    // nor while the game has Jin's body (bout 92: each swing into a guard started one again).
+    const char* paired = !g_guardOn.load(std::memory_order_relaxed) ? "off (fake_guard.txt)" : "none";
     if (pair) {
-        StartPair(jin, comp, katana, planned);
+        switch (arbiter::AskPairStart()) {
+            case arbiter::PairVerdict::Allowed:
+                if (StartPair(jin, comp, katana, planned)) {
+                    arbiter::NotePairStarted(planned.outcome);
+                    paired = "STARTED";
+                } else {
+                    paired = "did not start";
+                }
+                break;
+            case arbiter::PairVerdict::Cooldown:
+                paired = "planned, NOT started (the arbiter's cooldown after the last pair)";
+                break;
+            case arbiter::PairVerdict::BodyBusy:
+                paired = "planned, NOT started (the game has Jin's body)";
+                break;
+            case arbiter::PairVerdict::GateShut:
+                paired = "planned, NOT started (the katana is not what the right hand fights with)";
+                break;
+        }
     }
     if (logged++ < 80) {
         uintptr_t onKatana = 0;
@@ -1780,29 +1820,47 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
         Log("fake attack: Jin attacks %d foe(s) with %016llX, impact in %.2f s (id %X); the ring "
             "entries carry outcome %d %s; paired reaction %s",
             g_foeCount, static_cast<unsigned long long>(key), static_cast<double>(seconds), g_id.load(),
-            carried, OutcomeName(carried),
-            !g_guardOn.load(std::memory_order_relaxed) ? "off (fake_guard.txt)" : pair ? "STARTED" : "none");
+            carried, OutcomeName(carried), paired);
     }
     return true;
 }
 
-bool PairHoldsJin() {
+bool HeldPair(PairView* out) {
     const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
-    if (!jin) {
-        return false;
-    }
+    const Paired* newest = nullptr;
     for (const Paired& q : g_paired) {
-        const uintptr_t foe = q.foe;
-        uintptr_t foeComp = 0, partner = 0;
-        int state = -1;
-        if (foe && ReadValue(foe + kComp, &foeComp) && foeComp >= 0x10000 &&
-            ReadValue(foeComp + 0x10B0, &state) && state != -1 &&
-            ReadValue(foeComp + 0x10B8, &partner) && partner == jin) {
-            return true;
+        if (q.foe && Holds(q.foe, jin, nullptr) && (!newest || q.ms > newest->ms)) {
+            newest = &q;
         }
     }
-    return false;
+    if (!newest) {
+        return false;
+    }
+    if (out) {
+        out->foe = newest->foe;
+        out->startMs = newest->ms;
+        out->outcome = newest->outcome;
+    }
+    return true;
 }
+
+int EndHeldPairs() {
+    const uintptr_t jin = g_jin.load();
+    int ended = 0;
+    for (const Paired& q : g_paired) {
+        uintptr_t foeComp = 0;
+        if (q.foe && Holds(q.foe, jin, &foeComp)) {
+            CallPairState(foeComp, -1, kNoPair);
+            int state = 0;
+            if (ReadValue(foeComp + 0x10B0, &state) && state == -1) {
+                ++ended;
+            }
+        }
+    }
+    return ended;
+}
+
+bool PairHoldsJin() { return HeldPair(nullptr); }
 
 void ExpectEndSuffering(uint64_t untilTick) {
     g_endSufferingResult.store(0, std::memory_order_relaxed);

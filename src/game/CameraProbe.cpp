@@ -71,6 +71,7 @@
 #include "game/MoveView.h"
 #include "game/EnemyDodge.h"
 #include "game/RealHit.h"
+#include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
@@ -1373,13 +1374,20 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             const bool wasFinishing = finisher.finishing();
             const bool movesFree = realhit::MovesFree();
             finisher.SetSmooth(movesFree);
+            // A pair of ours lets go faster than a finisher (the combat arbiter).
+            const bool pairHolds = arbiter::CurrentOwner() == arbiter::Owner::Pair;
+            finisher.SetQuickLetGo(pairHolds);
+            // And after the player's new swing broke out of it, his arms come back at once.
+            finisher.SetQuickTakeBack(arbiter::BrokeOutLately());
             finisher.Update(HeroInFinisher(), riding != 0, dt);
             // The game's moves play freely (finisher_old_feel.txt off): no turn of his body
             // toward the view, no straightening or squaring, and no centring under the view
             // over its animation either (bout 65: the finisher was turned 41 deg off).
             heldOwn = movesFree ? finisher.control() : 1.0f;
             if (finisher.finishing() != wasFinishing) {
-                Log("finisher: %s", finisher.finishing() ? "START, the game has his body" : "END");
+                Log("finisher: %s", !finisher.finishing() ? "END"
+                                    : pairHolds ? "START, the game has his body (a pair of ours)"
+                                                : "START, the game has his body");
             }
             heldControl =
                 std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());
@@ -2825,6 +2833,73 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
 }
 
 
+// The combat arbiter's 'body:' trace (CombatArbiter.h; the owner, bout 92: "track my position
+// to the VRIK body to get an even closer look"). While the game has Jin's body (its move, or a
+// pair of ours) and for 0.5 s after, 10 times a second: how far his drawn head and wrists
+// (joints 18, 513 and 561, as posed) are from the player's view and wrists (the controllers'
+// grips, as PoseJinArms finds the wrists). In his model space, in cm: the same distances as in
+// the world of the 'proxyinput: snapshot' lines. The head gap includes the eye's offset from
+// his head joint, so the 'owner player' lines after a hold show its resting size. -1: not
+// known (a hand not tracked).
+void TraceBodyGap(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    arbiter::Owner owner = arbiter::Owner::Player;
+    if (count <= nativesword::kHands[1] || !arbiter::BodyTraceDue(&owner)) {
+        return;
+    }
+    float world[16]{};  // Jin's root: rows forward, left, up, position
+    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+        return;
+    }
+    const auto toModel = [&world](const float v[3], float out[3]) {
+        for (int row = 0; row < 3; ++row) {
+            out[row] = nativearms::Dot(v, world + row * 4);
+        }
+    };
+    const auto apart = [](const float a[3], const float b[3]) {
+        const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+        return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    };
+    float view[3], head[3];
+    toModel(frame.viewFromRoot, view);
+    const float headGap =
+        ReadFloats(joints + kHeadJoint * 0x40 + 0x30, head, 3) ? apart(view, head) : -1.0f;
+    float handGap[2] = {-1.0f, -1.0f};
+    for (int side = 0; side < 2; ++side) {
+        float wrist[3];
+        if (!frame.valid[side] ||
+            !ReadFloats(joints + nativesword::kHands[side] * 0x40 + 0x30, wrist, 3)) {
+            continue;
+        }
+        float stage[3], game[3], turned[3], grip[3];
+        for (int i = 0; i < 3; ++i) {
+            stage[i] = frame.position[side][i] - frame.recenter[i];
+        }
+        cameramath::StageToGame(stage, game);
+        cameramath::Yaw(frame.turn, game, turned);
+        for (int i = 0; i < 3; ++i) {
+            turned[i] = frame.eyeFromRoot[i] + turned[i] * 100.0f;  // from Jin's root
+        }
+        toModel(turned, grip);
+        float axes[3][3];
+        for (int axis = 0; axis < 3; ++axis) {
+            float unit[3] = {0.0f, 0.0f, 0.0f};
+            unit[axis] = 1.0f;
+            cameramath::Rotate(frame.orientation[side], unit, stage);
+            cameramath::StageToGame(stage, game);
+            cameramath::Yaw(frame.turn, game, turned);
+            toModel(turned, axes[axis]);
+        }
+        const nativearms::HandTarget target = nativearms::TargetFromGrip(
+            side, grip, axes[0], axes[1], axes[2], g_palmLength.load(std::memory_order_relaxed),
+            g_palmDepth.load(std::memory_order_relaxed));
+        handGap[side] = apart(target.wrist, wrist);
+    }
+    Log("body: owner %s game share %.2f, head gap %.1f cm, left hand gap %.1f cm, right hand gap "
+        "%.1f cm (right hand %.0f cm/s)",
+        arbiter::OwnerName(owner), 1.0f - g_control.load(std::memory_order_relaxed), headGap,
+        handGap[0], handGap[1], arbiter::HandSpeed());
+}
+
 // Publishes where the drawn head is, from his root, for the camera. `joints` is the
 // unedited model-space pose, so the body turn is applied here. `job` starts with the
 // root matrix.
@@ -3276,7 +3351,8 @@ void PinScabbard(uintptr_t joints) {
     }
 }
 
-bool BowOut();  // vr_bow.txt: the bow is out, on joint 639
+bool BowOnHand();          // the bow is out, on joint 639 (the game's)
+bool BowOut(bool onHand);  // vr_bow.txt: the bow is out, on joint 639
 
 // Shows the sword in the scabbard while it is drawn or put away by hand, after HoldProps.
 // The game may move the scabbard to joint 639 then, so that one goes with it.
@@ -4241,7 +4317,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             }
         }
     }
-    const bool bowOut = BowOut();  // vr_bow.txt: then 637 and 639 are the arrow and bow
+    const bool bowOnHand = BowOnHand();
+    arbiter::NoteBowOnHand(bowOnHand);  // no sword fight with the bow out (the combat arbiter)
+    const bool bowOut = BowOut(bowOnHand);  // vr_bow.txt: then 637 and 639 are the arrow and bow
     PlaceSword(joints, scabbard, draw, bowOut);
     HoldBowThings(job, joints, bowOut);  // after HoldProps put the arrow in the right hand
     if (draw.state != nativedraw::State::Unknown && !bowOut) {
@@ -4264,6 +4342,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     PoseFingers(joints, count, draw);
     BendFingers(job, joints, count, draw);
     KeepOthers(joints, count, draw);
+    TraceBodyGap(job, joints, count, frame);  // the combat arbiter's 'body:' lines
     ShowBlade(job, bladeHeld ? unpushed : nullptr);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
@@ -4419,8 +4498,9 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
 // The game's own sign of one is not known yet; record_states.txt records what to look for.
 // The game's own moves of Jin's: its finishers, and a paired reaction of an enemy's to a VR
 // swing (his block or parry pulls Jin in, bout 91: 'the animation fights too much, relinquish
-// control to it at least at the same rate as finishers').
-bool HeroInFinisher() { return realhit::Finishing() || fakeattack::PairHoldsJin(); }
+// control to it at least at the same rate as finishers'). The combat arbiter says which, and
+// for how long a pair may have him (CombatArbiter.h: at most 0.8 s, then the player's).
+bool HeroInFinisher() { return arbiter::GameHasBody(); }
 
 // Logs each (view, caller) pair once, and every change of the active main camera.
 void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
@@ -6135,12 +6215,17 @@ void WatchBowJob(uintptr_t job, uintptr_t joints) {
 uintptr_t FindBow(uint32_t* joint) { return FindThing(kBowType, joint); }
 
 // Is the bow out (on joint 639)? Read from Jin's things on each pose: a stale answer would
-// put the bow on his hip, or the scabbard in his hand, for a moment.
-bool BowOut() {
-    const vrbow::Config config = xr::BowConfig();
+// put the bow on his hip, or the scabbard in his hand, for a moment. BowOnHand is the game's
+// own state, whatever vr_bow.txt says (the combat arbiter's gate); BowOut what the sword's
+// code leaves alone with vr_bow.txt's bow in the hand.
+bool BowOnHand() {
     uint32_t joint = 0;
-    return config.on && config.bowInHand && FindBow(&joint) &&
-           joint == nativesword::kProps[1];
+    return FindBow(&joint) && joint == nativesword::kProps[1];
+}
+
+bool BowOut(bool onHand) {
+    const vrbow::Config config = xr::BowConfig();
+    return config.on && config.bowInHand && onHand;
 }
 
 // Twice a second while the bow is up: where the bow's object is (+0x150) against joint 639
@@ -6977,6 +7062,9 @@ void OnSetPose(SafetyHookContext& ctx) {
         hitlog::Sample(jinKnown ? jin : 0);
         hitlog::WatchTags();
         hitlog::AimScan(jinKnown ? jin : 0);
+        // The combat arbiter first: who has Jin's body now (it may end a pair of ours at its
+        // limit, or at the player's new swing), before the swing path asks it.
+        arbiter::Update();
         // Both hands: the left one holds the hilt, and the player's real left hand is on it
         // too, not only its grip held from further off (one hand would swing it then).
         realhit::Update(jinKnown ? jin : 0, ignore,
@@ -9133,6 +9221,9 @@ void ControlThread() {
                              INVALID_FILE_ATTRIBUTES);
         fakeattack::SetEvents(GetFileAttributesW((g_dir + L"fake_events.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
+        // combat_trace.txt: the combat arbiter's 'body:' trace with no limit (CombatArbiter.h).
+        arbiter::SetTrace(GetFileAttributesW((g_dir + L"combat_trace.txt").c_str()) !=
+                          INVALID_FILE_ATTRIBUTES);
         standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
