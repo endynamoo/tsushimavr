@@ -1,0 +1,164 @@
+# Standoffs in VR: plan
+
+2026-12-02. Alpha item, not started. Static reading and static disassembly only: nothing
+here was run in the game. Marks: **[static]** read in the exe, **[guess]** inferred, not
+seen live. Offsets are from the image base (build of 2026-11-21).
+
+## What the game does (as far as the code shows)
+
+In the flat game, D-pad up near unaware enemies starts it. Jin and one enemy face off. The
+player holds Triangle/Y and lets go when the enemy attacks. Enemies can feint. A release in
+time kills the enemy, and later skills chain more kills.
+
+- **Pad input names** [static]. There is one enum of input reasons, a string table at
+  `+0x17A20F0`: `PressAttack1` 0, `PressAttack2` 1, `HoldBlock` 60, `DownAttack2` 88,
+  `AI` 117, `Switch` 118. These numbers fit what bouts 60-61 read live: the katana takes
+  reasons 88, 60, 0 and 1, and its next step takes 0, 1 and 117 (FakeAttack.cpp). The
+  numbers below come from that table **[guess, but they fit]**:
+  `ReleaseAttack2` 30, `HoldAttack2` 59, `PressTriangle` 17, `ReleaseTriangle` 46,
+  `HoldTriangle` 75, `DownTriangle` 104, `PressPadUp` 26, `HoldPadUp` 84.
+  Attack2 is the heavy attack (Triangle on PlayStation, Y on Xbox). So the standoff
+  strike is most likely the step for `ReleaseAttack2` (30) or `ReleaseTriangle` (46),
+  and the game waits on `HoldAttack2` or `DownAttack2` before it **[guess]**.
+- **Ability kinds** [static]. The value-to-name switch `+0x82A0B0` lists:
+  Melee 1, MeleeTagTeam 2, Execute 4, **StandOff 8, StandOffSubsequent 0x10**,
+  Ranged 0x20, Grenade 0x40, Dagger 0x80, Kata 0x100, MountedCharge 0x200, and others.
+  The standoff's first strike and the chained strikes are separate ability kinds.
+- **Engagement flags** [static]. The switch `+0x82AFA0` lists: Combat 1, SizeUp 2,
+  **StandOff 4**, AnyStandOff 6, StareDown 8, **StandOffTarget 0x10**, Struggle 0x20,
+  All 0x3F. These are likely flags on each person (Jin in a standoff, the enemy who is
+  its target). Where they are stored is not known yet.
+- **Enemies.** `AllowStandOff` 0x20000 is in the AI flags at `[person+0xB8]+0x218`
+  (RE-NOTES.md). The script natives and fields include `STANDOFF_ATTACK_TIME`
+  (`+0x127F2C8`, registered at `+0x2D3D91`), `IS_TARGET_IN_STANDOFF_WINDUP`
+  (`+0x127F0E8`, at `+0x2D1AC6`), `TARGET_IN_STANDOFF` (`+0x1282960`, at `+0x321897`),
+  `BLOCKING_STAND_OFF_START_TIME` (`+0x327785`), `STAND_OFF_TARGET`,
+  `IS_STAND_OFF_WAVE_APPROPRIATE`, `IS_IN_STANDOFF_APPROACH_CAMERA` (code at
+  `+0xCF8AC0`), `ADD_STANDOFF_APPROACH_CAMERA`, `STARTUP_STANDOFF_SEQUENCE`,
+  `ON_STANDOFF_WIN`/`LOSE`, and `CompEventStandoffWin`/`Lose` [static].
+  So the enemy's attack time, his windup and his feints come from his behaviour script
+  (`STANDOFF_BEHAVIOR`, `CStandoffBehaviorNode`). The hero's release ability is then
+  judged against his windup **[guess]**. The mod does not need to know the window: the
+  game still judges it, and the real swing only decides *when* Y goes up.
+- **CStandoffHelper** [static]. There is one static object at `+0x34836C0`:
+  - `+0x98` is its phase, -1 or 0 to 5, with a jump table at `+0x73A1C8`.
+    `+0x7396E0` is its update, called from `+0x73B4F4`.
+  - `+0x9C` is the game-clock tick when the phase started (`+0x1489DF4`, 1440 a second).
+  - `+0xA0` is its state, set by `+0x735B70` (`SetState(helper, state)`), with
+    `+0xA8` and `+0xAC` beside it.
+  - Phase 2 waits for a hero component (type 0x21E of `[LocalHero]+0x9C0`, field
+    `+0x658` == 0x15) and for 1.5 s. Phase 3 acts after 3 s. Going between states ≤1
+    and >1 pushes or pops a 0.5 s screen effect named "CStandoffHelper" (`+0x8B4D60`,
+    `+0x8B4770`). That is likely the letterbox or fade **[guess]**.
+  - In one branch it calls `+0x872EB0` (play an ability of a gadget) with key
+    `0xD7D440FC6D06B4B3` and reason 117 (AI) on `[r13+0x9C8]`. That is likely the
+    stance or enemy step of the face-off **[guess]**.
+  - So "a standoff runs" = `phase != -1` **[guess, to check live]**.
+- **The mod today.** `GameMove::Kind::Standoff` exists, but it presses **X**, and nothing
+  calls it. `SwordButtons` drops X, Y and LB while the sword is stored. A stored sword is
+  what a standoff starts with, so Y never reaches the game in VR today. D-pad up is
+  reached by holding the right stick click and pushing the left stick (STATUS.md).
+
+## VR design
+
+1. **Start.** Keep the game's start: D-pad up, from the existing stick combination or a
+   new pose. The pose: the left hand on the scabbard and the right hand on the hilt, held
+   for 0.5 s near an enemy who allows a standoff (logged first, only offered later).
+2. **Ready = hold.** While the game waits, the virtual pad holds **Y** when:
+   - the right hand holds the sheathed hilt (`NativeDraw` "handle"), or
+   - a drawn blade is held still (tip under `swing::kEnd` = 120 cm/s for 0.3 s).
+
+   In this state `SwordButtons` lets Y through. The hand-made draw is frozen, as
+   with `sword.moving`: the game draws for its strike.
+3. **Release = a real fast swing.** Y goes up on the first frame that is either of these:
+   - *iaido draw-cut* (sheathed): the right wrist moves ≥ 300 cm/s along the draw (away
+     from the scabbard mouth), with ≥ 15 cm of travel in ≤ 150 ms;
+   - *drawn*: tip speed ≥ `BladeBlock::kSoftSwing` (1200 cm/s).
+
+   The grading is logged only, and changes nothing yet: tip ≥ `kPerfectSwing`
+   (2400 cm/s), and the direction from `swingaim::Classify` (cut, not a thrust). A
+   swing that is only a hand moving fast toward Jin's own body does not count
+   (`SelfTouch`).
+4. **Feints.** The mod does not model them. A swing during a feint lets Y go early, and
+   the game punishes that as it would a thumb. The point is that the player's nerve is
+   tested, not a timer of the mod's. Haptics are allowed on the enemy's windup (later,
+   from `IS_TARGET_IN_STANDOFF_WINDUP`), but not as a cue to swing.
+5. **Strike and chain.** After the release, the game has Jin's body: `FinisherGate`
+   with control 0, as for finishers, using `GameMove` with a Y-based Standoff profile.
+   For `StandOffSubsequent` the next enemy steps in. The player keeps or returns the hand
+   to the hilt, or a still blade, so Y is held again, and the next fast swing releases.
+6. **Comfort.** The approach and face-off camera is a scripted owner of
+   `View::SetPose`. Today it lands on the virtual screen (`CameraKind::Scripted`). Log its
+   return addresses. Then try the face-off owner in `first_person_cameras.txt`, so the
+   view stays in Jin's head. Keep the screen as the fallback for the wide cinematic
+   strike. There are no forced camera turns in 3D: if the game swings the camera around
+   Jin, stay on the screen.
+
+## Implementation steps
+
+1. **Probe bout (one headset bout, `standoff_probe.txt`).** Logging only:
+   - Read the helper `+0x34836C0`, fields `+0x98/+0x9C/+0xA0/+0xA8/+0xAC`, at 20 Hz.
+     Log each change with the game clock, as `standoff: phase a->b state c`.
+   - A mid-hook on `+0x735B70` (bytes `40 57 48 83 EC 30 8B 81 A0 00 00 00`) logs
+     `edx` and the caller.
+   - Turn on `plan_probe.txt` and `melee_tags.txt`. Jin's evaluated reasons and the
+     ability keys show which reason (30 or 46) and which key is the strike.
+     Name each reason from the table at `+0x17A20F0`.
+   - In `ViGEmGamepad::Update` (log only), log Y and D-pad up going *up* as well as
+     down.
+   - Log `kJinAction` changes, and the `View::SetPose` owner RVA whenever it changes.
+   - Add a standoff-phase field to the `record_states.txt` header. Diffing the records
+     then finds the engagement-flags dword (values with 4 or 0x10).
+   - In the bout, play three flat-style standoffs with the controller buttons: one
+     clean, one released on a feint, one chained.
+2. **Simplest working version (`vr_standoff.txt`).**
+   - Active = helper phase in the set the probe shows as "waiting".
+   - While active and ready (step 2 of the design), hold Y through a new
+     `input::HoldY(ms)`/`ReleaseY()`, modelled on `HoldLeftShoulder`, and let it through
+     `SwordButtons`.
+   - On a release swing, let Y go at once and log the swing speed, way, and the ms since
+     the phase changed.
+   - Then start `GameMove` (Kind::Standoff). It must not press X: add a Y release path,
+     so `Profile.pulls` is false and the body goes to the game.
+3. **Comfort.** Add the face-off camera owner to the first-person list behind a switch.
+   Test it.
+4. **Start from the pose.** Add the hilt-and-scabbard pose that presses D-pad up, only
+   when an enemy who allows standoffs is within about 10 m.
+5. **Signatures.** Add signatures for `+0x34836C0` (from the `lea rcx` at `+0x728AF9`),
+   `+0x735B70` and `+0x17A20F0` in `Signatures.h`, as for the other offsets.
+   Add pure-logic self-tests for the hold and release logic (a `StandoffInput.h` with no
+   game code).
+
+## Risks
+
+- The phase of `CStandoffHelper` may track only the approach or letterbox, and not the
+  "waiting for release" moment. The fallbacks are the reason 30/46 evaluation timing
+  from the plan probe, or the engagement flags found by diffing the records.
+- The release may need `ReleaseTriangle` and not `ReleaseAttack2`. On the pad both are
+  Y, so the first version works either way.
+- Y held while the sword is stored could start a heavy attack, or draw outside a
+  standoff. Only hold Y while the standoff is active.
+- Fast hand moves to grab the hilt could release too early. The hilt must be held, and
+  then still (under 120 cm/s) for 0.2 s, before Y counts as held.
+- A paired strike with a pull or hand-back in its middle crashed once (bout 23). Never
+  hand back during the game's strike.
+- A cinematic camera in 3D can make players sick. The default stays the virtual screen.
+
+## Headset test checklist
+
+- [ ] The probe log shows the phase changes for start, face-off, strike, win, lose and
+      chain. The release reason (30 or 46) and the key are found.
+- [ ] The standoff starts from D-pad up (stick combination). The view is comfortable on
+      the screen.
+- [ ] Hand on the hilt, held still: the log says Y is held. No draw animation, no heavy
+      attack.
+- [ ] A fast draw-cut at the attack kills him. The log shows the speed, the way and the
+      ms since the phase changed.
+- [ ] A swing on a feint loses, as in the flat game, and Jin takes the hit.
+- [ ] A slow draw does not release. Letting go of the hilt does not release.
+- [ ] The chain: the next enemy, the hilt or a still blade again, a second fast swing,
+      a second kill.
+- [ ] After the standoff: the hand-made draw, blocks and real hits work as before. Y is
+      not stuck.
+- [ ] With a drawn blade held still, a fast cut releases too.
+- [ ] Optional: the face-off camera in Jin's head. Is it comfortable or not?
