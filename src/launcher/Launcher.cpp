@@ -790,8 +790,9 @@ bool Save(bool quiet) {
     const auto& all = Settings();
     for (size_t i = 0; i < all.size(); ++i) {
         const std::wstring path = g_state.game + all[i].file;
-        const bool ok = FileWanted(all[i], values[i]) ? WriteText(path, FileText(all[i], values[i]))
-                                                       : Remove(path);
+        const bool wanted = FileWanted(all[i], values[i]);
+        const bool keep = wanted && all[i].content && Exists(path);  // the player's own numbers
+        const bool ok = keep || (wanted ? WriteText(path, FileText(all[i], values[i])) : Remove(path));
         if (!ok) failed += std::wstring(L"• ") + all[i].file + L"\n";
     }
     const std::wstring flatPath = g_state.game + modswitch::kFlatFile;

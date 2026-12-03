@@ -87,7 +87,9 @@ $names = @(
     'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'more_attackers.txt',
-    'more_enemies.txt', 'recoil.txt', 'vr_bow.txt', 'bow_grips.txt',
+    'more_enemies.txt', 'recoil.txt', 'vr_bow.txt', 'bow_grips.txt', 'game_parry.txt',
+    'damage_by_hit.txt', 'finishers.txt', 'combat_pace.txt', 'animal_hits.txt',
+    'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',
@@ -100,7 +102,12 @@ $names = @(
     'proxy_body.txt', 'proxy_render.txt', 'recenter.txt', 'riding_hide.txt', 'rig_scan.txt',
     'stereo_ipd.txt', 'stereo_toe.txt', 'training_mode.txt', 'view_patch.txt',
     'block_records.txt', 'combat_records.txt', 'pad_cmd.txt', 'unsupported_build.txt',
-    'no_move_view.txt'
+    'no_move_view.txt', 'aim_target.txt', 'auto_center.txt', 'fake_attack.txt',
+    'first_person_cameras.txt', 'guard_break.txt', 'guard_react.txt', 'hit_kind.txt',
+    'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
+    'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
+    'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt',
+    'ride_steer.txt'
 )
 $patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt')
 $removed = 0
