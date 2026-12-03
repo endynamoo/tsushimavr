@@ -263,18 +263,18 @@ void TestConfig() {
     config = tg::Parse(true, none, 0);
     Check("config: on with the file", config.on);
     Check("config: defaults", config.reach == 12.0f && config.throwSpeed == 1.2f &&
-                                  config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f &&
+                                  config.heal == tg::HealButton::Down && config.mouthRadius == 14.0f &&
                                   config.aim && config.keepDegrees == 12.0f &&
                                   config.selectMs == 150);
-    const float numbers[5] = {18.0f, 2.5f, 0.8f, 1.0f, 20.0f};
+    const float numbers[5] = {18.0f, 2.5f, 0.8f, 2.0f, 20.0f};
     config = tg::Parse(true, numbers, 5);
     Check("config: read (the 3rd number is ignored)", config.reach == 18.0f && config.throwSpeed == 2.5f &&
-                              config.heal == tg::HealButton::Down && config.mouthRadius == 20.0f);
+                              config.heal == tg::HealButton::Left && config.mouthRadius == 20.0f);
     const float wrong[7] = {200.0f, 0.0f, -1.0f, 7.0f, 1.0f, 2.0f, 60.0f};
     config = tg::Parse(true, wrong, 7);
     Check("config: out of range keeps the defaults",
           config.reach == 12.0f && config.throwSpeed == 1.2f &&
-              config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f && config.aim &&
+              config.heal == tg::HealButton::Down && config.mouthRadius == 14.0f && config.aim &&
               config.keepDegrees == 12.0f);
     const float aim[7] = {12.0f, 1.2f, 0.5f, 0.0f, 14.0f, 0.0f, 0.0f};
     config = tg::Parse(true, aim, 7);

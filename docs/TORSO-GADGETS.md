@@ -18,7 +18,7 @@ yet. Numbers are starting points for the headset.
 
 | Tool | The game's control | In the inventory (craft item kind) | Known |
 |---|---|---|---|
-| Heal (Resolve) | D-pad up, a press | none: it spends Resolve, which is not found yet | the button is believed, not seen; the mod can send any D-pad direction (`torso_gadgets.txt`'s 4th number) |
+| Heal (Resolve) | D-pad down, a press (bout 96: the pad's D-pad down healed; up did not) | none: it spends Resolve, which is not found yet | the button is believed, not seen; the mod can send any D-pad direction (`torso_gadgets.txt`'s 4th number) |
 | Kunai | RB (R1) throws the selected ghost tool | 15 `AmmoThrowingDagger` | the throw is believed, not seen with the mod's RB |
 | Sticky bomb | the same | 17 `AmmoStickyBomb` | |
 | Smoke bomb | the same | 16 `AmmoSmokeBomb` | |
@@ -105,7 +105,7 @@ Seen from the front, the player looking down:
   your mouth and pressing the trigger": "RG/RT or LG/LT"). Take it with either grip, bring it to
   the mouth (14 cm from a point 9 cm below and 7 cm in front of the eyes; a light pulse says it
   is there) and **press the trigger of that hand** (RT for the right, LT for the left): the
-  mod presses the heal (D-pad up, 150 ms), one heal per press, at least 1 s apart, with a firm
+  mod presses the heal (D-pad down, 150 ms), one heal per press, at least 1 s apart, with a firm
   pulse. Holding it there alone heals nothing. While the gourd is at the mouth, that trigger
   does not reach the game (no attack, aim or draw), and a press begun there stays held back
   until it is let go. The bow, when it has a trigger, comes first. The game refuses a heal
@@ -164,7 +164,7 @@ lost. The mod adds only the 2 s between heals.
 ## 6. The first slice (built)
 
 - `torso_gadgets.txt` turns it on, read every poll like the other settings: "<reach cm>
-  <throw m/s> <drink s> <heal 0 D-pad up / 1 down / 2 left / 3 right> <mouth cm>", all
+  <throw m/s> <drink s> <heal 0 D-pad up / 1 down (the default) / 2 left / 3 right> <mouth cm>", all
   optional (12, 1.8, 0.5, 0, 14). Removing it turns it off.
 - The logic is in `src/game/TorsoGadgets.h` (the map, the places, the speed of the hand, the
   machine), checked by `torso_gadgets_selftest` (86 checks). The pose thread measures each

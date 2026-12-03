@@ -8,7 +8,7 @@
 //   take       the grip pressed there takes the thing into that hand (a firmer pulse); the
 //              grip then does not reach the game (LB, RB) until it is let go
 //   drink      the gourd held at the mouth: the trigger of the hand that holds it (RG/RT or
-//              LG/LT) presses the game's heal (D-pad up), once per press, and that trigger
+//              LG/LT) presses the game's heal (D-pad down), once per press, and that trigger
 //              does not reach the game while it is there
 //   throw      a kunai, a sticky bomb or a smoke bomb let go while the hand moves fast
 //              (1.2 m/s) first makes it the game's selected tool (its quick-fire ammo, the
@@ -279,7 +279,8 @@ struct Config {
                                 // the bombs from a hand on its way to the hilt)
     float throwSpeed = 1.2f;    // m/s the hand must move at to throw (at 1.8 nothing was
                                 // thrown on 2026-12-02: the fastest let-go was 1.8)
-    HealButton heal = HealButton::Up;
+    HealButton heal = HealButton::Down;  // the game's heal (bout 96: the pad's D-pad down
+                                         // healed 70 twice; D-pad up from the gourd, nothing)
     float mouthRadius = 14.0f;  // cm from the mouth
     uint64_t pressMs = 90;      // how long RB is pressed for a throw
     uint64_t healMs = 150;      // how long the heal button is pressed
