@@ -107,7 +107,7 @@ $names = @(
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
     'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt',
-    'ride_steer.txt', 'draw_trace.txt'
+    'ride_steer.txt', 'draw_trace.txt', 'standoff_probe.txt'
 )
 $patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log')
 $removed = 0

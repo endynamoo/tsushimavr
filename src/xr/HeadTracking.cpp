@@ -42,6 +42,7 @@
 #include "game/RoomMove.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/StandoffProbe.h"
 #include "render/Highlight.h"
 #include "render/Sparks.h"
 #include "platform/PatternScan.h"
@@ -1350,7 +1351,9 @@ void PollActions(XrTime time) {
     }
     static SwordButtons swordButtons;
     static SwordState lastSword;
+    const bool yAsked = pad.y;
     swordButtons.Update(sword, &pad);
+    standoff::NoteY(yAsked, pad.y, sword.stored, sword.moving);  // log only (standoff_probe.txt)
     if (sword.known && lastSword.known) {
         if (sword.scabbard && !lastSword.scabbard) {
             PulseHand(0, 0.6f, 40000000);

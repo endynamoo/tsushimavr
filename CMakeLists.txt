@@ -21,6 +21,7 @@ add_library(tsushimavr SHARED
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/FakeAttack.cpp
+    src/game/StandoffProbe.cpp
     src/game/MoreAttackers.cpp
     src/game/MoreEnemies.cpp
     src/game/RoomMove.cpp
@@ -281,6 +282,17 @@ add_executable(draw_trace_selftest tests/draw_trace_selftest.cpp)
 target_include_directories(draw_trace_selftest PRIVATE src)
 target_compile_options(draw_trace_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(draw_trace_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the standoff probe's pure part (header only). Run:
+#   build\bin\standoff_probe_selftest.exe
+add_executable(standoff_probe_selftest tests/standoff_probe_selftest.cpp)
+target_include_directories(standoff_probe_selftest PRIVATE src)
+target_compile_options(standoff_probe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(standoff_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

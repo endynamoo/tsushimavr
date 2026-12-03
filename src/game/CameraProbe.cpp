@@ -70,6 +70,7 @@
 #include "game/MoveView.h"
 #include "game/RealHit.h"
 #include "game/FakeAttack.h"
+#include "game/StandoffProbe.h"
 #include "game/Recoil.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
@@ -5972,6 +5973,9 @@ void OnSetPose(SafetyHookContext& ctx) {
                               : 0;
     const CameraKind kind = KindOf(view, mainView, site);
     LogCameraSite(view, site, kind);
+    if (kind != CameraKind::Other) {
+        standoff::NoteCamera(site, kind == CameraKind::Scripted);
+    }
     if (kind == CameraKind::Other) {
         return;  // shadow, reflection and tool views stay untouched
     }
@@ -8255,6 +8259,8 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         fakeattack::SetProbe(GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) !=
                              INVALID_FILE_ATTRIBUTES);
+        standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
+                        INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
@@ -9063,6 +9069,10 @@ void Start(const std::wstring& moduleDir) {
                         GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
                             GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
+    // Logging only: the standoff probe (docs/STANDOFF-PLAN.md step 1).
+    standoff::Install(reinterpret_cast<uintptr_t>(base),
+                      GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
+                          INVALID_FILE_ATTRIBUTES);
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
 
@@ -9118,6 +9128,7 @@ void Stop() {
     blockhit::Remove();
     hitlog::Remove();
     fakeattack::Remove();
+    standoff::Remove();
     attackers::Remove();
     enemies::Remove();
 }

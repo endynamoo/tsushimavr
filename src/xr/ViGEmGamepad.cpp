@@ -12,6 +12,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/StandoffProbe.h"
 #include "xr/PadHold.h"
 
 namespace tsv::input {
@@ -255,6 +256,9 @@ void Update(const GamepadState& state) {
     }
     if (effective.x && !previous.x) Log("input: X pressed");
     if (effective.y && !previous.y) Log("input: Y pressed");
+    // standoff_probe.txt: Y and D-pad up going up too (docs/STANDOFF-PLAN.md).
+    const bool standoffProbe = standoff::On();
+    if (standoffProbe && !effective.y && previous.y) Log("input: Y released");
     if (effective.start && !previous.start) Log("input: START pressed");
     if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
     if (!effective.leftShoulder && previous.leftShoulder) {
@@ -263,6 +267,7 @@ void Update(const GamepadState& state) {
     g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
     if (effective.leftThumb && !previous.leftThumb) Log("input: L3 pressed");
     if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
+    if (standoffProbe && !effective.dpadUp && previous.dpadUp) Log("input: D-pad up released");
     if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");
     if (effective.dpadLeft && !previous.dpadLeft) Log("input: D-pad left pressed");
     if (effective.dpadRight && !previous.dpadRight) Log("input: D-pad right pressed");

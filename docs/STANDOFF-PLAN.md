@@ -1,6 +1,6 @@
 # Standoffs in VR: plan
 
-2026-12-02. Alpha item, not started. Static reading and static disassembly only: nothing
+2026-12-02. Alpha item. Step 1 (the probe) is built, not run. Static reading and static disassembly only: nothing
 here was run in the game. Marks: **[static]** read in the exe, **[guess]** inferred, not
 seen live. Offsets are from the image base (build of 2026-11-21).
 
@@ -111,6 +111,45 @@ time kills the enemy, and later skills chain more kills.
      then finds the engagement-flags dword (values with 4 or 0x10).
    - In the bout, play three flat-style standoffs with the controller buttons: one
      clean, one released on a feint, one chained.
+   **Built 2026-12-02 (not run yet).** `src/game/StandoffProbe.cpp`, pure part in
+   `StandoffWatch.h` (`standoff_probe_selftest`). Off unless `standoff_probe.txt` is in the
+   game folder at start (then deleting it stops the logs). It never writes game memory and
+   changes no input. It logs, all as `standoff: ...`:
+   - the helper's phase, state, `+0xA8`, `+0xAC` and phase start, read at 20 Hz and logged
+     on any change, with the game clock, the ms since the phase started, the main camera's
+     owner (SetPose RVA, player or scripted) and Jin's action;
+   - every change of Jin's action, and every change of the camera owner while phase != -1;
+   - `SetState(helper, state)`: a mid-hook at `+0x735B70`, only if its first 12 bytes are
+     `40 57 48 83 EC 30 8B 81 A0 00 00 00` (read from the exe). It logs each new caller once,
+     and every call that changes the state: the state before and after, caller RVA, phase,
+     clock and thread;
+   - the player's Y going down and up, and whether `SwordButtons` passed it to the game or
+     DROPPED it (with the sword's stored/moving); `input: Y released` and
+     `input: D-pad up released` beside the existing `pressed` lines (what the pad sends).
+   Not done in this step: the `record_states.txt` header field.
+
+   **Headset steps.**
+   1. Put `standoff_probe.txt`, `plan_probe.txt` and `melee_tags.txt` in the game folder
+      (empty files). Deploy, start the recording, start the game.
+   2. Check the log start: `standoff probe: installed ... SetState hook installed` and
+      `standoff probe: standoff_probe.txt: ... ON`.
+   3. Find a group of unaware enemies. Start a standoff with D-pad up (hold the right stick
+      click, push the left stick up). Hold Y (the controller button) and let go when the
+      enemy attacks: one clean win.
+   4. A second standoff: let go of Y on a feint (lose).
+   5. A third one with the chain skill, if Jin has it: hold Y again for the next enemy.
+   6. Also once with the sword stored in VR (hand off the hilt) to see if `SwordButtons`
+      drops Y.
+   7. Quit, delete the three files.
+
+   **What to look for in the log.** `standoff: phase -1->N` when the standoff starts, and
+   which phases follow (approach, face-off, wait, strike, win/lose), with their ms. Which
+   phase is current at `the player's Y down` and `Y up` on the win and the loss: that is the
+   "active" set for step 2. The `SetState` callers and states around start, win and loss.
+   Whether Y was `DROPPED by SwordButtons` while stored. The camera owners logged on the
+   phase changes (for step 3). From `plan probe` and `melee tags`: Jin's evaluated reason
+   (30 or 46) and the ability key on the strike.
+
 2. **Simplest working version (`vr_standoff.txt`).**
    - Active = helper phase in the set the probe shows as "waiting".
    - While active and ready (step 2 of the design), hold Y through a new
