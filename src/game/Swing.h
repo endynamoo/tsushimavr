@@ -222,13 +222,26 @@ inline bool MayHitWhileGuarding(float speed, bool thrust, const Guarding& guardi
 
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
 // thrust, and not a cut. It only counts after this much forward (an arm that reaches out,
-// not a wrist), with the hand that far too, and this deep. Measured in Jin's space, so
-// walking into someone with the blade held out is not one.
+// not a wrist), with the hand that far too, and with the drawn tip near enough to him.
+// Measured in Jin's space, so walking into someone with the blade held out is not one.
 inline constexpr float kAlong = 0.7071f;
 inline constexpr float kThrust = 15.0f;  // cm
+// The hand goes this far since the stroke began, or since the thrust did. A thrust that
+// starts slowly starts its stroke late, at kStart (bouts 84 and 98: 24 and 17 cm forward,
+// the tip in the enemy, and only 10 and 8 cm by the hand since the stroke began: no hit).
 inline constexpr float kThrustHand = 11.0f;  // cm
 inline constexpr float kPullBack = 1.5f;   // cm back in one image: the thrust is over
 inline constexpr float kWobble = 0.3f;     // of a move along the blade: a thrust still
+// A thrust lands with the drawn tip this far short of where the blade's line meets him. A
+// cut reaches 90 cm past the tip (BladeReach.h kLonger): in bouts 80 to 104, 88 of the 170
+// cut hits were made with the drawn tip short of him, 61 of them by more than 30 cm, while a
+// thrust had to be kDeep in him, and only 2 landed.
+inline constexpr float kThrustReach = 30.0f;  // cm
+// A thrust that went in this deep is still the thrust in an image where the tip goes
+// sideways, as a hand wobbles in him (bouts 84 and 98: 24 and 17 cm forward, 61 and 49 cm
+// deep, judged as cuts of 25 and 27 cm, and so only flicks). Before 2026-12-03 every thrust
+// had to be this deep.
+inline constexpr float kDeep = 7.0f;  // cm of the drawn blade past where it goes in
 // A cut counts once the tip is this far from where the stroke started, and the hand too.
 // In a straight line, so shaking does not add up, and nor does turning only the wrist.
 inline constexpr float kCut = 120.0f;  // cm
@@ -244,12 +257,27 @@ inline float CutNeeded(float run) {
 inline constexpr float kHand = 30.0f;  // cm
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
-inline constexpr float kDeep = 7.0f;      // cm of the drawn blade past where it goes in
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
 inline constexpr float kFastest = 6000.0f;  // cm/s: more is a jump, and not a swing
 inline constexpr float kFarthest = 120.0f;  // cm from one place to the next: also a jump
 inline constexpr int kMostTargets = 8;    // for each swing
+
+// What a meeting of the blade with someone may be (Swing::Judge).
+enum class Stroke : uint8_t {
+    None,    // a flick, a poke, or pulling it back out
+    Cut,
+    Thrust,
+};
+
+// The verdict, and for a thrust what let it land that would not have before 2026-12-03, for
+// the log.
+struct Judged {
+    Stroke stroke = Stroke::None;
+    bool reach = false;     // the drawn tip short of him, or less than kDeep in him
+    bool sideways = false;  // the tip goes sideways in him in this image
+    bool lateStroke = false;  // the hand went kThrustHand only since the thrust began
+};
 
 class Swing {
 public:
@@ -263,18 +291,41 @@ public:
     // Something stopped this stroke, so it hits nobody any more. The next one can.
     bool spent() const { return spent_; }
 
+    // The tip moves along the blade in this image.
     bool thrust() const { return thrust_; }
     float travel() const { return travel_; }  // cm forward in this thrust
+    float thrustHand() const { return thrustHand_; }  // cm by the hand since it began
 
     float swept() const { return swept_; }  // cm: the furthest that the tip got in it
     float hand() const { return hand_; }    // and the hand
 
     // A flick or a poke may not hit, and nor may pulling it back out. `deep` is how much of
-    // the drawn blade is past the place where it met someone (cm).
-    // `run`: how fast Jin himself goes (cm/s).
+    // the drawn blade is past the place where it met someone (cm): less than 0 is short of
+    // him. `run`: how fast Jin himself goes (cm/s).
+    //
+    // In an image along the blade only a thrust may land, as before: pulling it back out, or
+    // the end of a cut that runs along the blade, is not one. In an image to the side a cut
+    // may, and so may a thrust whose tip is in him: once it is in, the hand wobbles.
+    Judged Judge(float deep, float run = 0.0f) const {
+        Judged judged;
+        const bool thrusts =
+            travel_ >= kThrust && std::fmax(hand_, thrustHand_) >= kThrustHand;
+        if (thrust_) {
+            if (thrusts && deep >= -kThrustReach) {
+                judged.stroke = Stroke::Thrust;
+                judged.reach = !(deep >= kDeep);
+            }
+        } else if (swept_ >= CutNeeded(run) && hand_ >= kHand) {
+            judged.stroke = Stroke::Cut;
+        } else if (thrusts && deep >= kDeep) {
+            judged.stroke = Stroke::Thrust;
+            judged.sideways = true;
+        }
+        judged.lateStroke = judged.stroke == Stroke::Thrust && !(hand_ >= kThrustHand);
+        return judged;
+    }
     bool MayHit(float deep, float run = 0.0f) const {
-        return thrust_ ? travel_ >= kThrust && hand_ >= kThrustHand && deep >= kDeep
-                       : swept_ >= CutNeeded(run) && hand_ >= kHand;
+        return Judge(deep, run).stroke != Stroke::None;
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the
@@ -310,7 +361,7 @@ public:
                 std::memset(speed_, 0, sizeof(speed_));
                 active_ = false;
                 thrust_ = false;
-                travel_ = 0.0f;
+                travel_ = thrustHand_ = 0.0f;
                 std::memset(way_, 0, sizeof(way_));
             }
             return;
@@ -325,6 +376,14 @@ public:
         for (int i = 0; i < kPoints; ++i) {
             speed_[i] = moved[i] / time;
         }
+        // A hand in the headset is never quite still, so a tip slower than the end of a swing
+        // for kStill is a rest too. The hand of a thrust is measured from where it began, and
+        // that is where the hand starts to move, not where it drifted from long before.
+        slow_ = speed_[kPoints - 1] < kEnd ? slow_ + since_ : 0.0f;
+        if (slow_ > kStill) {
+            travel_ = 0.0f;
+        }
+        const bool begins = !(travel_ > 0.0f);
         float along = 0.0f, size = 0.0f;
         for (int k = 0; k < 3; ++k) {
             const float way = points[kPoints - 1][k] - points[0][k];
@@ -341,6 +400,13 @@ public:
             travel_ = 0.0f;
         } else {
             travel_ = std::fmax(0.0f, travel_ + std::fmin(along, 0.0f));
+        }
+        if (begins || !(travel_ > 0.0f)) {
+            thrustHand_ = 0.0f;
+            std::memcpy(thrustFrom_, last_[0], sizeof(thrustFrom_));
+        }
+        if (travel_ > 0.0f) {
+            thrustHand_ = std::fmax(thrustHand_, Apart(points[0], thrustFrom_));
         }
         thrust_ = forward || (travel_ > 0.0f && std::fabs(along) >= kWobble * moved[kPoints - 1]);
         // More than 90 degrees from the way it went: the stroke is over, however fast it is.
@@ -442,7 +508,7 @@ public:
         since_ = 0.0f;
         targets_ = 0;
         thrust_ = false;
-        travel_ = 0.0f;
+        travel_ = thrustHand_ = slow_ = 0.0f;
         swept_ = hand_ = 0.0f;
         std::memset(way_, 0, sizeof(way_));
         std::memset(speed_, 0, sizeof(speed_));
@@ -470,6 +536,9 @@ private:
     bool spent_ = false;
     bool thrust_ = false;
     float travel_ = 0.0f;
+    float thrustHand_ = 0.0f;
+    float thrustFrom_[3] = {};  // where the hand was as the thrust began
+    float slow_ = 0.0f;         // s the tip has been slower than kEnd
     float swept_ = 0.0f;
     float hand_ = 0.0f;
     float way_[3] = {};  // the tip's last move

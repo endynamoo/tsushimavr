@@ -1158,11 +1158,87 @@ ULONGLONG g_followTick = 0;
 double g_slowest = 0.0;  // microseconds
 ULONGLONG g_slowTick = 0;
 
+// The last flick or poke that Meet refused in a swing, said when the swing ends with no hit or
+// guard. Meet says only the first in each half second, and for a thrust that is when the long
+// reach first finds him: in bouts 80 to 104, 7 of the 9 pokes that were not the ends of cuts
+// were 45 to 95 cm short of him then, and how near they got before they ended was not known.
+struct Refused {
+    uint32_t swing = 0;  // 0: none
+    bool poke = false;
+    float swept = 0.0f;
+    float hand = 0.0f;
+    float travel = 0.0f;
+    float thrustHand = 0.0f;
+    float deep = 0.0f;
+    float deepest = 0.0f;
+    float needed = 0.0f;
+};
+Refused g_refused;
+uint32_t g_metSwing = 0;  // the last swing that hit someone, or that a guard stopped
+
+void NoteRefused(float deep, float run) {
+    if (g_refused.swing != g_swing.number()) {
+        g_refused = {};
+        g_refused.swing = g_swing.number();
+        g_refused.deepest = deep;
+    }
+    g_refused.poke = g_swing.thrust();
+    g_refused.swept = g_swing.swept();
+    g_refused.hand = g_swing.hand();
+    g_refused.travel = g_swing.travel();
+    g_refused.thrustHand = g_swing.thrustHand();
+    g_refused.deep = deep;
+    g_refused.deepest = std::fmax(g_refused.deepest, deep);
+    g_refused.needed = swing::CutNeeded(run);
+}
+
+// Once the swing is over. Only what went forward, or ended as a poke: those are the thrusts.
+void SayRefused() {
+    if (!g_refused.swing || (g_swing.active() && g_swing.number() == g_refused.swing)) {
+        return;
+    }
+    const Refused& r = g_refused;
+    if (g_metSwing != r.swing && (r.poke || r.travel > 0.0f)) {
+        Log("real hit: swing %u ended with no hit, last only a %s (%.0f cm swept, %.0f by the "
+            "hand, %.0f forward with %.0f by the hand, %.0f deep, %.0f at most; %.0f needed; a "
+            "thrust needs %.0f forward with %.0f by the hand, and its tip within %.0f cm of him)",
+            r.swing, r.poke ? "poke" : "flick", r.swept, r.hand, r.travel, r.thrustHand, r.deep,
+            r.deepest, r.needed, swing::kThrust, swing::kThrustHand, swing::kThrustReach);
+    }
+    g_refused.swing = 0;
+}
+
+// Said in a thrust's hit line when only the rules of 2026-12-03 let it land (Swing.h Judge):
+// before, it had to be kDeep in him, in an image along the blade, with the hand kThrustHand
+// from where its stroke began.
+void ThrustNote(const swing::Judged& stroke, float deep, char* out, size_t size) {
+    out[0] = 0;
+    if (stroke.stroke != swing::Stroke::Thrust ||
+        !(stroke.reach || stroke.sideways || stroke.lateStroke)) {
+        return;
+    }
+    char reach[80] = "";
+    if (stroke.reach) {
+        std::snprintf(reach, sizeof(reach),
+                      deep < 0.0f ? ", its tip %.0f cm short of him (a thrust reaches %.0f)"
+                                  : ", its tip only %.0f cm in him (a thrust reaches %.0f)",
+                      std::fabs(deep), swing::kThrustReach);
+    }
+    char late[64] = "";
+    if (stroke.lateStroke) {
+        std::snprintf(late, sizeof(late), ", %.0f of it after its stroke began", g_swing.hand());
+    }
+    std::snprintf(out, size, "; a thrust: %.0f cm forward with %.0f by the hand%s%s%s",
+                  g_swing.travel(), g_swing.thrustHand(), late, reach,
+                  stroke.sideways ? ", the tip going sideways in him" : "");
+}
+
 void Stop() {
     g_swing.Stop();
     g_lastKnown = false;
     g_since = 0.0f;
     g_tip.known = false;
+    SayRefused();
 }
 
 void Follow(ULONGLONG now) {
@@ -1418,8 +1494,8 @@ bool MeantAfter(const AfterGuard& after, float speed, bool thrust, bool counter)
 // hard it was (Broken.h), through the game's own setter and with no hit, so that he does not
 // play a hit reaction. The swing that leaves less than kBreakBelow is a hit with no health
 // damage and enough block damage for the game's own guard break; then his guard stops
-// nothing, and a stab is the game's execution.
-void WearGuard(const Hit& hit, uintptr_t owner, int point) {
+// nothing, and a stab is the game's execution. `thrust`: what Meet judged it (Swing.h Judge).
+void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust) {
     if (owner != hit.target) {
         Log("guard: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
             g_swing.number(), static_cast<unsigned long long>(owner),
@@ -1428,7 +1504,6 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
     }
     const AfterGuard after = SinceGuard(hit.target);
     const float speed = Meets(point);
-    const bool thrust = g_swing.thrust();
     const broken::Guard was = GuardOf(hit.target);
     const float wear = broken::Wear(was.most, speed, thrust, g_twoHands,
                                     MeantAfter(after, speed, thrust, false));
@@ -1574,18 +1649,23 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     deep /= std::fmax(1.0f, std::sqrt(length));
     const float run = isAnimal ? animal::RunCredit(riding, g_run) : g_run;
-    if (!g_swing.MayHit(deep, run)) {
+    const swing::Judged stroke = g_swing.Judge(deep, run);
+    if (stroke.stroke == swing::Stroke::None) {
+        NoteRefused(deep, run);
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 500) {
             logged = GetTickCount64();
-            Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward, "
-                "%.0f deep; %.0f needed, running %.0f cm/s)",
+            Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward with "
+                "%.0f by the hand, %.0f deep; %.0f needed, running %.0f cm/s)",
                 g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
-                g_swing.travel(), deep, swing::CutNeeded(run), run);
+                g_swing.travel(), g_swing.thrustHand(), deep, swing::CutNeeded(run), run);
         }
         debugtools::SwingRefused(g_swing.thrust() ? "only a poke" : "only a flick", target);
         return false;
     }
+    // A cut or a thrust from here on: the image alone says less, as a thrust's tip may go
+    // sideways in him (Swing.h Judge).
+    const bool thrust = stroke.stroke == swing::Stroke::Thrust;
     if (blockhit::Clashes(target)) {
         Why("the blades clash", target, vtable);
         return false;
@@ -1708,7 +1788,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         ((!windowBlock && !guarded && window >= 1 && facing) ||
          (ownGuard && fakeattack::GuardWindow(target) >= 1))) {
         const AfterGuard after = SinceGuard(target);
-        if (MeantAfter(after, Meets(point), g_swing.thrust(), blockhit::CounterWindow())) {
+        if (MeantAfter(after, Meets(point), thrust, blockhit::CounterWindow())) {
             deflect = fakeattack::DeflectAtContact(target);
         }
     }
@@ -1725,6 +1805,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (!g_swing.Guarded(target, point)) {
             return false;
         }
+        g_metSwing = g_swing.number();
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
         Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s%s",
@@ -1749,7 +1830,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_before = Health(target);
         g_followTick = GetTickCount64();
         if (g_guardBreak.load(std::memory_order_relaxed)) {
-            WearGuard(hit, guard.owner, point);
+            WearGuard(hit, guard.owner, point, thrust);
         }
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
@@ -1768,9 +1849,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                                              ? g_worldSpeed[point]
                                              : 0.0f)
                      : Meets(point);
-        const bool afterPress =
-            swing::Meant(speed, g_swing.thrust(), after.since, counter, after.guardFor);
-        if (!afterPress || !swing::MayHitWhileGuarding(speed, g_swing.thrust(), after.guarding)) {
+        const bool afterPress = swing::Meant(speed, thrust, after.since, counter, after.guardFor);
+        if (!afterPress || !swing::MayHitWhileGuarding(speed, thrust, after.guarding)) {
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 250) {
                 logged = GetTickCount64();
@@ -1800,7 +1880,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 }
                 Log("real hit: swing %u at %llX not meant: %s at %.0f cm/s%s",
                     g_swing.number(), static_cast<unsigned long long>(target),
-                    g_swing.thrust() ? "a thrust" : "a cut", speed, guardText);
+                    thrust ? "a thrust" : "a cut", speed, guardText);
             }
             return false;
         }
@@ -1824,6 +1904,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
         return false;
     }
+    g_metSwing = g_swing.number();
+    char thrustNote[200];
+    ThrustNote(stroke, deep, thrustNote, sizeof(thrustNote));
     if (g_swingNumber != g_swing.number()) {
         g_swingNumber = g_swing.number();
         g_attackId = Function<NewIdFn>(kNewId)();
@@ -1842,11 +1925,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         hit.amount = animal::Amount(plain, speed);
         Log("hit: animal %s (%s) swing %u id %u target %llX (%.2f health) point %d at %.0f "
             "cm/s%s: %s, %.1f of the weapon's %.0f (%.0f cm swept, %.0f by the hand, %.0f "
-            "forward, %.0f deep)%s%s",
+            "forward, %.0f deep)%s%s%s",
             animal::KindOf(seen), animal::Temper(seen.archetype), g_swingNumber, hit.id,
             static_cast<unsigned long long>(target), g_before, point, speed,
-            riding ? ", riding" : "", g_swing.thrust() ? "thrust" : "cut", hit.amount, plain,
-            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother, guardedAnother);
+            riding ? ", riding" : "", thrust ? "thrust" : "cut", hit.amount, plain,
+            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, thrustNote, forAnother,
+            guardedAnother);
         if (!MakeHit(hit)) {
             return false;
         }
@@ -1855,10 +1939,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return true;
     }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
-        "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)%s%s",
+        "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)%s%s%s",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
-        g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
-        g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother, guardedAnother);
+        g_swing.speed(point), hit.amount, thrust ? "thrust" : "cut", g_swing.swept(),
+        g_swing.hand(), g_swing.travel(), deep, thrustNote, forAnother, guardedAnother);
     fakeattack::NoteContact(target, 0);  // fake_events.txt: the hit landed (0 Damage)
     arbiter::NoteContact(0);
     // damage_by_hit.txt: by how hard, and where (Damage.h).
@@ -1872,7 +1956,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         landed.part = damage::PartAt(height);
         landed.height = height;
         landed.speed = g_swing.speed(point);
-        landed.thrust = g_swing.thrust();
+        landed.thrust = thrust;
         for (int k = 0; k < 3; ++k) {
             landed.at[k] = ray.at[k];
             landed.move[k] = hit.speed[k];
@@ -1934,7 +2018,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     gamemove::Kind kind = gamemove::Kind::Finisher;
     bool chosen = g_finishers.load(std::memory_order_relaxed) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
-                                   g_swing.thrust(), guardBroken, gameKills, &kind, suffering);
+                                   thrust, guardBroken, gameKills, &kind, suffering);
     // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
     // the 15 finishers that missed in bouts 13 to 22). Then the player's own hit, at once.
     const bool lbDown = input::LeftShoulderDown();
@@ -2527,6 +2611,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     Follow(now);
     FollowWear(now);
     g_swing.Update(model, dt);
+    SayRefused();
     Aim(jin, now, twoHands, world[swing::kPoints - 1]);
     {
         bool jump = false;

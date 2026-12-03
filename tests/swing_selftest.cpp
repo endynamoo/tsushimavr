@@ -221,12 +221,14 @@ void TestThrust() {
         Check("thrust: under 15 cm of reach and 11 of the hand is only a poke",
               b.swing.travel() <= 25.5f &&
                   b.swing.MayHit(80.0f) ==
-                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
+                      (b.swing.travel() >= kThrust &&
+                       std::fmax(b.swing.hand(), b.swing.thrustHand()) >= kThrustHand));
         b.Move(forward, 16, images);
         Check("thrust: how far it went", std::fabs(b.swing.travel() - 100.0f) < 0.5f);
         Check("thrust: far enough and deep enough", b.swing.MayHit(7.1f));
-        Check("thrust: not deep enough", !b.swing.MayHit(6.9f) && !b.swing.MayHit(-60.0f) &&
-                                             !b.swing.MayHit(kNan));
+        Check("thrust: near enough, the tip short of him", b.swing.MayHit(-29.9f));
+        Check("thrust: not further", !b.swing.MayHit(-30.1f) && !b.swing.MayHit(-60.0f) &&
+                                         !b.swing.MayHit(kNan));
         b.Move(back, 4, images);
         Check("thrust: not when it is pulled out",
               b.swing.active() && b.swing.thrust() && b.swing.travel() == 0.0f &&
@@ -235,7 +237,8 @@ void TestThrust() {
         Check("thrust: the next one starts again",
               b.swing.travel() <= 25.5f &&
                   b.swing.MayHit(80.0f) ==
-                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
+                      (b.swing.travel() >= kThrust &&
+                       std::fmax(b.swing.hand(), b.swing.thrustHand()) >= kThrustHand));
     }
     {
         // A wobbly stab: forward, a little to the side, forward again. It adds up.
@@ -308,16 +311,118 @@ void TestThrust() {
     // After a rest, or when it is put away, the way before it does not count.
     Straightly rest;
     rest.Move(none, 4);
-    rest.Move(forward, 3);
+    rest.Move(forward, 2);
     rest.Move(none, 12);
     Check("thrust: a rest ends it", rest.swing.travel() == 0.0f && !rest.swing.thrust());
-    rest.Move(forward, 3);
-    Check("thrust: 15 and 15 cm with a rest in between are two pokes",
+    rest.Move(forward, 2);
+    Check("thrust: 10 and 10 cm with a rest in between are two pokes",
           !rest.swing.MayHit(80.0f));
     rest.Move(forward, 5);
     rest.swing.Stop();
     Check("thrust: not after it was put away",
           rest.swing.travel() == 0.0f && !rest.swing.thrust());
+}
+
+// Thrusts that did not land in bouts 80 to 104, and what must still not land (2026-12-03).
+void TestEasierThrust() {
+    const float none[3] = {}, side[3] = {0.0f, 450.0f, 0.0f};
+    const float slow[3] = {200.0f, 0.0f, 0.0f}, fast[3] = {450.0f, 0.0f, 0.0f};
+    const float back[3] = {-450.0f, 0.0f, 0.0f};
+    {
+        // Bout 84, 12:02:17: a thrust that starts below kStart, so its stroke starts late:
+        // 24 cm forward, the tip 61 cm in him, but 10 cm by the hand since the stroke began.
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(slow, 6);  // 13 cm, too slow for a swing
+        Check("easier thrust: no swing yet", !b.swing.active());
+        b.Move(fast, 2);  // 10 cm more, in a swing
+        Check("easier thrust: the stroke began late",
+              b.swing.active() && b.swing.thrust() && b.swing.travel() > 22.0f &&
+                  b.swing.hand() < kThrustHand && b.swing.thrustHand() > 22.0f);
+        const Judged in = b.swing.Judge(61.0f);
+        Check("easier thrust: the hand counts from where the thrust began",
+              in.stroke == Stroke::Thrust && in.lateStroke && !in.reach && !in.sideways);
+        // Then the hand wobbles to the side, the tip in him: before, a cut, and a flick.
+        b.Move(side, 1);
+        const Judged wobble = b.swing.Judge(61.0f);
+        Check("easier thrust: still the thrust when its tip goes sideways in him",
+              !b.swing.thrust() && b.swing.swept() < kCutRunning &&
+                  wobble.stroke == Stroke::Thrust && wobble.sideways);
+        Check("easier thrust: but only with the tip in him",
+              b.swing.Judge(kDeep - 0.1f).stroke == Stroke::None &&
+                  !b.swing.MayHit(-20.0f) && !b.swing.MayHit(kNan));
+        // Pulled out: nothing, also when the hand then goes sideways with the tip in him.
+        b.Move(back, 2);
+        b.Move(side, 1);
+        Check("easier thrust: not when it was pulled out",
+              b.swing.travel() == 0.0f && !b.swing.MayHit(61.0f));
+    }
+    {
+        // Bout 98, 15:41:13 (the bear): 17 cm forward, 8 by the hand since the stroke began,
+        // 49 cm in him, judged as a cut of 27 cm. Jin died 54 ms later.
+        const float push[3] = {400.0f, 0.0f, 0.0f};
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(slow, 4);
+        b.Move(push, 2);
+        b.Move(side, 1);
+        Check("easier thrust: the bear's",
+              b.swing.travel() > 16.0f && b.swing.hand() < kThrustHand &&
+                  b.swing.Judge(49.0f).stroke == Stroke::Thrust);
+    }
+    {
+        // Bouts 80 to 104: a thrust had to be 7 cm in him; a cut reaches 90 cm past its tip.
+        // A thrust of 20 cm now lands with its tip up to 30 cm short.
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(fast, 4);
+        const Judged shy = b.swing.Judge(-25.0f);
+        Check("easier thrust: its tip 25 cm short of him",
+              shy.stroke == Stroke::Thrust && shy.reach && !shy.lateStroke);
+        Check("easier thrust: 7 cm in him is no news", !b.swing.Judge(7.0f).reach);
+        Check("easier thrust: but not 31 cm short", !b.swing.MayHit(-31.0f));
+    }
+    {
+        // Bout 84, 12:01:55: 1 and 9 cm forward with the tip 29 and 88 cm in him. Still pokes.
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(fast, 2);
+        Check("easier thrust: a poke of 10 cm in him is still a poke",
+              b.swing.thrust() && b.swing.travel() < kThrust && !b.swing.MayHit(88.0f));
+        b.Move(side, 1);
+        Check("easier thrust: and so is its wobble", !b.swing.MayHit(88.0f));
+    }
+    {
+        // Holding the blade out while Jin walks into him: in Jin's space it hardly moves.
+        Straightly b;
+        bool may = false;
+        for (int n = 0; n < 90; ++n) {
+            const float shake = (n % 3 == 0 ? 0.03f : n % 3 == 1 ? -0.02f : -0.01f) / kDt;
+            const float jitter[3] = {shake, -shake, 0.5f * shake};
+            b.Move(jitter, 1);
+            may = may || b.swing.MayHit(80.0f) || b.swing.active();
+        }
+        Check("easier thrust: a blade held out never thrusts", !may && b.swing.travel() < 1.0f);
+    }
+    {
+        // A slow push forward, slower than the end of a swing, and then a quick jab of 10 cm:
+        // the push is a rest, and the jab only a poke.
+        const float drift[3] = {100.0f, 0.0f, 0.0f};
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(drift, 45);  // 50 cm in 0.5 s
+        b.Move(fast, 2);
+        Check("easier thrust: a slow push does not add up",
+              b.swing.active() && b.swing.travel() < kThrust && !b.swing.MayHit(80.0f));
+        // A thrust, a slow stretch, and another 10 cm: two pokes.
+        Straightly c;
+        c.Move(none, 4);
+        c.Move(fast, 2);
+        c.Move(drift, 9);
+        c.Move(fast, 2);
+        Check("easier thrust: a slow stretch is a rest",
+              c.swing.travel() < kThrust && !c.swing.MayHit(80.0f));
+    }
 }
 
 // Shaking the controller, however fast and however long, is not a cut.
@@ -1135,6 +1240,7 @@ int main() {
     TestMayMeet();
     TestGuarded();
     TestThrust();
+    TestEasierThrust();
     TestShake();
     TestJumps();
     TestBad();
