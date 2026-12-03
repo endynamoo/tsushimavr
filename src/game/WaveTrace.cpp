@@ -1,0 +1,200 @@
+#include "game/WaveTrace.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "common/Log.h"
+
+namespace tsv::wavetrace {
+namespace {
+
+constexpr uintptr_t kPersonVtable = 0x112DBC0, kHeroVtable = 0x1202ED0;
+// Director (RE-NOTES "Archers with melee"): +0x38 target, +0x430/+0x438 members (stride
+// 0x90, [m+0x10] role), +0x450 newest wave index, +0x454 waves, +0x458 ring of 16.
+constexpr uintptr_t kTarget = 0x38, kMembers = 0x430, kMemberCount = 0x438;
+constexpr uintptr_t kRingIndex = 0x450, kRingCount = 0x454, kRing = 0x458;
+constexpr uintptr_t kStride = 0x90, kRole = 0x10;
+// A melee wave: +0x6D8/+0x6DC/+0x6E0 its times (no attack, after the first, after the
+// last), +0x6F8 the most attacks, +0x730 attacks so far, +0x738/+0x73C first and last.
+constexpr uintptr_t kHolder = 0x9C8, kState = 0x500, kPlace = 0x180, kHealth = 0x1974;
+constexpr int kMostDirectors = 16, kMostMembersShown = 12, kMostLines = 900;
+
+uintptr_t g_base = 0;
+std::atomic<bool> g_on{false};
+std::atomic<bool> g_run{false};
+std::thread g_thread;
+std::mutex g_lock;
+uintptr_t g_dirs[kMostDirectors] = {};
+std::string g_last[kMostDirectors];
+uint64_t g_lastTick[kMostDirectors] = {};
+std::atomic<int> g_lines{0};
+int g_actorAt = -1;  // where in a member the actor is, found by its vtable
+
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+template <typename T>
+T Get(uintptr_t address, T fallback) {
+    T value{};
+    return Read(address, &value, sizeof(T)) ? value : fallback;
+}
+uint32_t VtableOf(uintptr_t object) {
+    const uintptr_t vt = Get<uintptr_t>(object, 0);
+    return vt > g_base && vt - g_base < 0x4000000 ? static_cast<uint32_t>(vt - g_base) : 0;
+}
+
+void Remember(uintptr_t director) {
+    std::lock_guard lock(g_lock);
+    for (auto d : g_dirs) {
+        if (d == director) {
+            return;
+        }
+    }
+    for (auto& d : g_dirs) {
+        if (!d) {
+            d = director;
+            return;
+        }
+    }
+    g_dirs[0] = director;  // full: the oldest goes
+}
+
+uintptr_t ActorOf(uintptr_t member) {
+    if (g_actorAt >= 0) {
+        const uintptr_t a = Get<uintptr_t>(member + g_actorAt, 0);
+        const uint32_t vt = VtableOf(a);
+        return vt == kPersonVtable || vt == kHeroVtable ? a : 0;
+    }
+    for (int at = 0; at < static_cast<int>(kStride); at += 8) {
+        const uintptr_t a = Get<uintptr_t>(member + at, 0);
+        if (VtableOf(a) == kPersonVtable) {
+            g_actorAt = at;
+            Log("wavetrace: a member's actor is at +0x%X", at);
+            return a;
+        }
+    }
+    return 0;
+}
+
+std::string Describe(uintptr_t dir) {
+    char buf[160];
+    std::string s;
+    const uintptr_t target = Get<uintptr_t>(dir + kTarget, 0);
+    const bool jin = VtableOf(target) == kHeroVtable;
+    float at[3] = {};
+    Read(target + kPlace, at, sizeof(at));
+    const int index = Get<int>(dir + kRingIndex, -1), count = Get<int>(dir + kRingCount, -1);
+    const uintptr_t wave = count > 0 ? Get<uintptr_t>(dir + kRing + (index & 15) * 8, 0) : 0;
+    std::snprintf(buf, sizeof(buf), "target %s, wave %llX (vt +%X, ring %d/%d)", jin ? "JIN" : "other",
+                  static_cast<unsigned long long>(wave), wave ? VtableOf(wave) : 0, index, count);
+    s += buf;
+    if (wave) {
+        std::snprintf(buf, sizeof(buf), " attacks %d of %d, first %d last %d, times %.1f %.1f %.1f",
+                      Get<int>(wave + 0x730, -1), Get<int>(wave + 0x6F8, -1), Get<int>(wave + 0x738, -1),
+                      Get<int>(wave + 0x73C, -1), Get<float>(wave + 0x6D8, -1.0f),
+                      Get<float>(wave + 0x6DC, -1.0f), Get<float>(wave + 0x6E0, -1.0f));
+        s += buf;
+    }
+    const uintptr_t members = Get<uintptr_t>(dir + kMembers, 0);
+    const int n = Get<int>(dir + kMemberCount, 0);
+    std::snprintf(buf, sizeof(buf), " | %d members:", n);
+    s += buf;
+    for (int i = 0; i < n && i < kMostMembersShown; ++i) {
+        const uintptr_t m = members + i * kStride;
+        const int role = Get<int>(m + kRole, -9);
+        const uintptr_t actor = ActorOf(m);
+        const uintptr_t holder = actor ? Get<uintptr_t>(actor + kHolder, 0) : 0;
+        float there[3] = {};
+        const bool placed = actor && Read(actor + kPlace, there, sizeof(there));
+        const float d = placed ? std::sqrt((there[0] - at[0]) * (there[0] - at[0]) +
+                                           (there[1] - at[1]) * (there[1] - at[1])) / 100.0f
+                               : -1.0f;
+        // The distance in whole metres, so a line is not written for every step.
+        std::snprintf(buf, sizeof(buf), " [%llX r%d s%d hp%.0f %.0fm]",
+                      static_cast<unsigned long long>(actor & 0xFFFFFF), role,
+                      holder ? Get<int>(holder + kState, -9) : -9,
+                      actor ? Get<float>(actor + kHealth, -1.0f) : -1.0f, d);
+        s += buf;
+    }
+    return s;
+}
+
+void Loop() {
+    char path[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, path, MAX_PATH);
+    if (char* slash = std::strrchr(path, 0x5C)) {  // the last backslash
+        slash[1] = 0;
+    }
+    std::strncat(path, "wave_trace.txt", MAX_PATH - std::strlen(path) - 1);
+    while (g_run.load()) {
+        const bool on = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+        if (g_on.exchange(on) != on) {
+            g_lines.store(0);
+            Log("wavetrace: wave_trace.txt: trace the enemy directors' waves and roles: %s",
+                on ? "ON" : "off");
+        }
+        if (on) {
+            uintptr_t dirs[kMostDirectors];
+            {
+                std::lock_guard lock(g_lock);
+                std::memcpy(dirs, g_dirs, sizeof(dirs));
+            }
+            const uint64_t now = GetTickCount64();
+            for (int i = 0; i < kMostDirectors; ++i) {
+                if (!dirs[i] || g_lines.load() >= kMostLines) {
+                    continue;
+                }
+                const std::string s = Describe(dirs[i]);
+                if (s != g_last[i] || now - g_lastTick[i] >= 5000) {
+                    g_last[i] = s;
+                    g_lastTick[i] = now;
+                    g_lines.fetch_add(1);
+                    Log("wavetrace: dir %llX %s", static_cast<unsigned long long>(dirs[i]), s.c_str());
+                }
+            }
+        }
+        Sleep(500);
+    }
+}
+
+}  // namespace
+
+void Install(uintptr_t base) {
+    g_base = base;
+    g_run.store(true);
+    g_thread = std::thread(Loop);
+}
+
+void Remove() {
+    g_run.store(false);
+    if (g_thread.joinable()) {
+        g_thread.join();
+    }
+}
+
+void OnWave(bool arrow, uintptr_t director, uintptr_t from, int melee, int archers) {
+    Remember(director);
+    if (!g_on.load(std::memory_order_relaxed) || g_lines.fetch_add(1) >= kMostLines) {
+        return;
+    }
+    Log("wavetrace: %s wave on dir %llX from +%llX: %d melee, %d archers", arrow ? "ARROW" : "MELEE",
+        static_cast<unsigned long long>(director), static_cast<unsigned long long>(from), melee,
+        archers);
+}
+
+}  // namespace tsv::wavetrace

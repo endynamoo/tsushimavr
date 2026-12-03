@@ -24,6 +24,7 @@ add_library(tsushimavr SHARED
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
     src/game/MoreAttackers.cpp
+    src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp

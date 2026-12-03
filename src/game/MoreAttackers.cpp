@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/WaveTrace.h"
 
 namespace tsv::attackers {
 namespace {
@@ -424,6 +425,9 @@ bool Crowd(uintptr_t director, const ListView* melee, uintptr_t from, uintptr_t*
 
 void OnSetMeleeWave(uintptr_t director, const ListView* melee) {
     const uintptr_t from = reinterpret_cast<uintptr_t>(_ReturnAddress()) - g_base;
+    int32_t given = -1;
+    ReadValue(reinterpret_cast<uintptr_t>(melee) + 8, &given);
+    wavetrace::OnWave(false, director, from, given, 0);
     uintptr_t crowd[kMostCrowd] = {};
     ListView view{};
     const ListView* list = Crowd(director, melee, from, crowd, &view) ? &view : melee;
@@ -491,6 +495,14 @@ bool Fill(uintptr_t director, const ListView* archers, const ListView* melee, ui
 
 void OnSetArrowWave(uintptr_t director, const ListView* archers, const ListView* melee) {
     const uintptr_t from = reinterpret_cast<uintptr_t>(_ReturnAddress()) - g_base;
+    int32_t meleeCount = -1, archerCount = -1;
+    if (melee) {
+        ReadValue(reinterpret_cast<uintptr_t>(melee) + 8, &meleeCount);
+    }
+    if (archers) {
+        ReadValue(reinterpret_cast<uintptr_t>(archers) + 8, &archerCount);
+    }
+    wavetrace::OnWave(true, director, from, meleeCount, archerCount);
     if (!Fill(director, archers, melee, from)) {
         g_arrowHook.call<void>(director, archers, melee);
     }
@@ -500,6 +512,7 @@ void OnSetArrowWave(uintptr_t director, const ListView* archers, const ListView*
 
 void Install(uintptr_t base) {
     g_base = base;
+    wavetrace::Install(base);
     // The tables are only written if they and every place that reads them are as expected.
     const bool tables =
         Matches(Bytes(0xAE8D22, kBudgetUse)) && Matches(Bytes(0xAEBB7A, kCostUse)) &&
@@ -575,6 +588,7 @@ void Install(uintptr_t base) {
 }
 
 void Remove() {
+    wavetrace::Remove();
     g_together.store(false);
     g_free.store(false);
     g_crowd.store(-1);
