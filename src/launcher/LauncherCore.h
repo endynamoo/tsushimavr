@@ -313,7 +313,7 @@ inline const std::vector<const wchar_t*>& GraphicsKeys() {
         L"Fullscreen", L"ExclusiveFullscreen", L"FullscreenWidth", L"FullscreenHeight",
         L"WindowWidth", L"WindowHeight", L"UserWindowWidth", L"UserWindowHeight",
         L"WindowMaximized", L"VSync", L"DynamicResolutionTargetFPS", L"UpscaleMethod",
-        L"UpscaleQuality", L"AA", L"FrameGen", L"DLSSG",
+        L"UpscaleQuality", L"AA", L"FrameGen", L"DLSSG", L"ReflexMode",
         L"TextureQuality", L"TextureFiltering", L"ShadowQuality", L"AmbientOcclusionQuality",
         L"LevelOfDetail", L"TerrainDetail", L"HairQuality", L"ScreenSpaceReflections",
         L"ParticleLighting", L"VolumetricFogQuality", L"ScreenSpaceShadows", L"Bloom",
@@ -326,8 +326,10 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 
 // What to write for a profile (not for `own`, which puts the kept values back). In VR,
 // dynamic resolution and frame generation are always off: one blurs the picture in the
-// headset, and the other makes frames that the mod cannot pair.
-inline Values GraphicsValues(const Profile& p, bool vr) {
+// headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
+// turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
+// that the mod hooks, and the mod had never been run with it.
+inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false) {
     Values v;
     switch (p.display) {
         case Display::Borderless:
@@ -353,6 +355,9 @@ inline Values GraphicsValues(const Profile& p, bool vr) {
     v.push_back({L"DLSSG", frameGen && p.upscaler == 1 ? 1u : 0u});
     if (vr) {
         v.push_back({L"DynamicResolutionTargetFPS", 0});
+    }
+    if (vr && nvidia) {
+        v.push_back({L"ReflexMode", 0});
     }
     if (p.quality != Quality::Keep) {
         // The game's own Very High preset (tools/vr_graphics.ps1).
@@ -411,6 +416,51 @@ inline Profile ProfileFrom(const std::wstring& text, const Profile& fallback) {
     p.frameGen = frameGen == 1;
     p.lensOff = lensOff == 1;
     return p;
+}
+
+// --- Safe mode ------------------------------------------------------------------------
+
+// The switches that safe mode sets aside for one start (as name.off): every extra that is
+// turned on by a file. The core of the mod (the view in the headset, the hands and Jin's
+// body) has no such file, so it stays.
+inline std::vector<std::wstring> SafeModeAside() {
+    std::vector<std::wstring> files;
+    for (const Setting& s : Settings()) {
+        if (s.kind == Kind::On) files.push_back(s.file);
+    }
+    return files;
+}
+
+// safe_mode.txt holds the files that were set aside, one a line, so that they can be put
+// back. Only names from SafeModeAside() are taken from it.
+inline std::vector<std::wstring> SafeModeList(const std::string& text) {
+    std::vector<std::wstring> files;
+    const std::vector<std::wstring> allowed = SafeModeAside();
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        const std::wstring name(line.begin(), line.end());
+        for (const std::wstring& ok : allowed) {
+            if (name == ok) {
+                files.push_back(name);
+                break;
+            }
+        }
+    }
+    return files;
+}
+
+inline std::string SafeModeText(const std::vector<std::wstring>& files) {
+    std::string text = "# TsushimaVR safe mode: these switches were set aside as .off for one start.\n";
+    for (const std::wstring& file : files) {
+        for (const wchar_t c : file) text += static_cast<char>(c);  // the names are ASCII
+        text += "\n";
+    }
+    return text;
 }
 
 }  // namespace tsv::launcher

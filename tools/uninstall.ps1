@@ -72,6 +72,8 @@ if ((Test-Path -LiteralPath $state) -and (Test-Path -LiteralPath $key)) {
 $names = @(
     'tsushimavr.asi', 'tsushimavr.ini', 'tsushimavr_cbv.bin', 'tsushimavr_launcher.ini',
     'TsushimaVR.exe', 'TsushimaVR-INSTALL.md', 'jin_body.obj', 'pose_trace.bin',
+    # how far a start got, the crash handler's dump, safe mode and D3D12 breadcrumbs
+    'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',

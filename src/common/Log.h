@@ -11,5 +11,8 @@ void LogClose();
 // the game after every finisher in bouts 23 and 25).
 void Log(_Printf_format_string_ const char* fmt, ...);
 void LogFlush();
+// For the crash handler: appends lines (each ending in "\n") through a handle of its own,
+// without the log's lock or the C runtime's, which the crashed thread may hold.
+void LogRaw(const char* text, size_t length);
 
 }  // namespace tsv

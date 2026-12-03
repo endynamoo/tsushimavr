@@ -1,0 +1,431 @@
+#include "platform/CrashGuard.h"
+
+#include <windows.h>
+#include <d3d12.h>
+#include <dbghelp.h>
+
+#include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+
+#include "common/Log.h"
+#include "platform/CrashFormat.h"
+
+namespace tsv::crash {
+namespace {
+
+using MiniDumpWriteDumpFn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE,
+                                          PMINIDUMP_EXCEPTION_INFORMATION,
+                                          PMINIDUMP_USER_STREAM_INFORMATION,
+                                          PMINIDUMP_CALLBACK_INFORMATION);
+
+std::wstring g_dir;
+progress::Progress g_previous;
+progress::Progress g_progress;
+std::mutex g_progressMutex;
+bool g_safeMode = false;
+bool g_wantDred = false;
+bool g_dredOn = false;
+MiniDumpWriteDumpFn g_writeDump = nullptr;
+LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
+void* g_vectored = nullptr;
+std::atomic<bool> g_inFilter{false};
+std::atomic<bool> g_firstChanceReported{false};
+std::atomic<void*> g_reportedAddress{nullptr};
+
+bool Exists(const std::wstring& path) {
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+std::string ReadText(const std::wstring& path) {
+    std::ifstream file(path, std::ios::binary);
+    return file ? std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>())
+                : std::string{};
+}
+
+// Not under the lock: the crash path may find it held.
+void WriteProgressUnlocked() {
+    if (g_dir.empty()) {
+        return;
+    }
+    const std::string text = progress::Text(g_progress);
+    HANDLE file = CreateFileW((g_dir + progress::kProgressFile).c_str(), GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    DWORD written = 0;
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    FlushFileBuffers(file);
+    CloseHandle(file);
+}
+
+// --- The report ------------------------------------------------------------------------
+
+struct Report {
+    char text[16384];
+    size_t used = 0;
+
+    void Line(_Printf_format_string_ const char* format, ...) {
+        if (used + 2 >= sizeof(text)) {
+            return;
+        }
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        int n = std::snprintf(text + used, sizeof(text) - used, "[%02u:%02u:%02u.%03u] ", st.wHour,
+                              st.wMinute, st.wSecond, st.wMilliseconds);
+        if (n > 0) used += static_cast<size_t>(n);
+        va_list args;
+        va_start(args, format);
+        n = std::vsnprintf(text + used, sizeof(text) - used, format, args);
+        va_end(args);
+        if (n > 0) used += static_cast<size_t>(n);
+        if (used > sizeof(text) - 2) used = sizeof(text) - 2;
+        text[used++] = '\n';
+        text[used] = '\0';
+    }
+};
+
+// "module+0x1234" for an address in this process.
+void Locate(uint64_t address, char* out, size_t size) {
+    HMODULE module = nullptr;
+    char path[MAX_PATH] = {};
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(address), &module) &&
+        module) {
+        GetModuleFileNameA(module, path, MAX_PATH);
+    }
+    Where(out, size, path, reinterpret_cast<uint64_t>(module), address);
+}
+
+bool Readable(uint64_t address, size_t size) {
+    MEMORY_BASIC_INFORMATION info{};
+    if (!address || VirtualQuery(reinterpret_cast<void*>(address), &info, sizeof(info)) != sizeof(info)) {
+        return false;
+    }
+    const uint64_t end = reinterpret_cast<uint64_t>(info.BaseAddress) + info.RegionSize;
+    return info.State == MEM_COMMIT && !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+           address + size <= end;
+}
+
+void Stack(Report& report, const CONTEXT& faulting) {
+    CONTEXT context = faulting;
+    char where[MAX_PATH + 32];
+    for (int frame = 0; frame < 32 && context.Rip; ++frame) {
+        Locate(context.Rip, where, sizeof(where));
+        report.Line("crash:   #%02d %s", frame, where);
+        DWORD64 imageBase = 0;
+        PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+        if (!function) {
+            // A leaf function: the return address is on top of the stack.
+            if (!Readable(context.Rsp, 8)) break;
+            context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
+            context.Rsp += 8;
+        } else {
+            void* handlerData = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context,
+                             &handlerData, &establisher, nullptr);
+        }
+    }
+}
+
+void WriteDump(Report& report, EXCEPTION_POINTERS* pointers, DWORD threadId) {
+    if (!g_writeDump || g_dir.empty()) {
+        report.Line("crash: no minidump (dbghelp.dll was not loaded)");
+        return;
+    }
+    const std::wstring path = g_dir + progress::kCrashDumpFile;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        report.Line("crash: the minidump could not be created (error %lu)", GetLastError());
+        return;
+    }
+    MINIDUMP_EXCEPTION_INFORMATION exception{};
+    exception.ThreadId = threadId;
+    exception.ExceptionPointers = pointers;
+    exception.ClientPointers = FALSE;
+    const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo |
+                                                 MiniDumpWithUnloadedModules);
+    const BOOL ok = g_writeDump(GetCurrentProcess(), GetCurrentProcessId(), file, type,
+                                &exception, nullptr, nullptr);
+    CloseHandle(file);
+    char narrow[MAX_PATH * 2] = {};
+    WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, narrow, sizeof(narrow), nullptr, nullptr);
+    if (ok) {
+        report.Line("crash: minidump written: %s", narrow);
+    } else {
+        report.Line("crash: the minidump failed (error %lu)", GetLastError());
+    }
+}
+
+struct Job {
+    EXCEPTION_POINTERS* pointers = nullptr;
+    DWORD threadId = 0;
+    const char* how = "";
+};
+
+// On a thread of its own: the crashed one may have no stack left, and may hold the locks
+// that this needs.
+DWORD WINAPI ReportThread(void* parameter) {
+    static Report report;  // 16 KB: not on any stack, and not on the heap
+    report.used = 0;
+    const Job& job = *static_cast<Job*>(parameter);
+    const EXCEPTION_RECORD& record = *job.pointers->ExceptionRecord;
+    const CONTEXT& context = *job.pointers->ContextRecord;
+    const uint32_t code = record.ExceptionCode;
+
+    char where[MAX_PATH + 32];
+    Locate(reinterpret_cast<uint64_t>(record.ExceptionAddress), where, sizeof(where));
+    const bool access = (code == 0xC0000005u || code == 0xC0000006u) && record.NumberParameters >= 2;
+    char summary[MAX_PATH + 160];
+    Summary(summary, sizeof(summary), code, where, access,
+            access ? record.ExceptionInformation[0] : 0, access ? record.ExceptionInformation[1] : 0);
+
+    report.Line("CRASH (%s): %s, thread %lu", job.how, summary, job.threadId);
+    report.Line("crash: rip=%016llX rsp=%016llX rbp=%016llX", context.Rip, context.Rsp, context.Rbp);
+    report.Line("crash: rax=%016llX rbx=%016llX rcx=%016llX rdx=%016llX", context.Rax, context.Rbx,
+                context.Rcx, context.Rdx);
+    report.Line("crash: rsi=%016llX rdi=%016llX r8=%016llX r9=%016llX", context.Rsi, context.Rdi,
+                context.R8, context.R9);
+    report.Line("crash: stack (module+offset; open tsushimavr_crash.dmp in a debugger for more):");
+    Stack(report, context);
+    WriteDump(report, job.pointers, job.threadId);
+    report.Line("crash: please send this log, tsushimavr_crash.dmp and the launcher's report "
+                "(System tab, Copy report)");
+    LogRaw(report.text, report.used);
+
+    g_progress.crashed = true;
+    g_progress.crash = summary;
+    WriteProgressUnlocked();
+    return 0;
+}
+
+void ReportOnce(EXCEPTION_POINTERS* pointers, const char* how) {
+    void* address = pointers->ExceptionRecord->ExceptionAddress;
+    if (g_reportedAddress.exchange(address) == address) {
+        return;  // the first-chance handler already reported this one
+    }
+    Job job;
+    job.pointers = pointers;
+    job.threadId = GetCurrentThreadId();
+    job.how = how;
+    if (HANDLE thread = CreateThread(nullptr, 256 * 1024, ReportThread, &job, 0, nullptr)) {
+        WaitForSingleObject(thread, 15000);
+        CloseHandle(thread);
+    }
+}
+
+LONG WINAPI Filter(EXCEPTION_POINTERS* pointers) {
+    // The filter that we replaced may call back into ours (it took us as its previous).
+    if (g_inFilter.exchange(true)) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if (pointers && pointers->ExceptionRecord) {
+        ReportOnce(pointers, "unhandled");
+    }
+    const LPTOP_LEVEL_EXCEPTION_FILTER next = g_previousFilter;
+    const LONG result = next && next != &Filter ? next(pointers) : EXCEPTION_CONTINUE_SEARCH;
+    g_inFilter.store(false);
+    return result;
+}
+
+LONG CALLBACK Vectored(EXCEPTION_POINTERS* pointers) {
+    if (!pointers || !pointers->ExceptionRecord ||
+        !LogAtFirstChance(pointers->ExceptionRecord->ExceptionCode)) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if (!g_firstChanceReported.exchange(true)) {
+        ReportOnce(pointers, "first chance");
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void LocalTime(char* out, size_t size) {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    std::snprintf(out, size, "%04u-%02u-%02u %02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour,
+                  st.wMinute, st.wSecond);
+}
+
+// Logs who owns a filter address, for Reassert.
+void Owner(void* address, char* out, size_t size) {
+    Locate(reinterpret_cast<uint64_t>(address), out, size);
+}
+
+}  // namespace
+
+void Install(const std::wstring& dir) {
+    g_dir = dir;
+    bool found = false;
+    g_previous = progress::Parse(ReadText(dir + progress::kProgressFile), &found);
+    if (found) {
+        Log("launch: the last start reached \"%s\"%s%s%s%s", progress::StageName(g_previous.stage),
+            g_previous.exited ? ", closed normally" : ", did NOT close normally",
+            g_previous.crashed ? ", crashed: " : "", g_previous.crash.c_str(),
+            g_previous.safeMode ? " (safe mode)" : "");
+    }
+    g_safeMode = Exists(dir + progress::kSafeModeFile);
+    g_wantDred = g_safeMode || Exists(dir + progress::kDredFile) || progress::WantDred(g_previous);
+    if (g_safeMode) {
+        Log("launch: SAFE MODE (safe_mode.txt): the overlays drawn by the mod (highlight, "
+            "sparks, panel, body mesh) and the draw trace stay off");
+    }
+
+    char now[32];
+    LocalTime(now, sizeof(now));
+    {
+        std::lock_guard lock(g_progressMutex);
+        g_progress = progress::Progress{};
+        g_progress.started = now;
+        g_progress.stage = progress::Stage::Started;
+        g_progress.safeMode = g_safeMode;
+        WriteProgressUnlocked();
+    }
+
+    if (HMODULE dbghelp = LoadLibraryExW(L"dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        g_writeDump = reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump"));
+    }
+    g_vectored = AddVectoredExceptionHandler(1, &Vectored);
+    g_previousFilter = SetUnhandledExceptionFilter(&Filter);
+    char owner[MAX_PATH + 32] = "none";
+    if (g_previousFilter) Owner(reinterpret_cast<void*>(g_previousFilter), owner, sizeof(owner));
+    Log("crash: handler ready (minidump %s, previous filter %s)", g_writeDump ? "on" : "OFF", owner);
+}
+
+void Reassert() {
+    const LPTOP_LEVEL_EXCEPTION_FILTER previous = SetUnhandledExceptionFilter(&Filter);
+    if (previous == &Filter) {
+        return;
+    }
+    char owner[MAX_PATH + 32] = "none";
+    if (previous) Owner(reinterpret_cast<void*>(previous), owner, sizeof(owner));
+    Log("crash: another unhandled-exception filter was set (%s): ours is on top again and "
+        "calls it",
+        owner);
+    if (previous) g_previousFilter = previous;
+}
+
+const progress::Progress& Previous() {
+    return g_previous;
+}
+
+void Mark(progress::Stage stage) {
+    std::lock_guard lock(g_progressMutex);
+    if (stage == g_progress.stage ||
+        (stage != progress::Stage::Flat && stage < g_progress.stage)) {
+        return;
+    }
+    g_progress.stage = stage;
+    WriteProgressUnlocked();
+    Log("launch: reached \"%s\"", progress::StageName(stage));
+}
+
+void MarkExited() {
+    // At process exit other threads are gone, and one of them may have held the lock.
+    const bool locked = g_progressMutex.try_lock();
+    g_progress.exited = true;
+    WriteProgressUnlocked();
+    if (locked) g_progressMutex.unlock();
+}
+
+bool SafeMode() {
+    return g_safeMode;
+}
+
+bool WantDred() {
+    return g_wantDred;
+}
+
+void EnableDred(HMODULE systemD3D12) {
+    if (!g_wantDred || !systemD3D12) {
+        return;
+    }
+    using GetDebugInterfaceFn = HRESULT(WINAPI*)(REFIID, void**);
+    const auto get = reinterpret_cast<GetDebugInterfaceFn>(
+        GetProcAddress(systemD3D12, "D3D12GetDebugInterface"));
+    ID3D12DeviceRemovedExtendedDataSettings* settings = nullptr;
+    const HRESULT hr = get ? get(IID_PPV_ARGS(&settings)) : E_NOINTERFACE;
+    if (FAILED(hr) || !settings) {
+        Log("gpu: D3D12 breadcrumbs (DRED) not available (0x%08X)", static_cast<unsigned>(hr));
+        return;
+    }
+    settings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+    settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+    settings->Release();
+    g_dredOn = true;
+    Log("gpu: D3D12 breadcrumbs (DRED) ON for this start (%s)",
+        g_safeMode ? "safe mode" : "the last start failed, or dred.txt");
+}
+
+bool CheckDevice(ID3D12Device* device, HRESULT hr, const char* where) {
+    if (!device) {
+        return false;
+    }
+    const HRESULT reason = device->GetDeviceRemovedReason();
+    if (!IsDeviceLost(static_cast<uint32_t>(hr)) && SUCCEEDED(reason)) {
+        return false;
+    }
+    static std::atomic<bool> logged{false};
+    if (logged.exchange(true)) {
+        return true;
+    }
+    Log("gpu: DEVICE LOST at %s: hr=0x%08X (%s), removed reason=0x%08X (%s)", where,
+        static_cast<unsigned>(hr), ResultName(static_cast<uint32_t>(hr)),
+        static_cast<unsigned>(reason), ResultName(static_cast<uint32_t>(reason)));
+    char summary[160];
+    std::snprintf(summary, sizeof(summary), "GPU device lost at %s, reason 0x%08X (%s)", where,
+                  static_cast<unsigned>(reason), ResultName(static_cast<uint32_t>(reason)));
+    {
+        const bool locked = g_progressMutex.try_lock();
+        g_progress.crashed = true;
+        g_progress.crash = summary;
+        WriteProgressUnlocked();
+        if (locked) g_progressMutex.unlock();
+    }
+    if (!g_dredOn) {
+        Log("gpu: no breadcrumbs (DRED was off for this start; the next start turns it on)");
+        return true;
+    }
+    ID3D12DeviceRemovedExtendedData* dred = nullptr;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dred))) || !dred) {
+        Log("gpu: no breadcrumbs (no ID3D12DeviceRemovedExtendedData)");
+        return true;
+    }
+    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT crumbs{};
+    if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&crumbs))) {
+        int shown = 0;
+        for (const D3D12_AUTO_BREADCRUMB_NODE* node = crumbs.pHeadAutoBreadcrumbNode;
+             node && shown < 12; node = node->pNext) {
+            const UINT done = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
+            if (done >= node->BreadcrumbCount) {
+                continue;  // this list finished
+            }
+            ++shown;
+            const int next = node->pCommandHistory ? static_cast<int>(node->pCommandHistory[done]) : -1;
+            Log("gpu: breadcrumbs: queue \"%s\" list \"%s\": %u of %u done, stopped at %s",
+                node->pCommandQueueDebugNameA ? node->pCommandQueueDebugNameA : "?",
+                node->pCommandListDebugNameA ? node->pCommandListDebugNameA : "?", done,
+                node->BreadcrumbCount, BreadcrumbName(next));
+        }
+        if (!shown) Log("gpu: breadcrumbs: every list finished");
+    }
+    D3D12_DRED_PAGE_FAULT_OUTPUT fault{};
+    if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&fault)) && fault.PageFaultVA) {
+        Log("gpu: page fault at GPU address 0x%llX (%s)",
+            static_cast<unsigned long long>(fault.PageFaultVA),
+            fault.pHeadExistingAllocationNode ? "in a live allocation" :
+            fault.pHeadRecentFreedAllocationNode ? "in a freed allocation" : "no allocation");
+    }
+    dred->Release();
+    return true;
+}
+
+}  // namespace tsv::crash
