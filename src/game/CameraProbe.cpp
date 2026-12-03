@@ -5970,16 +5970,21 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         const uint64_t tick = GetTickCount64();
         for (int side = 0; side < 2; ++side) {
             float nearest = -1.0f;
+            int nearestItem = -1;
             for (int i = 0; i < tg::kItems; ++i) {
                 const float d = reach.distance[side][i];
                 if (tg::kPlaces[i].built && d >= 0.0f && (nearest < 0.0f || d < nearest)) {
                     nearest = d;
+                    nearestItem = i;
                 }
             }
+            const float itemReach =
+                nearestItem >= 0 ? tg::ItemReach(config, tg::kPlaces[nearestItem].item)
+                                 : config.reach;
             reach.swordFirst[side] =
-                tg::SwordFirst(draw.reach[side], nativedraw::kReach[side], nearest);
+                tg::SwordFirst(draw.reach[side], nativedraw::kReach[side], nearest, itemReach);
             reach.settled[side] = settle[side].Update(
-                nearest >= 0.0f && nearest <= config.reach, tick, config.settleMs);
+                nearest >= 0.0f && nearest <= itemReach, tick, config.settleMs);
             const bool close = nearest >= 0.0f && nearest <= 2.0f * config.reach;
             if (reach.swordFirst[side] && close && !firstWas[side]) {
                 Log("gadgets: %s %.0f cm from the %s, %.0f from the nearest gadget: the sword "

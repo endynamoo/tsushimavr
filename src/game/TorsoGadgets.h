@@ -508,11 +508,20 @@ struct Reaches {
 // Bout 71: the right hand going for the hilt took the sticky and smoke bombs on its way.
 // The sword's grab wins when the hand is within its reach (`swordReach`, cm) or nearer it
 // than the nearest gadget. `swordCm` -1: the sword cannot be taken by that hand now.
-inline bool SwordFirst(float swordCm, float swordReach, float gadgetCm) {
+// Bout 103: from the chest strap the hilt was always within its reach, so the kunai could
+// never be taken: now the nearest wins when the gadget is within its own reach (the owner's
+// "nearest wins"); a hand only passing by on its way to the hilt still takes nothing (Settle).
+inline bool SwordFirst(float swordCm, float swordReach, float gadgetCm, float gadgetReach) {
     if (!(swordCm >= 0.0f)) {
         return false;
     }
-    return swordCm <= swordReach || !(gadgetCm >= 0.0f) || swordCm <= gadgetCm;
+    if (!(gadgetCm >= 0.0f)) {
+        return true;
+    }
+    if (gadgetCm <= gadgetReach && gadgetCm < swordCm) {
+        return false;  // the gadget is in reach and nearer
+    }
+    return swordCm <= swordReach || swordCm <= gadgetCm;
 }
 
 // How long a hand has been within a gadget's reach without a break: a take needs `ms` of

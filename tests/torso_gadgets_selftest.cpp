@@ -908,12 +908,17 @@ void TestMissed() {
 
 void TestSwordFirst() {
     // Bout 71: the right hand on its way to the hilt took the bombs.
-    Check("sword: within its reach", tg::SwordFirst(18.0f, 19.8f, 5.0f));
-    Check("sword: nearer than the gadget", tg::SwordFirst(25.0f, 19.8f, 30.0f));
+    Check("sword: within its reach, the gadget out of its own",
+          tg::SwordFirst(18.0f, 19.8f, 14.0f, 12.0f));
+    Check("sword: nearer than the gadget", tg::SwordFirst(25.0f, 19.8f, 30.0f, 12.0f));
     Check("sword: the gadget nearer and the hilt out of reach",
-          !tg::SwordFirst(30.0f, 19.8f, 8.0f));
-    Check("sword: cannot be taken", !tg::SwordFirst(-1.0f, 19.8f, 8.0f));
-    Check("sword: no gadget known", tg::SwordFirst(40.0f, 19.8f, -1.0f));
+          !tg::SwordFirst(30.0f, 19.8f, 8.0f, 12.0f));
+    Check("sword: cannot be taken", !tg::SwordFirst(-1.0f, 19.8f, 8.0f, 12.0f));
+    Check("sword: no gadget known", tg::SwordFirst(40.0f, 19.8f, -1.0f, 12.0f));
+    // Bout 103: the kunai on the chest strap, the hilt 18 cm away (in its reach): the kunai,
+    // 9 cm away and in its own reach, is nearer, so it is taken.
+    Check("sword: nearest wins, the kunai", !tg::SwordFirst(18.0f, 19.8f, 9.0f, 12.0f));
+    Check("sword: nearest wins, the hilt", tg::SwordFirst(8.0f, 19.8f, 10.0f, 12.0f));
     Player player;
     player.At(1, Item::Smoke, 6.0f);
     player.swordFirst[1] = true;
