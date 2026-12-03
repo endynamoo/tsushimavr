@@ -2765,7 +2765,16 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         if (Read(jin + 0x180, at, sizeof(at)) && dt > 0.0f) {
             const float d[3] = {at[0] - g_jinWas[0], at[1] - g_jinWas[1], 0.0f};
             const float speed = std::sqrt(d[0] * d[0] + d[1] * d[1]) / dt;
-            if (g_jinKnown && speed < swing::kFastest) {
+            // While a pair of the game's holds Jin (his hit reaction, a block or a parry: his
+            // comp +0x10B0 is not -1), the game moves him, not the player: that is no run-up,
+            // and must not ask more of a cut (bout 106: knocked back at 425 cm/s by a
+            // spike-shieldman, the next cuts of 44 and 67 cm were judged flicks).
+            int pairState = -1;
+            uintptr_t jinComp = 0;
+            const bool held = Read(jin + 0x9C8, &jinComp, sizeof(jinComp)) && jinComp >= 0x10000 &&
+                              Read(jinComp + 0x10B0, &pairState, sizeof(pairState)) &&
+                              pairState != -1;
+            if (g_jinKnown && speed < swing::kFastest && !held) {
                 g_run += (speed - g_run) * (1.0f - std::exp(-dt / 0.15f));
             } else {
                 g_run = 0.0f;
