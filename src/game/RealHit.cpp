@@ -380,6 +380,18 @@ float Health(uintptr_t target) {
     return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
 }
 
+// Lowers his health to `to` (never raises it, never to 0: the game's own hit kills him).
+void LowerHealth(uintptr_t target, float to) {
+    const float now = Health(target);
+    if (!(to > 0.0f) || !(now > to)) {
+        return;
+    }
+    __try {
+        *reinterpret_cast<float*>(target + kHealth) = to;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 // His guard, as the game keeps it (Broken.h). All 0 if it cannot be read.
 broken::Guard GuardOf(uintptr_t target) {
     float fields[4] = {};
@@ -1569,7 +1581,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return false;
     }
     const bool counter = blockhit::CounterWindow();
-    const bool kills = !(g_before > plain);
+    // With damage_by_hit.txt a hard swing kills although the game's own attack would not
+    // (bout 64, 2026-12-03: two kills, no finisher). It still counts as a killing swing; his
+    // health is lowered to what the game's attack takes, just before X, so its X kills
+    // him with its finisher (below). If X is handed back, the player's own hit kills him.
+    const bool swingKills = !(g_before > hit.amount);
+    const bool kills = !(g_before > plain) || swingKills;
+    const bool lowerForX = swingKills && g_before > plain;
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
     const bool missed = Lately(g_missedTarget, g_missedAt, target, kMissedMs);
     const bool gameKills = kills && !guarding && !missed;
@@ -1618,6 +1636,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (chosen) {
         if (counter && !suffering) {
             blockhit::CounterUsed();
+        }
+        if (lowerForX && kind == gamemove::Kind::Finisher && !suffering) {
+            LowerHealth(target, plain * 0.5f);
+            Log("finisher: swing %u kills by its own damage (%.1f into %.2f health): his health "
+                "lowered to %.2f for the game's X",
+                g_swingNumber, hit.amount, g_before, Health(target));
         }
         // Ending his suffering has no hit of the player's to fall back on: he has no health.
         StartMove(kind, target, suffering ? nullptr : &hit, letGo);
