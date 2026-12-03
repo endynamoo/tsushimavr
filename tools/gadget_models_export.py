@@ -124,7 +124,10 @@ texconv = texture_manager.get_texconv_binary(None)
 index = sps_index(BITMAPS)
 print("GM: %d .sps files under %s; texconv %s" % (len(index), BITMAPS, texconv))
 decoded, missing = [], []
-for texture in sorted({t for ts in materials.values() for t in ts if wanted(t)}):
+# The bombs' own textures too: they have no mesh in the game (gadget_models.py BOMBS).
+BOMB_TEXTURES = ("fxt_gn_018_stickybomb.msac.d.0.sps", "fxt_gn_026_smokebomb.msac.d.0.sps")
+for texture in sorted({t for ts in materials.values() for t in ts if wanted(t)} |
+                      set(BOMB_TEXTURES)):
     sps = index.get(texture.lower())
     png = os.path.join(TEXTURES, texture[:-4] + ".png")
     why = "not found" if not sps else ("no texconv" if not texconv else decode(texconv, sps, png))

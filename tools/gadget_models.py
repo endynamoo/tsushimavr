@@ -76,7 +76,7 @@ from pathlib import Path
 
 import numpy as np
 
-GOURD, KUNAI, KUNAI_WORN = 0, 1, 4
+GOURD, KUNAI, STICKY, SMOKE, KUNAI_WORN = 0, 1, 2, 3, 4
 # A piece of cord or wood more than this past the gourd's widest is not on it (cm).
 LOOSE_CM = 1.0
 # And past its ends along it (the stopper stands above the neck).
@@ -315,7 +315,13 @@ def load_materials(folder):
     manifest = json.loads((Path(folder) / "materials.json").read_text())
     if manifest.get("missing"):
         print("textures not found (those parts keep a flat colour):", manifest["missing"])
-    return {name: Material(folder, textures) for name, textures in manifest["objects"].items()}
+    out = {name: Material(folder, textures) for name, textures in manifest["objects"].items()}
+    # The bombs' textures, when decoded there too (they belong to no exported object).
+    for name, _, _ in BOMBS.values():
+        png = Path(folder) / (name + ".png")
+        if png.exists():
+            out["__bomb__" + name] = Texture(png, True)
+    return out
 
 
 def islands(triangles):
@@ -691,12 +697,80 @@ def encode(levels):
     return bytes(out)
 
 
+# The bombs have no mesh in the game (the effects draw them), but their textures are there:
+# fxt_gn_018_stickybomb (a small atlas: dark tar above, a cloth wrap below) and
+# fxt_gn_026_smokebomb (blue-grey glaze above, brown clay below). They go on balls made here,
+# 3.3 cm across as the mod's own: the top and the bottom of the ball each on a rectangle of its
+# texture (u0, v0, u1, v1), round the ball along u.
+BOMBS = {
+    STICKY: ("fxt_gn_018_stickybomb.msac.d.0", (0.05, 0.05, 0.95, 0.60), (0.05, 0.62, 0.95, 0.90)),
+    SMOKE: ("fxt_gn_026_smokebomb.msac.d.0", (0.02, 0.02, 0.98, 0.48), (0.02, 0.52, 0.98, 0.98)),
+}
+BOMB_RADIUS = 3.3
+FUSE = (0.60, 0.48, 0.30)  # the sticky bomb's fuse, untextured
+
+
+def ball(radius, top, bottom, segments=24, rows=16):
+    """A ball's triangles as vertices of 11 floats (position, normal, UV, colour), its upper
+    half on `top` and its lower on `bottom` (UV rectangles), +Z up and its middle at 0."""
+    def corner(i, j):
+        a = 2.0 * np.pi * i / segments
+        b = np.pi * (j / rows - 0.5)  # -pi/2 at the bottom
+        n = np.array([np.cos(b) * np.cos(a), np.cos(b) * np.sin(a), np.sin(b)])
+        rect, t = (top, (j - rows / 2) / (rows / 2)) if j >= rows / 2 else (bottom, j / (rows / 2))
+        u = rect[0] + (rect[2] - rect[0]) * i / segments
+        v = rect[3] - (rect[3] - rect[1]) * t  # V runs down the texture
+        return [*(n * radius), *n, u, v, 1.0, 1.0, 1.0]
+    out = []
+    for j in range(rows):
+        for i in range(segments):
+            # Each band within one half, so no triangle spans both rectangles.
+            a, b = corner(i, j), corner(i + 1, j)
+            c, d = corner(i + 1, j + 1), corner(i, j + 1)
+            if j == rows // 2 - 1:  # the band below the middle ends on the bottom's edge
+                c = corner(i + 1, j + 1); d = corner(i, j + 1)
+                c[7] = d[7] = bottom[1]
+            out += [a, b, c, a, c, d]
+    return np.array(out, dtype=np.float32)
+
+
+def fuse():
+    """The sticky bomb's fuse: a short cord on top, untextured."""
+    out, seg = [], 8
+    for i in range(seg):
+        a0, a1 = 2 * np.pi * i / seg, 2 * np.pi * (i + 1) / seg
+        p = [(0.4 * np.cos(a), 0.4 * np.sin(a)) for a in (a0, a1)]
+        n = [(np.cos(a), np.sin(a), 0.0) for a in (a0, a1)]
+        lo, hi = 3.0, 4.8
+        q = [[p[0][0], p[0][1], lo, *n[0]], [p[1][0], p[1][1], lo, *n[1]],
+             [p[1][0], p[1][1], hi, *n[1]], [p[0][0], p[0][1], hi, *n[0]]]
+        for k in (0, 1, 2, 0, 2, 3):
+            out.append([*q[k], 0.0, 0.0, *FUSE])
+    return np.array(out, dtype=np.float32)
+
+
+def bombs(materials):
+    """The two bombs, each a ball on its own texture (when it was decoded), else nothing."""
+    out = {}
+    for shape_id, (name, top, bottom) in BOMBS.items():
+        if materials.get("__bomb__" + name) is None:
+            continue
+        parts = [(name, ball(BOMB_RADIUS, top, bottom))]
+        if shape_id == STICKY:
+            parts.append((None, fuse()))
+        out[shape_id] = parts
+        print(f"bomb {shape_id}: a ball on {name}")
+    return out
+
+
 def textured(shapes, materials):
     """Version 2's textures, and each shape's parts with its texture's index and its UVs moved
     onto it."""
     by_name = {}
-    for material in materials.values():
-        if material.base is not None:
+    for key, material in materials.items():
+        if key.startswith("__bomb__"):
+            by_name[key[len("__bomb__"):]] = material  # a Texture of its own
+        elif material.base is not None:
             by_name[material.base_name] = material.base
     names = []
     for parts in shapes.values():
@@ -752,6 +826,7 @@ def main():
     shapes = {GOURD: gourd(src / "hero_wandering_armor_bottle_lod0.obj", materials)}
     shapes[KUNAI], shapes[KUNAI_WORN] = kunai(src / "hero_ghost_throwing_dagger_lod0.obj",
                                               materials)
+    shapes.update(bombs(materials))
     if any(key is not None for parts in shapes.values() for key, _ in parts):
         print("textures:")
         textures, parts = textured(shapes, materials)
