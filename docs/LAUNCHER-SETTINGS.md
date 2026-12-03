@@ -212,3 +212,11 @@ The launcher's Graphics page changes the game's own graphics settings, as
 `tools/vr_graphics.ps1` does, and can put the player's own back. **The values of the
 game's upscaling quality (`UpscaleQuality`) are taken from the order of its menu, and
 were not checked in the game.**
+
+## Debug
+
+The Debug tab lists the diagnostics (`DebugSwitches()` in `LauncherCore.h`): each only
+logs, all are off by default, none is tested. Its presets (Combat bout, AI bout, Body bout,
+All debug off) set the whole list. What each logs, and how to read it:
+[docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md). A new diagnostic goes in `DebugSwitches()` and
+`tools/uninstall.ps1`; a new development switch in `DevSwitches()`.

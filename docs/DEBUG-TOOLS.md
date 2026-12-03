@@ -1,0 +1,245 @@
+# Debug tools
+
+How to run a debug bout, what to record, which script reads what came out, and what its
+lines mean. Everything here only logs or reads: no diagnostic changes how the game plays.
+
+| Tool | What it is for |
+|---|---|
+| The launcher's **Debug** tab | Every diagnostic switch, by group, with presets for a bout |
+| `tools/debug/bout_report.py` | One page on a bout's log: crashes, hits and misses, hand-overs, guards, attackers at once, arrows, frame rate, what was not ready |
+| `tools/debug/compare_bouts.py` | The same numbers for several bouts side by side (A/B tests) |
+| `tools/debug/crash_report.py` | What a crash dump (`tsushimavr_crash.dmp`) says, read as data |
+| `tools/debug/clip.py` | A clip (MP4, GIF, a sheet of 24 frames) of the video around a time of the log |
+| `tools/debug/exe_diff.py` | What changed between two builds of the game, and which of the mod's offsets are in it |
+| `tools/debug/selftest.py` | Checks the scripts (no game, dump or video needed) |
+
+Run the scripts with `python -I` from the repository's folder. They need Python 3.10 or
+newer; `pefile` and `capstone` for `--exe`/`--asi` and `exe_diff.py` (and `numpy` for
+`exe_diff.py`), and `ffmpeg`/`ffprobe` for `clip.py`. None uses the network.
+
+## A debug bout, step by step
+
+1. **Pick a preset** in the launcher's Debug tab (or tick the switches one by one), then
+   **Save** or **Play**. A preset sets the whole list: its switches on, the rest off.
+
+   | Preset | Switches | For |
+   |---|---|---|
+   | Combat bout | `hit_log`, `melee_tags`, `pair_trace`, `plan_probe`, `wave_trace`, `combat_trace`, `miss_mark`, `enemy_census`, `sync_marks` | Hits and misses, the enemies' guards and plans, the directors' waves |
+   | AI bout | `wave_trace`, `pair_trace`, `plan_probe`, `enemy_census`, `sync_marks` | What the enemies are told and do: waves, plans, pairs, who is near |
+   | Body bout | `record_states`, `combat_trace`, `jin_states`, `pose_trace`, `sync_marks` | Who has Jin's body, his states, the pose's latency |
+   | All debug off | none | A player's setup |
+
+   `pose_latency.txt` is not in the Body bout: it is a delay to try (frames between the
+   camera update and its Present), not a log, and empty it is 0. `pose_trace.txt` is the
+   measurement: 20 s of camera updates and presents in `pose_trace.bin`
+   (`tools/analyze_pose_trace.py`).
+
+   `plan_probe.txt` writes thousands of lines; leave it out of a long bout unless the plans
+   are the question. `standoff_probe.txt`, `audio_probe.txt` and `draw_trace.txt` are read
+   when the game starts: set them before Play.
+
+2. **Start the recording, then mark its start.** With `sync_marks.txt` on, the mod logs
+   every switch file that comes or goes in the game folder. Make `recording.txt` there the
+   moment the recording starts (the recording script does it in the same command), and
+   delete it when it stops. The log then has `mark: switch recording.txt appeared`, and the
+   scripts take that as the video's first frame (`--start auto`). Without it, give a moment
+   seen in both, as `--start LOG=VIDEO` (`12:18:23.205=10:45.1`).
+
+3. **Play the bout.** For a combat bout: fight a group, block and parry, let a few attack at
+   once, try a finisher. **Press L3 right after any swing that should have hit**
+   (`miss_mark.txt`): the mod writes the last 1.5 s of the blade and a verdict. A press
+   while riding is not a mark (the reins press L3 too). Not more than one a second.
+
+4. **Keep the log and the video.** Copy `tsushimavr.log` (the game folder; the older starts
+   are `tsushimavr.1.log` and on) as `boutNN_log.txt` next to `boutNN.mp4`, and
+   `tsushimavr_crash.dmp` if the game crashed.
+
+5. **Read it:**
+
+   ```
+   python -I tools/debug/bout_report.py boutNN_log.txt --video boutNN.mp4 -o boutNN.md
+   python -I tools/debug/crash_report.py tsushimavr_crash.dmp --exe GhostOfTsushima.exe --asi tsushimavr.asi
+   python -I tools/debug/clip.py boutNN.mp4 --at 12:18:23.205 --start auto --log boutNN_log.txt --gif --bright
+   python -I tools/debug/compare_bouts.py bout91_log.txt bout92_log.txt --per-minute
+   ```
+
+   `--exe` and `--asi` must be the builds that ran (the dump names both, with their
+   timestamps; the report says when the one given is another build). The game's builds are
+   kept in `build/gamebuilds/`.
+
+## The Debug tab
+
+Every diagnostic the mod reads, off by default, never in the tested settings. Safe mode
+sets them aside with the other extras. The list is `DebugSwitches()` in
+`src/launcher/LauncherCore.h`; `launcher_selftest` checks that the mod reads each one and
+that `tools/uninstall.ps1` removes it.
+
+| Group | Switch | What it logs |
+|---|---|---|
+| Combat | `hit_log.txt` | Every hit that reaches a person or Jin: its flags and amounts (snapshots in `hit_snaps.bin`) |
+| | `melee_tags.txt` | The reaction tags of the game's melee hits, the last foe's tags, and where each holds the other |
+| | `pair_trace.txt` | How an enemy's move makes its target guard: move states, plans and pair rows |
+| | `plan_probe.txt` | Every plan the game weighs for Jin (X, Y, abilities) with its rows |
+| | `combat_trace.txt` | The combat arbiter's decisions (`CombatArbiter`, from the arbiter branch) |
+| | `record_states.txt` | Jin and his last foe 20 times a second to `state_snaps.bin`; block points and moves in the log |
+| | `gadget_probe.txt` | Jin's quick-fire tool, his ammo counts, and every ammo launched near him |
+| | `standoff_probe.txt` | Standoff states, and Y and D-pad up as they go up (read at start) |
+| Enemy AI and directors | `wave_trace.txt` | The enemy directors' waves twice a second: each member's role and order |
+| | `enemy_census.txt` | Every second: the enemies near Jin (below) |
+| | `enemy_scan.txt` | One search of memory for characters near the view (used up; `enemy_scan_<tick>.txt`) |
+| Body, hand-overs and IK | `jin_states.txt` | Jin's states as they change: who has his body (below) |
+| | `pose_trace.txt` | 20 s of camera updates and presents to `pose_trace.bin` (used up) |
+| | `rig_scan.txt` | Searches once a second for camera and rig objects near the head |
+| | `bone_parent_probe.txt` | The bone parents of each new pose job |
+| Input and markers | `sync_marks.txt` | `mark: N` every second, and each switch file that comes or goes (below) |
+| | `miss_mark.txt` | L3 after a swing that should have hit (below) |
+| Rendering, audio and crashes | `draw_trace.txt` | The draw calls of a few frames to `draw_trace_<n>.log`, when the file is saved again in the game (read at start) |
+| | `dred.txt` | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash |
+| | `debug_overlay.txt` | The body's debug lines over the view in the headset |
+| | `audio_probe.txt` | The game's audio listener and the sounds around it, once a second (read at start) |
+
+### The newer probes (`src/debug/DebugTools.cpp`)
+
+They read the game only, from a thread of their own ("TsushimaVR debug probes" in a dump),
+and every line is capped per start. The enemies they see come from the directors' waves,
+Jin's ring of incoming attacks, his attack target and his pair partner: those in a fight
+with him (`MoreAttackers.cpp` hands them the directors).
+
+**`sync_marks.txt`**
+
+```
+mark: 0 (sync marks start; 41 switch files now: anchors.txt, ...)
+mark: 12 (frame 31544, 71 presented in the last second)
+mark: switch recording.txt appeared (after mark 12)
+```
+
+The first line lists the switch files of the bout. The frames presented in a second are
+the game's own frame rate.
+
+**`enemy_census.txt`**
+
+```
+census: 4 enemies (nearest 2.1 m, 2 within 4 m), attacking 2 (told 3/4), incoming at Jin 3 (1 waiting),
+        in a pair with Jin 0, downed 0, archers 1; most attacking at once in the last second 3
+census:   2A3456 Spearman hp 120/120 guard 50 life 0 move 5 pair -1 role 0 order 4 2.0 m INCOMING ATTACKING
+census:   2A3456 gone (dead, too far, or out of the fight)
+```
+
+`role` is the wave's (0 attack, 2 wait, 3 shoot); `order` what the wave tells him (3 attack,
+4 attacking, 2 close in, 1 hold back, 0 nothing); `move` his move state (comp `+0x500`);
+`pair` his pair state (comp `+0x10B0`, -1 none) and `WITH JIN` when Jin is his partner;
+`guard` his block points; `life` 0 alive, 2 downed, 3 dead. A row is written when it
+changes (the distance in half metres) or every 10 s; the count line when it changes or
+every 5 s. "Most attacking at once" is sampled ten times a second.
+
+**`jin_states.txt`**
+
+```
+jin: move -1, pair 2 (partner 2A3456), life 0, hp 157/200, action 1769, on foot moving at 0.4 m/s,
+     target 2A3456, incoming 2; HELD in the pair of 2A3456 (Shieldman, pair state 2): the game moves him
+```
+
+A line when his move, pair, partner, life, horse, or the enemy whose pair holds him
+changes. "HELD in the pair of" is what hands his body to the game (`fake_guard.txt`'s
+pairs, commit 062bbb0). For a fight on the horse: `ON THE HORSE ... riding at N m/s`.
+
+**`miss_mark.txt`** (needs the five lines in `RealHit.cpp`, below)
+
+```
+miss mark 3: L3 at 12:34:56.789; the last 1.5 s: 92 blade images, 1 swing(s) (41 to 41), 14 with rays,
+             0 hit(s); fastest tip 1450 cm/s 0.42 s before; nearest enemy 1.9 m (2A3456 Spearman) 0.40 s before
+miss mark 3:   -0.42 s swing 41 tip 1450 cm/s, run 0, tip (x y z) hilt (x y z), nearest 1.9 m, 6 rays, nothing
+miss mark 3: verdict: the blade never came near an enemy: the nearest was 1.9 m from the tip ...
+```
+
+The image lines are each swing's start, every image with a hit or a refusal, the fastest
+and the nearest, and one in 150 ms of the rest. The nearest enemy is measured flat, from
+the tip to his feet. The verdicts:
+
+| Verdict | Means |
+|---|---|
+| no swing images | `real_hits.txt` off, no katana in his hand, or `RealHit.cpp` does not feed the ring yet |
+| a hit WAS made | there was a hit in the window: look at it in the log (blocked, no damage?) |
+| a hit was REFUSED: *why* | the blade met him, and the rule named refused it (only a flick, Jin guarded just now, no health, ...) |
+| no swing started | the tip never reached 300 cm/s |
+| cast no rays | the swing was spent, or the blade jumped |
+| no enemy was known near | none in the census's sources (no wave yet) |
+| never came near an enemy | the tip was more than 1.5 m (flat) from every enemy |
+| the tip was at most N cm/s | near enough, too slow for a cut (550 cm/s where it meets) |
+| its rays met nothing | near and fast: a ray or body-part miss, the one to look at in the video |
+
+`bout_report.py` lists each mark with the refusals and guard lines of its 1.5 s.
+
+#### The lines `RealHit.cpp` needs (they come with the combat arbiter's merge)
+
+`miss_mark.txt` is fed by `realhit::Update`. With `#include "debug/DebugTools.h"` at the top:
+
+1. In `Why()`, first line: `debugtools::SwingRefused(why, target);`
+2. In `Meet()`, in the "only a flick/poke" branch, before `return false;`:
+   `debugtools::SwingRefused(g_swing.thrust() ? "only a poke" : "only a flick", target);`
+3. In `Update()`, after the stereo-pair `return` (`if (g_lastKnown && most < 0.001f)`) and before
+   the ray test: `debugtools::SwingImage(world[0], world[swing::kPoints - 1], g_swing.speed(swing::kPoints - 1), g_swing.active(), g_swing.spent(), g_swing.number(), g_run);`
+4. After the `for` loop over the rays: `debugtools::SwingRays(count, hit);`
+
+Each returns at once while `miss_mark.txt` is off.
+
+### Not on the Debug tab
+
+- **Development switches** (`DevSwitches()` in `LauncherCore.h`): experiments and knobs that
+  change how the game plays: the `camera_*`, `stereo_ipd`/`stereo_toe`, `proj_*`, `first_person*`
+  and `proxy_*` files, `react_*`, `pair_react`, `aim_target`, `guard_break`, `guard_react`,
+  `guard_window_block`, `hit_kind`, `hit_tag`, `parry_timing`, `parry_swing`, `pose_latency`,
+  `pose_test`, `body_test`, `body_yaw`, `neck_offset`, `ride_camera`, `ride_steer`,
+  `horse_call`, `horse_gaze_steer`, `riding_hide`, `no_horse_*`, `no_pair_hold`, `no_square`,
+  `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`, `dxbc_shaders`,
+  `enemy_guards`, `finisher_old_feel`, `focus_game`, `hand_mount*`, `legacy_camera_hooks`,
+  `recenter`, `training_mode`, `unsupported_build`, `view_patch`. `launcher_selftest` fails
+  if the mod reads a switch that is in none of the three lists (settings, Debug, development).
+- **Triggers** for the tools: `scan.trigger` (one memory scan), `hw.trigger`, `hw.stop` and
+  `guard.trigger` (hardware and page-guard watches, [HW-WATCH.md](HW-WATCH.md)). They hold
+  addresses, so they are made by the tools, not the launcher.
+- `combat_records.txt`, `block_records.txt` and `pad_cmd.txt` are still removed by the
+  uninstaller, but no code reads them any more.
+
+## What the reports say
+
+**`bout_report.py`** (Markdown, one page):
+
+- **Crashes**: the exception, each stack frame named (with `--exe`: its function's start;
+  then a name from `Signatures.h`, the port table, the comments in `src/` or `RE-NOTES.md`,
+  or the nearest known name below), the registers, and the last lines before it.
+- **Swings, hits and misses**: the swings (the highest swing number), real hits and their
+  speed, why a blade that met someone did not hit, L3 presses and miss marks.
+- **The enemies' answers**: fake attacks and their outcomes, paired reactions started.
+- **Hand-overs of Jin's body**: each `finisher: START`/`END` span (finishers, counters, and
+  the pairs that hold him), rolls, and how the game's moves ended.
+- **Guards, blocks and parries**, **Evades**.
+- **Attackers at once**: from `wave_trace.txt` (members told 3 or 4, all directors
+  together), from the census, and the most in each 10 s.
+- **Arrows at Jin**: how many, hit, missed or deflected, the time between them, how many
+  flew at once.
+- **Deaths, drops, bow and gadgets, frame rate, buttons**, and each kind of "NOT ready",
+  "not as expected" or "FAILED" line once.
+
+With `--video`, each time also has the video's time `(v MM:SS.s)` for `clip.py`.
+
+**`crash_report.py`**: the exception and the faulting module and offset, named; the
+faulting thread's name and the values on its stack that point into modules (candidate
+return addresses, from its stack pointer up); the threads with the mod on their stack;
+the GPU drivers, overlays, XR runtimes, Streamline, the ASI loader and their versions; how
+long the process had run. (A tester's stack overflow in `nvgpucomp64.dll` a few seconds
+after the start was NVIDIA's shader compiler on the mod's DXBC shaders: the mod now hands
+the driver DXIL, and `dxbc_shaders.txt` brings DXBC back.)
+
+**`clip.py`**: `<name>.mp4` (1920 wide, under 9.5 MB for Discord), with `--gif` a GIF (640
+wide, the highest frame rate that fits), and `<name>-sheet.png`, 24 frames with the moment
+boxed in red, for a quick look. `--bright` is the curve of the clips of 2026-12-03. It also
+counts the frames the recording repeated (a stutter in the recording, not the game).
+
+**`compare_bouts.py`**: a table, a column a bout; `--per-minute` for bouts of different
+lengths.
+
+**`exe_diff.py`** (after a game update): the regions of code that changed or are new, named
+by their text, the places where code moved, and the mod's known offsets in changed code (run
+it with the build the mod supports as the old one). `--detail OLD:NEW` diffs two functions.
+Then `tools/port_offsets.py` maps the offsets ([SIGNATURES.md](SIGNATURES.md)).

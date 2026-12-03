@@ -304,7 +304,9 @@ second, with no restart. Delete a file to return to the default.
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
 
-Other trigger files in the source are diagnostics.
+Other trigger files in the source are diagnostics: the launcher's Debug tab lists them, and
+[docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md) says how to run a debug bout and read its log, crash
+dump and video with `tools/debug/`.
 The launcher, `TsushimaVR.exe`, changes the settings in this table, and those in
 [docs/LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md).
 
@@ -385,6 +387,8 @@ sending a PR. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Proxy body plan](PROXY-BODY-PLAN.md) / [IK body design](IK-BODY-DESIGN.md)
 - [Research](RESEARCH.md) — game facts, reference projects, licenses
 - [RE notes](RE-NOTES.md) — signatures, offsets, structures (per game build)
+- [Debug tools](DEBUG-TOOLS.md) — the launcher's Debug tab, a debug bout step by step, and
+  the scripts that read its log, crash dump and video (`tools/debug/`)
 - [Builds](BUILDS.md) — pinned game builds and compatibility
 - [Signatures](SIGNATURES.md) / [Pointer chains](POINTER-CHAINS.md) — finding every
   offset again after a game update

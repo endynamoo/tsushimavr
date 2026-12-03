@@ -405,6 +405,8 @@ struct Switch {
 };
 
 void Loop() {
+    // Named, so that a crash dump says whose thread it is (tools/debug/crash_report.py).
+    SetThreadDescription(GetCurrentThread(), L"TsushimaVR debug probes");
     const Switch switches[] = {
         {L"sync_marks.txt", &g_marksOn,
          "a mark every second, and every switch file that comes or goes"},
