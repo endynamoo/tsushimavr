@@ -325,6 +325,65 @@ def metrics(log):
                 m['evades']['asked to evade'] += 1
             elif 'never played' in l.text:
                 m['evades']['stored evade never played'] += 1
+    # Why evades did not play (EnemyDodge.cpp WhyText), by reason.
+    m['evade_why'] = collections.Counter()
+    for l in L:
+        if l.sub == 'dodge':
+            mm = re.search(r'did not evade in \d+ ms \(\d+ update\(s\) of his node\): ([^;]+);.*evade set (\w+)',
+                           l.text)
+            if mm:
+                m['evade_why'][f'{mm.group(1)}, evade set {mm.group(2)}'] += 1
+
+    # The deflect at contact (fakeattack::DeflectAtContact): started, or no pair planned, with the
+    # katana's current ability the evaluator saw just before (bouts 95 to 98: the plan was refused
+    # every time it was not the combat stance B268C4A0500EBF05).
+    m['deflects'] = collections.Counter()
+    ability = None
+    for l in L:
+        if l.sub != 'fake attack':
+            continue
+        mm = re.match(r"pair: evaluated with the katana's current ability ([0-9A-F]{16})", l.text)
+        if mm:
+            ability = (l.ms, mm.group(1))
+        elif l.text.startswith('deflect: the blade met'):
+            seen = ability[1] if ability and l.ms - ability[0] <= 50 else 'not logged'
+            result = 'started' if 'STARTED' in l.text else 'no pair planned' if 'planned no pair' in l.text else 'other'
+            m['deflects'][f'{result} (the katana\'s current ability {seen})'] += 1
+
+    # Help after a hit (the owner's group flow: "if I attack one guy and he is hit, another enemy
+    # should be trying to help them by hitting me"): after each VR hit on an enemy, how long until
+    # ANOTHER enemy's attack at Jin starts (a ring entry or a move at Jin), within kHelpMs.
+    help_ms = 3000
+    hits, attacks = [], []
+    for l in L:
+        if l.sub == 'real hit':
+            mm = re.match(r'swing \d+ id \d+ target ([0-9A-F]+)', l.text)
+            if mm and not (hits and hits[-1][1] == mm.group(1) and l.ms - hits[-1][0] < 300):
+                hits.append((l.ms, mm.group(1)))
+        elif (l.sub == 'ring' and re.match(r'enemy ([0-9A-F]+) attacks JIN', l.text)) or \
+                (l.sub == 'move' and re.match(r'enemy ([0-9A-F]+) starts move key \S+ at JIN', l.text)):
+            who = l.text.split()[1]
+            # One attack is logged several times (the ring, the move): one a second for each enemy.
+            if not any(w == who[-6:] and l.ms - t < 1000 for t, w in attacks[-8:]):
+                attacks.append((l.ms, who[-6:]))
+    m['help_after_hit'] = []
+    for t, foe in hits:
+        later = [a - t for a, who in attacks if 0 <= a - t <= help_ms and who != foe[-6:]]
+        m['help_after_hit'].append(min(later) if later else None)
+    m['enemy_attack_gaps'] = [b[0] - a[0] for a, b in zip(attacks, attacks[1:]) if b[0] - a[0] < 10000]
+
+    # The pace while the game had his body (CombatPace.h): a second with more stretched steps
+    # than free ones stretched the game's own (bouts 95, 96); "a pair moved him in N" is new.
+    m['pace_over'] = []
+    m['pace_paired'] = 0
+    for l in L:
+        if l.sub == 'pace':
+            free = _num(l.text, r'on foot in (\d+)', cast=int)
+            stretched = _num(l.text, r'stretched in (\d+)', cast=int)
+            if free is not None and stretched is not None and stretched > free:
+                m['pace_over'].append((l.ms, stretched - free))
+            paired = _num(l.text, r'a pair moved him in (\d+)', cast=int)
+            m['pace_paired'] += paired or 0
 
     # Attackers at once: the wave trace (each director's members told 3 or 4), the census, and
     # the waves the mod widened.

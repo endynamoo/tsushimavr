@@ -212,13 +212,19 @@ Each returns at once while `miss_mark.txt` is off.
   speed, why a blade that met someone did not hit, L3 presses and miss marks.
 - **The enemies' answers**: fake attacks and their outcomes, paired reactions started.
 - **Hand-overs of Jin's body**: each `finisher: START`/`END` span (finishers, counters, and
-  the pairs that hold him), rolls, and how the game's moves ended.
+  the pairs that hold him), rolls, and how the game's moves ended. The pace in hand-overs:
+  the seconds with more stretched steps than free ones (the game's own steps stretched, as in
+  bouts 95 and 96), and the steps a pair moved him in, left as the game's (`CombatPace.h`).
 - **Guards, blocks and parries**: each kind of block and parry; how long before the blades
-  met LB went down (in the attack's window, or before it); and for VR swings, what the game
-  chose (Damage, Blocked, ...) with the enemy's guard window open or closed. **Evades**: asked,
-  evaded, did not.
+  met LB went down (in the attack's window, or before it); for VR swings, what the game
+  chose (Damage, Blocked, ...) with the enemy's guard window open or closed; and the blade
+  meeting an open guard: the deflect started, or no pair planned, with the katana's current
+  ability the evaluator saw (bouts 95 to 98: refused every time it was not the combat stance
+  `B268C4A0500EBF05`). **Evades**: asked, evaded, did not, and why not.
 - **Attackers at once**: from `wave_trace.txt` (members told 3 or 4, all directors
-  together), from the census, and the most in each 10 s.
+  together), from the census, and the most in each 10 s. After a VR hit on an enemy, whether
+  another enemy's attack at Jin started within 3 s (the owner's group flow: the hit one
+  guards, a buddy attacks), and the time between enemy attacks at Jin.
 - **Arrows at Jin**: how many, hit, missed or deflected, the time between them, how many
   flew at once.
 - **Deaths, drops, bow and gadgets, frame rate, buttons**, and each kind of "NOT ready",

@@ -141,6 +141,54 @@ def test_log():
     check('compare: a minute', dict(compare_bouts.rows(m, True))['real hits'] == f'{1 / (11900 / 60000):.2f}')
 
 
+# Lines of bouts 95 and 96 (2026-12-03), shortened: the deflect at contact, help after a hit, the
+# pace in a hand-over, and an evade's reason.
+GUARDING = r"""TsushimaVR probe
+started 2026-12-03 14:38:40
+------------------------------------------------------------
+[14:38:42.211] fake attack: pair: evaluated with the katana's current ability B268C4A0500EBF05
+[14:38:42.212] fake attack: deflect: the blade met 5C5B946E000 in his open guard: his paired deflect STARTED, the contact is his block
+[14:38:45.777] fake attack: pair: evaluated with the katana's current ability 4F37F6D4C369785B, shown to the game as the combat stance B268C4A0500EBF05
+[14:38:45.777] fake attack: deflect: the blade met 5C5B946E000 in his open guard: the game planned no pair for him: the contact is as before
+[14:38:46.000] real hit: swing 28 id 3 target 5C5B946E000 (126.25 health) point 5 at 2500 cm/s, amount 25, cut (100 cm swept, 40 by the hand, 0 forward, 10 deep)
+[14:38:46.100] real hit: swing 28 id 3 target 5C5B946E000 (100.00 health) point 6 at 2400 cm/s, amount 25, cut (100 cm swept, 40 by the hand, 0 forward, 10 deep)
+[14:38:46.285] ring: enemy 5C5B9455000 attacks JIN 5C5B38C3000: weapon 1 key 2 ability 3 (outcome -1, key 4), ring 5
+[14:38:46.300] move: enemy 5C5B9455000 starts move key 790CCCB07CE20218 at JIN 5C5B38C3000 (weapon 1, clip 2)
+[14:38:47.000] ring: enemy 5C5B946E000 attacks JIN 5C5B38C3000: weapon 1 key 2 ability 3 (outcome -1, key 4), ring 5
+[14:38:49.000] real hit: swing 39 id 4 target 5C5B9482000 (80.00 health) point 5 at 2500 cm/s, amount 25, cut (100 cm swept, 40 by the hand, 0 forward, 10 deep)
+[14:38:49.534] pace: 140 updates (0 twice in a frame); fight flag in 0 (byte 10), enemy near in 140, on foot in 86, stick in 136 (0.94 on average); the game 113 cm/s (0 standing, 0 fast), stretched in 140, up to 3.0 times; so 300 cm/s
+[14:38:50.534] pace: 133 updates (0 twice in a frame); fight flag in 0 (byte 10), enemy near in 133, on foot in 91, stick in 133 (0.99 on average); the game 184 cm/s (0 standing, 0 fast), stretched in 80, up to 2.9 times; so 400 cm/s; a pair moved him in 42 (left as the game's)
+[14:38:51.000] dodge: 5C5B9455000 did not evade in 300 ms (17 update(s) of his node): his node had no reactions at all (its list was empty); 0 reaction(s), 0 rule(s) of type 1, 0 direction(s) tried; evade set none
+"""
+
+
+def test_guarding():
+    log = botlog.Log(path='guarding.log', text=GUARDING)
+    m = botlog.metrics(log)
+    check('guarding: deflects by ability',
+          m['deflects'].get("started (the katana's current ability B268C4A0500EBF05)") == 1 and
+          m['deflects'].get("no pair planned (the katana's current ability 4F37F6D4C369785B)") == 1)
+    check('guarding: one swing\'s two hits on one enemy are one hit', len(m['help_after_hit']) == 2)
+    check('guarding: another enemy helped 285 ms after the hit, the hit one does not count',
+          m['help_after_hit'] == [285, None])
+    check('guarding: the ring and the move of one attack are one', m['enemy_attack_gaps'] == [715])
+    check('guarding: the pace stretched the game\'s steps in one second', m['pace_over'] == [(log.lines[10].ms, 54)])
+    check('guarding: steps a pair moved him in', m['pace_paired'] == 42)
+    check('guarding: why an evade did not play',
+          m['evade_why'].get('his node had no reactions at all (its list was empty), evade set none') == 1 and
+          m['evades'].get('did not evade') == 1)
+    args = argparse.Namespace(start=None, video=None, exe=None, asi=None)
+    text = bout_report.report(log, args)
+    for part in ('another enemy\'s attack at Jin started within 3 s after **1 of 2** hits',
+                 'The blade met an open guard (the deflect at contact)',
+                 'The pace while the game had his body: 1 second(s)', 'Why not: his node had no reactions'):
+        check('guarding report: ' + part, part in text)
+    rows = dict(compare_bouts.rows(m, False))
+    check('guarding compare', rows['VR hits answered by another attack within 3 s'] == '1 of 2' and
+          rows['deflects at contact started'] == '1' and rows['open guard met, no pair planned'] == '1' and
+          rows["pace: seconds that stretched the game's steps"] == '1')
+
+
 def test_names():
     names = botlog.Names()
     check('names: loaded', len(names.points) > 100)
@@ -285,6 +333,7 @@ def test_exe_diff():
 def main():
     test_clock()
     test_log()
+    test_guarding()
     test_names()
     test_minidump()
     test_clip()

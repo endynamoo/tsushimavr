@@ -152,6 +152,12 @@ def report(log, args):
         w('')
         w(botlog.md_table(m['arbiter'].most_common(12), ['line', 'times']))
         w('')
+    if m['pace_over'] or m['pace_paired']:
+        over = m['pace_over']
+        w(f'- The pace while the game had his body: {len(over)} second(s) with more stretched steps than '
+          f'free ones ({sum(n for _, n in over)} more in all; the game\'s own steps stretched'
+          f'{": " + ", ".join(botlog.clock(t)[:8] + v.at(t) for t, _ in over[:10]) if over else ""}); '
+          f'steps a pair moved him in, left as the game\'s: {m["pace_paired"]}')
     w('')
 
     # Guards and blocks
@@ -176,6 +182,10 @@ def report(log, args):
         w('')
         w("- What the game chose for VR swings, and the enemy's guard window then: " +
           ', '.join(f'{k}: {c}' for k, c in m['guard_windows'].most_common()))
+    if m['deflects']:
+        w('')
+        w('- The blade met an open guard (the deflect at contact): ' +
+          ', '.join(f'{k}: {c}' for k, c in m['deflects'].most_common()))
     interesting =[(k, c) for k, c in m['guard'].most_common() if 'ready' not in k and 'watching for' not in k]
     if interesting:
         w('')
@@ -187,6 +197,9 @@ def report(log, args):
     # Evades
     w('## Evades')
     w(', '.join(f'{k}: {c}' for k, c in m['evades'].most_common()) or 'None logged.')
+    if m['evade_why']:
+        w('')
+        w('- Why not: ' + ', '.join(f'{k}: {c}' for k, c in m['evade_why'].most_common()))
     w('')
 
     # Attackers at once
@@ -208,6 +221,17 @@ def report(log, args):
         if busy:
             line = ', '.join(f'{botlog.clock(k * 10000)[:8]}{v.at(k * 10000)} {n}' for k, n in busy[:40])
             w(f'- The most at once in each 10 s that had any: {line}' + (' ...' if len(busy) > 40 else ''))
+    helped = m['help_after_hit']
+    if helped:
+        soon = sorted(x for x in helped if x is not None)
+        w(f'- After a VR hit on an enemy, another enemy\'s attack at Jin started within 3 s after '
+          f'**{len(soon)} of {len(helped)}** hits' +
+          (f' (median {statistics.median(soon):.0f} ms, within 1 s {sum(1 for x in soon if x <= 1000)})'
+           if soon else ''))
+    gaps = m['enemy_attack_gaps']
+    if gaps:
+        w(f'- Time between enemy attacks at Jin (under 10 s): median {statistics.median(gaps):.0f} ms, '
+          f'under 1 s {sum(1 for g in gaps if g < 1000)} of {len(gaps)}')
     w('')
 
     # Arrows
