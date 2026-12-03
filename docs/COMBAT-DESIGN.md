@@ -198,6 +198,14 @@ Design rules:
 - Unlock pacing follows the story: Stone from the start; Water after the first shield
   encounter; Wind after the spear duel; Moon after the brute; Ghost tools throughout.
 
+**The game's own pairs (bout 95).** A block of an enemy's attack with LB (or a parry) is the
+game's own pair on Jin, with Jin the defender: it pulled his body while the player's arms held
+the sword, and the owner saw his hands mangled ("surrender it to the animation more"). The
+arbiter now follows it as it follows ours (`fakeattack::GamePairOnJin`: Jin's comp +0x10B0
+not -1, the partner attacking Jin with outcome 9 or 10 on his weapon): the game has the body
+with the same let-go, limit and break-out, but we never end it (the game ends it, after 0.4 to
+0.55 s in bout 95). A hit on Jin (outcome 0) stays the player's.
+
 ### 3.1 Style switching
 
 - Hold grip + rotate the blade to a named pose (up = Wind, down = Moon, left = Water,

@@ -23,6 +23,7 @@ SwingRecord g_record;
 AnnounceGate g_announce;
 LARGE_INTEGER g_handQpc{};
 uint64_t g_followedHold = 0;  // the hold whose start was logged
+bool g_followedOurs = false;   // that hold is a pair of ours (else the game's own on Jin)
 
 // For any thread.
 std::atomic<int> g_owner{static_cast<int>(Owner::Player)};
@@ -122,7 +123,15 @@ void Update() {
         handTick != 0 && now - handTick <= 100 && xr::HandPose(1, position, orientation);
     HeldPair pair;
     fakeattack::PairView view;
+    bool ours = false;
     if (fakeattack::HeldPair(&view)) {
+        ours = true;
+        pair.holds = true;
+        pair.outcome = view.outcome;
+        pair.startMs = view.startMs;
+    } else if (fakeattack::GamePairOnJin(&view)) {
+        // The game's own block or parry of an enemy's attack (bout 95): the same rules, but
+        // never ended by us (the game ends it); a break-out or the limit gives the body back.
         pair.holds = true;
         pair.outcome = view.outcome;
         pair.startMs = view.startMs;
@@ -148,6 +157,7 @@ void Update() {
             g_followedHold = g_body.holdStart();
             holdBegan = true;
             holdOutcome = pair.outcome;
+            g_followedOurs = ours;
         }
         Follow(step, now);
         write = TakeLine(now, false, line, sizeof(line));
@@ -162,13 +172,14 @@ void Update() {
         g_brokeOutMs.store(now, std::memory_order_relaxed);
     }
     if (holdBegan) {
-        Log("combat: body: a pair of ours (%d %s) holds Jin: %s for at most %llu ms",
+        Log("combat: body: %s (%d %s) holds Jin: %s for at most %llu ms",
+            g_followedOurs ? "a pair of ours" : "the game's own pair (an enemy's attack at him)",
             holdOutcome, OutcomeName(holdOutcome),
             GivesBody(holdOutcome) ? "the game has his body" : "his body stays the player's",
             static_cast<unsigned long long>(kPairHoldMs));
     }
     int endedPairs = 0;
-    if (step.endPair) {
+    if (step.endPair && g_followedOurs) {
         endedPairs = fakeattack::EndHeldPairs();
     }
     if (step.ended != PairEnd::None) {
@@ -176,7 +187,10 @@ void Update() {
             "starts for %llu ms",
             step.outcome, OutcomeName(step.outcome), static_cast<unsigned long long>(step.heldMs),
             PairEndName(step.ended),
-            step.endPair ? (endedPairs > 0 ? ", ended by us" : ", ending it FAILED") : "",
+            !step.endPair       ? ""
+            : !g_followedOurs   ? ", the game's own: left to end itself"
+            : endedPairs > 0    ? ", ended by us"
+                                : ", ending it FAILED",
             step.gave ? "the player has his body again" : "the player had his body",
             static_cast<unsigned long long>(kPairCooldownMs));
     }

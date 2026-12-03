@@ -1880,6 +1880,44 @@ int EndHeldPairs() {
 
 bool PairHoldsJin() { return HeldPair(nullptr); }
 
+bool GamePairOnJin(PairView* out) {
+    static uintptr_t s_foe = 0;
+    static uint64_t s_start = 0;
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    uintptr_t jinComp = 0, foe = 0, foeComp = 0, spec = 0, target = 0, weapon = 0, outcome = 0;
+    int pairState = -1, moveState = -1, kind = -1, result = -99;
+    const bool paired = jin && ReadValue(jin + kComp, &jinComp) && jinComp >= 0x10000 &&
+                        ReadValue(jinComp + 0x10B0, &pairState) && pairState != -1 &&
+                        ReadValue(jinComp + 0x10B8, &foe) && foe && foe != jin;
+    if (!paired) {
+        s_foe = 0;
+        s_start = 0;
+        return false;
+    }
+    if (foe != s_foe || s_start == 0) {
+        s_foe = foe;
+        s_start = GetTickCount64();
+    }
+    // He attacks Jin: his move runs (0 to 5, not 3), and his spec's target is Jin.
+    const bool attacks = ReadValue(foe + kComp, &foeComp) && foeComp >= 0x10000 &&
+                         ReadValue(foeComp + 0x500, &moveState) && moveState >= 0 &&
+                         moveState <= 5 && moveState != 3 && ReadValue(foeComp + 0x510, &spec) &&
+                         spec >= 0x10000 && ReadValue(spec + 0x30, &kind) &&
+                         (kind == 0 || kind == 1 || kind == 7) && ReadValue(spec + 0x38, &target) &&
+                         target == jin;
+    if (!attacks || !ReadValue(foeComp + 0x570, &weapon) || weapon < 0x10000 ||
+        !ReadValue(weapon + 0x678, &outcome) || outcome < 0x10000 ||
+        !ReadValue(outcome + 0x28, &result) || (result != 9 && result != 10)) {
+        return false;
+    }
+    if (out) {
+        out->foe = foe;
+        out->startMs = s_start;
+        out->outcome = result;
+    }
+    return true;
+}
+
 void ExpectEndSuffering(uint64_t untilTick) {
     g_endSufferingResult.store(0, std::memory_order_relaxed);
     g_endSufferingUntil.store(untilTick, std::memory_order_relaxed);

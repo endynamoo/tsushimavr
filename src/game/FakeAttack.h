@@ -93,5 +93,12 @@ bool HeldPair(PairView* out);
 // kPairMs (SetPairState(his comp, -1)), so the game stops pulling Jin. Their slots are kept
 // (what each foe met still goes to fake_events.txt). Returns how many were ended.
 int EndHeldPairs();
+// The game thread: the game's OWN pair on Jin in which he is the defender: an enemy's attack at
+// him that the game made a block (9) or a parry (10), whose paired move pulls Jin (bout 95:
+// LB's block of a spearman's thrust, 0.4 to 0.55 s). Jin's comp +0x10B0 not -1, its partner
+// (+0x10B8) attacking him (move state 0..5, his spec's target Jin) with that outcome on his
+// weapon (+0x570, +0x678, +0x28). `startMs` is when Jin's pair began (first seen). Never ended
+// by us: the game ends it.
+bool GamePairOnJin(PairView* out);
 
 }  // namespace tsv::fakeattack
