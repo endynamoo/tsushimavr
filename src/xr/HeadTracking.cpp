@@ -45,6 +45,7 @@
 #include "game/HorseCall.h"
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
+#include "render/GadgetMesh.h"
 #include "render/Highlight.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
@@ -2575,6 +2576,13 @@ void CreateOverlayPipelines() {
         Log("sparks: NOT available, %s failed (0x%08X)", sparksError.step,
             static_cast<unsigned>(sparksError.result));
     }
+    gadgetmesh::Error meshError;  // the torso gadgets' meshes (torso_gadgets.txt)
+    if (gadgetmesh::Initialize(g_device, g_swapchainFormat, &meshError)) {
+        Log("gadget meshes: ready (a gourd, a kunai, a sticky and a smoke bomb)");
+    } else {
+        Log("gadget meshes: NOT available, %s failed (0x%08X)", meshError.step,
+            static_cast<unsigned>(meshError.result));
+    }
 }
 
 // --- The HUD in VR (hud.txt; src/xr/HudLayer.cpp, HudLayout.h) ---------------------------
@@ -3091,6 +3099,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
                 highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
+                gadgetmesh::Draw(g_list, shown.meshes);  // the torso gadgets, worn or held
                 sparks::Draw(g_list, shown.sparks);
             }
         } else {

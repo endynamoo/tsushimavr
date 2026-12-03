@@ -77,7 +77,7 @@ $names = @(
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
-    'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'no_sword_hold.txt',
+    'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
     'sparks.txt',

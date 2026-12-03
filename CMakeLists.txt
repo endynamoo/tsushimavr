@@ -49,6 +49,7 @@ add_library(tsushimavr SHARED
     src/platform/DrawTrace.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
+    src/render/GadgetMesh.cpp
     src/render/Sparks.cpp
     src/render/ShaderSet.cpp
     src/render/PoseTrace.cpp
@@ -70,7 +71,7 @@ target_include_directories(tsushimavr PRIVATE
 # shaders/*.hlsl are built here to DXIL (shader model 6.0) with the Windows SDK's dxc, the way
 # the game's own shaders reach the drivers, and kept as HLSL for a DXBC compile at run time
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC.
-set(TSV_SHADERS xr_blit xr_panel highlight sparks)
+set(TSV_SHADERS xr_blit xr_panel highlight sparks gadget_mesh)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -645,6 +646,20 @@ target_compile_definitions(highlight_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINM
 target_compile_options(highlight_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(highlight_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(highlight_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the torso gadgets' meshes, drawn on the software device. Run:
+#   build\bin\gadget_mesh_selftest.exe
+add_executable(gadget_mesh_selftest tests/gadget_mesh_selftest.cpp src/render/GadgetMesh.cpp src/render/ShaderSet.cpp)
+target_include_directories(gadget_mesh_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(gadget_mesh_selftest tsv_shaders)
+target_compile_definitions(gadget_mesh_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(gadget_mesh_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(gadget_mesh_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(gadget_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

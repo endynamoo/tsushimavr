@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/CameraMath.h"
+#include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
 #include "render/SparkMath.h"
 
@@ -26,6 +27,7 @@ struct RenderedView {
     glow::Glow scabbard;  // its highlight, where it is in this image
     glow::Glow gadget;    // the torso gadget a hand is near or holds (torso_gadgets.txt)
     glow::Glow dropped;   // the dropped sword or scabbard (no_highlight.txt turns it off)
+    gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
 };
 

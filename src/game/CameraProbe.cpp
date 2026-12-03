@@ -38,6 +38,7 @@
 
 #include "common/Log.h"
 #include "platform/Probe.h"
+#include "render/GadgetMeshData.h"
 #include "render/PoseTrace.h"
 #include "game/GrassDetail.h"
 #include "game/FingerPose.h"
@@ -555,6 +556,7 @@ std::atomic<float> g_swordLevel{nativedraw::kLevel};  // its second number, cm
 std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
+std::atomic<bool> g_gadgetMeshes{true};    // no_gadget_meshes.txt turns them off
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
 // The push on the hand that holds the drawn blade (recoil.txt, Recoil.h), in the world (cm):
 // KickBlade sets it, and the next image's right arm goes with it (PoseJinArms).
@@ -5680,6 +5682,110 @@ void ProbeGadgets() {
 std::mutex g_gadgetGlowMutex;
 glow::Line g_gadgetGlow;
 uint64_t g_gadgetGlowTick = 0;
+// The torso gadgets' meshes in the world (render/GadgetMeshData.h), under g_gadgetGlowMutex.
+gadgetmesh::Placed g_gadgetPlaced[gadgetmesh::kMostShown];
+int g_gadgetPlacedCount = 0;
+uint64_t g_gadgetPlacedTick = 0;
+
+// The mesh for a torso gadget, or -1 (the ones without a place on him have none).
+int MeshShape(torsogadgets::Item item) {
+    switch (item) {
+        case torsogadgets::Item::Gourd: return gadgetmesh::kGourd;
+        case torsogadgets::Item::Kunai: return gadgetmesh::kKunai;
+        case torsogadgets::Item::Sticky: return gadgetmesh::kSticky;
+        case torsogadgets::Item::Smoke: return gadgetmesh::kSmoke;
+        default: return -1;
+    }
+}
+
+void Cross3(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+bool Unit3(float v[3]) {
+    const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (!(l > 1.0e-4f) || !std::isfinite(l)) {
+        return false;
+    }
+    v[0] /= l;
+    v[1] /= l;
+    v[2] /= l;
+    return true;
+}
+
+// A gadget held in Jin's hand (`hand`: the joint's matrix; rows are its axes and its place)
+// the way that hand holds the katana's hilt (game/HiltAnchor.h): the gadget's +Z where the
+// hilt goes, and its 0 in the middle of the fingers.
+bool HeldPlace(const float hand[16], int side, gadgetmesh::Placed* out) {
+    const float* kF = side == 1 ? hilt::kFingers : hilt::kLeftFingers;
+    const float* kT = side == 1 ? hilt::kThumb : hilt::kLeftThumb;
+    const float* kW = side == 1 ? hilt::kWrist : hilt::kLeftWrist;
+    // The middle of the fingers along the hilt: right -1.8 to +5.3, left -15.1 to -9.2.
+    const float grip = side == 1 ? 1.75f : -12.15f;
+    const float sign = side == 1 ? -1.0f : 1.0f;  // the right hand's fingers are its -X
+    float f[3], t[3];
+    for (int k = 0; k < 3; ++k) {
+        f[k] = sign * hand[k];
+        t[k] = -sign * hand[8 + k];  // the right hand's thumb is its +Z, the left's -Z
+    }
+    float ns[3], nw[3];
+    Cross3(kF, kT, ns);
+    Cross3(f, t, nw);
+    if (!Unit3(f) || !Unit3(t) || !Unit3(ns) || !Unit3(nw)) {
+        return false;
+    }
+    float axis[3][3];  // the sword's X, Y and Z in the world
+    for (int e = 0; e < 3; ++e) {
+        for (int k = 0; k < 3; ++k) {
+            axis[e][k] = f[k] * kF[e] + t[k] * kT[e] + nw[k] * ns[e];
+        }
+        if (!Unit3(axis[e])) {
+            return false;
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        const float origin = hand[12 + k] - (axis[0][k] * kW[0] + axis[1][k] * kW[1] +
+                                             axis[2][k] * kW[2]);
+        out->origin[k] = origin + axis[2][k] * grip;
+        out->x[k] = axis[0][k];
+        out->y[k] = axis[1][k];
+        out->z[k] = axis[2][k];
+        if (!std::isfinite(out->origin[k])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A gadget worn at its place: upright, facing his front; the kunai point down in its strap.
+bool WornPlace(const float place[3], const float forward[3], const float left[3],
+               const float up[3], int shape, gadgetmesh::Placed* out) {
+    float z[3], x[3], y[3];
+    for (int k = 0; k < 3; ++k) {
+        z[k] = shape == gadgetmesh::kKunai ? -0.9f * up[k] + 0.35f * left[k] : up[k];
+        x[k] = forward[k];
+    }
+    if (!Unit3(z)) {
+        return false;
+    }
+    const float along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+    for (int k = 0; k < 3; ++k) {
+        x[k] -= z[k] * along;
+    }
+    if (!Unit3(x)) {
+        return false;
+    }
+    Cross3(z, x, y);
+    for (int k = 0; k < 3; ++k) {
+        out->origin[k] = place[k];
+        out->x[k] = x[k];
+        out->y[k] = y[k];
+        out->z[k] = z[k];
+    }
+    return std::isfinite(place[0]) && std::isfinite(place[1]) && std::isfinite(place[2]);
+}
 
 // Shows the place a free hand is near, or the thing a hand holds, as a short upright
 // glowing bar (8 cm) drawn over the image. `point` is in Jin's model space, `world` his
@@ -5801,6 +5907,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     if (!config.on) {
         placesLogged = false;
         ShowGadgetMarker(false, eye, world, 0.0f);
+        std::lock_guard glow(g_gadgetGlowMutex);
+        g_gadgetPlacedCount = 0;
         return;
     }
     tg::Body body;
@@ -5937,6 +6045,53 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             bowShown = bowNow;
         }
         ShowGadgetMarker(on, point, world, strength);
+    }
+    {
+        // Their meshes: in the hand that holds one, else at its place on him.
+        gadgetmesh::Placed shown[gadgetmesh::kMostShown];
+        int count = 0;
+        static int lastCount = -1, lastHeld[2] = {-1, -1};
+        const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
+        const bool meshes = g_gadgetMeshes.load(std::memory_order_relaxed);
+        for (int i = 0; meshes && i < tg::kItems && count < gadgetmesh::kMostShown; ++i) {
+            const int shape = MeshShape(tg::kPlaces[i].item);
+            if (shape < 0 || !tg::kPlaces[i].built) {
+                continue;
+            }
+            gadgetmesh::Placed mesh;
+            mesh.shape = shape;
+            bool ok = false;
+            int inHand = -1;
+            for (int side = 0; side < 2; ++side) {
+                if (held[side] == tg::kPlaces[i].item) {
+                    inHand = side;
+                }
+            }
+            if (inHand >= 0) {
+                const float* hand = joints + nativearms::kArms[inHand].hand * 16;
+                ok = HeldPlace(hand, inHand, &mesh);
+            } else if (placed[i]) {
+                ok = WornPlace(places[i], torso.forward, torso.left, torso.up, shape, &mesh);
+            }
+            if (ok) {
+                shown[count++] = mesh;
+            }
+        }
+        if (count != lastCount || static_cast<int>(held[0]) != lastHeld[0] ||
+            static_cast<int>(held[1]) != lastHeld[1]) {
+            Log("gadget meshes: %d shown%s%s%s", count, meshes ? "" : " (no_gadget_meshes.txt)",
+                held[0] != tg::Item::None ? ", one in the left hand" : "",
+                held[1] != tg::Item::None ? ", one in the right hand" : "");
+            lastCount = count;
+            lastHeld[0] = static_cast<int>(held[0]);
+            lastHeld[1] = static_cast<int>(held[1]);
+        }
+        std::lock_guard glow(g_gadgetGlowMutex);
+        for (int i = 0; i < count; ++i) {
+            g_gadgetPlaced[i] = shown[i];
+        }
+        g_gadgetPlacedCount = count;
+        g_gadgetPlacedTick = GetTickCount64();
     }
 
     const uint64_t now = GetTickCount64();
@@ -7176,6 +7331,26 @@ void OnSetPose(SafetyHookContext& ctx) {
                 }
             }
             glow::Project(gadget, t_pose, tangents[0], tangents[1], &rendered.gadget);
+            {
+                gadgetmesh::Placed placed[gadgetmesh::kMostShown];
+                int count = 0;
+                {
+                    std::lock_guard lock(g_gadgetGlowMutex);
+                    if (g_gadgetPlacedTick != 0 && now - g_gadgetPlacedTick <= 100) {
+                        count = g_gadgetPlacedCount;
+                        for (int i = 0; i < count; ++i) {
+                            placed[i] = g_gadgetPlaced[i];
+                        }
+                    }
+                }
+                rendered.meshes.count = 0;
+                for (int i = 0; i < count; ++i) {
+                    if (gadgetmesh::Project(placed[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                            &rendered.meshes.item[rendered.meshes.count])) {
+                        ++rendered.meshes.count;
+                    }
+                }
+            }
             glow::Line dropped;
             {
                 std::lock_guard lock(g_droppedGlowMutex);
@@ -9037,6 +9212,12 @@ void ControlThread() {
         // window_sparks.txt: the sparks are in the window too, for recordings.
         capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
                                  INVALID_FILE_ATTRIBUTES);
+        // no_gadget_meshes.txt hides the torso gadgets' meshes.
+        const bool meshesOn = GetFileAttributesW((g_dir + L"no_gadget_meshes.txt").c_str()) ==
+                              INVALID_FILE_ATTRIBUTES;
+        if (g_gadgetMeshes.exchange(meshesOn) != meshesOn) {
+            Log("gadget meshes: turned %s by the player", meshesOn ? "on" : "off");
+        }
         // no_highlight.txt never lights up the scabbard.
         const bool highlightOn = GetFileAttributesW((g_dir + L"no_highlight.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES;
