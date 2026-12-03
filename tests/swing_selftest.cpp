@@ -860,8 +860,11 @@ void TestMeant() {
     Check("meant: not a drift at 400", !Meant(400.0f, false, never, false));
     Check("meant: not 372 cm/s just after a guard", !Meant(372.0f, false, 580, false) &&
                                                        !Meant(945.0f, false, 300, false));
-    Check("meant: not even a hard cut just after a guard", !Meant(3212.0f, false, 180, false) &&
-                                                        !Meant(3019.0f, true, 630, false));
+    Check("meant: not even a hard cut right after a guard", !Meant(3212.0f, false, 180, false) &&
+                                                         !Meant(3019.0f, true, 240, false));
+    Check("meant: a hard cut later in the guard's 700 ms lands (bout 81)",
+          Meant(3899.0f, false, 400, false) && Meant(5430.0f, false, 650, false) &&
+              Meant(3019.0f, true, 630, false) && !Meant(800.0f, false, 400, false));
     Check("meant: a hard cut once the guard is over", Meant(2647.0f, false, 800, false));
     Check("meant: a counter in the slow motion right after the guard",
           Meant(900.0f, false, 20, true));

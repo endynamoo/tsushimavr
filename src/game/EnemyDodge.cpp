@@ -189,7 +189,10 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind) {
     ReadValue(holder + kState, &state);
     ReadValue(g_base + kGameClock, &now);
     // A reaction we stored that his update never played: clear it, or he never reacts again.
-    if (f->forced && tick - f->forced > 1500 && which == g_reaction.load() ) {
+    // Not while he is in his reaction (states 3 to 5): it is playing (bout 81 "cleared" one
+    // that was in state 5).
+    if (f->forced && tick - f->forced > 1500 && which == g_reaction.load() &&
+        !(state >= 3 && state <= 5)) {
         WriteInt(holder + kWhich, -1);
         WriteInt(holder + kWhen, kNoTime);
         static int cleared = 0;
@@ -200,7 +203,7 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind) {
         which = -1;
         f->forced = 0;
     }
-    if (which != -1) {
+    if (which != -1 || (state >= 3 && state <= 5)) {
         return false;  // already reacting
     }
     if (tick - f->last < static_cast<uint64_t>(g_cooldown.load())) {

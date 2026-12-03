@@ -1550,9 +1550,37 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             guard.at[k] = ray.at[k];
         }
     }
+    // The orchestrator's first rule (owner, bout 81: "spearmen could block my hit but still
+    // received chip damage"): an enemy in his reaction sequence (move states 3, 4, 5, entered
+    // only through the game's reaction +0xB0BEF0: 1 -> 3 -> 4 -> 5, 0.8 to 1.7 s) is defending
+    // against Jin; a hit from in front is his guard, as the game's would be.
+    bool byReaction = false;
+    int reactState = -1;
+    {
+        uintptr_t th = 0;
+        if (!guarded && mayGuard && ReadValue(target + kHolder, &th) && th >= 0x10000 &&
+            ReadValue(th + 0x500, &reactState) && reactState >= 3 && reactState <= 5 &&
+            FacesFrom(target, hilt)) {
+            guarded = byReaction = true;
+            guard = {};
+            guard.type = 7;  // his weapon
+            guard.owner = target;
+            for (int k = 0; k < 3; ++k) {
+                guard.at[k] = ray.at[k];
+            }
+        }
+    }
     if (guarded) {
         if (!g_swing.Guarded(target, point)) {
             return false;
+        }
+        if (byReaction) {
+            static int logged = 0;
+            if (logged++ < 60) {
+                Log("guard: swing %u at %llX is his reaction's guard (his move state %d): no "
+                    "damage",
+                    g_swing.number(), static_cast<unsigned long long>(target), reactState);
+            }
         }
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
@@ -1591,10 +1619,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 250) {
                 logged = GetTickCount64();
+                char after[48] = "";
+                if (since < swing::kAfterGuardMs) {
+                    std::snprintf(after, sizeof(after), " %llu ms after a guard",
+                                  static_cast<unsigned long long>(since));
+                }
                 Log("real hit: swing %u at %llX not meant: %s at %.0f cm/s%s",
                     g_swing.number(), static_cast<unsigned long long>(target),
-                    g_swing.thrust() ? "a thrust" : "a cut", speed,
-                    since < swing::kAfterGuardMs ? " just after a guard" : "");
+                    g_swing.thrust() ? "a thrust" : "a cut", speed, after);
             }
             return false;
         }
