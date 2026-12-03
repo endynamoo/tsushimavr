@@ -180,6 +180,49 @@ int main() {
         Near("turn across the seam", WrapRadians(wrapped - 3.1f), 2.0f * kPi - 6.2f);
     }
 
+    // RideHeight: the horse's root carries a steep slope with no lag, and the gait's
+    // bounce on top of it is mostly taken out, with no overshoot.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        RideHeight ride;
+        float worstSlope = 0.0f, worstBounce = 0.0f;
+        for (int i = 0; i < static_cast<int>(6.0f * fps); ++i) {
+            const float t = static_cast<float>(i) * dt;
+            const float horse = 5000.0f + 250.0f * t;  // a 25% slope at 10 m/s
+            const float bounce = 5.0f * std::sin(2.0f * kPi * 2.5f * t);  // 5 cm at 2.5 Hz
+            const float eye = horse + 160.0f + bounce;
+            const float out = ride.Update(eye, horse, dt);
+            if (t > 1.0f) {
+                worstSlope = std::fmax(worstSlope, std::fabs(out - (horse + 160.0f)));
+            }
+            worstBounce = std::fmax(worstBounce, std::fabs(out - eye));
+        }
+        Near("on a slope the eye stays within 2 cm of the bounce-free height",
+             worstSlope < 2.0f ? 1.0f : 0.0f, 1.0f);
+        Near("and the bounce is mostly gone", worstBounce > 3.0f ? 1.0f : 0.0f, 1.0f);
+
+        // A real change in the saddle's height (he stands in the stirrups): reached in
+        // about 0.5 s, never past it.
+        RideHeight step;
+        step.Update(160.0f, 0.0f, dt);
+        float out = 160.0f, most = 160.0f;
+        for (int i = 0; i < static_cast<int>(0.5f * fps); ++i) {
+            out = step.Update(170.0f, 0.0f, dt);
+            most = std::fmax(most, out);
+        }
+        Near("follows a real change", out, 170.0f, 0.5f);
+        Near("never overshoots", most <= 170.001f ? 1.0f : 0.0f, 1.0f);
+
+        // A time of 0, a pause or a bad height: the eye as it is.
+        Near("a time of 0 is off", step.Update(150.0f, 0.0f, dt, 0.0f), 150.0f);
+        Near("a pause starts again", step.Update(140.0f, 0.0f, 1.0f), 140.0f);
+        Near("NaN horse leaves the eye", step.Update(130.0f, NAN, dt), 130.0f);
+        Near("then starts again", step.Update(120.0f, 0.0f, dt), 120.0f);
+    }
+    Near("valid ride time", ValidRideTime(0.0f) && ValidRideTime(0.3f) && !ValidRideTime(-1.0f) &&
+                                !ValidRideTime(NAN) ? 1.0f : 0.0f,
+         1.0f);
+
     // Heading stays continuous through straight down and straight up.
     for (const float pitch : {-kPi / 2, -kPi / 2 + 0.05f, kPi / 2 - 0.05f, kPi / 2}) {
         MakeBase(0.7f, pitch, base);

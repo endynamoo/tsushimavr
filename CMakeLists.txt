@@ -20,8 +20,13 @@ add_library(tsushimavr SHARED
     src/game/CameraProbe.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
+    src/game/FakeAttack.cpp
+    src/game/MoreAttackers.cpp
+    src/game/MoreEnemies.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
+    src/game/ArrowDeflect.cpp
+    src/game/HitLog.cpp
     src/game/EnemyScan.cpp
     src/game/HandMount.cpp
     src/game/ProxyBody.cpp
@@ -192,6 +197,17 @@ set_target_properties(camera_math_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the view in the game's own moves (header only). Run:
+#   build\bin\move_view_selftest.exe
+add_executable(move_view_selftest tests/move_view_selftest.cpp)
+target_include_directories(move_view_selftest PRIVATE src)
+target_compile_options(move_view_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(move_view_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the native arm solver (header only). Run:
 #   build\bin\native_arms_selftest.exe
 add_executable(native_arms_selftest tests/native_arms_selftest.cpp)
@@ -258,12 +274,34 @@ set_target_properties(native_posture_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for hiding what comes close to the eye in the saddle (header only). Run:
+#   build\bin\near_cull_selftest.exe
+add_executable(near_cull_selftest tests/near_cull_selftest.cpp)
+target_include_directories(near_cull_selftest PRIVATE src)
+target_compile_options(near_cull_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(near_cull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for drawing the horse backing up (header only). Run:
 #   build\bin\native_horse_selftest.exe
 add_executable(native_horse_selftest tests/native_horse_selftest.cpp)
 target_include_directories(native_horse_selftest PRIVATE src)
 target_compile_options(native_horse_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_horse_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for animals and the real sword (header only). Run:
+#   build\bin\animal_selftest.exe
+add_executable(animal_selftest tests/animal_selftest.cpp)
+target_include_directories(animal_selftest PRIVATE src)
+target_compile_options(animal_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(animal_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -335,6 +373,28 @@ set_target_properties(hand_touch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the drawn katana that stops at solid things. Run:
+#   build\bin\blade_touch_selftest.exe
+add_executable(blade_touch_selftest tests/blade_touch_selftest.cpp)
+target_include_directories(blade_touch_selftest PRIVATE src)
+target_compile_options(blade_touch_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blade_touch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the sparks where the blade meets solid things (sparks.txt). Run:
+#   build\bin\contact_sparks_selftest.exe
+add_executable(contact_sparks_selftest tests/contact_sparks_selftest.cpp)
+target_include_directories(contact_sparks_selftest PRIVATE src)
+target_compile_options(contact_sparks_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(contact_sparks_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for fingers that bend round things. Run:
 #   build\bin\finger_pose_selftest.exe
 add_executable(finger_pose_selftest tests/finger_pose_selftest.cpp)
@@ -379,6 +439,17 @@ set_target_properties(swing_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for which way a swing goes, seen from Jin. Run:
+#   build\bin\swing_aim_selftest.exe
+add_executable(swing_aim_selftest tests/swing_aim_selftest.cpp)
+target_include_directories(swing_aim_selftest PRIVATE src)
+target_compile_options(swing_aim_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(swing_aim_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sparks of a block, drawn on the software device. Run:
 #   build\bin\sparks_selftest.exe
 add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp)
@@ -398,6 +469,39 @@ add_executable(block_selftest tests/block_selftest.cpp)
 target_include_directories(block_selftest PRIVATE src)
 target_compile_options(block_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(block_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for deflecting arrows with the blade (src/game/ArrowPath.h). Run:
+#   build\bin\arrow_selftest.exe
+add_executable(arrow_selftest tests/arrow_selftest.cpp)
+target_include_directories(arrow_selftest PRIVATE src)
+target_compile_options(arrow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(arrow_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the recoil of the blade and the hand on a block or a parry. Run:
+#   buildinecoil_selftest.exe
+add_executable(recoil_selftest tests/recoil_selftest.cpp)
+target_include_directories(recoil_selftest PRIVATE src)
+target_compile_options(recoil_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(recoil_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for infinite_arrows.txt: which arrow counts are kept. Run:
+#   build\bin\infinite_arrows_selftest.exe
+add_executable(infinite_arrows_selftest tests/infinite_arrows_selftest.cpp)
+target_include_directories(infinite_arrows_selftest PRIVATE src)
+target_compile_options(infinite_arrows_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(infinite_arrows_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -438,6 +542,17 @@ set_target_properties(shadow_distance_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for more attackers at once (header only). Run:
+#   build\bin\more_attackers_selftest.exe
+add_executable(more_attackers_selftest tests/more_attackers_selftest.cpp)
+target_include_directories(more_attackers_selftest PRIVATE src)
+target_compile_options(more_attackers_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(more_attackers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for turning Jin's body (header only). Run:
 #   build\bin\native_turn_selftest.exe
 add_executable(native_turn_selftest tests/native_turn_selftest.cpp)
@@ -455,6 +570,53 @@ add_executable(stick_shift_selftest tests/stick_shift_selftest.cpp)
 target_include_directories(stick_shift_selftest PRIVATE src)
 target_compile_options(stick_shift_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(stick_shift_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for VR archery: the draw, the aim and the stick that turns the camera
+# (header only). Run:
+#   build\bin\vr_bow_selftest.exe
+add_executable(vr_bow_selftest tests/vr_bow_selftest.cpp)
+target_include_directories(vr_bow_selftest PRIVATE src)
+target_compile_options(vr_bow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(vr_bow_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the bow with the grips: taking the bow and the arrows, the nock, the
+# draw, the loose, the places on the body and the string (header only). Run:
+#   build\bin\bow_grips_selftest.exe
+add_executable(bow_grips_selftest tests/bow_grips_selftest.cpp)
+target_include_directories(bow_grips_selftest PRIVATE src)
+target_compile_options(bow_grips_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bow_grips_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the horse call (a thumb on the rest at the mouth). Run:
+#   buildin\horse_call_selftest.exe
+add_executable(horse_call_selftest tests/horse_call_selftest.cpp)
+target_include_directories(horse_call_selftest PRIVATE src)
+target_compile_options(horse_call_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(horse_call_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the gadgets on Jin's body: the places, taking with the grips, what the
+# sword and the bow keep, drinking at the mouth and throwing (header only). Run:
+#   build\bin\torso_gadgets_selftest.exe
+add_executable(torso_gadgets_selftest tests/torso_gadgets_selftest.cpp)
+target_include_directories(torso_gadgets_selftest PRIVATE src)
+target_compile_options(torso_gadgets_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(torso_gadgets_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

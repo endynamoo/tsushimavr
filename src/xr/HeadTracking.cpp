@@ -7,6 +7,7 @@
 
 #include "xr/HeadTracking.h"
 #include "xr/HorseBack.h"
+#include "xr/RideSteer.h"
 #include "xr/StickShift.h"
 
 #include <windows.h>
@@ -38,7 +39,9 @@
 #include "game/MeshRenderer.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
+#include "game/RoomMove.h"
 #include "game/Clash.h"
+#include "game/HorseCall.h"
 #include "render/Highlight.h"
 #include "render/Sparks.h"
 #include "platform/PatternScan.h"
@@ -125,6 +128,15 @@ SwordState g_sword;
 uint64_t g_swordTick = 0;  // GetTickCount64 of the last SetSword
 std::atomic<uint64_t> g_rideTick{0};  // GetTickCount64 of the last riding speed
 std::atomic<float> g_rideSpeed{0.0f};
+std::atomic<float> g_rideSteer{NAN};   // horse heading minus view heading, radians
+std::atomic<float> g_rideHorse{0.0f};  // the drawn horse's world heading, radians
+std::atomic<float> g_rideView{0.0f};   // the view's, which the game reads the stick by
+std::atomic<uint64_t> g_rideSteerTick{0};
+std::atomic<float> g_rideAim{0.0f};    // the heading the stick holds (RideAim)
+std::atomic<uint64_t> g_rideAimTick{0};
+std::mutex g_steerMutex;
+SteerTuning g_steerTuning;
+std::atomic<bool> g_rideByStick{kHorseByStickOnly};
 std::atomic<int> g_horsePull{0};
 std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
 std::atomic<uint64_t> g_moveTick{0};  // GetTickCount64 of the last left-stick push
@@ -152,6 +164,25 @@ uint32_t g_frameCounter = 0;
 
 bool g_bowHeld = false;
 float g_bowMaxDraw = 0.0f;
+// VR archery (vr_bow.txt, VrBow.h).
+std::mutex g_vrBowMutex;
+vrbow::Config g_vrBowConfig;
+vrbow::DrawOutput g_vrBowDraw;
+uint64_t g_vrBowDrawTick = 0;
+std::atomic<bool> g_vrBowOn{false};
+bowgrips::Config g_bowGripConfig;  // under g_vrBowMutex, as the two below
+bowgrips::Reaches g_bowReach;
+uint64_t g_bowReachTick = 0;
+std::atomic<uint64_t> g_bowGripTick{0};  // while the left grip holds the bow
+std::atomic<float> g_bowSteer[2] = {0.0f, 0.0f};
+std::atomic<uint64_t> g_bowSteerTick{0};
+// Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h).
+std::mutex g_gadgetMutex;
+torsogadgets::Config g_gadgetConfig;  // under g_gadgetMutex, as the two below
+torsogadgets::Reaches g_gadgetReach;
+uint64_t g_gadgetReachTick = 0;
+std::atomic<uint64_t> g_gadgetPressTick{0};
+std::atomic<int> g_gadgetPressItem{static_cast<int>(torsogadgets::Item::None)};
 bool TrainingMode();
 bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
@@ -210,9 +241,11 @@ void PulseHand(int hand, float amplitude, uint64_t durationNs) {
 std::mutex g_clashMutex;
 blade::Guard g_clashGuard = blade::Guard::None;
 bool g_clashBoth = false;
+float g_clashScale = 1.0f;
 LARGE_INTEGER g_clashStart{};  // 0: none
 
 std::atomic<float> g_hitPulse{0.0f};
+std::atomic<float> g_tickPulse{0.0f};
 std::atomic<float> g_touchBuzz[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
 
@@ -221,6 +254,10 @@ void BuzzHands() {
     const float hit = g_hitPulse.exchange(0.0f, std::memory_order_relaxed);
     if (hit > 0.0f) {
         PulseHand(1, std::min(1.0f, hit), 60000000);
+    }
+    const float tick = g_tickPulse.exchange(0.0f, std::memory_order_relaxed);
+    if (tick > 0.0f && !(hit > 0.0f)) {
+        PulseHand(1, std::min(1.0f, tick), 15000000);
     }
     {
         // Over everything else in the hands that hold the hilt. Each part lasts until after
@@ -233,7 +270,7 @@ void BuzzHands() {
             const float age =
                 static_cast<float>(static_cast<double>(time.QuadPart - g_clashStart.QuadPart) /
                                    static_cast<double>(frequency.QuadPart));
-            const float strength = clash::Strength(age, g_clashGuard);
+            const float strength = clash::Scaled(age, g_clashGuard, g_clashScale);
             if (strength > 0.0f) {
                 PulseHand(1, strength, 25000000);
                 if (g_clashBoth) {
@@ -419,6 +456,7 @@ bool CreateActions() {
         {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
         {g_leftStickTouchAction, Path("/user/hand/left/input/thumbstick/touch")},
         {g_leftRestTouchAction, Path("/user/hand/left/input/thumbrest/touch")},
+        {g_leftRestTouchAction, Path("/user/hand/right/input/thumbrest/touch")},  // horse call
         {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
         {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
         {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
@@ -530,6 +568,562 @@ XrVector2f VectorState(XrAction action, XrPath hand) {
     return state.currentState;
 }
 
+// While drawn, the right stick turns the game camera to the bow's line (modes 2 and 3),
+// unless the player pushes the stick; and the string's tension is felt in both hands,
+// under any pulse.
+void SteerAndFeelBow(input::GamepadState* pad, const vrbow::Config& config,
+                     const vrbow::DrawOutput& out, bool quiet, float stickX, float stickY,
+                     uint64_t now) {
+    const bool drawn = out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full;
+    const uint64_t steerTick = g_bowSteerTick.load(std::memory_order_acquire);
+    if (drawn && config.steer && steerTick != 0 && now - steerTick <= 150 &&
+        std::hypot(stickX, stickY) < 0.3f) {
+        pad->rightStickX = g_bowSteer[0].load(std::memory_order_relaxed);
+        pad->rightStickY = g_bowSteer[1].load(std::memory_order_relaxed);
+    }
+    if (drawn && quiet) {
+        if (now >= g_pulseEnd[1]) {
+            Vibrate(1, 0.08f + 0.3f * out.tension, 30000000);
+        }
+        if (out.tension > 0.05f && now >= g_pulseEnd[0]) {
+            Vibrate(0, 0.15f * out.tension, 30000000);
+        }
+    }
+}
+
+// The bow with the grips (BowGrips.h): the left grip takes the bow from Jin's back and
+// holds LT for the game, the right grip takes an arrow from his quiver, nocks it at the
+// bow and draws (RT); letting go of the right grip shoots. `grips` are the player's own,
+// before the sword used them.
+void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const bool grips[2],
+                  float stickX, float stickY, uint64_t now, bool reset) {
+    static bowgrips::Grips machine;
+    static bool wasRT = false;
+    static uint64_t rtTick = 0;
+    static uint64_t drawnLog = 0;
+    static uint64_t secondBuzz[2] = {};  // a refused take buzzes twice
+    static bool ltWas = false;
+    static uint64_t ltLogged = 0, unknownLogged = 0;
+    if (reset) {
+        machine = bowgrips::Grips();
+        wasRT = false;
+    }
+    bowgrips::Config gripConfig;
+    bowgrips::Input in;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        gripConfig = g_bowGripConfig;
+        if (g_bowReachTick != 0 && now - g_bowReachTick <= 200) {
+            in.reach = g_bowReach;
+        }
+    }
+    in.grip[0] = grips[0];
+    in.grip[1] = grips[1];
+    float q[4];
+    in.tracked = g_handPoseValid[0].load(std::memory_order_relaxed) &&
+                 g_handPoseValid[1].load(std::memory_order_relaxed) &&
+                 HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
+    in.now = now;
+    const bowgrips::Output out = machine.Update(config, gripConfig, in);
+
+    // The player's own LT (bow_grips.txt's 7th number): kept from the game while Jin's arms
+    // are posed, so that only the left grip at the bow brings the bow out. In menus and
+    // cutscenes (nothing measured) it passes.
+    const bool lt = pad->leftTrigger > 0.3f;
+    if (lt && !gripConfig.playerLT && in.reach.known && !out.holdLT) {
+        pad->leftTrigger = 0.0f;
+        g_leftTriggerTick.store(0, std::memory_order_relaxed);
+        if (!ltWas && now - ltLogged >= 1000) {
+            ltLogged = now;
+            Log("bow: LT pressed: kept from the game (grips: LG at the bow on his back brings "
+                "it out; bow_grips.txt's 7th number 1 lets LT through)");
+        }
+    }
+    ltWas = lt;
+
+    vrbow::DrawOutput draw;
+    draw.stage = out.stage;
+    draw.holdRT = out.holdRT;
+    draw.apart = out.apart;
+    draw.tension = out.tension;
+    draw.loosed = out.loosed;
+    draw.heldMs = out.heldMs;
+    draw.grips = true;
+    draw.bow = out.bow;
+    draw.arrow = out.arrow;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        g_vrBowDraw = draw;
+        g_vrBowDrawTick = now;
+    }
+    g_bowGripTick.store(out.bow ? now : 0, std::memory_order_relaxed);
+    if (out.holdLT) {
+        pad->leftTrigger = 1.0f;
+    }
+    if (out.bow || out.holdRT) {
+        pad->rightTrigger = out.holdRT ? 1.0f : 0.0f;  // the player's trigger does not shoot
+    }
+    if (out.takeLeft) {
+        pad->leftShoulder = false;
+    }
+    if (out.takeRight) {
+        pad->rightShoulder = false;
+    }
+    SteerAndFeelBow(pad, config, draw, out.event == bowgrips::Event::None, stickX, stickY, now);
+
+    const float cm = out.apart * 100.0f;
+    const bowgrips::Reaches& r = in.reach;
+    // A refused take near the thing (or where nothing is measured): said, and a double buzz.
+    const auto refused = [&](int hand, const char* grip, const char* thing,
+                             const bowgrips::Reach& at, float reach) {
+        const bool close = bowgrips::Near(at, reach);
+        const bool unknown = out.refusal == bowgrips::Refusal::NotKnown ||
+                             out.refusal == bowgrips::Refusal::HandLost;
+        // With the sword out LG is also the guard: a guard near the shoulder is not a miss.
+        if (close && out.refusal != bowgrips::Refusal::SwordOutNear) {
+            PulseHand(hand, 0.5f, 25000000);
+            secondBuzz[hand] = now + 90;
+        }
+        if (close || (unknown && now - unknownLogged >= 1000)) {
+            unknownLogged = unknown ? now : unknownLogged;
+            Log("bow: %s pressed %.0f cm from %s and %.0f from its spot (within %.0f cm takes "
+                "it; -1 is not known): REFUSED, %s; the sword %s%s", grip, at.object, thing,
+                at.spot, reach, bowgrips::RefusalName(out.refusal), r.swordOut ? "out" : "away",
+                out.bow ? ", the bow held" : "");
+        }
+    };
+    for (int hand = 0; hand < 2; ++hand) {
+        if (secondBuzz[hand] != 0 && now >= secondBuzz[hand]) {
+            secondBuzz[hand] = 0;
+            PulseHand(hand, 0.5f, 25000000);
+        }
+    }
+    if (out.swordGone) {
+        Log("bow: the sword left the right hand: LT held, the bow comes out");
+        PulseHand(0, 0.4f, 20000000);
+    }
+    switch (out.event) {
+        case bowgrips::Event::TookBow:
+            Log("bow: LG took the bow (%.0f cm from the bow on his back, %.0f from the spot "
+                "behind the left shoulder; -1 is not known): LT held for the game%s",
+                r.bow.object, r.bow.spot,
+                out.swordOut ? "; the sword is out: LT waits until RG lets go of it (it drops)" : "");
+            PulseHand(0, 0.6f, 40000000);
+            break;
+        case bowgrips::Event::BowMissed:
+            refused(0, "LG", "the bow on his back", r.bow, gripConfig.bowReach);
+            break;
+        case bowgrips::Event::PutAway:
+            Log("bow: LG let go: the bow put away (LT up)%s",
+                wasRT ? ", the draw cancelled" : "");
+            PulseHand(0, 0.4f, 30000000);
+            break;
+        case bowgrips::Event::TookArrow:
+            Log("bow: RG took an arrow from the quiver (%s; %.0f cm from the game's quiver, "
+                "%.0f from the spot)%s%s",
+                bowgrips::QuiverName(gripConfig.quiver), r.quiver.object, r.quiver.spot,
+                out.bow ? "" : ", before the bow",
+                out.swordOut && !out.bow
+                    ? "; the sword is out: the game puts it away when LG takes the bow"
+                    : "");
+            PulseHand(1, 0.5f, 30000000);
+            break;
+        case bowgrips::Event::ArrowMissed:
+            if (gripConfig.quiver == bowgrips::Quiver::None) {
+                Log("bow: RG pressed with hands %.0f cm apart: not at the string (within %.0f "
+                    "cm nocks)", cm, config.nockRadius * 100.0f);
+                PulseHand(1, 0.5f, 25000000);
+                secondBuzz[1] = now + 90;
+            } else {
+                refused(1, "RG", "the game's quiver", r.quiver, gripConfig.quiverReach);
+            }
+            break;
+        case bowgrips::Event::Nocked:
+            Log("bow: nocked, hands %.0f cm apart", cm);
+            PulseHand(1, 0.35f, 15000000);
+            PulseHand(0, 0.2f, 15000000);
+            break;
+        case bowgrips::Event::Drawing:
+            Log("bow: drawn %.0f cm: RT down", cm);
+            PulseHand(1, 0.25f, 10000000);
+            break;
+        case bowgrips::Event::Full:
+            Log("bow: drawn %.0f cm: full draw", cm);
+            PulseHand(1, 0.7f, 20000000);
+            PulseHand(0, 0.5f, 20000000);
+            break;
+        case bowgrips::Event::Loose:
+            Log("bow: RG let go: loosed at %.0f cm, tension %.2f (most), RT held %llu ms%s", cm,
+                out.loosed, static_cast<unsigned long long>(out.heldMs),
+                out.holdRT ? ", kept down to the least hold" : "");
+            PulseHand(1, 1.0f, 50000000);
+            PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
+            break;
+        case bowgrips::Event::LetDown:
+            Log("bow: RG let go: let down at %.0f cm (not drawn past %.0f): no shot", cm,
+                config.drawStart * 100.0f);
+            break;
+        case bowgrips::Event::Dropped:
+            Log("bow: RG let go of the arrow before it was nocked (hands %.0f cm apart)", cm);
+            break;
+        case bowgrips::Event::None:
+            break;
+    }
+    // Twice a second while drawn: how far.
+    if ((out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full) &&
+        out.event == bowgrips::Event::None && now - drawnLog >= 500) {
+        drawnLog = now;
+        Log("bow: drawn %.0f cm, tension %.2f", cm, out.tension);
+    }
+    if (out.holdRT != wasRT) {
+        if (!out.holdRT) {
+            Log("bow: RT up after %llu ms", static_cast<unsigned long long>(now - rtTick));
+        }
+        rtTick = now;
+        wasRT = out.holdRT;
+    }
+}
+
+// VR archery with the triggers (vr_bow.txt's 6th number 0), or with the grips (the default,
+// PlayBowGrips). After the sword, so the bow has the last word on RT and the right stick.
+// While the left trigger holds the bow up (the game's LT, as before), the right trigger no
+// longer reaches the game: it nocks and draws, and the mod holds RT for the draw. While
+// drawn, the right stick turns the game camera to the bow's line (the camera hook works that
+// out, AimBow), unless the player pushes the stick.
+void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool grips[2]) {
+    static vrbow::Draw draw;
+    static bool wasRT = false;
+    static uint64_t rtTick = 0;
+    static bool wasOn = false;
+    static bool wasGrips = false;
+    vrbow::Config config;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        config = g_vrBowConfig;
+    }
+    const uint64_t now = GetTickCount64();
+    if (!config.on) {
+        if (wasOn) {
+            draw = vrbow::Draw();
+            wasRT = false;
+            std::lock_guard lock(g_vrBowMutex);
+            g_vrBowDraw = vrbow::DrawOutput();
+            g_vrBowDrawTick = 0;
+        }
+        g_bowGripTick.store(0, std::memory_order_relaxed);
+        wasOn = false;
+        return;
+    }
+    const bool switched = !wasOn || config.grips != wasGrips;
+    wasOn = true;
+    wasGrips = config.grips;
+    if (config.grips) {
+        PlayBowGrips(pad, config, grips, stickX, stickY, now, switched);
+        return;
+    }
+    g_bowGripTick.store(0, std::memory_order_relaxed);
+    if (switched) {
+        draw = vrbow::Draw();
+        wasRT = false;
+    }
+    vrbow::DrawInput in;
+    in.bowUp = pad->leftTrigger > 0.3f;
+    float q[4];
+    in.tracked = g_handPoseValid[0].load(std::memory_order_relaxed) &&
+                 g_handPoseValid[1].load(std::memory_order_relaxed) &&
+                 HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
+    in.trigger = pad->rightTrigger;
+    in.now = now;
+    vrbow::DrawOutput out = draw.Update(config, in);
+    out.bow = out.arrow = out.stage != vrbow::Stage::Idle;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        g_vrBowDraw = out;
+        g_vrBowDrawTick = now;
+    }
+    if (out.stage != vrbow::Stage::Idle || out.holdRT) {
+        pad->rightTrigger = out.holdRT ? 1.0f : 0.0f;
+    }
+    SteerAndFeelBow(pad, config, out, out.event == vrbow::Event::None, stickX, stickY, now);
+
+    const float cm = out.apart * 100.0f;
+    switch (out.event) {
+        case vrbow::Event::Raised:
+            Log("bow: raised (LT), hands %.0f cm apart%s", cm, in.tracked ? "" : ", NOT tracked");
+            break;
+        case vrbow::Event::Lowered:
+            Log("bow: lowered (LT let go)");
+            break;
+        case vrbow::Event::Nocked:
+            Log("bow: nocked, hands %.0f cm apart", cm);
+            PulseHand(1, 0.35f, 15000000);
+            break;
+        case vrbow::Event::Missed:
+            Log("bow: right trigger %.0f cm from the bow hand: not nocked (within %.0f cm "
+                "nocks)", cm, config.nockRadius * 100.0f);
+            break;
+        case vrbow::Event::Unnocked:
+            Log("bow: let go at %.0f cm, before the draw: no shot", cm);
+            break;
+        case vrbow::Event::Drawing:
+            Log("bow: drawing, RT down at %.0f cm", cm);
+            PulseHand(1, 0.25f, 10000000);
+            break;
+        case vrbow::Event::Full:
+            Log("bow: full draw at %.0f cm", cm);
+            PulseHand(1, 0.7f, 20000000);
+            PulseHand(0, 0.5f, 20000000);
+            break;
+        case vrbow::Event::Loose:
+            Log("bow: LOOSE at %.0f cm, tension %.2f (most), RT held %llu ms%s", cm, out.loosed,
+                static_cast<unsigned long long>(out.heldMs),
+                out.holdRT ? ", kept down to the least hold" : "");
+            PulseHand(1, 1.0f, 50000000);
+            PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
+            break;
+        case vrbow::Event::None:
+            break;
+    }
+    if (out.holdRT != wasRT) {
+        if (!out.holdRT) {
+            Log("bow: RT up after %llu ms", static_cast<unsigned long long>(now - rtTick));
+        }
+        rtTick = now;
+        wasRT = out.holdRT;
+    }
+}
+
+// Gadgets taken from places on Jin's body with the grips (TorsoGadgets.h,
+// torso_gadgets.txt): the gourd drunk at the mouth presses the game's heal, a kunai thrown
+// presses RB. After the sword and the bow, which come first. `grips` are the player's own.
+std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword leaves it
+
+// The thumb on that hand's thumb rest (the action is bound on both hands).
+bool ThumbOnRest(int side) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = g_leftRestTouchAction;
+    info.subactionPath = g_handPaths[side];
+    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+    return XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive &&
+           state.currentState;
+}
+
+// The horse call (HorseCall.h, horse_call.txt): a thumb on either thumb rest with that hand
+// at the mouth, as a whistle, presses the game's call.
+void PlayHorseCall(input::GamepadState* pad) {
+    namespace hc = horsecall;
+    static hc::Caller caller;
+    static hc::Config config;
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read == 0 || now - read >= 2000) {
+        read = now;
+        float numbers[2] = {};
+        int count = 0;
+        std::ifstream file(g_exeDir + L"horse_call.txt");
+        while (file && count < 2 && file >> numbers[count]) {
+            ++count;
+        }
+        const hc::Config next = hc::Parse(numbers, count);
+        static bool logged = false;
+        if (!logged || next.on != config.on || next.mouth != config.mouth ||
+            next.button != config.button) {
+            logged = true;
+            Log("horse: the call is %s: a thumb on either thumb rest, that hand within %.0f cm "
+                "of the mouth and no grip held, presses %s",
+                next.on ? "ON" : "off (horse_call.txt 0)", next.mouth,
+                hc::ButtonName(next.button));
+        }
+        config = next;
+    }
+    hc::Hand hands[2];
+    float head[3], headQ[4], mouth[3];
+    const bool headKnown = HeadPose(head, headQ);
+    if (headKnown) {
+        torsogadgets::MouthPoint(head, headQ, mouth);
+    }
+    for (int side = 0; side < 2; ++side) {
+        hands[side].rest = ThumbOnRest(side);
+        hands[side].grip = GripHeld(side);
+        float at[3], q[4];
+        if (headKnown && g_handPoseValid[side].load(std::memory_order_relaxed) &&
+            HandPose(side, at, q)) {
+            const float d[3] = {at[0] - mouth[0], at[1] - mouth[1], at[2] - mouth[2]};
+            hands[side].mouth = 100.0f * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        }
+    }
+    if (caller.Update(config, hands, now)) {
+        Log("horse: %s thumb on the rest at the mouth (%.0f cm): the call, %s",
+            caller.side() == 0 ? "left" : "right", hands[caller.side()].mouth,
+            hc::ButtonName(config.button));
+        PulseHand(caller.side(), 0.4f, 60000000);
+    }
+    if (caller.Pressed(now)) {
+        switch (config.button) {
+            case hc::Button::Up: pad->dpadUp = true; break;
+            case hc::Button::Down: pad->dpadDown = true; break;
+            case hc::Button::Left: pad->dpadLeft = true; break;
+            case hc::Button::Right: pad->dpadRight = true; break;
+        }
+    }
+}
+
+void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
+    namespace tg = torsogadgets;
+    static tg::Gadgets machine;
+    static bool wasOn = false;
+    static bool wasRB = false;
+    static uint64_t gulp[2] = {};
+    const uint64_t now = GetTickCount64();
+    tg::Config config;
+    tg::Input in;
+    {
+        std::lock_guard lock(g_gadgetMutex);
+        config = g_gadgetConfig;
+        if (g_gadgetReachTick != 0 && now - g_gadgetReachTick <= 200) {
+            in.reach = g_gadgetReach;
+        }
+    }
+    if (!config.on) {
+        if (wasOn) {
+            machine = tg::Gadgets();
+            wasRB = false;
+        }
+        g_gadgetGrip[0].store(false, std::memory_order_relaxed);
+        g_gadgetGrip[1].store(false, std::memory_order_relaxed);
+        wasOn = false;
+        return;
+    }
+    wasOn = true;
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        if (g_vrBowConfig.on && g_vrBowConfig.grips && g_bowReachTick != 0 &&
+            now - g_bowReachTick <= 200) {
+            in.bowPlace[0] = g_bowReach.bow.in;
+            in.bowPlace[1] = g_bowReach.quiver.in;
+        }
+    }
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    in.bowHeld = bowTick != 0 && now - bowTick <= 200;
+    for (int side = 0; side < 2; ++side) {
+        in.reach.busy[side] = in.reach.busy[side] ||
+                              (sword.known && (side == 0 ? sword.scabbard : sword.handle));
+        in.hand[side].grip = grips[side];
+        float q[4];
+        in.hand[side].tracked = g_handPoseValid[side].load(std::memory_order_relaxed) &&
+                                HandPose(side, in.hand[side].position, q);
+    }
+    float head[3], headQ[4];
+    if (HeadPose(head, headQ)) {
+        in.mouthKnown = true;
+        tg::MouthPoint(head, headQ, in.mouth);
+        const float forward[3] = {0.0f, 0.0f, -1.0f};
+        tg::Rotate(headQ, forward, in.viewForward);
+    }
+    in.now = now;
+    const tg::Output out = machine.Update(config, in);
+    for (int side = 0; side < 2; ++side) {
+        g_gadgetGrip[side].store(grips[side] && machine.taken(side), std::memory_order_relaxed);
+    }
+
+    if (out.hand[0].take) {
+        pad->leftShoulder = false;
+    }
+    if (out.hand[1].take) {
+        pad->rightShoulder = false;
+    }
+    if (out.rb) {
+        pad->rightShoulder = true;
+    }
+    if (out.heal) {
+        switch (config.heal) {
+            case tg::HealButton::Up: pad->dpadUp = true; break;
+            case tg::HealButton::Down: pad->dpadDown = true; break;
+            case tg::HealButton::Left: pad->dpadLeft = true; break;
+            case tg::HealButton::Right: pad->dpadRight = true; break;
+        }
+    }
+    if (out.rb != wasRB) {
+        Log("gadgets: RB %s", out.rb ? "down for the throw" : "up");
+        wasRB = out.rb;
+    }
+
+    for (int side = 0; side < 2; ++side) {
+        const tg::HandOutput& hand = out.hand[side];
+        const char* grip = side == 0 ? "LG" : "RG";
+        const int index = static_cast<int>(hand.item);
+        const char* where = index >= 0 && index < tg::kItems ? tg::kPlaces[index].where : "";
+        switch (hand.event) {
+            case tg::Event::Near:
+                Log("gadgets: %s near the %s (%.0f cm from its place %s)", grip,
+                    tg::Noun(hand.item), hand.distance, where);
+                PulseHand(side, 0.15f, 12000000);
+                break;
+            case tg::Event::Took:
+                Log("gadgets: %s took the %s (%.0f cm from its place %s); the grip does not "
+                    "reach the game while it is held",
+                    grip, tg::Noun(hand.item), hand.distance, where);
+                PulseHand(side, 0.55f, 35000000);
+                break;
+            case tg::Event::Dry:
+                Log("gadgets: %s at the %s: none left (dry)", grip, tg::Noun(hand.item));
+                PulseHand(side, 0.25f, 150000000);
+                break;
+            case tg::Event::AtMouth:
+                Log("gadgets: %s brought the gourd to the mouth (%.0f cm): drinking for %.1f s",
+                    grip, hand.mouth, config.drinkSeconds);
+                gulp[side] = now;
+                break;
+            case tg::Event::LeftMouth:
+                Log("gadgets: %s took the gourd from the mouth %.0f%% through the drink: no "
+                    "heal",
+                    grip, hand.drink * 100.0f);
+                break;
+            case tg::Event::Drank:
+                if (hand.pressed) {
+                    Log("gadgets: drank: heal pressed (%s for %llu ms)",
+                        tg::HealButtonName(config.heal),
+                        static_cast<unsigned long long>(config.healMs));
+                    g_gadgetPressItem.store(index, std::memory_order_relaxed);
+                    g_gadgetPressTick.store(now, std::memory_order_release);
+                    PulseHand(side, 0.8f, 60000000);
+                } else {
+                    Log("gadgets: drank, but %llu ms after the last heal (at least %llu): not "
+                        "pressed",
+                        static_cast<unsigned long long>(hand.sinceHeal),
+                        static_cast<unsigned long long>(config.healGapMs));
+                    PulseHand(side, 0.25f, 30000000);
+                }
+                break;
+            case tg::Event::Thrown:
+                Log("gadgets: %s thrown at %.1f m/s by %s, %.0f deg right of the view and %.0f "
+                    "up: RB pressed (the game throws the tool it has selected)",
+                    tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up);
+                g_gadgetPressItem.store(index, std::memory_order_relaxed);
+                g_gadgetPressTick.store(now, std::memory_order_release);
+                PulseHand(side, 0.6f, 30000000);
+                break;
+            case tg::Event::PutBack:
+                if (hand.item == tg::Item::Gourd) {
+                    Log("gadgets: %s let go of the gourd: put back", grip);
+                } else {
+                    Log("gadgets: %s let go of the %s at %.1f m/s (%.1f throws): put back", grip,
+                        tg::Noun(hand.item), hand.speed, config.throwSpeed);
+                }
+                PulseHand(side, 0.2f, 15000000);
+                break;
+            case tg::Event::None:
+                break;
+        }
+        // Gulps while it is drunk.
+        if (hand.held == tg::Item::Gourd && hand.drink > 0.0f && hand.drink < 1.0f &&
+            now - gulp[side] >= 160) {
+            gulp[side] = now;
+            PulseHand(side, 0.2f, 15000000);
+        }
+    }
+}
+
 void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
@@ -557,6 +1151,7 @@ void PollActions(XrTime time) {
     pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    const bool grips[2] = {pad.leftShoulder, pad.rightShoulder};  // the player's own
     {
         // The player's own presses, before anything blocks or adds one.
         static bool startWas = false, yWas = false;
@@ -579,6 +1174,7 @@ void PollActions(XrTime time) {
     const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
     pad.leftStickX = left.x;
     pad.leftStickY = left.y;
+    roommove::SetStick(std::sqrt(left.x * left.x + left.y * left.y));
     // The stick goes through unrotated. The game moves Jin relative to the main
     // view, which already faces where the player looks (measured 2026-11-29: with
     // a gaze correction here, travel was off by exactly that correction).
@@ -631,8 +1227,14 @@ void PollActions(XrTime time) {
         const bool riding = rideTick != 0 && GetTickCount64() - rideTick <= 200;
         const float speed = g_rideSpeed.load(std::memory_order_relaxed);
         const HorseBack::Mode before = horseBack.mode();
+        static uint64_t lastClick = 0;
+        const uint64_t clickNow = GetTickCount64();
+        if (pad.leftThumb) {
+            lastClick = clickNow;
+        }
+        const bool galloping = lastClick != 0 && clickNow - lastClick <= 500;
         const HorseBack::Output horse =
-            horseBack.Update(riding, speed, pad.leftStickX, pad.leftStickY, dt);
+            horseBack.Update(riding, speed, pad.leftStickX, pad.leftStickY, dt, galloping);
         if (horseBack.mode() != before) {
             Log("horse: %s (stick %.2f,%.2f -> %.2f,%.2f, %.0f cm/s)",
                 horseBack.mode() == HorseBack::Mode::Stopping  ? "STOPPING"
@@ -671,6 +1273,65 @@ void PollActions(XrTime time) {
                           std::memory_order_relaxed);
         g_moveTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
+    // On the horse the left stick alone steers: forward is the horse's forward, whichever
+    // way the player looks (RideSteer.h). After the angle above, which stays the player's.
+    // A forward push holds a heading in the world, and a push past the straight band
+    // turns it (RideAim); the stick is sent toward that heading. Backing up (HorseBack),
+    // a pull past 110 degrees and ride_steer.txt with a rate of 0 steer from the horse.
+    {
+        static RideAim rideAim;
+        static LARGE_INTEGER last{};
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        last = time;
+        const uint64_t steerTick = g_rideSteerTick.load(std::memory_order_acquire);
+        if (steerTick != 0 && GetTickCount64() - steerTick <= 200 &&
+            g_rideByStick.load(std::memory_order_relaxed)) {
+            const float playerX = pad.leftStickX, playerY = pad.leftStickY;
+            const float horse = g_rideHorse.load(std::memory_order_relaxed);
+            const float view = g_rideView.load(std::memory_order_relaxed);
+            float aim = NAN;
+            if (g_horsePull.load(std::memory_order_relaxed) == 0) {
+                SteerTuning tuning;
+                {
+                    std::lock_guard lock(g_steerMutex);
+                    tuning = g_steerTuning;
+                }
+                aim = rideAim.Update(playerX, playerY, horse, dt, tuning);
+            } else {
+                rideAim.Reset();
+            }
+            if (std::isfinite(aim)) {
+                AimStick(playerX, playerY, aim, view, &pad.leftStickX, &pad.leftStickY);
+                g_rideAim.store(aim, std::memory_order_relaxed);
+                g_rideAimTick.store(GetTickCount64(), std::memory_order_release);
+            } else {
+                TurnStick(playerX, playerY, g_rideSteer.load(std::memory_order_relaxed),
+                          &pad.leftStickX, &pad.leftStickY);
+                g_rideAimTick.store(0, std::memory_order_release);
+            }
+            static uint64_t lastRideLog = 0;
+            const uint64_t rideNow = GetTickCount64();
+            if (rideNow - lastRideLog >= 1000) {
+                lastRideLog = rideNow;
+                const RideAim::State state = rideAim.state();
+                Log("ride: stick (%.2f,%.2f) sent as (%.2f,%.2f), horse heading %.0f, camera "
+                    "yaw %.0f, %s %.0f deg",
+                    playerX, playerY, pad.leftStickX, pad.leftStickY, horse * 57.2957795f,
+                    view * 57.2957795f,
+                    state == RideAim::State::Turning    ? "turning, aim"
+                    : state == RideAim::State::Straight ? "holding straight, aim"
+                                                        : "steered from the horse, aim",
+                    std::isfinite(aim) ? aim * 57.2957795f : horse * 57.2957795f);
+            }
+        } else {
+            rideAim.Reset();
+            g_rideAimTick.store(0, std::memory_order_release);
+        }
+    }
     pad.rightThumb = shift.r3;
     pad.dpadUp = shift.dpad == Dpad::Up;
     pad.dpadDown = shift.dpad == Dpad::Down;
@@ -705,6 +1366,9 @@ void PollActions(XrTime time) {
         }
     }
     lastSword = sword;
+    PlayBow(&pad, right.x, right.y, grips);
+    PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
+    PlayHorseCall(&pad);
     BuzzHands();  // after the sword's pulses, which keep it waiting
     input::Update(pad);
 
@@ -753,7 +1417,11 @@ void PollActions(XrTime time) {
     float handPosition[3]{};
     float handOrientation[4]{};
     const float rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
-    if (rightTrigger > 0.5f && HandPose(0, handPosition, handOrientation) &&
+    // The old draw-and-release scaffold; with vr_bow.txt, PlayBow has the bow instead.
+    if (g_vrBowOn.load(std::memory_order_relaxed)) {
+        g_bowHeld = false;
+        g_bowMaxDraw = 0.0f;
+    } else if (rightTrigger > 0.5f && HandPose(0, handPosition, handOrientation) &&
         HandPose(1, handPosition, handOrientation)) {
         float bowPosition[3]{};
         float bowOrientation[4]{};
@@ -2786,14 +3454,84 @@ void ThreadMain() {
 
 }  // namespace
 
-void Clash(blade::Guard guard, bool twoHands) {
+void Clash(blade::Guard guard, bool twoHands, float scale) {
     std::lock_guard lock(g_clashMutex);
     g_clashGuard = guard;
     g_clashBoth = twoHands;
+    g_clashScale = scale;
     QueryPerformanceCounter(&g_clashStart);
 }
 
 void HitPulse(float strength) { g_hitPulse.store(strength, std::memory_order_relaxed); }
+
+void TickPulse(float strength) {
+    // The strongest of those since the hands last buzzed.
+    float was = g_tickPulse.load(std::memory_order_relaxed);
+    while (strength > was &&
+           !g_tickPulse.compare_exchange_weak(was, strength, std::memory_order_relaxed)) {
+    }
+}
+
+void SetBow(const vrbow::Config& config) {
+    std::lock_guard lock(g_vrBowMutex);
+    g_vrBowConfig = config;
+    g_vrBowOn.store(config.on, std::memory_order_relaxed);
+}
+
+vrbow::Config BowConfig() {
+    std::lock_guard lock(g_vrBowMutex);
+    return g_vrBowConfig;
+}
+
+vrbow::DrawOutput BowDraw(uint64_t* tick) {
+    std::lock_guard lock(g_vrBowMutex);
+    *tick = g_vrBowDrawTick;
+    return g_vrBowDraw;
+}
+
+void SetBowGrips(const bowgrips::Config& config) {
+    std::lock_guard lock(g_vrBowMutex);
+    g_bowGripConfig = config;
+}
+
+bowgrips::Config BowGripConfig() {
+    std::lock_guard lock(g_vrBowMutex);
+    return g_bowGripConfig;
+}
+
+void SetBowReach(const bowgrips::Reaches& reach) {
+    std::lock_guard lock(g_vrBowMutex);
+    g_bowReach = reach;
+    g_bowReachTick = GetTickCount64();
+}
+
+void SetGadgets(const torsogadgets::Config& config) {
+    std::lock_guard lock(g_gadgetMutex);
+    g_gadgetConfig = config;
+}
+
+torsogadgets::Config GadgetConfig() {
+    std::lock_guard lock(g_gadgetMutex);
+    return g_gadgetConfig;
+}
+
+void SetGadgetReach(const torsogadgets::Reaches& reach) {
+    std::lock_guard lock(g_gadgetMutex);
+    g_gadgetReach = reach;
+    g_gadgetReachTick = GetTickCount64();
+}
+
+uint64_t GadgetPress(torsogadgets::Item* item) {
+    const uint64_t tick = g_gadgetPressTick.load(std::memory_order_acquire);
+    *item = static_cast<torsogadgets::Item>(g_gadgetPressItem.load(std::memory_order_relaxed));
+    return tick;
+}
+
+void SetBowSteer(float x, float y) {
+    g_bowSteer[0].store(x, std::memory_order_relaxed);
+    g_bowSteer[1].store(y, std::memory_order_relaxed);
+    g_bowSteerTick.store(GetTickCount64(), std::memory_order_release);
+}
 
 void TouchBuzz(int hand, float strength) {
     if (hand >= 0 && hand < 2) {
@@ -2977,6 +3715,30 @@ bool PlayerMoving() {
     return (moved != 0 && now - moved <= 100) || (dodged != 0 && now - dodged <= 1000);
 }
 
+bool GadgetHasGrip(int hand) {
+    if (hand < 0 || hand >= 2) {
+        return false;
+    }
+    if (g_gadgetGrip[hand].load(std::memory_order_relaxed)) {
+        return true;
+    }
+    // Within a gadget's reach now (the press that starts here is the gadget's).
+    namespace tg = torsogadgets;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_gadgetMutex);
+    if (!g_gadgetConfig.on || g_gadgetReachTick == 0 || now - g_gadgetReachTick > 200 ||
+        !g_gadgetReach.known || g_gadgetReach.busy[hand]) {
+        return false;
+    }
+    for (int i = 0; i < tg::kItems; ++i) {
+        const float d = g_gadgetReach.distance[hand][i];
+        if (tg::kPlaces[i].built && d >= 0.0f && d <= g_gadgetConfig.reach) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool GripHeld(int hand) {
     if (hand < 0 || hand > 1) {
         return false;
@@ -3009,14 +3771,37 @@ uint64_t YPressTick() {
 }
 
 bool LeftTriggerHeld() {
+    const uint64_t now = GetTickCount64();
     const uint64_t tick = g_leftTriggerTick.load(std::memory_order_relaxed);
-    return tick != 0 && GetTickCount64() - tick <= 200;
+    const uint64_t bow = g_bowGripTick.load(std::memory_order_relaxed);
+    return (tick != 0 && now - tick <= 200) || (bow != 0 && now - bow <= 200);
 }
 
 void SetSword(const SwordState& sword) {
     std::lock_guard lock(g_swordMutex);
     g_sword = sword;
     g_swordTick = GetTickCount64();
+}
+
+void SetRideSteer(float horse, float view, bool byStick) {
+    const bool known = std::isfinite(horse) && std::isfinite(view);
+    g_rideSteer.store(known ? cameramath::WrapRadians(horse - view) : NAN,
+                      std::memory_order_relaxed);
+    g_rideHorse.store(horse, std::memory_order_relaxed);
+    g_rideView.store(view, std::memory_order_relaxed);
+    g_rideByStick.store(byStick, std::memory_order_relaxed);
+    g_rideSteerTick.store(known ? GetTickCount64() : 0, std::memory_order_release);
+}
+
+void SetSteerTuning(const SteerTuning& tuning) {
+    std::lock_guard lock(g_steerMutex);
+    g_steerTuning = tuning;
+}
+
+bool RideHeading(float* aim) {
+    const uint64_t tick = g_rideAimTick.load(std::memory_order_acquire);
+    *aim = g_rideAim.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
 }
 
 void SetRide(bool riding, float speed) {

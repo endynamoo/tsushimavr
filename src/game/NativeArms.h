@@ -150,13 +150,16 @@ inline HandTarget TargetFromGrip(int side, const float gripPosition[3], const fl
 
 // Moves `target` from the arm's current hand (amount 0) to itself (1), so that control
 // of an arm can be handed over without a snap.
+// `turn`: the player's share of the hand's turn, if not `amount` (in the game's finisher,
+// the hand goes where the game's does, but keeps some of the player's wrist).
 inline bool BlendFromHand(const float* joints, uint32_t count, int side, float amount,
-                          HandTarget* target) {
+                          HandTarget* target, float turn = -1.0f) {
     const ArmJoints& arm = kArms[side];
     if (count <= arm.last || !std::isfinite(amount)) {
         return false;
     }
     const float u = std::fmax(0.0f, std::fmin(1.0f, amount));
+    const float r = std::isfinite(turn) && turn >= 0.0f ? std::fmax(u, std::fmin(1.0f, turn)) : u;
     if (u >= 1.0f) {
         return true;
     }
@@ -165,8 +168,8 @@ inline bool BlendFromHand(const float* joints, uint32_t count, int side, float a
     HandTarget mixed{};
     for (int i = 0; i < 3; ++i) {
         mixed.wrist[i] = hand[12 + i] + (target->wrist[i] - hand[12 + i]) * u;
-        mixed.fingers[i] = sign * hand[i] * (1.0f - u) + target->fingers[i] * u;
-        mixed.thumb[i] = -sign * hand[8 + i] * (1.0f - u) + target->thumb[i] * u;
+        mixed.fingers[i] = sign * hand[i] * (1.0f - r) + target->fingers[i] * r;
+        mixed.thumb[i] = -sign * hand[8 + i] * (1.0f - r) + target->thumb[i] * r;
     }
     // Opposite directions meet in the middle at zero, or along each other. The nearer
     // end is used there.
@@ -175,8 +178,8 @@ inline bool BlendFromHand(const float* joints, uint32_t count, int side, float a
     if (!(Dot(side90, side90) > 1.0e-4f) || !Normalize(mixed.fingers) ||
         !Normalize(mixed.thumb)) {
         for (int i = 0; i < 3; ++i) {
-            mixed.fingers[i] = u < 0.5f ? sign * hand[i] : target->fingers[i];
-            mixed.thumb[i] = u < 0.5f ? -sign * hand[8 + i] : target->thumb[i];
+            mixed.fingers[i] = r < 0.5f ? sign * hand[i] : target->fingers[i];
+            mixed.thumb[i] = r < 0.5f ? -sign * hand[8 + i] : target->thumb[i];
         }
     }
     *target = mixed;

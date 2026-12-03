@@ -1,0 +1,543 @@
+// Offline checks for the bow with the grips (src/game/BowGrips.h): taking the bow and the
+// arrows, nocking, drawing, loosing and letting down, the buttons the game gets, the places
+// on the body, the settings and the string.
+//
+//   build\bin\bow_grips_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+
+#include "game/BowGrips.h"
+
+namespace grips = tsv::bowgrips;
+using grips::Event;
+using tsv::vrbow::Stage;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+
+// The hands along one line, `apart` metres, 90 updates a second.
+struct Archer {
+    tsv::vrbow::Config bowConfig;
+    grips::Config config;
+    grips::Grips machine;
+    grips::Output last;
+    uint64_t now = 1000;
+    bool grip[2] = {};
+    bool bowInReach = false;
+    bool quiverInReach = false;
+    bool swordOut = false;
+    bool known = true;
+    bool tracked = true;
+    float apart = 0.6f;
+    int events[16] = {};
+    bool everRT = false;
+    bool everLT = false;
+
+    grips::Output Step(int ms = 11) {
+        now += static_cast<uint64_t>(ms);
+        grips::Input in;
+        in.grip[0] = grip[0];
+        in.grip[1] = grip[1];
+        in.reach.known = known;
+        in.reach.bow.in = bowInReach;
+        in.reach.quiver.in = quiverInReach;
+        in.reach.bow.spot = bowInReach ? 10.0f : 60.0f;
+        in.reach.quiver.spot = quiverInReach ? 10.0f : 60.0f;
+        in.reach.swordOut = swordOut;
+        in.tracked = tracked;
+        in.bowHand[0] = 0.0f;
+        in.bowHand[1] = 1.4f;
+        in.bowHand[2] = -0.5f;
+        in.drawHand[0] = 0.0f;
+        in.drawHand[1] = 1.4f;
+        in.drawHand[2] = -0.5f + apart;
+        in.now = now;
+        last = machine.Update(bowConfig, config, in);
+        ++events[static_cast<int>(last.event)];
+        everRT |= last.holdRT;
+        everLT |= last.holdLT;
+        return last;
+    }
+
+    void Run(int ms) {
+        for (int t = 0; t < ms; t += 11) {
+            Step();
+        }
+    }
+
+    void Pull(float to, int ms) {
+        const float from = apart;
+        for (int t = 11; t <= ms; t += 11) {
+            apart = from + (to - from) * static_cast<float>(t) / static_cast<float>(ms);
+            Step();
+        }
+        apart = to;
+    }
+
+    // The bow from the back, an arrow from the quiver, nocked.
+    void Ready() {
+        bowInReach = true;
+        grip[0] = true;
+        Step();
+        bowInReach = false;
+        quiverInReach = true;
+        grip[1] = true;
+        Step();
+        quiverInReach = false;
+        Pull(0.12f, 200);
+    }
+
+    int Count(Event event) const { return events[static_cast<int>(event)]; }
+};
+
+void TestShot() {
+    Archer a;
+    a.Run(100);
+    Check("nothing held: idle", a.last.stage == Stage::Idle && !a.everLT && !a.everRT &&
+                                    !a.last.takeLeft && !a.last.takeRight);
+    a.bowInReach = true;
+    a.grip[0] = true;
+    a.Step();
+    Check("left grip at the bow takes it", a.last.event == Event::TookBow && a.last.bow &&
+                                               a.last.stage == Stage::Ready);
+    Check("the bow holds LT", a.last.holdLT && !a.last.holdRT);
+    Check("the left grip does not reach the game", a.last.takeLeft);
+    Check("nor the right one, with the bow", a.last.takeRight);
+    a.bowInReach = false;
+    a.Run(200);
+    Check("the bow stays while the grip is held", a.last.bow && a.last.holdLT);
+    a.Pull(0.12f, 200);
+    Check("no arrow: no nock", a.last.stage == Stage::Ready && a.Count(Event::Nocked) == 0);
+    a.Pull(0.6f, 200);
+    a.quiverInReach = true;
+    a.grip[1] = true;
+    a.Step();
+    Check("right grip at the quiver takes an arrow",
+          a.last.event == Event::TookArrow && a.last.arrow && a.last.stage == Stage::Ready);
+    a.quiverInReach = false;
+    a.Run(100);
+    Check("far from the bow: not nocked", a.last.stage == Stage::Ready);
+    a.Pull(0.15f, 300);
+    Check("the arrow at the bow nocks", a.last.stage == Stage::Nocked &&
+                                            a.Count(Event::Nocked) == 1 && !a.last.holdRT);
+    a.Pull(0.40f, 300);
+    Check("drawn past 28 cm holds RT", a.last.stage == Stage::Drawing && a.last.holdRT &&
+                                           a.Count(Event::Drawing) == 1);
+    Check("tension part way", a.last.tension > 0.3f && a.last.tension < 0.5f);
+    a.Pull(0.65f, 300);
+    Check("full draw", a.last.stage == Stage::Full && a.Count(Event::Full) == 1);
+    a.grip[1] = false;
+    a.Step();
+    Check("letting go of the right grip looses",
+          a.last.event == Event::Loose && !a.last.holdRT && !a.last.arrow);
+    Check("the loose keeps the bow", a.last.bow && a.last.holdLT && a.last.stage == Stage::Ready);
+    Check("the loose remembers the full draw", Near(a.last.loosed, 1.0f, 1e-4f));
+    Check("RT was held for the draw", a.last.heldMs > 400 && a.last.heldMs < 1000);
+    a.Pull(0.12f, 200);
+    Check("no second nock without another arrow", a.Count(Event::Nocked) == 1);
+    a.grip[0] = false;
+    a.Step();
+    Check("letting go of the left grip puts it away",
+          a.last.event == Event::PutAway && !a.last.bow && !a.last.holdLT &&
+              a.last.stage == Stage::Idle);
+    a.Step();
+    Check("then the grips are the game's again", !a.last.takeLeft && !a.last.takeRight);
+}
+
+void TestQuickShot() {
+    Archer a;
+    a.Ready();
+    a.Pull(0.35f, 33);
+    Check("quick: drawing", a.last.holdRT);
+    a.grip[1] = false;
+    a.Step();
+    Check("quick: loose", a.last.event == Event::Loose);
+    Check("quick: RT kept to the least hold", a.last.holdRT);
+    a.Run(250);
+    Check("quick: then RT up", !a.last.holdRT);
+}
+
+void TestLetDown() {
+    Archer a;
+    a.Ready();
+    Check("let down: nocked", a.last.stage == Stage::Nocked);
+    a.Pull(0.25f, 100);
+    a.grip[1] = false;
+    a.Step();
+    Check("let go before 28 cm: let down, no shot",
+          a.last.event == Event::LetDown && !a.everRT && a.last.stage == Stage::Ready);
+    // An arrow taken and let go before it reached the bow.
+    a.quiverInReach = true;
+    a.grip[1] = true;
+    a.apart = 0.6f;
+    a.Step();
+    a.quiverInReach = false;
+    a.grip[1] = false;
+    a.Step();
+    Check("an arrow let go before the nock drops", a.last.event == Event::Dropped && !a.everRT);
+}
+
+void TestMisses() {
+    {
+        Archer a;
+        a.grip[0] = true;
+        a.Step();
+        Check("left grip away from the bow: missed", a.last.event == Event::BowMissed &&
+                                                         !a.last.bow && !a.last.takeLeft);
+        a.bowInReach = true;
+        a.Run(100);
+        Check("a grip already held does not take it", !a.last.bow);
+    }
+    {
+        Archer a;
+        a.swordOut = true;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        Check("with the sword in hand the left grip still takes the bow, LT waiting for it",
+              a.last.bow && !a.last.holdLT && a.last.waitingSword &&
+                  a.last.event == Event::TookBow && a.last.swordOut);
+        a.quiverInReach = true;
+        a.grip[1] = true;
+        a.Step();
+        Check("with the sword in hand the right grip still takes an arrow",
+              a.last.arrow && a.last.event == Event::TookArrow && a.last.swordOut);
+    }
+    {
+        Archer a;
+        a.config.withSword = false;
+        a.swordOut = true;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        Check("8th number 0: with the sword in hand the left grip takes nothing, and says why",
+              !a.last.bow && a.last.event == Event::BowMissed &&
+                  a.last.refusal == grips::Refusal::SwordOut);
+    }
+    {
+        Archer a;
+        a.quiverInReach = false;
+        a.grip[1] = true;
+        a.Step();
+        Check("right grip away from the quiver without the bow: missed, RB reaches the game",
+              a.last.event == Event::ArrowMissed && !a.last.takeRight &&
+                  a.last.refusal == grips::Refusal::OutOfReach);
+    }
+    {
+        grips::Reaches r;
+        grips::Config config;
+        grips::Reach at;
+        Check("refusal: not measured", grips::Take(r, at, true, config) ==
+                                           grips::Refusal::NotKnown);
+        r.known = true;
+        Check("refusal: hand lost", grips::Take(r, at, true, config) ==
+                                        grips::Refusal::HandLost);
+        at.spot = 50.0f;
+        Check("refusal: out of reach", grips::Take(r, at, true, config) ==
+                                           grips::Refusal::OutOfReach);
+        Check("near: within twice the reach", grips::Near(at, 30.0f) && !grips::Near(at, 20.0f));
+        at.in = true;
+        r.scabbardFirst = true;
+        Check("refusal: the scabbard first (left only)",
+              grips::Take(r, at, true, config) == grips::Refusal::ScabbardFirst &&
+                  grips::Take(r, at, false, config) == grips::Refusal::None);
+        const float eight[8] = {0, 30, 25, 0, 70, 1, 1, 0};
+        const grips::Config parsed = grips::Parse(eight, 8);
+        Check("parse: the player's LT and the sword", parsed.playerLT && !parsed.withSword);
+        const grips::Config plain = grips::Parse(eight, 6);
+        Check("parse: LT kept and the sword allowed by default",
+              !plain.playerLT && plain.withSword);
+    }
+    {
+        Archer a;
+        a.known = false;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        Check("old places: nothing taken", !a.last.bow);
+    }
+    {
+        Archer a;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        a.grip[1] = true;
+        a.Step();
+        Check("right grip away from the quiver: no arrow",
+              a.last.event == Event::ArrowMissed && !a.last.arrow && a.last.takeRight);
+        a.Pull(0.12f, 200);
+        Check("an empty hand does not nock", a.Count(Event::Nocked) == 0);
+    }
+    {
+        Archer a;
+        a.grip[1] = true;
+        a.Step();
+        Check("right grip with no bow, away from the quiver: the game's", !a.last.takeRight &&
+                                                                              !a.last.arrow);
+    }
+}
+
+void TestOrder() {
+    // An arrow first, then the bow.
+    Archer a;
+    a.quiverInReach = true;
+    a.grip[1] = true;
+    a.Step();
+    Check("an arrow without the bow", a.last.arrow && a.last.stage == Stage::Idle &&
+                                          !a.last.holdLT && a.last.takeRight);
+    a.quiverInReach = false;
+    a.bowInReach = true;
+    a.grip[0] = true;
+    a.Step();
+    a.Step();
+    Check("then the bow: ready with the arrow", a.last.bow && a.last.arrow &&
+                                                    a.last.stage == Stage::Ready);
+    a.Pull(0.12f, 200);
+    Check("and it nocks", a.last.stage == Stage::Nocked);
+    a.Pull(0.5f, 300);
+    Check("and draws", a.last.holdRT);
+    a.grip[0] = false;
+    a.Step();
+    Check("the bow put away while drawn cancels",
+          a.last.event == Event::PutAway && !a.last.holdRT && !a.last.holdLT && !a.last.arrow);
+    a.grip[1] = false;
+    a.Step();
+    Check("and the right grip then does nothing", a.last.event == Event::None);
+}
+
+void TestNoQuiver() {
+    Archer a;
+    a.config.quiver = grips::Quiver::None;
+    a.bowInReach = true;
+    a.grip[0] = true;
+    a.Step();
+    a.grip[1] = true;
+    a.Step();
+    Check("no quiver: far from the string, nothing", !a.last.arrow &&
+                                                         a.last.event == Event::ArrowMissed);
+    a.grip[1] = false;
+    a.Step();
+    a.apart = 0.1f;
+    a.grip[1] = true;
+    a.Step();
+    Check("no quiver: the right grip at the string nocks",
+          a.last.arrow && a.last.stage == Stage::Nocked && a.last.event == Event::Nocked);
+    a.Pull(0.45f, 300);
+    Check("no quiver: draws", a.last.holdRT);
+}
+
+void TestUntracked() {
+    Archer a;
+    a.Ready();
+    a.Pull(0.5f, 300);
+    a.tracked = false;
+    a.apart = 0.05f;
+    a.Run(200);
+    Check("untracked: still drawing", a.last.stage == Stage::Drawing && a.last.holdRT &&
+                                          Near(a.last.apart, 0.5f, 0.01f));
+}
+
+void TestPlaces() {
+    const float eye[3] = {5.0f, 0.0f, 165.0f};
+    float spot[3];
+    grips::FromEye(eye, grips::kBowSpot, spot);
+    Check("bow spot: behind, left, below the eye",
+          spot[0] < eye[0] && spot[1] > 0.0f && spot[2] < eye[2] && spot[2] > 120.0f);
+    grips::FromEye(eye, grips::kHipQuiver, spot);
+    Check("hip quiver: right, at the hips", spot[1] < 0.0f && spot[2] > 80.0f && spot[2] < 110.0f);
+    const float wrist[3] = {0.0f, 0.0f, 100.0f};
+    const float object[3] = {0.0f, 0.0f, 130.0f};
+    const float near[3] = {0.0f, 10.0f, 100.0f};
+    grips::Reach r = grips::Measure(wrist, true, object, true, near, 25.0f);
+    Check("reach: the spot in reach", r.in && Near(r.object, 30.0f, 1e-3f) &&
+                                          Near(r.spot, 10.0f, 1e-3f));
+    r = grips::Measure(wrist, true, object, false, near, 25.0f);
+    Check("reach: the object alone out of reach", !r.in && r.spot < 0.0f);
+    r = grips::Measure(wrist, false, object, false, near, 25.0f);
+    Check("reach: nothing known", !r.in && r.object < 0.0f && r.spot < 0.0f);
+}
+
+void TestConfig() {
+    const grips::Config plain = grips::Parse(nullptr, 0);
+    Check("parse: defaults", plain.quiver == grips::Quiver::Hip &&
+                                 Near(plain.bowReach, 45.0f, 1e-4f) &&
+                                 Near(plain.quiverReach, 25.0f, 1e-4f) &&
+                                 plain.stringJoint == 0 && Near(plain.maxDraw, 70.0f, 1e-4f) &&
+                                 plain.arrowInQuiver);
+    const float numbers[6] = {1.0f, 40.0f, 20.0f, 3.0f, 60.0f, 0.0f};
+    const grips::Config set = grips::Parse(numbers, 6);
+    Check("parse: numbers", set.quiver == grips::Quiver::Shoulder &&
+                                Near(set.bowReach, 40.0f, 1e-4f) &&
+                                Near(set.quiverReach, 20.0f, 1e-4f) && set.stringJoint == 3 &&
+                                Near(set.maxDraw, 60.0f, 1e-4f) && !set.arrowInQuiver);
+    const float wild[5] = {5.0f, 1.0f, 300.0f, -7.0f, 500.0f};
+    const grips::Config kept = grips::Parse(wild, 5);
+    Check("parse: out of range keeps defaults",
+          kept.quiver == grips::Quiver::Hip && Near(kept.bowReach, 45.0f, 1e-4f) &&
+              Near(kept.quiverReach, 25.0f, 1e-4f) && kept.stringJoint == 0 &&
+              Near(kept.maxDraw, 70.0f, 1e-4f));
+    const float off[4] = {2.0f, 30.0f, 25.0f, -1.0f};
+    const grips::Config none = grips::Parse(off, 4);
+    Check("parse: no quiver, string off", none.quiver == grips::Quiver::None &&
+                                              none.stringJoint == -1);
+    const float bowNumbers[6] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 0.0f};
+    Check("vr_bow.txt: grips by default", tsv::vrbow::Parse(true, bowNumbers, 5).grips);
+    Check("vr_bow.txt: 6th number 0 is the triggers",
+          !tsv::vrbow::Parse(true, bowNumbers, 6).grips);
+}
+
+// A bow of 4 joints: the grip, two limb tips and the string's middle at (-15, 0, 0) from the
+// grip. The game's draw pulls the middle back 50 cm and bends the tips 3 cm.
+void Pose(float* m, float draw) {
+    for (int j = 0; j < 4; ++j) {
+        for (int k = 0; k < 16; ++k) {
+            m[j * 16 + k] = (k % 5 == 0) ? 1.0f : 0.0f;
+        }
+    }
+    m[1 * 16 + 14] = 60.0f;
+    m[1 * 16 + 12] = -3.0f * draw;
+    m[2 * 16 + 14] = -60.0f;
+    m[2 * 16 + 12] = -3.0f * draw;
+    m[3 * 16 + 12] = -15.0f - 50.0f * draw;
+}
+
+void TestString() {
+    grips::StringFinder finder;
+    float m[64];
+    float moved = 0.0f, secondMoved = 0.0f;
+    int second = -1;
+    Pose(m, 0.0f);
+    finder.Update(m, 4, false);
+    Check("string: nothing before a draw", finder.Best(&moved, &second, &secondMoved) < 0);
+    for (int i = 1; i <= 10; ++i) {
+        Pose(m, static_cast<float>(i) / 10.0f);
+        finder.Update(m, 4, true);
+    }
+    const int best = finder.Best(&moved, &second, &secondMoved);
+    Check("string: the joint the draw moves most", best == 3 && Near(moved, 50.0f, 1e-3f));
+    Check("string: the next one", (second == 1 || second == 2) && Near(secondMoved, 3.0f, 1e-3f));
+    Pose(m, 0.0f);
+    finder.Update(m, 4, false);
+    float rest[3];
+    Check("string: its rest", finder.Rest(3, rest) && Near(rest[0], -15.0f, 1e-4f));
+    Check("string: still found after the draw", finder.Best(&moved, &second, &secondMoved) == 3);
+    Check("string: no rest for a joint it has not", !finder.Rest(9, rest));
+
+    float out[3];
+    const float hand[3] = {-40.0f, 0.0f, 0.0f};
+    float pulled = grips::PullString(rest, hand, 70.0f, out);
+    Check("pull: to the hand", Near(pulled, 25.0f, 1e-3f) && Near(out[0], -40.0f, 1e-3f));
+    const float far[3] = {-15.0f - 90.0f, 0.0f, 0.0f};
+    pulled = grips::PullString(rest, far, 70.0f, out);
+    Check("pull: no further than the bow's draw",
+          Near(pulled, 70.0f, 1e-3f) && Near(out[0], -85.0f, 1e-3f));
+    const float bad[3] = {NAN, 0.0f, 0.0f};
+    pulled = grips::PullString(rest, bad, 70.0f, out);
+    Check("pull: a hand that is not known leaves it", pulled == 0.0f && out[0] == rest[0]);
+
+    grips::StringFinder other;
+    other.Update(m, 4, true);
+    Check("string: a draw without a rest finds nothing", other.Best(&moved, &second, &secondMoved) < 0);
+    grips::StringFinder big;
+    big.Update(m, 70, false);
+    Check("string: too many joints are ignored", big.count() == 0);
+}
+
+}  // namespace
+
+// Bout 23: with the sword out a guard near the shoulder took the bow. Then only within
+// 15 cm.
+void TestSwordOutTight() {
+    using namespace tsv::bowgrips;
+    Config config;
+    Reaches r;
+    r.known = true;
+    r.swordOut = true;
+    Reach near;
+    near.spot = 22.0f;  // within the reach, not within kSwordOutReach
+    near.in = true;
+    Check("sword out: a guard 22 cm from the spot does not take the bow",
+          Take(r, near, true, config) == Refusal::SwordOutNear);
+    Reach at;
+    at.spot = 12.0f;
+    at.in = true;
+    Check("sword out: a hand 12 cm from the spot takes it", Take(r, at, true, config) == Refusal::None);
+    r.swordOut = false;
+    Check("sword away: 22 cm still takes it", Take(r, near, true, config) == Refusal::None);
+    r.swordOut = true;
+    Check("sword out: the quiver (right hand) is not tightened", Take(r, near, false, config) == Refusal::None);
+}
+
+// The owner (bout 23): the bow taken with the sword out waits for RG to let go of the sword
+// (it drops), then LT.
+void TestBowWaitsForSword() {
+    using namespace tsv::bowgrips;
+    Config config;
+    tsv::vrbow::Config bowConfig;
+    Grips grips;
+    Input in;
+    in.tracked = true;
+    in.reach.known = true;
+    in.reach.swordOut = true;
+    in.reach.bow.spot = 10.0f;
+    in.reach.bow.in = true;
+    in.grip[1] = true;  // RG holds the sword
+    in.now = 1000;
+    grips.Update(bowConfig, config, in);
+    in.grip[0] = true;  // LG at the bow
+    in.now = 1016;
+    Output out = grips.Update(bowConfig, config, in);
+    Check("sword out: LG takes the bow", out.event == Event::TookBow && out.bow);
+    Check("sword out: LT waits for the sword", !out.holdLT && out.waitingSword);
+    in.now = 1500;
+    out = grips.Update(bowConfig, config, in);
+    Check("sword out: still waiting while RG holds it", !out.holdLT);
+    in.grip[1] = false;  // RG lets go: the sword drops
+    in.reach.swordOut = false;
+    in.now = 1516;
+    out = grips.Update(bowConfig, config, in);
+    Check("sword dropped: LT now", out.holdLT && out.swordGone && !out.waitingSword);
+    in.now = 1532;
+    out = grips.Update(bowConfig, config, in);
+    Check("sword dropped: LT stays", out.holdLT && !out.swordGone);
+    // Sword away: LT at once.
+    Grips plain;
+    Input away = in;
+    away.grip[0] = false;
+    away.now = 2000;
+    plain.Update(bowConfig, config, away);
+    away.grip[0] = true;
+    away.now = 2016;
+    out = plain.Update(bowConfig, config, away);
+    Check("sword away: LT at once", out.event == Event::TookBow && out.holdLT);
+}
+
+int main() {
+    TestSwordOutTight();
+    TestBowWaitsForSword();
+    TestShot();
+    TestQuickShot();
+    TestLetDown();
+    TestMisses();
+    TestOrder();
+    TestNoQuiver();
+    TestUntracked();
+    TestPlaces();
+    TestConfig();
+    TestString();
+    std::printf("bow_grips_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

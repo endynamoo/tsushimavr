@@ -1,0 +1,240 @@
+#pragma once
+
+#include <cstdint>
+
+// The game's own attack moves that a real swing hands Jin to: its finisher, its counter
+// after a perfect parry, its dash strike after a perfect dodge, and (later) the strike of
+// a standoff. The mod presses X; the game then has Jin's body (NativeFinisher.h) until the
+// move has landed and played out, or has clearly missed. Pure logic, tested in
+// tests/native_climb_selftest.cpp.
+//
+// Each kind has its own timing, from the logs of 2026-12-02: the finisher and the counter
+// landed 0.25 s after X; the dodge's dash strike 0.80 to 0.83 s after it, so ending at
+// 0.8 s cut it short and took Jin away from the game as it struck.
+//
+// The execution: a stab into an enemy whose guard is broken (Broken.h) is the game's
+// attack too, whatever his health. Its finisher landed 250 to 262 ms after X in all 11
+// logged, so it gets a little more than the finisher (the stagger may have pushed him a
+// step away), and the same time after, for an attack that hits without killing.
+//
+// Ending the suffering: an enemy downed with no health but not dead (his life state at
+// +0x3DFC is 2: 0 alive, 3 dead; bout 21, 25D7832F000 lay 27 s in it) is the game's
+// "end suffering" on X (hit flags 03400001, the kill 547 ms after X). A stab into him is
+// that move. His health is already 0, so it has landed when he is dead (MoveValue).
+// The owner, bout 36: it must be easier. Any swing into him starts it now, not only a stab
+// (three cuts were refused), and X is held kEndSufferingPressMs, as the game expects X held
+// for it (three of four 150 ms taps started it and lost it; the one that landed did 562 ms
+// after X).
+//
+// X while LB is down does nothing: the game keeps Jin in his guard. In bouts 13 to 22 the
+// finisher's X landed 14 times, always 250 to 266 ms after X, and missed 15 times. In 14
+// of the misses the mod's own LB for a block (held 1.6 s, BlockHit.cpp) was still down as
+// X went in; in none of the landings was it. The 15th came 0.5 s after another X had
+// missed, which is kept out already (4 s). Jin started nothing in the misses: his action
+// (kJinAction) stayed the same for at least 119 ms after X in all 15, and in all 14
+// landings it had changed within 68 ms (the state records, 16 a second). So a finisher is
+// not X while LB is down or just let go (GuardStopsX), and one whose X started nothing in
+// startMs goes back to the player at once (Event::NotStarted), not after landMs.
+namespace tsv::gamemove {
+
+inline constexpr unsigned kEndSufferingPressMs = 900;
+inline constexpr uintptr_t kLifeState = 0x3DFC;  // int: 0 alive, 2 downed, 3 dead
+inline constexpr int32_t kDowned = 2;
+inline constexpr int32_t kDead = 3;
+
+// Downed and suffering: no health, and not dead yet.
+inline bool Suffering(int32_t life, float health) { return life == kDowned && !(health > 0.0f); }
+
+enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering };
+
+// Jin's action (uint32, the same value twice, at +0x16D0 and +0x16D4): it goes up when he
+// starts something new, such as the attack of X (0x3C7 to 0x40C in the 55 ms after one
+// finisher's X, bout 13). From the state records of bouts 13 to 22.
+inline constexpr uintptr_t kJinAction = 0x16D0;
+inline constexpr int64_t kUnknown = -1;  // an action that could not be read
+
+// LB let go this short a time ago still keeps X from the game. A guess: no logged X came
+// so soon after LB went up (the nearest landing came 1.5 s after).
+inline constexpr uint64_t kAfterGuardMs = 150;
+// Bout 24: all four killing swings after guard breaks came with LB down (a guard held 0.7
+// to 2 s) and were plain hits. Now the mod lets go of LB for the finisher, and X goes in
+// this long after (past kAfterGuardMs).
+inline constexpr uint32_t kLetGoForXMs = 160;
+// How long LB stays let go: X, and the move until it has landed and played out.
+inline constexpr uint32_t kLetGoHoldMs = 1400;
+
+// Whether LB on the pad (down now, or let go `sinceLetGoMs` ago) keeps the X of `kind` from
+// doing anything. The finisher and the execution are X from Jin's own stance. The counter
+// and the dash strike come in the game's slow motion just after a parry or a dodge, and
+// all of them landed; ending the suffering is left as it was.
+inline bool GuardStopsX(Kind kind, bool lbDown, uint64_t sinceLetGoMs) {
+    if (kind != Kind::Finisher && kind != Kind::Execution) {
+        return false;
+    }
+    return lbDown || sinceLetGoMs < kAfterGuardMs;
+}
+
+struct Profile {
+    const char* name;
+    uint32_t landMs;   // it has landed by then, or it missed
+    uint32_t afterMs;  // after it lands, the rest of the move
+    bool pulls;        // the two float together (the dash moves Jin by itself)
+    uint32_t startMs;  // Jin's action has changed by then, or X did nothing; 0: not checked
+};
+
+inline Profile ProfileOf(Kind kind) {
+    switch (kind) {
+        // After it lands, the game's animation runs on: ending 0.4 s after the kill cut
+        // every finisher and counter short (2026-12-02, bout 15).
+        // Its X changed Jin's action within 68 ms in all 14 landings, and in none of the 15
+        // misses within 119 ms: by 150 ms it has, or X did nothing.
+        case Kind::Finisher: return {"finisher", 450, 1600, true, 150};
+        case Kind::Counter: return {"counter", 800, 1200, true, 0};
+        case Kind::DodgeDash: return {"dash strike", 1300, 1000, false, 0};
+        case Kind::Standoff: return {"standoff strike", 1500, 1600, false, 0};
+        // Not checked early: no execution is in the state records yet.
+        case Kind::Execution: return {"execution", 550, 1600, true, 0};
+        // He lies on the ground: Jin goes to him by himself, and lifting a lying body
+        // toward him would look wrong.
+        case Kind::EndSuffering: return {"end-suffering", 1000, 1600, false, 0};
+    }
+    return {"move", 450, 700, true, 0};
+}
+
+// Which of the game's moves a real hit becomes (finishers.txt), or false for its own hit.
+// Any swing into a suffering enemy ends his suffering; then the game's slow motion after a
+// perfect parry or dodge, a stab into a broken guard, and a swing that the game's own
+// attack would kill.
+inline bool Choose(bool slowMotion, bool dodge, bool thrust, bool broken, bool kills,
+                   Kind* kind, bool suffering = false) {
+    if (suffering) {
+        *kind = Kind::EndSuffering;
+    } else if (slowMotion) {
+        *kind = dodge ? Kind::DodgeDash : Kind::Counter;
+    } else if (thrust && broken) {
+        *kind = Kind::Execution;
+    } else if (kills) {
+        *kind = Kind::Finisher;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// What GameMove::Update watches: his health, or for ending his suffering (health already
+// 0) 1 until he is dead.
+inline float MoveValue(Kind kind, float health, int32_t life) {
+    if (kind == Kind::EndSuffering) {
+        return life == kDead ? 0.0f : 1.0f;
+    }
+    return health;
+}
+
+inline constexpr uint32_t kAfterDeathMs = 400;  // the enemy is dead: a moment more
+inline constexpr uint32_t kLongestMs = 3000;    // a safety net
+// Once X has started an action of Jin's, the game is playing its move (a guard-broken
+// enemy's finisher is a paired move that took more than 450 ms: bout 23, 13:52:00, where
+// handing back and making the player's hit in the middle of it was followed by a crash).
+// It then has this long to land.
+inline constexpr uint32_t kStartedLandMs = 1600;
+
+enum class Phase { None, Waiting, Landed };
+// Missed: it did not land in landMs. NotStarted: its X did not even start an action of
+// Jin's in startMs. Either way the caller makes the player's own hit.
+enum class Event { Nothing, Landed, Missed, NotStarted, Done };
+
+class GameMove {
+public:
+    // `action`: Jin's (kJinAction) as X goes in, or kUnknown, and then no early check.
+    // `now` may be ahead: X goes in only then (LB let go first, kLetGoForXMs). Until then
+    // nothing is timed, and Jin's action is read again then, as leaving his guard changes it.
+    void Start(Kind kind, uint64_t now, float health, int64_t action = kUnknown,
+               bool readActionAtStart = false) {
+        rebase_ = readActionAtStart;
+        kind_ = kind;
+        profile_ = ProfileOf(kind);
+        phase_ = Phase::Waiting;
+        started_ = now;
+        landed_ = 0;
+        dead_ = 0;
+        health_ = health;
+        action_ = action;
+        actionAt_ = 0;
+    }
+
+    // `health`: the target's now; `action`: Jin's now, or kUnknown. Missed or NotStarted:
+    // the caller makes the player's own hit.
+    Event Update(uint64_t now, float health, int64_t action = kUnknown) {
+        if (phase_ == Phase::None || now < started_) {
+            return Event::Nothing;
+        }
+        if (rebase_) {
+            rebase_ = false;
+            action_ = action;
+        }
+        if (now - started_ > kLongestMs) {
+            phase_ = Phase::None;
+            return Event::Done;
+        }
+        if (phase_ == Phase::Waiting) {
+            if (!actionAt_ && action_ != kUnknown && action != kUnknown && action != action_) {
+                actionAt_ = now > started_ ? now : started_ + 1;  // he started something
+            }
+            if (health < health_) {
+                phase_ = Phase::Landed;
+                landed_ = now;
+                if (!(health > 0.0f)) {
+                    dead_ = now;  // a kill: the moment after it starts now
+                }
+                return Event::Landed;
+            }
+            // An action that cannot be read now is not taken for "nothing started".
+            if (profile_.startMs && action_ != kUnknown && action != kUnknown && !actionAt_ &&
+                now - started_ >= profile_.startMs) {
+                phase_ = Phase::None;
+                return Event::NotStarted;
+            }
+            const uint32_t landBy =
+                actionAt_ ? (profile_.landMs > kStartedLandMs ? profile_.landMs : kStartedLandMs)
+                          : profile_.landMs;
+            if (now - started_ > landBy) {
+                phase_ = Phase::None;
+                return Event::Missed;
+            }
+            return Event::Nothing;
+        }
+        if (!(health > 0.0f) && !dead_) {
+            dead_ = now;
+        }
+        if (now - landed_ > profile_.afterMs) {
+            phase_ = Phase::None;
+            return Event::Done;
+        }
+        return Event::Nothing;
+    }
+
+    void Stop() { phase_ = Phase::None; }
+    bool running() const { return phase_ != Phase::None; }
+    Phase phase() const { return phase_; }
+    Kind kind() const { return kind_; }
+    const Profile& profile() const { return profile_; }
+    uint64_t landedAfter() const { return landed_ ? landed_ - started_ : 0; }
+    // How long after X Jin's action changed (ms), or -1: not seen, or not readable.
+    int64_t actionAfter() const {
+        return actionAt_ ? static_cast<int64_t>(actionAt_ - started_) : -1;
+    }
+
+private:
+    Kind kind_ = Kind::Finisher;
+    Profile profile_ = ProfileOf(Kind::Finisher);
+    Phase phase_ = Phase::None;
+    bool rebase_ = false;
+    uint64_t started_ = 0;
+    uint64_t landed_ = 0;
+    uint64_t dead_ = 0;
+    float health_ = 0.0f;
+    int64_t action_ = kUnknown;
+    uint64_t actionAt_ = 0;
+};
+
+}  // namespace tsv::gamemove

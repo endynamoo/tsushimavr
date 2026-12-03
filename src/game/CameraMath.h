@@ -189,6 +189,15 @@ class HeadAnchor {
 public:
     void Reset() { valid_ = false; }
 
+    // Goes on from this offset of the head from the root (cm), as if it had always been
+    // there: no jump where the anchor was placed some other way (MoveView.h).
+    void Seed(const float offset[3]) {
+        valid_ = true;
+        for (int i = 0; i < 3; ++i) {
+            offset_[i] = offset[i];
+        }
+    }
+
     // root and head come from the same skeleton pose; liveRoot is the newest root.
     void Update(const float liveRoot[3], const float root[3], const float head[3], float dt,
                 float out[3]) {
@@ -206,6 +215,50 @@ private:
     bool valid_ = false;
     float offset_[3] = {0.0f, 0.0f, 0.0f};
 };
+
+// The eye's height on the horse. The horse's own root follows the ground, so hills and
+// steep slopes come through it at once, with no lag. What the gait adds on top (the
+// saddle and Jin bouncing on it) is smoothed by a critically damped spring: it follows a
+// real change within about `time` seconds, never overshoots, and takes most of a stride's
+// bounce out. Used with HeadAnchor, which still places the eye; this only refines its
+// height while riding.
+class RideHeight {
+public:
+    static constexpr float kTime = 0.2f;  // seconds; ride_camera.txt changes it
+
+    void Reset() { valid_ = false; }
+
+    // `eye` and `horse` are heights (cm, game z). Returns the eye's smoothed height.
+    float Update(float eye, float horse, float dt, float time = kTime) {
+        if (!std::isfinite(eye) || !std::isfinite(horse)) {
+            valid_ = false;
+            return eye;
+        }
+        const float offset = eye - horse;
+        if (!valid_ || !(dt > 0.0f) || dt > 0.25f || !(time > 0.0f)) {
+            valid_ = true;
+            offset_ = offset;
+            speed_ = 0.0f;
+            return eye;
+        }
+        // Critically damped spring, solved for the step (Game Programming Gems 4, 1.10).
+        const float omega = 2.0f / time;
+        const float x = omega * dt;
+        const float decay = 1.0f / (1.0f + x + 0.48f * x * x + 0.235f * x * x * x);
+        const float change = offset_ - offset;
+        const float push = (speed_ + omega * change) * dt;
+        speed_ = (speed_ - omega * push) * decay;
+        offset_ = offset + (change + push) * decay;
+        return horse + offset_;
+    }
+
+private:
+    bool valid_ = false;
+    float offset_ = 0.0f;  // eye above the horse's root, cm
+    float speed_ = 0.0f;   // of that offset, cm/s
+};
+
+inline bool ValidRideTime(float seconds) { return seconds >= 0.0f && seconds <= 1.0f; }
 
 // Vertical FOV (radians) whose frustum covers the headset's at this aspect.
 inline float CoverFov(float needTanH, float needTanV, float aspect) {

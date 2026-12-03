@@ -1,5 +1,5 @@
-// Offline checks for the right stick click and D-pad (src/xr/StickShift.h), and for
-// pulling back on the horse (src/xr/HorseBack.h).
+// Offline checks for the right stick click and D-pad (src/xr/StickShift.h), for pulling
+// back on the horse (src/xr/HorseBack.h), and for steering it (src/xr/RideSteer.h).
 //
 //   build\bin\stick_shift_selftest.exe
 
@@ -8,6 +8,7 @@
 #include <initializer_list>
 
 #include "xr/HorseBack.h"
+#include "xr/RideSteer.h"
 #include "xr/StickShift.h"
 
 using tsv::xr::Dpad;
@@ -49,7 +50,24 @@ struct Player {
 
 }  // namespace
 
+// Bout 28: a gallop click tilted the stick back (-0.35, -0.79) and the horse stopped.
+void TestGallopClick() {
+    using tsv::xr::HorseBack;
+    HorseBack back;
+    const float dt = 1.0f / 72.0f;
+    back.Update(true, 800.0f, 0.0f, 1.0f, dt);
+    HorseBack::Output out = back.Update(true, 800.0f, -0.35f, -0.79f, dt, true);
+    Check("gallop click: not a pull", back.mode() == HorseBack::Mode::Off && out.y < -0.5f);
+    out = back.Update(true, 800.0f, -0.35f, -0.79f, dt, false);
+    Check("gallop click: still held back after it, not a pull until let go",
+          back.mode() == HorseBack::Mode::Off);
+    back.Update(true, 800.0f, 0.0f, 0.0f, dt);
+    back.Update(true, 800.0f, 0.0f, -1.0f, dt);
+    Check("a real pull after letting go still stops", back.mode() == HorseBack::Mode::Stopping);
+}
+
 int main() {
+    TestGallopClick();
     {
         Player p;
         p.Run(500, false, 0.0f, 1.0f);
@@ -273,6 +291,235 @@ int main() {
             horse.Update(true, 450.0f, NAN, -1.0f, dt);
             Check("a bad stick does not start it", horse.mode() == Mode::Off);
         }
+    }
+
+    // Steering the horse with the left stick alone (RideSteer.h). The game's goal is the
+    // view's heading plus the stick's angle; after TurnStick it must be the horse's.
+    {
+        const float pi = 3.14159265f;
+        const auto angle = [](float x, float y) { return std::atan2(-x, y); };
+        const auto wrap = [pi](float a) { return std::remainder(a, 2.0f * pi); };
+        for (const float view : {-3.0f, -1.2f, 0.0f, 0.7f, 2.9f}) {
+            for (const float horse : {-2.5f, 0.0f, 1.0f, 3.1f}) {
+                for (const float stick : {0.0f, 0.5f, 1.5708f, -1.5708f, 3.0f}) {
+                    const float x = -std::sin(stick) * 0.8f, y = std::cos(stick) * 0.8f;
+                    float tx = 0.0f, ty = 0.0f;
+                    tsv::xr::TurnStick(x, y, wrap(horse - view), &tx, &ty);
+                    const float goal = view + angle(tx, ty);
+                    Check("the game steers from the horse, not the view",
+                          std::fabs(wrap(goal - (horse + stick))) < 1.0e-3f);
+                    Check("the push keeps its size", std::fabs(std::hypot(tx, ty) - 0.8f) < 1.0e-4f);
+                }
+            }
+        }
+        // Looking around does not turn the horse: the goal stays put as the view turns.
+        float firstGoal = 0.0f;
+        for (int i = 0; i < 20; ++i) {
+            const float view = -1.5f + 0.15f * static_cast<float>(i);
+            float tx = 0.0f, ty = 0.0f;
+            tsv::xr::TurnStick(0.0f, 1.0f, wrap(0.4f - view), &tx, &ty);
+            const float goal = wrap(view + angle(tx, ty));
+            if (i == 0) {
+                firstGoal = goal;
+            }
+            Check("looking around keeps the goal", std::fabs(wrap(goal - firstGoal)) < 1.0e-3f);
+        }
+        float tx = 0.0f, ty = 0.0f;
+        tsv::xr::TurnStick(0.3f, 0.4f, NAN, &tx, &ty);
+        Check("no angle leaves the stick", tx == 0.3f && ty == 0.4f);
+        tsv::xr::TurnStick(0.0f, 0.0f, 1.0f, &tx, &ty);
+        Check("no push stays none", tx == 0.0f && ty == 0.0f);
+        Check("the stick alone by default", tsv::xr::kHorseByStickOnly);
+    }
+
+    // Holding a heading (RideAim). A game horse that turns toward its goal, quickly and
+    // up to 80 degrees a second, as logged on 2026-12-02, with the game's goal the view's
+    // heading plus the sent stick's angle.
+    {
+        using tsv::xr::RideAim;
+        using tsv::xr::SteerTuning;
+        const float pi = 3.14159265f, deg = pi / 180.0f;
+        const auto wrap = [pi](float a) { return std::remainder(a, 2.0f * pi); };
+        const auto angle = [](float x, float y) { return std::atan2(-x, y); };
+        const auto push = [](float a, float* x, float* y) {
+            *x = -std::sin(a);
+            *y = std::cos(a);
+        };
+        struct Horse {
+            float heading = 0.0f;
+            void Step(float goal, float drift, float dt) {
+                const float most = 80.0f * 0.0174532925f;
+                const float gap = std::remainder(goal - heading, 6.28318531f);
+                const float turn = std::fmax(-most, std::fmin(most, 6.0f * gap));
+                heading = std::remainder(heading + (turn + drift) * dt, 6.28318531f);
+            }
+        };
+        const float dt = 1.0f / 72.0f;
+        const SteerTuning tuning;
+
+        // AimStick: the game's goal comes out as the aim, and the push keeps its size.
+        for (const float view : {-3.0f, -1.2f, 0.0f, 0.7f, 2.9f}) {
+            for (const float aim : {-2.5f, 0.0f, 1.0f, 3.1f}) {
+                float tx = 0.0f, ty = 0.0f;
+                tsv::xr::AimStick(0.3f, 0.6f, aim, view, &tx, &ty);
+                Check("the sent stick points to the aim",
+                      std::fabs(wrap(view + angle(tx, ty) - aim)) < 1.0e-3f);
+                Check("the aimed push keeps its size",
+                      std::fabs(std::hypot(tx, ty) - std::hypot(0.3f, 0.6f)) < 1.0e-4f);
+            }
+        }
+        {
+            float tx = 0.0f, ty = 0.0f;
+            tsv::xr::AimStick(0.3f, 0.4f, NAN, 1.0f, &tx, &ty);
+            Check("no aim leaves the stick", tx == 0.3f && ty == 0.4f);
+        }
+
+        // The bug: a thumb 15 degrees left of straight, steered from the horse's own
+        // heading, kept the goal 15 degrees ahead of it, and the horse went round.
+        {
+            Horse old;
+            float x = 0.0f, y = 0.0f;
+            push(15.0f * deg, &x, &y);
+            float turned = 0.0f;
+            for (int i = 0; i < 72 * 10; ++i) {
+                const float view = 0.3f;
+                float tx = 0.0f, ty = 0.0f;
+                tsv::xr::TurnStick(x, y, wrap(old.heading - view), &tx, &ty);
+                const float before = old.heading;
+                old.Step(view + angle(tx, ty), 0.0f, dt);
+                turned += wrap(old.heading - before);
+            }
+            Check("steered from the horse, a 15-degree thumb goes round", turned > 2.0f * pi);
+        }
+        // Now the same thumb holds the heading, with a wobble, while looking around.
+        for (const float bias : {-9.0f, -5.0f, 0.0f, 7.0f, 9.0f}) {
+            Horse horse;
+            horse.heading = 1.0f;
+            RideAim aim;
+            float worst = 0.0f;
+            for (int i = 0; i < 72 * 10; ++i) {
+                const float t = static_cast<float>(i) * dt;
+                const float wobble = 0.8f * deg * std::sin(2.0f * pi * 6.0f * t);
+                float x = 0.0f, y = 0.0f;
+                push(bias * deg + wobble, &x, &y);
+                const float view = 0.8f * std::sin(t);  // looking around
+                const float goal = aim.Update(x, y, horse.heading, dt, tuning);
+                float tx = x, ty = y;
+                tsv::xr::AimStick(x, y, goal, view, &tx, &ty);
+                horse.Step(view + angle(tx, ty), 0.0f, dt);
+                worst = std::fmax(worst, std::fabs(wrap(horse.heading - 1.0f)));
+            }
+            Check("a thumb near straight keeps the horse straight", worst < 0.5f * deg);
+            Check("near straight it is holding", aim.state() == RideAim::State::Straight);
+        }
+        // Drift (the game or the ground turning it 10 degrees a second) is steered back.
+        {
+            Horse horse;
+            RideAim aim;
+            float worst = 0.0f;
+            for (int i = 0; i < 72 * 10; ++i) {
+                const float goal = aim.Update(0.0f, 1.0f, horse.heading, dt, tuning);
+                horse.Step(goal, 10.0f * deg, dt);
+                worst = std::fmax(worst, std::fabs(wrap(horse.heading)));
+            }
+            Check("drift is steered back", worst < 3.0f * deg);
+        }
+        // A push to the side turns it, more the further to the side.
+        {
+            float lastTurn = 0.0f;
+            for (const float side : {25.0f, 45.0f, 60.0f, 90.0f}) {
+                Horse horse;
+                RideAim aim;
+                for (int i = 0; i < 72 * 2; ++i) {
+                    float x = 0.0f, y = 0.0f;
+                    push(side * deg, &x, &y);
+                    horse.Step(aim.Update(x, y, horse.heading, dt, tuning), 0.0f, dt);
+                }
+                const float turn = wrap(horse.heading);
+                Check("a push to the left turns left", turn > 0.0f);
+                Check("further to the side turns more", turn > lastTurn);
+                lastTurn = turn;
+                Check("it is turning", aim.state() == RideAim::State::Turning);
+            }
+            Check("a full push to the side turns as fast as the horse can",
+                  lastTurn > 130.0f * deg && lastTurn < 190.0f * deg);
+            // The power 1.25 of the share past the band (bouts 26 to 28): 45 degrees is
+            // ((45-10)/(90-10))^1.25 of the rate.
+            Check("the turn rate past the band",
+                  std::fabs(tsv::xr::TurnRate(45.0f * deg, tuning) -
+                            tuning.rate * std::pow(35.0f / 80.0f, 1.25f)) < 1.0e-4f);
+            Check("none within the band", tsv::xr::TurnRate(-9.0f * deg, tuning) == 0.0f);
+            Check("a push to the right turns right",
+                  tsv::xr::TurnRate(-60.0f * deg, tuning) < 0.0f);
+            Check("it starts from nothing at the band",
+                  tsv::xr::TurnRate(11.0f * deg, tuning) < 0.03f);
+        }
+        // Back to straight after a turn: it holds about where the horse is, no further.
+        {
+            Horse horse;
+            RideAim aim;
+            float x = 0.0f, y = 0.0f;
+            push(90.0f * deg, &x, &y);
+            for (int i = 0; i < 72; ++i) {
+                horse.Step(aim.Update(x, y, horse.heading, dt, tuning), 0.0f, dt);
+            }
+            const float before = horse.heading;
+            for (int i = 0; i < 72 * 2; ++i) {
+                horse.Step(aim.Update(0.0f, 1.0f, horse.heading, dt, tuning), 0.0f, dt);
+            }
+            Check("after a turn it settles within a few degrees",
+                  std::fabs(wrap(horse.heading - before)) < 6.0f * deg);
+            Check("and holds", aim.state() == RideAim::State::Straight);
+            // The aim never runs far ahead of the horse.
+            RideAim ahead;
+            ahead.Update(0.0f, 1.0f, 0.0f, dt, tuning);
+            for (int i = 0; i < 72 * 3; ++i) {
+                ahead.Update(x, y, 0.0f, dt, tuning);  // a horse that does not turn
+            }
+            Check("the aim stays within the lead",
+                  std::fabs(ahead.aim()) <= tuning.lead + 1.0e-4f);
+        }
+        // Letting go a moment keeps the heading; longer starts a new one.
+        {
+            RideAim aim;
+            aim.Update(0.0f, 1.0f, 0.5f, dt, tuning);
+            Check("a small push is left alone",
+                  std::isnan(aim.Update(0.05f, 0.1f, 0.6f, 0.2f, tuning)));
+            aim.Update(0.0f, 1.0f, 0.6f, dt, tuning);
+            Check("a short let-go keeps the heading", std::fabs(aim.aim() - 0.5f) < 1.0e-5f);
+            aim.Update(0.0f, 0.0f, 0.6f, 0.2f, tuning);
+            aim.Update(0.0f, 0.0f, 0.6f, 0.2f, tuning);
+            aim.Update(0.0f, 1.0f, 0.6f, dt, tuning);
+            Check("a long let-go starts from the horse", std::fabs(aim.aim() - 0.6f) < 1.0e-5f);
+            // Pulling back is HorseBack's, and turning round the old steering's.
+            Check("a pull back is left alone",
+                  std::isnan(aim.Update(0.1f, -1.0f, 0.6f, dt, tuning)));
+            Check("and lets go", aim.state() == RideAim::State::Off);
+            Check("a push to the side is not a pull back",
+                  std::isfinite(aim.Update(-1.0f, -0.2f, 0.6f, dt, tuning)));
+            SteerTuning off;
+            off.rate = 0.0f;
+            Check("a rate of 0 is off", std::isnan(aim.Update(0.0f, 1.0f, 0.6f, dt, off)));
+            Check("no horse is off", std::isnan(aim.Update(0.0f, 1.0f, NAN, dt, tuning)));
+            Check("a long gap is off", std::isnan(aim.Update(0.0f, 1.0f, 0.6f, 0.8f, tuning)));
+            // Across +-180 degrees.
+            RideAim round;
+            round.Update(0.0f, 1.0f, 3.1f, dt, tuning);
+            float x = 0.0f, y = 0.0f;
+            push(90.0f * deg, &x, &y);
+            for (int i = 0; i < 36; ++i) {
+                round.Update(x, y, 3.1f, dt, tuning);
+            }
+            Check("the aim wraps past 180 degrees",
+                  round.aim() < 0.0f &&
+                      std::fabs(wrap(round.aim() - 3.1f)) <= tuning.lead + 1.0e-4f);
+        }
+        Check("the band's range", tsv::xr::ValidBand(0.0f) && tsv::xr::ValidBand(20.0f) &&
+                                      !tsv::xr::ValidBand(-1.0f) && !tsv::xr::ValidBand(60.0f));
+        Check("the rate's range", tsv::xr::ValidRate(0.0f) && tsv::xr::ValidRate(90.0f) &&
+                                      !tsv::xr::ValidRate(5.0f) && !tsv::xr::ValidRate(400.0f));
+        Check("the lead's range", tsv::xr::ValidLead(30.0f) && !tsv::xr::ValidLead(1.0f) &&
+                                      !tsv::xr::ValidLead(120.0f));
     }
 
     std::printf("stickshift: self-test %s checks=%d failures=%d\n",

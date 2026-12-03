@@ -1,5 +1,8 @@
 #pragma once
 
+#include "game/Damage.h"
+#include "game/GameMove.h"
+
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
 // works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
 
@@ -13,6 +16,60 @@ namespace tsv::realhit {
 void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
+// Shields and enemies' drawn weapons stop the blade (EnemyGuard.h).
+void SetGuards(bool on);
+// guard_break.txt: a swing that an enemy's shield or weapon stops wears his block points
+// down through the game's own hit, with no health damage (Broken.h), until his guard breaks.
+void SetGuardBreak(bool on);
+// finishers.txt: a swing that would kill presses X instead, for the game's finisher.
+void SetFinishers(bool on);
+// damage_by_hit.txt: a real hit's damage by how hard and where it lands (Damage.h).
+void SetDamageByHit(bool on);
+// animal_hits.txt: real swings hit animals too (deer, boars, bears, wolves, dogs, foxes,
+// horses that are not Jin's, ...), by how hard they land (AnimalKind.h). Off: the blade
+// leaves them alone, as it leaves Jin's own horse always.
+void SetAnimals(bool on);
+// hit_tag.txt: one more tag (a hash) on every hit of the player's; 0 none. An experiment.
+void SetExtraTag(uint64_t tag);
+// guard_react.txt with 0: a strong two-hand swing a guard stops is no hit either (default:
+// a blocked hit, which staggers him).
+void SetGuardReact(bool on);
+// hit_kind.txt: the move kind written at request +0x10 for the player's hits; -1 leaves it.
+void SetHitKind(int kind);
+// aim_target.txt: a VR swing puts the nearest enemy Jin fought into his attack target
+// ([Jin+0x9C8]+0x530), as X does (bout 45), so the enemy sees the attack coming.
+void SetAimTarget(bool on);
+// An enemy Jin hit or was hit by (any thread).
+void NoteFoe(uintptr_t foe);
+// The player's head heading in the world (radians), for the cone of aim_target.txt.
+void SetGaze(float heading);
+// pair_react.txt: the reactions enemies play against real X attacks (blocks, parries) are
+// captured per enemy class, and a VR swing plays the class's reaction on the enemies in the
+// cone; a hit on an enemy who is reacting to Jin is stamped Blocked, as the game does.
+void SetPairReact(bool on);
+// +0xB1E980 SetPairState(comp, 0, info) was called (game thread).
+void OnPairStart(uintptr_t comp, uintptr_t info);
+// react_solo.txt: each enemy class's own reaction abilities (what his melee AI fires,
+// +0xA7ABE0) are logged and kept per class; a VR swing fires the class's last one on the
+// enemies in the cone (+0x872EB0), and hits on them for 1.2 s are stamped Blocked.
+void SetSoloReact(bool on);
+// react_browse.txt: each VR swing makes the nearest enemy in the cone play the next ability
+// of his own weapon (its rows: [gadget+0x28]+0x350, 0xE0 each, count +0x358), and logs it,
+// to find each class's guard, parry and guard stagger.
+void SetBrowse(bool on);
+// The last real hits that landed, newest first, up to `most` (at most 16). For what comes
+// after a hit, such as dismemberment.
+int LastHits(damage::Landed* out, int most);
+// Whether such a finisher runs now (from the press until just after the enemy is dead).
+bool Finishing();
+// The name of the last of the game's moves that ran, such as "finisher" or "counter".
+const char* MoveName();
+// The enemy of the game's move that runs, if the two float together for it, or 0.
+uintptr_t FinishTarget();
+// Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,
+// and the game has his body until it lands and plays out, or misses. For a standoff's
+// strike, for example.
+bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand.

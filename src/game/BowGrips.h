@@ -1,0 +1,534 @@
+#pragma once
+
+// The bow with the grips, the way the sword is held (vr_bow.txt's 6th number, bow_grips.txt).
+// No game or OpenXR code here, so it is tested on its own (tests/bow_grips_selftest.cpp).
+//
+//   take the bow   the left grip where Jin carries it (his back, or behind the left
+//                  shoulder) takes it into the left hand: the mod holds LT, the game's way
+//                  to bring the bow out. It stays while the left grip is held; letting go
+//                  anywhere puts it away (LT up), as the right grip keeps the sword
+//   an arrow       the right grip at the quiver (the game's quiver at his right hip, or
+//                  behind the right shoulder) takes an arrow into the right hand
+//   nock           the arrow hand within 20 cm of the bow hand: a tick in the right hand
+//   draw           pull back: past 28 cm the mod holds RT (the game's draw), 60 cm is full;
+//                  the string's middle follows the right hand (StringFinder, PullString)
+//   loose          let go of the right grip: past 28 cm the mod lets go of RT and the game
+//                  shoots (RT is held for at least 0.18 s); before that, the arrow is let
+//                  down and no shot is made
+//
+// A grip that took the bow or an arrow does not reach the game (LB and RB), and while the
+// bow is held neither grip does. The player's right trigger does not reach the game while
+// the bow is held either, so a stray press cannot shoot.
+//
+// Jin's model space: cm, X forward, Y left, Z up, from his root (between his feet).
+
+#include <cmath>
+#include <cstdint>
+
+#include "game/VrBow.h"
+
+namespace tsv::bowgrips {
+
+// Where the arrows are taken from (bow_grips.txt's first number).
+enum class Quiver {
+    Hip = 0,       // the game's quiver (type 13 in Jin's things), or a spot at the right hip
+    Shoulder = 1,  // a spot behind the right shoulder
+    None = 2,      // no quiver: the right grip at the string nocks an arrow at once
+};
+
+inline const char* QuiverName(Quiver quiver) {
+    switch (quiver) {
+        case Quiver::Hip: return "at the right hip";
+        case Quiver::Shoulder: return "behind the right shoulder";
+        case Quiver::None: return "none (the right grip at the string nocks)";
+    }
+    return "?";
+}
+
+struct Config {
+    Quiver quiver = Quiver::Hip;
+    // cm from the left wrist to the bow on his back, or its spot, with the sword away (bout
+    // 23: four reaches over the shoulder 44 to 59 cm away were refused at 30).
+    float bowReach = 45.0f;
+    float quiverReach = 25.0f;  // cm from the right wrist to the quiver, or its spot
+    // The string's middle in the bow's own skeleton: 0 the joint that the game's own draw
+    // moves the most (found in the first draw), N that joint, -1 the string is left alone.
+    int stringJoint = 0;
+    float maxDraw = 70.0f;      // cm the string can be pulled from where it rests
+    bool arrowInQuiver = true;  // the arrow (joint 637) waits in the quiver until taken
+    // The player's own LT (7th number): false (the default) keeps it from the game, so only
+    // the left grip at the bow brings it out; true lets it raise the bow as in the game.
+    bool playerLT = false;
+    // With the sword in his hand (8th number): true (the default) the grips still take the
+    // bow and an arrow, and the game puts the sword away as it does for its LT; false they
+    // take nothing until the sword is put away (bout 22's build).
+    bool withSword = true;
+};
+
+// bow_grips.txt: "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm>
+// <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1> <player's LT
+// 0 kept / 1 passes> <with the sword 1 takes / 0 not>", all optional. Out-of-range numbers
+// keep the default.
+inline Config Parse(const float* numbers, int count) {
+    Config config;
+    if (count > 0 && numbers[0] >= 0.0f && numbers[0] <= 2.0f) {
+        config.quiver = static_cast<Quiver>(static_cast<int>(numbers[0]));
+    }
+    if (count > 1 && numbers[1] >= 5.0f && numbers[1] <= 80.0f) {
+        config.bowReach = numbers[1];
+    }
+    if (count > 2 && numbers[2] >= 5.0f && numbers[2] <= 80.0f) {
+        config.quiverReach = numbers[2];
+    }
+    if (count > 3 && numbers[3] >= -1.0f && numbers[3] <= 255.0f) {
+        config.stringJoint = static_cast<int>(numbers[3]);
+    }
+    if (count > 4 && numbers[4] >= 10.0f && numbers[4] <= 120.0f) {
+        config.maxDraw = numbers[4];
+    }
+    if (count > 5) {
+        config.arrowInQuiver = numbers[5] != 0.0f;
+    }
+    if (count > 6) {
+        config.playerLT = numbers[6] != 0.0f;
+    }
+    if (count > 7) {
+        config.withSword = numbers[7] != 0.0f;
+    }
+    return config;
+}
+
+// ---------------------------------------------------------------------------------------
+// The places, in Jin's model space.
+
+// Spots on the body, from the eye (the player's head in Jin's model space). Jin's eye is
+// about 165 cm up and his hips about 95.
+inline constexpr float kBowSpot[3] = {-12.0f, 16.0f, -22.0f};       // behind the left shoulder
+// With the sword out, the bow only from a left hand this close (cm): LG is also the guard.
+inline constexpr float kSwordOutReach = 15.0f;
+inline constexpr float kShoulderQuiver[3] = {-12.0f, -16.0f, -22.0f};
+inline constexpr float kHipQuiver[3] = {-10.0f, -22.0f, -68.0f};    // right hip, a bit back
+
+inline void FromEye(const float eye[3], const float offset[3], float out[3]) {
+    for (int i = 0; i < 3; ++i) {
+        out[i] = eye[i] + offset[i];
+    }
+}
+
+inline float Distance(const float a[3], const float b[3]) {
+    const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+// How far a wrist is from a thing that may be in two places: the game's object (when it
+// can be read) and a spot on the body. -1 for one that is not known.
+struct Reach {
+    float object = -1.0f;
+    float spot = -1.0f;
+    bool in = false;
+};
+
+inline Reach Measure(const float wrist[3], bool objectKnown, const float object[3],
+                     bool spotKnown, const float spot[3], float radius) {
+    Reach reach;
+    if (objectKnown) {
+        reach.object = Distance(wrist, object);
+        reach.in = reach.object <= radius;
+    }
+    if (spotKnown) {
+        reach.spot = Distance(wrist, spot);
+        reach.in = reach.in || reach.spot <= radius;
+    }
+    return reach;
+}
+
+// What the pose thread measured for the grips, read by the input thread.
+struct Reaches {
+    bool known = false;
+    Reach bow;       // the left wrist to the bow on his back, and to kBowSpot
+    Reach quiver;    // the right wrist to the game's quiver, and to the quiver's spot
+    bool swordOut = false;  // the sword is in his hand (drawn, held or on its way out)
+    bool scabbardFirst = false;  // the left hand is in reach of the scabbard: that goes first
+};
+
+// Why a grip took nothing.
+enum class Refusal {
+    None,
+    NotKnown,       // the pose thread measured nothing lately
+    HandLost,       // that hand is not tracked
+    OutOfReach,
+    ScabbardFirst,  // the left hand is at the scabbard (the sword's draw goes first)
+    SwordOut,       // the sword is in his hand and bow_grips.txt's 8th number is 0
+    SwordOutNear,   // the sword is out and the hand is not right at the bow
+};
+
+inline const char* RefusalName(Refusal why) {
+    switch (why) {
+        case Refusal::None: return "none";
+        case Refusal::NotKnown: return "the places are not measured (no pose lately)";
+        case Refusal::HandLost: return "the hand is not tracked";
+        case Refusal::OutOfReach: return "out of reach";
+        case Refusal::ScabbardFirst: return "the scabbard is in reach and goes first";
+        case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
+        case Refusal::SwordOutNear:
+            return "the sword is out: the left hand must be within 15 cm of the bow";
+    }
+    return "?";
+}
+
+// Whether a grip pressed at `reach` takes the thing, and why not.
+inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Config& config) {
+    if (!r.known) {
+        return Refusal::NotKnown;
+    }
+    if (reach.object < 0.0f && reach.spot < 0.0f) {
+        return Refusal::HandLost;
+    }
+    if (left && r.scabbardFirst) {
+        return Refusal::ScabbardFirst;
+    }
+    if (!reach.in) {
+        return Refusal::OutOfReach;
+    }
+    if (r.swordOut && !config.withSword) {
+        return Refusal::SwordOut;
+    }
+    // With the sword out the left grip is also the guard, and a guard near the shoulder took
+    // the bow by mistake (bout 23): then only a hand right at it, within half the reach.
+    if (left && r.swordOut) {
+        const float tight = kSwordOutReach;
+        const bool close = (reach.object >= 0.0f && reach.object <= tight) ||
+                           (reach.spot >= 0.0f && reach.spot <= tight);
+        if (!close) {
+            return Refusal::SwordOutNear;
+        }
+    }
+    return Refusal::None;
+}
+
+// Within twice the reach, by the object or the spot: a press there is meant for the thing.
+inline bool Near(const Reach& reach, float radius) {
+    return (reach.object >= 0.0f && reach.object <= 2.0f * radius) ||
+           (reach.spot >= 0.0f && reach.spot <= 2.0f * radius);
+}
+
+// ---------------------------------------------------------------------------------------
+// The grips.
+
+enum class Event {
+    None,
+    TookBow,       // the left grip took the bow
+    BowMissed,     // the left grip took nothing (`refusal`; it reaches the game)
+    PutAway,       // the left grip let go of the bow
+    TookArrow,     // the right grip took an arrow from the quiver
+    ArrowMissed,   // the right grip took no arrow (`refusal`; without the bow it reaches the
+                   // game)
+    Nocked,
+    Drawing,       // RT down
+    Full,
+    Loose,         // the right grip let go past the draw: RT up, the game shoots
+    LetDown,       // the right grip let go of a nocked arrow before the draw: no shot
+    Dropped,       // the right grip let go of an arrow that was not nocked
+};
+
+inline const char* EventName(Event event) {
+    switch (event) {
+        case Event::None: return "none";
+        case Event::TookBow: return "took the bow";
+        case Event::BowMissed: return "bow missed";
+        case Event::PutAway: return "put away";
+        case Event::TookArrow: return "took an arrow";
+        case Event::ArrowMissed: return "arrow missed";
+        case Event::Nocked: return "nocked";
+        case Event::Drawing: return "drawing";
+        case Event::Full: return "full";
+        case Event::Loose: return "loose";
+        case Event::LetDown: return "let down";
+        case Event::Dropped: return "dropped";
+    }
+    return "?";
+}
+
+struct Input {
+    bool grip[2] = {};       // the player's grips, before anything else uses them
+    Reaches reach;           // fresh, or `known` false
+    bool tracked = false;    // both hands
+    float bowHand[3] = {};   // metres, any space
+    float drawHand[3] = {};
+    uint64_t now = 0;        // ms
+};
+
+struct Output {
+    vrbow::Stage stage = vrbow::Stage::Idle;  // Idle without the bow
+    Event event = Event::None;
+    bool bow = false;        // the left hand has the bow
+    bool arrow = false;      // the right hand has an arrow
+    bool holdLT = false;     // the game's LT: its bow is out
+    bool waitingSword = false;  // the bow is taken, LT waits for the sword to leave the hand
+    bool swordGone = false;     // this update: the sword left the hand, LT goes down
+    bool holdRT = false;     // the game's RT: its draw
+    bool takeLeft = false;   // LB does not reach the game
+    bool takeRight = false;  // RB does not reach the game
+    float apart = 0.0f;      // metres between the hands
+    float tension = 0.0f;    // 0 at the start of the draw, 1 at full draw
+    float loosed = 0.0f;     // with Loose: the most tension of that draw
+    uint64_t heldMs = 0;     // with Loose: how long RT was held
+    Refusal refusal = Refusal::None;  // with BowMissed and ArrowMissed
+    bool swordOut = false;   // with TookBow and TookArrow: the sword was in his hand
+};
+
+class Grips {
+public:
+    Output Update(const vrbow::Config& bowConfig, const Config& config, const Input& in) {
+        Output out;
+        if (in.tracked) {
+            apart_ = Distance(in.drawHand, in.bowHand);
+        }
+        const bool pressed[2] = {in.grip[0] && !was_[0], in.grip[1] && !was_[1]};
+        const bool released[2] = {!in.grip[0] && was_[0], !in.grip[1] && was_[1]};
+        was_[0] = in.grip[0];
+        was_[1] = in.grip[1];
+
+        // The left grip: the bow.
+        if (pressed[0] && !bow_) {
+            out.refusal = Take(in.reach, in.reach.bow, true, config);
+            if (out.refusal == Refusal::None) {
+                bow_ = true;
+                leftTaken_ = true;
+                out.event = Event::TookBow;
+                out.swordOut = in.reach.swordOut;
+                // With the sword still in the right hand the bow waits: letting go of RG drops
+                // the sword (NativeDraw), and only then is LT held (the owner, bout 23).
+                waitSword_ = in.reach.swordOut;
+            } else {
+                out.event = Event::BowMissed;
+            }
+        }
+        if (waitSword_ && in.reach.known && !in.reach.swordOut) {
+            waitSword_ = false;
+            out.swordGone = true;  // dropped or put away: LT now
+        }
+        if (released[0] && bow_) {
+            bow_ = false;
+            waitSword_ = false;
+            out.event = Event::PutAway;
+            if (stage_ != vrbow::Stage::Idle) {
+                stage_ = vrbow::Stage::Idle;  // the arrow goes with it
+            }
+            arrow_ = false;
+            rtDown_ = false;  // the game cancels a shot when the bow is lowered
+        }
+        leftTaken_ = leftTaken_ && in.grip[0];
+
+        // The right grip: an arrow.
+        if (pressed[1] && !arrow_) {
+            const bool atString = bow_ && in.tracked && apart_ <= bowConfig.nockRadius;
+            if (config.quiver == Quiver::None) {
+                if (atString) {
+                    arrow_ = true;
+                    rightTaken_ = true;
+                    stage_ = vrbow::Stage::Nocked;
+                    out.event = Event::Nocked;
+                } else if (bow_) {
+                    rightTaken_ = true;
+                    out.event = Event::ArrowMissed;
+                }
+            } else if ((out.refusal = Take(in.reach, in.reach.quiver, false, config)) ==
+                       Refusal::None) {
+                arrow_ = true;
+                rightTaken_ = true;
+                out.event = Event::TookArrow;
+                out.swordOut = in.reach.swordOut;
+            } else {
+                rightTaken_ = rightTaken_ || bow_;  // with the bow out RB never reaches the game
+                out.event = Event::ArrowMissed;
+            }
+        }
+        if (released[1] && arrow_) {
+            arrow_ = false;
+            if (stage_ == vrbow::Stage::Drawing || stage_ == vrbow::Stage::Full) {
+                out.event = Event::Loose;
+                out.loosed = most_;
+                out.heldMs = in.now - rtSince_;
+                releaseAt_ = rtSince_ + bowConfig.minHoldMs;  // RT goes up then, not sooner
+            } else if (stage_ == vrbow::Stage::Nocked) {
+                out.event = Event::LetDown;
+            } else {
+                out.event = Event::Dropped;
+            }
+        }
+        rightTaken_ = rightTaken_ && in.grip[1];
+
+        // The stage.
+        if (!bow_) {
+            stage_ = vrbow::Stage::Idle;
+        } else if (!arrow_) {
+            stage_ = vrbow::Stage::Ready;
+        } else if (stage_ == vrbow::Stage::Idle) {
+            stage_ = vrbow::Stage::Ready;  // the bow came to an arrow already in the hand
+        } else if (stage_ == vrbow::Stage::Ready) {
+            if (in.tracked && apart_ <= bowConfig.nockRadius && out.event == Event::None) {
+                stage_ = vrbow::Stage::Nocked;
+                out.event = Event::Nocked;
+            }
+        } else if (stage_ == vrbow::Stage::Nocked) {
+            if (apart_ >= bowConfig.drawStart && out.event == Event::None) {
+                stage_ = vrbow::Stage::Drawing;
+                out.event = Event::Drawing;
+                rtDown_ = true;
+                rtSince_ = in.now;
+                most_ = 0.0f;
+            }
+        } else if (stage_ == vrbow::Stage::Drawing && apart_ >= bowConfig.fullDraw) {
+            stage_ = vrbow::Stage::Full;
+            if (out.event == Event::None) {
+                out.event = Event::Full;
+            }
+        } else if (stage_ == vrbow::Stage::Full && apart_ < bowConfig.fullDraw - 0.05f) {
+            stage_ = vrbow::Stage::Drawing;  // eased off: the next full draw clicks again
+        }
+        if (rtDown_ && stage_ != vrbow::Stage::Drawing && stage_ != vrbow::Stage::Full &&
+            (!bow_ || in.now >= releaseAt_)) {
+            rtDown_ = false;
+        }
+
+        const float span = bowConfig.fullDraw - bowConfig.drawStart;
+        if (stage_ == vrbow::Stage::Drawing || stage_ == vrbow::Stage::Full) {
+            const float t = span > 0.0f ? (apart_ - bowConfig.drawStart) / span : 1.0f;
+            out.tension = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+            most_ = std::fmax(most_, out.tension);
+        }
+        out.stage = stage_;
+        out.bow = bow_;
+        out.arrow = arrow_;
+        out.holdLT = bow_ && !waitSword_;
+        out.waitingSword = bow_ && waitSword_;
+        out.holdRT = rtDown_;
+        out.takeLeft = bow_ || leftTaken_;
+        out.takeRight = bow_ || rightTaken_;
+        out.apart = apart_;
+        return out;
+    }
+
+    bool bow() const { return bow_; }
+    bool arrow() const { return arrow_; }
+
+private:
+    vrbow::Stage stage_ = vrbow::Stage::Idle;
+    bool was_[2] = {};
+    bool bow_ = false;
+    bool arrow_ = false;
+    bool leftTaken_ = false;
+    bool waitSword_ = false;  // the bow taken with the sword out: LT waits for it to go
+    bool rightTaken_ = false;
+    bool rtDown_ = false;
+    uint64_t rtSince_ = 0;
+    uint64_t releaseAt_ = 0;
+    float apart_ = 0.0f;
+    float most_ = 0.0f;
+};
+
+// ---------------------------------------------------------------------------------------
+// The string.
+
+// Finds the string's middle in the bow's own skeleton: the joint that the game's own draw
+// moves the most from where it rests. `matrices` are the bow's model-space joints, 16
+// floats each with the place at 12 to 14, as the game posed them (before any edit).
+class StringFinder {
+public:
+    static constexpr int kMax = 64;
+    static constexpr float kFound = 5.0f;  // cm it must move to be the string
+
+    // Each pose of the bow. `drawn`: the game is drawing (RT down for a while).
+    void Update(const float* matrices, int count, bool drawn) {
+        if (count <= 0 || count > kMax) {
+            return;
+        }
+        if (count != count_) {
+            count_ = count;
+            rested_ = false;
+            for (int j = 0; j < kMax; ++j) {
+                moved_[j] = 0.0f;
+            }
+        }
+        if (!drawn) {
+            for (int j = 0; j < count; ++j) {
+                for (int k = 0; k < 3; ++k) {
+                    rest_[j][k] = matrices[j * 16 + 12 + k];
+                }
+            }
+            rested_ = true;
+            return;
+        }
+        if (!rested_) {
+            return;
+        }
+        for (int j = 0; j < count; ++j) {
+            const float d = Distance(matrices + j * 16 + 12, rest_[j]);
+            if (std::isfinite(d) && d > moved_[j]) {
+                moved_[j] = d;
+            }
+        }
+    }
+
+    // The joint that moved the most, or -1 if none moved kFound. `second` the next one.
+    int Best(float* moved, int* second, float* secondMoved) const {
+        int best = -1, next = -1;
+        for (int j = 0; j < count_; ++j) {
+            if (best < 0 || moved_[j] > moved_[best]) {
+                next = best;
+                best = j;
+            } else if (next < 0 || moved_[j] > moved_[next]) {
+                next = j;
+            }
+        }
+        *moved = best >= 0 ? moved_[best] : 0.0f;
+        *second = next;
+        *secondMoved = next >= 0 ? moved_[next] : 0.0f;
+        return best >= 0 && moved_[best] >= kFound ? best : -1;
+    }
+
+    // Where a joint rests (before the draw), or false.
+    bool Rest(int joint, float out[3]) const {
+        if (!rested_ || joint < 0 || joint >= count_) {
+            return false;
+        }
+        for (int k = 0; k < 3; ++k) {
+            out[k] = rest_[joint][k];
+        }
+        return true;
+    }
+
+    int count() const { return count_; }
+
+private:
+    int count_ = 0;
+    bool rested_ = false;
+    float rest_[kMax][3] = {};
+    float moved_[kMax] = {};
+};
+
+// Where the string's middle goes: to `hand` from where it rests, at most `maxDraw` cm away.
+// Returns how far it is pulled.
+inline float PullString(const float rest[3], const float hand[3], float maxDraw, float out[3]) {
+    float d[3] = {hand[0] - rest[0], hand[1] - rest[1], hand[2] - rest[2]};
+    float size = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!std::isfinite(size)) {
+        for (int k = 0; k < 3; ++k) {
+            out[k] = rest[k];
+        }
+        return 0.0f;
+    }
+    if (size > maxDraw && size > 0.0f) {
+        for (int k = 0; k < 3; ++k) {
+            d[k] *= maxDraw / size;
+        }
+        size = maxDraw;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = rest[k] + d[k];
+    }
+    return size;
+}
+
+}  // namespace tsv::bowgrips

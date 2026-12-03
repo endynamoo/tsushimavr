@@ -2,7 +2,11 @@
 
 #include <cstdint>
 
+#include "game/BowGrips.h"
 #include "game/CameraMath.h"
+#include "game/TorsoGadgets.h"
+#include "game/VrBow.h"
+#include "xr/RideSteer.h"
 #include "xr/SwordButtons.h"
 
 namespace tsv::blade {
@@ -15,10 +19,12 @@ namespace tsv::xr {
 // orientation. Requires the game's D3D12 device/queue (probe::Device/Queue).
 void Start();
 // What the controllers do when the blade meets an attack (Clash.h): the right one, and with
-// both hands on the hilt the left one too.
-void Clash(blade::Guard guard, bool twoHands);
+// both hands on the hilt the left one too. `scale`: how much harder it is felt (recoil.txt).
+void Clash(blade::Guard guard, bool twoHands, float scale = 1.0f);
 // One pulse for the right hand, when its blade hits somebody, 0 to 1.
 void HitPulse(float strength);
+// A short tick for the right hand, when its blade meets something solid (sparks.txt), 0 to 1.
+void TickPulse(float strength);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each
 // image: it stops by itself.
 void TouchBuzz(int hand, float strength);
@@ -30,6 +36,8 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 // True while the player holds the grip (0 left, 1 right). False if that is old.
 bool GripHeld(int hand);
+// The grip of that hand took a gadget (TorsoGadgets.h) and is still down: not the sword's.
+bool GadgetHasGrip(int hand);
 // The same for the left stick click.
 bool LeftStickHeld();
 // The same for a thumb on the left stick, clicked or not.
@@ -39,8 +47,32 @@ bool StowAsked();
 // GetTickCount64 when START or Y was last pressed, or 0.
 uint64_t StartPressTick();
 uint64_t YPressTick();
-// True while the player holds the left trigger (the bow). False if that is old.
+// True while the player holds the left trigger (the bow), or the left grip holds the bow
+// (BowGrips.h). False if that is old.
 bool LeftTriggerHeld();
+// VR archery (vr_bow.txt, game/VrBow.h): its settings, from the settings loop.
+void SetBow(const vrbow::Config& config);
+vrbow::Config BowConfig();
+// What the hands do with the bow, and when that was decided (GetTickCount64, 0 never).
+vrbow::DrawOutput BowDraw(uint64_t* tick);
+// The bow with the grips (bow_grips.txt, game/BowGrips.h): its settings, from the settings
+// loop, and how far the hands are from the bow on Jin's back and from his quiver, from the
+// pose. Those count for 0.2 s.
+void SetBowGrips(const bowgrips::Config& config);
+bowgrips::Config BowGripConfig();
+void SetBowReach(const bowgrips::Reaches& reach);
+// Gadgets taken from places on Jin's body (torso_gadgets.txt, game/TorsoGadgets.h): their
+// settings, from the settings loop, and how far each hand is from each place, from the pose
+// (they count for 0.2 s).
+void SetGadgets(const torsogadgets::Config& config);
+torsogadgets::Config GadgetConfig();
+void SetGadgetReach(const torsogadgets::Reaches& reach);
+// The last press made for a gadget (a heal, or RB for a throw): when (GetTickCount64, 0
+// never) and for what.
+uint64_t GadgetPress(torsogadgets::Item* item);
+// The right stick that turns the game camera to the bow's line, while it is drawn. It counts
+// for 0.15 s, and never while the player pushes the right stick.
+void SetBowSteer(float x, float y);
 // What the sword does to the buttons (see SwordButtons.h). It counts for 0.2 s, so the
 // buttons go back to normal if these stop.
 void SetSword(const SwordState& sword);
@@ -78,6 +110,18 @@ bool PushAngle(float* angle);
 // moves with the drawn one. For pulling back on the horse. It counts
 // for 0.2 s, so the stick goes back to normal if these stop.
 void SetRide(bool riding, float speed);
+
+// The drawn horse's world heading and the view's (radians), for steering with the left
+// stick alone (RideSteer.h); NAN when not riding. It counts for 0.2 s. `byStick` false
+// steers by the view, as the game does (horse_gaze_steer.txt).
+void SetRideSteer(float horse, float view, bool byStick);
+
+// How the left stick holds and turns the horse's heading (ride_steer.txt, RideSteer.h).
+void SetSteerTuning(const SteerTuning& tuning);
+
+// The world heading the left stick holds the horse to (radians). False while it does not
+// hold one: not riding, a small push, backing up, or steering from the horse.
+bool RideHeading(float* aim);
 
 // Pulling back on the horse: 0 no, 1 stopping it first, 2 the slow walk.
 int HorsePull();

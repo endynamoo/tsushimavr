@@ -1,0 +1,241 @@
+# Gadgets and healing on the body (design)
+
+The owner, 2026-12-02: "start designing the XR physical systems on the torso to access
+gadgets and healing gourd." The player reaches to a place on Jin's body, takes the thing
+with the grip, and uses it with the hands: the gourd is drunk at the mouth, a kunai or a
+bomb is thrown. It works like the sword (drawn from the left hip with the right grip,
+`NativeDraw.h`) and the bow (taken with the left grip over the left shoulder, arrows with the
+right grip at the right hip, `BowGrips.h`): the pose thread measures the hands against
+places on Jin's body in his model space, and the input thread runs a pure state machine and
+drives the game through the virtual pad.
+
+A first slice is built, off unless `torso_gadgets.txt` is in the game folder: the gourd
+(the game's heal) and the kunai (the game's throw). Nothing here has been seen in the game
+yet. Numbers are starting points for the headset.
+
+## 1. What the game has
+
+| Tool | The game's control | In the inventory (craft item kind) | Known |
+|---|---|---|---|
+| Heal (Resolve) | D-pad up, a press | none: it spends Resolve, which is not found yet | the button is believed, not seen; the mod can send any D-pad direction (`torso_gadgets.txt`'s 4th number) |
+| Kunai | RB (R1) throws the selected ghost tool | 15 `AmmoThrowingDagger` | the throw is believed, not seen with the mod's RB |
+| Sticky bomb | the same | 17 `AmmoStickyBomb` | |
+| Smoke bomb | the same | 16 `AmmoSmokeBomb` | |
+| Black powder bomb | the same | 14 `AmmoConcussionBomb` or 13 `AmmoFireBomb` (not known which) | |
+| Wind chime, firecracker | the same | 12 `AmmoBell`, 11 `AmmoNoisemaker`, 10 `AmmoFlashBomb` (probably) | |
+| Darts | the same | 6 to 9 (`DartNormal`, `DartHallucination`, `DartWeakening`, `DartInstantPoison`) | |
+| Grappling hook | the game's prompt at a grapple point | none | the button is not known |
+
+- **Choosing the ghost tool:** the game's own wheel. We believe it opens while RB is held
+  (time slows) and the right stick picks; this has to be seen in the headset. Today the right
+  grip away from the sword is plain RB, so the player can already open it. The game's
+  selected-tool slot is not found in memory.
+- **The counts** are craft items (RE-NOTES.md "Arrows, darts and bombs in the inventory"):
+  Jin's count of kind *k* is at bank `+8 + k*4` of the inventory at `+0x1CE05A0`, in one of
+  three banks (`+0xC50`, `+0x2F40`, `+0x4AE0`); which one is Jin's depends on flags that are
+  not read yet. `infinite_arrows.txt` with "all" keeps them from going down.
+- **What Jin carries** is the list of things at `[Jin + 0x9C8] + 0x40` (`FindThing`): the
+  katana is type 7 (joint 592 stored, 637 drawn), probably the tanto 6, the bow 10 (joint 5
+  stored, 639 out), probably the quiver 13 (joint 5, at his hips) and the arrow 25 (637).
+  No gadget is in it at rest. Whether the game adds a kunai or a bomb to it for its throw is
+  not known; the first slice logs the list 0.3 s after each throw to find out.
+
+## 2. The body map
+
+Everything is measured from Jin's joints in his model space, so the places move with his
+body: from the **chest** (joint 10, along its own axes, so they lean and twist with him) or
+from the **hips** (joint 3, along the chest's heading made level, so the belt turns with him
+but does not tip). Offsets are cm forward, left, up. The distance is from the controller's
+grip (the middle of the hand), not the wrist.
+
+Seen from the front, the player looking down:
+
+```
+                 his left                    his right
+  shoulders   [bow behind]                [quiver, other option, behind]
+  chest       KUNAI (chest strap)         sticky bomb (chest pouch, high)
+  stomach                                 black powder bomb (chest pouch, low)
+  belt        [hilt, scabbard: the sword] GOURD (right of the buckle)   [quiver: hip, behind]
+  forearm     darts (on the left forearm, taken with the right hand)
+  belt back   wind chime (back left)      smoke bomb (middle of the back)
+```
+
+| Thing | Place | From | Offset (cm) | Hands | Built |
+|---|---|---|---|---|---|
+| Healing gourd | on the belt, right of the buckle | hips | 16, -9, 2 | either | yes |
+| Kunai | on the chest strap, left of the breastbone | chest | 14, 9, -6 | either (the right hand draws across the body) | yes |
+| Sticky bomb | in the chest pouch, right, high | chest | 14, -9, -4 | either | no |
+| Black powder bomb | in the chest pouch, right, low | chest | 14, -9, -20 | either | no |
+| Smoke bomb | on the belt at the back | hips | -15, 0, 6 | either | no |
+| Darts | on the left forearm | left wrist | -8 along the fingers | right | no |
+| Wind chime | on the belt, back left | hips | -13, 11, 4 | either | no |
+| Grappling hook | none (see §4) | | | | no |
+
+- **Kept clear:** the left hip and the front of the belt to its left (the scabbard and the
+  hilt: the sword's reach is about 20 cm for the right wrist and 24 for the left), the right
+  hip a little back (the quiver, 25 cm), and behind both shoulders (the bow, 30 cm, and the
+  other quiver).
+- **Seated:** the built places are all in front, at the chest and the belt, where a seated
+  player reaches without the chair in the way. The ones at the back are for standing play and
+  can wait.
+- **Reach:** 12 cm (`torso_gadgets.txt`'s 1st number). Places are 16 to 30 cm apart, and the
+  nearest place in reach wins. Smaller than the bow's 30 cm because there are more places.
+
+## 3. Taking, and who comes first
+
+- A hand near a place, with its grip open and empty, gets a light tick (0.15 for 12 ms).
+  Squeezing the grip there takes the thing (0.55 for 35 ms). From then on that grip does not
+  reach the game (LB or RB) until it is let go, as for the sword and the bow.
+- **The sword first:** a hand in the sword's reach (the hilt or the scabbard) takes those,
+  as now. **Then the bow:** while the bow is in the left hand, both grips are its own; the
+  left hand in the bow's reach and the right hand in the quiver's reach take the bow and the
+  arrows. **Then the gadgets.** A grip pressed anywhere else is LB or RB for the game, as now.
+- **Both hands** may take anything (the darts only the right). With the sword in the right
+  hand, the left hand can still take the gourd or a kunai: the sword is held by its grip, so
+  the right hand cannot take anything until it lets go. With the bow out, nothing is taken.
+- **None left:** when the count is known and 0, the grip at the place gets a dry buzz (0.25
+  for 150 ms), takes nothing, and RB is not pressed. The counts are not read yet (§7), so for
+  now everything can be taken and the game decides.
+- Once taken, a thing stays in the hand until the grip is let go, wherever the hand goes.
+
+## 4. Using them
+
+- **Healing gourd.** Take it, bring it to the mouth (14 cm from a point 9 cm below and 7 cm
+  in front of the eyes) and hold it there for 0.5 s; small gulps are felt every 0.16 s. Then
+  the mod presses the heal (D-pad up, 150 ms) and the gourd is empty until it is let go and
+  taken again. At least 2 s between two heals, for the game's own animation. Taken away
+  sooner, nothing happens. The game refuses a heal without Resolve, as with the pad.
+- **Kunai.** Take one and throw it: let go of the grip while the hand moves at 1.8 m/s or
+  more (the fastest in the last 0.12 s counts, as a throw slows at the release). Then the
+  mod presses RB for 90 ms, the game's throw of the tool it has selected. Let go slower and
+  it is put back. Two throws close together make two presses, 60 ms apart.
+- **Bombs** (sticky, black powder, smoke): the same throw, overarm or underarm. Until the
+  throw follows the hand (below), the game decides where a bomb lands, so a smoke bomb thrown
+  at the feet may land ahead.
+- **Darts:** the same, with a short flick. **Wind chime:** the same, a soft toss (a lower
+  speed for it).
+- **Grappling hook:** not on the body. At a grapple point the game shows its prompt; the
+  plan is to throw from the right hand toward it (a throw whose line is within 30 degrees of
+  the point presses the game's button). Needs the button and the point first.
+
+**Which tool the game throws.** RB throws the tool the game has selected, so the first slice
+relies on the player having chosen the kunai on the game's wheel. Three ways forward, in this
+order:
+
+1. **The game's selected slot**, found in memory (a write on the wheel's choice, or the
+   script's), and written before the press. Instant and silent. Needs a watch while the
+   wheel is used.
+2. **The wheel through the pad:** hold RB, push the right stick to the tool's direction, let
+   go, then tap RB. Costs about half a second, slows time and shows the wheel, but needs no
+   reverse engineering: only the directions, from one look at the wheel.
+3. **One place per family** if neither works: a single "tool" place that throws whatever is
+   selected, and the wheel left to the player.
+
+**The aim.** The game aims its throw itself, at the view's middle or a nearby enemy. In VR
+the view is the head, so a throw toward where the player looks goes the right way. The log
+gives the hand's line against the view to see how far apart they are. Later, as for the
+arrows, the launch (`+0xBA9640` and the ammo's launch, RE-NOTES.md "Arrows in flight") can be
+given the hand's line and speed.
+
+**Cooldowns and counts.** The game's own: a throw it refuses does nothing, and the press is
+lost. The mod adds only the 2 s between heals.
+
+## 5. What is seen
+
+- **First slice:** nothing is drawn in the hand. The fingers close on the grip as they do
+  now; the game plays its own throw and its own kunai or bomb flies. The game probably
+  animates Jin's arm for it, which the mod's arms override, so the throw may look like it
+  comes from his body.
+- **Later:** if the game adds the thrown thing to Jin's things for its throw (the log after
+  each RB says), put it in the hand while it is held, as the sword is put in the hand (joint
+  637 or the left hand's). Otherwise draw a small mesh in the hand with the mod's own mesh
+  renderer (`MeshRenderer.cpp`). The gourd has no model in the game that is known: a simple
+  mesh, hung on the belt and in the hand.
+- **On the body:** the places show nothing at first (only the tick). A small mesh at each
+  place, or the game's pouches if Jin's model has them, would help players find them.
+
+## 6. The first slice (built)
+
+- `torso_gadgets.txt` turns it on, read every poll like the other settings: "<reach cm>
+  <throw m/s> <drink s> <heal 0 D-pad up / 1 down / 2 left / 3 right> <mouth cm>", all
+  optional (12, 1.8, 0.5, 0, 14). Removing it turns it off.
+- The logic is in `src/game/TorsoGadgets.h` (the map, the places, the speed of the hand, the
+  machine), checked by `torso_gadgets_selftest` (86 checks). The pose thread measures each
+  controller's grip against the places (`MeasureGadgets` in `CameraProbe.cpp`, after the
+  bow's), and the input thread runs the machine after the sword and the bow (`PlayGadgets` in
+  `HeadTracking.cpp`); the throw's speed and the mouth are measured in the room, from the
+  controllers and the head.
+- Logs: `gadgets: torso_gadgets.txt ON: ...`; once `gadgets: places in Jin's model space:
+  ...`; once a second while a hand is near: `gadgets: reach: LG N cm from the gourd and M
+  from the kunai; RG ...`; then `gadgets: RG near the gourd`, `gadgets: RG took the gourd`,
+  `gadgets: RG brought the gourd to the mouth`, `gadgets: drank: heal pressed (D-pad up for
+  150 ms)`, `gadgets: kunai thrown at N m/s by RG, A deg right of the view and B up: RB
+  pressed`, `gadgets: RB down for the throw` / `up`, `gadgets: RG let go of the kunai at N
+  m/s (1.8 throws): put back`.
+- What came of a press: `gadgets: Jin's health X at the heal press, Y 1.5 s later (HEALED /
+  no heal seen)`; after a throw, Jin's things 0.3 s later (`bow: carried (0.3 s after a
+  gadget's RB)`), and `gadgets: the kunai count in the inventory's three banks ...: a b c at
+  the throw, d e f 1.5 s later`, which tells which bank is Jin's.
+
+## 7. Risks and unknowns
+
+- **The buttons:** whether D-pad up heals, and whether RB throws the selected tool, when the
+  mod sends them. Holding D-pad right to put the sword away never worked when the mod sent it
+  alone, only with the right stick as well (RE-NOTES.md "Carried objects"); a short D-pad
+  press may need to be longer, or the heal may be a hold. The heal's length can be changed in the code (`healMs`).
+- **The selection:** how the game's wheel opens and where the kunai is on it; whether the
+  game's selected slot can be found.
+- **The places:** whether the chest (joint 10) and the hips (joint 3) are where the player's
+  chest and belt are. The player's hands are placed from the eye, at their real size, so a
+  much taller or seated player may find the belt higher or lower than Jin's; the reach lines
+  say how far. Joint 3's own axes are not used (not measured).
+- **Ticks in a fight:** a free left hand passing the chest strap ticks each time. If it is too
+  much, tick only while the hand is slow.
+- **The aim:** the game throws at the view or at its target, not along the hand.
+- **The look:** whether anything is seen in the hand, and whether the game's throw animation
+  fights the mod's arms.
+- **The counts and Resolve:** not read yet, so no dry buzz for now; the game's refusal is
+  silent.
+- **The quiver** at the right hip is 30 cm from the gourd: the quiver's reach (25 cm) wins
+  over the gourd's side nearest to it while the bow's grips are on.
+
+## 8. Steps for the next test
+
+1. `torso_gadgets.txt` empty in the game folder. Expect `gadgets: torso_gadgets.txt ON: ...`
+   and, once in the game, `gadgets: places in Jin's model space: ...`.
+2. **The game's own tools first, without the mod:** hold the right grip away from the sword
+   (plain RB) for a second. Does a wheel open? How is the kunai picked (the right stick, the
+   D-pad)? Pick the kunai, then tap the right grip: does Jin throw one? Then press D-pad up
+   (hold the right stick click and push the left stick up, StickShift): does Jin heal? Say
+   which buttons it took, and send a clip of the wheel.
+3. **The gourd.** Reach to the belt, right of the buckle: `gadgets: RG near the gourd` and a
+   light tick. Squeeze: `gadgets: RG took the gourd (N cm ...)` and a firmer pulse. Bring it to
+   the mouth and hold: `gadgets: RG brought the gourd to the mouth (N cm)`, gulps, then
+   `gadgets: drank: heal pressed (D-pad up for 150 ms)` and, 1.5 s later, `gadgets: Jin's
+   health X at the heal press, Y 1.5 s later (HEALED)`. Try it hurt (after a hit), and with
+   the left hand. If no heal is seen, try `0 0 0 1` (D-pad down) and the other directions in
+   the file's 4th number.
+4. **The kunai.** With the kunai chosen on the game's wheel, reach across to the left of the
+   chest, squeeze, and throw toward an enemy: `gadgets: kunai thrown at N m/s by RG, A deg
+   right of the view and B up: RB pressed` and `gadgets: RB down for the throw`. Did Jin throw
+   one, and where did it go? A slow let-go: `put back`, and nothing thrown. Then the counts
+   line and the `bow: carried (0.3 s after a gadget's RB)` list.
+5. **Who comes first.** With the sword in the right hand, take the gourd with the left hand
+   and drink. Reach for the sword's hilt and the quiver as before: those must still work, and
+   no `gadgets: ... took` line may come from them.
+6. **The places.** Say where the hands were when they took, or where they should have: the
+   `gadgets: reach` lines give the distances. Send the log and a clip.
+
+## 9. The order to build it in
+
+1. The first slice (built): the gourd and the kunai, the game's selection, the game's aim.
+2. The headset checks above: the heal and throw buttons, the wheel, the places, the counts'
+   bank, what the game shows in the hand.
+3. Selection: the selected slot (watch it while the wheel is used), or the wheel through the
+   pad. Then the bombs and the smoke on their places, each selected before its throw.
+4. The counts (the right bank) and Resolve (a watch on the heal's spend): the dry buzz.
+5. Something in the hand: the game's own thing if it appears in Jin's things, or a mesh; and
+   small marks at the places.
+6. The throw along the hand: the ammo's launch given the hand's line and speed, as for the
+   arrows.
+7. Darts on the forearm, the wind chime, and the grappling hook thrown at its point.

@@ -15,13 +15,13 @@ namespace tsv::sparks {
 
 inline constexpr int kSparks = 48;
 inline constexpr float kLongest = 0.6f;     // s that a spark lasts, at most
-inline constexpr float kStreak = 0.035f;    // s of its way that is drawn behind it
+inline constexpr float kStreak = 0.04f;     // s of its way that is drawn behind it
 inline constexpr float kSlowest = 250.0f;   // cm/s at first, for the strongest burst
 inline constexpr float kFastest = 900.0f;
 inline constexpr float kDrag = 4.0f;        // 1/s
 inline constexpr float kGravity = 980.0f;   // cm/s^2
-inline constexpr float kRadius = 0.5f;      // cm: the bright middle of a streak
-inline constexpr float kFlash = 26.0f;      // cm: the flash of the strongest burst
+inline constexpr float kRadius = 0.575f;    // cm: the bright middle of a streak
+inline constexpr float kFlash = 30.0f;      // cm: the flash of the strongest burst
 inline constexpr float kFlashFade = 0.06f;  // s
 inline constexpr float kFlashEnd = 0.25f;   // s
 inline constexpr float kNearest = 5.0f;     // cm in front of the eye
@@ -31,6 +31,10 @@ struct Burst {
     float away[3] = {};  // where most of them go: any length, and 0 is up
     float power = 0.0f;  // 0 (off) to 1
     uint32_t seed = 0;
+    // How big: 1 for parries and clashes; less for the blade on the world (sparks.txt,
+    // bout 23: "tiny", "resolution by a factor of 2"): thinner streaks that go less far,
+    // and no flash below 1.
+    float size = 1.0f;
 };
 
 // In one image, as in GlowMath.h: X and Y are 0 in the middle, up is +1 at the top, and X
@@ -73,7 +77,7 @@ inline void Place(const Burst& burst, int spark, float age, float out[3]) {
     }
     size = std::fmax(0.05f, std::sqrt(size));
     const float speed = (kSlowest + (kFastest - kSlowest) * Random(burst.seed, spark, 3)) *
-                        (0.5f + 0.5f * burst.power);
+                        (0.5f + 0.5f * burst.power) * std::fmin(1.0f, std::fmax(0.1f, burst.size));
     const float gone = (1.0f - std::exp(-kDrag * age)) / kDrag;
     for (int k = 0; k < 3; ++k) {
         out[k] = burst.at[k] + way[k] / size * speed * gone;
@@ -111,7 +115,8 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
     const float bright = 0.5f + 0.5f * burst.power;
     bool any = false;
     float scale = 0.0f;
-    if (age < kFlashEnd &&
+    const float size = std::fmin(1.0f, std::fmax(0.1f, burst.size));
+    if (size >= 1.0f && age < kFlashEnd &&
         ToImage(burst.at, camera, tanV, &out->flash[0], &out->flash[1], &scale)) {
         out->flash[2] = kFlash * bright * scale;
         out->flash[3] = bright * std::exp(-age / kFlashFade);
@@ -125,10 +130,46 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
         if (left > 0.0f &&
             ToImage(tail, camera, tanV, &out->streak[i][0], &out->streak[i][1], &tailScale) &&
             ToImage(head, camera, tanV, &out->streak[i][2], &out->streak[i][3], &scale)) {
-            out->look[i][0] = kRadius * scale;
+            out->look[i][0] = kRadius * scale * size;
             out->look[i][1] = bright * left * left;
             any = true;
         }
+    }
+    out->aspect = tanH / tanV;
+    out->strength = any ? 1.0f : 0.0f;
+    return any;
+}
+
+// Two bursts at once, such as a stream of them where the blade scrapes along a wall: the
+// newer one shows half of its sparks and its flash, and the older one the other half, so
+// that the older one does not vanish when the newer one starts. `older` is left out when it
+// cannot be shown.
+inline bool Project(const Burst& burst, float age, const Burst& older, float olderAge,
+                    const float camera[16], float tanH, float tanV, Shown* out) {
+    Shown other;
+    if (!Project(older, olderAge, camera, tanH, tanV, &other)) {
+        return Project(burst, age, camera, tanH, tanV, out);
+    }
+    if (!Project(burst, age, camera, tanH, tanV, out) &&
+        !(burst.power > 0.0f && burst.power <= 1.0f && age >= 0.0f && age < kLongest)) {
+        *out = other;  // only the older one can be shown
+        return true;
+    }
+    for (int i = 1; i < kSparks; i += 2) {
+        for (int k = 0; k < 4; ++k) {
+            out->streak[i][k] = other.streak[i][k];
+        }
+        out->look[i][0] = other.look[i][0];
+        out->look[i][1] = other.look[i][1];
+    }
+    if (!(out->flash[3] > 0.0f)) {
+        for (int k = 0; k < 4; ++k) {
+            out->flash[k] = other.flash[k];
+        }
+    }
+    bool any = out->flash[3] > 0.0f;
+    for (int i = 0; i < kSparks; ++i) {
+        any = any || out->look[i][1] > 0.0f;
     }
     out->aspect = tanH / tanV;
     out->strength = any ? 1.0f : 0.0f;
@@ -196,19 +237,57 @@ inline bool Region(float viewTanH, float viewTanV, float imageTanH, float imageT
 class ForPair {
 public:
     void Update(uint64_t pair, const Burst& burst, float age) {
+        Update(pair, burst, age, Burst(), -1.0f);
+    }
+    // With an older burst too, shown at the same time.
+    void Update(uint64_t pair, const Burst& burst, float age, const Burst& older,
+                float olderAge) {
         if (pair == 0 || pair != pair_) {
             burst_ = burst;
             age_ = age;
+            older_ = older;
+            olderAge_ = olderAge;
         }
         pair_ = pair;
     }
     const Burst& burst() const { return burst_; }
     float age() const { return age_; }
+    const Burst& older() const { return older_; }
+    float olderAge() const { return olderAge_; }
 
 private:
     uint64_t pair_ = 0;
     Burst burst_;
     float age_ = -1.0f;
+    Burst older_;
+    float olderAge_ = -1.0f;
 };
+
+// The newest two of some bursts, newest first. A burst that cannot be shown any more is
+// left out. Returns how many (0 to 2); the ones not found are off, with age -1.
+inline int Newest(const Burst* bursts, const float* ages, int count, Burst out[2],
+                  float outAge[2]) {
+    out[0] = out[1] = Burst();
+    outAge[0] = outAge[1] = -1.0f;
+    int found = 0;
+    for (int i = 0; i < count; ++i) {
+        const float age = ages[i];
+        if (!(bursts[i].power > 0.0f && bursts[i].power <= 1.0f) ||
+            !(age >= 0.0f && age < kLongest)) {
+            continue;
+        }
+        if (found == 0 || age < outAge[0]) {
+            out[1] = out[0];
+            outAge[1] = outAge[0];
+            out[0] = bursts[i];
+            outAge[0] = age;
+        } else if (found == 1 || age < outAge[1]) {
+            out[1] = bursts[i];
+            outAge[1] = age;
+        }
+        found = found < 2 ? found + 1 : 2;
+    }
+    return found;
+}
 
 }  // namespace tsv::sparks

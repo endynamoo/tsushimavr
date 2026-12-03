@@ -4,15 +4,25 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/AnimalKind.h"
+#include "game/ArrowDeflect.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
+#include "game/Broken.h"
+#include "game/ContactSparks.h"
+#include "game/FakeAttack.h"
+#include "game/EnemyGuard.h"
+#include "game/GameMove.h"
 #include "game/GroundRay.h"
+#include "game/RoomMove.h"
+#include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::realhit {
@@ -28,10 +38,20 @@ constexpr Code kTarget{0x859C60, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C
 constexpr Code kWeapon{0x859AA0, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89}};
 constexpr Code kPlace{0x859730, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x4A, 0x41, 0x0F}};
 constexpr Code kAmount{0x858FB0, {0x83, 0x79, 0x08, 0x01, 0x77, 0x13, 0x8B, 0x01, 0x84, 0xC0, 0x78, 0x0D}};
+// (request, amount): block damage, the hit's +0x98 (request +0xB8, flag bit 10). Its game
+// callers set it beside the amount, as above, when the value is more than 0.
+constexpr Code kBlockAmount{0x858F70, {0x83, 0x79, 0x08, 0x01, 0x77, 0x16, 0x8B, 0x01, 0x0F, 0xBA, 0xE0, 0x0B}};
+// (person, block points): the game's own setter of what is left of them (+0x1980). It tells
+// the game they changed (event 0xB), and starts their refill when they are whole again.
+constexpr Code kSetBlock{0x69DF00, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x00, 0x00}};
 constexpr Code kTags{0x859540, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
 constexpr Code kFlag{0x8597C0, {0x8B, 0x41, 0x08, 0xFF, 0xC0, 0x83, 0xF8, 0x01, 0x77, 0x03, 0x88, 0x51}};
 constexpr Code kSubmit{0x85A5D0, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79}};
 constexpr Code kRelease{0x842420, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
+// Adds one tag (a hash) to a request: the game's melee hit adds its move's this way
+// (`+0x870FD2`). hit_tag.txt, an experiment toward enemies who guard (RE-NOTES.md "Tag
+// 0x0027FF8070A4ED1C").
+constexpr Code kAddTag{0x859030, {0x48, 0x8B, 0xC4, 0x53, 0x57, 0x48, 0x83, 0xEC, 0x58, 0x83, 0x79, 0x08}};
 constexpr Code kFreeTags{0x4BE470, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x62, 0x62}};
 constexpr Code kSideOfTarget{0x847910, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xB9, 0xB8, 0x00, 0x00}};
 constexpr Code kSideOfWeapon{0x847980, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0x48, 0x85, 0xC9}};
@@ -56,12 +76,27 @@ using FlagFn = void (*)(void* request, bool flag);
 using SubmitFn = void (*)(void* request, int mode);
 using ReleaseFn = void (*)(uintptr_t references, void* slot);
 using FreeTagsFn = void (*)(uintptr_t tags);
+using AddTagFn = void (*)(void* request, uint64_t hash);
+std::atomic<uint64_t> g_extraTag{0};  // hit_tag.txt: added to every hit, 0 none
+std::atomic<bool> g_addTagReady{false};
+// The tag of a blocked hit: with it the game drops a hit's damage and shows the guard's
+// sparks (bout 29); on a guarding enemy it plays a staggering hit (bout 34). The owner: that
+// stagger is for strong two-hand swings into his guard; other stopped swings are no hit.
+constexpr uint64_t kBlockedTag = 0x0027FF8070A4ED1Cull;
+constexpr float kStaggerSpeed = 2500.0f;  // cm/s at the meeting point, both hands
+std::atomic<bool> g_guardReact{true};  // guard_react.txt with 0 turns it off
+// hit_kind.txt: the move kind at request +0x10 (the game's own attacks carry 9 there, the
+// mod's 0; bout 41, `contact:` dumps). -1 leaves it. An experiment toward enemies who block
+// the player's hits the game's way (RE-NOTES.md "The route of every melee hit").
+std::atomic<int> g_hitKind{-1};
 using SideFn = int (*)(uintptr_t object);
 using AllowedFn = bool (*)(int weapon, int target);
 using PartFn = uintptr_t (*)(uintptr_t weapon, int64_t which);
 using NewIdFn = uint32_t (*)();
+using SetBlockFn = void (*)(uintptr_t person, float left);
 
 constexpr uintptr_t kWeaponVtable = 0x11F6C90;
+constexpr uintptr_t kHeroVtable = 0x1202ED0;  // Jin
 constexpr uintptr_t kPersonVtable = 0x112DBC0;  // enemies and other people on foot
 constexpr uintptr_t kHealth = 0x1974;
 constexpr float kFastest = 1287.0f;  // cm/s: the most in 34 of the game's own hits
@@ -71,6 +106,13 @@ constexpr uintptr_t kItems = 0x40;
 constexpr uintptr_t kItemCount = 0x48;
 constexpr int32_t kMostItems = 64;
 constexpr int32_t kKatana = 7;  // the type of thing
+// In the same holder: what is drawn. Read live for Jin. If it is not the same for others,
+// their weapons do not guard, and the log says where they are instead.
+constexpr uintptr_t kDrawn = 0x2B8;
+constexpr uintptr_t kFirstPlace = 0x1E8, kLastPlace = 0x400;
+constexpr uintptr_t kMatrix = 0x150;  // in a thing: rows X, Y, Z and its place
+constexpr uintptr_t kAttack = 0x778;  // in a weapon: 1 while its attack can hit
+constexpr uintptr_t kBox = 0x290;     // in a thing's data: its box, as x y z 1, twice
 constexpr uintptr_t kPartsOf = 0x300;  // in an object: its collision parts
 constexpr size_t kRequestSize = 0x140;  // the game's is less than 0x120
 
@@ -78,7 +120,11 @@ SafetyHookMid g_hook;
 uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_on{false};
+std::atomic<bool> g_guards{false};
+std::atomic<bool> g_guardBreak{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
+std::atomic<bool> g_animals{false};       // animal_hits.txt
+std::atomic<bool> g_animalsReady{false};  // the game's archetype flags are as expected
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
 std::atomic<uintptr_t> g_seen{0};   // the newest weapon that Jin attacked with
@@ -152,7 +198,15 @@ uintptr_t FindKatana(uintptr_t jin) {
 void OnWindow(SafetyHookContext& ctx) {
     // Enemies' weapons come here too. Whose it is, is checked again for each hit.
     const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
-    if (jin && OwnerOfWeapon(ctx.rcx) == jin &&
+    const bool open = (ctx.rdx & 0xFF) != 0;
+    blockhit::WindowChanged(ctx.rcx, open);
+    const uintptr_t owner = OwnerOfWeapon(ctx.rcx);
+    uintptr_t vtable = 0;
+    if (open && jin && owner && owner != jin && ReadValue(owner, &vtable) &&
+        vtable == g_base + kPersonVtable) {
+        roommove::NoteFoe(owner);  // somebody attacks: a fight, for Jin's pace
+    }
+    if (jin && owner == jin &&
         g_seen.exchange(ctx.rcx, std::memory_order_relaxed) != ctx.rcx) {
         Log("real hit: Jin's weapon is %llX", static_cast<unsigned long long>(ctx.rcx));
     }
@@ -165,7 +219,9 @@ struct Hit {
     uintptr_t targetPart = 0;
     uint32_t id = 0;
     float amount = 0.0f;
+    float block = 0.0f;  // block damage (Broken.h), or none
     TagList tags{};
+    uint64_t extraTag = 0;  // one more tag for this hit only (+0x859030), or none
     alignas(16) float at[4] = {};
     alignas(16) float speed[4] = {};
     alignas(16) float out[4] = {};
@@ -217,6 +273,11 @@ bool MayHit(uintptr_t weapon, uintptr_t target, bool* may) {
     }
 }
 
+bool ReactingToJin(uintptr_t foe);
+bool SoloReactingNow(uintptr_t foe);
+extern std::atomic<bool> g_pairOn;
+extern std::atomic<bool> g_soloOn;
+
 bool Ask(const Hit& hit) {
     __try {
         Function<SetupFn>(kSetup)(g_request, hit.id);
@@ -224,8 +285,35 @@ bool Ask(const Hit& hit) {
         Function<WeaponFn>(kWeapon)(g_request, hit.weapon, hit.weaponPart, -1);
         Function<PlaceFn>(kPlace)(g_request, hit.at, hit.speed, hit.out);
         Function<AmountFn>(kAmount)(g_request, hit.amount);
+        if (hit.block > 0.0f) {
+            Function<AmountFn>(kBlockAmount)(g_request, hit.block);
+        }
         Function<TagsFn>(kTags)(g_request, &hit.tags);
+        const uint64_t extra = g_extraTag.load(std::memory_order_relaxed);
+        if (g_addTagReady.load(std::memory_order_relaxed)) {
+            if (extra != 0) {
+                Function<AddTagFn>(kAddTag)(g_request, extra);
+            }
+            if (hit.extraTag != 0 && hit.extraTag != extra) {
+                Function<AddTagFn>(kAddTag)(g_request, hit.extraTag);
+            }
+        }
         Function<FlagFn>(kFlag)(g_request, true);
+        int kind = g_hitKind.load(std::memory_order_relaxed);
+        if (kind < 0 && ((g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(hit.target)) ||
+                         (g_soloOn.load(std::memory_order_relaxed) && SoloReactingNow(hit.target)))) {
+            kind = 9;  // Blocked: the script cancels it, as for X
+        }
+        if (kind >= 0) {
+            const int32_t value = kind;
+            std::memcpy(g_request + 0x10, &value, sizeof(value));
+            // With the "linked move" bit, as +0x859830 stamps the game's own (bout 48: the
+            // script cancels X attacks it blocks; the outcome reaches it only with this bit).
+            uint32_t bits = 0;
+            std::memcpy(&bits, g_request, sizeof(bits));
+            bits |= 0x4000;
+            std::memcpy(g_request, &bits, sizeof(bits));
+        }
         Function<SubmitFn>(kSubmit)(g_request, 0);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -246,6 +334,18 @@ bool CleanUp() {
                 Function<ReleaseFn>(kRelease)(object + 0x10, g_request + slot);
             }
         }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SetBlock(uintptr_t person, float left) {
+    if (g_failed.load() || !std::isfinite(left)) {
+        return false;
+    }
+    __try {
+        Function<SetBlockFn>(kSetBlock)(person, left);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -280,14 +380,599 @@ float Health(uintptr_t target) {
     return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
 }
 
+// His guard, as the game keeps it (Broken.h). All 0 if it cannot be read.
+broken::Guard GuardOf(uintptr_t target) {
+    float fields[4] = {};
+    return Read(target + broken::kHealth, fields, sizeof(fields)) ? broken::FromBytes(fields)
+                                                                  : broken::Guard{};
+}
+
+// The game has broken his guard: he is alive and has no block points left.
+bool Broken(uintptr_t target) { return broken::IsBroken(GuardOf(target)); }
+
+// His life state (GameMove.h): 0 alive, 2 downed and suffering, 3 dead; -1 unreadable.
+int32_t LifeOf(uintptr_t target) {
+    int32_t life = -1;
+    return ReadValue(target + gamemove::kLifeState, &life) ? life : -1;
+}
+bool Suffering(uintptr_t target) { return gamemove::Suffering(LifeOf(target), Health(target)); }
+// Jin's action (GameMove.h kJinAction), or kUnknown.
+int64_t JinAction(uintptr_t jin) {
+    uint32_t action = 0;
+    return jin && ReadValue(jin + gamemove::kJinAction, &action) ? static_cast<int64_t>(action)
+                                                                 : gamemove::kUnknown;
+}
+float MoveValue(gamemove::Kind kind, uintptr_t target) {
+    return gamemove::MoveValue(kind, Health(target), LifeOf(target));
+}
+
 // The camera update's own.
 swing::Swing g_swing;
+
+// aim_target.txt (SetAimTarget): the enemies Jin fought lately, and the one a VR swing aims at.
+constexpr int kFoes = 8;
+constexpr uintptr_t kAttackTarget = 0x530;  // in Jin's holder: X's target (bout 45 scan)
+constexpr float kAimReach = 450.0f;         // cm from Jin
+constexpr uint64_t kAimMs = 1500;           // how long a swing's aim stays
+std::atomic<bool> g_aimOn{false};
+std::atomic<uintptr_t> g_foes[kFoes];
+std::atomic<uint32_t> g_foeNext{0};
+uintptr_t g_aimed = 0;      // the foe we put there
+uint64_t g_aimedTick = 0;
+bool g_wasActive = false;
+
+bool WriteTarget(uintptr_t slot, uintptr_t value) {
+    if (slot < 0x10000) {
+        return false;
+    }
+    __try {
+        *reinterpret_cast<volatile uintptr_t*>(slot) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's "an attack is coming at you" (bout 46 static, RE-NOTES "Incoming attack"):
+// +0xB20CB0(defender's component, attacker, kind) is the script's TABDK_TEST_DODGE; it asks
+// +0xB20A40 whether the defender reacts (block, deflect, dodge), and returns the reaction
+// (-1: none, or the script took it through event 0x65). As +0xB148B0 does for X, a reaction is
+// stored on the defender (+0x564 the time, +0x56C which), and his own update plays it; in
+// state 2 it starts at once (+0xB0BEF0).
+using TestDodgeFn = int (*)(uintptr_t holder, uintptr_t attacker, int kind);
+using ReactFn = void (*)(uintptr_t holder, int reaction);
+constexpr Code kTestDodge{0xB20CB0, {0x40, 0x53, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x48}};
+constexpr Code kReact{0xB0BEF0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
+constexpr uintptr_t kGameClock = 0x1489DF4;  // ms, int
+std::atomic<bool> g_dodgeReady{false};
+std::atomic<float> g_gaze{0.0f};             // the player's head heading in the world, radians
+std::atomic<uint64_t> g_gazeTick{0};
+constexpr float kConeCos = 0.64f;            // about 50 degrees each side of the gaze
+constexpr uint64_t kWarnEveryMs = 350;       // while a swing lasts
+
+int TestDodge(uintptr_t holder, uintptr_t jin, int kind) {
+    __try {
+        return Function<TestDodgeFn>(kTestDodge)(holder, jin, kind);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+        return -2;
+    }
+}
+
+void React(uintptr_t holder, int reaction) {
+    __try {
+        Function<ReactFn>(kReact)(holder, reaction);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+    }
+}
+
+// pair_react.txt (bout 50 + static): an enemy's block or parry of X is a pair move,
+// +0xB1E980 SetPairState(enemy's comp, 0, info) with info +0 Jin, +8 Jin's katana, +0x10 key
+// pointer, +0x18 Jin's comp+0xA10 (+0 the reaction animation, +0x10 a sequence of 0xB0-byte
+// parts, count at +0x420 of it), +0x20 sync segment and time, +0x28 a float, +0x30 tag pairs
+// (count at +0x70). The enemy then plays it on his own clock (+0xB24C90). Captured from real
+// blocks per enemy class (+0x3E84), replayed on VR swings.
+using PairFn = void (*)(uintptr_t comp, int state, const void* info);
+constexpr Code kPair{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
+constexpr size_t kInfoSize = 0x80;
+constexpr size_t kBlockSize = 0x460;
+constexpr int kCaptures = 16;
+struct Capture {
+    int archetype = -1;
+    uint64_t tick = 0;
+    alignas(16) uint8_t info[kInfoSize] = {};
+    alignas(16) uint8_t block[kBlockSize] = {};
+};
+Capture g_captures[kCaptures];
+std::mutex g_captureMutex;
+std::atomic<bool> g_pairOn{false};
+std::atomic<bool> g_pairReady{false};
+std::atomic<uintptr_t> g_katana{0};
+std::atomic<bool> g_replaying{false};
+
+void CallPair(uintptr_t comp, int state, const void* info) {
+    __try {
+        Function<PairFn>(kPair)(comp, state, info);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+    }
+}
+
+// Whether `foe` is in a pair move with Jin now (he is blocking or parrying him).
+bool ReactingToJin(uintptr_t foe) {
+    uintptr_t comp = 0, partner = 0, vt = 0;
+    int pair = -1;
+    return ReadValue(foe + kHolder, &comp) && ReadValue(comp + 0x10B0, &pair) && pair != -1 &&
+           ReadValue(comp + 0x10B8, &partner) && ReadValue(partner, &vt) &&
+           vt == g_base + kHeroVtable;
+}
+
+// Play the captured reaction of the foe's class on him. True if he plays it.
+bool PlayReaction(uintptr_t foe, uintptr_t jin) {
+    if (!g_pairOn.load(std::memory_order_relaxed) || !g_pairReady.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    uintptr_t comp = 0;
+    int pair = 0, dead = 1, archetype = -1;
+    if (!ReadValue(foe + kHolder, &comp) || comp < 0x10000 || !ReadValue(comp + 0x10B0, &pair) ||
+        pair != -1 || !ReadValue(foe + 0x3DFC, &dead) || dead != 0 ||
+        !ReadValue(foe + 0x3E84, &archetype)) {
+        return false;
+    }
+    const uintptr_t katana = g_katana.load(std::memory_order_relaxed);
+    uintptr_t vt = 0;
+    if (!katana || !ReadValue(katana, &vt) || vt != g_base + kWeaponVtable) {
+        return false;
+    }
+    static Capture use;
+    {
+        std::lock_guard lock(g_captureMutex);
+        const Capture* best = nullptr;
+        for (const Capture& c : g_captures) {
+            if (c.tick && c.archetype == archetype && (!best || c.tick > best->tick)) {
+                best = &c;
+            }
+        }
+        if (!best) {
+            static int missing = 0;
+            if (missing++ < 20) {
+                Log("guard: pair: no reaction captured yet for class %d (block one X attack of "
+                    "his class first)", archetype);
+            }
+            return false;
+        }
+        use = *best;
+    }
+    std::memcpy(use.info, &jin, 8);
+    std::memcpy(use.info + 8, &katana, 8);
+    const uintptr_t block = reinterpret_cast<uintptr_t>(use.block);
+    std::memcpy(use.info + 0x18, &block, 8);
+    alignas(16) static uint8_t zero[kInfoSize] = {};
+    // SetPairState reads Jin's own current weapon (comp+0x570, +0xB1EBD8) unchecked; Jin runs
+    // no move, so it holds the katana for this call only.
+    uintptr_t jinComp = 0, jinWeapon = 0;
+    if (!ReadValue(jin + kHolder, &jinComp) || jinComp < 0x10000 ||
+        !ReadValue(jinComp + 0x570, &jinWeapon)) {
+        return false;
+    }
+    g_replaying.store(true);
+    CallPair(comp, -1, zero);
+    if (!jinWeapon) {
+        WriteTarget(jinComp + 0x570, katana);
+    }
+    CallPair(comp, 0, use.info);
+    if (!jinWeapon) {
+        WriteTarget(jinComp + 0x570, 0);
+    }
+    g_replaying.store(false);
+    uintptr_t animation = 0;
+    ReadValue(comp + 0x1560, &animation);
+    if (!animation) {
+        CallPair(comp, -1, zero);  // the pair tick would read a null animation
+    }
+    static int logged = 0;
+    if (logged++ < 60) {
+        Log("guard: pair: %llX (class %d) %s", static_cast<unsigned long long>(foe), archetype,
+            animation ? "plays his captured reaction to Jin"
+                      : "did NOT start it (no animation), undone");
+    }
+    return animation != 0;
+}
+
+// react_solo.txt (static, bout 51): an enemy's melee AI fires its reactions to an incoming
+// attack with +0xA7ABE0(node, his gadget, ability key, target spec), which goes on to
+// +0x872EB0(gadget, {keys, count}*, 1, 0x75, target spec, -1) -> +0xB12140. Logged and kept
+// per class (+0x3E84) with the type of the gadget; replayed on VR swings.
+// `mustHold` is 64 bits (forwarded as a qword to +0xB0E8E0, which compares it with -1).
+using SoloFn = void (*)(uintptr_t gadget, const void* keys, bool now, int reason, uintptr_t spec,
+                        int64_t mustHold);
+constexpr Code kSoloFire{0xA7ABE0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+constexpr Code kSolo{0x872EB0, {0x48, 0x83, 0xEC, 0x48, 0x4C, 0x8B, 0x91, 0xA8, 0x05, 0x00, 0x00, 0x45}};
+struct SoloKey {
+    int archetype = -1;
+    int gadgetType = -1;
+    uint64_t key = 0;
+    uint64_t tick = 0;
+};
+constexpr int kSoloKeys = 32;
+SoloKey g_soloKeys[kSoloKeys];
+std::mutex g_soloMutex;
+std::atomic<bool> g_soloOn{false};
+std::atomic<bool> g_soloReady{false};
+safetyhook::MidHook g_soloHook;
+constexpr int kReacting = 8;
+std::atomic<uintptr_t> g_reactingFoe[kReacting];
+std::atomic<uint64_t> g_reactingTick[kReacting];
+std::atomic<uint32_t> g_reactingNext{0};
+
+void OnSoloFire(SafetyHookContext& ctx) {
+    uintptr_t person = 0, vt = 0;
+    int archetype = -1, type = -1;
+    if (!ReadValue(ctx.rcx + 0x38, &person) || !ReadValue(person, &vt) ||
+        vt != g_base + kPersonVtable || !ReadValue(person + 0x3E84, &archetype) ||
+        !TypeOf(ctx.rdx, &type)) {
+        return;
+    }
+    const uint64_t key = ctx.r8;
+    {
+        std::lock_guard lock(g_soloMutex);
+        SoloKey* slot = &g_soloKeys[0];
+        for (SoloKey& k : g_soloKeys) {
+            if (k.archetype == archetype && k.key == key) {
+                slot = &k;
+                break;
+            }
+            if (k.tick < slot->tick) {
+                slot = &k;
+            }
+        }
+        *slot = {archetype, type, key, GetTickCount64()};
+    }
+    static int logged = 0;
+    if (logged++ < 200) {
+        Log("guard: solo: class %d (%llX) fires reaction %016llX on his gadget type %d, spec %llX",
+            archetype, static_cast<unsigned long long>(person), static_cast<unsigned long long>(key),
+            type, static_cast<unsigned long long>(ctx.r9));
+    }
+}
+
+uintptr_t GadgetOfType(uintptr_t person, int wanted) {
+    uintptr_t holder = 0, items = 0;
+    int32_t count = 0;
+    if (!ReadValue(person + kHolder, &holder) || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems) {
+        return 0;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0, vt = 0;
+        int32_t type = -1;
+        if (ReadValue(items + i * sizeof(item), &item) && ReadValue(item, &vt) &&
+            vt == g_base + kWeaponVtable && TypeOf(item, &type) && type == wanted) {
+            return item;
+        }
+    }
+    return 0;
+}
+
+void CallSolo(uintptr_t gadget, uint64_t key) {
+    struct {
+        const uint64_t* keys;
+        int64_t count;
+    } list{&key, 1};
+    __try {
+        Function<SoloFn>(kSolo)(gadget, &list, true, 0x75, 0, int64_t{-1});
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed.store(true);
+    }
+}
+
+bool SoloReactingNow(uintptr_t foe) {
+    const uint64_t now = GetTickCount64();
+    for (int i = 0; i < kReacting; ++i) {
+        if (g_reactingFoe[i].load(std::memory_order_relaxed) == foe &&
+            now - g_reactingTick[i].load(std::memory_order_relaxed) < 1200) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void PlaySolo(uintptr_t foe) {
+    if (!g_soloOn.load(std::memory_order_relaxed) || !g_soloReady.load(std::memory_order_relaxed)) {
+        return;
+    }
+    int archetype = -1, dead = 1;
+    if (!ReadValue(foe + 0x3E84, &archetype) || !ReadValue(foe + 0x3DFC, &dead) || dead != 0) {
+        return;
+    }
+    SoloKey use;
+    {
+        std::lock_guard lock(g_soloMutex);
+        for (const SoloKey& k : g_soloKeys) {
+            if (k.tick && k.archetype == archetype && k.tick > use.tick) {
+                use = k;
+            }
+        }
+    }
+    static int logged = 0;
+    if (!use.tick) {
+        if (logged++ < 60) {
+            Log("guard: solo: no reaction of class %d seen yet (fight one with X first)", archetype);
+        }
+        return;
+    }
+    const uintptr_t gadget = GadgetOfType(foe, use.gadgetType);
+    if (!gadget) {
+        if (logged++ < 60) {
+            Log("guard: solo: %llX (class %d) has no gadget of type %d",
+                static_cast<unsigned long long>(foe), archetype, use.gadgetType);
+        }
+        return;
+    }
+    CallSolo(gadget, use.key);
+    const uint32_t i = g_reactingNext.fetch_add(1) % kReacting;
+    g_reactingFoe[i].store(foe, std::memory_order_relaxed);
+    g_reactingTick[i].store(GetTickCount64(), std::memory_order_relaxed);
+    if (logged++ < 60) {
+        Log("guard: solo: %llX (class %d) told to play reaction %016llX",
+            static_cast<unsigned long long>(foe), archetype, static_cast<unsigned long long>(use.key));
+    }
+}
+
+std::atomic<bool> g_browseOn{false};
+
+// A melee weapon of `person` with ability rows: the first gadget with any.
+uintptr_t MeleeGadget(uintptr_t person, uintptr_t* def, int* rows) {
+    uintptr_t holder = 0, items = 0;
+    int32_t count = 0;
+    if (!ReadValue(person + kHolder, &holder) || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems) {
+        return 0;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0, vt = 0, d = 0, table = 0;
+        int32_t n = 0;
+        if (ReadValue(items + i * sizeof(item), &item) && ReadValue(item, &vt) &&
+            vt == g_base + kWeaponVtable && ReadValue(item + 0x28, &d) &&
+            ReadValue(d + 0x350, &table) && ReadValue(d + 0x358, &n) && table && n > 0 &&
+            n < 4096) {
+            *def = d;
+            *rows = n;
+            return item;
+        }
+    }
+    return 0;
+}
+
+void Browse(uintptr_t foe) {
+    int archetype = -1, dead = 1;
+    if (!ReadValue(foe + 0x3E84, &archetype) || !ReadValue(foe + 0x3DFC, &dead) || dead != 0 ||
+        archetype < 0 || archetype >= 256) {
+        return;
+    }
+    uintptr_t def = 0, table = 0;
+    int rows = 0;
+    const uintptr_t gadget = MeleeGadget(foe, &def, &rows);
+    if (!gadget || !ReadValue(def + 0x350, &table)) {
+        Log("guard: browse: %llX (class %d) has no melee weapon with abilities",
+            static_cast<unsigned long long>(foe), archetype);
+        return;
+    }
+    static int next[256] = {};
+    const int row = next[archetype] % rows;
+    next[archetype] = row + 1;
+    uint64_t key = 0;
+    if (!ReadValue(table + static_cast<uintptr_t>(row) * 0xE0, &key)) {
+        return;
+    }
+    int type = -1;
+    TypeOf(gadget, &type);
+    CallSolo(gadget, key);
+    const uint32_t i = g_reactingNext.fetch_add(1) % kReacting;
+    g_reactingFoe[i].store(foe, std::memory_order_relaxed);
+    g_reactingTick[i].store(GetTickCount64(), std::memory_order_relaxed);
+    Log("guard: browse: class %d (%llX, gadget type %d) plays ability %d of %d, key %016llX",
+        archetype, static_cast<unsigned long long>(foe), type, row, rows,
+        static_cast<unsigned long long>(key));
+}
+
+// Tell one enemy that Jin's swing is coming at him.
+void Warn(uintptr_t foe, uintptr_t jin, int kind) {
+    uintptr_t holder = 0;
+    int reaction = -1, state = -1, now = 0;
+    if (!ReadValue(foe + kHolder, &holder) || holder < 0x10000 ||
+        !ReadValue(holder + 0x56C, &reaction) || reaction != -1) {
+        return;  // already reacting
+    }
+    reaction = TestDodge(holder, jin, kind);
+    ReadValue(holder + 0x500, &state);
+    ReadValue(g_base + kGameClock, &now);
+    static int logged = 0;
+    if (logged++ < 60) {
+        Log("guard: warn %llX (state %d): reaction %d", static_cast<unsigned long long>(foe), state,
+            reaction);
+    }
+    if (reaction < 0) {
+        return;
+    }
+    __try {
+        *reinterpret_cast<volatile int*>(holder + 0x564) = now;
+        *reinterpret_cast<volatile int*>(holder + 0x56C) = reaction;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (state == 2) {
+        React(holder, reaction);
+    }
+}
+
+// At the start of a VR swing, and every kWarnEveryMs while it lasts: the nearest living foe in
+// reach becomes Jin's attack target (as X does, bout 45), and every foe in the cone where the
+// player looks is warned that the swing is coming.
+void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
+    uintptr_t holder = 0;
+    if (!ReadValue(jin + kHolder, &holder) || holder < 0x10000) {
+        return;
+    }
+    const uintptr_t slot = holder + kAttackTarget;
+    uintptr_t current = 0;
+    ReadValue(slot, &current);
+    if (g_aimed && (now - g_aimedTick > kAimMs || !g_aimOn.load(std::memory_order_relaxed))) {
+        if (current == g_aimed) {
+            WriteTarget(slot, 0);
+            current = 0;
+        }
+        g_aimed = 0;
+    }
+    const bool active = g_swing.active();
+    const bool started = active && !g_wasActive;
+    g_wasActive = active;
+    static uint64_t lastWarn = 0;
+    // fake_attack.txt: Jin's light opener, or his heavy attack for a strong two-hand swing
+    // (bout 55 keys), at every foe in the cone, meeting them 0.4 s from the swing's start.
+    constexpr uint64_t kLightKey = 0x790CCCB07CE20218ull;
+    constexpr uint64_t kHeavyKey = 0x522BABA1B8C7943Cull;
+    constexpr float kFakeImpact = 0.4f;
+    fakeattack::Update(active);
+    if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed) &&
+         !g_soloOn.load(std::memory_order_relaxed) && !g_browseOn.load(std::memory_order_relaxed) &&
+         !fakeattack::On()) ||
+        !active || (!started && now - lastWarn < kWarnEveryMs)) {
+        return;
+    }
+    lastWarn = now;
+    float at[3] = {};
+    if (!Read(jin + 0x180, at, sizeof(at))) {
+        return;
+    }
+    const bool gazeKnown = now - g_gazeTick.load(std::memory_order_relaxed) < 500;
+    const float gaze = g_gaze.load(std::memory_order_relaxed);
+    const float look[2] = {std::cos(gaze), std::sin(gaze)};
+    uintptr_t best = 0;
+    float bestCm = kAimReach;
+    uintptr_t coned[fakeattack::kMostFoes] = {};
+    int conedCount = 0;
+    for (auto& f : g_foes) {
+        const uintptr_t foe = f.load(std::memory_order_relaxed);
+        uintptr_t vt = 0;
+        float there[3] = {}, health[2] = {};
+        if (!foe || !ReadValue(foe, &vt) || vt != g_base + kPersonVtable ||
+            !Read(foe + 0x180, there, sizeof(there)) || !Read(foe + 0x1970, health, sizeof(health)) ||
+            !(health[1] > 0.0f)) {
+            continue;
+        }
+        const float d[3] = {there[0] - at[0], there[1] - at[1], there[2] - at[2]};
+        const float cm = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        const float flat = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        const bool inCone = !gazeKnown || flat < 1.0f ||
+                            (d[0] * look[0] + d[1] * look[1]) / flat >= kConeCos;
+        if (cm < kAimReach && inCone && started) {
+            PlayReaction(foe, jin);
+            PlaySolo(foe);
+            if (conedCount < fakeattack::kMostFoes) {
+                coned[conedCount++] = foe;
+            }
+        }
+        if (cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed) &&
+            g_aimOn.load(std::memory_order_relaxed)) {
+            Warn(foe, jin, twoHands ? 3 : 0);
+        }
+        if (started && inCone && cm < bestCm) {
+            bestCm = cm;
+            best = foe;
+        }
+    }
+    if (started && conedCount > 0 && fakeattack::On()) {
+        for (int i = 1; i < conedCount; ++i) {  // the nearest first: he gets the paired reaction
+            if (coned[i] == best) {
+                coned[i] = coned[0];
+                coned[0] = best;
+            }
+        }
+        const bool heavy = twoHands && g_swing.speed(swing::kPoints - 1) >= kStaggerSpeed;
+        fakeattack::Begin(jin, FindKatana(jin), coned, conedCount, heavy ? kHeavyKey : kLightKey,
+                          kFakeImpact);
+    }
+    if (best && started && g_browseOn.load(std::memory_order_relaxed)) {
+        Browse(best);
+    }
+    if (best && g_aimOn.load(std::memory_order_relaxed) && (!current || current == g_aimed) &&
+        WriteTarget(slot, best)) {
+        static int logged = 0;
+        if (logged++ < 40) {
+            Log("guard: aim: swing at %llX (%.0f cm) is Jin's attack target now",
+                static_cast<unsigned long long>(best), bestCm);
+        }
+        g_aimed = best;
+        g_aimedTick = now;
+    }
+}
 float g_last[swing::kPoints][3] = {};  // in the world
 bool g_lastKnown = false;
 float g_since = 0.0f;  // s since g_last
 uint32_t g_swingNumber = 0;
 uint32_t g_attackId = 0;
+bool g_twoHands = false;
+std::atomic<bool> g_finishers{false};
+// How fast each point of the blade goes through the world, with Jin's own run (cm/s): a
+// cut while sprinting meets the enemy that much harder, but the swing alone measures it
+// against Jin (2026-12-02: cuts while sprinting were not hits). The camera update only.
+float g_worldSpeed[swing::kPoints] = {};
+float g_worldWas[swing::kPoints][3] = {};
+bool g_worldKnown = false;
+float g_run = 0.0f;  // cm/s Jin goes, eased
+float g_jinWas[3] = {};
+bool g_jinKnown = false;
+float Meets(int point) {
+    const float own = g_swing.speed(point);
+    const float world = point >= 0 && point < swing::kPoints ? g_worldSpeed[point] : 0.0f;
+    return std::isfinite(world) ? std::fmax(own, world) : own;
+}
+// A finisher's X on an enemy who guards is blocked, and so is the hit made after it
+// (2026-12-02, bout 16: a shield bearer at 1.5 health took three X presses, two were
+// blocked with sparks, and Jin swung at him each time). So no X for a kill on an enemy
+// whose guard stopped a swing just now, or after X missed him.
+constexpr ULONGLONG kGuardedMs = 1500;
+constexpr ULONGLONG kMissedMs = 4000;
+// A weapon held near the blade that did not stop the swing no longer keeps X away. It came
+// from bout 17, swing 245 (a katana 37 cm away, X "blocked with sparks"), but there the
+// mod's LB for a block was down as X went in, so X did nothing (GameMove.h GuardStopsX),
+// and the sparks were his next attack meeting Jin's guard. In bout 17 it would also have
+// kept X from swing 45 (a katana 26 cm away), which the game finished.
+std::atomic<uintptr_t> g_guardedTarget{0};
+std::atomic<ULONGLONG> g_guardedAt{0};
+std::atomic<uintptr_t> g_missedTarget{0};
+std::atomic<ULONGLONG> g_missedAt{0};
+bool Lately(const std::atomic<uintptr_t>& who, const std::atomic<ULONGLONG>& when,
+            uintptr_t target, ULONGLONG ms) {
+    return who.load(std::memory_order_relaxed) == target &&
+           GetTickCount64() - when.load(std::memory_order_relaxed) < ms;
+}
+Hit g_pendingHit;  // under g_moveLock
+bool g_pendingKnown = false;
+std::atomic<bool> g_damageByHit{false};
+std::mutex g_landedLock;
+damage::Landed g_landed[16];
+unsigned g_landedNext = 0;
+
+void Remember(const damage::Landed& landed) {
+    std::lock_guard guard(g_landedLock);
+    g_landed[g_landedNext++ % 16] = landed;
+}
+
+std::atomic<uint64_t> g_moveXAt{0};  // when the move's X goes in (the pull waits)
+std::atomic<uintptr_t> g_finishTarget{0};
+constexpr unsigned kFinisherPressMs = 150;
+// The game's move that Jin is handed to (GameMove.h). Updated by Update; read anywhere.
+std::mutex g_moveLock;
+gamemove::GameMove g_move;
+std::atomic<bool> g_moving{false};
+std::atomic<bool> g_movePulls{false};
+bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
+               bool letGoOfLb = false);
 uintptr_t g_followed = 0;  // its health is logged a little later
+const char* g_followedKind = nullptr;  // an animal's kind, or null for a person
 float g_before = 0.0f;
 ULONGLONG g_followTick = 0;
 double g_slowest = 0.0;  // microseconds
@@ -302,55 +987,368 @@ void Stop() {
 void Follow(ULONGLONG now) {
     if (g_followed && now - g_followTick >= 300) {
         uintptr_t vtable = 0;
-        if (ReadValue(g_followed, &vtable) && vtable == g_base + kPersonVtable) {
-            Log("real hit: %llX went from %.2f to %.2f health",
-                static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+        if (ReadValue(g_followed, &vtable) && vtable >= g_base &&
+            animal::IsCharacter(animal::ClassOf(vtable - g_base))) {
+            if (g_followedKind) {
+                Log("hit: animal %s %llX went from %.2f to %.2f health", g_followedKind,
+                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+            } else {
+                Log("real hit: %llX went from %.2f to %.2f health",
+                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+            }
         }
         g_followed = 0;
     }
 }
 
-// The person that a ray met, or 0: for a wall or a tree, for example.
-uintptr_t PersonIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* parts) {
+// A guard worn by a stopped swing (guard_break.txt): what the game made of it, a moment
+// later.
+uintptr_t g_worn = 0;
+uint32_t g_wornSwing = 0;
+float g_wornFrom = 0.0f;
+float g_wornExpected = 0.0f;
+ULONGLONG g_wornTick = 0;
+
+void FollowWear(ULONGLONG now) {
+    if (!g_worn || now - g_wornTick < 150) {
+        return;
+    }
+    uintptr_t vtable = 0;
+    if (ReadValue(g_worn, &vtable) && vtable == g_base + kPersonVtable) {
+        const broken::Guard after = GuardOf(g_worn);
+        if (after.left == g_wornFrom) {
+            Log("guard: swing %u did not wear the guard of %llX: still %.2f of %.2f (%.2f "
+                "expected)",
+                g_wornSwing, static_cast<unsigned long long>(g_worn), after.left, after.most,
+                g_wornExpected);
+        } else {
+            Log("guard: swing %u wore his guard from %.2f to %.2f of %.2f (%.2f expected), "
+                "%.2f health%s",
+                g_wornSwing, g_wornFrom, after.left, after.most, g_wornExpected, after.health,
+                broken::IsBroken(after) ? ": his guard is BROKEN" : "");
+        }
+    }
+    g_worn = 0;
+}
+
+// The character that a ray met (a person, an animal or a horse, AnimalKind.h), or 0: for a
+// wall or a tree, for example. Never Jin.
+uintptr_t CharacterIn(uintptr_t jin, const groundray::BladeHit& ray, uintptr_t* parts,
+                      animal::Class* cls = nullptr) {
     uintptr_t target = 0, vtable = 0;
-    return ray.part && ReadValue(ray.part + 0x10, parts) && ReadValue(*parts + 0x10, &target) &&
-                   target != jin && ReadValue(target, &vtable) &&
-                   vtable == g_base + kPersonVtable
-               ? target
+    if (!ray.part || !ReadValue(ray.part + 0x10, parts) || !ReadValue(*parts + 0x10, &target) ||
+        target == jin || !ReadValue(target, &vtable) || vtable < g_base) {
+        return 0;
+    }
+    const animal::Class c = animal::ClassOf(vtable - g_base);
+    if (cls) {
+        *cls = c;
+    }
+    return animal::IsCharacter(c) ? target : 0;
+}
+
+// Jin's horses (AnimalKind.h): the camera update's own.
+animal::Mounts g_mounts;
+
+// What the blade met, and whether it may hit it.
+animal::Target Judge(uintptr_t target, animal::Class cls, animal::Seen* seen) {
+    seen->target = target;
+    seen->cls = cls;
+    seen->mount = g_mounts.mount();
+    seen->lastMount = g_mounts.last();
+    int32_t archetype = -1;
+    seen->archetype = ReadValue(target + animal::kArchetype, &archetype) ? archetype : -1;
+    uint8_t hero = 0;
+    seen->heroHorse = cls == animal::Class::Horse &&
+                      ReadValue(target + animal::kHeroHorse, &hero) && hero != 0;
+    if (!g_animalsReady.load(std::memory_order_relaxed)) {
+        // The archetypes are not known: people as before, and no horse.
+        return cls == animal::Class::Step ? animal::Target::Person : animal::Target::None;
+    }
+    return animal::Judge(*seen, g_animals.load(std::memory_order_relaxed));
+}
+
+struct Guard {
+    int32_t type = 0;
+    float at[3] = {};
+    uintptr_t owner = 0;  // whose shield or weapon it is
+};
+
+// The thing that a ray met, if somebody who is alive carries it, and its type. Or 0.
+uintptr_t CarriedIn(const groundray::BladeHit& ray, int32_t* type) {
+    uintptr_t parts = 0, thing = 0, vtable = 0;
+    if (!ray.part || !ReadValue(ray.part + 0x10, &parts) || !ReadValue(parts + 0x10, &thing)) {
+        return 0;
+    }
+    const uintptr_t owner = OwnerOfWeapon(thing);
+    return owner && ReadValue(owner, &vtable) && vtable == g_base + kPersonVtable &&
+                   Health(owner) > 0.0f && TypeOf(thing, type)
+               ? thing
                : 0;
 }
 
-// What somebody carries, such as a shield, does not stop the blade yet. Only logged.
-void LogCarried(uintptr_t jin, uintptr_t ignore, uintptr_t target, const float hilt[3],
-                const float at[3]) {
-    groundray::BladeHit ray;
-    uintptr_t parts = 0, thing = 0, vtable = 0;
-    int32_t type = 0;
-    if (groundray::CastCarried(hilt, at, ignore, jin, &ray) && ray.part &&
-        ReadValue(ray.part + 0x10, &parts) && ReadValue(parts + 0x10, &thing) &&
-        ReadValue(thing, &vtable) && vtable == g_base + kWeaponVtable &&
-        TypeOf(thing, &type)) {
-        Log("real hit: through a carried thing of type %d (%s)", type,
-            OwnerOfWeapon(thing) == target ? "the target's own" : "somebody else's");
+// Whoever carries it: a shield that covers somebody else stops the blade too.
+bool ShieldBetween(uintptr_t jin, uintptr_t ignore, const float hilt[3], const float at[3],
+                   Guard* guard) {
+    float from[3] = {hilt[0], hilt[1], hilt[2]};
+    for (int i = 0; i < enemyguard::kMostThings; ++i) {
+        groundray::BladeHit ray;
+        if (!groundray::CastCarried(from, at, ignore, jin, &ray) ||
+            !CarriedIn(ray, &guard->type)) {
+            return false;  // nothing, or the target itself
+        }
+        if (enemyguard::IsShield(guard->type)) {
+            std::memcpy(guard->at, ray.at, sizeof(guard->at));
+            uintptr_t parts = 0, thing = 0;
+            guard->owner = ReadValue(ray.part + 0x10, &parts) && ReadValue(parts + 0x10, &thing)
+                               ? OwnerOfWeapon(thing)
+                               : 0;
+            return true;
+        }
+        float next[3];
+        if (!enemyguard::Next(from, at, ray.at, next)) {
+            return false;
+        }
+        std::memcpy(from, next, sizeof(from));
     }
+    return false;
+}
+
+// Where a weapon is in its owner's holder, if it is not drawn. For the log.
+void LogPlaces(uintptr_t holder, uintptr_t weapon, int32_t type) {
+    char places[96] = "";
+    size_t used = 0;
+    for (uintptr_t place = kFirstPlace; place < kLastPlace && used + 8 < sizeof(places);
+         place += 8) {
+        uintptr_t there = 0;
+        if (ReadValue(holder + place, &there) && there == weapon) {
+            used += std::snprintf(places + used, sizeof(places) - used, " +0x%X",
+                                  static_cast<unsigned>(place));
+        }
+    }
+    Log("guard: its weapon of type %d is not drawn, it is at%s", type,
+        used ? places : " none of the places");
+}
+
+// Whether `person` faces `from` (EnemyGuard.h). Unreadable: yes, as before.
+bool FacesFrom(uintptr_t person, const float from[3]) {
+    float forward[3] = {}, place[3] = {};
+    return !Read(person + 0x150, forward, sizeof(forward)) ||
+           !Read(person + 0x180, place, sizeof(place)) ||
+           enemyguard::FromFront(forward, place, from);
+}
+
+// The target's own weapon, if that is in the way and it is not attacking with it.
+bool WeaponBetween(uintptr_t target, const float hilt[3], const float at[3],
+                   const float move[3], Guard* guard) {
+    uintptr_t holder = 0, owner = 0, items = 0, drawn = 0;
+    int32_t count = 0;
+    if (!ReadValue(target + kHolder, &holder) || !ReadValue(holder + 0x28, &owner) ||
+        owner != target || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems ||
+        !ReadValue(holder + kDrawn, &drawn)) {
+        return false;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t weapon = 0, data = 0;
+        int32_t type = 0;
+        if (!ReadValue(items + i * sizeof(weapon), &weapon) ||
+            OwnerOfWeapon(weapon) != target || !TypeOf(weapon, &type) ||
+            !enemyguard::IsWeapon(type)) {
+            continue;
+        }
+        if (weapon != drawn) {
+            LogPlaces(holder, weapon, type);
+            continue;
+        }
+        uint8_t attack = 1;
+        float matrix[16], box[8], a[3], b[3];
+        if (!ReadValue(weapon + kAttack, &attack) ||
+            !Read(weapon + kMatrix, matrix, sizeof(matrix)) ||
+            !ReadValue(weapon + 0x28, &data) || !Read(data + kBox, box, sizeof(box)) ||
+            !enemyguard::Ends(matrix, box[2], box[6], a, b)) {
+            Log("guard: its weapon of type %d cannot be read", type);
+            continue;
+        }
+        blade::Crossing crossing;
+        const bool guards = enemyguard::Guards(a, b, hilt, at, move, &crossing);
+        Log("guard: its weapon of type %d (%.0f cm long): %.1f cm away, %.1f deg from a right "
+            "angle to the swing%s",
+            type, box[6] - box[2], crossing.distance, crossing.off,
+            attack != 0 ? ", but it attacks" : "");
+        if (guards && attack == 0) {
+            guard->type = type;
+            guard->owner = target;
+            std::memcpy(guard->at, crossing.at, sizeof(guard->at));
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether `owner` faces the blade that comes from `hilt` (EnemyGuard.h): a guard stops only
+// what comes from in front of him. The log says when one does not.
+bool Facing(uintptr_t owner, const float hilt[3], int32_t type) {
+    if (FacesFrom(owner, hilt)) {
+        return true;
+    }
+    static ULONGLONG logged = 0;
+    if (GetTickCount64() - logged >= 500) {
+        logged = GetTickCount64();
+        Log("guard: the %s of %llX does not stop swing %u: it comes from behind him",
+            enemyguard::IsShield(type) ? "shield" : "weapon",
+            static_cast<unsigned long long>(owner), g_swing.number());
+    }
+    return false;
+}
+
+// guard_break.txt: a swing that `owner`'s guard stopped wears his block points down by how
+// hard it was (Broken.h), through the game's own setter and with no hit, so that he does not
+// play a hit reaction. The swing that leaves less than kBreakBelow is a hit with no health
+// damage and enough block damage for the game's own guard break; then his guard stops
+// nothing, and a stab is the game's execution.
+void WearGuard(const Hit& hit, uintptr_t owner, int point) {
+    if (owner != hit.target) {
+        Log("guard: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
+            g_swing.number(), static_cast<unsigned long long>(owner),
+            static_cast<unsigned long long>(hit.target));
+        return;
+    }
+    const ULONGLONG pressed = input::LastGuardPress();
+    const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
+    const float speed = Meets(point);
+    const bool thrust = g_swing.thrust();
+    const broken::Guard was = GuardOf(hit.target);
+    const float wear = broken::Wear(was.most, speed, thrust, g_twoHands,
+                                    swing::Meant(speed, thrust, since, false));
+    if (!(was.most > 0.0f) || !(wear > 0.0f)) {
+        Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
+            g_swing.number(), thrust ? "a thrust" : "a cut", speed,
+            since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
+        return;
+    }
+    const bool breaks = broken::Breaks(was, wear);
+    const bool staggers = !breaks && g_twoHands && speed >= kStaggerSpeed &&
+                          g_guardReact.load(std::memory_order_relaxed) &&
+                          g_addTagReady.load(std::memory_order_relaxed);
+    if (breaks) {
+        Hit worn = hit;
+        worn.id = Function<NewIdFn>(kNewId)();
+        worn.amount = 0.0f;
+        worn.block = broken::BreakingBlock(was, wear);
+        if (!MakeHit(worn)) {
+            return;
+        }
+    } else if (!SetBlock(hit.target, broken::Left(was, wear))) {
+        Log("guard: swing %u could not set the block points of %llX", g_swing.number(),
+            static_cast<unsigned long long>(hit.target));
+        return;
+    } else if (staggers) {
+        // A strong two-hand swing into his guard staggers him (the owner, bout 34): a hit
+        // with no damage and the blocked tag (the wear is set above).
+        Hit blocked = hit;
+        blocked.id = Function<NewIdFn>(kNewId)();
+        blocked.amount = 0.0f;
+        blocked.block = 0.0f;
+        blocked.extraTag = kBlockedTag;
+        if (!MakeHit(blocked)) {
+            return;
+        }
+    }
+    g_worn = hit.target;
+    g_wornSwing = g_swing.number();
+    g_wornFrom = was.left;
+    g_wornExpected = broken::Left(was, breaks ? broken::BreakingBlock(was, wear) : wear);
+    g_wornTick = GetTickCount64();
+    Log("guard: swing %u at %llX: %.1f block damage (%s at %.0f cm/s%s), %.2f of %.2f left: %s",
+        g_swing.number(), static_cast<unsigned long long>(hit.target), wear,
+        thrust ? "a thrust" : "a cut", speed, g_twoHands ? ", both hands" : "", was.left,
+        was.most,
+        breaks     ? "BREAKS it, a hit with the rest as block damage"
+        : staggers ? "worn, and a strong two-hand swing: a blocked hit, he staggers"
+                   : "worn, no hit");
+}
+
+// sparks.txt: the blade met a part of `target` on its way from `from` to `to`. Armour sparks,
+// flesh does not; what surface it was is counted for the log either way. At most once in
+// contactsparks::kPersonGap s for the same person.
+void PersonSparks(uintptr_t target, const groundray::BladeHit& ray, const float from[3],
+                  const float to[3]) {
+    static uintptr_t last = 0;
+    static ULONGLONG lastTick = 0;
+    static uint32_t count = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (target == last &&
+        now - lastTick < static_cast<ULONGLONG>(contactsparks::kPersonGap * 1000.0f)) {
+        return;
+    }
+    last = target;
+    lastTick = now;
+    // Bout 23: blade-on-surface sparks are for tree, wall and rock only; armour is counted
+    // for the log but sparks no more (parries and clashes still do, elsewhere).
+    if (true) {
+        blockhit::Contact(nullptr, ray.surface, true);
+        return;
+    }
+    float way[3], size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        way[k] = to[k] - from[k];
+        size += way[k] * way[k];
+    }
+    size = std::sqrt(size);
+    sparks::Burst burst;
+    for (int k = 0; k < 3; ++k) {
+        burst.at[k] = ray.at[k];
+        // Off the armour, up, and on with the blade.
+        burst.away[k] = ray.normal[k] + (k == 2 ? 0.5f : 0.0f) +
+                        (size > 0.1f ? 0.6f * way[k] / size : 0.0f);
+    }
+    burst.power = 0.8f;
+    burst.seed = 0x85EBCA6Bu * ++count;
+    blockhit::Contact(&burst, ray.surface, true);
+    xr::TickPulse(0.5f);
 }
 
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
           const float from[3], const float to[3], const float hilt[3], const float tip[3]) {
-    uintptr_t parts = 0;
-    const uintptr_t vtable = g_base + kPersonVtable;
-    const uintptr_t target = PersonIn(jin, ray, &parts);
+    uintptr_t parts = 0, vtable = 0;
+    animal::Class cls = animal::Class::Other;
+    const uintptr_t target = CharacterIn(jin, ray, &parts, &cls);
     if (!target) {
         return false;
     }
+    PersonSparks(target, ray, from, to);
+    ReadValue(target, &vtable);
+    animal::Seen seen;
+    const animal::Target judged = Judge(target, cls, &seen);
+    if (judged == animal::Target::None) {
+        return false;
+    }
+    if (judged == animal::Target::OwnHorse) {
+        Why(seen.target == seen.mount ? "the horse Jin rides" : "Jin's own horse", target, vtable);
+        return false;
+    }
+    if (judged == animal::Target::Off) {
+        Why("an animal, and animal_hits.txt is off", target, vtable);
+        return false;
+    }
+    const bool isAnimal = judged == animal::Target::Animal;
+    const bool riding = g_mounts.riding();
     if (parts != target + kPartsOf) {
         Why("the part is not the target's", target, vtable);
         return false;
     }
-    if (!(Health(target) > 0.0f)) {
+    // A downed enemy with no health is not dead yet: a stab ends his suffering (finishers.txt).
+    const bool suffering = !isAnimal && g_finishers.load(std::memory_order_relaxed) &&
+                           Suffering(target);
+    if (!(Health(target) > 0.0f) && !suffering) {
         Why("no health", target, vtable);
+        return false;
+    }
+    if (blockhit::Guarding()) {
+        Why("Jin guarded just now", target, vtable);
         return false;
     }
     float deep = 0.0f, length = 0.0f;
@@ -359,14 +1357,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         length += (tip[k] - hilt[k]) * (tip[k] - hilt[k]);
     }
     deep /= std::fmax(1.0f, std::sqrt(length));
-    if (!g_swing.MayHit(deep)) {
+    const float run = isAnimal ? animal::RunCredit(riding, g_run) : g_run;
+    if (!g_swing.MayHit(deep, run)) {
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 500) {
             logged = GetTickCount64();
             Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward, "
-                "%.0f deep)",
+                "%.0f deep; %.0f needed, running %.0f cm/s)",
                 g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
-                g_swing.travel(), deep);
+                g_swing.travel(), deep, swing::CutNeeded(run), run);
         }
         return false;
     }
@@ -377,7 +1376,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     groundray::BladeHit between;
     uintptr_t other = 0;
     if (groundray::CastBlade(hilt, ray.at, ignore, &between) &&
-        !PersonIn(jin, between, &other)) {
+        !CharacterIn(jin, between, &other)) {
         Why("something is in between", target, vtable);
         return false;
     }
@@ -434,6 +1433,63 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     hit.speed[3] = 3.0f;  // as in every hit that was recorded
     hit.target = target;
     hit.targetPart = ray.part;
+    Guard guard;
+    // In the game's slow motion the enemy is open: no guard of his stops the swing. Nor
+    // when the game has broken his guard (Broken.h).
+    const bool guardBroken = Broken(target);
+    if (!isAnimal && !suffering && g_guards.load(std::memory_order_relaxed) &&
+        !blockhit::SlowMotion() && !guardBroken &&
+        (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
+         WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
+        Facing(guard.owner ? guard.owner : target, hilt, guard.type)) {
+        if (!g_swing.Guarded(target, point)) {
+            return false;
+        }
+        g_guardedTarget.store(target, std::memory_order_relaxed);
+        g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
+        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d",
+            g_swing.number(), static_cast<unsigned long long>(target), Health(target),
+            guard.type);
+        blockhit::Met met;
+        met.guard = blade::Guard::Block;
+        met.twoHands = g_twoHands;
+        met.type = guard.type;
+        met.source = blockhit::Source::Guarded;
+        for (int k = 0; k < 3; ++k) {
+            met.at[k] = guard.at[k];
+            met.move[k] = -hit.speed[k];  // back the way it came
+        }
+        blockhit::Show(met);
+        g_followed = target;
+        g_followedKind = nullptr;
+        g_before = Health(target);
+        g_followTick = GetTickCount64();
+        if (g_guardBreak.load(std::memory_order_relaxed)) {
+            WearGuard(hit, guard.owner, point);
+        }
+        return true;
+    }
+    {
+        const ULONGLONG pressed = input::LastGuardPress();
+        const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
+        const float speed =
+            isAnimal ? animal::MeetSpeed(riding, g_swing.speed(point),
+                                         point >= 0 && point < swing::kPoints
+                                             ? g_worldSpeed[point]
+                                             : 0.0f)
+                     : Meets(point);
+        if (!swing::Meant(speed, g_swing.thrust(), since, blockhit::CounterWindow())) {
+            static ULONGLONG logged = 0;
+            if (GetTickCount64() - logged >= 250) {
+                logged = GetTickCount64();
+                Log("real hit: swing %u at %llX not meant: %s at %.0f cm/s%s",
+                    g_swing.number(), static_cast<unsigned long long>(target),
+                    g_swing.thrust() ? "a thrust" : "a cut", speed,
+                    since < swing::kAfterGuardMs ? " just after a guard" : "");
+            }
+            return false;
+        }
+    }
     if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
         return false;
     }
@@ -442,19 +1498,182 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_attackId = Function<NewIdFn>(kNewId)();
     }
     hit.id = g_attackId;
+    roommove::NoteFoe(target);
     g_followed = target;
+    g_followedKind = isAnimal ? animal::KindOf(seen) : nullptr;
     g_before = Health(target);
     g_followTick = GetTickCount64();
+    if (isAnimal) {
+        // The player's own hit, by how hard it lands (AnimalKind.h Amount): no guard,
+        // finisher or execution, and not kept for LastHits (a person's body parts).
+        const float plain = hit.amount;
+        const float speed = g_swing.speed(point);
+        hit.amount = animal::Amount(plain, speed);
+        Log("hit: animal %s (%s) swing %u id %u target %llX (%.2f health) point %d at %.0f "
+            "cm/s%s: %s, %.1f of the weapon's %.0f (%.0f cm swept, %.0f by the hand, %.0f "
+            "forward, %.0f deep)",
+            animal::KindOf(seen), animal::Temper(seen.archetype), g_swingNumber, hit.id,
+            static_cast<unsigned long long>(target), g_before, point, speed,
+            riding ? ", riding" : "", g_swing.thrust() ? "thrust" : "cut", hit.amount, plain,
+            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
+        if (!MakeHit(hit)) {
+            return false;
+        }
+        xr::HitPulse(1.0f);
+        return true;
+    }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
         "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
         g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
-    LogCarried(jin, ignore, target, hilt, ray.at);
+    // damage_by_hit.txt: by how hard, and where (Damage.h).
+    damage::Landed landed;
+    const float plain = hit.amount;  // the game's own attack does this much
+    {
+        float feet[3] = {};
+        const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
+        landed.tick = GetTickCount64();
+        landed.target = target;
+        landed.part = damage::PartAt(height);
+        landed.height = height;
+        landed.speed = g_swing.speed(point);
+        landed.thrust = g_swing.thrust();
+        for (int k = 0; k < 3; ++k) {
+            landed.at[k] = ray.at[k];
+            landed.move[k] = hit.speed[k];
+        }
+        if (g_damageByHit.load(std::memory_order_relaxed)) {
+            hit.amount = damage::Amount(plain, landed.speed, height);
+            Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
+                damage::Name(landed.part), height, landed.speed, hit.amount, plain);
+        }
+        landed.amount = hit.amount;
+        landed.killed = !(g_before > hit.amount);
+    }
+    // finishers.txt: in the slow motion after a perfect parry (the game's counter, its dash
+    // strike), or when the swing would kill (its finisher), the swing is the game's own
+    // attack instead; the game takes Jin's body for it (NativeFinisher.h). If it has not
+    // landed in a moment, this hit is made after all, so the enemy does not walk away.
+    // In the game's own slow motion after a perfect parry or dodge its attack is a counter
+    // or a dash strike. A swing that the game's own attack would kill is also its attack,
+    // for its finisher: it plays one only on an enemy it has staggered, so X may only be
+    // an attack that misses, and then the swing's own hit is made soon (kFinisherLandMs).
+    // A stab into an enemy whose guard the game has broken is its execution, whatever his
+    // health: X, and the same blend as its finisher. Neither is X while LB is down (below).
+    // While the game plays its move it has Jin's body: no X again into it, and no hit of
+    // the player's (bout 26, 14:33:58: a second killing swing 400 ms into a finisher pressed
+    // X again).
+    if (g_moving.load(std::memory_order_relaxed)) {
+        Why("the game's move is playing: no hit and no X of the player's", target, vtable);
+        return false;
+    }
+    const bool counter = blockhit::CounterWindow();
+    const bool kills = !(g_before > plain);
+    const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
+    const bool missed = Lately(g_missedTarget, g_missedAt, target, kMissedMs);
+    const bool gameKills = kills && !guarding && !missed;
+    if (kills && !counter && !gameKills && !suffering &&
+        g_finishers.load(std::memory_order_relaxed)) {
+        Log("finisher: swing %u would kill %llX, but %s: the player's own hit", g_swingNumber,
+            static_cast<unsigned long long>(target),
+            guarding ? "his guard stopped a swing just now" : "the game's X missed him lately");
+    }
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    bool chosen = g_finishers.load(std::memory_order_relaxed) &&
+                  gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
+                                   g_swing.thrust(), guardBroken, gameKills, &kind, suffering);
+    // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
+    // the 15 finishers that missed in bouts 13 to 22). Then the player's own hit, at once.
+    const bool lbDown = input::LeftShoulderDown();
+    const ULONGLONG lbUp = input::LastLeftShoulderUp();
+    const ULONGLONG nowTick = GetTickCount64();
+    const uint64_t sinceLbUp = lbDown ? 0 : (lbUp ? nowTick - lbUp : ~0ULL);
+    char lbState[64];
+    if (lbDown) {
+        const ULONGLONG pressed = input::LastGuardPress();
+        std::snprintf(lbState, sizeof(lbState), "LB is down (pressed %llu ms ago)",
+                      pressed ? static_cast<unsigned long long>(nowTick - pressed) : 0ULL);
+    } else if (lbUp) {
+        std::snprintf(lbState, sizeof(lbState), "LB up for %llu ms",
+                      static_cast<unsigned long long>(sinceLbUp));
+    } else {
+        std::snprintf(lbState, sizeof(lbState), "LB never down");
+    }
+    // X does nothing while LB is down (GuardStopsX): the mod lets go of LB first, and X
+    // goes in kLetGoForXMs later (bout 24: four kills after guard breaks were plain hits).
+    bool letGo = false;
+    if (chosen && gamemove::GuardStopsX(kind, lbDown, sinceLbUp)) {
+        letGo = true;
+        Log("finisher: swing %u %s %llX with %s: LB let go for %u ms, X in %u ms",
+            g_swingNumber,
+            kind == gamemove::Kind::Execution ? "a stab into the broken guard of" : "would kill",
+            static_cast<unsigned long long>(target), lbState, gamemove::kLetGoHoldMs,
+            gamemove::kLetGoForXMs);
+    }
+    if (suffering && !chosen) {
+        Why("a downed enemy: finishers.txt is off, so nothing ends his suffering", target, vtable);
+        return false;
+    }
+    if (chosen) {
+        if (counter && !suffering) {
+            blockhit::CounterUsed();
+        }
+        // Ending his suffering has no hit of the player's to fall back on: he has no health.
+        StartMove(kind, target, suffering ? nullptr : &hit, letGo);
+        if (kind == gamemove::Kind::EndSuffering) {
+            Log("finisher: swing %u into a suffering enemy: X held for the game's end-suffering "
+                "on %llX (life state %d, %.2f health)",
+                g_swingNumber, static_cast<unsigned long long>(target), LifeOf(target), g_before);
+        } else if (kind == gamemove::Kind::Execution) {
+            const broken::Guard was = GuardOf(target);
+            Log("finisher: swing %u a stab into a broken enemy: X for the game's execution on "
+                "%llX (block points %.2f of %.2f, %.2f health%s; %s)",
+                g_swingNumber, static_cast<unsigned long long>(target), was.left, was.most,
+                g_before, gameKills ? ", and would kill" : "", lbState);
+        } else {
+            Log("finisher: swing %u %s: X for the game's %s on %llX (%.2f health; %s)",
+                g_swingNumber,
+                counter ? (gameKills ? "in the game's slow motion, and would kill"
+                                     : "in the game's slow motion")
+                        : "would kill",
+                gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target),
+                g_before, lbState);
+        }
+        xr::HitPulse(1.0f);
+        return true;
+    }
     if (!MakeHit(hit)) {
         return false;
     }
+    Remember(landed);
     xr::HitPulse(1.0f);
+    return true;
+}
+
+bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb) {
+    if (!target) {
+        return false;
+    }
+    // The end of suffering wants X held (GameMove.h); the rest a tap.
+    const unsigned pressMs =
+        kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
+    if (letGoOfLb) {
+        input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs, gamemove::kLetGoHoldMs);
+    } else {
+        input::PressAttack(pressMs);
+    }
+    std::lock_guard guard(g_moveLock);
+    g_pendingHit = fallback ? *fallback : Hit{};
+    g_pendingKnown = fallback != nullptr;
+    g_finishTarget.store(target, std::memory_order_relaxed);
+    g_moveXAt.store(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
+                    std::memory_order_relaxed);
+    g_move.Start(kind, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
+                 MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
+                 letGoOfLb);
+    g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+    g_moving.store(true, std::memory_order_relaxed);
     return true;
 }
 
@@ -463,8 +1682,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
 void Install(uintptr_t base) {
     g_base = base;
     for (const Code* code :
-         {&kSetup, &kTarget, &kWeapon, &kPlace, &kAmount, &kTags, &kFlag, &kSubmit, &kRelease,
-          &kFreeTags, &kSideOfTarget, &kSideOfWeapon, &kAllowed, &kPart, &kNewId, &kWindow}) {
+         {&kSetup, &kTarget, &kWeapon, &kPlace, &kAmount, &kBlockAmount, &kSetBlock, &kTags, &kFlag,
+          &kSubmit, &kRelease, &kFreeTags, &kSideOfTarget, &kSideOfWeapon, &kAllowed, &kPart, &kNewId, &kWindow}) {
         if (std::memcmp(reinterpret_cast<const void*>(base + code->offset), code->bytes,
                         sizeof(code->bytes)) != 0) {
             Log("real hit: NOT ready, +0x%llX is not as expected",
@@ -472,19 +1691,229 @@ void Install(uintptr_t base) {
             return;
         }
     }
+    g_addTagReady.store(std::memcmp(reinterpret_cast<const void*>(base + kAddTag.offset),
+                                    kAddTag.bytes, sizeof(kAddTag.bytes)) == 0);
+    g_dodgeReady.store(
+        std::memcmp(reinterpret_cast<const void*>(base + kTestDodge.offset), kTestDodge.bytes,
+                    sizeof(kTestDodge.bytes)) == 0 &&
+        std::memcmp(reinterpret_cast<const void*>(base + kReact.offset), kReact.bytes,
+                    sizeof(kReact.bytes)) == 0);
+    Log("guard: the game's incoming-attack test: %s", g_dodgeReady.load() ? "ready" : "NOT ready");
+    g_pairReady.store(std::memcmp(reinterpret_cast<const void*>(base + kPair.offset), kPair.bytes,
+                                  sizeof(kPair.bytes)) == 0);
+    if (std::memcmp(reinterpret_cast<const void*>(base + kSolo.offset), kSolo.bytes,
+                    sizeof(kSolo.bytes)) == 0 &&
+        std::memcmp(reinterpret_cast<const void*>(base + kSoloFire.offset), kSoloFire.bytes,
+                    sizeof(kSoloFire.bytes)) == 0) {
+        g_soloHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSoloFire.offset),
+                                            &OnSoloFire);
+    }
+    g_soloReady.store(static_cast<bool>(g_soloHook));
+    Log("guard: solo reactions: %s", g_soloReady.load() ? "ready (react_solo.txt fires them)"
+                                                        : "NOT ready");
+    Log("guard: pair reactions: %s", g_pairReady.load() ? "ready (pair_react.txt turns them on)"
+                                                        : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
     g_ready.store(static_cast<bool>(g_hook));
     Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
+    // Animals are told apart by the game's own flags of their archetype (AnimalKind.h).
+    uint32_t flags[animal::kArchetypes] = {};
+    const bool same = Read(base + animal::kFlagsTable, flags, sizeof(flags)) &&
+                      animal::SameFlags(flags, animal::kArchetypes);
+    g_animalsReady.store(g_hook && same);
+    Log("animal hit: %s", !g_hook ? "NOT ready"
+                          : same  ? "ready (animal_hits.txt turns it on)"
+                                  : "NOT ready, the archetype flags at +0x180CE10 are not as "
+                                    "expected: no animal is hit, and people as before");
 }
 
 void Remove() {
     g_ready.store(false);
     g_hook = {};
+    g_soloHook = {};
 }
 
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
+    }
+}
+
+void SetAimTarget(bool on) {
+    if (g_aimOn.exchange(on) != on) {
+        Log("guard: aim_target.txt: VR swings set Jin's attack target: %s", on ? "ON" : "off");
+    }
+}
+
+void SetBrowse(bool on) {
+    if (g_browseOn.exchange(on) != on) {
+        Log("guard: react_browse.txt: VR swings play enemies' abilities in turn: %s",
+            on ? "ON" : "off");
+    }
+}
+
+void SetSoloReact(bool on) {
+    if (g_soloOn.exchange(on) != on) {
+        Log("guard: react_solo.txt: VR swings fire each class's own reaction: %s", on ? "ON" : "off");
+    }
+}
+
+void SetPairReact(bool on) {
+    if (g_pairOn.exchange(on) != on) {
+        Log("guard: pair_react.txt: enemies play their class's reaction to VR swings: %s",
+            on ? "ON" : "off");
+    }
+}
+
+void OnPairStart(uintptr_t comp, uintptr_t info) {
+    if (g_replaying.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t owner = 0, partner = 0, katana = 0, block = 0, vt = 0;
+    int archetype = -1;
+    if (!ReadValue(comp + 0x28, &owner) || !ReadValue(owner, &vt) || vt != g_base + kPersonVtable ||
+        !ReadValue(info, &partner) || !ReadValue(partner, &vt) || vt != g_base + kHeroVtable ||
+        !ReadValue(info + 8, &katana) || !ReadValue(katana, &vt) || vt != g_base + kWeaponVtable ||
+        !ReadValue(info + 0x18, &block) || !ReadValue(owner + 0x3E84, &archetype)) {
+        return;
+    }
+    static Capture c;
+    c.archetype = archetype;
+    c.tick = GetTickCount64();
+    if (!Read(info, c.info, kInfoSize) || !Read(block, c.block, kBlockSize)) {
+        return;
+    }
+    g_katana.store(katana, std::memory_order_relaxed);
+    std::lock_guard lock(g_captureMutex);
+    Capture* slot = &g_captures[0];
+    for (Capture& k : g_captures) {
+        if (k.archetype == archetype) {
+            slot = &k;
+            break;
+        }
+        if (k.tick < slot->tick) {
+            slot = &k;
+        }
+    }
+    *slot = c;
+    static int logged = 0;
+    if (logged++ < 40) {
+        uint64_t anim = 0;
+        std::memcpy(&anim, c.block, 8);
+        Log("guard: pair: captured class %d's reaction to Jin (animation %llX)", archetype,
+            static_cast<unsigned long long>(anim));
+    }
+}
+
+void SetGaze(float heading) {
+    g_gaze.store(heading, std::memory_order_relaxed);
+    g_gazeTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void NoteFoe(uintptr_t foe) {
+    if (!foe) {
+        return;
+    }
+    for (auto& f : g_foes) {
+        if (f.load(std::memory_order_relaxed) == foe) {
+            return;
+        }
+    }
+    g_foes[g_foeNext.fetch_add(1) % kFoes].store(foe, std::memory_order_relaxed);
+}
+
+void SetHitKind(int kind) {
+    if (g_hitKind.exchange(kind) != kind) {
+        Log("guard: hit_kind.txt: the player's hits carry outcome %d (and the linked bit 0x4000)%s", kind,
+            kind < 0 ? " (left as set up)" : "");
+    }
+}
+
+void SetGuardReact(bool on) {
+    if (g_guardReact.exchange(on) != on) {
+        Log("guard: a strong two-hand swing his guard stops %s",
+            on ? "staggers him (ON)" : "is no hit like the rest (guard_react.txt 0)");
+    }
+}
+
+void SetExtraTag(uint64_t tag) {
+    if (g_extraTag.exchange(tag) != tag) {
+        if (tag) {
+            Log("guard: hit_tag.txt ON: every hit of the player's also carries tag %016llX%s",
+                static_cast<unsigned long long>(tag),
+                g_addTagReady.load() ? "" : " (but NOT ready: +0x859030 is not as expected)");
+        } else {
+            Log("guard: hit_tag.txt off");
+        }
+    }
+}
+
+void SetAnimals(bool on) {
+    if (g_animals.exchange(on) != on) {
+        Log("animal hit: real swings hit animals: %s%s", on ? "ON" : "off",
+            on && !g_animalsReady.load() ? " (but NOT ready)" : "");
+    }
+}
+
+void SetDamageByHit(bool on) {
+    if (g_damageByHit.exchange(on) != on) {
+        Log("damage: by how hard and where: %s", on ? "ON" : "off");
+    }
+}
+
+int LastHits(damage::Landed* out, int most) {
+    std::lock_guard guard(g_landedLock);
+    int n = 0;
+    for (unsigned i = 0; i < 16 && n < most; ++i) {
+        const damage::Landed& landed = g_landed[(g_landedNext - 1 - i) % 16];
+        if (landed.tick) {
+            out[n++] = landed;
+        }
+    }
+    return n;
+}
+
+void SetFinishers(bool on) {
+    if (g_finishers.exchange(on) != on) {
+        Log("finisher: killing swings are the game's attack: %s", on ? "ON" : "off");
+    }
+}
+
+uintptr_t FinishTarget() {
+    // Not before X (LB is let go first, kLetGoForXMs): the pull waits for the move.
+    return g_moving.load(std::memory_order_relaxed) &&
+                   g_movePulls.load(std::memory_order_relaxed) &&
+                   GetTickCount64() >= g_moveXAt.load(std::memory_order_relaxed)
+               ? g_finishTarget.load(std::memory_order_relaxed)
+               : 0;
+}
+
+bool Finishing() { return g_moving.load(std::memory_order_relaxed); }
+
+const char* MoveName() {
+    std::lock_guard guard(g_moveLock);
+    return g_move.profile().name;
+}
+
+bool StartGameMove(gamemove::Kind kind, uintptr_t target) {
+    const bool started = StartMove(kind, target, nullptr);
+    if (started) {
+        Log("finisher: the game's %s on %llX", gamemove::ProfileOf(kind).name,
+            static_cast<unsigned long long>(target));
+    }
+    return started;
+}
+
+void SetGuards(bool on) {
+    if (g_guards.exchange(on) != on) {
+        Log("guard: shields and weapons stop swings: %s", on ? "ON" : "off");
+    }
+}
+
+void SetGuardBreak(bool on) {
+    if (g_guardBreak.exchange(on) != on) {
+        Log("guard: swings that a guard stops wear it down, and break it: %s",
+            on ? "ON" : "off");
     }
 }
 
@@ -511,12 +1940,69 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         g_seen.store(0, std::memory_order_relaxed);  // after a load, for example
         g_followed = 0;
     }
+    if (jin) {
+        uintptr_t mount = 0;
+        const uintptr_t was = g_mounts.mount();
+        ReadValue(jin + animal::kMount, &mount);
+        g_mounts.Update(jin, mount);
+        if (mount != was && mount) {
+            Log("animal hit: Jin rides %llX, his own horse: never hit",
+                static_cast<unsigned long long>(mount));
+        }
+    }
     float health = 1.0f;
     const bool dead = jin && ReadValue(jin + kHealth, &health) && health <= 0.0f;
     if (g_dead.exchange(dead, std::memory_order_relaxed) != dead) {
         Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
     }
     const ULONGLONG now = GetTickCount64();
+    // The game's move: did it land, play out, or miss (then the player's own hit)?
+    {
+        std::lock_guard guard(g_moveLock);
+        if (g_move.running()) {
+            const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
+            const gamemove::Event event =
+                g_move.Update(now, MoveValue(g_move.kind(), target), JinAction(jin));
+            const char* name = g_move.profile().name;
+            if (event == gamemove::Event::Landed) {
+                Log("finisher: the game's %s landed %llu ms after X (%.2f health left, life "
+                    "state %d; Jin's action changed %lld ms after X)",
+                    name, static_cast<unsigned long long>(g_move.landedAfter()), Health(target),
+                    LifeOf(target), static_cast<long long>(g_move.actionAfter()));
+            } else if (event == gamemove::Event::Missed ||
+                       event == gamemove::Event::NotStarted) {
+                g_missedTarget.store(target, std::memory_order_relaxed);
+                g_missedAt.store(now, std::memory_order_relaxed);
+                // Handed back at once: the pull and the game's hold on his body end here.
+                char why[96];
+                if (event == gamemove::Event::NotStarted) {
+                    std::snprintf(why, sizeof(why),
+                                  "X started nothing in %u ms (Jin's action is still %lld)",
+                                  g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
+                } else {
+                    std::snprintf(why, sizeof(why),
+                                  "it did not land (Jin's action changed %lld ms after X)",
+                                  static_cast<long long>(g_move.actionAfter()));
+                }
+                // A move that started is the game's: no hit of the player's into the middle of
+                // it (bout 23: a hit made in a paired move, then a crash).
+                const bool started = g_move.actionAfter() >= 0;
+                if (started) {
+                    Log("finisher: the game's %s: %s: handed back, no hit of the player's (the "
+                        "game's move had started)",
+                        name, why);
+                } else if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
+                    Log("finisher: the game's %s: %s: handed back, the player's hit is made",
+                        name, why);
+                } else {
+                    Log("finisher: the game's %s: %s: handed back", name, why);
+                }
+            }
+            if (!g_move.running()) {
+                g_moving.store(false, std::memory_order_relaxed);
+            }
+        }
+    }
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {
@@ -525,16 +2011,52 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::memcpy(model, g_model, sizeof(model));
         std::memcpy(world, g_world, sizeof(world));
     }
-    const bool blade = known && !dead;
+    g_twoHands = twoHands;
+    // In the game's finisher or counter, no guard of the blade's: an LB press then turned
+    // the game's attack into a block (2026-12-02: LB 0.13 s after X, with both hands on the
+    // sword), so the player seemed to keep the move from the game.
+    const bool blade = known && !dead && !Finishing();
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
+    arrows::Update(jin, blade ? world[0] : nullptr, blade ? world[swing::kPoints - 1] : nullptr,
+                   twoHands);
     if (dead || !g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
         g_failed.load() || !jin || !ignore || !known || !groundray::CanCast()) {
         Stop();
         return;
     }
     Follow(now);
+    FollowWear(now);
     g_swing.Update(model, dt);
+    Aim(jin, now, twoHands);
+    {
+        bool jump = false;
+        float speeds[swing::kPoints];
+        for (int i = 0; i < swing::kPoints; ++i) {
+            const float d[3] = {world[i][0] - g_worldWas[i][0], world[i][1] - g_worldWas[i][1],
+                                world[i][2] - g_worldWas[i][2]};
+            const float moved = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            speeds[i] = dt > 0.0f ? moved / dt : 0.0f;
+            jump = jump || moved > swing::kFarthest || !(speeds[i] <= swing::kFastest);
+        }
+        for (int i = 0; i < swing::kPoints; ++i) {
+            g_worldSpeed[i] = g_worldKnown && !jump && dt > 0.0f ? speeds[i] : 0.0f;
+        }
+        std::memcpy(g_worldWas, world, sizeof(world));
+        g_worldKnown = true;
+        float at[3];
+        if (Read(jin + 0x180, at, sizeof(at)) && dt > 0.0f) {
+            const float d[3] = {at[0] - g_jinWas[0], at[1] - g_jinWas[1], 0.0f};
+            const float speed = std::sqrt(d[0] * d[0] + d[1] * d[1]) / dt;
+            if (g_jinKnown && speed < swing::kFastest) {
+                g_run += (speed - g_run) * (1.0f - std::exp(-dt / 0.15f));
+            } else {
+                g_run = 0.0f;
+            }
+            std::memcpy(g_jinWas, at, sizeof(at));
+            g_jinKnown = true;
+        }
+    }
     g_since = std::fmin(g_since + dt, swing::kStill);
     float most = 0.0f;
     for (int i = 0; i < swing::kPoints && g_lastKnown; ++i) {
@@ -545,7 +2067,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_lastKnown && most < 0.001f) {
         return;  // the other image of a stereo pair
     }
-    if (g_lastKnown && g_swing.active() && most <= swing::kFarthest) {
+    if (g_lastKnown && g_swing.active() && !g_swing.spent() && most <= swing::kFarthest) {
         // Where the blade went, and where it is now: more than the drawn one (BladeReach.h).
         swing::Ray rays[swing::kMostRays];
         const int count = swing::Rays(g_last, world, rays);

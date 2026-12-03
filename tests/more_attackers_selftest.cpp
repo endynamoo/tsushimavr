@@ -1,0 +1,239 @@
+// Offline checks for more attackers at once (src/game/MoreAttackers.h): what
+// more_attackers.txt asks for, the tables written, and the archers of a mixed wave.
+
+#include "game/MoreAttackers.h"
+#include "game/MoreEnemies.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+using namespace tsv::attackers;
+
+namespace {
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok, double value = 0.0) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s value=%.3f\n", name, value);
+    }
+}
+}  // namespace
+
+int main() {
+    {
+        const Settings s = Parse("");
+        Check("an empty file gives the defaults", s.melee == kDefaultMelee &&
+                                                      s.archers == kDefaultArchers && s.together);
+        Check("no file text either", Parse(nullptr).melee == kDefaultMelee);
+    }
+    {
+        const Settings s = Parse("5");
+        Check("one number is the melee budget", s.melee == 5.0f, s.melee);
+        Check("and the rest are the defaults", s.archers == kDefaultArchers && s.together);
+    }
+    {
+        const Settings s = Parse("4 3 0\r\n");
+        Check("three numbers", s.melee == 4.0f && s.archers == 3.0f && !s.together);
+    }
+    {
+        const Settings s = Parse("melee 2.5\narchers 1\ntogether 1\n");
+        Check("words are skipped", s.melee == 2.5f && s.archers == 1.0f && s.together,
+              s.melee);
+    }
+    {
+        const Settings s = Parse("-3 100 7");
+        Check("less than 0 is 0", s.melee == 0.0f, s.melee);
+        Check("too many archers is the most", s.archers == kMostArchers, s.archers);
+        Check("any number but 0 is together", s.together);
+    }
+    {
+        const Settings s = Parse("1000 nan");
+        Check("too much melee is the most", s.melee == kMostMelee, s.melee);
+        Check("not a number is the default", s.archers == kDefaultArchers, s.archers);
+    }
+    {
+        float out[kBudgets];
+        Budgets(kGameBudget, 0.0f, out);
+        Check("0 keeps the game's budget", std::memcmp(out, kGameBudget, sizeof(out)) == 0);
+        Budgets(kGameBudget, 3.0f, out);
+        const float want[kBudgets] = {8, 8, 8, 8, 9, 9, 10, 10, 11, 11, 12};
+        Check("+3 is 8 to 12", std::memcmp(out, want, sizeof(out)) == 0, out[0]);
+        // A group's cost against the player: kinds 2 4 6 8, and 1 2 3 4 for swordsmen.
+        // Three swordsmen of one kind cost 2 + 3 = 5, four cost 6, and a swordsman with a
+        // spearman 4 + 1 + 1 = 6. With 3 in the fight the budget was 5.
+        Check("four swordsmen can attack with 3 more", out[3] >= 6.0f, out[3]);
+        Check("and a swordsman with a spearman", out[2] >= 6.0f, out[2]);
+        Budgets(kGameBudget, kMostMelee, out);
+        Check("the most is 99 at most", out[10] <= kMostBudget && out[0] == 25.0f, out[10]);
+    }
+    {
+        float out[kArcherCounts];
+        ArcherCounts(kGameArchers, 0.0f, out);
+        Check("0 keeps the game's archers", std::memcmp(out, kGameArchers, sizeof(out)) == 0);
+        ArcherCounts(kGameArchers, 2.0f, out);
+        Check("+2 on the easiest", out[0] == 3.5f, out[0]);
+        Check("+2 on the hardest of the second table", out[7] == 7.0f, out[7]);
+        ArcherCounts(kGameArchers, kMostArchers, out);
+        Check("never more than 10", out[7] == kMostCount, out[7]);
+    }
+    {
+        uintptr_t archers[6] = {10, 20, 0, 30, 40, 20};
+        const uintptr_t melee[2] = {20, 40};
+        const int n = RemoveShared(archers, 6, melee, 2);
+        Check("melee attackers and nulls are taken out", n == 2, n);
+        Check("in order", archers[0] == 10 && archers[1] == 30);
+        uintptr_t none[2] = {20, 40};
+        Check("all of them", RemoveShared(none, 2, melee, 2) == 0);
+        uintptr_t keep[3] = {1, 2, 3};
+        Check("no melee keeps all", RemoveShared(keep, 3, nullptr, 0) == 3);
+    }
+    {
+        Gate gate;
+        Check("the first wave may be mixed", gate.May(0x1000, 5000));
+        gate.Mixed(0x1000, 5000);
+        Check("the same fight asks again soon: melee", !gate.May(0x1000, 5000 + kAgainMs - 1));
+        Check("later it may be mixed again", gate.May(0x1000, 5000 + kAgainMs));
+        Check("another fight may be mixed at once", gate.May(0x2000, 5001));
+    }
+    {
+        // The tables are where the game reads them, and do not overlap.
+        Check("the archer tables follow each other",
+              kArchers + 0x10 == 0x12228D0 && kArcherCounts * 4 == 0x20);
+        Check("the budget is 11 floats", kBudgets * 4 == 0x2C);
+        Check("the one-archer jump", kOneArcher == 0xAE99C8 && kJe == 0x74 && kJmp == 0xEB);
+    }
+    // Archers not counted.
+    {
+        Check("archers are not counted without a fourth number", Parse("20 4 1").free);
+        Check("a fourth 0 counts them, as the game", !Parse("20 4 1 0").free);
+        Check("and the others stay", Parse("20 4 1 0").melee == kMostMelee &&
+                                         Parse("20 4 1 0").together);
+        Check("the arrow wave's rule byte", kArrowRule == 0xAE907A &&
+                                                kGameWaveRules[kArrowWave] == kOtherRule);
+        Check("a melee wave has the melee rule", kGameWaveRules[0] == kMeleeRule);
+        // Swordsmen against the player: one costs 2 + 1 = 3, four of one kind 2 + 4 = 6.
+        // With 5 in the fight the game's budget is 6.
+        const float big = 6.0f + kMostMelee;
+        Check("+20 while an arrow wave runs: one attacker wins",
+              GroupScore(big, 3.0f, 1, kOtherRule) < GroupScore(big, 6.0f, 4, kOtherRule),
+              GroupScore(big, 3.0f, 1, kOtherRule));
+        Check("+20 with archers not counted: four win",
+              GroupScore(big, 6.0f, 4, kMeleeRule) < GroupScore(big, 3.0f, 1, kMeleeRule),
+              GroupScore(big, 6.0f, 4, kMeleeRule));
+        Check("+3 while an arrow wave runs: four already win",
+              GroupScore(9.0f, 6.0f, 4, kOtherRule) < GroupScore(9.0f, 3.0f, 1, kOtherRule));
+        Check("the game's own budget: three of one kind (cost 5) and one are even",
+              GroupScore(6.0f, 5.0f, 3, kOtherRule) == GroupScore(6.0f, 3.0f, 1, kOtherRule));
+        Check("no rule: the size does not count",
+              GroupScore(big, 3.0f, 1, 2) == GroupScore(big, 6.0f, 4, 2));
+    }
+    // Crowds and the most attacks a wave.
+    {
+        const Settings none = Parse("8 8 1 1");
+        Check("crowd: four numbers give the default crowd", none.crowd == kDefaultCrowd &&
+                                                                none.attacks == kDefaultAttacks);
+        const Settings eight = Parse("8 8 1 1 8 3");
+        Check("crowd: a fifth and sixth number", eight.crowd == 8 && eight.attacks == 3.0f);
+        Check("crowd: 0 turns it off", Parse("8 8 1 1 0").crowd == 0);
+        Check("crowd: held to 16", Parse("8 8 1 1 99").crowd == kMostCrowd);
+        Check("crowd: a part is dropped", Parse("8 8 1 1 6.7").crowd == 6);
+        Check("attacks: under 1 is the game's", Parse("8 8 1 1 6 0.5").attacks == 1.0f);
+        Check("attacks: held to 5", Parse("8 8 1 1 6 50").attacks == kMostTimes);
+        Check("the first four stay", eight.melee == 8.0f && eight.archers == 6.0f &&
+                                         eight.together && eight.free);
+
+        uintptr_t list[kMostCrowd] = {0x10};
+        const uintptr_t nearby[] = {0x20, 0x10, 0, 0x30, 0x40, 0x50, 0x60, 0x70};
+        int n = TopUp(list, 1, kMostCrowd, nearby, 8, 6);
+        Check("top up: to six", n == 6, n);
+        Check("top up: nearest first, no twice, no nulls",
+              list[0] == 0x10 && list[1] == 0x20 && list[2] == 0x30 && list[3] == 0x40 &&
+                  list[4] == 0x50 && list[5] == 0x60);
+        uintptr_t full[2] = {0x10, 0x20};
+        Check("top up: never past the room", TopUp(full, 1, 2, nearby, 8, 6) == 2 &&
+                                                 full[1] == 0x20);
+        uintptr_t big[kMostCrowd] = {1, 2, 3, 4, 5, 6, 7};
+        Check("top up: a list already big stays", TopUp(big, 7, kMostCrowd, nearby, 8, 6) == 7);
+        uintptr_t empty[kMostCrowd] = {};
+        Check("top up: from nothing", TopUp(empty, 0, kMostCrowd, nearby, 3, 4) == 2 &&
+                                          empty[0] == 0x20 && empty[1] == 0x10);
+        Check("top up: no candidates", TopUp(list, 1, kMostCrowd, nearby, 0, 6) == 1);
+
+        Check("attacks: x1 is the game's", MostAttacks(6, 1.0f) == 6);
+        Check("attacks: x2", MostAttacks(3, 2.0f) == 6 && MostAttacks(9, 2.0f) == 18);
+        Check("attacks: rounds up", MostAttacks(3, 1.5f) == 5, MostAttacks(3, 1.5f));
+        Check("attacks: never over 99", MostAttacks(40, 5.0f) == kMostAttacksEver);
+        Check("attacks: not a number is the game's", MostAttacks(4, NAN) == 4);
+        Check("attacks: none stays none", MostAttacks(0, 3.0f) == 0);
+        Check("attacks: records", MostAttacksAt(0, 0) == 0x1808144 &&
+                                      MostAttacksAt(1, 0) == 0x18081B4 &&
+                                      MostAttacksAt(7, 2) == 0x1808450 + 0x48 + 4);
+        Check("attacks: the pointers follow the records",
+              kMostAttacks + kDifficulties * kDifficultyStride <= kMostAttacksPointers);
+    }
+    // more_enemies.txt (MoreEnemies.h)
+    {
+        namespace en = tsv::enemies;
+        const en::Settings none = en::Parse("");
+        Check("enemies: defaults", none.often == en::kDefaultOften && none.many == en::kDefaultMany);
+        Check("enemies: defaults are twice the first build's (4 2)",
+              en::kDefaultOften == 8.0f && en::kDefaultMany == 4.0f &&
+                  en::kDefaultGroups == 2.0f && none.groups == en::kDefaultGroups);
+        const en::Settings two = en::Parse("8 3");
+        Check("enemies: two numbers", two.often == 8.0f && two.many == 3.0f &&
+                                          two.groups == en::kDefaultGroups);
+        const en::Settings three = en::Parse("8 4 3\n");
+        Check("enemies: three numbers", three.groups == 3.0f, three.groups);
+        Check("enemies: groups are held to 1..4",
+              en::Parse("8 4 0").groups == 1.0f && en::Parse("8 4 99").groups == en::kMostGroups);
+        const en::Settings low = en::Parse("0.5 -2");
+        Check("enemies: less than 1 is the game's own", low.often == 1.0f && low.many == 1.0f);
+        const en::Settings high = en::Parse("1e9 inf");
+        Check("enemies: too much is the most, and infinity the default",
+              high.often == en::kMostOften && high.many == en::kDefaultMany, high.many);
+
+        const int32_t now = 100000;
+        const int32_t minute = now + 60 * 1440;
+        Check("cooldown: 1 changes nothing", en::Cooldown(minute, now, 1.0f) == minute);
+        Check("cooldown: 4 times as often is a quarter",
+              en::Cooldown(minute, now, 4.0f) == now + 15 * 1440, en::Cooldown(minute, now, 4.0f));
+        Check("cooldown: 8 times as often is an eighth",
+              en::Cooldown(minute, now, 8.0f) == now + 60 * 1440 / 8);
+        Check("cooldown: never under half a second",
+              en::Cooldown(now + 2 * 1440, now, 20.0f) == now + 720);
+        Check("cooldown: 4 to 5 s at 8 times is half a second to 0.6 s",
+              en::Cooldown(now + 4 * 1440, now, 8.0f) == now + 720 &&
+                  en::Cooldown(now + 5 * 1440, now, 8.0f) == now + 900);
+        Check("cooldown: a game's wait under half a second stays",
+              en::Cooldown(now + 144, now, 20.0f) == now + 144);
+        Check("cooldown: one already over stays", en::Cooldown(now - 5, now, 4.0f) == now - 5);
+        Check("cooldown: the clock's start (-14400)",
+              en::Cooldown(-14400 + 4 * 1440, -14400, 2.0f) == -14400 + 2 * 1440);
+        Check("cooldown: no overflow", en::Cooldown(INT32_MAX, INT32_MIN, 2.0f) == 0);
+        Check("cooldown: not a number changes nothing", en::Cooldown(minute, now, NAN) == minute);
+
+        Check("threshold: x2", en::Threshold(20, 2.0f) == 40, en::Threshold(20, 2.0f));
+        Check("threshold: rounds up", en::Threshold(15, 1.5f) == 23, en::Threshold(15, 1.5f));
+        Check("threshold: no limit stays", en::Threshold(INT32_MAX, 2.0f) == INT32_MAX);
+        Check("threshold: 0 stays", en::Threshold(0, 2.0f) == 0);
+        Check("threshold: 1 changes nothing", en::Threshold(20, 1.0f) == 20);
+        Check("threshold: never wraps", en::Threshold(2000000000, 10.0f) == INT32_MAX);
+        Check("live: x2", en::Live(2, 2.0f) == 4, en::Live(2, 2.0f));
+        Check("live: rounds up", en::Live(3, 1.5f) == 5, en::Live(3, 1.5f));
+        Check("live: 1 changes nothing", en::Live(6, 1.0f) == 6);
+        Check("live: 0 and less stay", en::Live(0, 2.0f) == 0 && en::Live(-1, 2.0f) == -1);
+        Check("live: no limit stays (no slots)", en::Live(INT32_MAX, 2.0f) == INT32_MAX);
+        Check("live: held to the most", en::Live(20, 4.0f) == en::kMostLive);
+        Check("live: a game's own above the most stays", en::Live(40, 2.0f) == 40);
+        Check("live: not a number changes nothing", en::Live(3, NAN) == 3);
+        Check("enemies: pool hook", en::kPoolMadeAt == 0x9F1B96);
+        Check("enemies: hook sites", en::kCooldownAt == 0x9FD021 && en::kSuppressAt == 0x9FA14F &&
+                                         en::kUnspawnAt == 0x9FEEE1);
+    }
+    std::printf("more_attackers: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

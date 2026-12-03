@@ -282,6 +282,6 @@ struct SelfTestReport {
 SelfTestReport RunSelfTest(const SelfTestAsset* asset = nullptr);
 
 // Logs one report line with the shared prefix. Safe before LogInit (no-op).
-void LogLine(const char* fmt, ...);
+void LogLine(_Printf_format_string_ const char* fmt, ...);
 
 }  // namespace tsv::proxypose

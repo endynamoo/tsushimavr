@@ -12,9 +12,15 @@
 #include <string>
 
 #include "common/Log.h"
+#include "xr/PadHold.h"
 
 namespace tsv::input {
 namespace {
+
+std::atomic<unsigned long long> g_guardPress{0};  // LB or B went down
+std::atomic<bool> g_guardWasB{false};             // and it was B, a dodge
+std::atomic<bool> g_lbDown{false};                // LB as last sent to the game
+std::atomic<unsigned long long> g_lbUp{0};        // when LB last went up
 
 PVIGEM_CLIENT g_client = nullptr;
 PVIGEM_TARGET g_pad = nullptr;
@@ -171,7 +177,45 @@ void Stop() {
 namespace {
 std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
+std::atomic<uint64_t> g_holdLbUntil{0};
+std::atomic<uint64_t> g_pressXUntil{0};
+std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
+std::atomic<uint64_t> g_releaseLbUntil{0};
 }  // namespace
+
+void PressAttack(unsigned ms) {
+    g_pressXFrom.store(0, std::memory_order_relaxed);
+    g_pressXUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs) {
+    const uint64_t now = GetTickCount64();
+    g_holdLbUntil.store(0, std::memory_order_relaxed);
+    g_releaseLbUntil.store(now + letGoMs, std::memory_order_relaxed);
+    g_pressXFrom.store(now + gapMs, std::memory_order_relaxed);
+    g_pressXUntil.store(now + gapMs + ms, std::memory_order_relaxed);
+}
+
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger) {
+    const uint64_t now = GetTickCount64();
+    const hold::Repress repress = hold::ReleaseThenHold(
+        g_holdLbUntil.load(std::memory_order_relaxed), now, gapMs, ms, keepLonger);
+    g_releaseLbUntil.store(repress.releaseUntil, std::memory_order_relaxed);
+    g_holdLbUntil.store(repress.holdUntil, std::memory_order_relaxed);
+}
+
+void HoldLeftShoulder(unsigned ms) {
+    const uint64_t now = GetTickCount64();
+    uint64_t until = g_holdLbUntil.load(std::memory_order_relaxed);
+    while (!g_holdLbUntil.compare_exchange_weak(until, hold::Extend(until, now, ms),
+                                                std::memory_order_relaxed)) {
+    }
+}
+
+unsigned long long LeftShoulderHoldLeft() {
+    return hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),
+                      g_releaseLbUntil.load(std::memory_order_relaxed), GetTickCount64());
+}
 
 void PressA() {
     g_pressAUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
@@ -186,7 +230,9 @@ void Update(const GamepadState& state) {
         return;
     }
     GamepadState effective = state;
-    if (g_attackPulse.exchange(false, std::memory_order_relaxed)) {
+    if (g_attackPulse.exchange(false, std::memory_order_relaxed) ||
+        (GetTickCount64() < g_pressXUntil.load(std::memory_order_relaxed) &&
+         GetTickCount64() >= g_pressXFrom.load(std::memory_order_relaxed))) {
         effective.x = true;
     }
     if (GetTickCount64() < g_pressAUntil.load(std::memory_order_relaxed)) {
@@ -195,12 +241,26 @@ void Update(const GamepadState& state) {
     if (GetTickCount64() < g_pressBUntil.load(std::memory_order_relaxed)) {
         effective.b = true;
     }
+    if (GetTickCount64() < g_releaseLbUntil.load(std::memory_order_relaxed)) {
+        effective.leftShoulder = false;
+    } else if (GetTickCount64() < g_holdLbUntil.load(std::memory_order_relaxed)) {
+        effective.leftShoulder = true;
+    }
     static GamepadState previous{};
     if (effective.a && !previous.a) Log("input: A pressed");
     if (effective.b && !previous.b) Log("input: B pressed");
+    if ((effective.b && !previous.b) || (effective.leftShoulder && !previous.leftShoulder)) {
+        g_guardPress.store(GetTickCount64(), std::memory_order_relaxed);
+        g_guardWasB.store(effective.b && !previous.b, std::memory_order_relaxed);
+    }
     if (effective.x && !previous.x) Log("input: X pressed");
     if (effective.y && !previous.y) Log("input: Y pressed");
     if (effective.start && !previous.start) Log("input: START pressed");
+    if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
+    if (!effective.leftShoulder && previous.leftShoulder) {
+        g_lbUp.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+    g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
     if (effective.leftThumb && !previous.leftThumb) Log("input: L3 pressed");
     if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
     if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");
@@ -255,5 +315,18 @@ void FocusGame() {
 void PulseAttack() {
     g_attackPulse.store(true, std::memory_order_relaxed);
 }
+
+unsigned long long LastGuardPress() { return g_guardPress.load(std::memory_order_relaxed); }
+bool LastGuardWasDodge() { return g_guardWasB.load(std::memory_order_relaxed); }
+
+bool LeftShoulderDown() {
+    // A hold asked for and not sent yet counts as down: the game will see it first.
+    const uint64_t now = GetTickCount64();
+    const bool held = now >= g_releaseLbUntil.load(std::memory_order_relaxed) &&
+                      now < g_holdLbUntil.load(std::memory_order_relaxed);
+    return held || g_lbDown.load(std::memory_order_relaxed);
+}
+
+unsigned long long LastLeftShoulderUp() { return g_lbUp.load(std::memory_order_relaxed); }
 
 }  // namespace tsv::input

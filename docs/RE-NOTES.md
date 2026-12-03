@@ -273,8 +273,23 @@ was not reproduced and may have been user error, so nothing was changed.
 - **FSR 4:** AMD's per-process record listed only FSR 3 (`1.0.1.41314`) in the seven
   sessions checked, although the driver's `amdxcffx64.dll` was loaded [live]. The
   driver-side switch, native AA versus upscaling, and the ASI loader are unchecked.
-- **Weapon sockets:** the sword's joints are known (see "Carried objects"). The bow's
-  and the other objects' are not.
+- **Weapon sockets:** the sword's joints are known (see "Carried objects"). The bow (type
+  10 in Jin's things, holder `pawn+0x9C8`) hangs on joint 5 (his back) when put away and
+  on joint 639 when out, its object (`+0x150`) exactly on that joint; the arrow in the right
+  hand is probably type 25, on 637 [live, bouts 17 and 19]. The bow's object has its own
+  skeleton (`+0x38` -> `+0x278`) [live].
+- **The arrow's launch** is `+0x873070(launcher, arrow, aim)` [static]. It sets the
+  arrow's owner, its speed (`+0xBAC150`, arrow `+0x650`) and launch place (arrow `+0x640`).
+  For the player (a flag its helper `+0x8733E0` sets) it turns the arrow toward the main
+  view's middle line: the point 10 cm past the arrow along the view's final forward
+  (`+0x140`) from its final place (`+0x170`), read at `+0x8731EC`; others aim at their target
+  through `+0x8F3720`. Then the aim (`+0x8726F0`, a switch on the aim's kind at `+0x30`:
+  a direction times the speed, or a point reached in a time) writes the velocity to
+  `[rsp+0x70]`, with a target id at `+0x10` and a point at `+0x20`; the arrow takes the
+  velocity through its vtable `+0x178`, and the target through `+0xBAC130` (arrow `+0x720`,
+  `+0x730`). The arrow's class: constructor `+0xBA8780`, vtable `+0x12624B8`; its flight
+  traces with the filter `+0xBA94A0` [static]. The mod's hooks are at `+0x873209` (the turn)
+  and `+0x873335` (the velocity) [static; not yet seen live].
 
 ## Probe (tsushimavr.asi) — what it observes
 
@@ -793,6 +808,35 @@ past them, once for each of the 32 object flags. It left out Jin and what he car
 - The rocks and carriages with the empty air round them were not found again, so they are
   not measured.
 
+## The sword at a tree, and what the rays leave out (2026-12-02, bout 21)
+
+- **A tree that the drawn sword met** gave surface types Wood (7) and Unspecified (0) with
+  flag 0x2: Wood 1,899 and Unspecified 397 hits in 9 s [live]. The ground near it gave Grass
+  (10) and Dirt (9) [live]. So Unspecified is not only invisible things: some parts of a
+  tree have it. Which parts is not known.
+- **Why the sword went in** [live]: in those 9 s it let go 4 times because a point was more
+  than 60 cm from the player's sword (the swing went on past the trunk), then went through
+  until the player's sword was out ("still in it"). And in 3 s a ray along the blade found
+  the trunk 267 times where the sweep of the point at that place did not ("between the points
+  not found": 52, 35 and 180), while it met Unspecified 86, 50 and 260 times. A ray that
+  starts inside a shape, or meets the back of a shape with one side, finds nothing, so the
+  blade's line was probably already in the tree there. The video shows the blade across the
+  trunk [screen].
+- **Ornaments that hands go through:** the test of 2026-12-01 cast once for each of the 32
+  flags, so it could only find things that have at least one flag. Something with flags 0
+  is let through by none of those filters [static]. The mod's second ray now lets through
+  everything without 0x2, 0x200 or 0x4 that is not a person, a horse or carried, and logs
+  the flags and surface type of what it meets. Whether the game's ray asks the filter about
+  things with flags 0 at all, and whether the ornaments have a collision shape, is not
+  known.
+- **The ray's `object` is probably the filter's entry**: both have their collision part at
+  `+0x10`, whose `+0x10` is the owner (`OwnerOf` in GroundRay.cpp, `CharacterIn` in
+  RealHit.cpp), and both start with the pointer to the data that has the flags at `+0x68`
+  and, for `SurfaceOf`, the surface type at `+0xA0` [static]. The mod still only reads the
+  flags of an entry that its own filter was given, so this is not relied on.
+- **People's armour:** the surface types of the parts of a person that a swing meets are
+  not known. Bodies (8) are expected for flesh. The `sparks:` line counts them.
+
 ## Real hits (2026-12-01)
 
 [static], [live] and [screen] are as in "Rays". Two recordings of button fights only read
@@ -876,3 +920,683 @@ reading before and after did 25 or 35 damage [live] (there was no button attack 
 mod does not hit while one has its hit window open). Enemies took damage and one died
 [screen]. It is not known why some did 35, whether enemies block these hits, and what the
 game does with the speed and the direction.
+
+## Broken guards (2026-12-02)
+
+[rec] is from `record_states.txt` and `hit_log.txt` recordings (state and hit snapshots of
+the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
+
+- **Block points:** a person's most at `+0x197C` (25, 37.5, 50, 75 or 100 by type) and what
+  is left at `+0x1980` (the debug dump's `dmgstepcurblkp`). `+0x1978` read 25 in every
+  enemy. The dead read 0, and people who do not fight 0 of 0 [rec].
+- A hit's second amount (hit `+0x98`) is block damage. Real swings carry none. The game's
+  heavy attacks do (`19C00841` -31.25, `03C00041` -18.75 and -28.75), and a blocked attack
+  is `03800041` with no health lost [rec].
+- One guard break was recorded: a heavy attack `03C00141` (bit 0x100, seen only there) with
+  -62.5 took a swordsman from 50 to 0. He stayed at 0 for the 1.4 s until the game's
+  finisher; its next heavy attack, which did not kill, was a plain hit [rec]. Nothing
+  refilled block points in the seconds recorded; how long a break lasts is not known.
+- Not found: what makes the game's X on an enemy it would kill a finisher (`03C00001`, 250
+  to 262 ms after X) or nothing at all (11 of 20 presses hit nobody). Nothing in the first
+  0x2000 bytes of the enemy or Jin, nor distance or facing, separates them [rec].
+- **Block damage on a request:** `+0x858F70(request, amount)` stores it at request `+0xB8`
+  with flag bit 10, unless bit 11 is set; `+0x858F90` is its opposite (a restore, `+0xBC`,
+  bit 11). The health amount is `+0x858FB0` (`+0xB0`, bit 6) and a heal `+0x859710`
+  (`+0xB4`). The game's callers (`+0x6A7A0D..+0x6A7A4A`) set each only when it is more
+  than 0. The damage step reads them at record `+0xE0` and `+0xE8` (the request is the
+  record from `+0x30`) [static].
+- **The damage function applies it** (`+0x694080`, at `+0x694822`): block points = their
+  old value + the hit's `+0x98` + any change of the most, kept in 0..most, set through
+  `+0x69DF00` [static].
+- **The game's own guard break:** in the damage step at `+0x8549C7`, for a person (type
+  14 to 17) with block points left, when the hit's block damage is at least what is left
+  and he is not dead (`+0x690B40`), it clears hit flag 0x20000000 and adds a tag that goes
+  out with event 0x7B (`+0x85AB00`) [static]. The mod's hits with block damage go through
+  the same step.
+- **The front of a person** is the first row of his matrix (`+0x150`; his place is
+  `+0x180`): it pointed within 30 degrees of Jin in 76% of 4,762 recorded moments of a
+  fight, within 90 degrees in 90% [rec].
+- **Not found: "he guards".** 20 X presses that the game blocked or that hit nobody,
+  against 248 moments he did not guard (231 of his hits on Jin, 0.03 to 0.15 s before, and
+  17 finishers that landed): no byte, u16, u32 or float in his first 0x2000 bytes tells
+  them apart, besides health. `+0x3DFC` (compared with 1, 2 and 3 by the damage code, set
+  by `+0x69ED10` with the death time) looks like a life state, not a guard [static]. The
+  records now go to 0x4000 bytes.
+- **An enemy's block makes no hit** [rec]: in bouts 14 to 19 no game X or Y that an
+  enemy blocked with sparks reached the damage function (`+0x694080`, which every applied
+  hit reaches: `+0x85A770` sends events 0x16/0x17 and calls it for every record with flags
+  in 0x9FFFFFFF). Jin's own blocks do (`03800041`, health 0 and block damage only). So an
+  enemy's block is played by his side (his AI and weapon), not by a hit, and the mod's
+  0-health hit with block damage plays his hit reaction (bout 19).
+- **Hit flag 0x02000000** comes from request bit 14 (`+0x859830(request, move)`, the move's
+  id to request `+0x10`, then record `+0x1A0`) [static]. The game's melee hit (`+0x870CE0`,
+  on the attacking weapon) sets it for a pair move: when the target's holder (`+0x9C8`) has
+  `+0x10B0` set, `+0x10B8` = the attacker and `+0x1644` = the attacker's weapon `+0x650`.
+  A holder's `+0x570` is its active weapon, and that weapon's `+0x678` is its move (type at
+  `+0x28`; the code checks for 7 and 12). Jin's blocked hits carry it (`03800041`); so do finishers.
+- **Hit flags 1 and 0x40** say the record has a health amount (`+0x94`) and a block amount
+  (`+0x98`); the damage step sets them (`+0x85103B`, `+0x851088`) [static].
+- **`+0x69DF00(person, left)`** sets his block points (`+0x1980`): it starts their refill
+  (`+0x1984`) when they are whole again, and sends event 0xB with the old and new value
+  [static]. The damage function uses it.
+- **`+0x3E84`** is his archetype (the script property "archetype", `+0xBF65E0`), set by
+  `+0x69DD50` [static]. Not a guard state. (The damage step's 0x13 at `+0x850EDD` is a value
+  on its stack, `[rsp+0x3E84]`, not this; see "Animals" for what the archetypes are.)
+
+### Downed and suffering (2026-12-02, bout 21)
+
+- **A person's life state** is the int at `+0x3DFC` [rec]: 0 alive, 2 downed (no health,
+  not dead), 3 dead. Over the 0x4000-byte records of bouts 19 to 21, 12 enemies went from
+  0 to 3, and two lay in 2 first: 2397A9FA000 (bout 19) and 25D7832F000 (bout 21, 27 s,
+  until the game's end suffering). Both were brought to 0 by a hit that was not the
+  game's finisher. The damage step skips a target in state 3 (`+0x850C4B`) [static].
+- **The game's end suffering** is X near him: hit flags `03400001` (a pair move, and
+  0x400000), the kill amount, 547 ms after X; his state was 3 by then [rec]. Other fields
+  that are set only while downed: the array of 0x18-byte entries from `+0x1160` reads
+  0x11 (6 to 0xB alive, 0x17 to 0x18 dead), `+0x1698` reads 0 (4 or 5 alive) [rec].
+
+### Guard breaks (2026-12-02, bout 20)
+
+- **What a break gives** [static]: the guard-break branch (`+0x8549C7`) adds the tag
+  `0x7024FE720265` to the hit's tag list (and `0x103EB2580AC6116E` too when the request
+  has `0x7D220899E6B0BF89`). The reaction picker `+0x84EB30` walks tables of rows (hash,
+  type, three floats) and, for each row whose hash is in the list, `+0x84E650` adds a
+  status entry to the hit (`+0x84BED0`: type, end time, two values, at hit `+0x1C8`, count
+  `+0x1D0`, and hit flag 0x100). The default table (40 rows at `+0x11F3450`) starts with
+  the guard break: type 0 for 3 s, then type 1 for 4.5 s. The archetype (`+0x3E84`) scales
+  them.
+- **The mod's breaking hit** had flag 0x100 (`11C01141`), as the game's own guard-breaking
+  heavy had (`03C00141`), and it took his block points to 0; but he played a plain hit
+  reaction [rec]. The game's own break also had flag 0x02000000, a pair move with Jin's
+  heavy attack, which the mod cannot give: Jin's swing is not one of the game's moves.
+- **His weapon's move types** (holder `+0x570`, then `+0x678`, type `+0x28`) are not his
+  guard [rec]: over bout 20, 3 of 6 stops by a weapon came in type 9 and 4 of 16 landed
+  hits did too, and stops by a shield came with no move at all.
+
+### Looking for "he guards" by name (2026-12-02, after bout 26)
+
+All [static]. Leads for making enemies go into the game's own guard state.
+
+- The exe's enum names are one array of 3,919 string pointers at `+0x17A7C78`. Parsers
+  compare a string against a slice of it (`lea r14, start; lea rbp, end`, then a `strcmp`
+  loop). The slice from name 2183 to 2540 (358 names, parsed at `+0x8182F7`) holds the
+  animation actions (`ActionMelee`, `ActionReaction`, ...), behaviour tags (`Vulnerable`,
+  `Aggressive`, `Defensive`, `Iai`, `Primed`), then **`BlockNone`, `BlockLight`,
+  `BlockHeavy`, `BlockBoth`** (values 181 to 184 in that slice), then the
+  `<Weapon>Available` / `<Weapon>Equipped` flags, archetypes and hero states. So whether
+  he blocks light, heavy or both attacks looks like one of his behaviour tags.
+- Not it: `+0x8EADB0(person, id)` returns the float at `person + 0x43A8 + id*4` (a stats
+  array; the damage step reads ids 0xB5 to 0xB9 there, at `+0x8572EA`); those ids are
+  not the tag values above.
+- Also in the names: `AnyBlock` (with `AnyAttack`, `Damage`, `Break`, `Kill`, `Stun`), the
+  pad inputs `PressBlock` / `HoldBlock` / `ReleaseBlock` / `DownBlock` (the hero's), and
+  `InfiniteBlock` and `NoBlockOrParry`, which are loaded by code at `+0x830957` and
+  `+0x82D0EF`.
+- **An NPC's behaviour flags** are a dword at `[person + 0xB8] + 0x218` (the AI object at
+  person `+0xB8`), named by `+0x830871` (value to name): `PreferAsSquadLeader` 0x8000,
+  `DieInOneHit` 0x10000, `AllowStandOff` 0x20000, `AllowDropLoot` 0x40000, `AllowHeroMount`
+  0x80000, `SuppressDamageDismount` 0x100000, `ForceWeaponEquipped` 0x200000,
+  `ForcePlayerMarker` 0x400000, **`InfiniteBlock` 0x800000**, `IgnoreAttractNoise`
+  0x1000000, `Distracted` 0x2000000, `BattleAwareness` 0x4000000, `DuelAwareness`
+  0x8000000, `DisableGroundSmoothing` 0x20000000, `OnlySensesHeroes` 0x40000000.
+- `InfiniteBlock` is tested in two places only: `+0x9156BE` (set: a value from the
+  difficulty, through the hero's vtable `+0x248` and `+0x819EF0`, instead of 3; likely his
+  block budget) and `+0x917B74` (for AI state `[ai + 0x208]` 1 to 12, set skips the
+  rest). Untried: setting it on an enemy, to see whether he then blocks the game's own
+  attacks every time. The player's swings are not the game's attacks, so his AI is still
+  not told one is coming; that notice is the missing piece.
+- **Wrong: `[person + 0xB8]` is not that AI object** [rec, bout 27]. Read on four enemies
+  it gave `0F0F0F0F` at `+0x218` (a fill pattern), and setting 0x800000 there changed
+  nothing. What `+0x917B30` and `+0x9156BE` get in `rcx` / `rsi` is still to be found.
+- **The game's melee hit `+0x870CE0` decides no block** [static]: it fills the request
+  (the pair-move bit through `+0x859830`; a tag hash through `+0x859030`, chosen from the
+  attacker's move table at `[rbp+0x28]+0x350` (0xE0-byte rows, the hash at `+0x68`) or,
+  for the hero's hits on a person of type 14 to 17, one of two fixed hashes by
+  `+0x8E8330(…, 0x103)`) and tail-calls the submit `+0x846670`. So an enemy's block is
+  decided after the submit, on the way to the damage step, which the mod's own hits also
+  take. Next: in the damage step, the branch that turns a hit on a guarding enemy into his
+  block (no record reaches `+0x694080` then).
+- The behaviour-tree nodes in the exe include `CMeleeBehaviorNode`, `CDodgeBehaviorNode`
+  and `CReactToDangerBehaviorNode`; their data names include
+  `DisableAttacksWhileBlockingAttack`, `SuppressRestoreBlock` and
+  `WaitForNonBlockableAbility` (next to `InfiniteBlock`).
+- **Tag `0x0027FF8070A4ED1C`** is asked of the hit (`+0x84E060(hit, tag)`, "has this tag")
+  just before the guard-break branch (`+0x85498F`; the answer goes to r13), and also at
+  `+0x84E522`, `+0x8520A1`, `+0x853B07` (in a tag list walk), `+0x851F36` and
+  `+0xB5E08E` [static]. None of them adds it, so it most likely comes in with the
+  attacker's move (the tag the melee hit copies from his move table). Its meaning is not
+  known: a "blockable" or "light/heavy" kind of attack is the guess. A hit of the mod's
+  with and without it would tell.
+- **Tried, bout 29 (`hit_tag.txt`)** [rec]: with `0x0027FF8070A4ED1C` added through
+  `+0x859030(request, hash)`, all 26 VR hits arrived with flags `11C01000` instead of
+  `11C01041`: the health and block amounts (flags 1 and 0x40) were dropped and no health
+  was lost (one slow hit lost 1.88). The enemies played no block or recoil; they went on
+  attacking. So the tag makes the damage step drop a hit's damage, but does not make the
+  enemy guard: it belongs to the outcome (a "no damage" mark, perhaps what a real block
+  leaves), not to what starts his guard. The switch is kept for trying other hashes.
+  It also took the enemies' aggression: 2 attacks on Jin in 37 s of fighting, against 16
+  in 110 s in bout 28 (same waves). Each tagged hit seems to count as a block of his, and
+  `DisableAttacksWhileBlockingAttack` would then keep him from attacking while he is hit
+  often. Leave `hit_tag.txt` off outside experiments.
+- The only code that reads a move (`+0x678`) near the hero global is the melee hit itself
+  (`+0x870D63`, `+0x870E11`); the AI's "Jin is attacking me" check reads something else.
+- **Not the AI: `+0x919F20(object, state)`** [rec, bout 30 `state_log.txt`]: the switch
+  next to the `InfiniteBlock` tests steps its objects (vtable `+0x1205508`) through states
+  0 to 43 in order while the game loads, twice, and never during the fight; the objects
+  point at no person. So `+0x9156BE` / `+0x917B74` test those flags on a loading or setup
+  object, not on an enemy's fighting brain.
+- **The hit-reaction flags** (names by `+0x82B3A0`): 0x1 Flinch, 0x2 Stumble, 0x4 Trip,
+  0x8 ForceDismount, 0x10 FallDownDead, 0x20 ExpireDead, 0x40 Drown, 0x80 Poison,
+  0x100 FleeInFear, 0x200 Bump, 0x400 Corrode, 0x800 BreakSource, 0x1000 BreakTarget,
+  0x2000 Blocked, 0x4000 MeleeReact, 0x8000 StunBasedOnDHp, 0x10000 HitByDart,
+  0x20000 ThrowingDagger, 0x40000 AwareOfAttacker, 0x80000 IgnoreAp, 0x100000 Ignite,
+  0x200000 HeadShot, 0x400000 CaltropSlow, 0x800000 DebuffStagger, 0x1000000
+  DebuffKnockDown, 0x2000000 DebuffCripple, 0x4000000 DebuffBleed. Code in the damage
+  step tests them at `[reg+0x90]` of a request (`+0x84C3D3`, `+0x84D85E`, `+0x851236`).
+  The hit record's flags at `+0x90` that the hit log prints do not fit these names, so it
+  is likely another field. `Blocked` and `AwareOfAttacker` on the mod's request are the
+  next thing to try.
+- **Setters on the hit** [static]: `+0x85A460(hit, at, dir)` sets `Blocked` (0x2000 at
+  `+0x90`) and keeps the point and direction at `+0xE0` / `+0xF0`; `+0x84D830(hit, …)`
+  sets `AwareOfAttacker` (0x40000) when the attacker has `+0x478`. The only caller that
+  makes blocked hits is `+0x6A36A0` (takes a pooled hit, marks it, submits it), from
+  `+0x8E3DB1`, `+0x8FBCE6`, `+0xB5766F` and a script thunk `+0xCF1390`.
+- **The reaction tags of the game's melee hits** [rec, bout 31 `melee_tags.txt`, hook at
+  `+0x870FC8`]: Jin's own (game-played) hits on enemies carried `5DB6B12AB2F714B7`,
+  `C7FDC45E012CDBF6`, `AD48C77554ED3D0A`, `1EA08C9B5E44C7E2` (and the close
+  `1EA08C9B5E54807F`), `C8D6EB1AA168D518`, `71813EC705B6FFA7` (at the end of a
+  finisher); each with its own row key (a hashed move). Enemies' hits on Jin carried
+  none (-1); enemy-on-animal hits had theirs. Next: one of Jin's on the mod's hits, by
+  `hit_tag.txt`.
+- **Tried, bout 32**: `hit_tag.txt` = `1EA08C9B5E44C7E2` (one of Jin's): the hits were
+  unchanged (flags `11C01041`, damage taken); no guard pose, no new reaction. The block
+  points the owner saw go down are the mod's own guard wear (`SetBlock`). So a move's
+  reaction tag alone does not make the enemy guard either. More of Jin's tags seen:
+  `A31F02AE690C90BD`, `093811C4E4F84788`, `10B26DFD165E9647`.
+- **Next lead: the animation side.** The owner wants the guard *state* shown. The names
+  `BlockNone` / `BlockLight` / `BlockHeavy` / `BlockBoth` (181-184 in the slice parsed at
+  `+0x8182F7`) look like the values of an animation-graph variable; setting it on the
+  enemy may show his guard pose whatever his AI thinks. To find: where a person's graph
+  keeps that variable, and what writes it.
+- **Not that either** [rec, bout 33]: `+0x8E8330(enemy, 0..0x116)` returned no tag at all
+  for the enemies fought (it walks `[person+0xB8]` and component 13), so their guard is not
+  read there.
+- **Spearmen raise the game's own guard** [owner, bout 33], but a swing it stopped was no
+  hit, so they did not react. A hit with no damage and the blocked tag `0x0027FF8070A4ED1C`
+  on such a swing plays his **staggering hit** [owner, bout 34], not a guard, and makes
+  enemies more passive. Kept for strong two-hand swings (2500 cm/s). Still wanted: the
+  hook that plays his block (the guard reaction) on an ordinary stopped swing.
+- **Where the game's block is decided** [rec, bouts 35-36, gamepad attacks on a big
+  swordsman and spearmen, blocked and deflected]: a blocked or deflected attack makes no
+  record at the damage step `+0x694080`, and `+0x6A36A0` (the blocked-hit maker) is never
+  called. Landed gamepad hits came as flags `03C00041` or `19C00841` (heavy armour), -63.
+  The melee hit `+0x870CE0` ends in `+0x846670`, which only posts event 0x13 to the
+  attacker's component (`+0x7E05F0(component, 0x13, 1, 2, &hit)`); so the guard check is in
+  a listener of that event, between the melee hit and the damage step. Next: find the
+  listeners of event 0x13 (the dispatcher `+0x7E05F0`, and `+0x7E0240(component, id)` that
+  asks whether one exists), and in them the test of the target's guard.
+- **The hit event goes to script** [static]: `+0x7E05F0(component, id, …)` looks the event
+  up in a table of 0x18-byte rows at `+0x17EDB60` (event 0x13: hash `AEC0D3FA174063B5`;
+  0x14 `AEC0D3FA183CDA4D`) and finds its handler by hash in the component's script context
+  (`[component+0x20]`, `+0x843D40`). So what a hit becomes (block, deflect, reaction) is
+  chosen by game script, through natives such as `COMBAT_REACT_KIND`, `IMPACT_ANIMATION`,
+  `REVERSEK_FROM_BLOCK`, `TRY_ADD_STANDARD_REACTION_FLAVORS`, `FORCE_UNBLOCKABLE_ATTACKS`.
+- **But Jin's gamepad attacks do not pass `+0x870CE0`** [rec, bout 38]: 28 X presses, the
+  hook at `+0x870FC8` saw none of Jin's (only an enemy's hit on Jin); in bouts 31 and 35 it
+  saw some of Jin's, so that door serves only some of his hits. His ordinary attacks reach
+  the target another way, still to be found.
+- **The route of every melee hit** [rec, bouts 39-40, the stack at the damage step, the
+  same for the game's gamepad hits and the mod's]: the frame update `+0x59E000` →
+  `+0x85AE40` takes the queued requests → `+0x8504D0(request, seen)` makes a hit record
+  (`+0x84B1A0`), calls the weapon's callbacks, and `+0x85A4F0(record)` → `+0x846700` fires
+  event 0x15 into the script (`+0x7E05F0`, the VM `+0x7118DB` … `+0x7126C0`) → script natives
+  (`+0xAC0230`, `+0x9AAE00`, `+0xAC0440`) → `+0x85A4F0` again → `+0x85A770` → the damage
+  step. The mod's submit `+0x85A5D0` copies its request into a pooled one (vtable
+  `+0x11F3B40`) and queues it on `+0x1F3E010`: the same route. So the script sees the
+  mod's hits too and chooses "hit"; what makes it choose "block" is in the request.
+  `contact:` lines (melee_tags.txt) dump Jin's requests at `+0x8504D0` to compare.
+- **The game's attacks against the mod's hits at `+0x8504D0`** [rec, bout 41, 24 dumps of
+  the queued request, vtable `+0x11F3B40`, the mod's request from `+0x30`]: the game's carry
+  id -1 (`+0x34`), byte `+0x3C` 1, **`+0x40` = 9** (the "pair move 9" the hit log prints on
+  attacks Jin blocked), amount 0 at `+0xE0` (the script works it out) and 2 at `+0xF8`; the
+  mod's carry an id, `+0x3C` 0, `+0x40` 0, its amount (25) and 3. `+0x70`/`+0x80` hold a
+  move key in both. First try: `hit_kind.txt` writes 9 at request `+0x10`.
+  Bout 42 with 9: no change the owner could see (guard sparks, enemies did not sense the
+  attack); not verified that the 9 arrived (the contact probe logged none of the mod's).
+- **Exact routes** [rec, bout 43, unwound with the unwind tables]: the game's gamepad hits
+  and the mod's hits take the SAME route: `+0x59E670` (frame update) → `+0x85AE40` (queue,
+  ret `+0x85B024`) → `+0x8504D0` (ret `+0x850677`) → `+0x85A4F0` (ret `+0x85A524`) →
+  `+0x85A770` (ret `+0x85A9A9`) → `+0x694080`; and both fire event 0x15 (`+0x846700`) into
+  the script. (The bout 39-42 routes through the script VM were stale stack.) `+0x85A4F0`
+  delivers only when the record has flags (`& 0x9FFFFFFF`), and the game's blocked attacks
+  never reach `+0x694080`: so the block is decided in `+0x850880(global, request, record)`,
+  which `+0x8504D0` calls to fill the record, or in the weapon callbacks after it.
+- Next: who calls the parser at `+0x8182F7` and where the result is kept on a person
+  (likely a bit set of these tags, so bits 181 to 184), and the code at `+0x830957`
+  (`InfiniteBlock`).
+
+## Enemies who attack (2026-12-02)
+
+All [static], from the pinned exe; nothing here has been seen in the game yet. Used by
+`more_attackers.txt` (`src/game/MoreAttackers.h`).
+
+The encounter director (`CEncounterDirector`, `wave.cpp`) runs one wave at a time
+(`[director+0x448]`, vtable `+0x30` = its kind: 0 melee, 1 melee tag team, 2 arrows, 3
+grenades, ...). The script picks the waves (`SET_MELEE_ATTACK_WAVE`, ...); the native code
+chooses the attackers and keeps the limits.
+
+- **Melee budget.** `+0xAE8AC0` scores every group of 1 to 4 candidates (`mov ebx,4` at
+  `+0xAEC53D`: the group holds 4 pointers, so 4 is the most). A group of 2 or more is refused
+  when its cost is more than `budget[min(members,10)]` (`+0xAE8E01`, `comiss xmm6,xmm11; ja`).
+  The budget table is `+0x1222760` (11 floats, 5 5 5 5 6 6 7 7 8 8 9) when the target's
+  pawn type is 15 (Jin, inferred), else `+0x12227F0` (5 x 11). Read at `+0xAE8D22` and by the
+  cost function `+0xAEB890` (`+0xAEBB7A`), which reads only the rows after it (`+0x2C`:
+  2 4 6 8 by kinds, then 1 2 3 4 for swordsmen, spears and shields).
+- **Archers.** `+0xAE92E0` (CHOOSE_RANGED_ATTACKERS) takes members whose kind has flag
+  0x40 and that pass `+0xAE9F50` (CHECK_RANGED_ATTACK). Their count is
+  `min(T[difficulty], sum of distance weights)`, rounded at random; `T` is `+0x12228C0`
+  {1.5, 1.75, 2.5, 4} or `+0x12228D0` {2.5, 2.75, 3.5, 5} when `+0x51F320` is true, read at
+  `+0xAE9932` and `+0xAE994C` only. At `+0xAE99C6` (`84 C0 74 13`), when settings byte
+  `+0xA0` is on and the target is the local hero (`[+0x34C6F20]`), only one archer shoots.
+  Which menu option that byte is, is not known.
+- **Archers with melee.** `SetMeleeWave(director, list)` `+0xAF2B00` ends the current wave
+  and starts a melee wave: the list gets role 0, everyone else role 2 (wait).
+  `SetArrowWave(director, archers, melee)` `+0xAF1AD0` starts an arrow wave in which the
+  archers get role `[wave+0x6D4]` (3, shooting) and the melee list role 0, then copies the
+  melee list to `director+0x4E0` (`+0xCD14E0`). It refuses the lists if they share an actor
+  (`+0xAEB440`). The game makes that mixed wave itself after a retreat (`+0xAF5210`).
+  The lists passed in are only read: the waves copy them with references. A list is
+  `{data, count}`; the growable one is 0x30 bytes (`+0x14` capacity, `+0x18` 0x7FFFFFFF,
+  `+0x20` allocator). The chooser and `+0xAE78A0` grow the out list only past its capacity
+  (`+0xAE9336`, `+0xAE78E8`, `+0xAE7C34`), so the mod passes one with room for 64 and
+  never lets the game reallocate it.
+- The script's `SET_MELEE_ATTACK_WAVE` thunk `+0xCF56F0` calls `+0xAF2B00` from
+  `+0xCF5711` and `+0xCF5729` (returns `+0xCF5716`, `+0xCF572E`). The game's own callers are
+  `+0xAF4311` (an attack request) and `+0xAF603B`; the mod leaves those alone.
+- Director: `+0x38` target, `+0x430`/`+0x438` members (stride 0x90, `[m+0x10]` role),
+  `+0xAB0` pending request kind, `+0xD08` trainer (-1 for none).
+
+What `more_attackers.txt` does: adds to the budget and archer tables, makes the `je` at
+`+0xAE99C8` a `jmp` (`EB`), and turns a script melee wave against Jin (no request, no
+trainer, 1 to 4 melee, at most 64 members) into `SetArrowWave` with the archers that
+`+0xAE92E0` chooses, less any melee attacker. The same director's next melee wave within
+2 s is left a melee wave, in case the script asks again when it finds an arrow wave.
+
+Not known: whether the script then keeps an arrow wave as long as a melee wave, and
+whether it asks for melee again at once. The log has a line for each mixed wave.
+
+### Archers in the melee slots (2026-12-02, after bouts 11 to 13)
+
+[static], with the logs as evidence. Bout 13 (`more_attackers.txt` "20 4 1") had every
+mixed wave with **one** melee attacker of 4 or 5 members ("2 archer(s) shoot while 1
+attack (of 5)"), and bout 11 ("3 2 1") two or three. Why:
+
+- The melee chooser `+0xAE8AC0` takes the kind of the wave now running (the newest in
+  the director's ring of 16: `+0x450` index, `+0x454` count, `+0x458` waves; pushed at
+  `+0xCCFB3E`) and picks a rule with the byte table `+0xAE9078` (read at `+0xAE8B5C`,
+  jump table `+0xAE906C`): rule 1 for a melee wave (kind 0) and a dog attack (17), 0 for
+  arrows (2) and most others, -1 for the rest. Bytes: `00 02 01 02 01 01 02 01 01 01 02 01
+  02 01 02 02 02 00`, 0 = rule 1, 1 = rule 0, 2 = rule -1.
+- A group's score `+0xAEB5A0`, lower is better, is: how far its cost is from the budget
+  (curve `.data +0x18090C8`: 0 within 2, 3 at 5 or more), how near its nearest member is
+  (`+0x18090B8`, 0 to 1 from 4 to 10 m), and, by rule (`+0xAEB7C7`), its size (rule 0
+  `+0x1222710` 0, 0.5, 1, 1.5 by 0..3+ members; rule 1 `+0x1222740` 0, -0.5, -1, -2), the
+  members who attacked in the last wave (`dir+0x4E0`; rule 0 `+0x1222700` 0 to -1.5, kept;
+  rule 1 `+0x1222730` 0 to 2, new faces), and a third count (`+0x1222720`/`+0x1222750`).
+  A group better by 1 or more always wins (`.data +0x18090F8`), closer ones by chance.
+- Under rule 0 the chooser may also simply give the last wave's attackers again
+  (`+0xAE8EA6..+0xAE8F61`).
+- So while an arrow wave runs, the next melee wave is chosen by rule 0: small groups, the
+  same attacker again. The mod's mixed waves are arrow waves, so every wave after the first
+  was. With the budget raised by 20, every group is far from it (3 for all), and the size
+  term alone makes one attacker the best: "20" gave the fewest attackers. With +3 the
+  budget is near the cost of 3 or 4 swordsmen (6), so bigger groups still won.
+- The script's own arrow waves (`SET_ARROW_ATTACK_WAVE`, thunk `+0xCE7B50`, calls
+  `+0xAF1AD0` from `+0xCE7BA9` and `+0xCE7BC4`, returns `+0xCE7BAE`, `+0xCE7BC9`) may pass
+  no melee list: then every melee enemy gets role 2 (wait) while the archers shoot.
+- Archers are never melee candidates: the chooser takes members whose kind has flag 0x20
+  (or 0x100 with its bool) (`+0xAEBE10`, flags `.data +0x180CE10`); archers are 0x4000249.
+
+What the fourth number of `more_attackers.txt` (on by default) does: the arrow wave's byte
+`+0xAE907A` becomes 0 (rule 1, as a melee wave), written with `VirtualProtect` and given
+back when it is off; and a script arrow wave with no melee list gets the attackers that
+`ChooseMelee(dir, true, -1, -1, out)` picks (as `CHOOSE_ATTACKERS_FROM_WAVEK(0)` does,
+`+0xAEEF49`), less any archer. The out list has room for 64, and the chooser grows it only
+below 4 (`+0xAE8AFF`) or past its capacity (`+0xA3FADF`).
+
+### The melee wave, and why surrounded enemies wait (2026-12-02, after bouts 17 to 19)
+
+[static], with the logs as evidence. Bouts 17 and 18 had every mixed wave with one melee
+attacker of 2 or 3 members, about every 3.1 s; in bout 19 (no archers) the parry lines
+show one enemy attacking for 14 s, then another, never two at once.
+
+- A melee wave (vtable `+0x1294FA0`, made by `+0xCC36F0`, set up by `+0xCC8780` from
+  `SetMeleeWave`) gives role 0 to its list and role 2 (wait) to every other member
+  (`+0xCD0DA0`, slot `+0x80`: the list is copied to `wave+0x718`, a list that grows, and to
+  `director+0x4E0` by `+0xAF2C90`, which grows too). Only the list attacks. So a list of
+  one is one attacker, however many stand round Jin.
+- It is done (slot `+0x50`, `+0xCC6ED0`) when: 4 s pass with no attack, 10 s after the
+  first attack, 5 s after the last (`wave+0x6D8/+0x6DC/+0x6E0` from `.rdata +0x1222208`
+  {0, 1, 4, 10, 5}; `+0x1222230` {0, 1, 3, 3, 3} while a request is pending; the times of
+  the first and last attack `+0x738`/`+0x73C` are set by slot `+0x88`, `+0xCC9100`, which
+  also counts attacks in `+0x730`); or when `+0x730` reaches `+0x6F8` (`+0xCC70D6`); or
+  when the target's health share `[target+0x1974]/[+0x1970]` is under `+0x6FC[min(+0x734,
+  2)]` (a mercy rule on the easier tables).
+- `+0x6F8..+0x717` comes every update (`+0xCD04B9` calls `+0xCD3120`) from a table by
+  difficulty: pointers `+0x1808C60` (or its second half, `+0x1808CA0`, by a flag tested
+  before `+0xAF2BB6`), read only at `+0xAF2BC4`, each to 3 records of 0x24 bytes (`+0x1808140`, 0x70
+  apart) keyed 2, 3 and 5 by a number from `+0xAE7230`, interpolated by `+0xCC2660`. The
+  most attacks (the int at +4): 3 4 6, 3 6 9, 4 6 9, 5 7 9, 3 4 6, 3 6 9, 6 8 10, 7 9 12.
+  With one attacker that is 3 to 6 of his attacks, then everyone waits for the script's
+  next wave. `+0xCD3204` uses another table (`+0x197B670`) in a case not understood.
+- The chooser's candidates: `+0xAE9DB0(dir, most, others, trainer, out)` (called with 8
+  at `+0xAE8C15`) takes up to `most` members of melee kinds through `+0xAEBE10`, sorted by
+  distance (`+0xAEC32B`), then cuts the list where a member is farther than the curves
+  `.data +0x18090D8` of the nearest two allow (5 m nearest: 10 m; 30 m: 50 m). Its out list
+  grows only past its capacity (`+0xAEBE71`, `+0xAEC366`, `+0xAE9EF4`).
+- Each systemic group seems to have its own director (2 or 3 members in the bouts), so
+  being surrounded by several groups is several directors with a wave each. Whether
+  anything limits attackers across directors is not known.
+
+What the fifth and sixth numbers of `more_attackers.txt` do: a melee wave against Jin (no
+request, no trainer) from the script or the game that has 1 to N-1 attackers gets the
+nearest others from `+0xAE9DB0(dir, 16, true, -1, out)` up to N (default 6, at most 16;
+0 or 1: only logged). A script arrow wave's melee attackers are topped up the same way. An
+empty melee wave is left empty and logged. The most attacks in the 24 records are
+multiplied by the sixth number (default 2, 1 to 5), written with `VirtualProtect` after
+checking every record, its pointer and both users, and given back when the file goes.
+
+## Arrows in flight (2026-12-02)
+
+All [static], from the pinned exe; nothing here has been seen in the game yet. Used by
+`arrow_deflect.txt` (`src/game/ArrowDeflect.cpp`), which only reads them.
+
+- **The classes.** A table of class names at `.data +0x17A82E0` (from `CBasic`) gives
+  `CAmmo`, `CBomb`, `CMissile`, `CGrenade` and `CBullet` the ids 0x1D to 0x21 that their
+  vtables' `+0x20` return (`mov eax, id; ret`). The class registration (`+0x3F040`)
+  pairs each id with its allocator: `CAmmo` vtable `+0x12624B8` (constructor `+0xBA8780`),
+  `CBullet` `+0x1262760` (`+0xBA8A20`, 0x810 bytes, from `CAmmo`), `CBomb` `+0x1262DF8`
+  (`+0xBAE570`, 0xBA0, from `CAmmo`), `CGrenade` `+0x12630B0` (`+0xBAE7D0`, 0xC30, from
+  `CBomb`) and `CMissile` `+0x128C3C8` (`+0xC49FF0`, 0xC80, from `CBomb`). Any of them can
+  be an arrow; which one the archers' arrows are is not known (the log names it).
+- **Spawned and launched.** A spawn (`+0xBACB80`, a debug spawner, shows the order) makes
+  the object, sets `+0x640`, its launch parameters (vtable `+0x178`) and then launches it
+  (vtable `+0x228`: `+0xBA9780` for all of them, called at the end of each class's own).
+  Launching sets the byte `+0x678` and stores the place at `+0x630`.
+- **Aimed at a target.** `+0xBA9640(ammo, target)`, which the script's thunk `+0xCF30B0`
+  calls, solves the flight to the target with `+0x8726F0` and stores the target at `+0x670`
+  (vtable `+0x220`, `+0xBAC160`, ref-counted), the arrival at `+0x730` and the aim point at
+  `+0x720`, then launches. `CBullet` and `CBomb` launches do the same with their own target.
+- **In flight.** The tick (vtable `+0x1B8`, `+0xBAC4C0`): while `+0x678` is set, an ammo
+  with a target, before its arrival (`+0x730` > the clock), is steered each frame to where
+  the target will be then (`+0x884FD0`), at most `+0x738` cm from the aim point (unless
+  `+0x73C`), so it lands on time. Otherwise it flies by its velocity `+0x370` (cm/s), slowed
+  by `+0x740` and `+0x744`. `CMissile`'s tick `+0xC4AB20` has three more ways (`+0xBB8`).
+- **The clock.** `[+0x1489DF4]` is an int of 1/1440 s (the tick multiplies by
+  `+0x1114000` = 1/1440); `[+0x1489DF8]` is the frame's time, `[+0x1489E00]` the time
+  scale (`SlowMotion.h`).
+- **Where.** `GetPosition` `+0x93BBF0`: `+0x120` when `[+0x38]` is 0 or the byte `+0xF4`
+  is 0 (not attached); otherwise through the parent's joints.
+- **What it hit.** The hit `+0xBAD010` (from vtable `+0x210`: `+0xBACAB0`, `+0xBB2060`)
+  stores what it stuck in at `+0x5A0` (`+0xBAB230`). Arrows on Jin are its third way to
+  hit, with no id (see "There are two ways to hit").
+- **Finding them.** The game's update lists at `+0x1EDDAB8`, `{entries, count}` every
+  0x18 bytes. Every ammo adds its entry `+0x590` to list `[+0x59C]` (0, set by the
+  constructor) at slot `[+0x598]` when it spawns (vtable `+0x120`, `+0xBAAC80`), and clears
+  the slot and sets it to -1 when it goes (vtable `+0x128`, `+0xBAB0A0` and the others).
+  The entry's vtable is the class's (`+0x1262748`, `+0x1262A10`, `+0x1263098`,
+  `+0x1263350`, `+0x128C668`), and its first function the per-frame call (`+0xBAB410`,
+  `+0xBB0870`, `+0xBB0BE0`). The mod walks list 0: the new entries at its end each frame,
+  and 2048 more round and round, and keeps up to 32 ammo whose entry and vtable match.
+- Not known: the shooter. `+0x5A0` is not it (it is what it hit).
+- **Jin's own launch** (`+0x873070`, after bout 21). The new arrow starts at `+0x640`,
+  which in bout 21 was the bow object's place (joint 639) to the centimetre, 7 cm from the
+  left controller. The mod's two hooks there (`ArrowTurn`, `ArrowLaunch`) give it the
+  direction; `vr_bow.txt`'s 7th number at 2 then moves it, on the next image, onto the line
+  through the left index knuckle (`+0x120`, and `+0x630`/`+0x640` by as much), and the log
+  reads `+0x120`, `+0x630`, `+0x640` and `+0x370` then and 120 ms later.
+
+## The HUD maps (2026-12-02, after bout 21)
+
+All [static], from the pinned exe. Used by `vr_bow.txt`'s 8th number
+(`src/game/CameraProbe.cpp`, `HideReticle`) to hide the bow's aiming reticle, which sits in
+the middle of the flat view and has nothing to do with where the arrow goes in VR.
+
+- **The names.** `+0x8320C0` names a HUD map from a table at `.data +0x17A6640` that
+  starts with "OverlayTitleE3". 2 is "ArrowHudSelect", 3 "BowHudSelect", 11 "HitMarker",
+  16 "Reticle", 17 "ReticleBow" and 20 "ThrowAimArc".
+- **The maps.** `+0x99A110` returns map `edx` (0 to 0x57) from an array of 0x58 pointers
+  at `+0x347AAF8` (`cmp edx, 57h; ja; movsxd; lea rcx, [maps]; mov rax, [rcx+rax*8]`);
+  `+0x659550` sets one. The maps' classes have the ids 0x2E to 0x30 (vtable `+0x20`).
+- **Shown and hidden.** `+0x6F7C80(map)` shows a map if its byte `+0x75E` is 0: it sets
+  it, calls vtable `+0x220` and starts the fade-in `+0x76C`. `+0x6F7FD0` and `+0x8C1DC0`
+  also set it. `+0x6F9120(map)` hides one whose `+0x75E` is 1: it clears it, calls vtable
+  `+0x228` and starts the fade-out `+0x770`. 57 places call the first and 75 the second.
+  The byte `+0x75F` is read by the options menu (`+0x538E26`); not known what it is.
+- The mod calls `+0x6F9120` from the camera's thread, as it does the game's rays. Not
+  known yet: whether the game opens the reticle again each image while the bow is up (the
+  log counts the hides), and whether the hide's fade shows.
+- Not useful: the script names "SwitchReticle", "EnableReticleContext" and the script
+  variable "VEC_AIM_RETICLE" (registered at `+0x25CB3C`).
+
+## Arrows, darts and bombs in the inventory (2026-12-02)
+
+All [static], from the pinned exe; not seen in the game yet. Used by `infinite_arrows.txt`
+(`src/game/InfiniteArrows.h`, hooks in `CameraProbe.cpp`).
+
+- **Jin's ammo is craft items.** The craft item kinds (CIK) are an enum of 48 names at
+  `.data +0x17AB380` (the parser `+0x8176E0` walks `+0x17AB380..+0x17AB500`): 0
+  `ArrowNormal`, 1 `ArrowFire`, 2 `ArrowHeavy`, 3 `ArrowPiercing`, 4 `ArrowExplosive`, 5
+  `ArrowSpirit`, 6 to 9 the darts, 10 to 18 the bombs, kunai (`AmmoThrowingDagger`, 15) and
+  `AmmoFireBlade`, then the ingredients. The code treats the first 0x13 (19) as ammo: only
+  they spill over to the horse (`kind < 0x13` in `+0x8E2250` and `+0x8E37B0`), which is
+  Iki's "arrows over the most go to the horse".
+- **The counts.** In the inventory at `+0x1CE05A0`: one of three banks (`+0xC50`, or
+  `+0x4AE0` / `+0x2F40` when `+0x59A810` / `+0x59A800` of `+0x1EBD2C0` say so;
+  `+0x523D00(+0x1CE05C8)` returns the bank), Jin's count at bank `+8 + kind*4`, the horse's at bank
+  `+0x114 + kind*4`. The most he carries is the hero's `+0x40D8 + kind*4`; the horse's
+  share is that times the float `+0x45B8`, when the byte `+0x4258` is set.
+- **The setters.** `+0x52CAF0(inventory, kind, count, reason, flag)` writes Jin's count and
+  `+0x52CC80` the horse's, the same way: read the old count (`+0x52CB4D`, `+0x52CCDD`), keep
+  it at `[rsp+0x80]`, and if the new one (esi) differs, write it and post a change
+  (`+0x511210`, id 0x7B for Jin's). The reason is a 64-bit hash. Only three places call each: the adjust
+  `+0x8E2250`, the refill `+0x8E9120` and a script setter (`+0x8F6B00`, `+0x8F6B20`). The
+  bank offsets appear nowhere else in code that writes (searched for `0xC50`, `0x2F40`,
+  `0x4AE0` and their `+8` forms; the others are loads, save copies and a fill to the most).
+- **The adjust** `+0x8E2250(hero, kind, delta, reason, flag, spill)`: a negative delta with
+  `spill` set and the horse unlocked takes from the horse first, then from Jin (never below
+  0); a positive one fills Jin up to his most and spills the rest. Its calls: rewards
+  (`+0x6CC97D`, `+0x6D565B`), purchases (`+0x8DA358`, `+0x8DA45A`), loot (`+0xAA788B`) and
+  the script's `ADJUST_CRAFT_ITEM_COUNT` (`+0xCF803D`).
+- **The refill** `+0x8E9120` moves the horse's ammo back to Jin, up to his most, for all 48
+  kinds, with the reason `0x5A68BD323ED7BB27`.
+- **The script's craft item functions** (`CRAFT_ITEM_COUNT_CUR`, `_MAX`, `ADJUST_`, `SET_`,
+  registered in `+0xE7060`): the function stored with each name belongs to the next name,
+  the same shift by one as the systemic properties: `_MAX` is `+0xCEA7A0` (`+0x8E37B0`, the
+  hero's `+0x40D8`), `ADJUST_` `+0xCF8000` (`+0x8E2250`), `SET_` `+0xCEAC70` (`+0x8F6B00`
+  -> `+0x52CAF0`), `SET_CRAFT_ITEM_OVERFLOW_COUNT` `+0xCF86B0` (-> `+0x52CC80`).
+- **The shot.** No native code spends an arrow: the bow's launch (`+0x873070`) is only
+  reached from the script function at `+0xCE9400`, stored with `AIM_AT_TARGET`, so by the
+  shift `FIRE_AMMO(launcher, ammo, target)`, and nothing near it touches the counts. So the shot's spend is most likely the game's scripts calling `ADJUST_` or `SET_`,
+  which end in the two setters. Not confirmed: the reason hash a shot passes, and whether
+  the perk stat `RangedNotConsumeChance` (stat 148 of the enum at `.data +0x17B05E0`) is
+  rolled there too.
+- `INFINITE_ARROWS` (`+0x126DF48`) is not Jin's: it is a byte property of the hwacha class
+  (with `ARROW_AMMO_FACTORY`, `PRELOAD_ARROWS`, `OPERATOR`, `AMMO_CAPACITY`): `+0x5E1` by the
+  shift (`+0x5E2` is stored with it; `+0xBB7755` reads that one).
+- **The mod's hooks** (`infinite_arrows.txt`): `+0x52CB51` and `+0x52CCE4`, the store of the
+  old count, where rbp is the kind, ecx the old count, esi the new one and the reason at
+  `[rsp+0x98]` (the 4th argument's home). While on, a lower count of an arrow (or of any
+  ammo, with "all") is made the old one, so `cmp esi, ecx` finds them equal and nothing is
+  written. The refill's reason is let through on the horse's side. Each hook checks the
+  bytes from the `lea` before it through the `cmp`.
+
+## Open-world spawns (2026-12-02)
+
+All [static]; not seen in the game yet. Used by `more_enemies.txt`
+(`src/game/MoreEnemies.h`).
+
+The wandering groups and ambushes are the systemic manager's (`CSystemicManager`, vtable
+`+0x12132F8`, made by `+0x9F2C90`). Its instance is `[+0x34DA090]`, set at `+0x9F8D61` and
+cleared at `+0x9F9383`. Every limit comes from the game's data scripts, through these
+script properties (the descriptor shift by one of the token registrar applies; the types
+fit):
+
+| Property | Field | Default | Read |
+|---|---|---|---|
+| SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD | `+0x1D0` int | 0x7FFFFFFF | `+0x9FA149`: no new systemic while the pawn count is at least it |
+| UNSPAWN_SYSTEMICS_NPC_THRESHOLD | `+0x1D4` int | 0x7FFFFFFF | `+0x9FEEDA`: idle systemics are taken away while the count is at least it |
+| SYSTEMIC_MIN_SPACING | `+0x1D8` float | 0 | `+0x9F56AE`, the larger of it and the pool's `+0x2C` |
+| SCRAM_MIN_DISTANCE | `+0x1DC` float | 0 | `+0x9FBE80`, `+0x9FED9C` |
+
+- The pawn count is the int at `+0x33B4948`. Only `+0x6983C1` adds to it and only
+  `+0x69883F` takes from it; `+0x6983B0` is slot 12 of the person, pawn and horse vtables,
+  so it very likely counts every spawned pawn, villagers and horses too (inferred).
+- Pools (ADD_POOL): `manager+0x198`, count `+0x1A0`, stride 0x10D0. In a pool: `+0x10` and
+  `+0x14` the shortest and longest cooldown in seconds (at least 0.1, `+0x9F3DC8`), `+0x20`
+  kind, `+0x28` how many may live at once (do not raise it later: the pool's slots are made
+  for that many), `+0x2C` spacing, `+0x1068` how many live, `+0x10C0` the clock time when it
+  may spawn again (-14400 at first).
+- The pool's constructor `+0x9F1B80` (only caller: ADD_POOL, `+0x9F3E78`, with r9d = the
+  count) keeps r9d in `+0x28` (`+0x9F1C14`) and makes that many slots, 0x50 bytes each, at
+  `+0x1048` (count `+0x1050`, capacity `+0x105C`; `+0x9F1CB0..+0x9F1D4C`); "no limit"
+  (0x7FFFFFFF) makes none. The copy constructor (`+0x9F1950`) copies the count and the
+  slots together. The only other read of `+0x28` is the room check `+0x9FE576`. So the
+  count can be raised in the constructor, before the slots are made.
+- The manager's own state (`+0x230`, set by `+0x9FC8F0`, run by `+0x9FE4A0`): 2 wait for a
+  pool (`+0x234`), 3 the pool's cooldown is set (`+0x9FCFB2`, so the cooldown hook runs on
+  every try, spawned or not), then it gives up (back to 1, 2) when the pool is full
+  (`+0x9FE576`) or the place is masked (`pool+0x38` against flags of objects near the
+  hero, `+0x9FE598..+0x9FE646`), else 4 or 5 (stream the group, `+0x9FD038`), then 6
+  (spawn, `+0x9FA780`).
+- The picker `+0x9F82F0` goes round the pools and skips one whose time has not come
+  (`+0x9F834D`). When a pool spawns, `+0x9FCFB2..+0x9FD021` sets
+  `pool+0x10C0 = clock + random(lo..hi) * 1440 + 0.5` (the clock `+0x1489DF4` counts 1440 a
+  second; the random float is `+0x76C240(pool+0x10)`), then calls `+0x9FDA30`.
+- The tick `+0x9F9A30` runs `+0x9FE250` (requests at `manager+0x248`), then `+0x9F4410`,
+  `+0x9FA780` (try to spawn) and `+0x9F9B30` (pick a place; the pawn threshold check).
+
+What `more_enemies.txt` does, with mid hooks and no writes to memory:
+`+0x9FD021` (`mov [rsi+0x10C0],eax`) shortens the wait in eax (from the clock in ebx) by
+the first number, but never under half a second; `+0x9FA14F` and `+0x9FEEE1`
+(`cmp [pawn count],eax`) multiply both thresholds by the second number, leaving "no
+limit" alone; `+0x9F1B96` (`mov ebx,r8d` in the pool's constructor) multiplies r9d, how
+many groups of the new pool may live at once, by the third (at most 32; 0 and "no limit"
+stay).
+
+From bouts 11 to 13 ("4 2"): the thresholds are 30 (new systemics) and 40 (unspawn),
+raised to 60 and 80; cooldowns are 4 to 5 s (one pool 0.1 s), shortened to about 1.1 s;
+the cooldown hook ran about 14 times a second (every try, see the states above), yet the
+pawn count stayed at 42 to 46 for minutes, with pools logged "1 of 1 live" and "2 of 2
+live". So neither the cooldowns nor the thresholds held it there. The likely cap is the
+pools' own counts (`+0x28`, 1 to 6 per pool), and the masked places; nothing else in the
+exe compares the pawn count (only the two threshold checks read `+0x33B4948`). Looked at
+and not a cap: the pawn count's add and take (`+0x6983B0`, `+0x698830`, no pool or array),
+the request queue (`manager+0x248`, `+0x9FE250`). Not looked at: the streaming of the
+groups' characters (states 4 and 5) and `+0x9FA780`'s own place search.
+
+Not known: what `pool+0x30` (150 m by default) is, and which masks `pool+0x38` holds.
+
+## Animals (2026-12-02)
+
+All [static], from the pinned exe; nothing here has been seen in the game yet, and the logs
+of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKind.h`,
+`RealHit.cpp`).
+
+- **No class of their own.** The class names at `.data +0x17A82E0` give the ids that the
+  vtables' `+0x20` return: `CStep` 0xE (14, vtable `+0x112DBC0`, getter `+0x815980`),
+  `CHero` 0xF (`+0x1202ED0`), `CHorse` 0x10 (`+0x125E700`, the shared `mov eax,0x10` at
+  `+0x465040`), `CStepSwap` 0x11 (`+0x11728D0`), `CBird` 0x12 (`+0x128A348`) and `CBoid`
+  0x1A (`+0x12879E0`). Only four things call the `CStep` constructors (`+0x689840`,
+  `+0x68B3E0`): `CStep`'s own allocator `+0x823AF0`, `CStepSwap`'s `+0x823C80` (0x4070
+  bytes), `CHero`'s `+0x8DEA80` and `CHorse`'s `+0xB76BD0`. So deer, boars, bears, wolves,
+  dogs and foxes are characters (very likely `CStep`, the people's class), told apart by
+  their archetype; horses are `CHorse`, which is a `CStep` too. `CBird` is made from
+  `+0xB487B0`, not a character: birds have no health at `+0x1974` and are not handled.
+- **The archetype** is the int at `+0x3E84`: getter `+0xBF65E0`, setter `+0x69DD50`
+  (which compares it with 0x4A, Shaman). Its 82 names are the table at `+0x17B5430`, which
+  `+0x817A80` reads to turn a name into a number; `+0xB60AE0` takes it up to 0x51 and gives
+  its data, kept at `+0x3FE8`. Code compares it with 4 (Dog, `+0x87FDED`, `+0x94E286`), 8
+  (Snake, `+0xA42435`), 0xB (Horse, `+0xA4B03F`, `+0xA6307F`) and 0xD (Samurai,
+  `+0x698407`). The numbers: 0 Skirmisher, 1 Shieldman, 2 Spearman, 3 Archer, **4 Dog,
+  5 Deer, 6 Bear**, 7 Khan, **8 Snake, 9 Boar**, 10 Brute, **11 Horse**, 12 Hero, 13 Samurai,
+  14 PedMale, 15 PedFemale, **16 Fox, 17 LeopardCat, 18 Monkey, 19 Ox, 20 Pheasant,
+  21 Salamander, 22 Serow, 23 Tanuki, 24 Wolf**, 25 DualSword ... **54 OniDog** ... 81
+  PirateArcher (the whole list is in `AnimalKind.h`).
+- **The game's flags of each archetype** are the u32 table at `+0x180CE10`, read by
+  `+0xB3DFC0` (also the melee chooser's "kind flags", see "Archers in the melee slots").
+  Bit 0x1 is set for every person and 0x2 for every animal, never both; the high bits sort
+  the animals: 0x08000000 Horse and Ox, 0x10000000 Dog, Wolf and OniDog, 0x20000000 Bear,
+  0x40000000 the wild ones (Deer, Snake, Boar, Fox, LeopardCat, Monkey, Pheasant,
+  Salamander, Serow, Tanuki). The mod reads the table at start and uses animals only if it
+  is as expected.
+- **Health** is the person's, `+0x1970` and `+0x1974` (the fields are `CStep`'s).
+- **The damage function** (vtable `+0x1D8`) is `+0x694080` for `CStep`, `CStepSwap`,
+  `CHero` and `CHorse` alike; `CBird`'s is `+0x58A080`, its base's. So the mod's hit request
+  reaches an animal the way it reaches an enemy. Whether the game then takes health from a
+  horse is not known.
+- **May Jin hit it:** `+0x847910` gives a target's side: 0 with no team component
+  (`+0xB8`), else 1 or 2 by whether its team is the hero's, 3 or 4 for a hero (type 15).
+  `+0x846990` reads the 6-by-6 table at `+0x11F3127`: Jin's weapon (side 4) may hit sides 0,
+  1 and 2, so any animal.
+- **Hit spheres are not needed:** the blade finds what it meets with the game's rays, whose
+  `object` is a collision part (stride 0x28, list at `+0x318`, its `+0x10` the object's
+  `+0x300`). Horses' parts have flags 0x1, 0x2 and 0x28 [live, 2026-11-30]; that animals'
+  have 0x2 like people's is inferred, since they are the same class.
+- **Before this,** the real blade's target test was only "vtable `+0x112DBC0`", so animals
+  that are `CStep` were probably already hit, as people (with guards and finishers). Now
+  they are only hit with `animal_hits.txt`, and never as people.
+- **Jin's own horse:** the one he rides is at Jin `+0xAE8` [live]. On foot: the byte at
+  `+0x41B0` of a `CHorse` is the script property IS_HERO_HORSE. The registrar stores 0x41B0
+  at `+0x199993`, in the descriptor just before the name IS_HERO_HORSE (`+0x199A8E`), with
+  its setter `+0xB7DFA0` (`cmp [rcx+0x41B0],dl; mov [rcx+0x41B0],dl`); the descriptors hold
+  the field before the name, as SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD's 0x1D0 does. `CHorse`'s
+  slot `+0x198` (`+0xB80160`) reads it beside comparing `[[horse+0x1670]+0x1D0]` with the
+  hero (`[+0x34C6F20]`). The meaning is inferred from the name; the mod also leaves alone the
+  last horse Jin rode.
+- **Their attacks: not found.** The mod meets an attack on Jin only when its request's
+  `+0x30` is a weapon (vtable `+0x11F6C90`) whose holder (`+0x5A8`) has an owner. If an
+  animal's bite is such a weapon, it is met as a person's is (the log names the animal). If
+  not, the log says "animal attack: ... with no weapon". To meet those, still needed: what
+  the request's `+0x30` is for a bite, when it can land (a hit window like a weapon's
+  `+0x778`, or the first request), and a place to follow instead of a blade (the head or
+  jaw joint of each kind's skeleton, as `NativeHorse.h` maps the horse's 122 joints).
+
+### Enemy guard: the attack target, the script's cancel, incoming attacks (bouts 44-49)
+- **Attack target** [rec, bout 45 scan]: X puts the enemy into Jin's melee component
+  (`person+0x9C8`) `+0x530` within ~50 ms, cleared 1.5-2 s later; an attacking enemy's holds
+  Jin. It is the target of an "impact prediction" object at comp `+0x520` (vtable `+0x12594E0`),
+  set by `+0xB21C70` when a move starts (`+0xB1F130` SetMoveState(comp, state, params), state 0:
+  params +0 target spec, +8 weapon gadget, +0x10 key pointer, +0x20 clip). Writing it alone
+  (bout 46) changes nothing.
+- **Game time** `+0x1489DF4` counts 1/1440 s (-14400 = "none").
+- **The script blocks by cancelling** [rec, bout 48]: blocked X attacks are cancelled
+  (`+0x84CC90`, byte pooled `+0x110`) from the script VM (return `+0x712061`) during event
+  0x13, which `+0x870CE0` posts for every request when it is queued, the mod's too.
+- **Outcome stamp** [rec, bout 49]: request flag 0x4000 with the outcome at body `+0x10`
+  (as `+0x859830` stamps; enum at `+0x17A62F0`: 0 Damage, 1 Break, 2 Kill, 3 Stun, 4 NoReaction,
+  5 Deflected, 6 Bound, 7 Miss, 8 PerfectMiss, 9 Blocked, 10 Reversed, 11 PerfectReversed,
+  12 Punished). Every VR hit stamped 9: all 12 cancelled by the script; the spearman "blocks"
+  but plays no guard pose and no guard state. Without 0x4000 (bout 42) nothing.
+- **Incoming attacks** [static]: each person keeps a ring of attacks coming at him at comp
+  `+0x18B0` (12 entries of 0x30), pushed by `+0xB15FB0` when the attacker's move starts and
+  closed by `+0xB0BCC0`. `+0xB11AB0` finds the soonest (needs the attacker's comp `+0x510`
+  target spec at him and a predicted impact `+0xB20810` from a real animation). The melee
+  behaviour node (`+0xA808B0`) schedules its reaction (`+0xA87710`) 0.17-0.33 s before impact,
+  by matching the attacker's ability key (`[weapon+0x5E8][0]`) against its reaction table.
+  VR swings push nothing, so enemies never react. The dodge test `+0xB20CB0`
+  (TABDK_TEST_DODGE) returned -1 for idle enemies (bout 47) and is not what X uses.
+- **Reactions are planned by the attacker's move** [rec bout 50, static]: when an enemy
+  blocks or parries X, Jin's SetMoveState going to state 2 commits his move's plan
+  (`+0xB20E00`), which calls `+0xB1E980` SetPairState(enemy's comp, 0, info) with Jin, his
+  katana (comp `+0x570`), the ability row (comp `+0x578`), Jin's comp `+0xA10` (the enemy's
+  half of the paired animation), comp `+0xF00` sync and tag pairs. The plan is built when
+  Jin's ability request is evaluated (`+0xB12140` -> `+0xB0E8E0`, script events 0x61/0x62,
+  planner `+0xB0F630`). Replaying a captured info later crashed in the enemy AI
+  (`+0xA43E5D`, a stale handle; bout 51).
+- **Solo reactions** [rec bout 52-53]: `+0x872EB0(gadget, {keys, n}*, 1, 0x75, 0, -1)` makes
+  an enemy play an ability of his own weapon (rows `[gadget+0x28]+0x350`, 0xE0 each, count
+  `+0x358`); only class 25 fired solo reactions (`+0xA7ABE0`) against X.
+- **Without the mod's own guard** [rec bout 54, `enemy_guards.txt` and `guard_break.txt`
+  off]: every VR hit lands; the game never blocks a hit by itself, since the block is planned
+  from Jin's game move, which VR swings do not run.

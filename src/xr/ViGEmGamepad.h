@@ -32,6 +32,30 @@ void Update(const GamepadState& state);
 // Presses A or B for the player, long enough for the game to see it.
 void PressA();
 void PressB();
+// Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
+void PressAttack(unsigned ms);
+// LB forced up for `letGoMs` (the player's and the mod's), and X held for `ms` from `gapMs`
+// on: the game's finisher from a guard.
+void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs);
+// When LB or B last went down on the pad, for the game (GetTickCount64), or 0.
+unsigned long long LastGuardPress();
+// Whether that press was B (a dodge), not LB.
+bool LastGuardWasDodge();
+// Whether LB is down for the game now: the player's, or a hold of the mod's (also one asked
+// for and not sent yet). The game's X does nothing then (GameMove.h GuardStopsX).
+bool LeftShoulderDown();
+// When LB last went up on the pad (GetTickCount64), or 0.
+unsigned long long LastLeftShoulderUp();
+// Holds LB for `ms` from now, or longer if it was already held longer: a shorter hold
+// never cuts a longer one short (PadHold.h). For the game's own block and parry, when the
+// real blade meets an attack (BlockHit.h).
+void HoldLeftShoulder(unsigned ms);
+// Lets go of LB for `gapMs` (whatever the grip does), then holds it for `ms`, or, with
+// `keepLonger`, for as long as it was already to be held if that is longer (a block that
+// becomes a soft parry goes on being a block after the new press).
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = false);
+// How much longer the mod itself holds LB (ms), 0 if it does not.
+unsigned long long LeftShoulderHoldLeft();
 void PulseAttack();
 void FocusGame();
 

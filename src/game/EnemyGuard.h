@@ -1,0 +1,127 @@
+#pragma once
+
+// What stops a swing of the player's blade: a shield, or the target's own weapon. No game
+// code here, so it can be tested on its own (block_selftest).
+//
+// A weapon guards by the player's own rule, the other way round: it is near the blade, and
+// not more than 45 degrees from a right angle to the swing. The difficulty does not matter.
+
+#include <cmath>
+#include <cstdint>
+
+#include "game/BladeBlock.h"
+
+namespace tsv::enemyguard {
+
+inline constexpr float kNear = 25.0f;  // cm between the blade and the weapon
+inline constexpr float kStep = 5.0f;   // cm past something that does not guard
+inline constexpr int kMostThings = 4;  // that a ray looks past or at
+inline constexpr float kLongest = 400.0f;  // cm: a longer weapon is not read right
+inline constexpr float kShortest = 30.0f;
+// A pole held in the middle (spear, halberd) guards only near the hands: its place is
+// there, and its ends reach far past them. Longer than kPole, only this far from it counts.
+inline constexpr float kPole = 150.0f;
+inline constexpr float kHands = 80.0f;
+
+// The game's types of carried things.
+inline bool IsShield(int32_t type) {
+    return type == 17 || type == 18 || type == 56;  // round, tall, buckler
+}
+
+// Long enough to guard with. Not bows, daggers, or what is thrown.
+inline bool IsWeapon(int32_t type) {
+    switch (type) {
+        case 7:   // katana
+        case 8:   // sabers
+        case 9:
+        case 15:  // spear
+        case 16:  // halberd
+        case 33:  // mace
+        case 44:  // hook swords
+        case 45:
+        case 48:  // pike
+        case 49:  // elite sword
+        case 50:  // heavy axe
+        case 53:  // glaive
+        case 59:  // staff with blades
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The two ends of a weapon, from its matrix (rows X, Y, Z and the place) and the ends of its
+// box along Z (cm). False if they cannot be right.
+inline bool Ends(const float matrix[16], float low, float high, float a[3], float b[3]) {
+    const float size = std::sqrt(matrix[8] * matrix[8] + matrix[9] * matrix[9] +
+                                 matrix[10] * matrix[10]);
+    const float length = high - low;
+    if (!(size > 0.5f && size < 2.0f) || !(length >= kShortest && length <= kLongest) ||
+        !std::isfinite(matrix[12] + matrix[13] + matrix[14])) {
+        return false;
+    }
+    if (length > kPole) {
+        low = std::fmax(low, -kHands);
+        high = std::fmin(high, kHands);
+        if (!(high - low >= kShortest)) {
+            return false;
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        a[k] = matrix[12 + k] + matrix[8 + k] * low;
+        b[k] = matrix[12 + k] + matrix[8 + k] * high;
+    }
+    return true;
+}
+
+// Whether the weapon from `a` to `b` is in the way of a blade that goes from `hilt` to `at`,
+// where it would hit, and moves by `move` there. `out` is set either way, for the log: its
+// `off` is how far the weapon is from a right angle to the swing.
+inline bool Guards(const float a[3], const float b[3], const float hilt[3], const float at[3],
+                   const float move[3], blade::Crossing* out) {
+    *out = blade::Cross(a, b, hilt, at);
+    out->off = blade::OffMove(move, a, b);
+    return out->distance <= kNear && out->off <= blade::kBlock;
+}
+
+// Where to look on from `at`, on the way from `from` to `to`. False if that is past `to`.
+inline bool Next(const float from[3], const float to[3], const float at[3], float out[3]) {
+    float size = 0.0f, gone = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        size += (to[k] - from[k]) * (to[k] - from[k]);
+        gone += (at[k] - from[k]) * (to[k] - from[k]);
+    }
+    size = std::sqrt(size);
+    if (!(size > 0.001f) || !std::isfinite(size + gone)) {
+        return false;
+    }
+    const float next = std::fmax(0.0f, gone / size) + kStep;
+    if (next >= size) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = from[k] + (to[k] - from[k]) / size * next;
+    }
+    return true;
+}
+
+// A guard stops only what comes from in front of him. The first row of a person's matrix
+// (+0x150) is where he faces: in 4,762 recorded moments of a fight (2026-12-02) it pointed
+// within 30 degrees of Jin 76% of the time, and within 90 degrees 90%. Seen from above,
+// `from` (the blade's hilt) must be within kFront of it, around `place` (his +0x180).
+// Unreadable: in front, as before.
+inline constexpr float kFront = 100.0f;  // degrees either side
+
+inline bool FromFront(const float forward[3], const float place[3], const float from[3],
+                      float most = kFront) {
+    const float fx = forward[0], fy = forward[1];
+    const float dx = from[0] - place[0], dy = from[1] - place[1];
+    const float f = std::sqrt(fx * fx + fy * fy), d = std::sqrt(dx * dx + dy * dy);
+    if (!std::isfinite(f + d) || !(f > 0.1f) || !(d > 1.0f)) {
+        return true;
+    }
+    const float cosine = (fx * dx + fy * dy) / (f * d);
+    return cosine >= std::cos(most * 3.14159265f / 180.0f);
+}
+
+}  // namespace tsv::enemyguard

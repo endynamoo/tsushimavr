@@ -1,5 +1,6 @@
 # Build trees
 build/
+build-analyze/
 out/
 bin/
 obj/

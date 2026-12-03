@@ -71,7 +71,7 @@ void TestTable() {
                                                      !files.count(tsv::modswitch::kRuntimeFile));
     int tested = 0;
     for (const Setting& s : Settings()) tested += s.tested ? 1 : 0;
-    Check("table: the tested settings", tested == 9);
+    Check("table: the tested settings", tested == 23);  // 9, and 14 from the fights of 2026-12-02
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -93,6 +93,12 @@ void TestFiles() {
     Check("files: Off wants one when off", FileWanted(off, FromFile(off, true, "")) &&
                                                !FileWanted(off, FromFile(off, false, "")));
     Check("files: a switch's file is empty", FileText(on, Default(on)).empty());
+    const Setting& attackers = *Find(L"more_attackers.txt");
+    Value tested = Default(attackers);
+    tested.on = true;
+    Check("files: one with tested numbers is made with them",
+          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "8 8 1 1 8 3\n");
+    Check("files: and is on with any numbers", FromFile(attackers, true, "4 2\n").on);
     // What Defaults shows: no file for any switch.
     Check("defaults: an On switch is off", !Default(on).on && !FileWanted(on, Default(on)));
     Check("defaults: an Off switch is on", Default(off).on && !FileWanted(off, Default(off)));
@@ -326,6 +332,23 @@ void TestSource(const char* root) {
                                      uninstall.find("'TsushimaVR.exe'") != std::string::npos &&
                                      uninstall.find("'tsushimavr.asi'") != std::string::npos);
     Check("source: it puts the kept settings back", uninstall.find("^original\\.") != std::string::npos);
+    // Every switch file the mod reads, the launcher's or not, so that an uninstall leaves none.
+    int switches = 0;
+    for (size_t at = source.find("L\""); at != std::string::npos; at = source.find("L\"", at + 2)) {
+        size_t end = at + 2;
+        while (end < source.size() && ((source[end] >= 'a' && source[end] <= 'z') ||
+                                       (source[end] >= '0' && source[end] <= '9') || source[end] == '_')) {
+            ++end;
+        }
+        if (end == at + 2 || source.compare(end, 5, ".txt\"") != 0) continue;
+        const std::string file = source.substr(at + 2, end + 4 - (at + 2));
+        ++switches;
+        if (uninstall.find("'" + file + "'") == std::string::npos) {
+            std::printf("  a switch the uninstall script leaves: %s\n", file.c_str());
+            Check("source: the uninstall script removes every switch", false);
+        }
+    }
+    Check("source: switches found", switches > 100);
 }
 
 }  // namespace

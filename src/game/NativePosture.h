@@ -133,6 +133,32 @@ inline bool SeatCentre(float* joints, uint32_t count, const float shift[3],
     return BendHeadTo(joints, count, goal, up);
 }
 
+// In the saddle the eye's height is smoothed (RideHeight), and the gait would bounce
+// his collar and shoulders up into the view. So his upper body, joint 7 and everything
+// below it (one block, 7-590), is lifted or lowered by the height that is left, at most
+// kMaxSeatLift. The hips, legs and joints 591-594 stay on the horse.
+inline constexpr uint32_t kUpperFirst = 7;
+inline constexpr uint32_t kUpperLast = 590;
+inline constexpr float kMaxSeatLift = 6.0f;  // cm
+
+// Returns how far it moved him, cm (signed), or NaN if it could not.
+inline float SeatLift(float* joints, uint32_t count, float rise, const float up[3]) {
+    if (count <= kUpperLast || !std::isfinite(rise) ||
+        !(std::fabs(nativearms::Dot(up, up) - 1.0f) < 0.02f)) {
+        return NAN;
+    }
+    const float move = std::fmax(-kMaxSeatLift, std::fmin(kMaxSeatLift, rise));
+    if (std::fabs(move) < 0.01f) {
+        return 0.0f;
+    }
+    for (uint32_t joint = kUpperFirst; joint <= kUpperLast; ++joint) {
+        for (int i = 0; i < 3; ++i) {
+            joints[joint * 16 + 12 + i] += up[i] * move;
+        }
+    }
+    return move;
+}
+
 // Bends the spine back to upright, after the body turn by `turn`. Only the part of the
 // lean that is not there when he stands is removed.
 inline bool Straighten(float* joints, uint32_t count, float turn, float amount,

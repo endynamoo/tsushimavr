@@ -130,7 +130,230 @@ Design rules:
   the bone it strikes. If the game's projectile must be used, override spawn direction
   and speed at the muzzle/aim hook.
 
+### As built for the alpha (`vr_bow.txt`, `VrBow.h`)
+
+The game's own bow, arrows and damage. The left trigger raises the bow (the game's LT).
+The right trigger near the left hand (20 cm) nocks, pulling past 28 cm holds RT (the
+game's draw), 60 cm is full, and letting go of the trigger lets go of RT (the shot). The
+arrow is the line from the right hand through the left, and the arrow is launched along
+it.
+
+**What bout 17 (2026-12-02) showed.** The draw worked: nocked at 14 cm, RT down at 29 cm,
+full at 61 cm, loosed after 4.1 s. The right stick did turn the game's camera onto the
+line (from 91 degrees off to 0.6 in 2.2 s, at 38 degrees a second for a full stick), and
+the game turned Jin's upper body with it. But the arrow went to the game's crosshair, the
+middle of the view that the mod gives the game, which follows the head: the game aims its
+arrows along that view, not along its camera. And the bow showed where the game's own left
+hand was, although joint 639, which the bow hangs on while it is out (type 10 in Jin's
+things, on joint 5 on his back when put away), was kept 9 cm from his drawn left hand as
+the game had it.
+
+**What bout 19 showed.** Turning the view's pose between images never ran: the image is
+shown on another thread than the one that poses the camera, so it is gone. The stick did
+bring the game's camera onto the line, and is the likely cause of the view shaking while
+drawn. The bow's object sat on joint 639, and 639 was 25 to 68 cm from the left hand:
+the sword's code (`PlaceSword`, `PullItems`) put 639 where the scabbard is, since 639 is
+also where the game puts the scabbard during a draw.
+
+**Since then.** While the bow is out (type 10 on joint 639, read on each pose), the
+sword's code leaves 639 (the bow) and 637 (the arrow in the right hand) alone, and
+`HoldProps` keeps both in the hands as the game holds them. The arrow is aimed where the
+game launches it, as the Cyberpunk 2077 VR port aims its bullets at the one place the shot's
+ray is made: the launch `+0x873070` reads the main view's final pose (`+0x140` forward,
+`+0x170` place) to turn the new arrow, then asks the aim (`+0x8726F0`) for its velocity.
+The mod gives the turn the bow's line from the arrow itself (`+0x873209`), and the velocity
+the bow's line at the game's speed (`+0x873335`). Only Jin's arrows, within 0.4 s of a
+drawn image. The stick is off unless the mode is 2 or 3.
+
+Steps for the next test:
+
+1. `vr_bow.txt` empty (mode 1), or tick "VR archery" on the launcher's Combat tab. Expect
+   `bow: the arrow's launch hooked (+0x873209, +0x873335)` once, and
+   `bow: vr_bow.txt ON: mode 1 (arrows launched along the hands yes, stick on the game
+   camera no), ... bow in the left hand yes; launch hooks in`.
+2. **The bow in the hand.** Raise the bow (LT) and move the left hand around: the bow should
+   stay in it. Draw: the arrow should be in the right hand. `bow: object ... on joint 639:
+   ... 639 is N cm from the hand (the game holds it about 9)` twice a second: N should now
+   be about 9, not 25 to 68. The sword should still be on the hip, and come back to the
+   hand as before when the bow is put away and the sword drawn.
+3. **The aim.** Face a clear mark 15 to 30 m away. Look at the mark, point the bow about 30
+   degrees to its right, draw, hold a second, shoot. Then point the bow at the mark while
+   looking 30 degrees away, and shoot. Then high and low. Note where each arrow lands.
+   - Each shot: `bow: ARROW ... launched along the hands: H/P, the game's aim H/P (N deg
+     apart), S cm/s, turned yes/no; from (...), D cm from the bow hand; aim kind K, target
+     T, point (...); ...`. N is how far the game would have sent it from where the bow
+     points; D how far from the bow hand the game started it.
+   - If no `ARROW` line comes after a shot: look for `bow: an arrow ... was launched while
+     the bow is drawn, not seen as Jin's` (the shooter test is wrong: send the log), or
+     for nothing at all (the launch is not this function for the player's bow: send the
+     log).
+4. **The view.** Say whether it still shakes while drawing (it should not, with the stick
+   off). Then write `2` in `vr_bow.txt` (the stick as well), draw again, and say whether
+   Jin's upper body follows the aim and whether the view shakes.
+5. Report where the arrows landed, where the bow and arrow were, and how the view behaved,
+   with the log and a clip.
+
+Reading it: arrows where the bow points confirm the aim. Arrows that leave along the bow
+and then bend toward the crosshair would mean that the game steers them in flight toward
+its target (the `target` and `point` of the `ARROW` line): that is the next place to change.
+Arrows that start well away from the bow (D above 30 cm) would mean that the game launches
+them from its own hand: the line is still right, only the start is off. The game's own
+crosshair is drawn in the middle of the image, where the head looks, so it can be ignored.
+
+### With the grips (after bout 20, `bow_grips.txt`, `BowGrips.h`)
+
+The owner, after bout 20: the bow is held with the grips, as the sword is. This is now the
+default; `vr_bow.txt`'s 6th number at 0 brings back the triggers above.
+
+- **Take the bow:** the left grip where Jin carries it takes it into the left hand. Two
+  places count, whichever is nearer the left wrist: the game's bow on his back (type 10 on
+  joint 5, read live) and a spot behind the left shoulder (`kBowSpot`, from the eye), within
+  30 cm. The mod then holds LT for as long as the grip is held, the game's way to bring the
+  bow out. Letting go of the left grip anywhere puts it away (LT up), as letting go of the
+  right grip lets go of the sword; the bow is not dropped. The left grip near the scabbard
+  is still the sword's. With the sword in the right hand the bow is taken all the same,
+  and the game puts the sword away for it (after bout 22).
+- **An arrow:** the right grip at the quiver takes one: the game's quiver (type 13 in Jin's
+  things, on joint 5, at his hips; taken to be the quiver) or a spot at the right hip
+  (`kHipQuiver`), within 25 cm; or a spot behind the right shoulder (`bow_grips.txt` 1). With
+  no quiver (2), the right grip at the string takes and nocks an arrow at once. Until it is
+  taken, the arrow that the game puts in the right hand (joint 637) is shown at the quiver.
+- **Nock, draw, loose:** the arrow within 20 cm of the bow hand is nocked (a tick in the
+  right hand). Pulled past 28 cm, the mod holds RT (the game's draw); 60 cm is full. Letting
+  go of the right grip past 28 cm lets go of RT, and the game shoots (RT is held at least
+  0.18 s). Before that, the arrow is let down, and no shot is made. Once RT is down, the
+  game cannot be made to let down without putting the bow away, so a let-go then shoots.
+- While the bow is held, neither grip reaches the game, nor does the right trigger.
+- **The string:** the bow has a skeleton of its own. While the bow is out, every skeleton job
+  but Jin's and the horse's is compared with the bow's place, and the one whose world matrix
+  is within 5 cm of it is the bow's; its joints are logged once. In each draw, the joint that
+  the game's own draw moves the most from where it rests is the string's middle (5 cm at
+  least). From then on, while the right hand has a nocked arrow, that joint is moved to the
+  right hand (7 cm along its fingers from the wrist), at most 70 cm from where it rests.
+  `bow_grips.txt`'s 4th number names the joint instead, or turns it off (-1).
+
+Not known: whether the right places are where the player reaches; whether type 13 is the
+quiver; whether the bow's job is found by its place, and its string by the game's draw;
+whether a joint written in its model-space buffer moves the string on screen (it does for
+Jin's); and how the arrow looks in the quiver. The bow's "own skeleton" at `+0x38` that
+`ProbeBow` logs was at Jin's root, so it may be Jin's: the log now says.
+
+Steps for the next test:
+
+1. `vr_bow.txt` empty (or `1`), no `bow_grips.txt`. Expect `bow: vr_bow.txt ON: mode 1 ...,
+   taken with the GRIPS (LG the bow, RG an arrow); launch hooks in` and `bow: grips: the bow
+   within 30 cm of the left wrist ..., the quiver at the right hip within 25 cm ..., the
+   string joint found from the game's draw, pulled at most 70 cm, the arrow in the quiver
+   until taken (bow_grips.txt not there or empty: defaults)`.
+2. **Take the bow.** Reach over the left shoulder and squeeze the left grip. Once a second
+   while a hand is near: `bow: reach: left wrist N cm from the bow on his back (joint 5, at
+   ...) and M from the shoulder spot ...; right wrist ...`. On the press: `bow: LG took the
+   bow (N cm from the bow on his back, M from the spot ...): LT held for the game`, then the
+   game's `bow: carried (raised)` list. A press out of reach (but within twice it): `bow: LG
+   pressed N cm from ... not in reach (within 30 cm takes it)`. Say where the hand was when it
+   worked, or which place should count.
+3. **An arrow.** Reach to the right hip, squeeze the right grip: `bow: RG took an arrow from
+   the quiver (at the right hip; N cm from the game's quiver, M from the spot)`. Before that,
+   `bow: the arrow (joint 637) waits in the quiver until RG takes one`; after, `... is in the
+   right hand`. Say where the arrow was shown before it was taken. A miss: `bow: RG pressed N
+   cm from the game's quiver and M from the spot ...: no arrow`.
+4. **Nock and draw.** Bring the right hand to the bow: `bow: nocked, hands N cm apart` and a
+   tick. Pull: `bow: drawn N cm: RT down`, `bow: drawn N cm: full draw`, and `bow: drawn N
+   cm, tension T` twice a second.
+5. **The string.** The first time the bow is out: `bow: its own skeleton job X: N joints, its
+   world matrix D cm from the bow's object, rigid; joints in its model space (cm):` and one
+   `bow:   joint i at (...)` line each. If instead `bow: no skeleton job on the bow yet ...;
+   the nearest small one was D cm away, with N joints` repeats, the bow's job is not found
+   by its place: send the log. After the first draw: `bow: the game's draw moved joint K of
+   the bow D cm (the next, joint J, E cm): the string's middle`. From the second draw on,
+   `bow: the string (joint K, found) on the right hand: pulled N cm (at most 70), ...` twice
+   a second: say whether the string's middle is in the right hand. If the wrong part bends,
+   write `0 30 25 J` in `bow_grips.txt` with the joint that should (J from the list).
+6. **Loose and let down.** Let go of the right grip at a full draw: `bow: RG let go: loosed at
+   N cm, tension T (most), RT held M ms`, then `bow: ARROW ... launched along the hands` as
+   before. Take another arrow, nock it and let go before 28 cm: `bow: RG let go: let down at N
+   cm (not drawn past 28): no shot`, and no arrow should fly.
+7. **Put away.** Let go of the left grip: `bow: LG let go: the bow put away (LT up)`. The
+   sword should then draw from the hip as before.
+8. Send the log and a clip, with where the hands were when the bow and the arrow were taken.
+
+### Bouts 21 and 22
+
+**Bout 21** ("the bow now shoots from a different ray ... it should be lined up with the
+index knuckle"; three shots, the triggers build). Each arrow started at the bow object
+(joint 639): the `ARROW` line's start, read from the arrow's `+0x640`, was the bow's place
+to the centimetre, 7 cm from the left controller. Its direction was the line from the right
+controller's grip centre through the left one's, smoothed, which came out 9.5, 14.0 and
+16.4 degrees from the game's own aim. So the ray was right for the controllers but not for
+Jin: the controllers' grip centres are inside the handles, not where his drawn hands hold
+the arrow, the arrow that is shown (joint 637) points where the game's grip puts it, and
+the smoothing lags. In the clip the game's white bow reticle (an X with an arc) stayed in
+the middle of the view, which is where the head looks, not where the arrow goes.
+
+Now (`vr_bow.txt`'s 7th number): the line runs from Jin's drawn right index knuckle (joint
+565, the nock) through his left one (joint 517, the arrow rest), read each image after the
+mod has posed his hands. At 2, the default, the arrow is also moved on the image after its
+launch so that it starts on that line, at the left knuckle. 0 is the controllers' line as
+in bout 21. The 8th number hides the game's aiming reticle while the bow is out (0 shown,
+1 the bow's, 2 also the general one, the default), with the game's own hide.
+
+**Bout 22** ("doesn't feel or look different"; the grips build). The reach lines said `IN
+REACH` 88 times, but no grip ever took anything: the sword was drawn (HELD from 13:19:57
+to 13:22:12), and the grips refused with the sword out and said nothing. The bow then came
+out with the game's own LT, the game put the sword away for it, and the mod drew it again
+for 0.8 s (`draw: the game put the sword away by itself: drawing it again`) before it gave
+up. The six arrows were shot with LT and RT. The bow's skeleton was found (9 joints: 3 and
+7 at plus and minus 73 cm look like the limbs' tips, 4 and 8 at (-22.7, 0, ±0.2) may be the
+string's middle); the string was never moved, as no arrow was taken with the grip. Now:
+
+- The grips take the bow and an arrow with the sword out; the game puts the sword away for
+  the bow, and the mod leaves it put away (`bow_grips.txt`'s 8th number 0: the old way).
+- Every grip press within twice the reach that takes nothing says why, and buzzes twice.
+- The player's own LT does not reach the game while Jin's arms are posed (the 7th number
+  1 lets it through).
+- The reach line gives the sword's state and the bow's draw.
+
+Steps for the next test (expected lines):
+
+1. Start: `bow: vr_bow.txt ON: ..., taken with the GRIPS (LG the bow, RG an arrow), the
+   arrow's line from the index knuckles, starting at the left one, the game's reticle hidden
+   (the bow's and the general one); launch hooks in`, `bow: grips: ..., the player's LT kept
+   from the game, with the sword out the grips still take (the game puts it away) ...`, and
+   `bow: the game's HUD maps found: the aiming reticle can be hidden (+0x347AAF8, hide
+   +0x6F9120)`. If it says `NOT found`, the reticle stays.
+2. **LT alone.** Press LT on foot: `bow: LT pressed: kept from the game ...`, and the bow
+   does not come out.
+3. **The bow with the sword drawn.** Draw the sword, then reach over the left shoulder and
+   squeeze LG: `bow: LG took the bow (...): LT held for the game; the sword was out: the
+   game puts it away for the bow`. Then `draw: STORED ...`, no `drawing it again`, and no
+   LB press from the sword. The reach line before it ends with `the sword OUT (HELD); the
+   bow not held, no draw` or similar.
+4. **A miss.** Squeeze LG a hand's width short of the bow: two short buzzes and `bow: LG
+   pressed N cm from the bow on his back and M from its spot (within 30 cm takes it; -1 is
+   not known): REFUSED, out of reach; the sword ...`.
+5. **The reticle.** With the bow out: `bow: the game's ReticleBow (HUD map 17) OPENED, with
+   the bow out`, `bow: the game's ReticleBow hidden (vr_bow.txt's 8th number 2)`, and every
+   5 s `bow: reticles hidden A (bow) and B (general) times in 5 s`. A and B near 1 mean it
+   stays hidden; in the hundreds mean the game opens it each image (say if it flickers).
+   Say whether the white X with the arc is gone.
+6. **The knuckle line.** Draw and loose. `bow: loosed or let down: the controllers' line
+   H/P, the knuckles' line H/P (D deg apart), the launch gets H/P (smoothed, the knuckles')`,
+   then `bow: ARROW X launched along the knuckles: ... from (...), N cm from the bow hand and
+   M from the left knuckle ...` and `bow: ARROW X lines: the controllers' ..., the knuckles'
+   ..., D deg apart; its start N cm off the knuckles' line`. On the next image: `bow: ARROW X
+   on the next image (T ms): at (...) (+0x120 ...), free; launched from +0x630 (...) and
+   +0x640 (...); flies H/P at V cm/s (+0x370): A deg from the knuckles' line and B from the
+   controllers'; C cm off the knuckles' line ...; MOVED onto it` and `bow: ARROW X moved N
+   cm, to start on the line through the left knuckle`; 120 ms later `bow: ARROW X 120 ms
+   later: flew N cm, H/P: A deg from the knuckles' line ...`. A near 0 both times means the
+   arrow leaves along the knuckles; say whether it looks lined up with the left index
+   knuckle. `STILL ATTACHED` or `not moved` means the start could not be moved.
+7. Send the log and a clip.
+
 ## 5. Ghost tools and traversal
+
+Taking the tools and the healing gourd from places on Jin's body with the grips, and
+throwing or drinking them: [TORSO-GADGETS.md](TORSO-GADGETS.md).
 
 - **Kunai**: physical throw; arc and spin; sticks where it lands.
 - **Smoke bomb**: throw to ground; radius from impact; wind affects drift.

@@ -44,6 +44,52 @@ inline Guard Classify(float off, bool twoHands) {
     return off <= kPerfect && twoHands ? Guard::Perfect : Guard::Soft;
 }
 
+// The game's parry (game_parry.txt): what a met attack becomes, by how fast the player's
+// blade swings into it (cm/s of its tip round its hilt, its fastest just now: a push does
+// not count) as well as its angle. Holding the blade
+// still is a block; a quick swing a soft parry; a fast one, with both hands and near a right
+// angle, a perfect parry. Fast is a firm strike, not one that would hurt the hand.
+inline constexpr float kSoftSwing = 1200.0f;
+inline constexpr float kPerfectSwing = 2400.0f;
+
+// A perfect parry also needs the blade to turn this much (degrees) in the swing: the wrist
+// turns into it, so holding still and pushing does not count.
+inline constexpr float kPerfectTurn = 45.0f;
+inline constexpr float kPerfectOff = 35.0f;  // degrees from a right angle, at most
+
+inline Guard ClassifySwing(float off, float swing, bool twoHands, float soft = kSoftSwing,
+                           float perfect = kPerfectSwing, float turned = 180.0f) {
+    if (!(off >= 0.0f && off <= kBlock) || !(swing >= 0.0f)) {
+        return Guard::None;
+    }
+    if (!twoHands) {
+        return Guard::Block;  // a parry takes both hands
+    }
+    if (swing >= perfect && off <= kPerfectOff && turned >= kPerfectTurn) {
+        return Guard::Perfect;
+    }
+    return swing >= soft ? Guard::Soft : Guard::Block;
+}
+
+// A parry swings into the attack: the player's blade (`mine`, cm/s of its tip round the
+// hilt) against the way the enemy's moves (`theirs`), not across it. Swinging the same
+// way as the attack, or when the attack's way is not known, it is only a block.
+inline Guard Against(Guard guard, const float mine[3], const float theirs[3]) {
+    if (guard != Guard::Soft && guard != Guard::Perfect) {
+        return guard;
+    }
+    float dot = 0.0f, a = 0.0f, b = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        dot += mine[k] * theirs[k];
+        a += mine[k] * mine[k];
+        b += theirs[k] * theirs[k];
+    }
+    if (!(a > 1.0f && b >= kMoving * kMoving) || !std::isfinite(dot)) {
+        return Guard::Block;
+    }
+    return dot < -0.17f * std::sqrt(a * b) ? guard : Guard::Block;  // within 80 degrees
+}
+
 struct Crossing {
     float distance = 1.0e9f;  // cm, between the two blades
     float off = 90.0f;        // degrees from a right angle to the attack
@@ -162,15 +208,16 @@ inline Crossing Cross(const float a0[3], const float a1[3], const float b0[3],
     return out;
 }
 
-// The enemy's blade (the first one) and the player's, with how the enemy's moves.
+// The enemy's blade (the first one) and the player's, with how the enemy's moves. `from`:
+// how far a0 is along the enemy's blade from where its motion is measured (its origin).
 inline Crossing Cross(const Motion& motion, const float a0[3], const float a1[3],
-                      const float b0[3], const float b1[3]) {
+                      const float b0[3], const float b1[3], float from = 0.0f) {
     Crossing out = Cross(a0, a1, b0, b1);
     float length = 0.0f, speed = 0.0f, move[3];
     for (int k = 0; k < 3; ++k) {
         length += (a1[k] - a0[k]) * (a1[k] - a0[k]);
     }
-    if (out.distance < 1.0e8f && motion.At(out.along * std::sqrt(length), move)) {
+    if (out.distance < 1.0e8f && motion.At(from + out.along * std::sqrt(length), move)) {
         speed = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]);
         for (int k = 0; k < 3; ++k) {
             out.move[k] = move[k];
@@ -180,6 +227,75 @@ inline Crossing Cross(const Motion& motion, const float a0[3], const float a1[3]
         }
     }
     return out;
+}
+
+// How soon a point (a spear's tip) reaches Jin: from its distance to him over time.
+// A thrust comes along the spear, so where it crosses the blade hardly moves, and the
+// crossing's own time to meet is not known (2026-12-02: it was 1e12 ms).
+class Approach {
+public:
+    static constexpr float kClosing = 150.0f;  // cm/s toward him: slower is not coming
+    static constexpr float kEase = 0.06f;      // s
+
+    // Seconds until it reaches him, or a big number.
+    float Update(double time, float distance) {
+        if (!std::isfinite(time) || !std::isfinite(distance)) {
+            return eta_ = kNever;
+        }
+        if (known_ && time > time_ && time - time_ < 0.25) {
+            const float dt = static_cast<float>(time - time_);
+            const float speed = (distance_ - distance) / dt;
+            speed_ += (speed - speed_) * (1.0f - std::exp(-dt / kEase));
+        } else {
+            speed_ = 0.0f;
+        }
+        known_ = true;
+        time_ = time;
+        distance_ = distance;
+        eta_ = speed_ >= kClosing ? std::fmax(0.0f, distance) / speed_ : kNever;
+        return eta_;
+    }
+    float eta() const { return eta_; }
+    float distance() const { return distance_; }
+
+    static constexpr float kNever = 1.0e9f;
+
+private:
+    bool known_ = false;
+    double time_ = 0.0;
+    float distance_ = 0.0f;
+    float speed_ = 0.0f;
+    float eta_ = kNever;
+};
+
+// How far a point is from a blade, from its hilt to its tip (cm).
+inline float PointToBlade(const float p[3], const float b0[3], const float b1[3]) {
+    float v[3], w[3], vv = 0.0f, vw = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        v[k] = b1[k] - b0[k];
+        w[k] = p[k] - b0[k];
+        vv += v[k] * v[k];
+        vw += v[k] * w[k];
+    }
+    const float t = vv > 1.0f ? std::fmax(0.0f, std::fmin(1.0f, vw / vv)) : 0.0f;
+    float size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float d = w[k] - v[k] * t;
+        size += d * d;
+    }
+    return std::sqrt(size);
+}
+
+// A pole's thrust (a spear, a naginata) comes along its own line, so how far that line is
+// from the blade hardly changes as it comes: Recent::Closing never saw it coming, its time
+// to meet stayed unknown (1e12 ms in the log of 2026-12-02), and LB went down only once
+// the game's hit window was open, or 0.9 s early for a block that was let go before it
+// landed. Its time to meet is how soon its point reaches the blade instead (Approach).
+// Whether to use the point's: its blades' lines are close enough to meet, and the point
+// is coming.
+inline bool ThrustTiming(float linesApart, float pointEta) {
+    return std::isfinite(linesApart) && linesApart <= kNear && std::isfinite(pointEta) &&
+           pointEta < Approach::kNever;
 }
 
 // How one enemy's blade and the player's have been just now.
@@ -226,9 +342,35 @@ public:
         return best;
     }
 
+    // The newest crossing, and how long until the blades meet at the speed they are closing
+    // now (seconds; a large number when they are not closing). From the newest sample and
+    // one 0.02 to 0.1 s before it. False with fewer than two samples in that time.
+    bool Closing(double now, Crossing* latest, float* eta) const {
+        if (count_ < 2 || !(now - time_[next_] <= kRecent)) {
+            return false;
+        }
+        *latest = crossing_[next_];
+        for (int i = 1; i < count_; ++i) {
+            const int at = (next_ - i + kSamples) % kSamples;
+            const double dt = time_[next_] - time_[at];
+            if (dt < 0.02) {
+                continue;
+            }
+            if (dt > 0.1) {
+                break;
+            }
+            const float speed =
+                static_cast<float>((crossing_[at].distance - latest->distance) / dt);
+            *eta = speed > kClosing ? latest->distance / speed : 1.0e9f;
+            return std::isfinite(*eta);
+        }
+        return false;
+    }
+
     void Clear() { count_ = 0; }
 
 private:
+    static constexpr float kClosing = 100.0f;  // cm/s: slower than this is not an attack
     static constexpr int kSamples = 64;  // 0.25 s at up to 256 a second
     double time_[kSamples] = {};
     Crossing crossing_[kSamples];
@@ -277,5 +419,33 @@ private:
     double since_ = 0.0;
     bool set_ = false;
 };
+
+// game_parry.txt: whether LB, pressed `since` s ago for `guard`, still lets the game guard
+// the hit that comes now (`lbDown`: LB is down on the pad now). A block only while LB is
+// down: the game does not block with it up. A parry is judged when LB goes down, so its
+// short press counts a little after it is let go. Otherwise the mod meets the hit itself,
+// as it did before game_parry.txt. In bout 14 (11:18:48.630) a block pressed 4095 ms
+// before, its LB long let go, was left to the game and Jin lost 30 health.
+inline constexpr double kParryCounts = 0.4;  // s after a parry's press
+inline bool PressCounts(Guard guard, double since, bool lbDown) {
+    if (!(since >= 0.0) || guard == Guard::None) {
+        return false;
+    }
+    if (guard == Guard::Block) {
+        return lbDown;
+    }
+    return lbDown || since <= kParryCounts;
+}
+
+// A parry slip (the log's "parry slip:" line): within this long after the blade was set
+// against an attack (LB pressed, or the mod met it), Jin lost health or the sword left
+// his hand.
+inline constexpr double kSlipWindow = 1.0;  // s
+inline bool IsSlip(double sinceGuard, float healthBefore, float healthNow, bool swordLeft) {
+    if (!(sinceGuard >= 0.0 && sinceGuard <= kSlipWindow)) {
+        return false;
+    }
+    return swordLeft || healthNow < healthBefore - 0.01f;  // false for numbers that are not
+}
 
 }  // namespace tsv::blade

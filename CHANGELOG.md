@@ -6,6 +6,810 @@ has releases.
 
 ## [Unreleased]
 
+### After bout 32
+
+- **The horse call only at the mouth, and never with a grip held**: the hand must be within
+  10 cm of the mouth (was 15; calls at the 15 cm edge came in fights, the meant ones were
+  8 to 9 cm), and no call while either grip is held.
+- Enemy guard hunt: `melee_tags.txt` logs the reaction tags of the game's melee hits and
+  the last foe's behaviour tags as they change; `hit_tag.txt` takes any tag in hex.
+  Neither tag tried so far made an enemy guard (bouts 29 and 32; RE-NOTES.md).
+- **A strong two-hand swing into an enemy's guard staggers him**: at 2500 cm/s or more with
+  both hands, the swing his guard stops is also a hit with no damage and the game's
+  blocked-hit tag, which plays his staggering hit (bout 34). Other stopped swings only wear
+  his block points, as before. `guard_react.txt` with 0 turns the stagger off.
+- **Horse turning a little less sticky**: small pushes past the 10 degree band turn with the
+  power 1.25 of the push (was 1.5); full pushes are unchanged (bout 28: "good" but "too
+  sticky").
+- **Ending an enemy's suffering is easier**: any swing into a downed enemy starts it (not
+  only a stab), and X is held 900 ms, as the game wants X held for it (bout 36: three of
+  four taps started it and lost it).
+- Bout 33: spearmen do raise the game's own guard; bout 34: the blocked hit on every stopped
+  swing made enemies more passive, so it is kept for strong swings only.
+
+### After bout 28
+
+- **The gallop no longer stops the horse**: clicking the left stick for the gallop tilts a
+  Touch stick, and in bout 28 one click 24 degrees off straight back was taken for "pull
+  back to stop", so the stick was cut and the horse stood still. A click, and half a
+  second after it, is never a pull now, and the next pull needs the stick let go first.
+- Bout 28 confirmed: the finisher view is clean with the arms hidden near the eye; the
+  horse call on D-pad left works; no slowdown.
+
+### After bout 27
+
+- **The view during the game's moves**: in finishers and counters on foot, the parts of
+  Jin's upper body within 28 cm of the eye are hidden, now the arms as well (his sleeves
+  filled the view); the hands, and so the sword, stay. In the saddle the arms stay, as
+  before.
+- **The horse call is D-pad left** (seen in bout 27), and turning sits between bouts 26 and
+  27: a 10 degree straight band, 100 deg/s, the power 1.5 of the push.
+- The `enemy_infinite_block.txt` experiment is removed: `person + 0xB8` is not his AI
+  object (its "flags" read `0F0F0F0F`), and it changed nothing.
+
+### After bout 26
+
+- **The horse call**: a thumb on either controller's thumb rest, with that hand within 15 cm
+  of the mouth, whistles: the game's call is pressed (D-pad down, a guess until seen;
+  `horse_call.txt` "<cm> <button 0 up / 1 down / 2 left / 3 right>" changes it, 0 turns it
+  off). A buzz in that hand, and at most one call every 1.5 s.
+- **No X or hit during the game's move**: a second killing swing 400 ms into a finisher
+  pressed X again (bout 26). While the game plays a move, swings neither hit nor press X,
+  and with LB let go first the pull waits for the X.
+- Bout 26: no crash in five finishers (two after guard breaks).
+
+### After bout 25: the real cause of the crashes after finishers
+
+- **Fixed: the game crashed after finishers** (bouts 23 and 25, the same fault in both
+  crash dumps): the log line that sums up the view after each of the game's moves had
+  its arguments out of order, so printf read a number as a string. It was in the C
+  runtime's printf, called from the mod, about 0.3 to 2 s after the finisher. The change
+  after bout 23 (no hit of the player's into a started move) was a wrong guess and
+  stays only as a safer hand-back.
+- `Log` now marks its format for MSVC's analysis, and `tools/check_formats.ps1` checks
+  every log line's arguments (it finds the old bug; none are left).
+
+### After bout 24
+
+- **Finishers from a guard**: in bout 24 every killing swing after a guard break came
+  while LB was down (a guard held 0.7 to 2 s), and X does nothing then, so all four were
+  plain hits. Now the mod lets go of LB for 1.4 s, presses X 160 ms later, and times the
+  move from that X.
+- **Gadgets win their own press**: in bout 24 the hands reached the gourd and the kunai
+  dozens of times, but every press was "in the sword's reach" (the hilt and the scabbard
+  are close by), so nothing was taken. Now a grip pressed within a gadget's reach is the
+  gadget's until it is let go, and the sword ignores it; only a hand that already holds
+  the scabbard or the handle is the sword's.
+- Bout 24 confirmed: no crash after two guard breaks; no bow taken by a guard; sparks
+  tiny, one per hit, none when resting or scraping and none on the ground.
+
+### After bout 23: a crash after a guard break
+
+- **No hit of the player's into the game's own move**: in bout 23 a shield bearer's guard
+  broke, a killing cut pressed X, and the game started a paired move with him (Jin's
+  action changed 16 ms after X), which had not landed by 450 ms. The mod handed back and
+  made the player's own hit in the middle of it; the game crashed as the pair ended. A
+  move whose X started something now has 1.6 s to land, and if it still does not, it is
+  handed back with no hit of the player's.
+- **The bow is no longer taken by a guard**: with the sword out, the left grip is also the
+  guard, and a guard near the left shoulder took the bow by mistake. With the sword out
+  the left hand must now be within 15 cm of the bow; a press farther off is logged, with
+  no buzz. With the sword away the reach is now 45 cm, not 30: four reaches over the
+  shoulder 44 to 59 cm from it were refused in bout 23.
+- **The sword drops for the bow**: the bow taken with the sword still in the right hand no
+  longer has the game put the sword away. LT waits; letting go of RG drops the sword, as
+  anywhere away from the scabbard, and then LT brings the bow out ("bow: the sword left
+  the right hand: LT held"). (In a left-hand mode, later, the grips swap.)
+- **Sparks: tiny, one per hit, tree, wall and rock only**: a swing or thrust that comes
+  into the world at 150 cm/s or more makes one small burst (half the streak width and
+  reach, no flash); resting on it, scraping along it, or sliding to another spot makes
+  none until the blade has left. Not the ground, and no more from armour or people;
+  parries and clashes keep their own sparks.
+
+### Gadgets and healing on the body (first slice, not tested in the headset)
+
+Off unless `torso_gadgets.txt` is in the game folder. Can be added or removed while playing.
+The design, with the whole body map, is in `docs/TORSO-GADGETS.md`.
+
+- **The healing gourd**, on the belt right of the buckle: a grip within 12 cm of it takes it
+  (a light tick when a hand comes near, a firmer pulse on taking). Held within 14 cm of the
+  mouth for 0.5 s, with gulps felt in the hand, it presses the game's heal (D-pad up, 150
+  ms), once per gourd and at most every 2 s.
+- **Kunai**, on the chest strap left of the breastbone: taken the same way with either hand,
+  and thrown by letting go while the hand moves at 1.8 m/s or more (the fastest in the last
+  0.12 s): the mod presses RB, the game's throw of the tool it has selected, so the kunai
+  must be chosen on the game's wheel for now. Let go slower, it is put back.
+- The sword's reach and the bow come first: a hand in the sword's reach takes the hilt or the
+  scabbard, while the bow is held nothing is taken, and the left hand at the bow and the right
+  hand at the quiver take those. A grip that took a gadget does not reach the game (LB, RB)
+  until it is let go; elsewhere the grips are LB and RB as before.
+- `torso_gadgets.txt` (optional numbers): "<reach cm> <throw m/s> <drink s> <heal 0 D-pad up /
+  1 down / 2 left / 3 right> <mouth cm>". The logic is in `TorsoGadgets.h`, and
+  `torso_gadgets_selftest` checks it (86 checks).
+- Logs for every step (`gadgets: RG took the gourd`, `gadgets: drank: heal pressed`,
+  `gadgets: kunai thrown at N m/s ...`), the places once, the distances once a second while a
+  hand is near, and what came of each press: Jin's health 1.5 s after a heal, his things 0.3 s
+  after a throw (does the game put a kunai in his hand?) and the kunai count in each of the
+  inventory's three banks.
+- **Not known yet:** whether D-pad up heals and RB throws when the mod sends them; how the
+  game's wheel picks the kunai; whether the places are where the player reaches; what is
+  seen in the hand (nothing is drawn yet). Steps in `docs/TORSO-GADGETS.md` §8.
+
+### Finishers that did not happen (after bout 22, not tested in the headset)
+
+- **No X for the game's finisher while LB is down** (`GameMove.h` `GuardStopsX`): the game
+  keeps Jin in his guard then, and X does nothing. In bouts 13 to 22 the finisher's X
+  landed 14 times (always 250 to 266 ms after X) and missed 15 times. In 14 of the misses
+  the mod's own LB for a block, held 1.6 s, was still down as X went in; in none of the
+  landings was it. The health left, Jin's speed and the swing did not tell them apart. The
+  enemies with 50 health at most all took the finisher, but those with 70 both took it and
+  were missed, and LB tells those apart too. Each miss gave the game Jin's body for 450 ms, pulled him toward the
+  enemy and played nothing: the mangled animations. Now a swing that would kill while LB is
+  down, or let go less than 0.15 s ago, is the player's own hit at once. The same goes for
+  a stab into a broken guard (the execution). Counters and dash strikes are left as they
+  were.
+- **An X that starts nothing is handed back after 0.15 s, not 0.45 s**: Jin's action
+  (`+0x16D0`, read from the state records of bouts 13 to 22) changed within 68 ms of X in
+  all 14 landings, and in none of the 15 misses within 119 ms. A finisher whose X has not
+  changed it by 150 ms ends there with the player's own hit. One that changed it and still
+  does not land waits the 450 ms as before. If his action cannot be read, only the 450 ms
+  counts.
+- **A weapon held near the blade no longer keeps X away** (the 60 cm, 0.5 s rule from bout
+  17). The X it came from, bout 17's swing 245, went in while the mod's LB for a block was
+  down, so it did nothing, and the sparks were the enemy's next attack meeting Jin's guard.
+  The rule would also have kept X from bout 17's swing 45, which the game finished (the
+  katana 26 cm from the blade). A guard that stops a swing still keeps X away for 1.5 s,
+  and an X that missed still keeps it away for 4 s.
+- The `finisher:` lines say whether LB was down or how long it had been up when X was chosen
+  or not, when Jin's action changed after X, and why a move was handed back ("X started
+  nothing in 150 ms", or "did not land in 450 ms").
+
+### After bout 21: the world is solid, and sparks (not tested in the headset)
+
+- **The drawn sword never lets go into the world** (`physical_sword.txt`, `BladeTouch.h`):
+  in bout 21 it went into a tree 4 times in 9 s. A fast swing went on more than 60 cm past
+  where the sword stopped, and the sword let go and went through. Now everything it stops at
+  is the world (people, animals and what anybody carries are left out by its rays), and it
+  only lets go when the player's sword is out in the open again. Held where the arm could
+  not reach (100 cm from the shoulder) or turned more than 138 degrees, it starts again from
+  the shoulder, on the near side.
+- **Its line between the points stays out too**: at the tree, a ray along the blade found
+  the trunk up to 180 times a second where the sweep of the points did not (it was already
+  in it, or the thing has one side). The surface that the ray met now keeps the blade out,
+  and if its line is still in something, it stays where it was free. The `swordtouch` line
+  counts both, and the images it was kept in the world.
+- **Sparks where the blade meets anything solid** (`sparks.txt`, on while it is there,
+  `ContactSparks.h`): where the drawn sword touches the world, one burst as it comes in at
+  40 cm/s or more, and a stream (about 12 a second) as it slides along, with a small tick in
+  the right controller. Stone, metal, rock and tile spark most, wood less, the ground least.
+  Nothing from water, bodies, cloth, leather, leaves or what has no surface type.
+  Unspecified surfaces do spark, for now. Two bursts show at once, so a stream does not
+  flicker. The world's sparks need `physical_sword.txt`.
+- **Armour sparks, flesh does not**: when a swing meets a person, the surface type of the
+  part it met decides (stone, metal, rock, tile: sparks; Body: none), once in 0.1 s each.
+  Enemies' weapons and shields already spark as guards. Which surface types people's
+  armour has is not known yet: the `sparks:` line, once a second, counts what the blade met
+  by surface type for the world and for people, and how many of them sparked.
+- **Metal stops the hands** (`hand_touch.txt`), and the sword: a second ray looks for what
+  the first one goes through, things without the flag 0x2 (nor grass's 0x200 or water's
+  0x4, nor people, horses or what anybody carries), and stops only at a hard material
+  (stone, metal, ice, bamboo, wood, tile, rock). Not grass, cloth or unspecified surfaces.
+  `touch:` and `swordtouch:` lines once a second say what it met, with its flags.
+- New offline checks: `contact_sparks_selftest`, two bursts at once in `sparks_selftest`, and
+  in `blade_touch_selftest` a fast swing 92 degrees into a wall, a push far into one, and a
+  thing with one side.
+
+### The bow after bouts 21 and 22 (not tested in the headset)
+
+- **The grips take the bow with the sword out** (bout 22: the owner had the katana drawn,
+  and every press of the left grip at the bow was dropped without a word). The left grip at
+  the bow now takes it anyway and holds LT, and the game puts the sword away for the bow, as
+  it does for its own LT. The mod's sword logic takes that as put away (stored), not as a
+  sword to draw again: before, it pressed LB to draw it back for 0.8 s while the bow came
+  up. The right grip at the quiver takes an arrow with the sword out too; the sword goes away
+  when the left grip takes the bow. `bow_grips.txt`'s 8th number 0 brings back the old way.
+- **No grip press is dropped silently**: a press within twice the reach that takes nothing is
+  logged with its reason (out of reach, the scabbard first, the hand not tracked, nothing
+  measured, the sword out) and buzzes twice in that hand.
+- **The player's own LT no longer brings the bow out in the grips mode** while Jin's arms
+  are posed (in menus and cutscenes it still passes): only the left grip at the bow does.
+  `bow_grips.txt`'s 7th number 1 lets it through.
+- The once-a-second `bow: reach:` line also gives the sword's state and the bow's draw.
+- **The arrow's line runs along the index knuckles** (bout 21: "the bow shoots from a
+  different ray; it should be lined up with the index knuckle"). The arrows were launched
+  from the bow object (joint 639) along the line between the controllers' grip centres,
+  smoothed, which came out 9 to 16 degrees from where Jin's drawn hands pointed the arrow.
+  Now the line runs from Jin's drawn right index knuckle (joint 565, the nock) through his
+  left one (joint 517, the arrow rest), as posed each image, and the arrow is moved on the
+  image after its launch to start on that line at the left knuckle. `vr_bow.txt`'s 7th
+  number: 0 the controllers (as before), 1 the knuckles, 2 that and the start (the default).
+  Each shot logs both lines and the angle between them, and where the arrow really is and
+  flies (`+0x120`, `+0x630`, `+0x640`, `+0x370`) on the next image and 120 ms later.
+- **The bow's aiming reticle is hidden** while the bow is out (`vr_bow.txt`'s 8th number:
+  0 shown, 1 the bow's, 2 also the general one, the default). It is the game's HUD map 17
+  ("ReticleBow"; 16 is "Reticle"), closed with the game's own hide (`+0x6F9120`) whenever
+  it is open; RE-NOTES.md "The HUD maps". Five signature targets added; all but the name
+  function have a unique pattern (131 of 140 offsets now).
+- `bow_grips_selftest` has 76 checks, `vr_bow_selftest` 93, and `native_draw_selftest` one
+  more for the put-away.
+
+### After bout 21: parries that slip
+
+The player: a one-hand parry "can slip out still". In bouts 13 to 21, 23 attacks were left
+to the game's guard (LB on the virtual pad) and 19 of them hit Jin anyway: 11 of 15 with
+one hand, 8 of 8 with both. Not one was the sword leaving the hand: the 4 drops were a
+menu, a death, a let-go picked up at once and the end of a bout.
+
+- **A block is never cut short by another press** (`PadHold.h`, `ViGEmGamepad.cpp`): a new
+  hold of LB replaced the old one, so a 150 ms parry press let go of a block held for
+  another attacker, and a block that became a soft parry was let go 190 ms after the new
+  press (3 of 3 such soft parries, in bouts 15, 17 and 21, lost health 587 to 1154 ms
+  later). A shorter hold now never ends a longer one, and a soft parry made from a block
+  goes on as the block. A perfect one still lets go, for the game's counter.
+- **A hit is left to the game only while its LB can still guard it** (`BladeBlock.h`
+  `PressCounts`, `BlockHit.cpp`): a block only while LB is down, a parry's short press for
+  0.4 s after it. Otherwise the mod meets the hit itself, as before `game_parry.txt`. In
+  bout 14 a block pressed 4095 ms before, its LB long let go, was left to the game and Jin
+  lost 30. A press that is never used is now also cleared during a dodge or slow motion.
+- **A "parry slip:" line in the log**, once for each guard, when Jin loses health or the
+  sword leaves his hand within 1 s of the blade being set against an attack: the guard,
+  one or both hands, LB for the game or met by the mod, the last hit that was not met
+  and whether it was the same attacker, LB down or up and how long the mod still holds
+  it, the attack's press and hit window, the last B, slow motion, the blade and recoil.
+- **Not fixed: attacks the game will not let a block stop.** In bout 21 (13:01:59 and
+  13:10:14, both one hand, LB held 829 to 1263 ms) the spearmen's weapons showed the
+  game's blue glint just before the hit went through the held block. The mod cannot see
+  the glint yet, so a one-hand guard (always a block) cannot stop those; the new line will
+  show them as "LB down" slips.
+- `block_selftest` checks the holds, `PressCounts` and the slip rule (36 of 36 pass).
+
+### The view in the game's moves (after bout 21, not tested in the headset)
+
+- **In the game's own moves the view stays on Jin's head** (`MoveView.h`): in finishers,
+  counters, dash strikes and executions the eye is his newest root plus his head's place
+  in his latest pose, each image, with the player's headset pose on top as always. Until
+  now the head's place was smoothed over 0.25 s there too, as it is for walking, so the
+  view trailed his head as the game threw his body about: in moves the `centre:` lines of
+  bouts 19 to 21 had his drawn head 10 to 18 cm from the view and left there (outside
+  moves auto-centre moves his body under the view instead), and in bout 19 the view
+  drifted toward a stone lantern as he lunged about 3.4 m. It slides onto his head in 0.06 s at the start of a move and back to the
+  smoothing in 0.35 s after its end, which goes on from where the view is, so nothing
+  jumps. The view still turns only with the player. Both eyes of a stereo pair keep one
+  view and one pose of Jin, as before.
+- One `view:` line a move: how far the view was from his head at most, how far the old
+  smoothing alone would have been, how far his newest root was from his pose's, and the
+  images without Jin.
+- `no_move_view.txt` smooths the view in moves as before. Outside moves nothing changes.
+
+### The bow with the grips (first version, not tested in the headset)
+
+- **The bow is taken and drawn with the grips, as the sword is** (the new default of
+  `vr_bow.txt`; a 6th number of 0 brings back the triggers). The left grip where Jin carries
+  the bow (the game's bow on his back, joint 5, or a spot behind the left shoulder, within
+  30 cm of the wrist) takes it into the left hand: the mod holds LT, the game's way to bring
+  it out, for as long as the grip is held. Letting go of the left grip anywhere puts it away.
+  The right grip at the quiver (the game's quiver, type 13 in Jin's things, at his right hip,
+  or a spot there, within 25 cm) takes an arrow; brought within 20 cm of the bow hand it is
+  nocked, with a tick in the right hand; past 28 cm the mod holds RT (the game's draw), and
+  60 cm is full. Letting go of the right grip shoots; before 28 cm it lets the arrow down,
+  and no shot is made. The aim is the hands' line, through the arrow's launch, as before.
+- While the bow is held neither grip reaches the game (LB, RB), nor does the player's right
+  trigger, so nothing else can shoot. A grip pressed elsewhere is the game's, as before. The
+  left grip near the scabbard is still the sword's. (After bout 22 the bow can also be
+  taken with the sword in the right hand: see above.)
+- **The arrow waits in the quiver**: until the right grip takes one, the arrow that the game
+  gives the right hand while the bow is out (joint 637) is shown at the quiver.
+- **The string follows the right hand**: the bow has its own skeleton, which is found as the
+  skeleton job whose world matrix is on the bow, and its joints are logged once. The joint
+  that the game's own draw moves the most is taken as the string's middle (from the first
+  draw on), and while the right hand has a nocked arrow it is moved to the hand, at most
+  70 cm from where it rests.
+- `bow_grips.txt` (optional): "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver
+  reach cm> <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1>".
+  With no quiver, the right grip at the string nocks an arrow at once. The logic is in
+  `BowGrips.h`, and `bow_grips_selftest` checks it (66 checks).
+- **Not known yet:** whether the game's bow on joint 5 and its type 13 (taken for the
+  quiver) are where the player reaches; whether the bow's skeleton job is found, and which of
+  its joints is the string; whether a joint written there moves the string on screen; how
+  the arrow looks in the quiver. Each has a log line (COMBAT-DESIGN.md §4).
+
+
+### After bout 20
+
+- **Arrows are swatted, not stopped by a blade in the way**: in bout 20 arrows were
+  deflected by a blade moving only 270 to 316 cm/s ("too easy"). The blade must now swat
+  the arrow, its tip at 900 cm/s or more where it meets its path (the fastest in the last
+  0.3 s counts, as a ball meets the racket mid swing); 1500 cm/s or more is a perfect
+  deflect. A blade only held in the way does nothing. `arrow_deflect.txt` takes the two
+  bars as its 4th and 5th numbers. A missed arrow's log line gives the swat's speed.
+- **Arrows no longer curve back to the cursor**: the launch along the hands worked (5
+  arrows, 13 to 37 degrees from the game's aim), but the game steers an aimed arrow each
+  frame toward its target until an arrival time it is given at launch. The launch now
+  gives it an arrival already past, so it flies by its velocity, with its aim point moved
+  onto the hands' line. The `ARROW` log line says "freed".
+### Animals can be hit (first version, not tested in the headset)
+
+Off unless `animal_hits.txt` is in the game folder, with `real_hits.txt`. Can be added or
+removed while playing.
+
+- **Real cuts and stabs hit animals as they hit enemies** (`AnimalKind.h`, `RealHit.cpp`):
+  deer, boars, bears, wolves, dogs, foxes, monkeys, serows, oxen, horses that are not Jin's,
+  and the other animals the game has. The game has no class for animals: they are
+  characters like people, told apart by their archetype (+0x3E84) and the game's own flags
+  for it (+0x180CE10, 0x2 for animals). The mod checks those flags at start, and uses
+  animals only if they are as expected (RE-NOTES.md "Animals").
+- The same swing rules as for enemies (a cut must be meant and long enough, the speed bars
+  of `Swing.h`, nothing just after a guard), through the game's own hit, with damage by how
+  hard the blade lands (as `Damage.h`, the same for every place: 15 at 10 m/s, 25 at 25 m/s
+  and 37.5 at 50 m/s with the katana). No guard, finisher or execution for an animal.
+- **Never Jin's own horse:** not the one he rides (+0xAE8), not the last one he rode, and
+  not one that the game marks as the hero's (IS_HERO_HORSE, +0x41B0 of a horse).
+- **While riding,** only the swing itself counts against an animal: the horse's speed does
+  not make a blade that is held still a hit, and the run does not shorten the cut.
+- Without `animal_hits.txt`, the blade now leaves animals alone; before, deer and wolves
+  were probably hit as people.
+- Log lines: `animal hit: ready`, `hit: animal Wolf (hostile) swing ...`, then `hit:
+  animal Wolf ... went from 60.00 to 39.00 health`, and `real hit: none, Jin's own horse`.
+  With `physical_blocks.txt`, a hit on Jin that comes from no weapon is logged (`animal
+  attack: a Wolf ... hits Jin with no weapon`), to find out how the blade could meet bites.
+  `animal_selftest` checks the logic (102 checks).
+- **Not known yet:** whether the game takes health from horses; how animals' attacks reach
+  Jin, so whether they can be blocked yet; birds are not characters and are not hit.
+
+### Infinite arrows, for bow tests
+
+Off unless `infinite_arrows.txt` is in the game folder. Not tried in the game yet.
+
+- **Jin's arrows are not used up** while the file is there, and are spent again once it is
+  removed (it can be added or removed while playing). All six kinds: the plain, fire, heavy,
+  piercing, explosive and spirit arrows, so the half bow's and the longbow's. With `all` in
+  the file, darts, kunai and bombs are not used up either. Pickups still add to them.
+- The game keeps them with Jin's other craft items, and every change of a count goes
+  through one of two setters, one for what Jin carries and one for what spilled over to his
+  horse on Iki (RE-NOTES.md "Arrows, darts and bombs in the inventory"). The mod hooks both
+  where the old count is read, and while the file is there a lower count of an arrow is not
+  written. The horse's arrows going back to Jin are still let through. Where the shot
+  itself spends the arrow was not found in the exe (most likely the game's scripts), so the
+  first test shows whether it goes through them.
+- The log has `bow: infinite arrows ON (...)` and `off`, and once a second at most a
+  `bow: infinite arrows: kept ArrowNormal at 20 (the game set 19, reason ...)` line. The
+  logic is in `InfiniteArrows.h` and `infinite_arrows_selftest` checks it (25 checks).
+
+### The sword stops at solid things (first version, not tested in the headset)
+
+- **The drawn katana stops at walls, rocks, trees and other solid things, as the hands do**
+  (`physical_sword.txt` turns it on, and can be added or removed while playing). Six points
+  along it (the pommel, the hand, the guard, two on the blade and the tip) each go from
+  where they were last free to where the player has them, and a ray along the blade, and
+  one half way through a fast move, find what is between them, such as a post. The sword
+  moves as one piece and slides along what it meets. It turns round the hand as well as
+  moving it: a touch near the tip mostly turns it, and a thrust into a wall holds the hand
+  back. The right hand, and the left one on the hilt, are drawn where the stopped sword is
+  held, the controller buzzes as for the hands, and the blade does not trail while it is
+  held out of something.
+- **What it goes through:** people, horses and other animals (cuts and stabs still land),
+  what anybody carries (shields and weapons guard as before, `EnemyGuard.h`), grass and
+  water, and anything without the flag that the hands use (0x2, which the one invisible
+  wall that was measured did not have). It is off in the game's finishers and counters,
+  climbs and rolls, while the sword is pulled to the hand, near the scabbard's mouth, and
+  once Jin is dead.
+- It lets go, and glides to the player's sword, when it is more than 60 cm or 69 degrees
+  from it, or when the player's sword is round what stopped it. Let go inside something,
+  it goes on through until the player's sword is out again.
+- `physical_sword.txt` may hold `<turn length> <flags>` (default `30 0x2`): how readily it
+  turns rather than moves (0 only moves it), and the flags of what stops it. The log has a
+  `swordtouch:` line once a second while it touches: how far it is held off, why it let
+  go, the rays and time it took, and the surfaces it met. The logic is in `BladeTouch.h`
+  and `blade_touch_selftest` checks it (91 checks); the ray is `groundray::CastSolid`.
+- **Not known yet:** whether the ground has flag 0x2 (if the log never shows a ground
+  surface, try `30 0x3`), and how it looks without `anchors.txt`, when the game keeps its
+  own grip of the sword.
+
+### Arrow deflection
+
+Off unless `arrow_deflect.txt` is in the game folder. Not tried in the game yet.
+
+- **The real blade deflects arrows** (`ArrowDeflect.cpp`, `ArrowPath.h`). Arrows were not
+  followed before, so deflecting one needed the game's own LB timing, which a real sword
+  cannot hit. Now every arrow in flight is found in the game's update list, with its
+  target, its arrival and its velocity (RE-NOTES.md "Arrows in flight": `CAmmo` and the
+  four classes made from it). Nothing is hooked; the mod only reads them. One that the
+  game steers at Jin lands when the game says. Any other counts if it flies at 15 m/s or
+  more and passes within 1.2 m of his chest within 4 s.
+- When the blade is within 30 cm of its path (from where it is to his chest), or the swing
+  reaches the path within 0.2 s, or crossed it in the last 0.3 s, or the blade is held up
+  across the line within 45 cm, in front of him, LB goes down on the virtual pad 0.2 s
+  before it lands and stays down through the landing, and the game deflects it with its
+  Deflect technique. A swing at it (the tip at 12 m/s or more, Jin's own move left out)
+  presses 0.1 s before instead, for a perfect deflect, which sends it back; if LB was
+  already down for a plain deflect, it lets go for 40 ms and presses again. Not in the
+  game's slow motion, nor within 0.7 s of a dodge.
+- The right controller ticks when LB goes down, and clashes 0.05 s after the arrow was to
+  land, unless Jin lost health.
+- `arrow_deflect.txt` can hold `<radius cm> <lead s> <perfect lead s>` (30, 0.2 and 0.1;
+  10 to 80 cm, and 0 to 1 s).
+- The log: `arrows: ready`, the first arrow of each class, `arrow: a CMissile at Jin from
+  18.2 m, ... lands in 0.45 s (steered at him, ...)`, `parry: LB for an arrow ...`, then
+  `parry: arrow from 18.2 m deflected` (`and sent back`) or `HIT Jin`, and for an arrow
+  with no LB, how near the blade came. `arrow_selftest` (55 checks). 17 more offsets in
+  `signature_targets.txt` (114 of 121 with a pattern).
+
+### VR archery
+
+Off unless `vr_bow.txt` is in the game folder.
+
+- **Bout 17 (2026-12-02), the first test**: the draw worked (nocked at 14 cm, RT down at
+  29 cm, full at 61 cm, loosed after 4.1 s), and the right stick turned the game's camera
+  onto the hands' line (from 91 degrees off to 0.6 in 2.2 s, 38 degrees a second at full
+  stick), which turned Jin's upper body. But the arrow went to the game's crosshair, the
+  middle of the view the mod gives the game, where the head looks. And the bow showed where
+  the game's own left hand was, although joint 639, which the bow hangs on while it is out
+  (type 10 in his things; joint 5, his back, when put away), stayed 9 cm from his drawn hand.
+- **Bout 19 (2026-12-02)**: the arrows still followed the head, the view shook while drawn,
+  and the bow was not in the hand. The log showed why. The view was never turned: the image
+  is shown on another thread (18080) than the one that poses the camera (33168), so the
+  between-images idea is gone (`AimView`, `LookAlong` and `TurnRows` are removed). The
+  stick did bring the game's camera onto the line (53 degrees off to 4), and is the likely
+  cause of the shaking. The bow's object sat exactly on joint 639 (0.0 cm), but 639 was 25
+  to 68 cm from the left hand.
+- **The bow is in the left hand.** 639 was far from the hand because the sword's code put
+  it where the scabbard is (`PlaceSword`, and `PullItems`), as it does when the game moves
+  the scabbard to 639 for a draw. While the bow is out (Jin's thing of type 10 on joint
+  639, read on each pose), 639 is the bow and 637 the arrow in the right hand (type 25), so
+  that code now leaves both alone and `HoldProps` keeps them in the hands as the game holds
+  them. Only the scabbard is still placed. vr_bow.txt's 5th number, 0, turns this off.
+- **The arrows leave along the hands**, the Cyberpunk 2077 VR port's way: it finds the one
+  place where the game makes a shot's ray from the camera and gives it the muzzle's. Here
+  that is the arrow's launch, `+0x873070`, found from the arrow's class (constructor
+  `+0xBA8780`, its speed and target setters `+0xBAC150` and `+0xBAC130`). For the player it
+  reads the main view's final pose (`+0x140` forward, `+0x170` place) to turn the new arrow
+  toward the view's middle, then asks the aim (`+0x8726F0`) for its velocity. Two mid
+  hooks, installed only where the bytes are this build's: at `+0x873209` the turn gets the
+  bow's line from the arrow itself, and at `+0x873335` the velocity gets the bow's line at
+  the game's own speed (`LaunchVelocity`), so the arrow drops as a real one does. Only
+  Jin's arrows, and only within 0.4 s of a drawn image (the game launches a few images after
+  RT is let go). `bow: ARROW ... launched along the hands` gives both aims, the speed, where
+  it left from and how far that is from the bow hand. Both offsets are in the signature
+  table (102 of 107 unique).
+- **The stick no longer turns the game's camera by default.** Modes: 0 the draw only, 1 the
+  launch along the hands (the default), 2 that and the stick (Jin's upper body follows the
+  aim, but the view may shake), 3 the stick only. `vr_bow_selftest`: 88 checks.
+- **Earlier the same day**: the view's pose was turned onto the arrow's line between images
+  (bout 19 showed that this never ran), the first number became a mode, and `bow: object`
+  lines were added.
+
+- **The hands draw the game's own bow** (`VrBow.h`). The left trigger raises it, as before
+  (the game's LT). Then the right trigger, pressed with the right hand within 20 cm of the
+  left, nocks; pulling back past 28 cm holds the game's RT, which draws; at 60 cm both hands
+  click; letting go of the right trigger lets go of RT, and the game shoots. RT stays down
+  for at least 0.18 s, so a quick shot still reaches the game. While the bow is up, the
+  right trigger never reaches the game by itself, and a press far from the bow does nothing.
+  Lowering the bow (LT) lets go of RT at once. The string's tension is felt in both
+  controllers, and the release as a snap.
+- **Aim along the hands, not the head**, the way VR mods aim in flat games (UEVR's
+  two-handed aim, the Cyberpunk 2077 VR port's muzzle ray): the arrow is the line from the
+  right hand through the left. While drawn, the right stick turns the game's camera until
+  its middle looks through the point on that line 20 m ahead of the bow (the camera is
+  behind Jin, so looking along the line itself would miss by its offset). The VR view does
+  not follow the game's camera unless the player turns, so nothing moves for the player.
+  The aim is smoothed as UEVR does (15 a second: 63% in 67 ms). The stick's push grows from
+  0.22 (past the game's dead zone) to full at 12 degrees off, and stops within 0.4 degrees.
+  If the camera turns the wrong way for 3 degrees (the game's invert setting), that axis
+  stops until the next draw and the log says so. The player's own push on the right stick
+  always wins.
+- **Logged for the first test** (answered in bout 17, above): whether the game aims its
+  arrows along its own camera or along the view the mod gives it. Four `bow:` lines a
+  second while drawn give the arrow's line, the camera's aim, how far off it is, the stick,
+  the view, the way Jin faces and the game's FOV; the turn speed of a full stick is logged
+  after each shot. When the bow comes up and 1.5 s later, the log lists what Jin carries
+  (type, joint, place), to find the bow's object and joint, so that it can be put in the
+  left hand as the sword is put in the right. Until then, the arms follow the hands.
+- `vr_bow.txt`: `<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
+  <bow in hand 0/1>`, all optional (1, 20, 12, 0, 1; the mode is above; the distance and
+  the stick numbers are for the stick). With it, the old draw-and-release scaffold
+  (`bow: release ...`) is off.
+
+### Riding camera and steering
+
+- **One thing moves the view on the horse, as on foot.** The headset and the right stick
+  turn it (`ViewHeading`), and Jin's head places it (`HeadAnchor`). The horse no longer
+  turns it: the view turning with the horse (`ViewFollow`, `RideTarget`, tried in the
+  last build) is gone. In the headset the view, the horse's steering and that follow
+  pulled against each other, and the log showed the gap swinging from -81 to +135
+  degrees, with the follow turning at its 90-degree limit just after getting on.
+- **The left stick alone steers the horse** (`RideSteer.h`). The game reads the stick
+  against the view, so looking around turned the horse. While riding, the stick is now
+  turned by the gap between the drawn horse and the view first: forward is the horse's
+  forward and a push to the side turns it, whichever way the player looks. Riding off
+  after backing up aims from the heading the horse had when the push began.
+  `horse_gaze_steer.txt` brings back steering by the view; reins are planned for the
+  beta.
+- **The horse goes straight when the stick does** (`RideAim` in `RideSteer.h`). In the
+  headset a push straight ahead curved the horse round. The stick was turned by the
+  horse's own heading, so its angle was a goal that moved with the horse: a push 15
+  degrees off straight stayed 15 degrees ahead of it, and it turned on and on. The log
+  showed a thumb that meant straight ahead held 10 to 19 degrees to the left for ten
+  seconds, with the horse going round at about 80 degrees a second. Now:
+  - A push holds a heading in the world: where the horse faced when the push began. The
+    stick is sent toward that heading, so looking around and the horse's own turning
+    do not move it, and drift is steered back (in a simulation with 10 degrees a second
+    of drift, the horse stayed within 2 degrees).
+  - Within 20 degrees of straight ahead the heading stays put. Past that it turns, in
+    proportion to how far the push is to the side: none at 20 degrees, 32 degrees a
+    second at 45, and 90 at a push fully to the side. It never runs more than 30 degrees
+    ahead of the horse, and when the push comes back to straight it holds where the
+    horse is then (within 5 degrees), so a turn does not overshoot.
+  - Letting go for less than 0.3 s keeps the heading. Backing up (`HorseBack`) and a
+    pull further back than 110 degrees steer from the horse as before.
+  - `ride_steer.txt`: `<straight band> <turn rate> <lead>` (default `20 90 30`; a rate
+    of `0` steers from the horse's own heading, as before). The log has a `ride: stick
+    (x,y) sent as (x,y), horse heading, camera yaw` line once a second while riding,
+    with the held heading and whether it is holding straight or turning.
+- **Slopes and the gait** (`RideHeight` in `CameraMath.h`): the eye's height follows the
+  horse's own root, which follows the ground, so hills come through at once. Only what
+  the gait adds on top is smoothed, by a critically damped spring (0.2 s, no overshoot).
+  In a simulated 25% slope at 10 m/s with a 5 cm bounce at 2.5 Hz, the eye stayed within
+  2 cm of the height without the bounce. The horizon was already level: the game's
+  pitch and roll never reach the view.
+- **Jin's upper body follows that height** (`SeatLift` in `NativePosture.h`): joints
+  7-590 are lifted or lowered by up to 6 cm, so the gait does not bounce his collar and
+  shoulders up into the smoothed view. The hips and legs stay on the horse.
+- **Armour near the eye is hidden in the saddle** (`NearCull.h`). Which joints carry the
+  collar and shoulder armour is not known, so it goes by distance: any upper-body joint
+  within 18 cm of the eye is shrunk where it is, and shows again past 21 cm. The chest,
+  the arm bones and the hands never are; the head was already hidden. The log lists the
+  hidden joints once a second, to find the armour's joints.
+- `ride_camera.txt`: `<height time> <cull radius>` (default `0.2 18`; `0` turns either
+  off). The log has a `ride: eye height smoothed by ...` line once a second.
+- **Standing, Jin's body turns to the view sooner:** from 40 degrees away, not 50, still
+  after half a second. `auto_center.txt`: `<foot start> <foot wait>` (default `40 0.5`).
+
+### More enemies
+
+Not tested in the game yet: both are off unless their file is in the game folder.
+
+- **Crowds: up to 6 melee enemies attack at once** (fifth number of `more_attackers.txt`,
+  6 without it, at most 16, 0 or 1 to only log). Bouts 17 to 19 had one attacker in every
+  melee wave, and in bout 19 one enemy attacked for 14 s while the rest circled. A melee
+  wave lets only its list attack and makes every other member wait, and the script's lists
+  were one enemy long. Now a melee wave against Jin with fewer attackers gets the nearest
+  others that the game's own chooser would pick from (its candidate search: melee kinds
+  only, within about 10 m of the nearest), and so do the melee attackers of the script's
+  arrow waves. The log has "melee wave N (the script's): A attack at once, G given and M
+  added" for each, with the director, so the next bout shows how many directors fight.
+- **Melee waves last longer** (sixth number, 2 without it, 1 to 5): a wave ends after a
+  most number of attacks by all its attackers together, 3 to 12 by difficulty, which one
+  attacker reached in about 3 s, and everyone then waited for the next. That most is
+  multiplied, in the game's table, given back when the file is removed.
+- `more_attackers_selftest` 96 checks (was 74), 3 new signature targets, and "The melee
+  wave, and why surrounded enemies wait" in `docs/RE-NOTES.md`.
+- **Archers no longer take the melee attack slots** (fourth number of
+  `more_attackers.txt`, on unless it is 0). The game chooses the next melee attackers by
+  a rule that depends on the wave now running: after a melee wave it prefers groups of 4
+  and new faces, after an arrow wave one attacker, often the same one again. The mixed
+  waves are arrow waves, so bout 13 ("20 4 1") had one melee attacker in every wave, and a
+  big budget made that worse, not better (every group is then equally far from it, and the
+  size alone decides). Now an arrow wave counts as a melee wave for that choice (one byte
+  of the game's rule table, given back when the file is removed), and the script's own
+  arrow waves without melee attackers get the ones the game's melee chooser picks, so the
+  rest no longer stand and wait while the archers shoot. The log has "archers not counted"
+  at start and "archer wave N: A archer(s) shoot and M melee attack too" for each.
+- **Twice as many enemies again in the open world** (`more_enemies.txt`, now
+  "<how often> <how many> <groups>", 8, 4 and 2 without them): pools wait an eighth as
+  long, but at least half a second (was a quarter and a second), the pawn counts at which
+  spawning stops are four times the game's (was twice), and each pool may keep twice as
+  many groups alive at once. The bouts showed the pawn count stuck at 42 to 46 with full
+  pools ("2 of 2 live") while the thresholds were 60 and 80: the pools' own counts were the
+  likely cap. That count is raised as the game makes a pool, before it makes the pool's
+  slots for it, so only pools made while the file is there are bigger (`MoreEnemies.h`).
+- `more_attackers_selftest` 74 checks (was 50), 5 new signature targets, and "Archers in
+  the melee slots" and the systemic manager's states in `docs/RE-NOTES.md`.
+
+- **More enemies attack at once (`more_attackers.txt`)**: "<melee> <archers> <together>",
+  each optional, 3, 2 and 1 without them. The game's melee budget against the player is
+  raised by the first number (5 to 9 becomes 8 to 12, so three or four swordsmen attack
+  together), the most archers that shoot at once by the second (1.5 to 5 becomes 3.5 to 7,
+  still no more than the archers in range), and the rule that lets only one archer shoot at
+  the player with a settings option is skipped. With the third number not 0, the script's
+  melee waves become the game's own arrow wave with the same melee attackers, so archers
+  shoot while they attack (`MoreAttackers.h`). The tables are written with `VirtualProtect`
+  and given back when the file is removed. Nothing is changed where the game's code or
+  tables are not exactly as expected.
+- **More enemies in the open world (`more_enemies.txt`)**: "<how often> <how many>", 4 and
+  2 without them. The systemic manager's pools (wandering groups and ambushes) wait a
+  quarter as long before they spawn again, and the pawn counts at which it stops spawning
+  and starts taking idle groups away are doubled. Both are changed in registers as the game
+  uses them, so there is nothing to give back (`MoreEnemies.h`).
+- `more_attackers_selftest` (50 checks), 14 new signature targets (12 with a unique
+  pattern), and "Enemies who attack" and "Open-world spawns" in `docs/RE-NOTES.md`.
+
+### Guards and parries
+
+- **Enemies' shields and drawn weapons stop the player's swings** (`EnemyGuard.h`).
+- **The game's own block, soft parry and perfect parry, from the real blade**
+  (`game_parry.txt`). When the blade is set to meet an attack, the mod presses LB on the
+  virtual pad, and the game does the rest: the enemy's reaction, slow motion, sounds and
+  its count of blocks. The game judges a parry by when LB goes down, so a block presses
+  about 1.2 s ahead and holds it, and a parry lets go for 40 ms and presses again at the
+  parry's moment (`parry_timing.txt`).
+- What the blade makes of an attack: held still, a block; a two-handed swing up into it
+  (the tip round the hilt at 12 m/s, `parry_swing.txt`), a soft parry; a hard one (24 m/s)
+  that turns the wrist 45 degrees, at most 35 degrees from a right angle, a perfect parry.
+  Pushing or thrusting the blade does not count as a swing, one hand is always a block, and
+  both hands means the real left hand on the hilt (within 12 cm), not only its grip.
+- After any guard, Jin's blade does not hit for 0.6 s, so a parry does not also cut the
+  enemy down.
+- **Stabs land**: 15 cm of reach with the hand moving 11 cm and 7 cm of blade in. The
+  reach no longer starts again when the hand wobbles for one image.
+- Sparks are white with an almost white glow, and about 15% bigger.
+- With the game's parry, the left grip no longer presses LB while the sword is drawn, so
+  one hand cannot get the game's parry.
+- A spear or halberd guards only within 80 cm of where it is held, not its whole length.
+- The 0.6 s without hits starts only when a guard lands (a parry, a met attack, or a block
+  whose hit comes), not when the block is pressed ahead.
+- **Counters after a perfect parry (a framework, `finishers.txt`)**: in the slow motion
+  after a perfect parry that the blade made, a swing at the enemy presses X, and the game
+  does its own dash strike. The game has Jin's body, eased in and out, until the strike is
+  over (`NativeFinisher.h`), and the view stays in his head. If it has not landed within
+  0.3 s, the swing's own hit is made. Other swings hit as before; killing swings no longer
+  slow motion can be read. A swing also presses X for the game's finisher when the
+  game's own attack, with the weapon's plain damage, would kill: the game plays its
+  finisher only then. If that has not landed within 0.9 s (0.8 s for the counter), the
+  swing's own hit is made and the player has Jin back.
+  While the game has Jin for its finisher or counter, the blade presses no LB: a guard
+  then turned the game's attack into a block. In the counter's slow motion, the enemy's
+  weapon and shield do not stop the swing.
+  In a finisher or counter the hands go where the game's move takes them, but keep half
+  of the player's wrist turn, and the blade follows the hand (`FinisherGate::turn`).
+- **The game's own slow motion decides counters (`SlowMotion.h`)**: the game's time scale
+  (`+0x1489E00`) is 0.1 for about 1 s after a real perfect parry or perfect dodge. A swing
+  in it, if it began within 0.4 s of an LB or B press, presses X for the game's counter or
+  dash strike, once; enemies' weapons and shields do not stop swings in any slow motion.
+  A killing swing elsewhere still presses X for the game's finisher, and its own hit is
+  made if that has not landed in 0.45 s. The mod's own grade of a parry is no longer
+  trusted for this. The log shows the time scale as it changes.
+- **Spears in parries**: an enemy weapon meets the blade along its whole length, from its
+  box, not only the first 100 cm, so a spear's point is seen coming.
+- **No finisher X on an enemy who guards**: in bout 16 only the first finisher and counter
+  played; 7 of 9 X presses for a kill hit nothing in 450 ms, and the recording showed why
+  for one: a shield bearer at 1.5 health blocked X twice with sparks, and the hit made
+  after each, while Jin swung at him. A kill is the player's own hit if the enemy's guard
+  stopped a swing in the last 1.5 s, or X missed him in the last 4 s. Also if his weapon was
+  held across the blade within 60 cm in the last 0.5 s: in bout 17 a katana 37 cm from
+  the blade blocked X with sparks.
+- **Shorter cuts while running**: a cut needs its tip to sweep 120 cm against Jin's body,
+  6 cm less for each 100 cm/s he runs, down to 80: in bout 18 a cut while sprinting at
+  550 cm/s swept 111 cm and was taken for a flick.
+- **Cuts while running**: a hit is judged by how fast the blade goes through the world,
+  with Jin's own run, when that is more than the swing alone: at a sprint a 500 cm/s
+  swing meets the enemy at about 1,100 cm/s, but was no hit.
+- **Easier veering on the horse**: a push 10 degrees off straight turns it (was 20), and
+  a push fully to the side turns 120 degrees a second (was 90).
+- **The game's finishers and counters play to their end**: Jin was handed back 0.4 s
+  after the kill, in the middle of the game's animation. The finisher now holds 1.6 s
+  after it lands, the counter 1.2 s and the dash strike 1.0 s, and the game has 90% of
+  the turn of the hands and blade.
+- **No hit in the middle of a parry**: a cut within 0.7 s of a guard (LB or B) is no hit,
+  unless it is the game's counter: a parry and a cut at once killed enemies mid-parry.
+  Otherwise a cut lands from 550 cm/s.
+- **Stronger recoil**: 30 degrees and 12 cm for a sword's block with one hand (was 18 and
+  6), up to 45 degrees and 25 cm; both hands take a quarter of it; back in 0.4 s.
+- **The dodge's dash strike plays out**: it lands about 0.85 s after X, but the mod
+  gave the game only 0.8 s, then took Jin back and made the player's own hit as he
+  struck. The game's own moves are now one class (GameMove.h: finisher, counter, dash
+  strike, and a standoff strike for later), each with its own timing; the dash gets
+  1.3 s to land and no pull, as it moves Jin by itself. No LB is pressed for the player
+  within 0.7 s of their B, or in the game's slow motion.
+- **Spear and naginata thrusts are guarded in time**: a thrust comes along its own line,
+  so the distance between that line and the blade hardly changes: the mod never saw it
+  coming, and pressed LB only once the game's hit window was open, or 0.9 s early for a
+  block let go before it landed. A pole's attack is now timed by how fast its point nears
+  the player's blade, for blocks, soft and perfect parries alike.
+- **A stab into a broken guard is the game's execution (`finishers.txt`)**: an enemy whose
+  block points the game has taken to 0 (person `+0x1980`, of `+0x197C`, `Broken.h`) is
+  broken. A real thrust into him presses X and hands Jin to the game, with the finisher's
+  blend, pull and 30% of the hands' turn, whatever his health (GameMove.h: `Execution`).
+  It gets 0.55 s to land, against the 250 to 262 ms that every logged finisher took, and
+  0.7 s after; if it has not landed, the stab's own hit is made. A broken enemy's weapon
+  and shield no longer stop swings. The log says "a stab into a broken enemy" with his
+  block points, and each landing now gives the health left. Real swings do no block damage
+  yet, so for now only the game's own heavy attacks break a guard; one break was recorded
+  (`03C00141`, -62.5 of 50).
+- `record_states.txt` logs each change of the last enemy's block points, and when his
+  guard is broken and no longer broken; `hit_log.txt` lines end with the target's block
+  points.
+- **Swings wear a guard down and break it (`guard_break.txt`)**: in bout 17 no guard ever
+  broke, as real hits do no block damage and the player cannot press the game's heavy
+  attack. Now a swing that an enemy's own shield or weapon stops makes the game's hit
+  with no health damage and block damage (hit `+0x98`, set with `+0x858F70` on the
+  request, as the game's own callers do), as the game's blocked attacks do: 10 at
+  1,000 cm/s or slower, up to 35 at 4,000 cm/s, 1.5 times for a stab and 1.25 times with
+  both hands (`Broken.h`). Two hard cuts break a 37.5 guard, four a 100 one. A touch
+  that would not have been a meant hit wears nothing. When the block damage reaches what
+  is left, the game's damage step takes its own guard-break branch (`+0x8549C7`), so
+  his stagger should be the game's; once broken, his guard stops nothing and a stab is
+  the execution. The log says "guard: swing N at X: D block damage", then "wore his
+  guard from A to B of M" and "his guard is BROKEN", or that the game took none.
+  `HitBlockAmount` is in the signatures.
+- **A stab ends a downed enemy's suffering** (`finishers.txt`): an enemy who lies with no
+  health but is not dead yet (his life state `+0x3DFC` is 2) took no real hits ("no
+  health", bout 21). A stab into him now presses X for the game's own end-suffering move,
+  as the execution does, and holds the game's animation to its end; it has landed when he
+  is dead (state 3). A cut does nothing to him. The log says `finisher: swing N a stab into
+  a suffering enemy: X for the game's end-suffering on ...`, then `landed` and `END`.
+- **Every guard breaks in about three hard cuts** (`guard_break.txt`): wear is now a share
+  of the most block points he has (14% for a slow blow to 35% for a hard one, a stab or
+  both hands 1.25 times each), and less than a tenth left breaks it. Guards on Hard are 50,
+  75 and 175 (bout 20). With `hit_log.txt` the log now shows a hit's status entries
+  (`status N of M: type T until E`) and its pair move, to tell the mod's guard break from
+  the game's.
+- **A worn guard no longer plays a hit reaction** (`guard_break.txt`, bout 19: a 0-health
+  hit with 35 block damage made a shield bearer flinch as if hit). A swing his guard stops
+  now sets his block points through the game's own setter (`+0x69DF00`, `SetBlockPoints` in
+  the signatures), with no hit. Only the swing that leaves less than 5 is a hit, with block
+  damage of at least what is left, for the game's own guard-break branch. Wear is now 10 to
+  25 (a stab 1.25 times), so two hard cuts break a 37.5 guard and four a 100 one.
+  `record_states.txt` also logs his active weapon's move and his pair move as they change,
+  to find his guard.
+- **A guard stops only what comes from in front of him**: an enemy's shield or weapon
+  stops a swing, and counts as guarding against the finisher's X, only when the blade's
+  hilt is within 100 degrees of where he faces (the first row of his matrix, `+0x150`,
+  which faced Jin within 30 degrees in 76% of 4,762 recorded moments). The log says when
+  one does not. The game's own "he guards" state was looked for and not found: no byte or
+  number in his first 0x2000 bytes told 20 X presses the game blocked from 248 moments it
+  did not (his attacks on Jin, and finishers that landed). So `record_states.txt` now
+  records 0x4000 bytes of him (the header's size says so), and logs when his drawn
+  weapon's attack starts and ends.
+- **More of the game's move in its finishers and counters**: the player keeps 30% of the
+  turn of the hands and blade, not 50%.
+- **Hits the player did not mean**: a cut needs 850 cm/s where it meets, and 1,500 cm/s
+  within 0.5 s of a guard (not in a counter); thrusts keep the old 250. Slow hits had come
+  from a long swing slowing through a second enemy and from raising the blade to guard.
+- **Damage by how hard and where (`damage_by_hit.txt`)**: Jin does a weapon's own damage
+  with real swings, 0.6 to 1.5 times it by the blade's speed (10 to 50 m/s), twice to
+  the head and three quarters to the legs (`Damage.h`). Each landed hit is kept
+  (`realhit::LastHits`) for a later dismemberment system.
+- **His pace in a fight (`combat_pace.txt`)**: the game's combat stance walks Jin at
+  about 1.5 m/s. While its combat flag (Jin `+0x5AC` bit `0x20`) is set and he is on foot,
+  his own slow steps are made longer, up to 4.5 m/s with the stick all the way, eased in
+  and out. Runs, dodges and lunges are left alone (`CombatPace.h`).
+  In two of the six logged sessions with fights, it never took hold (130 to 210 cm/s with
+  the stick all the way, and no stretch over 1.25), and in the others it kept dropping
+  back to nothing: the game's speed was judged from one frame, and single frames of 0 to
+  19 or 305 to 471 cm/s each set the stretch back to 1. The speed is now judged over about
+  0.1 s; a single step that is much longer than his speed so far (a dodge's start) is
+  only left as it is, and a second update in one frame counts as part of that frame.
+  An enemy within 15 m who attacked, or whom Jin hit, in the last 8 s also counts as a
+  fight where the game's flag is not set. The log has a `pace:` line once a second while
+  he is walked on foot: updates (and second ones in a frame), the flag's byte, the enemy
+  fallback, the stick, the game's own speed, how much of it was stretched, and the result.
+- **Finishers pull the two together**: in a finisher, Jin and the enemy float toward each
+  other until they are 110 cm apart, through the hook that moves Jin (`RoomMove.cpp`). If
+  the enemy does not go through that hook, Jin goes all the way. `first_person_cameras.txt`
+  keeps other camera owners in his head too.
+- `hit_log.txt`: a diagnostic that logs every hit with its flags and amounts.
+  `record_states.txt` records Jin and the last enemy he fought 20 times a second.
+- **Recoil by the weapon (`recoil.txt`, `Recoil.h`)**: when the blade blocks or parries,
+  it and the right hand are pushed the way the enemy's weapon moved where they met, and
+  come back to the player's hand on a critically damped spring: the most at about 0.05 s,
+  back within 5% in 0.3 s. A sword's block with one hand turns the blade 18 degrees, as
+  before, and moves the hand 6 cm. A pole pushes 1.25 times as hard, a shield 1.35 times
+  and a brute's mace or axe 1.7 times; an attack at 800 cm/s counts as 1, from 0.75 to 1.5
+  times by its speed. A soft parry is two thirds of a block and a perfect parry 5/18, and
+  they come back in 0.85 and 0.6 of the time; both hands take 40% of it. Met near the tip
+  the blade turns more and the hand moves less, near the hilt the other way. Never more
+  than 25 degrees and 12 cm, however many pushes come together. The left hand holds the
+  blade, so it goes along. `recoil.txt` can hold `<strength> <return seconds>` (1 and 0.3,
+  from 0 to 3 and 0.15 to 0.6 s).
+  It comes from the mod's own blocks, from an enemy's weapon or shield that stops a swing,
+  and from the game's guards with LB (`game_parry.txt`): a block when the game makes its
+  blocked hit on Jin (flags `03800000`, no damage, now watched without `hit_log.txt`), a
+  parry when the blades touch (20 cm) or 0.05 s after they were to meet, unless Jin lost
+  health. Not while the game has his arms, nor in a finisher or counter. The clash in the
+  controllers is as strong as the weapon (up to 1.6 times, `Clash.h Scaled`), and for the
+  game's guards it comes when they land, not when LB goes down. Without the file, only the
+  blade turns, as before. `recoil_selftest` (99 checks).
+
 ### Signatures and pointer chains
 
 - **A byte signature for 82 of the 85 game offsets the mod uses or names**

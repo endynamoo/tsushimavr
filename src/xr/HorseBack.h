@@ -27,10 +27,18 @@ public:
     float push() const { return push_; }    // what it is sending while walking
     bool moving() const { return moving_; }  // it has started to walk
 
-    // `riding` must be false when the speed (cm/s) is not fresh.
-    Output Update(bool riding, float speed, float x, float y, float dt) {
+    // `riding` must be false when the speed (cm/s) is not fresh. `galloping`: the stick is
+    // clicked for the gallop, or was a moment ago. Clicking a Touch stick tilts it, and in
+    // bout 28 a click 24 degrees off straight back was taken for a pull and stopped the
+    // horse. Then it is never a pull, and the next one needs the stick let go first.
+    Output Update(bool riding, float speed, float x, float y, float dt, bool galloping = false) {
         Output out{x, y, false};
         const float size = std::hypot(x, y);
+        if (galloping && riding) {
+            mode_ = Mode::Off;
+            waitForRelease_ = size > kRelease;
+            return out;
+        }
         if (!riding || !(speed >= 0.0f) || !std::isfinite(size) || !(dt > 0.0f) || dt > 0.5f) {
             // Needs a new pull afterward: a menu or a mount must not start in the middle.
             mode_ = Mode::Off;

@@ -16,17 +16,56 @@ inline constexpr int kPoints = 9;         // along the blade, the tip last
 inline constexpr float kStart = 300.0f;   // cm/s at the tip: a swing starts
 inline constexpr float kEnd = 120.0f;     // and ends, so that the next one can hit again
 inline constexpr float kTouch = 250.0f;   // cm/s where it meets something: less is no hit
+// A cut needs more: slow moves of the blade were hits the player did not mean, such as a
+// long swing slowing through a second enemy, or raising the blade to guard (2026-12-02:
+// 372 to 945 cm/s, while meant cuts were 1,034 to 5,220). Thrusts keep kTouch.
+inline constexpr float kCutTouch = 550.0f;  // was 850: real swings were missed (bout 14)
+// Just after a guard (LB or B) the blade is often still on its way: a cut then must be
+// clearly meant.
+inline constexpr float kGuardedTouch = 1000.0f;
+inline constexpr unsigned long long kAfterGuardMs = 700;
+
+// Whether a blade meeting a target this fast is a hit the player meant. `sinceGuard`: ms
+// since LB or B went down, or a big number. `counter`: in the game's own slow motion.
+inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool counter) {
+    if (!std::isfinite(speed)) {
+        return false;
+    }
+    // None at all just after a guard, unless it is the game's counter: a parry and a
+    // cut at once killed enemies in the middle of the game's parry (2026-12-02).
+    if (!counter && sinceGuard < kAfterGuardMs) {
+        return false;
+    }
+    if (thrust) {
+        return speed >= kTouch;
+    }
+    return speed >= kCutTouch;
+}
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
-// thrust, and not a cut. It only counts after this much forward, and this deep.
+// thrust, and not a cut. It only counts after this much forward (an arm that reaches out,
+// not a wrist), with the hand that far too, and this deep. Measured in Jin's space, so
+// walking into someone with the blade held out is not one.
 inline constexpr float kAlong = 0.7071f;
-inline constexpr float kThrust = 90.0f;  // cm
+inline constexpr float kThrust = 15.0f;  // cm
+inline constexpr float kThrustHand = 11.0f;  // cm
+inline constexpr float kPullBack = 1.5f;   // cm back in one image: the thrust is over
+inline constexpr float kWobble = 0.3f;     // of a move along the blade: a thrust still
 // A cut counts once the tip is this far from where the stroke started, and the hand too.
 // In a straight line, so shaking does not add up, and nor does turning only the wrist.
 inline constexpr float kCut = 120.0f;  // cm
+// Running, his own move carries the blade into the enemy: the sweep against his body may
+// be shorter (2026-12-02, bout 18: a cut while sprinting at 550 cm/s swept 111 cm and was
+// called a flick). Less kRunShare cm for each cm/s he runs, down to kCutRunning.
+inline constexpr float kRunShare = 0.06f;
+inline constexpr float kCutRunning = 80.0f;
+inline float CutNeeded(float run) {
+    const float r = std::isfinite(run) ? std::fmax(0.0f, run) : 0.0f;
+    return std::fmax(kCutRunning, kCut - kRunShare * r);
+}
 inline constexpr float kHand = 30.0f;  // cm
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
-inline constexpr float kDeep = 45.0f;    // cm of the drawn blade past where it goes in
+inline constexpr float kDeep = 7.0f;      // cm of the drawn blade past where it goes in
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
 inline constexpr float kGap = 0.25f;      // s without any update: start again
 inline constexpr float kFastest = 6000.0f;  // cm/s: more is a jump, and not a swing
@@ -42,6 +81,9 @@ public:
         return point >= 0 && point < kPoints ? speed_[point] : 0.0f;
     }
 
+    // Something stopped this stroke, so it hits nobody any more. The next one can.
+    bool spent() const { return spent_; }
+
     bool thrust() const { return thrust_; }
     float travel() const { return travel_; }  // cm forward in this thrust
 
@@ -50,8 +92,10 @@ public:
 
     // A flick or a poke may not hit, and nor may pulling it back out. `deep` is how much of
     // the drawn blade is past the place where it met someone (cm).
-    bool MayHit(float deep) const {
-        return thrust_ ? travel_ >= kThrust && deep >= kDeep : swept_ >= kCut && hand_ >= kHand;
+    // `run`: how fast Jin himself goes (cm/s).
+    bool MayHit(float deep, float run = 0.0f) const {
+        return thrust_ ? travel_ >= kThrust && hand_ >= kThrustHand && deep >= kDeep
+                       : swept_ >= CutNeeded(run) && hand_ >= kHand;
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the
@@ -109,8 +153,17 @@ public:
             size += way * way;
         }
         along = size > 1.0f ? along / std::sqrt(size) : 0.0f;
-        thrust_ = std::fabs(along) >= kAlong * moved[kPoints - 1];
-        travel_ = thrust_ && along > 0.0f ? travel_ + along : 0.0f;
+        // A hand in the headset wobbles: one image to the side, or a little back, takes that
+        // off the way forward, and only pulling back starts it again.
+        const bool forward = std::fabs(along) >= kAlong * moved[kPoints - 1];
+        if (forward && along > 0.0f) {
+            travel_ += along;
+        } else if (along < -kPullBack) {
+            travel_ = 0.0f;
+        } else {
+            travel_ = std::fmax(0.0f, travel_ + std::fmin(along, 0.0f));
+        }
+        thrust_ = forward || (travel_ > 0.0f && std::fabs(along) >= kWobble * moved[kPoints - 1]);
         // More than 90 degrees from the way it went: the stroke is over, however fast it is.
         float same = 0.0f, tipWas[3], handWas[3];
         for (int k = 0; k < 3; ++k) {
@@ -128,6 +181,7 @@ public:
         if (!active_ && tip >= kStart) {
             active_ = true;
             targets_ = 0;
+            spent_ = false;
             swept_ = hand_ = 0.0f;
             std::memcpy(tipFrom_, tipWas, sizeof(tipFrom_));
             std::memcpy(handFrom_, handWas, sizeof(handFrom_));
@@ -141,7 +195,7 @@ public:
 
     // True once for each target in each swing, if `point` is fast enough there.
     bool Hit(uintptr_t target, int point) {
-        if (!active_ || target == 0 || !(speed(point) >= kTouch)) {
+        if (!active_ || spent_ || target == 0 || !(speed(point) >= kTouch)) {
             return false;
         }
         for (int i = 0; i < targets_; ++i) {
@@ -171,10 +225,21 @@ public:
         return true;
     }
 
+    // The same, but a guard stopped it: it counts as the hit on this target, and ends what
+    // this stroke can do.
+    bool Guarded(uintptr_t target, int point) {
+        if (!Hit(target, point)) {
+            return false;
+        }
+        spent_ = true;
+        return true;
+    }
+
     // Put away, dropped, or not known. The number goes on.
     void Stop() {
         known_ = false;
         active_ = false;
+        spent_ = false;
         since_ = 0.0f;
         targets_ = 0;
         thrust_ = false;
@@ -203,6 +268,7 @@ private:
 
     bool known_ = false;
     bool active_ = false;
+    bool spent_ = false;
     bool thrust_ = false;
     float travel_ = 0.0f;
     float swept_ = 0.0f;

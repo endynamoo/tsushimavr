@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**82 of 85** offsets have a unique pattern.
+**136 of 148** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -64,6 +64,14 @@ globals, tables and vtables).
 | PawnVtable6 | `+0x1295E08` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? C6 83 50 07 00 00 00` | 0 | a pawn type, from its constructor | `src/game/EnemyScan.cpp` |
 | SetMaxHealth | `+0x69F600` | Direct | `48 8B C4 48 89 58 08 57 48 81 EC E0 00 00 00 0F 29 70 E8 48 8B D9` | 0 | writes actor+0x1970 | `src/game/EnemyScan.cpp` |
 | SetCurrentHealth | `+0x69F3D0` | Direct | `48 89 5C 24 08 57 48 81 EC D0 00 00 00 48 8B D9` | 0 | writes actor+0x1974 | `src/game/EnemyScan.cpp` |
+| ArchetypeFlags | `+0x180CE10` | RIP (1 uses) | `4C 8D 35 ?? ?? ?? ?? 0F 1F 80 00 00 00 00 44 8D 5B FF` | 0 | u32 flags of each of the 82 archetypes: 0x1 people, 0x2 animals | `src/game/AnimalKind.h` |
+| ArchetypeFlagsOf | `+0xB3DFC0` | Direct | `83 F9 FF 75 ?? 33 C0 C3 48 63 C1 48 8D 0D ?? ?? ?? ?? 8B 04 81 C3 CC CC CC CC CC CC CC CC CC CC 48 83 EC 38` | 0 | an archetype's flags, from that table | `docs/RE-NOTES.md` |
+| ArchetypeNames | `+0x17B5430` | data | **none:** 1 references, none with a unique pattern |  | names of the 82 archetypes, in order | `docs/RE-NOTES.md` |
+| SetArchetype | `+0x69DD50` | Direct | `48 89 74 24 10 57 48 83 EC 20 48 8B F9 8B F2 8B 89 84 3E 00 00` | 0 | sets a character's archetype (+0x3E84) | `docs/RE-NOTES.md` |
+| ArchetypeData | `+0xB60AE0` | Direct | `48 8B 05 ?? ?? ?? ?? 48 85 C0 74 ?? 83 F9 51` | 0 | an archetype's data (kept at character +0x3FE8) | `docs/RE-NOTES.md` |
+| SetHeroHorse | `+0xB7DFA0` | Direct | `40 57 48 83 EC 20 48 8B F9 38 91 B0 41 00 00` | 0 | sets a horse's IS_HERO_HORSE byte (+0x41B0) | `src/game/AnimalKind.h` |
+| StepConstructor | `+0x689840` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 0F 29 74 24 20` | 0 | CStep's constructor: CStepSwap, CHero and CHorse call it | `docs/RE-NOTES.md` |
+| BirdVtable | `+0x128A348` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 8B FA 48 89 01 48 8D 91 D0 05 00 00` | 0 | CBird (type 18): not a character | `docs/RE-NOTES.md` |
 | MoveCopy | `+0x93F600` | Direct | `40 53 48 83 EC 30 48 8B 01 48 8B D9 0F 29 74 24 20 FF 90 B8 01 00 00` | 0 | copies Jin's next position over his current one | `src/game/RoomMove.h` |
 | RoomMoveHook | `+0x93F765` | Direct | `0F 10 83 20 02 00 00 48 8D 8B 30 01 00 00` | 0 | hook: after the next position is checked | `src/game/RoomMove.cpp` |
 | CarriedVtable | `+0x11F6C90` | RIP (2 uses) | `48 89 BB A8 05 00 00 48 8D 05 ?? ?? ?? ??` | 7 | Jin's sword, scabbard and other carried things | `src/game/RealHit.cpp` |
@@ -87,6 +95,8 @@ globals, tables and vtables).
 | HitWeapon | `+0x859AA0` | Direct | `48 89 5C 24 10 48 89 6C 24 18 48 89 7C 24 20 41 56 48 83 EC 20 83 79 08 01` | 0 | hit step: weapon | `src/game/RealHit.cpp` |
 | HitPlace | `+0x859730` | Direct | `8B 41 08 FF C0 83 F8 01 77 ?? 41 0F 10 01` | 0 | hit step: place | `src/game/RealHit.cpp` |
 | HitAmount | `+0x858FB0` | Direct | `83 79 08 01 77 ?? 8B 01 84 C0 78 ??` | 0 | hit step: amount | `src/game/RealHit.cpp` |
+| HitBlockAmount | `+0x858F70` | Direct | `83 79 08 01 77 ?? 8B 01 0F BA E0 0B` | 0 | hit step: block damage | `src/game/RealHit.cpp` |
+| SetBlockPoints | `+0x69DF00` | Direct | `48 89 5C 24 08 57 48 81 EC D0 00 00 00 0F 29 B4 24 C0 00 00 00` | 0 | person: set block points left | `src/game/RealHit.cpp` |
 | HitTags | `+0x859540` | Direct | `48 89 74 24 10 57 48 83 EC 20 83 79 08 01` | 0 | hit step: tags | `src/game/RealHit.cpp` |
 | HitFlag | `+0x8597C0` | Direct | `8B 41 08 FF C0 83 F8 01 77 ?? 88 51 0C` | 0 | hit step: flag | `src/game/RealHit.cpp` |
 | HitSubmit | `+0x85A5D0` | Direct | `48 89 74 24 10 57 48 83 EC 20 83 79 08 00 8B F2` | 0 | hit step: submit (also BlockHit.cpp) | `src/game/RealHit.cpp` |
@@ -98,8 +108,61 @@ globals, tables and vtables).
 | BodyPart | `+0x58D380` | Direct | `40 53 48 83 EC 20 48 8B 81 80 05 00 00 48 8B DA 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? EB ?? 48 8B 41 28 48 05 90 00 00 00` | 0 | a hit's body part | `src/game/RealHit.cpp` |
 | NewHitId | `+0x84DA50` | Direct | `8B 05 ?? ?? ?? ?? FF C0 89 05 ?? ?? ?? ?? C3` | 0 | a new hit id | `src/game/RealHit.cpp` |
 | HitWindow | `+0x87C000` | Direct | `40 53 48 83 EC 20 44 0F B6 C2 48 8B D9` | 0 | the attack window | `src/game/RealHit.cpp` |
+| UpdateLists | `+0x1EDDAB8` | RIP (60 uses) | `48 8D 05 ?? ?? ?? ?? 4C 8D 04 D0 7D ??` | 0 | the game's update lists {entries, count} every 0x18 | `src/game/ArrowDeflect.cpp` |
+| AmmoVtable | `+0x12624B8` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 33 F6 48 8D 8F 90 07 00 00` | 0 | vtable of CAmmo (id 0x1D) | `src/game/ArrowDeflect.cpp` |
+| BulletVtable | `+0x1262760` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 48 89 07 48 8B 5C 24 40` | 0 | vtable of CBullet (id 0x21) | `src/game/ArrowDeflect.cpp` |
+| BombVtable | `+0x1262DF8` | data | **none:** 2 references, none with a unique pattern |  | vtable of CBomb (id 0x1E) | `src/game/ArrowDeflect.cpp` |
+| GrenadeVtable | `+0x12630B0` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 0F 11 B3 40 0B 00 00` | 0 | vtable of CGrenade (id 0x20) | `src/game/ArrowDeflect.cpp` |
+| MissileVtable | `+0x128C3C8` | data | **none:** 1 references, none with a unique pattern |  | vtable of CMissile (id 0x1F) | `src/game/ArrowDeflect.cpp` |
+| AmmoTickTarget | `+0xBAC4F9` | Direct | `E9 ?? ?? ?? ?? 48 8B 89 70 06 00 00` | 5 | the ammo's tick reads its target (+0x670) | `src/game/ArrowDeflect.cpp` |
+| AmmoTickClock | `+0xBAC508` | Direct | `8B 1D ?? ?? ?? ?? 0F 29 B4 24 90 01 00 00` | 0 | the ammo's tick reads the clock | `src/game/ArrowDeflect.cpp` |
+| AmmoTickArrival | `+0xBAC534` | Direct | `8B 87 30 07 00 00 3B D8 0F 8D ?? ?? ?? ??` | 0 | the ammo's tick reads its arrival (+0x730) | `src/game/ArrowDeflect.cpp` |
+| AmmoTickVelocity | `+0xBAC7F1` | Direct | `0F 10 87 70 03 00 00 0F 57 C9 8B 87 30 07 00 00` | 0 | the ammo's tick reads its velocity (+0x370) | `src/game/ArrowDeflect.cpp` |
+| GetPosition | `+0x93BBF0` | Direct | `4C 8B 41 38 48 8B C2 4D 85 C0 74 ??` | 0 | an object's place (+0x120 when not attached) | `src/game/ArrowDeflect.cpp` |
+| AmmoAddToList | `+0xBAAC90` | Direct | `48 8D 93 90 05 00 00 48 85 DB 48 0F 44 D0 48 89 54 24 30 83 7A 08 00 48 63 42 0C 48 8D 0C 40 48 8D 05 ?? ?? ?? ?? 48 8D 0C C8 7D ?? 8B 41 08 89 42 08 48 8D 54 24 30 E8 ?? ?? ?? ?? 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 8B 49 48` | 0 | the ammo's spawn takes its list entry (+0x590) | `src/game/ArrowDeflect.cpp` |
+| AmmoTick | `+0xBAC4C0` | Direct | `48 89 7C 24 18 55 48 8D AC 24 60 FF FF FF` | 0 | the ammo's tick: steered to its target, or by its velocity | `docs/RE-NOTES.md` |
+| AmmoLaunch | `+0xBA9780` | Direct | `4C 8B DC 49 89 5B 18 49 89 7B 20 55` | 0 | launches any ammo | `docs/RE-NOTES.md` |
+| AmmoFireAtTarget | `+0xBA9640` | Direct | `48 89 5C 24 18 57 48 81 EC A0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00` | 0 | solves the flight to a target, then launches | `docs/RE-NOTES.md` |
+| AmmoHit | `+0xBAD010` | Direct | `4C 8B DC 55 56 57 49 8D AB 08 FE FF FF` | 0 | an ammo's hit (on Jin, with no id) | `docs/RE-NOTES.md` |
+| SetMeleeWave | `+0xAF2B00` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
+| SetArrowWave | `+0xAF1AD0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
+| ChooseArchers | `+0xAE92E0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |
+| MeleeWaveScriptCall | `+0xCF5716` | code | **none:** no unique pattern within 96 bytes |  | return address: the script's melee wave | `src/game/MoreAttackers.cpp` |
+| MeleeBudget | `+0x1222760` | RIP (2 uses) | `48 8D 0D ?? ?? ?? ?? BF 04 00 00 00` | 0 | melee attack budget against the player | `src/game/MoreAttackers.h` |
+| ArcherCountRead | `+0xAE994C` | Direct | `F3 0F 10 B4 88 C0 28 22 01 F3 41 0F 5D F0` | 0 | reads the archer counts (+0x12228C0) | `docs/RE-NOTES.md` |
+| OneArcherJump | `+0xAE99C8` | Direct | `74 ?? 48 8B 45 B8 48 3B 05 ?? ?? ?? ??` | 0 | je: the one-archer rule | `src/game/MoreAttackers.h` |
+| LocalHero | `+0x34C6F20` | RIP (60 uses) | `48 8B 15 ?? ?? ?? ?? 48 3B F2 74 ??` | 0 | pointer to the local hero (Jin) | `src/game/MoreAttackers.cpp` |
+| ChooseMelee | `+0xAE8AC0` | Direct | `48 8B C4 88 50 10 55 57 41 55 48 8D 6C 24 80` | 0 | CHOOSE_MELEE_ATTACKERS (director, others, trainer, rule, out) | `src/game/MoreAttackers.cpp` |
+| WaveRuleRead | `+0xAE8B5C` | Direct | `0F B6 84 02 78 90 AE 00 8B 8C 82 6C 90 AE 00` | 0 | reads the melee chooser's rule by wave kind (+0xAE9078) | `src/game/MoreAttackers.h` |
+| MeleeCandidates | `+0xAE9DB0` | Direct | `40 53 57 41 56 48 81 EC A0 00 00 00` | 0 | the melee chooser's candidates (director, most, others, trainer, out) | `src/game/MoreAttackers.h` |
+| WaveMostAttacksCheck | `+0xCC70D6` | Direct | `8B 86 F8 06 00 00 39 86 30 07 00 00` | 0 | a melee wave ends after its most attacks (wave +0x6F8) | `src/game/MoreAttackers.h` |
+| WaveMostAttacksTable | `+0xAF2BC4` | Direct | `48 8D 3D ?? ?? ?? ?? 48 0F 45 FA 48 8D 1D ?? ?? ?? ??` | 0 | the only reader of the most-attacks tables (+0x1808C60) | `src/game/MoreAttackers.h` |
+| ArrowWaveScriptCall | `+0xCE7BAE` | Direct | `48 83 C4 68 C3 48 89 4C 24 50 48 8D 54 24 50 89 4C 24 58 49 8B C9 E8 ?? ?? ?? ?? 48 83 C4 68 C3 CC CC E9 ?? ?? ?? ?? CC CC CC CC CC CC CC CC CC CC CC 48 83 EC 68` | 0 | return address: the script's arrow wave | `src/game/MoreAttackers.cpp` |
+| PoolCooldownWrite | `+0x9FD021` | Direct | `89 86 C0 10 00 00 44 8B 87 34 02 00 00` | 0 | hook: eax = when a systemic pool may spawn again | `src/game/MoreEnemies.h` |
+| SystemicSuppressCheck | `+0x9FA14F` | Direct | `8B 87 D0 01 00 00 39 05 ?? ?? ?? ??` | 6 | hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD | `src/game/MoreEnemies.h` |
+| SystemicUnspawnCheck | `+0x9FEEE1` | Direct | `39 05 ?? ?? ?? ?? 0F 8C ?? ?? ?? ?? 4D 8B 06` | 0 | hook: eax = UNSPAWN_SYSTEMICS_NPC_THRESHOLD | `src/game/MoreEnemies.h` |
+| PawnCount | `+0x33B4948` | RIP (4 uses) | `FF 05 ?? ?? ?? ?? 83 BB 88 3E 00 00 FF` | 0 | int: spawned pawns, compared with those thresholds | `src/game/MoreEnemies.h` |
+| PoolMade | `+0x9F1B96` | Direct | `41 8B D8 48 89 6C 24 68 48 8B EA 48 89 74 24 70` | 0 | hook: r9d = how many groups of a new pool may live at once | `src/game/MoreEnemies.h` |
+| PoolRoomCheck | `+0x9FE576` | Direct | `41 8B 47 28 41 39 87 68 10 00 00 0F 8D ?? ?? ?? ??` | 0 | the only read of that count: the pool has room | `docs/RE-NOTES.md` |
+| SystemicManager | `+0x34DA090` | RIP (12 uses) | `4C 89 2D ?? ?? ?? ?? 45 8B 85 B8 01 00 00` | 0 | pointer to the CSystemicManager | `docs/RE-NOTES.md` |
+| SystemicManagerVtable | `+0x12132F8` | RIP (1 uses) | `89 B7 C8 01 00 00 48 8D 05 ?? ?? ?? ??` | 6 | vtable of CSystemicManager | `docs/RE-NOTES.md` |
 | GrassTile | `+0x798863` | Direct | `F3 44 0F 10 2D ?? ?? ?? ?? 44 0F 29 B4 24 E0 00 00 00` | 9 | hook: xmm13 = 1250^2 | `src/game/GrassDetail.h` |
 | GrassDraw | `+0x79A0C2` | Direct | `89 7C 24 7C 89 5C 24 78 66 0F 1F 44 00 00` | 0 | hook: xmm13 = 1250, xmm14 = 1000 | `src/game/GrassDetail.h` |
+| ArrowTurn | `+0x873209` | Direct | `0F 5C CB 0F 59 CA 0F 54 0D ?? ?? ?? ??` | 0 | hook: the launch turns the arrow along the view (xmm2 forward, xmm3 place) | `src/game/CameraProbe.cpp` |
+| ArrowLaunch | `+0x873335` | Direct | `E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70` | 5 | hook: the arrow's velocity at [rsp+0x70], before it takes it | `src/game/CameraProbe.cpp` |
+| CraftCountSet | `+0x52CAF0` | code | **none:** no unique pattern within 96 bytes |  | sets a craft item's count (inventory, kind, count, reason, flag) | `docs/RE-NOTES.md` |
+| CraftSpilledSet | `+0x52CC80` | code | **none:** no unique pattern within 96 bytes |  | sets what spilled over to the horse, the same way | `docs/RE-NOTES.md` |
+| CraftCountAdjust | `+0x8E2250` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | adds to a craft item's count (hero, kind, delta, reason, flag, spill) | `docs/RE-NOTES.md` |
+| CraftRefill | `+0x8E9120` | Direct | `48 89 5C 24 10 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 40` | 0 | moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27 | `docs/RE-NOTES.md` |
+| CraftInventory | `+0x1CE05A0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB 00 00 01 00` | 0 | the inventory that holds the counts | `docs/RE-NOTES.md` |
+| CraftKindNames | `+0x17AB380` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
+| ArrowCountKeep | `+0x52CB51` | Direct | `8B 4C 08 08 89 8C 24 80 00 00 00 3B F1` | 4 | hook: ecx = the old count, esi = the new one, rbp = the kind | `src/game/InfiniteArrows.h` |
+| ArrowSpilledKeep | `+0x52CCE4` | Direct | `8B 8C 08 14 01 00 00 89 8C 24 80 00 00 00` | 7 | hook: the same for the horse's count | `src/game/InfiniteArrows.h` |
+| UiMapGetter | `+0x99A110` | Direct | `83 FA 57 77 ?? 48 63 C2 48 8D 0D ?? ?? ?? ??` | 0 | returns HUD map edx (0 to 0x57) from the array below | `src/game/CameraProbe.cpp` |
+| UiMaps | `+0x347AAF8` | RIP (6 uses) | `48 8D 0D ?? ?? ?? ?? 48 63 C2 49 8B D8` | 0 | the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow) | `src/game/CameraProbe.cpp` |
+| UiMapHide | `+0x6F9120` | Direct | `40 57 48 83 EC 30 80 B9 5E 07 00 00 00` | 0 | hides a HUD map: clears +0x75E, fades it out | `src/game/CameraProbe.cpp` |
+| UiMapShow | `+0x6F7C80` | Direct | `40 53 48 83 EC 30 80 B9 5E 07 00 00 00 48 8B D9 0F 85 ?? ?? ?? ??` | 0 | shows a HUD map: sets +0x75E (one of three ways) | `docs/RE-NOTES.md` |
+| UiMapName | `+0x8320C0` | code | **none:** no unique pattern within 96 bytes |  | a HUD map's name, from the table at .data +0x17A6640 | `docs/RE-NOTES.md` |
 | ShadowDistance | `+0x1498844` | RIP (11 uses) | `F3 0F 10 05 ?? ?? ?? ?? 41 0F 28 E3` | 0 | the sun's shadow distance (CSM2) | `src/game/ShadowDistance.h` |
 | ShadowBoxDistance | `+0x1498848` | RIP (1 uses) | `F3 0F 10 05 ?? ?? ?? ?? 48 8D 55 30` | 0 | CSM3, a box for some shadow passes | `docs/RE-NOTES.md` |
 | GrassPoints | `+0x113A930` | data | **none:** no code reaches it directly |  | grass blade points and batch sizes | `docs/RE-NOTES.md` |

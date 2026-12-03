@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
 
 #include <windows.h>
@@ -23,9 +24,11 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <mutex>
 #include <thread>
@@ -39,11 +42,16 @@
 #include "game/GrassDetail.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
+#include "game/BladeTouch.h"
+#include "game/BowGrips.h"
+#include "game/ContactSparks.h"
+#include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
+#include "game/NativeFinisher.h"
 #include "game/NativeHold.h"
 #include "game/NativeHorse.h"
 #include "game/NativeLegs.h"
@@ -54,18 +62,27 @@
 #include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
+#include "game/NearCull.h"
+#include "game/HitLog.h"
+#include "game/InfiniteArrows.h"
+#include "game/MoreAttackers.h"
+#include "game/MoreEnemies.h"
+#include "game/MoveView.h"
 #include "game/RealHit.h"
+#include "game/FakeAttack.h"
 #include "game/Recoil.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
 #include "game/TouchBuzz.h"
+#include "game/VrBow.h"
 #include "game/ShadowDistance.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
+#include "xr/RideSteer.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::camera {
@@ -86,6 +103,11 @@ SafetyHookMid g_modelPoseHook;   // model-space skeletons, before world conversi
 SafetyHookMid g_grassTileHook;   // see GrassDetail.h
 SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
+SafetyHookMid g_arrowTurnHook;    // the arrow's launch turns it (vr_bow.txt)
+SafetyHookMid g_arrowLaunchHook;  // the arrow's launch velocity (vr_bow.txt)
+SafetyHookMid g_arrowCountHook;    // Jin's arrow counts are set (infinite_arrows.txt)
+SafetyHookMid g_arrowSpilledHook;  // the horse's, on Iki (infinite_arrows.txt)
+std::atomic<int> g_infiniteArrows{0};  // infinitearrows::Mode, as an int
 std::atomic<float> g_grassScale{1.0f};  // grass_detail.txt
 std::atomic<uint64_t> g_grassTileCalls{0};  // since it last changed
 std::atomic<uint64_t> g_grassDrawCalls{0};
@@ -427,6 +449,13 @@ const char* KindName(CameraKind kind) {
                                       : (kind == CameraKind::Scripted ? "scripted" : "other");
 }
 
+// Camera owners (return addresses of View::SetPose) that stay in Jin's head as the
+// gameplay one does: a finisher in 3D, not the game's flat shot of it.
+// first_person_cameras.txt, one hex offset a line. None by default.
+std::atomic<uint32_t> g_firstPersonSites[8]{};
+
+bool HeroInFinisher();
+
 // Unknown owners of the main view count as scripted: the virtual screen is always
 // safe, while driving an unknown camera from the head is not.
 CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
@@ -435,7 +464,16 @@ CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
     if (!mainView || view != mainView || returnRva == kWarpReturn) {
         return CameraKind::Other;
     }
-    return returnRva == kGameplayReturn ? CameraKind::Player : CameraKind::Scripted;
+    if (returnRva == kGameplayReturn) {
+        return CameraKind::Player;
+    }
+    // first_person_cameras.txt: other owners kept in Jin's head, such as a finisher's.
+    for (const std::atomic<uint32_t>& site : g_firstPersonSites) {
+        if (returnRva != 0 && site.load(std::memory_order_relaxed) == returnRva) {
+            return CameraKind::Player;
+        }
+    }
+    return CameraKind::Scripted;
 }
 
 std::atomic<uintptr_t> g_lockedView{0};
@@ -478,6 +516,8 @@ std::atomic<bool> g_squareOn{true};     // no_square.txt turns it off
 std::atomic<bool> g_reachBuffer{true};  // no_reach_buffer.txt turns it off
 std::atomic<bool> g_climbRelease{true};  // no_climb_release.txt turns it off
 std::atomic<bool> g_rollRelease{true};   // no_roll_release.txt turns it off
+// In the game's own moves the view is on Jin's head, unsmoothed (MoveView.h).
+std::atomic<bool> g_moveView{true};      // no_move_view.txt turns it off
 std::atomic<bool> g_thatchHop{true};     // no_thatch_hop.txt turns it off
 std::atomic<bool> g_thatchHide{true};    // no_thatch_hide.txt turns it off
 // Off: it takes his shadow too, which the player wants kept. riding_hide.txt turns it
@@ -486,6 +526,22 @@ std::atomic<bool> g_saddleHide{false};
 std::atomic<bool> g_horseBack{true};     // no_horse_back.txt turns it off
 std::atomic<bool> g_horseTurn{true};     // no_horse_turn.txt turns it off
 std::atomic<bool> g_horseStraight{true};  // no_horse_straight.txt turns it off
+// The world heading of the horse as it is drawn (the game's plus the drawn turn while it
+// backs up), and GetTickCount64 when it was set. The left stick steers from it.
+std::atomic<float> g_horseHeading{0.0f};
+std::atomic<uint64_t> g_horseHeadingTick{0};
+// horse_gaze_steer.txt lets the view steer the horse, as the game does.
+std::atomic<bool> g_horseByStick{xr::kHorseByStickOnly};
+// auto_center.txt: <foot start deg> <foot wait s>, for turning Jin's body standing.
+std::atomic<float> g_standStart{nativeturn::kStandStart};
+std::atomic<float> g_standWait{nativeturn::kStandWait};
+// ride_camera.txt: <height time s> <cull radius cm>. A time of 0 leaves the eye's height
+// as the head puts it; a radius of 0 hides nothing near the eye.
+std::atomic<float> g_rideTime{cameramath::RideHeight::kTime};
+std::atomic<float> g_cullRadius{nearcull::kRadius};
+std::atomic<uint32_t> g_culled{0};       // joints hidden near the eye in the last pose
+std::atomic<float> g_seatLift{0.0f};     // cm the upper body was lifted in the last pose
+std::atomic<float> g_rideSmoothed{0.0f};  // most cm the eye's height was moved, for the log
 std::atomic<bool> g_swordHold{true};      // no_sword_hold.txt turns it off
 std::atomic<bool> g_swordDraw{true};      // no_sword_draw.txt turns it off
 std::atomic<float> g_swordCurve{nativedraw::kCurve};  // sword_curve.txt, cm
@@ -494,6 +550,12 @@ std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
+// The push on the hand that holds the drawn blade (recoil.txt, Recoil.h), in the world (cm):
+// KickBlade sets it, and the next image's right arm goes with it (PoseJinArms).
+std::mutex g_recoilMutex;
+float g_recoilShift[3] = {};
+uint64_t g_recoilTick = 0;  // 0: none
+constexpr float kBothHandsCm = 12.0f;  // the real left hand this near the hilt: both hands
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
@@ -507,6 +569,12 @@ std::atomic<bool> g_openHand{false};       // open_hand.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
 std::atomic<bool> g_selfTouch{false};      // self_touch.txt turns it on
 std::atomic<bool> g_touchHaptics{true};    // no_touch_haptics.txt turns it off
+std::atomic<bool> g_physicalSword{false};  // physical_sword.txt turns it on
+// Its numbers: how readily the sword turns round the hand (cm, see BladeTouch.h), and the
+// flags of what stops it (groundray::CastSolid).
+std::atomic<float> g_swordTurnLength{bladetouch::kTurnLength};
+std::atomic<uint32_t> g_swordMask{groundray::kSolidFlag};
+std::atomic<bool> g_swordTouching{false};  // it is held out of something now
 std::atomic<float> g_handEmpty[2] = {0.0f, 0.0f};  // how far each hand holds nothing, 0 to 1
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
@@ -515,6 +583,8 @@ std::atomic<bool> g_bladeStick{true};      // no_blade_stick.txt
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
+// The player's share of his hands' turn (NativeFinisher.h): at least the control.
+std::atomic<float> g_turnShare{1.0f};
 // How upright he is kept, 0 to 1. The camera and the pose use the same value.
 std::atomic<float> g_upright{0.0f};
 std::atomic<float> g_palmLength{2.0f};  // grip to wrist along the hand, cm
@@ -530,6 +600,7 @@ std::atomic<float> g_palmDepth{3.0f};   // grip to wrist toward the back of the 
 struct HandFrame {
     uint64_t tick = 0;
     float eyeFromRoot[3] = {};
+    float viewFromRoot[3] = {};  // the view itself, with the player's head, from his root
     float turn = 0.0f;     // XR space to game space, radians about +Z
     float lean[3] = {};    // movement of the player's neck, game space, cm
     float gaze = 0.0f;     // heading of the player's head
@@ -913,6 +984,17 @@ int HeroRiding() {
     return mount ? 1 : 0;
 }
 
+// The root of the horse Jin rides (game cm). Only the recorded horse: its root is laid
+// out like his (see kHorseVtable).
+bool ReadMountPosition(float out[3]) {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t mount = 0, vtable = 0;
+    return pawn && ReadPointer(pawn + kPawnMount, &mount) && mount &&
+           ReadPointer(mount, &vtable) && vtable == g_mainImageBase + kHorseVtable &&
+           ReadFloats(mount + kPawnPosition, out, 3) && std::isfinite(out[0]) &&
+           std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
 bool TurnBodySafely(float* joints, uint32_t count, float angle, float stride,
                     float travel, const float up[3], bool* feet) {
     __try {
@@ -1055,6 +1137,23 @@ float CentreSafely(float* joints, uint32_t count, const float eye[3],
     }
 }
 
+// In the saddle, lifts or lowers his upper body to the eye's smoothed height (see
+// nativeposture::SeatLift). `eye` is from his root, in the world frame, and includes the
+// eye's height above the head joint, `eyeUp`. Returns the move in cm, or NaN.
+float LiftSeatSafely(float* joints, uint32_t count, const float eye[3], const float world[16],
+                     float eyeUp, const float up[3]) {
+    __try {
+        const float* head = joints + nativeposture::kHead * 16 + 12;
+        float gap[3];
+        for (int row = 0; row < 3; ++row) {
+            gap[row] = nativearms::Dot(eye, world + row * 4) - head[row];
+        }
+        return nativeposture::SeatLift(joints, count, nativearms::Dot(gap, up) - eyeUp, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NAN;
+    }
+}
+
 // Auto-centre: puts the drawn head under the camera. The camera is smoothed and the
 // body is not, so a gap opens whenever he changes speed. That moved his shoulders away
 // from the player and left his hands short. Runs before the player's own lean.
@@ -1074,6 +1173,11 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     const bool saddle = stance.riding == 1;
     const float moved = CentreSafely(joints, count, eye, world, stance.upright, stance.weight,
                                      stance.turn, saddle, up, gap, &left);
+    const float lift =
+        saddle ? LiftSeatSafely(joints, count, eye, world,
+                                g_eyeUp.load(std::memory_order_relaxed), up)
+               : 0.0f;
+    g_seatLift.store(std::isfinite(lift) ? lift : 0.0f, std::memory_order_relaxed);
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
     uint64_t logged = lastLog.load(std::memory_order_relaxed);
@@ -1084,10 +1188,10 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
         const float lag[3] = {world[12] - frame.root[0], world[13] - frame.root[1],
                               world[14] - frame.root[2]};
         Log("centre: %s upright=%.2f gap=%.1f cm (%.1f,%.1f) moved=%.1f left=%.1f "
-            "tilt=%.1f deg root since camera=%.1f cm",
+            "tilt=%.1f deg root since camera=%.1f cm lift=%.1f cm",
             saddle ? "saddle" : "foot", stance.upright,
             std::sqrt(nativearms::Dot(gap, gap)), gap[0], gap[1], moved, left,
-            tilt * 57.2957795f, std::sqrt(nativearms::Dot(lag, lag)));
+            tilt * 57.2957795f, std::sqrt(nativearms::Dot(lag, lag)), lift);
     }
 }
 
@@ -1140,6 +1244,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         static nativeposture::UprightWeight seat;
         static nativeclimb::ClimbGate climb;
         static nativeclimb::RollGate roll;
+        static nativefinisher::FinisherGate finisher;
         static float heldControl = 1.0f;
         static nativeclimb::HideGate hide;
         static bool heldHidden = false;
@@ -1177,6 +1282,8 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                         riding != 0 || climb.climbing() ||
                             !g_walkTurn.load(std::memory_order_relaxed),
                         dt);
+            body.SetStanding(g_standStart.load(std::memory_order_relaxed),
+                             g_standWait.load(std::memory_order_relaxed));
             heldTurn = body.Update(rootHeading, frame.gaze,
                                    walk.following() ? nativeturn::BodyMode::Walking
                                    : standing       ? nativeturn::BodyMode::Standing
@@ -1244,7 +1351,19 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                     roll.rolling() ? "START, the game has his arms" : "END", hipsHeight,
                     walk.speed());
             }
-            heldControl = std::fmin(climb.control(), roll.control());
+            const bool wasFinishing = finisher.finishing();
+            finisher.Update(HeroInFinisher(), riding != 0, dt);
+            if (finisher.finishing() != wasFinishing) {
+                Log("finisher: %s", finisher.finishing() ? "START, the game has his body" : "END");
+            }
+            heldControl =
+                std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());
+            g_turnShare.store(std::fmin(std::fmin(climb.control(), roll.control()),
+                                        finisher.turn()),
+                              std::memory_order_relaxed);
+            roommove::SetScene(riding == 0 && !climb.climbing() && !roll.rolling() &&
+                                   !finisher.finishing(),
+                               finisher.finishing() ? realhit::FinishTarget() : 0);
             if (riding == 0 && !climb.climbing() && !roll.rolling() && !airborne) {
                 g_roomOkTick.store(GetTickCount64(), std::memory_order_relaxed);
             }
@@ -1450,7 +1569,8 @@ void PoseJinLegs(uintptr_t joints, uint32_t count, float drop, const float up[3]
 bool BlendHandSafely(const float* joints, uint32_t count, int side, float amount,
                      nativearms::HandTarget* target) {
     __try {
-        return nativearms::BlendFromHand(joints, count, side, amount, target);
+        return nativearms::BlendFromHand(joints, count, side, amount, target,
+                                         g_turnShare.load(std::memory_order_relaxed));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -1502,6 +1622,17 @@ bool g_touchActive[2] = {};
 uint64_t g_touchTick[2] = {};
 handtouch::Contact g_touchContact[2];
 uint64_t g_contactTick = 0;
+// The drawn katana stops at solid things too (BladeTouch.h, physical_sword.txt). The pose
+// says where the player's sword is, the camera update finds what it meets, and the pose
+// moves and turns the right hand that holds it.
+std::mutex g_swordTouchMutex;
+float g_swordTouchPose[16] = {};  // the player's sword, in the world
+bladetouch::Shape g_swordTouchShape;
+bool g_swordTouchActive = false;
+uint64_t g_swordTouchTick = 0;
+bladetouch::Contact g_swordContact;
+uint64_t g_swordContactTick = 0;
+const char* g_swordTouchWhy = "";  // why it is off now, for the log
 // The same for each finger: two points along it, and what is on the palm's side of them.
 constexpr int kFingerRays = 3;  // out of the palm at two joints, and along the finger
 std::atomic<float> g_fingerFree[2] = {0.0f, 0.0f};  // how far each hand is open and empty
@@ -1594,7 +1725,17 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     for (int side = 0; side < 2; ++side) {
         in.valid[side] =
             read && valid[side] && nativedraw::ToLocal(wrists[side], scabbard, in.at[side]);
-        in.grip[side] = xr::GripHeld(side) && !(side == 1 && realhit::JinIsDead());
+        // A press that starts within a gadget's reach (or on a taken gadget) is the gadget's
+        // until it is let go (bout 24: the gourd lost every press to the sword).
+        static bool gadgetPress[2] = {};
+        static bool gripWas[2] = {};
+        const bool held = xr::GripHeld(side);
+        if (held && !gripWas[side]) {
+            gadgetPress[side] = xr::GadgetHasGrip(side);
+        }
+        gadgetPress[side] = gadgetPress[side] && held;
+        gripWas[side] = held;
+        in.grip[side] = held && !(side == 1 && realhit::JinIsDead()) && !gadgetPress[side];
     }
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     in.valid[0] =
@@ -1719,6 +1860,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
+        blockhit::NoteSwordLeft("the sword left his hand (dropped)");
     }
     if (out.state != State::Dropped && out.state != State::Unknown && fallen.active()) {
         Log("drop: the sword is back (%s, %.0f cm from the hand%s)",
@@ -1777,9 +1919,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // With physical blocks, a left hand on the hilt is not the game's block. Without them,
     // the player wants the game's there.
     const bool physicalBlocks = blockhit::On();
+    // With the game's parry, only the blade presses LB while the sword is drawn: the left
+    // grip would let the game parry for one hand (it judges only when LB goes down).
     buttons.inReach[0] = out.inReach[0] ||
                          (physicalBlocks && out.state == State::Held &&
-                          (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach));
+                          (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach ||
+                           blockhit::GameParry()));
     buttons.inReach[1] = out.inReach[1];
     buttons.draw = out.pressDraw;
     xr::SetSword(buttons);
@@ -2148,6 +2293,85 @@ float TouchHand(int side, const float world[16], bool active, nativearms::HandTa
     return buzz;
 }
 
+// Keeps the drawn katana out of solid things (BladeTouch.h): turns and moves the right hand
+// that holds it, before the arm is posed, so that the sword, which is placed from the drawn
+// hand, goes with it. `world` is Jin's root. `held`: the sword is in his hand, out of the
+// scabbard. `why` is null when it may stop, or why not. Returns how strongly the right
+// controller should buzz.
+float TouchSword(const float world[16], bool held, const char* why,
+                 nativearms::HandTarget* target) {
+    g_swordTouching.store(false, std::memory_order_relaxed);
+    if (!g_physicalSword.load(std::memory_order_relaxed)) {
+        return 0.0f;
+    }
+    const uint64_t now = GetTickCount64();
+    const float slide =
+        g_anchors.load(std::memory_order_relaxed) ? g_hiltSlide.load(std::memory_order_relaxed)
+                                                  : 0.0f;
+    float hand[16], model[16], sword[16];
+    const bool known = held && hilt::HandJoint(*target, hand) &&
+                       hilt::SwordFromHand(hand, slide, model);
+    bladetouch::Shape shape = bladetouch::Straight(hilt::Middle(slide));
+    const float radius = g_swordCurve.load(std::memory_order_relaxed);
+    const float level = g_swordLevel.load(std::memory_order_relaxed);
+    for (int i = 0; i < bladetouch::kPoints; ++i) {
+        shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+    }
+    bladetouch::Contact contact;
+    bool fresh = false;
+    {
+        std::lock_guard lock(g_swordTouchMutex);
+        const char* reason = !held ? "not in his hand" : !known ? "no grip" : why ? why : "";
+        if (std::strcmp(reason, g_swordTouchWhy) != 0) {
+            Log("swordtouch: %s%s", *reason ? "off, " : "ON", reason);
+            g_swordTouchWhy = reason;
+        }
+        g_swordTouchActive = known && !why;
+        g_swordTouchTick = now;
+        if (!known) {
+            return 0.0f;
+        }
+        nativedraw::Compose(model, world, sword);  // in the world
+        std::memcpy(g_swordTouchPose, sword, sizeof(sword));
+        g_swordTouchShape = shape;
+        fresh = g_swordContactTick != 0 && now - g_swordContactTick <= 100;
+        if (fresh) {
+            contact = g_swordContact;
+        }
+    }
+    if (!fresh) {
+        return 0.0f;
+    }
+    const bladetouch::Correction fix = bladetouch::Apply(
+        contact, sword, shape, g_swordTurnLength.load(std::memory_order_relaxed));
+    float pivot[3], wrist[3], moved[3], tip[3], drawnTip[3];
+    bladetouch::ToWorld(shape.local[bladetouch::kHand], sword, pivot);
+    bladetouch::ToWorld(shape.local[bladetouch::kTip], sword, tip);
+    bladetouch::Place(fix, pivot, tip, drawnTip);
+    nativedraw::ToModel(target->wrist, world, wrist);
+    bladetouch::Place(fix, pivot, wrist, moved);
+    if (!nativedraw::ToLocal(moved, world, target->wrist)) {
+        return 0.0f;
+    }
+    for (float* way : {target->fingers, target->thumb}) {
+        float inWorld[3] = {}, turned[3];
+        for (int row = 0; row < 3; ++row) {
+            for (int k = 0; k < 3; ++k) {
+                inWorld[k] += way[row] * world[row * 4 + k];
+            }
+        }
+        bladetouch::PlaceDirection(fix, inWorld, turned);
+        for (int row = 0; row < 3; ++row) {
+            way[row] = nativearms::Dot(turned, world + row * 4);
+        }
+    }
+    const float pushed = std::fmax(bladetouch::Distance(wrist, moved),
+                                   bladetouch::Distance(tip, drawnTip));
+    const bool touching = held && !why && pushed > 0.1f;
+    g_swordTouching.store(touching, std::memory_order_relaxed);
+    return touching ? touchbuzz::Strength(-pushed) : 0.0f;
+}
+
 // The stronger of the two, without small steps.
 void FeelTouch(int side, float self, float surface) {
     static std::mutex mutex;
@@ -2175,6 +2399,21 @@ void FeelTouch(int side, float self, float surface) {
         most[0] = most[1] = 0.0f;
         logged = now;
     }
+}
+
+// The hand's push now (recoil.txt), in the world (cm). False if there is none.
+bool RecoilShift(float out[3]) {
+    std::lock_guard lock(g_recoilMutex);
+    std::memcpy(out, g_recoilShift, sizeof(g_recoilShift));
+    return g_recoilTick != 0 && GetTickCount64() - g_recoilTick <= 100;
+}
+
+void SetRecoilShift(const float* shift) {
+    std::lock_guard lock(g_recoilMutex);
+    for (int k = 0; k < 3; ++k) {
+        g_recoilShift[k] = shift ? shift[k] : 0.0f;
+    }
+    g_recoilTick = shift ? GetTickCount64() : 0;
 }
 
 // Poses one arm. False if it could not be.
@@ -2211,7 +2450,15 @@ struct LateArm {
     nativespine::Torso torso;
     nativearms::HandTarget real{};    // the player's
     nativearms::HandTarget target{};  // and where the drawn one starts from
+    float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
 };
+
+void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
+                     const float eye[3], const nativedraw::SwordDraw::Output& draw);
+void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
+                    const float grips[2][3], const bool valid[2], const float leftHand[16],
+                    bool leftTracked, const float eye[3],
+                    const nativedraw::SwordDraw::Output& draw);
 
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -2250,6 +2497,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     int posed[2] = {0, 0};
     float error[2] = {0.0f, 0.0f};
     float lift[2] = {0.0f, 0.0f};
+    float gripsAt[2][3]{};  // the controllers' grips, for the gadgets
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -2264,6 +2512,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             turned[i] = frame.eyeFromRoot[i] + turned[i] * 100.0f;  // from Jin's root
         }
         toModel(turned, grip);
+        std::memcpy(gripsAt[side], grip, sizeof(grip));
         float axes[3][3];
         for (int axis = 0; axis < 3; ++axis) {
             float unit[3] = {0.0f, 0.0f, 0.0f};
@@ -2305,6 +2554,13 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     const nativedraw::SwordDraw::Output draw =
         DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
+    {
+        float eye[3];  // the view, in his model space
+        toModel(frame.eyeFromRoot, eye);
+        MeasureBowReach(world, wrists, frame.valid, eye, draw);  // vr_bow.txt, the grips
+        MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye,
+                       draw);  // torso_gadgets.txt
+    }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] &&
                   (draw.state == nativedraw::State::Held ||
@@ -2369,13 +2625,44 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight;
             }
         }
+        float swordBuzz = 0.0f;
+        // recoil.txt: the hand that holds the drawn blade goes back with its push, and the
+        // blade with it. Not while the game has his arms, or in its finisher or counter.
+        if (side == 1 && draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
+            control >= 1.0f && blockhit::RecoilOn() && !realhit::Finishing()) {
+            float shift[3];
+            if (RecoilShift(shift)) {
+                toModel(shift, late->recoil);
+                for (int k = 0; k < 3; ++k) {
+                    target.wrist[k] += late->recoil[k];
+                }
+            }
+        }
+        // The sword in his right hand stops at solid things, and the hand goes with it. Not
+        // in the game's finishers and counters, climbs and rolls (it has his body then), and
+        // not while it is pulled to the hand or about to go in the scabbard.
+        if (side == 1) {
+            bool pulled = false;
+            {
+                std::lock_guard blade(g_bladeMutex);
+                pulled = g_forcePull.active();
+            }
+            const bool held = draw.state == nativedraw::State::Held && !(draw.place > 0.0f);
+            const char* why = realhit::Finishing()  ? "a finisher"
+                              : control < 1.0f      ? "the game has his arms"
+                              : realhit::JinIsDead() ? "Jin is dead"
+                              : pulled              ? "pulled to the hand"
+                              : draw.nearMouth      ? "at the scabbard"
+                                                    : nullptr;
+            swordBuzz = TouchSword(world, held, why, &target);
+        }
         // Only the drawn hand stops. The sword has used the player's own above.
         const float selfBuzz =
             StopAtSelf(side, joints, control,
                        side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight, &target);
         const float buzz = TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
                                    !(side == 1 && (anchored || draw.weight > 0.0f)), &target);
-        FeelTouch(side, selfBuzz, buzz);
+        FeelTouch(side, selfBuzz, std::fmax(buzz, swordBuzz));
         posed[side] = PoseOneArm(joints, count, side, control, torso, target, &error[side],
                                  &lift[side])
                           ? 1
@@ -2565,9 +2852,17 @@ bool MoveHorseSafely(float* joints, uint32_t count, float x, float y) {
 // Only its drawn pose changes.
 void FaceHorse(uintptr_t job, uintptr_t joints, uint32_t count) {
     float world[16]{};  // the horse's root: rows forward, left, up, position
-    if (count != nativehorse::kJoints || !ReadFloats(job, world, 16) ||
-        !(world[10] > 0.98f)) {
-        return;  // another skeleton, or a tilted root: neither was in the recording
+    if (count != nativehorse::kJoints || !ReadFloats(job, world, 16)) {
+        return;  // another skeleton
+    }
+    if (!(world[10] > 0.98f)) {
+        // A tilted root was not in the recording, so it is drawn as the game has it.
+        const float tilted = cameramath::Heading(world, world + 8);
+        if (HeroRiding() == 1 && std::isfinite(tilted)) {
+            g_horseHeading.store(tilted, std::memory_order_relaxed);
+            g_horseHeadingTick.store(GetTickCount64(), std::memory_order_release);
+        }
+        return;
     }
     const float root = std::atan2(world[1], world[0]);
     float saddle[3]{};  // the point the turn goes around, so the turn does not move it
@@ -2582,10 +2877,33 @@ void FaceHorse(uintptr_t job, uintptr_t joints, uint32_t count) {
     float neck = 0.0f;
     float shift[2]{};  // world
     float gameSpeed = 0.0f;
-    // Where the player steers: the game takes the stick from the view.
+    // Where the player steers. With the left stick alone (RideSteer.h) the stick holds a
+    // world heading (RideAim), which is the goal. Without one (a pull past 110 degrees,
+    // or ride_steer.txt with a rate of 0) the game takes it from the drawn horse, so the
+    // goal is the heading it had when the push began plus the stick's angle; a goal that
+    // turned with it would spin the drawn horse round. Otherwise the game takes the stick
+    // from the view.
     float goal = NAN;
     float push = 0.0f;
-    if (xr::PushAngle(&push)) {
+    static std::mutex goalMutex;
+    static bool wasPushing = false;
+    static float pushFrom = 0.0f;
+    std::unique_lock goalLock(goalMutex);
+    const bool pushing = xr::PushAngle(&push);
+    const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
+    const bool horseKnown = horseTick != 0 && GetTickCount64() - horseTick <= 200;
+    if (pushing && !wasPushing) {
+        pushFrom = horseKnown ? g_horseHeading.load(std::memory_order_relaxed) : root;
+    }
+    wasPushing = pushing;
+    const float from = pushFrom;
+    goalLock.unlock();
+    float held = 0.0f;
+    if (pushing && g_horseByStick.load(std::memory_order_relaxed) && xr::RideHeading(&held)) {
+        goal = cameramath::WrapRadians(held);
+    } else if (pushing && g_horseByStick.load(std::memory_order_relaxed)) {
+        goal = cameramath::WrapRadians(from + push);
+    } else if (pushing) {
         std::lock_guard lock(g_handMutex);
         if (GetTickCount64() - g_handFrame.tick <= 200) {
             goal = cameramath::WrapRadians(g_handFrame.gaze + push);
@@ -2607,6 +2925,11 @@ void FaceHorse(uintptr_t job, uintptr_t joints, uint32_t count) {
                               HeroRiding() == 1 && g_horseTurn.load(std::memory_order_relaxed),
                               pull == 2, pull != 0, xr::PlayerPushing(), dt, goal);
         neck = heading.neck();
+        if (HeroRiding() == 1 && std::isfinite(turn)) {
+            g_horseHeading.store(cameramath::WrapRadians(root + turn),
+                                 std::memory_order_relaxed);
+            g_horseHeadingTick.store(GetTickCount64(), std::memory_order_release);
+        }
         static nativehorse::HorseSpeed speed;
         const bool known = speed.Update(world + 12, dt);
         gameSpeed = speed.speed();
@@ -2804,12 +3127,23 @@ void PinScabbard(uintptr_t joints) {
     }
 }
 
+bool BowOut();  // vr_bow.txt: the bow is out, on joint 639
+
 // Shows the sword in the scabbard while it is drawn or put away by hand, after HoldProps.
 // The game may move the scabbard to joint 639 then, so that one goes with it.
 void PlaceSword(uintptr_t joints, const float scabbard[16],
-                const nativedraw::SwordDraw::Output& draw) {
+                const nativedraw::SwordDraw::Output& draw, bool bowOut) {
     if (draw.state == nativedraw::State::Unknown || !nativesword::Rigid(scabbard)) {
         return;  // off, or not known
+    }
+    if (bowOut) {
+        // 639 is the bow and 637 the arrow (BowOut): only the scabbard is placed.
+        float moved[16];
+        nativedraw::Compose(draw.scabbard, scabbard, moved);
+        if (draw.moved) {
+            WriteJoint(joints, nativedraw::kScabbard, moved);
+        }
+        return;
     }
     float now637[16]{}, blade[16]{};
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -2935,8 +3269,10 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
         std::lock_guard other(g_bladeMutex);
         pulled = g_forcePull.active();
     }
-    // Not on its way to or from the scabbard, or to the hand, or near the scabbard.
-    const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled;
+    // Not on its way to or from the scabbard, or to the hand, or near the scabbard. Not
+    // while it is held out of something (physical_sword.txt): it would trail into it.
+    const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled &&
+                    !g_swordTouching.load(std::memory_order_relaxed);
     nativedraw::Compose(joint, root, world);
     const float weight =
         nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed),
@@ -2961,7 +3297,10 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
 }
 
 // Pushes the drawn blade when it meets an attack. Only what is shown: real hits and blocks
-// use the blade from before this (ShowBlade), so that the push itself is no swing.
+// use the blade from before this (ShowBlade), so that the push itself is no swing. With
+// recoil.txt the push is by what met it (Recoil.h Plan), and the right hand goes back too
+// (in the next image, PoseJinArms). Never while the game has his arms, or in its finisher or
+// counter.
 void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
     static std::mutex mutex;
     static recoil::Recoil push;
@@ -2976,34 +3315,56 @@ void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
     lastTime = time;
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const uint32_t sword = nativesword::kProps[0];
-    float root[16]{}, joint[16]{}, world[16]{}, model[16]{}, turn[3]{};
+    float root[16]{}, joint[16]{}, world[16]{}, model[16]{}, turn[3]{}, shift[3]{};
     blockhit::Met met;
     float age = 0.0f;
     const bool any = blockhit::Last(&met, &age);
     const bool fresh = any && met.number != seen;
     seen = any ? met.number : seen;
-    if (!held || !g_blockEffects.load(std::memory_order_relaxed) ||
+    float strength = 1.0f, settle = recoil::kSettle;
+    const bool full = blockhit::RecoilOn(&strength, &settle);
+    const bool own = g_control.load(std::memory_order_relaxed) >= 1.0f && !realhit::Finishing();
+    if (!held || !own || !g_blockEffects.load(std::memory_order_relaxed) ||
         !ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
         !ReadFloats(joints + sword * 0x40, joint, 16) || !nativesword::Rigid(joint)) {
         push = recoil::Recoil();
+        SetRecoilShift(nullptr);
         return;
     }
     nativedraw::Compose(joint, root, world);
-    float kicked = 0.0f;
-    if (fresh && age < 0.2f) {
-        kicked = recoil::AngleFor(met.guard, met.twoHands);
-        const bool pushed = push.Push(world + 8, met.move, kicked);
-        Log("block: the blade is pushed up to %.0f deg%s", kicked * 57.2957795f,
+    const float pivotZ = g_anchors.load(std::memory_order_relaxed)
+                             ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
+                             : nativeweight::kPivot[2];
+    if (fresh && age < 0.2f && full) {
+        recoil::Hit hit;
+        hit.guard = met.guard;
+        hit.twoHands = met.twoHands;
+        hit.weapon = recoil::ClassOf(met.type, met.length);
+        hit.speed = std::sqrt(nativeweight::Dot(met.move, met.move));
+        hit.lever = recoil::LeverOf(world, pivotZ, met.at);
+        const recoil::Kick kick = recoil::Plan(hit, strength, settle);
+        // Where the enemy's weapon went; if that is not known, from him to Jin.
+        const bool moving = hit.speed >= blade::kMoving;
+        const bool pushed = push.Push(world + 8, moving ? met.move : met.away, kick);
+        Log("recoil: a %s by %s, from a %s (type %d, %.0f cm) at %.0f cm/s%s, %.0f cm along "
+            "the blade, %s: %.1f cm / %.1f deg, back in %.2f s, felt x%.2f%s",
+            blade::Name(met.guard), blockhit::Name(met.source), recoil::Name(hit.weapon),
+            met.type, met.length, hit.speed, moving ? "" : " (not known: away from him)",
+            hit.lever, met.twoHands ? "both hands" : "one hand", kick.shift,
+            kick.angle * 57.2957795f, kick.settle, kick.felt,
+            pushed ? "" : ", but it could not be pushed that way");
+    } else if (fresh && age < 0.2f) {
+        const recoil::Kick kick = recoil::Legacy(met.guard, met.twoHands);
+        const bool pushed = push.Push(world + 8, met.move, kick);
+        Log("block: the blade is pushed up to %.0f deg%s", kick.angle * 57.2957795f,
             pushed ? "" : ", but not this way");
     }
-    if (!push.Update(dt, turn)) {
+    if (!push.Update(dt, turn, shift)) {
+        SetRecoilShift(nullptr);
         return;
     }
-    recoil::Apply(turn,
-                  g_anchors.load(std::memory_order_relaxed)
-                      ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
-                      : nativeweight::kPivot[2],
-                  world);
+    SetRecoilShift(full ? shift : nullptr);
+    recoil::Apply(turn, pivotZ, world);
     if (nativesword::Carry(world, root, kIdentity, model)) {
         WriteJoint(joints, sword, model);
     }
@@ -3574,6 +3935,11 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
     }
 }
 
+void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
+void WatchBowJob(uintptr_t job, uintptr_t joints);
+void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
+void PublishKnuckles(uintptr_t job, uintptr_t joints);
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -3586,7 +3952,11 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         OnHorsePoseDone(job, output, joints);
         return;
     }
-    if (!IsHeroOutput(output) || !ReadPointer(job + kJobCount, &countField)) {
+    if (!IsHeroOutput(output)) {
+        WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out
+        return;
+    }
+    if (!ReadPointer(job + kJobCount, &countField)) {
         return;
     }
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
@@ -3668,8 +4038,10 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (g_anchors.load(std::memory_order_relaxed) &&
         draw.state == nativedraw::State::Held) {
         const uint32_t sword = nativesword::kProps[0];
+        // The blade follows his hand as far as the player turns it (in a finisher, part).
         const float control = g_jinArms.load(std::memory_order_relaxed)
-                                  ? g_control.load(std::memory_order_relaxed)
+                                  ? std::fmax(g_control.load(std::memory_order_relaxed),
+                                              g_turnShare.load(std::memory_order_relaxed))
                                   : 0.0f;  // the game has his arms, and its own grip
         float hand[16]{}, game[16]{}, steady[16]{}, joint[16]{};
         if (control > 0.0f &&
@@ -3683,8 +4055,10 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             }
         }
     }
-    PlaceSword(joints, scabbard, draw);
-    if (draw.state != nativedraw::State::Unknown) {
+    const bool bowOut = BowOut();  // vr_bow.txt: then 637 and 639 are the arrow and bow
+    PlaceSword(joints, scabbard, draw, bowOut);
+    HoldBowThings(job, joints, bowOut);  // after HoldProps put the arrow in the right hand
+    if (draw.state != nativedraw::State::Unknown && !bowOut) {
         PullItems(job, joints, draw.state);
     }
     if (draw.state == nativedraw::State::Held) {
@@ -3694,6 +4068,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     const bool bladeHeld =
         draw.state == nativedraw::State::Held &&
         ReadFloats(joints + nativesword::kProps[0] * 0x40, unpushed, 16);
+    for (int k = 0; k < 3 && bladeHeld; ++k) {
+        unpushed[12 + k] -= late.recoil[k];  // nor the hand's push (recoil.txt)
+    }
     KickBlade(job, joints, bladeHeld);  // the last change to the sword
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
@@ -3708,10 +4085,68 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         Log("camlock: collapsing jin's head joints in the model-space pose (check on "
             "screen)");
     }
+    PublishKnuckles(job, joints);  // vr_bow.txt: the arrow's line, from his drawn hands
+    CullNearEye(job, joints, count, frame);
     if (hidden) {
         HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// In the saddle, hides what comes close to the eye (see NearCull.h). After every other
+// edit but hiding the body, so it sees where the parts really are.
+bool CullSafely(nearcull::Cull& cull, uintptr_t joints, uint32_t count, const float eye[3],
+                float radius, bool keepArms) {
+    __try {
+        return cull.Apply(reinterpret_cast<float*>(joints), count, eye, radius, keepArms);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    static std::mutex mutex;
+    static nearcull::Cull cull;
+    std::lock_guard lock(mutex);
+    float world[16]{};  // Jin's root: rows forward, left, up, position
+    // In the saddle, and in the game's own moves on foot (finishers, counters): there his
+    // arms swing through the view (bout 26), so they may be hidden too, further out.
+    const bool inMove = HeroRiding() == 0 && HeroInFinisher();
+    const float radius = inMove ? nearcull::kMoveRadius : g_cullRadius.load(std::memory_order_relaxed);
+    if ((HeroRiding() != 1 && !inMove) || !(radius > 0.0f) || !frame.tick ||
+        GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+        cull.Clear();
+        g_culled.store(0, std::memory_order_relaxed);
+        return;
+    }
+    float eye[3];  // the view, in his model space
+    for (int row = 0; row < 3; ++row) {
+        eye[row] = nativearms::Dot(frame.viewFromRoot, world + row * 4);
+    }
+    if (!CullSafely(cull, joints, count, eye, radius, !inMove)) {
+        cull.Clear();
+    }
+    g_culled.store(cull.count(), std::memory_order_relaxed);
+    static uint32_t lastFirst = 0;
+    static uint64_t lastLog = 0;
+    const uint64_t now = GetTickCount64();
+    uint32_t first = 0;
+    for (uint32_t joint = nearcull::kFirst; joint <= nearcull::kLast && !first; ++joint) {
+        first = cull.hidden(joint) ? joint : 0;
+    }
+    if (now - lastLog >= 1000 && (cull.count() > 0 || lastFirst != 0)) {
+        lastLog = now;
+        lastFirst = first;
+        char list[160] = "";
+        int used = 0;
+        for (uint32_t joint = nearcull::kFirst; joint <= nearcull::kLast && used < 140; ++joint) {
+            if (cull.hidden(joint)) {
+                used += std::snprintf(list + used, sizeof(list) - used, " %u", joint);
+            }
+        }
+        Log("%s: %u joints near the eye hidden (within %.0f cm):%s", inMove ? "move" : "ride",
+            cull.count(), radius, list);
+    }
 }
 
 // Remembers the palette of the horse Jin rides, or forgets it when he is off it.
@@ -3793,6 +4228,10 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
     // the pawn, is a torn read or a rig that is being replaced.
     return headDistance < 250.0f * 250.0f && rootDistance < 200.0f * 200.0f;
 }
+
+// Whether the game runs a finisher with Jin: one that a killing swing started (RealHit.h).
+// The game's own sign of one is not known yet; record_states.txt records what to look for.
+bool HeroInFinisher() { return realhit::Finishing(); }
 
 // Logs each (view, caller) pair once, and every change of the active main camera.
 void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
@@ -3883,6 +4322,94 @@ bool ReadJin(uintptr_t view, uintptr_t* jin, uintptr_t* ignore) {
            body && ReadPointer(body + 0x40, ignore) && *ignore;
 }
 
+// What the rays of the hands and of the sword found with groundray::CastHard: hard things
+// without the flag that they look for, such as metal ornaments. For the log.
+struct HardSeen {
+    static constexpr int kKinds = nativedrop::kSurfaceCount + 1;  // the last: not known
+    unsigned met[kKinds] = {};
+    unsigned used[kKinds] = {};    // nearer than what the flag found
+    unsigned passed[kKinds] = {};  // not hard, gone through
+    int64_t flags[kKinds] = {};    // the last flags seen, -1 if not known
+
+    static int Index(int surface) {
+        return surface >= 0 && surface < nativedrop::kSurfaceCount ? surface
+                                                                   : nativedrop::kSurfaceCount;
+    }
+    bool Any() const {
+        for (int i = 0; i < kKinds; ++i) {
+            if (met[i] || passed[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void Text(char* out, size_t size) const {
+        size_t used_ = 0;
+        out[0] = '\0';
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i < kKinds && used_ + 80 < size; ++i) {
+                const unsigned count = pass == 0 ? met[i] : passed[i];
+                if (!count) {
+                    continue;
+                }
+                const int surface = i < nativedrop::kSurfaceCount ? i : -1;
+                char flagText[24];
+                if (flags[i] >= 0) {
+                    std::snprintf(flagText, sizeof(flagText), "0x%llX",
+                                  static_cast<unsigned long long>(flags[i]));
+                } else {
+                    std::snprintf(flagText, sizeof(flagText), "?");
+                }
+                if (pass == 0) {
+                    used_ += std::snprintf(out + used_, size - used_,
+                                           "%s%s met %u, used %u (flags %s)",
+                                           used_ ? ", " : "", nativedrop::SurfaceName(surface),
+                                           count, used[i], flagText);
+                } else {
+                    used_ += std::snprintf(out + used_, size - used_,
+                                           "%s%s gone through %u (flags %s)", used_ ? ", " : "",
+                                           nativedrop::SurfaceName(surface), count, flagText);
+                }
+            }
+        }
+    }
+};
+
+// The nearer of what the rays with the flag found (`found`, at `at`) and a hard thing
+// without it. True if either is there; `at`, `normal` and `surface` are then the nearer one.
+bool NearerHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
+                bool found, float at[3], float normal[3], int* surface, HardSeen* seen) {
+    float hardAt[3], hardNormal[3];
+    int hardSurface = -1;
+    int64_t flags = -1;
+    groundray::Passed passed;
+    const bool hard = groundray::CastHard(from, to, ignore, mask, hardAt, hardNormal,
+                                          &hardSurface, &flags, &passed);
+    for (int i = 0; i < passed.count; ++i) {
+        const int index = HardSeen::Index(passed.surface[i]);
+        ++seen->passed[index];
+        seen->flags[index] = passed.flags[i];
+    }
+    if (!hard) {
+        return found;
+    }
+    const int index = HardSeen::Index(hardSurface);
+    ++seen->met[index];
+    seen->flags[index] = flags;
+    const auto squared = [from](const float* p) {
+        const float d[3] = {p[0] - from[0], p[1] - from[1], p[2] - from[2]};
+        return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    };
+    if (found && squared(at) <= squared(hardAt)) {
+        return true;
+    }
+    ++seen->used[index];
+    std::memcpy(at, hardAt, sizeof(hardAt));
+    std::memcpy(normal, hardNormal, sizeof(hardNormal));
+    *surface = hardSurface;
+    return true;
+}
+
 void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
     static std::mutex mutex;
     static handtouch::Hand hands[2];
@@ -3890,6 +4417,7 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
     static uint64_t logTick = 0;
     static unsigned rays = 0, images = 0, released[2] = {};
     static double micros = 0.0, slowest = 0.0;
+    static HardSeen hard;
     std::lock_guard lock(mutex);
     const bool fingersOn = g_fingers.load(std::memory_order_relaxed);
     const bool handsOn = g_handTouch.load(std::memory_order_relaxed);
@@ -3940,7 +4468,11 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
                            [ignore](const float* from, const float* to, float* at,
                                     float* normal) {
                                ++rays;
-                               return groundray::CastTouch(from, to, ignore, at, normal);
+                               int surface = -1;
+                               return NearerHard(
+                                   from, to, ignore, groundray::kSolidFlag,
+                                   groundray::CastTouch(from, to, ignore, at, normal), at,
+                                   normal, &surface, &hard);
                            });
         contact[side] = hands[side].contact();
     }
@@ -3969,7 +4501,231 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
             released[0] = hands[0].released();
             released[1] = hands[1].released();
         }
+        if (hard.Any()) {
+            char text[512];
+            hard.Text(text, sizeof(text));
+            Log("touch: second ray, things without flag 0x2: %s", text);
+            hard = HardSeen();
+        }
         rays = images = 0;
+        micros = slowest = 0.0;
+        logTick = now;
+    }
+}
+
+// Finds what the drawn katana meets (BladeTouch.h), for the pose (TouchSword). `view` is 0
+// when Jin cannot be read. Once a second while it touches, or has let go, it logs how far
+// the drawn sword is from the player's, why it let go, and the surfaces that it met.
+void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
+    static std::mutex mutex;
+    static bladetouch::Blade blade;
+    static LARGE_INTEGER last{};
+    static uint64_t logTick = 0;
+    static unsigned rays = 0, images = 0, touched = 0;
+    static unsigned met[nativedrop::kSurfaceCount + 1] = {};  // the last: not known
+    static unsigned released[bladetouch::Blade::kWhys] = {}, missed = 0;
+    static float most = 0.0f, mostTurn = 0.0f;
+    static double micros = 0.0, slowest = 0.0;
+    static unsigned byRay = 0, kept = 0, crossed = 0;
+    static HardSeen hard;
+    // sparks.txt: where it touches (ContactSparks.h). The last pose and correction, to tell
+    // how fast a place of the sword moves.
+    static contactsparks::Stream stream;
+    static float lastPose[16] = {};
+    static bladetouch::Correction lastFix;
+    static bool lastKnown = false;
+    std::lock_guard lock(mutex);
+    if (!g_physicalSword.load(std::memory_order_relaxed)) {
+        blade = bladetouch::Blade();
+        std::memset(released, 0, sizeof(released));
+        missed = byRay = kept = crossed = 0;
+        lastKnown = false;
+        std::lock_guard shared(g_swordTouchMutex);
+        g_swordContact = bladetouch::Contact();
+        g_swordContactTick = 0;
+        return;
+    }
+    LARGE_INTEGER time{}, frequency{}, done{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    uintptr_t jin = 0, ignore = 0;
+    const bool known = ReadJin(view, &jin, &ignore) && groundray::CanCast();
+    float pose[16];
+    bladetouch::Shape shape;
+    bool active = false;
+    {
+        std::lock_guard shared(g_swordTouchMutex);
+        std::memcpy(pose, g_swordTouchPose, sizeof(pose));
+        shape = g_swordTouchShape;
+        active = known && g_swordTouchActive && g_swordTouchTick != 0 &&
+                 now - g_swordTouchTick <= 100;
+    }
+    // About the right shoulder: 25 cm below the eyes, and 18 cm to the side.
+    float anchor[3];
+    const float size = std::hypot(centre[4], centre[5]);
+    anchor[0] = centre[12] - (size > 0.1f ? centre[4] / size * 18.0f : 0.0f);
+    anchor[1] = centre[13] - (size > 0.1f ? centre[5] / size * 18.0f : 0.0f);
+    anchor[2] = centre[14] - 25.0f;
+    const uint32_t mask = g_swordMask.load(std::memory_order_relaxed);
+    // Where each hit was, and its surface: for the sparks of the plane that it gave.
+    struct Hit {
+        float at[3];
+        int surface;
+    };
+    static Hit hits[48];
+    int hitCount = 0;
+    blade.Update(anchor, pose, shape, active, dt,
+                 g_swordTurnLength.load(std::memory_order_relaxed),
+                 [ignore, mask, &hitCount](const float* from, const float* to, float* at,
+                                           float* normal) {
+                     ++rays;
+                     int surface = -1;
+                     const bool hit = NearerHard(
+                         from, to, ignore, mask,
+                         groundray::CastSolid(from, to, ignore, mask, at, normal, &surface), at,
+                         normal, &surface, &hard);
+                     if (hit) {
+                         const bool named = surface >= 0 && surface < nativedrop::kSurfaceCount;
+                         ++met[named ? surface : nativedrop::kSurfaceCount];
+                         if (hitCount < 48) {
+                             std::memcpy(hits[hitCount].at, at, sizeof(hits[0].at));
+                             hits[hitCount++].surface = surface;
+                         }
+                     }
+                     return hit;
+                 });
+    // sparks.txt: the first place that it touches gives a burst as it comes, and a stream
+    // as it slides along.
+    {
+        // The second image of a stereo pair has the same pose: speeds are from the last pose
+        // that differs, and stay as they were in between.
+        static float speedTime = 0.0f, lastImpact = 0.0f, lastSlide[3] = {};
+        bool moved = !lastKnown;
+        for (int k = 0; k < 16 && !moved; ++k) {
+            moved = std::fabs(pose[k] - lastPose[k]) > 1.0e-4f;
+        }
+        speedTime += dt > 0.0f && dt <= 0.5f ? dt : 0.0f;
+        contactsparks::Touch touch;
+        const bladetouch::Contact& contact = blade.contact();
+        if (blockhit::ContactSparks() && active && contact.count > 0 && lastKnown &&
+            speedTime > 0.0f && speedTime <= 0.5f) {
+            const bladetouch::Plane& plane = contact.planes[0];
+            float player[3], was[3], pivot[3], wasPivot[3], drawn[3], wasDrawn[3];
+            bladetouch::ToWorld(plane.local, pose, player);
+            bladetouch::ToWorld(plane.local, lastPose, was);
+            bladetouch::ToWorld(shape.local[bladetouch::kHand], pose, pivot);
+            bladetouch::ToWorld(shape.local[bladetouch::kHand], lastPose, wasPivot);
+            bladetouch::Place(blade.correction(), pivot, player, drawn);
+            bladetouch::Place(lastFix, wasPivot, was, wasDrawn);
+            if (moved) {
+                float into = 0.0f, along = 0.0f;
+                float slide[3];
+                for (int k = 0; k < 3; ++k) {
+                    into -= (player[k] - was[k]) / speedTime * plane.out[k];
+                    slide[k] = (drawn[k] - wasDrawn[k]) / speedTime;
+                    along += slide[k] * plane.out[k];
+                }
+                lastImpact = std::fmax(0.0f, into);
+                for (int k = 0; k < 3; ++k) {
+                    lastSlide[k] = slide[k] - along * plane.out[k];
+                }
+            }
+            touch.on = true;
+            std::memcpy(touch.at, plane.at, sizeof(touch.at));
+            std::memcpy(touch.out, plane.out, sizeof(touch.out));
+            touch.impact = lastImpact;
+            std::memcpy(touch.slide, lastSlide, sizeof(touch.slide));
+            float nearest = 1.0f;  // cm
+            for (int i = 0; i < hitCount; ++i) {
+                const float d = bladetouch::Distance(hits[i].at, plane.at);
+                if (d < nearest) {
+                    nearest = d;
+                    touch.surface = hits[i].surface;
+                }
+            }
+        }
+        contactsparks::Made made;
+        if (stream.Update(touch, dt, &made)) {
+            blockhit::Contact(&made.burst, touch.surface, false);
+            if (g_touchHaptics.load(std::memory_order_relaxed)) {
+                xr::TickPulse(made.tick);
+            }
+        } else if (touch.on) {
+            blockhit::Contact(nullptr, touch.surface, false);
+        }
+        if (moved || !active) {
+            std::memcpy(lastPose, pose, sizeof(lastPose));
+            lastFix = blade.correction();
+            speedTime = 0.0f;
+        }
+        lastKnown = active;
+    }
+    {
+        std::lock_guard shared(g_swordTouchMutex);
+        g_swordContact = blade.contact();
+        g_swordContactTick = now;
+    }
+    QueryPerformanceCounter(&done);
+    const double spent = 1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
+                         static_cast<double>(frequency.QuadPart);
+    micros += spent;
+    slowest = std::fmax(slowest, spent);
+    ++images;
+    touched += blade.touching() ? 1 : 0;
+    most = std::fmax(most, blade.pushed());
+    mostTurn = std::fmax(mostTurn, bladetouch::Angle(blade.correction()));
+    if (now - logTick >= 1000) {
+        unsigned let[bladetouch::Blade::kWhys];
+        bool anyLet = false;
+        for (int i = 0; i < bladetouch::Blade::kWhys; ++i) {
+            let[i] = blade.letGo(i) - released[i];
+            anyLet = anyLet || let[i] > 0;
+            released[i] = blade.letGo(i);
+        }
+        if (touched > 0 || anyLet) {
+            char surfaces[256] = {};
+            size_t used = 0;
+            for (int i = 0; i <= nativedrop::kSurfaceCount && used + 40 < sizeof(surfaces); ++i) {
+                if (met[i] > 0) {
+                    used += std::snprintf(surfaces + used, sizeof(surfaces) - used, "%s%s %u",
+                                          used ? ", " : "",
+                                          i < nativedrop::kSurfaceCount
+                                              ? nativedrop::SurfaceName(i)
+                                              : "not known",
+                                          met[i]);
+                }
+            }
+            Log("swordtouch: touching in %u of %u images, up to %.1f cm and %.0f deg from the "
+                "player's sword, %d planes now; let go %u far, %u turned, %u round, %u in a "
+                "corner (the player's in the open), %u again from the shoulder%s; kept in the "
+                "world in %u images while the player's was in it; between the points %u not "
+                "found, %u held by the ray along the blade, %u waited with its line in "
+                "something; %.1f rays and %.0f us an image, %.0f us at most; met %s (flags "
+                "0x%X, turn length %.0f cm)",
+                touched, images, most, mostTurn * 57.2957795f, blade.contact().count, let[0],
+                let[1], let[2], let[3], let[bladetouch::Blade::kAgain],
+                blade.through() ? ", still in it" : "", blade.kept() - kept,
+                blade.missed() - missed, blade.byRay() - byRay, blade.crossed() - crossed,
+                static_cast<double>(rays) / images, micros / images, slowest,
+                used ? surfaces : "nothing", mask,
+                g_swordTurnLength.load(std::memory_order_relaxed));
+        }
+        if (hard.Any()) {
+            char text[512];
+            hard.Text(text, sizeof(text));
+            Log("swordtouch: second ray, things without flag 0x%X: %s", mask, text);
+            hard = HardSeen();
+        }
+        missed = blade.missed();
+        byRay = blade.byRay();
+        kept = blade.kept();
+        crossed = blade.crossed();
+        std::memset(met, 0, sizeof(met));
+        rays = images = touched = 0;
+        most = mostTurn = 0.0f;
         micros = slowest = 0.0;
         logTick = now;
     }
@@ -4032,6 +4788,1177 @@ void FollowSteps(bool onHero, const float lean[3], const float centre[16],
     }
 }
 
+// vr_bow.txt: what Jin carries, when the bow comes up and 1.5 s later, to find the bow's
+// object and the joint it hangs on (to put it in the left hand, as the sword is put in the
+// right). Only read. Each of his things: its type, the joint at +0xF0 (as for the carried
+// sword), and its place (+0x150 is its matrix); and the drawn slot +0x2B8 and +0x2A0.
+void LogCarried(const char* when) {
+    constexpr uintptr_t kHolder = 0x9C8, kItems = 0x40, kItemCount = 0x48;
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, holder = 0, items = 0, drawn = 0;
+    int32_t count = 0, changes = 0;
+    if (!pawn || !ReadPointer(pawn, &vtable) || vtable != g_mainImageBase + kHeroVtable ||
+        !ReadPointer(pawn + kHolder, &holder) || !holder ||
+        !ReadPointer(holder + kItems, &items) || !ReadBytes(holder + kItemCount, &count, 4) ||
+        count <= 0 || count > 64) {
+        Log("bow: carried (%s): Jin's things cannot be read", when);
+        return;
+    }
+    ReadPointer(holder + 0x2B8, &drawn);
+    ReadBytes(holder + 0x2A0, &changes, 4);
+    Log("bow: carried (%s): %d things, drawn slot %llX, +0x2A0=%d", when, count,
+        static_cast<unsigned long long>(drawn), changes);
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0, itemVtable = 0, data = 0;
+        int32_t type = -1;
+        uint32_t joint = 0;
+        float place[3] = {};
+        if (!ReadPointer(items + i * sizeof(uintptr_t), &item) || !item ||
+            !ReadPointer(item, &itemVtable)) {
+            continue;
+        }
+        if (ReadPointer(item + 0x28, &data) && data) {
+            ReadBytes(data + 0x330, &type, 4);
+        }
+        ReadBytes(item + 0xF0, &joint, 4);
+        ReadFloats(item + 0x150 + 0x30, place, 3);
+        Log("bow:   thing %d at %llX vtable +0x%llX type %d joint %u at (%.0f, %.0f, %.0f)", i,
+            static_cast<unsigned long long>(item),
+            static_cast<unsigned long long>(itemVtable - g_mainImageBase), type, joint,
+            place[0], place[1], place[2]);
+    }
+}
+
+bool WriteFloat(uintptr_t address, float value);
+// One of Jin's things by its type, and the joint it hangs on; 0 if he has none.
+uintptr_t FindThing(int32_t wanted, uint32_t* joint) {
+    constexpr uintptr_t kHolder = 0x9C8, kItems = 0x40, kItemCount = 0x48;
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, holder = 0, items = 0;
+    int32_t count = 0;
+    if (!pawn || !ReadPointer(pawn, &vtable) || vtable != g_mainImageBase + kHeroVtable ||
+        !ReadPointer(pawn + kHolder, &holder) || !holder ||
+        !ReadPointer(holder + kItems, &items) || !ReadBytes(holder + kItemCount, &count, 4) ||
+        count <= 0 || count > 64) {
+        return 0;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0, data = 0;
+        int32_t type = -1;
+        if (ReadPointer(items + i * sizeof(uintptr_t), &item) && item &&
+            ReadPointer(item + 0x28, &data) && data && ReadBytes(data + 0x330, &type, 4) &&
+            type == wanted) {
+            ReadBytes(item + 0xF0, joint, 4);
+            return item;
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------
+// The bow with the grips (vr_bow.txt's 6th number, bow_grips.txt, BowGrips.h).
+
+constexpr int32_t kBowType = 10;     // the bow: on joint 5 (his back) put away, 639 out
+constexpr int32_t kQuiverType = 13;  // probably the quiver: on joint 5, at his hips (bout 19)
+constexpr int32_t kArrowType = 25;   // the arrow in the right hand, on 637 while the bow is out
+constexpr int32_t kSwordType = 7;    // the katana: 592 stored, 637 drawn
+constexpr uint32_t kBack = 5;        // the joint the bow and the quiver hang on, put away
+
+// A thing's place in Jin's model space (`root` his world matrix, rows forward, left, up,
+// position). False if it cannot be read.
+bool ThingInModel(uintptr_t item, const float root[16], float out[3]) {
+    float world[3];
+    return item && ReadFloats(item + 0x150 + 0x30, world, 3) &&
+           nativedraw::ToLocal(world, root, out);
+}
+
+// Where the hands are from the bow on Jin's back and from his quiver, in his model space,
+// for the grips (read by PlayBowGrips). `wrists` are the player's, `eye` the view, both in
+// his model space; `draw` is the sword's.
+void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
+                     const float eye[3], const nativedraw::SwordDraw::Output& draw) {
+    const vrbow::Config config = xr::BowConfig();
+    if (!config.on || !config.grips) {
+        return;
+    }
+    const bowgrips::Config grips = xr::BowGripConfig();
+    bowgrips::Reaches reach;
+    reach.known = true;
+    reach.swordOut = draw.state == nativedraw::State::Held ||
+                     draw.state == nativedraw::State::Drawing ||
+                     draw.state == nativedraw::State::Sliding;
+    reach.scabbardFirst = draw.inReach[0];
+    uint32_t bowJoint = 0, quiverJoint = 0;
+    float bow[3]{}, quiver[3]{}, spot[3]{};
+    const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
+    const bool bowKnown = bowJoint == kBack && ThingInModel(bowItem, root, bow);
+    if (valid[0]) {
+        bowgrips::FromEye(eye, bowgrips::kBowSpot, spot);
+        reach.bow = bowgrips::Measure(wrists[0], bowKnown, bow, true, spot, grips.bowReach);
+    }
+    const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
+    const bool hip = grips.quiver == bowgrips::Quiver::Hip;
+    const bool quiverKnown = hip && ThingInModel(quiverItem, root, quiver);
+    if (valid[1] && grips.quiver != bowgrips::Quiver::None) {
+        bowgrips::FromEye(eye, hip ? bowgrips::kHipQuiver : bowgrips::kShoulderQuiver, spot);
+        reach.quiver =
+            bowgrips::Measure(wrists[1], quiverKnown, quiver, true, spot, grips.quiverReach);
+    }
+    xr::SetBowReach(reach);
+
+    // Once a second while a grip is near: what is where, to place them.
+    static std::mutex mutex;
+    static uint64_t logged = 0;
+    std::lock_guard lock(mutex);
+    const uint64_t now = GetTickCount64();
+    const bool close = (reach.bow.spot >= 0.0f && reach.bow.spot <= 2.0f * grips.bowReach) ||
+                       (reach.quiver.spot >= 0.0f &&
+                        reach.quiver.spot <= 2.0f * grips.quiverReach);
+    if (close && now - logged >= 1000) {
+        logged = now;
+        static const char* const kStates[] = {"not known", "STORED",   "DRAWING", "SLIDING",
+                                              "HELD",      "SHEATHED", "DROPPED"};
+        const int state = static_cast<int>(draw.state);
+        uint64_t drawTick = 0;
+        const vrbow::DrawOutput bowDraw = xr::BowDraw(&drawTick);
+        const bool fresh = drawTick != 0 && now - drawTick <= 200;
+        Log("bow: reach: left wrist %.0f cm from the bow on his back (joint %u, at %.0f %.0f "
+            "%.0f) and %.0f from the shoulder spot%s%s; right wrist %.0f cm from the quiver "
+            "(type 13, joint %u, at %.0f %.0f %.0f) and %.0f from its spot%s; eye at %.0f %.0f "
+            "%.0f; the sword %s (%s)%s; the bow %s, %s",
+            reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot,
+            reach.bow.in ? " IN REACH" : "",
+            reach.scabbardFirst ? " (the scabbard goes first)" : "", reach.quiver.object,
+            quiverJoint, quiver[0], quiver[1], quiver[2], reach.quiver.spot,
+            reach.quiver.in ? " IN REACH" : "", eye[0], eye[1], eye[2],
+            reach.swordOut ? "OUT" : "away", state >= 0 && state < 7 ? kStates[state] : "?",
+            reach.swordOut && !grips.withSword ? ", the grips take nothing" : "",
+            fresh && bowDraw.bow ? "HELD" : "not held",
+            fresh ? vrbow::StageName(bowDraw.stage) : "no draw");
+    }
+}
+
+// The index fingers' base joints (the knuckles): the hand's joint and 4 (FingerPose.h's
+// chain), 517 on the left hand and 565 on the right. The arrow rests on the left one and is
+// nocked at the right one.
+constexpr uint32_t kKnuckles[2] = {fingers::kHands[0] + fingers::kChain[0][1],
+                                   fingers::kHands[1] + fingers::kChain[0][1]};
+
+// The arrow's line from Jin's drawn hands, in the world: from the right index knuckle (the
+// nock) through the left one (the arrow rest). Published by each pose of Jin (left image),
+// after every edit of his hands, for the aim (AimBow).
+struct Knuckles {
+    uint64_t tick = 0;
+    float nock[3] = {};
+    float rest[3] = {};
+};
+std::mutex g_knucklesMutex;
+Knuckles g_knuckles;
+
+void PublishKnuckles(uintptr_t job, uintptr_t joints) {
+    const vrbow::Config config = xr::BowConfig();
+    if (!config.on) {
+        return;
+    }
+    float root[16]{}, at[2][3]{}, world[2][3]{};
+    if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
+        !ReadFloats(joints + kKnuckles[0] * 0x40 + 0x30, at[0], 3) ||
+        !ReadFloats(joints + kKnuckles[1] * 0x40 + 0x30, at[1], 3)) {
+        return;
+    }
+    nativedraw::ToModel(at[0], root, world[0]);
+    nativedraw::ToModel(at[1], root, world[1]);
+    std::lock_guard lock(g_knucklesMutex);
+    g_knuckles.tick = GetTickCount64();
+    std::memcpy(g_knuckles.rest, world[0], sizeof(world[0]));
+    std::memcpy(g_knuckles.nock, world[1], sizeof(world[1]));
+}
+
+// ---------------------------------------------------------------------------------------
+// Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h, docs/TORSO-GADGETS.md).
+
+// Jin's health, or -1.
+float JinHealth() {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    float health = -1.0f;
+    if (!pawn || !ReadFloats(pawn + 0x1974, &health, 1)) {
+        return -1.0f;
+    }
+    return health;
+}
+
+// The kunai count (craft item 15) in each of the inventory's three banks, as candidates:
+// which bank is Jin's is decided by flags not read here (RE-NOTES.md "Arrows, darts and
+// bombs in the inventory"). -1 for one that cannot be read. Only read.
+void KunaiCounts(int out[3]) {
+    constexpr uintptr_t kInventory = 0x1CE05A0;
+    constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
+    constexpr uintptr_t kKunai = 15;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = -1;
+        if (g_mainImageBase) {
+            ReadBytes(g_mainImageBase + kInventory + kBanks[i] + 8 + kKunai * 4, &out[i], 4);
+        }
+    }
+}
+
+// How far each controller's grip is from each place on Jin's body, in his model space, for
+// the gadgets (read by PlayGadgets). `joints` are joints 0 to 10 as posed (model space),
+// `torso` the chest's axes, `grips` the controllers' grips and `leftHand` the left hand as
+// drawn (X along the fingers), `eye` the view. Also, after a press the gadgets made: what
+// it did (Jin's health after a heal; the kunai counts and his things after a throw).
+void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
+                    const float grips[2][3], const bool valid[2], const float leftHand[16],
+                    bool leftTracked, const float eye[3],
+                    const nativedraw::SwordDraw::Output& draw) {
+    namespace tg = torsogadgets;
+    const tg::Config config = xr::GadgetConfig();
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    static bool placesLogged = false;
+    if (!config.on) {
+        placesLogged = false;
+        return;
+    }
+    tg::Body body;
+    for (int i = 0; i < 3; ++i) {
+        body.chest[i] = joints[nativespine::kChest * 16 + 12 + i];
+        body.hips[i] = joints[3 * 16 + 12 + i];
+        body.forward[i] = torso.forward[i];
+        body.left[i] = torso.left[i];
+        body.up[i] = torso.up[i];
+        body.wrist[i] = leftHand[12 + i];
+        body.wristForward[i] = leftHand[i];
+    }
+    body.wristKnown = leftTracked;
+    tg::Reaches reach;
+    reach.known = true;
+    tg::Unknown(&reach);
+    float places[tg::kItems][3]{};
+    bool placed[tg::kItems] = {};
+    for (int i = 0; i < tg::kItems; ++i) {
+        placed[i] = tg::PlacePoint(body, tg::kPlaces[i], places[i]);
+    }
+    for (int side = 0; side < 2; ++side) {
+        // Bout 24: "in the sword's reach" (the hilt, the scabbard) refused every take of the
+        // gourd. Only a hand that holds the scabbard or the handle is the sword's now; within
+        // a gadget's reach the gadget wins the press (xr::GadgetHasGrip).
+        reach.busy[side] = draw.hold[side];
+        if (!valid[side]) {
+            continue;
+        }
+        for (int i = 0; i < tg::kItems; ++i) {
+            // The forearm's darts are for the other hand only.
+            if (placed[i] && !(side == 0 && tg::kPlaces[i].anchor == tg::Anchor::Wrist)) {
+                reach.distance[side][i] = tg::Distance(grips[side], places[i]);
+            }
+        }
+    }
+    xr::SetGadgetReach(reach);
+
+    const uint64_t now = GetTickCount64();
+    const int gourd = static_cast<int>(tg::Item::Gourd);
+    const int kunai = static_cast<int>(tg::Item::Kunai);
+    if (!placesLogged) {
+        placesLogged = true;
+        Log("gadgets: places in Jin's model space: the gourd at (%.0f, %.0f, %.0f) %s, the "
+            "kunai at (%.0f, %.0f, %.0f) %s; the chest (joint 10) at (%.0f, %.0f, %.0f), the "
+            "hips (joint 3) at (%.0f, %.0f, %.0f), the eye at (%.0f, %.0f, %.0f)",
+            places[gourd][0], places[gourd][1], places[gourd][2], tg::kPlaces[gourd].where,
+            places[kunai][0], places[kunai][1], places[kunai][2], tg::kPlaces[kunai].where,
+            body.chest[0], body.chest[1], body.chest[2], body.hips[0], body.hips[1],
+            body.hips[2], eye[0], eye[1], eye[2]);
+    }
+    // Once a second while a hand is near a place: how near, to place them.
+    static uint64_t logged = 0;
+    bool close = false;
+    for (int side = 0; side < 2; ++side) {
+        for (int i = 0; i < tg::kItems; ++i) {
+            const float d = reach.distance[side][i];
+            close = close || (tg::kPlaces[i].built && d >= 0.0f && d <= 2.0f * config.reach);
+        }
+    }
+    if (close && now - logged >= 1000) {
+        logged = now;
+        Log("gadgets: reach: LG %.0f cm from the gourd and %.0f from the kunai%s; RG %.0f and "
+            "%.0f%s (within %.0f takes)",
+            reach.distance[0][gourd], reach.distance[0][kunai],
+            reach.busy[0] ? ", in the sword's reach" : "", reach.distance[1][gourd],
+            reach.distance[1][kunai], reach.busy[1] ? ", in the sword's reach" : "",
+            config.reach);
+    }
+
+    // After a press: what came of it.
+    static uint64_t seen = 0;
+    static tg::Item what = tg::Item::None;
+    static float healthBefore = -1.0f;
+    static int countsBefore[3] = {-1, -1, -1};
+    static bool carriedLogged = true;
+    static bool afterLogged = true;
+    tg::Item item = tg::Item::None;
+    const uint64_t press = xr::GadgetPress(&item);
+    if (press != 0 && press != seen) {
+        seen = press;
+        what = item;
+        healthBefore = JinHealth();
+        KunaiCounts(countsBefore);
+        carriedLogged = item == tg::Item::Gourd;
+        afterLogged = false;
+    }
+    if (!carriedLogged && now - seen >= 300) {
+        carriedLogged = true;
+        LogCarried("0.3 s after a gadget's RB");  // does the game put a kunai in his hand?
+    }
+    if (!afterLogged && now - seen >= 1500) {
+        afterLogged = true;
+        if (what == tg::Item::Gourd) {
+            const float health = JinHealth();
+            Log("gadgets: Jin's health %.1f at the heal press, %.1f 1.5 s later (%s)",
+                healthBefore, health,
+                health > healthBefore + 0.01f ? "HEALED" : "no heal seen");
+        } else {
+            int counts[3];
+            KunaiCounts(counts);
+            Log("gadgets: the kunai count in the inventory's three banks (+0xC50, +0x2F40, "
+                "+0x4AE0): %d %d %d at the throw, %d %d %d 1.5 s later; Jin's health %.1f",
+                countsBefore[0], countsBefore[1], countsBefore[2], counts[0], counts[1],
+                counts[2], JinHealth());
+        }
+    }
+}
+
+// What the bow's skeleton job needs from Jin's pose: where the bow is and where the right
+// hand holds the string, in the world.
+struct BowString {
+    uint64_t tick = 0;
+    float bow[3] = {};
+    float hand[3] = {};
+};
+std::mutex g_bowStringMutex;
+BowString g_bowString;
+std::atomic<bool> g_bowWatch{false};  // the bow is out: look for its skeleton job
+
+// After Jin's hands are posed, while the bow is out: until the right grip takes an arrow
+// from the quiver, the arrow (joint 637) waits in it; and where the right hand holds the
+// string is published for the bow's own skeleton (WatchBowJob).
+void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
+    const vrbow::Config config = xr::BowConfig();
+    g_bowWatch.store(bowOut && config.on, std::memory_order_relaxed);
+    if (!bowOut || !config.on) {
+        return;
+    }
+    float root[16]{}, nock[3]{};
+    uint32_t joint = 0;
+    const uintptr_t bow = FindThing(kBowType, &joint);
+    float bowAt[3]{};
+    if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root) || !bow ||
+        !ReadFloats(bow + 0x150 + 0x30, bowAt, 3)) {
+        return;
+    }
+    // The nock: the right index knuckle, as the arrow's line has it (PublishKnuckles).
+    if (ReadFloats(joints + kKnuckles[1] * 0x40 + 0x30, nock, 3)) {
+        float world[3];
+        nativedraw::ToModel(nock, root, world);
+        std::lock_guard lock(g_bowStringMutex);
+        g_bowString.tick = GetTickCount64();
+        std::memcpy(g_bowString.bow, bowAt, sizeof(bowAt));
+        std::memcpy(g_bowString.hand, world, sizeof(world));
+    }
+
+    // The arrow in the quiver until it is taken.
+    const bowgrips::Config grips = xr::BowGripConfig();
+    uint64_t tick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&tick);
+    const uint64_t now = GetTickCount64();
+    static bool waiting = false;
+    bool wait = false;
+    if (config.grips && grips.arrowInQuiver && tick != 0 && now - tick <= 200 && !draw.arrow) {
+        uint32_t arrowJoint = 0, swordJoint = 0, quiverJoint = 0;
+        const bool arrow = FindThing(kArrowType, &arrowJoint) && arrowJoint == nativesword::kProps[0];
+        const bool sword = FindThing(kSwordType, &swordJoint) && swordJoint == nativesword::kProps[0];
+        float quiver[3]{}, arrowAt[16]{};
+        const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
+        if (arrow && !sword &&
+            ReadFloats(joints + nativesword::kProps[0] * 0x40, arrowAt, 16)) {
+            if (grips.quiver == bowgrips::Quiver::Hip && ThingInModel(quiverItem, root, quiver)) {
+                wait = true;
+            } else if (grips.quiver != bowgrips::Quiver::None) {
+                // The spot, from his head joint as the game posed it.
+                float head[16]{};
+                if (ReadFloats(joints + kHeadJoint * 0x40, head, 16)) {
+                    bowgrips::FromEye(head + 12,
+                                      grips.quiver == bowgrips::Quiver::Hip
+                                          ? bowgrips::kHipQuiver
+                                          : bowgrips::kShoulderQuiver,
+                                      quiver);
+                    wait = true;
+                }
+            }
+            if (wait) {
+                std::memcpy(arrowAt + 12, quiver, sizeof(quiver));
+                WriteJoint(joints, nativesword::kProps[0], arrowAt);
+            }
+        }
+    }
+    if (wait != waiting) {
+        waiting = wait;
+        Log("bow: the arrow (joint 637) %s", wait ? "waits in the quiver until RG takes one"
+                                                  : "is in the right hand");
+    }
+}
+
+// Every skeleton job but Jin's and the horse's, while the bow is out: the bow's own skeleton
+// is the one whose world matrix is on the bow (a few cm). Once seen, its joints are logged;
+// the game's own draw finds the string's middle (the joint it moves the most), and while the
+// right hand has a nocked arrow that joint follows the hand, at most `maxDraw` from where
+// it rests. Jobs run on several threads.
+void WatchBowJob(uintptr_t job, uintptr_t joints) {
+    if (!g_bowWatch.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t countField = 0;
+    if (!ReadPointer(job + kJobCount, &countField)) {
+        return;
+    }
+    const uint32_t count = static_cast<uint32_t>(countField);
+    if (count < 1 || count > static_cast<uint32_t>(bowgrips::StringFinder::kMax)) {
+        return;
+    }
+    float world[16]{};
+    if (!ReadFloats(job, world, 16)) {
+        return;
+    }
+    BowString bow;
+    {
+        std::lock_guard lock(g_bowStringMutex);
+        bow = g_bowString;
+    }
+    const uint64_t now = GetTickCount64();
+    if (bow.tick == 0 || now - bow.tick > 200) {
+        return;
+    }
+    const float apart =
+        std::hypot(world[12] - bow.bow[0], world[13] - bow.bow[1], world[14] - bow.bow[2]);
+    constexpr float kOnTheBow = 5.0f;  // cm
+    static std::mutex mutex;
+    static float nearest = 1.0e9f;
+    static uint32_t nearestCount = 0;
+    static uint64_t nearestLog = 0;
+    static int nearestLogs = 0;
+    static bool everSeen = false;
+    static uint32_t seenCount = 0;
+    static bowgrips::StringFinder finder;
+    static bool wasDrawn = false;
+    static int found = -1;
+    static uint64_t pullLog = 0;
+    static float mostPulled = 0.0f;
+    std::lock_guard lock(mutex);
+    // Once seen, only a job with as many joints (an arrow at the bow may be as near).
+    if (!(apart <= kOnTheBow) || (everSeen && count != seenCount)) {
+        if (apart < nearest) {
+            nearest = apart;
+            nearestCount = count;
+        }
+        if (!everSeen && nearestLogs < 10 && now - nearestLog >= 2000) {
+            nearestLog = now;
+            ++nearestLogs;
+            Log("bow: no skeleton job on the bow yet (within %.0f cm); the nearest small one "
+                "was %.0f cm away, with %u joints",
+                kOnTheBow, nearest, nearestCount);
+            nearest = 1.0e9f;
+        }
+        return;
+    }
+    float m[bowgrips::StringFinder::kMax * 16];
+    if (!ReadFloats(joints, m, count * 16)) {
+        return;
+    }
+    if (!everSeen) {
+        everSeen = true;
+        seenCount = count;
+        Log("bow: its own skeleton job %llX: %u joints, its world matrix %.1f cm from the "
+            "bow's object, %s; joints in its model space (cm):",
+            static_cast<unsigned long long>(job), count, apart, nativesword::Rigid(world) ? "rigid" : "NOT RIGID (scaled?)");
+        for (uint32_t j = 0; j < count; ++j) {
+            const float* p = m + j * 16;
+            Log("bow:   joint %u at (%.1f, %.1f, %.1f), X (%.2f %.2f %.2f)", j, p[12], p[13],
+                p[14], p[0], p[1], p[2]);
+        }
+    }
+
+    uint64_t tick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&tick);
+    const bool fresh = tick != 0 && now - tick <= 200;
+    const bool drawn = fresh && draw.holdRT;  // the game draws while RT is down
+    finder.Update(m, static_cast<int>(count), drawn);
+    if (wasDrawn && !drawn) {
+        float moved = 0.0f, secondMoved = 0.0f;
+        int second = -1;
+        const int best = finder.Best(&moved, &second, &secondMoved);
+        Log("bow: the game's draw moved joint %d of the bow %.1f cm (the next, joint %d, %.1f "
+            "cm)%s; the string was pulled %.1f cm at most",
+            best >= 0 ? best : -1, moved, second, secondMoved,
+            best >= 0 ? ": the string's middle" : ": nothing moved enough to be the string",
+            mostPulled);
+        if (best >= 0) {
+            found = best;
+        }
+        mostPulled = 0.0f;
+    }
+    wasDrawn = drawn;
+
+    const bowgrips::Config grips = xr::BowGripConfig();
+    const int string = grips.stringJoint > 0 ? grips.stringJoint
+                       : grips.stringJoint == 0 ? found
+                                                : -1;
+    const bool onString = fresh && draw.arrow &&
+                          (draw.stage == vrbow::Stage::Nocked ||
+                           draw.stage == vrbow::Stage::Drawing ||
+                           draw.stage == vrbow::Stage::Full);
+    float rest[3]{}, hand[3]{}, pulled[3]{};
+    if (string < 0 || string >= static_cast<int>(count) || !onString ||
+        !nativesword::Rigid(world) || !finder.Rest(string, rest) ||
+        !nativedraw::ToLocal(bow.hand, world, hand)) {
+        return;
+    }
+    const float pull = bowgrips::PullString(rest, hand, grips.maxDraw, pulled);
+    const uintptr_t at = joints + static_cast<uintptr_t>(string) * 0x40 + 0x30;
+    const bool wrote = WriteFloat(at, pulled[0]) && WriteFloat(at + 4, pulled[1]) &&
+                       WriteFloat(at + 8, pulled[2]);
+    mostPulled = std::fmax(mostPulled, pull);
+    if (now - pullLog >= 500) {
+        pullLog = now;
+        Log("bow: the string (joint %d%s) on the right hand: pulled %.0f cm (at most %.0f), "
+            "the hand %.0f cm from where it rests%s",
+            string, grips.stringJoint > 0 ? ", from bow_grips.txt" : ", found", pull,
+            grips.maxDraw, bowgrips::Distance(hand, rest), wrote ? "" : " (NOT WRITTEN)");
+    }
+}
+
+// vr_bow.txt: the bow's own object. Jin's things list it as type 10, on joint 5 (his back)
+// when put away and on joint 639 when out (bout 17). Bout 19 showed why it was not in his
+// hand: the object sits exactly on joint 639 (0.0 cm), and 639 was 25 to 68 cm from his
+// left hand, because PlaceSword put 639 where the scabbard is, as it does when the game
+// moves the scabbard to 639 for a draw. While the bow is out, 639 is the bow, and 637 the
+// arrow in the right hand (type 25), so the sword's code leaves both alone (BowOut) and
+// HoldProps keeps them in the hands as the game holds them.
+uintptr_t FindBow(uint32_t* joint) { return FindThing(kBowType, joint); }
+
+// Is the bow out (on joint 639)? Read from Jin's things on each pose: a stale answer would
+// put the bow on his hip, or the scabbard in his hand, for a moment.
+bool BowOut() {
+    const vrbow::Config config = xr::BowConfig();
+    uint32_t joint = 0;
+    return config.on && config.bowInHand && FindBow(&joint) &&
+           joint == nativesword::kProps[1];
+}
+
+// Twice a second while the bow is up: where the bow's object is (+0x150) against joint 639
+// and his left hand (513) in his world matrices, and whether it has its own skeleton.
+void ProbeBow() {
+    constexpr uint32_t kBowJoint = 639, kLeftHand = 513;
+    uint32_t joint = 0;
+    const uintptr_t bow = FindBow(&joint);
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t palette = 0;
+    if (!bow || !pawn || !ReadPointer(pawn + kPawnPalette, &palette) || !palette) {
+        Log("bow: object: not found (Jin's things or his world matrices cannot be read)");
+        return;
+    }
+    float object[16]{}, at639[16]{}, hand[16]{};
+    const bool haveObject = ReadMatrix(bow + 0x150, object);
+    const bool have639 = ReadMatrix(palette + (kBowJoint + 1) * 0x40, at639);
+    const bool haveHand = ReadMatrix(palette + (kLeftHand + 1) * 0x40, hand);
+    uintptr_t rig = 0, rigPalette = 0;
+    float rigRoot[16]{};
+    const bool haveRig = ReadPointer(bow + 0x38, &rig) && rig &&
+                         ReadPointer(rig + kPawnPalette, &rigPalette) && rigPalette &&
+                         ReadMatrix(rigPalette, rigRoot);
+    const auto apart = [](const float* a, const float* b) {
+        return std::hypot(a[12] - b[12], a[13] - b[13], a[14] - b[14]);
+    };
+    Log("bow: object %llX on joint %u: at (%.0f, %.0f, %.0f), %.1f cm from joint 639 and %.1f "
+        "from the left hand; 639 is %.1f cm from the hand (the game holds it about 9); own "
+        "skeleton %s at (%.0f, %.0f, %.0f), %.1f cm from 639%s; %s",
+        static_cast<unsigned long long>(bow), joint, object[12], object[13], object[14],
+        haveObject && have639 ? apart(object, at639) : -1.0f,
+        haveObject && haveHand ? apart(object, hand) : -1.0f,
+        have639 && haveHand ? apart(at639, hand) : -1.0f,
+        haveRig ? "yes" : "none", rigRoot[12], rigRoot[13], rigRoot[14],
+        haveRig && have639 ? apart(rigRoot, at639) : -1.0f,
+        haveRig && rig == pawn ? " (it is Jin's own: +0x38 is the owner)" : "",
+        xr::BowConfig().bowInHand ? "the sword's code leaves 637 and 639 alone"
+                                  : "bow in hand OFF (5th number)");
+}
+
+// The bow's line for the arrow's launch (OnArrowTurn, OnArrowLaunch): published by AimBow on
+// each drawn image, and kept for vrbow::kLaunchWindowMs after it.
+struct BowShot {
+    uint64_t tick = 0;       // the last drawn image, ms; 0 for none
+    float dir[3] = {};       // the arrow's line (vr_bow.txt's 7th number), smoothed
+    float bowHand[3] = {};   // world, cm: the left controller
+    float tension = 0.0f;
+    uint64_t looseTick = 0;  // when RT was let go
+    // Both lines, unsmoothed: from the right controller through the left one, and from the
+    // right index knuckle through the left one (Jin's drawn hands).
+    float controllers[3] = {};
+    bool knuckleValid = false;
+    float knuckles[3] = {};
+    float rest[3] = {};      // the left index knuckle, world
+    bool byKnuckles = false;  // `dir` is the knuckles' line
+    bool moveStart = false;   // the arrow is moved to start at `rest` (7th number 2)
+};
+std::mutex g_bowShotMutex;
+BowShot g_bowShot;
+std::atomic<uintptr_t> g_turnedArrow{0};  // the last arrow OnArrowTurn turned
+
+// An arrow of Jin's just launched, followed for a moment (FollowArrow): where the game
+// really sends it, and to put its start on the arrow's line (7th number 2).
+struct ArrowWatch {
+    uintptr_t arrow = 0;
+    uintptr_t vtable = 0;
+    uint64_t tick = 0;      // its launch, ms
+    int step = 0;           // 0 waiting for the next image, 1 for 120 ms later, 2 done
+    BowShot shot;
+    float first[3] = {};    // its place on the next image (after any move)
+    uint64_t firstTick = 0;
+};
+std::mutex g_arrowWatchMutex;
+ArrowWatch g_arrowWatch;
+
+// The game's HUD maps (its "UI maps"): an array of 0x58 pointers, one for each map in the
+// list that +0x8320C0 names (from "OverlayTitleE3" at .data +0x17A6640). 16 is "Reticle"
+// and 17 "ReticleBow". A map is shown by +0x6F7C80 (and two others), which set its byte
+// +0x75E, and hidden by +0x6F9120(map), which clears it and fades it out [static].
+constexpr uint32_t kUiMapGetter = 0x99A110;  // cmp edx, 57h; ...; lea rcx, [maps]
+constexpr uint8_t kUiMapGetterBytes[] = {0x83, 0xFA, 0x57, 0x77, 0x0F, 0x48,
+                                         0x63, 0xC2, 0x48, 0x8D, 0x0D};
+constexpr uint32_t kUiMaps = 0x347AAF8;
+constexpr uint32_t kUiMapHide = 0x6F9120;
+constexpr uint8_t kUiMapHideBytes[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x80,
+                                       0xB9, 0x5E, 0x07, 0x00, 0x00, 0x00};
+constexpr uint32_t kUiMapOpen = 0x75E;
+constexpr int kUiReticle = 16, kUiReticleBow = 17;
+uintptr_t g_uiMaps = 0;
+using UiMapHide = void(__fastcall*)(uintptr_t map);
+UiMapHide g_uiMapHide = nullptr;
+
+bool HideUiMapSafely(uintptr_t map) {
+    __try {
+        g_uiMapHide(map);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// vr_bow.txt's 8th number: while the bow is out, the game's aiming reticle in the middle of
+// the view is hidden (1 the bow's, 2 also the general one). Its centre is the head's, not
+// the arrow's. On the camera's thread, each image: a map the game opened is closed again.
+void HideReticle(const vrbow::Config& config, bool bowOut, uint64_t now) {
+    static bool wasOpen[2] = {};
+    static uint64_t openLogged[2] = {};
+    static int hidden[2] = {};
+    static uint64_t countTick = 0;
+    if (!g_uiMaps || !g_uiMapHide) {
+        return;
+    }
+    const int maps[2] = {kUiReticleBow, kUiReticle};
+    const char* const names[2] = {"ReticleBow", "Reticle"};
+    for (int i = 0; i < 2; ++i) {
+        uintptr_t map = 0;
+        uint8_t open = 0;
+        if (!ReadPointer(g_uiMaps + maps[i] * sizeof(uintptr_t), &map) || !map ||
+            !ReadBytes(map + kUiMapOpen, &open, 1)) {
+            continue;
+        }
+        // Its changes, at most once a second (it may open again each image).
+        if ((open != 0) != wasOpen[i] && now - openLogged[i] >= 1000) {
+            openLogged[i] = now;
+            wasOpen[i] = open != 0;
+            Log("bow: the game's %s (HUD map %d) %s%s", names[i], maps[i],
+                open ? "OPENED" : "closed", bowOut ? ", with the bow out" : "");
+        }
+        const bool hide = config.on && bowOut && config.reticle >= i + 1;
+        if (hide && open && HideUiMapSafely(map)) {
+            if (hidden[i]++ == 0) {
+                Log("bow: the game's %s hidden (vr_bow.txt's 8th number %d)", names[i],
+                    config.reticle);
+            }
+        }
+    }
+    if ((hidden[0] > 0 || hidden[1] > 0) && now - countTick >= 5000) {
+        countTick = now;
+        Log("bow: reticles hidden %d (bow) and %d (general) times in 5 s; more than a few means "
+            "the game opens them again each image", hidden[0], hidden[1]);
+        hidden[0] = hidden[1] = 0;
+    }
+}
+
+// The arrow on the image after its launch, and 120 ms later: where the game put it and
+// where it flies, against the knuckles' line and the controllers'. With the 7th number at 2
+// it is moved, on that first image, onto the line through the left knuckle.
+void FollowArrow(uint64_t now) {
+    std::lock_guard lock(g_arrowWatchMutex);
+    ArrowWatch& w = g_arrowWatch;
+    if (!w.arrow || w.step >= 2 || now <= w.tick) {
+        return;
+    }
+    uintptr_t vtable = 0, parent = 0;
+    uint8_t attached = 0;
+    float place[3]{}, placed[3]{}, launched[3]{}, velocity[3]{}, matrix[3]{};
+    if (!ReadPointer(w.arrow, &vtable) || vtable != w.vtable ||
+        !ReadFloats(w.arrow + 0x120, place, 3) || !ReadFloats(w.arrow + 0x370, velocity, 3)) {
+        Log("bow: ARROW %llX is gone after %llu ms", static_cast<unsigned long long>(w.arrow),
+            static_cast<unsigned long long>(now - w.tick));
+        w.step = 2;
+        return;
+    }
+    ReadPointer(w.arrow + 0x38, &parent);
+    ReadBytes(w.arrow + 0xF4, &attached, 1);
+    ReadFloats(w.arrow + 0x630, placed, 3);
+    ReadFloats(w.arrow + 0x640, launched, 3);
+    ReadFloats(w.arrow + 0x150 + 0x30, matrix, 3);
+    const BowShot& shot = w.shot;
+    const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] +
+                                  velocity[2] * velocity[2]);
+    float h = 0.0f, p = 0.0f;
+    vrbow::Angles(velocity, &h, &p);
+    const float toKnuckles = shot.knuckleValid ? vrbow::AngleBetween(velocity, shot.knuckles)
+                                               : -1.0f;
+    const float toControllers = vrbow::AngleBetween(velocity, shot.controllers);
+    float along = 0.0f;
+    const float off = shot.knuckleValid ? vrbow::FromLine(place, shot.rest, shot.knuckles, &along)
+                                        : -1.0f;
+    const bool free = parent == 0 || attached == 0;
+    if (w.step == 0) {
+        // Onto the line through the left knuckle, where it is along it now.
+        bool moved = false;
+        float shift[3]{};
+        if (shot.moveStart && shot.knuckleValid && free && off >= 0.0f && off < 50.0f) {
+            // Onto `dir` through the knuckle: the line the arrow was given (the knuckles'
+            // line, smoothed).
+            float at[3];
+            vrbow::FromLine(place, shot.rest, shot.dir, &along);
+            for (int k = 0; k < 3; ++k) {
+                at[k] = shot.rest[k] + shot.dir[k] * along;
+                shift[k] = at[k] - place[k];
+            }
+            moved = WriteFloat(w.arrow + 0x120, at[0]) && WriteFloat(w.arrow + 0x124, at[1]) &&
+                    WriteFloat(w.arrow + 0x128, at[2]);
+            for (int k = 0; k < 3 && moved; ++k) {
+                WriteFloat(w.arrow + 0x630 + k * 4, placed[k] + shift[k]);
+                WriteFloat(w.arrow + 0x640 + k * 4, launched[k] + shift[k]);
+                place[k] = at[k];
+            }
+        }
+        Log("bow: ARROW %llX on the next image (%llu ms): at (%.0f, %.0f, %.0f) (+0x120; its "
+            "matrix (%.0f, %.0f, %.0f)), %s; launched from +0x630 (%.0f, %.0f, %.0f) and +0x640 "
+            "(%.0f, %.0f, %.0f); flies %.1f/%.1f at %.0f cm/s (+0x370): %.1f deg from the "
+            "knuckles' line and %.1f from the controllers'; %.1f cm off the knuckles' line, %.0f "
+            "along it from the left knuckle%s",
+            static_cast<unsigned long long>(w.arrow),
+            static_cast<unsigned long long>(now - w.tick), place[0], place[1], place[2],
+            matrix[0], matrix[1], matrix[2], free ? "free" : "STILL ATTACHED", placed[0],
+            placed[1], placed[2], launched[0], launched[1], launched[2], h / vrbow::kDegree,
+            p / vrbow::kDegree, speed, toKnuckles / vrbow::kDegree,
+            toControllers / vrbow::kDegree, off, along,
+            moved ? "; MOVED onto it" : (shot.moveStart ? "; not moved" : ""));
+        if (moved) {
+            Log("bow: ARROW %llX moved %.1f cm, to start on the line through the left knuckle",
+                static_cast<unsigned long long>(w.arrow),
+                std::sqrt(shift[0] * shift[0] + shift[1] * shift[1] + shift[2] * shift[2]));
+        }
+        std::memcpy(w.first, place, sizeof(w.first));
+        w.firstTick = now;
+        w.step = 1;
+        return;
+    }
+    if (now - w.firstTick < 120) {
+        return;
+    }
+    const float travel[3] = {place[0] - w.first[0], place[1] - w.first[1], place[2] - w.first[2]};
+    const float moved = std::sqrt(travel[0] * travel[0] + travel[1] * travel[1] +
+                                  travel[2] * travel[2]);
+    float th = 0.0f, tp = 0.0f;
+    vrbow::Angles(travel, &th, &tp);
+    Log("bow: ARROW %llX %llu ms later: flew %.0f cm, %.1f/%.1f: %.1f deg from the knuckles' "
+        "line and %.1f from the controllers'; now %.1f cm off the knuckles' line (%.0f along "
+        "it)",
+        static_cast<unsigned long long>(w.arrow),
+        static_cast<unsigned long long>(now - w.firstTick), moved, th / vrbow::kDegree,
+        tp / vrbow::kDegree,
+        shot.knuckleValid ? vrbow::AngleBetween(travel, shot.knuckles) / vrbow::kDegree : -1.0f,
+        vrbow::AngleBetween(travel, shot.controllers) / vrbow::kDegree, off, along);
+    w.step = 2;
+}
+
+// VR archery (vr_bow.txt, VrBow.h). The arrow is the line from the right hand through the
+// left. While the bow is drawn:
+//  - the line is published for the arrow's launch (modes 1 and 2, OnArrowLaunch): the arrow
+//    leaves along it, at the game's speed;
+//  - the right stick turns the game camera until its middle is on that line, `aimDistance`
+//    ahead of the bow (modes 2 and 3). That turns Jin's upper body, not the arrows.
+// The VR view does not follow either. `base` is the game camera, `eye` where the recentred
+// head is in the world, `turn` the XR stage's heading in the world. 4 log lines a second
+// while nocked or drawn, 1 while only raised.
+void AimBow(const float base[16], const float eye[3], const cameramath::Recenter& origin,
+            float turn, float gaze, float jinFront, uint64_t now) {
+    static std::mutex mutex;
+    static vrbow::AimSmooth smooth;
+    static vrbow::AimSmooth arrowSmooth;
+    static vrbow::Steer steer;
+    static vrbow::Stage lastStage = vrbow::Stage::Idle;
+    static LARGE_INTEGER last{};
+    static uint64_t logTick = 0, raisedTick = 0, probeTick = 0;
+    static bool laterLogged = true;
+    static float fovRaised = 0.0f;
+    std::lock_guard lock(mutex);
+    const vrbow::Config config = xr::BowConfig();
+    uint64_t tick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&tick);
+    const vrbow::Stage stage =
+        config.on && tick != 0 && now - tick <= 100 ? draw.stage : vrbow::Stage::Idle;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    const float fov = g_nativeFov.load(std::memory_order_relaxed);
+    const bool drawn = stage == vrbow::Stage::Drawing || stage == vrbow::Stage::Full;
+    const bool wasDrawn = lastStage == vrbow::Stage::Drawing || lastStage == vrbow::Stage::Full;
+    FollowArrow(now);
+    if (config.on) {
+        uint32_t bowJoint = 0;
+        const bool bowOut = FindBow(&bowJoint) && bowJoint == nativesword::kProps[1];
+        HideReticle(config, stage != vrbow::Stage::Idle || bowOut, now);
+    }
+
+    if (stage != vrbow::Stage::Idle && lastStage == vrbow::Stage::Idle) {
+        raisedTick = now;
+        laterLogged = false;
+        fovRaised = fov;
+        LogCarried("raised");
+    }
+    if (!laterLogged && now - raisedTick >= 1500) {
+        laterLogged = true;
+        if (stage != vrbow::Stage::Idle) {
+            Log("bow: the game's FOV %.3f when raised, %.3f now (a change is its aim zoom)",
+                fovRaised, fov);
+            LogCarried("1.5 s later");
+        }
+    }
+    if (stage == vrbow::Stage::Idle) {
+        smooth.Reset();
+        arrowSmooth.Reset();
+        steer.Reset();
+        lastStage = stage;
+        return;
+    }
+    if (now - probeTick >= 500) {
+        probeTick = now;
+        ProbeBow();
+    }
+
+    const float cameraHeading = cameramath::Heading(base, base + 8);
+    const float cameraPitch = std::asin(std::fmax(-1.0f, std::fmin(1.0f, base[2])));
+    float hands[2][3]{}, q[4];
+    bool tracked = true;
+    for (int side = 0; side < 2; ++side) {
+        const uint64_t handTick = xr::HandPoseTickMs(side);
+        float onStage[3];
+        if (handTick == 0 || now - handTick > 100 || !xr::HandPose(side, onStage, q)) {
+            tracked = false;
+            continue;
+        }
+        vrbow::StageToWorld(onStage, origin.position, turn, eye, hands[side]);
+    }
+    float dir[3] = {}, want[3] = {};
+    const bool line = tracked && vrbow::ArrowLine(hands[0], hands[1], dir) &&
+                      vrbow::AimFrom(base + 12, hands[0], dir, config.aimDistance, want);
+    // The knuckles' line: from Jin's drawn right index knuckle through his left one.
+    Knuckles knuckles;
+    {
+        std::lock_guard shared(g_knucklesMutex);
+        knuckles = g_knuckles;
+    }
+    float knuckleDir[3] = {};
+    const bool knuckleLine = knuckles.tick != 0 && now - knuckles.tick <= 100 &&
+                             vrbow::ArrowLine(knuckles.rest, knuckles.nock, knuckleDir);
+    const bool byKnuckles = config.line >= 1 && knuckleLine;
+    float arrowHeading = 0.0f, arrowPitch = 0.0f, wantHeading = 0.0f, wantPitch = 0.0f;
+    float knuckleHeading = 0.0f, knucklePitch = 0.0f;
+    if (knuckleLine) {
+        vrbow::Angles(knuckleDir, &knuckleHeading, &knucklePitch);
+    }
+    const float apartLines =
+        line && knuckleLine ? vrbow::AngleBetween(dir, knuckleDir) / vrbow::kDegree : -1.0f;
+    if (line) {
+        vrbow::Angles(dir, &arrowHeading, &arrowPitch);
+        vrbow::Angles(want, &wantHeading, &wantPitch);
+        smooth.Update(wantHeading, wantPitch, dt);
+    }
+    if (byKnuckles) {
+        arrowSmooth.Update(knuckleHeading, knucklePitch, dt);
+    } else if (line) {
+        arrowSmooth.Update(arrowHeading, arrowPitch, dt);
+    }
+    const float offHeading = cameramath::WrapRadians(smooth.heading() - cameraHeading);
+    const float offPitch = smooth.pitch() - cameraPitch;
+    vrbow::Steer::Output stick;
+    if (drawn && line && config.steer) {
+        stick = steer.Update(config, offHeading, offPitch, cameraHeading, cameraPitch, dt);
+        xr::SetBowSteer(stick.x, stick.y);
+        for (int axis = 0; axis < 2; ++axis) {
+            if (stick.stoppedNow[axis]) {
+                Log("bow: the camera turned the wrong way for the %s: it is not steered until "
+                    "the next draw%s", axis == 0 ? "heading" : "pitch",
+                    axis == 1 ? " (vr_bow.txt's 4th number turns the pitch the other way)" : "");
+            }
+        }
+    }
+    if (drawn && (line || byKnuckles) && config.launch) {
+        // For the arrow's launch, on the game's thread.
+        const float h = arrowSmooth.heading(), p = arrowSmooth.pitch();
+        std::lock_guard shared(g_bowShotMutex);
+        g_bowShot.tick = now;
+        g_bowShot.dir[0] = std::cos(p) * std::cos(h);
+        g_bowShot.dir[1] = std::cos(p) * std::sin(h);
+        g_bowShot.dir[2] = std::sin(p);
+        std::memcpy(g_bowShot.bowHand, hands[0], sizeof(g_bowShot.bowHand));
+        std::memcpy(g_bowShot.controllers, dir, sizeof(g_bowShot.controllers));
+        g_bowShot.knuckleValid = knuckleLine;
+        std::memcpy(g_bowShot.knuckles, knuckleDir, sizeof(g_bowShot.knuckles));
+        std::memcpy(g_bowShot.rest, knuckles.rest, sizeof(g_bowShot.rest));
+        g_bowShot.byKnuckles = byKnuckles;
+        g_bowShot.moveStart = byKnuckles && config.line == 2;
+        g_bowShot.tension = draw.tension;
+    }
+    if (wasDrawn && !drawn) {
+        {
+            std::lock_guard shared(g_bowShotMutex);
+            g_bowShot.looseTick = now;
+        }
+        Log("bow: loosed or let down: the controllers' line %.1f/%.1f, the knuckles' line "
+            "%.1f/%.1f%s (%.1f deg apart), the launch gets %.1f/%.1f (smoothed, the %s), the "
+            "head %.1f; the game camera %.1f deg to the side and %.1f up from the aim%s",
+            arrowHeading / vrbow::kDegree, arrowPitch / vrbow::kDegree,
+            knuckleHeading / vrbow::kDegree, knucklePitch / vrbow::kDegree,
+            knuckleLine ? "" : " (NOT KNOWN)", apartLines,
+            arrowSmooth.heading() / vrbow::kDegree, arrowSmooth.pitch() / vrbow::kDegree,
+            byKnuckles ? "knuckles'" : "controllers'", gaze / vrbow::kDegree,
+            offHeading / vrbow::kDegree, offPitch / vrbow::kDegree,
+            config.launch ? "" : " (mode without the launch)");
+        steer.Reset();
+    }
+    const uint64_t every = stage == vrbow::Stage::Ready ? 1000 : 250;
+    if (now - logTick >= every || stage != lastStage) {
+        logTick = now;
+        constexpr float r = 1.0f / vrbow::kDegree;
+        Log("bow: %s draw=%.0fcm tension=%.2f%s controllers=%.1f/%.1f knuckles=%.1f/%.1f%s "
+            "(%.1f deg apart) smoothed=%.1f/%.1f%s camera=%.1f/%.1f off=%.1f/%.1f "
+            "stick=%.2f,%.2f view=%.1f jin=%.1f fov=%.3f mode=%d line=%d",
+            vrbow::StageName(stage), draw.apart * 100.0f, draw.tension,
+            tracked ? "" : " UNTRACKED", arrowHeading * r, arrowPitch * r, knuckleHeading * r,
+            knucklePitch * r, knuckleLine ? "" : " (not known)", apartLines,
+            arrowSmooth.heading() * r, arrowSmooth.pitch() * r,
+            drawn && config.launch ? " (for the launch)" : "", cameraHeading * r,
+            cameraPitch * r, offHeading * r, offPitch * r, stick.x, stick.y, gaze * r,
+            jinFront * r, fov, config.mode, config.line);
+    }
+    lastStage = stage;
+}
+
+// The arrow's launch (+0x873070, `this` the launcher, rdi the new arrow). For the player it
+// turns the arrow toward a point on the main view's middle line: from the view's place
+// (+0x170, xmm3) along its forward (+0x140, xmm2), 10 cm past the arrow (xmm1). At
+// +0x873209 the mod gives it the bow's line from the arrow itself instead, so the arrow
+// points along the hands. Only Jin's arrows (rbx is the shooter here), and only within
+// kLaunchWindowMs of a drawn image.
+bool WriteFloat(uintptr_t address, float value);
+constexpr uint32_t kArrowTurn = 0x873209;
+constexpr uint8_t kArrowTurnBytes[] = {0x0F, 0x5C, 0xCB, 0x0F, 0x59, 0xCA};
+// After the aim gave the arrow its velocity (+0x8726F0 into [rsp+0x70]: the velocity at +0,
+// a target id at +0x10, a point at +0x20), before the arrow takes it (vtable +0x178).
+constexpr uint32_t kArrowLaunch = 0x873335;
+constexpr uint8_t kArrowLaunchBytes[] = {0x48, 0x8B, 0x07, 0x48, 0x8D, 0x54, 0x24, 0x70};
+
+bool TakeBowShot(BowShot* shot) {
+    const vrbow::Config config = xr::BowConfig();
+    if (!config.on || !config.launch) {
+        return false;
+    }
+    std::lock_guard lock(g_bowShotMutex);
+    if (!vrbow::LaunchFresh(g_bowShot.tick, GetTickCount64())) {
+        return false;
+    }
+    *shot = g_bowShot;
+    return true;
+}
+
+// Jin, or a launcher whose shooter ([+0x5A8] -> +0x28, as the launch reads it) is Jin.
+bool JinsLaunch(uintptr_t who) {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t holder = 0, shooter = 0;
+    return pawn && who &&
+           (who == pawn || (ReadPointer(who + 0x5A8, &holder) && holder &&
+                            ReadPointer(holder + 0x28, &shooter) && shooter == pawn));
+}
+
+void OnArrowTurn(SafetyHookContext& ctx) {
+    BowShot shot;
+    if (!TakeBowShot(&shot) || !JinsLaunch(static_cast<uintptr_t>(ctx.rbx))) {
+        return;
+    }
+    // From the arrow itself: xmm1 - xmm3 is then nothing, and the point is the arrow + 10 cm
+    // along the bow's line.
+    ctx.xmm3 = ctx.xmm1;
+    for (int i = 0; i < 3; ++i) {
+        ctx.xmm2.f32[i] = shot.dir[i];
+    }
+    ctx.xmm2.f32[3] = 0.0f;
+    g_turnedArrow.store(static_cast<uintptr_t>(ctx.rdi), std::memory_order_relaxed);
+}
+
+void OnArrowLaunch(SafetyHookContext& ctx) {
+    const uintptr_t arrow = static_cast<uintptr_t>(ctx.rdi);
+    const uintptr_t out = static_cast<uintptr_t>(ctx.rsp) + 0x70;
+    const bool turned = g_turnedArrow.exchange(0, std::memory_order_relaxed) == arrow;
+    BowShot shot;
+    if (!arrow || !TakeBowShot(&shot)) {
+        return;
+    }
+    if (!turned && !JinsLaunch(static_cast<uintptr_t>(ctx.rbx))) {
+        // While Jin's bow is drawn: someone else's, or Jin's under another name (a probe).
+        static uint64_t logged = 0;
+        const uint64_t now = GetTickCount64();
+        uintptr_t holder = 0, shooter = 0;
+        ReadPointer(static_cast<uintptr_t>(ctx.rbx) + 0x5A8, &holder);
+        if (holder) {
+            ReadPointer(holder + 0x28, &shooter);
+        }
+        if (now - logged >= 1000) {
+            logged = now;
+            Log("bow: an arrow %llX was launched while the bow is drawn, not seen as Jin's "
+                "(rbx %llX, its shooter %llX, Jin %llX): left alone",
+                static_cast<unsigned long long>(arrow),
+                static_cast<unsigned long long>(ctx.rbx),
+                static_cast<unsigned long long>(shooter),
+                static_cast<unsigned long long>(g_heroPawn.load(std::memory_order_relaxed)));
+        }
+        return;
+    }
+    float game[4]{}, mine[3]{}, at[3]{}, point[3]{};
+    int32_t target = 0, kind = -2;
+    if (!ReadFloats(out, game, 4) || !vrbow::LaunchVelocity(game, shot.dir, mine)) {
+        Log("bow: an arrow of Jin's was launched with a velocity that cannot be read or used");
+        return;
+    }
+    const bool wrote = WriteFloat(out, mine[0]) && WriteFloat(out + 4, mine[1]) &&
+                       WriteFloat(out + 8, mine[2]);
+    ReadFloats(arrow + 0x640, at, 3);  // where it was launched from
+    ReadBytes(out + 0x10, &target, 4);
+    ReadFloats(out + 0x20, point, 3);
+    // The game steers an aimed arrow each frame to its target until its arrival (+0x10, the
+    // game clock in 1/1440 s, given to the arrow at +0x730 by +0xBAC130), so in bout 20 the
+    // arrows launched along the hands curved back to the cursor. Arrived at once, it flies
+    // by its velocity (RE-NOTES.md "In flight"); its aim point goes onto the hands' line.
+    bool freed = false;
+    const float* from = shot.moveStart ? shot.rest : at;  // where the arrow's line starts
+    if (wrote) {
+        const float reach = std::hypot(point[0] - from[0], point[1] - from[1], point[2] - from[2]);
+        float onLine[3];
+        for (int k = 0; k < 3; ++k) {
+            onLine[k] = from[k] + shot.dir[k] * (std::isfinite(reach) ? reach : 0.0f);
+        }
+        freed = WriteFloat(out + 0x10, 0.0f) /* the int 0: arrived */ && WriteFloat(out + 0x20, onLine[0]) &&
+                WriteFloat(out + 0x24, onLine[1]) && WriteFloat(out + 0x28, onLine[2]);
+    }
+    if (ctx.r14) {
+        ReadBytes(static_cast<uintptr_t>(ctx.r14) + 0x30, &kind, 4);  // the aim's kind
+    }
+    float h = 0.0f, p = 0.0f, gh = 0.0f, gp = 0.0f, ch = 0.0f, cp = 0.0f, kh = 0.0f, kp = 0.0f;
+    vrbow::Angles(shot.dir, &h, &p);
+    vrbow::Angles(game, &gh, &gp);
+    vrbow::Angles(shot.controllers, &ch, &cp);
+    vrbow::Angles(shot.knuckles, &kh, &kp);
+    const uint64_t now = GetTickCount64();
+    Log("bow: ARROW %llX launched along the %s%s: %.1f/%.1f, the game's aim %.1f/%.1f (%.1f "
+        "deg apart), %.0f cm/s, turned %s; from (%.0f, %.0f, %.0f), %.0f cm from the bow hand "
+        "and %.1f from the left knuckle; aim kind %d, arrival %d%s, point (%.0f, %.0f, %.0f); "
+        "%llu ms after the last drawn image, %lld after RT up, tension %.2f",
+        static_cast<unsigned long long>(arrow), shot.byKnuckles ? "knuckles" : "controllers",
+        wrote ? "" : " (NOT WRITTEN)", h / vrbow::kDegree, p / vrbow::kDegree,
+        gh / vrbow::kDegree, gp / vrbow::kDegree,
+        vrbow::AngleBetween(game, mine) / vrbow::kDegree,
+        std::sqrt(game[0] * game[0] + game[1] * game[1] + game[2] * game[2]),
+        turned ? "yes" : "no", at[0], at[1], at[2],
+        std::hypot(at[0] - shot.bowHand[0], at[1] - shot.bowHand[1], at[2] - shot.bowHand[2]),
+        shot.knuckleValid ? std::hypot(at[0] - shot.rest[0], at[1] - shot.rest[1],
+                                       at[2] - shot.rest[2])
+                          : -1.0f,
+        kind, target, freed ? " (freed: it is not steered to it)" : " (still steered)", point[0],
+        point[1], point[2],
+        static_cast<unsigned long long>(now - shot.tick),
+        shot.looseTick ? static_cast<long long>(now) - static_cast<long long>(shot.looseTick)
+                       : -1LL,
+        shot.tension);
+    Log("bow: ARROW %llX lines: the controllers' %.1f/%.1f, the knuckles' %.1f/%.1f%s, %.1f deg "
+        "apart; its start %.1f cm off the knuckles' line",
+        static_cast<unsigned long long>(arrow), ch / vrbow::kDegree, cp / vrbow::kDegree,
+        kh / vrbow::kDegree, kp / vrbow::kDegree, shot.knuckleValid ? "" : " (NOT KNOWN)",
+        shot.knuckleValid ? vrbow::AngleBetween(shot.controllers, shot.knuckles) / vrbow::kDegree
+                          : -1.0f,
+        shot.knuckleValid ? vrbow::FromLine(at, shot.rest, shot.knuckles, nullptr) : -1.0f);
+    std::lock_guard watch(g_arrowWatchMutex);
+    g_arrowWatch = ArrowWatch();
+    g_arrowWatch.arrow = arrow;
+    ReadPointer(arrow, &g_arrowWatch.vtable);
+    g_arrowWatch.tick = now;
+    g_arrowWatch.shot = shot;
+}
+
+// infinite_arrows.txt (InfiniteArrows.h): the inventory's two count setters, +0x52CAF0
+// (Jin's) and +0x52CC80 (the horse's, on Iki), right after the old count is read. A lower
+// count for a covered kind becomes the old one again, so the setter writes nothing.
+std::atomic<uint64_t> g_keptLogged{0};
+std::atomic<uint32_t> g_keptSince{0};  // kept since the last log line
+
+void KeepArrows(SafetyHookContext& ctx, bool spilled) {
+    const auto mode =
+        static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
+    if (mode == infinitearrows::Mode::Off) {
+        return;
+    }
+    const int kind = static_cast<int>(ctx.rbp);
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    if (!infinitearrows::Covers(mode, kind) || wanted >= was) {
+        return;
+    }
+    uint64_t reason = 0;
+    ReadBytes(static_cast<uintptr_t>(ctx.rsp) + infinitearrows::kReasonAt, &reason, 8);
+    const int keep = infinitearrows::Keep(mode, kind, was, wanted, spilled, reason);
+    if (keep == wanted) {
+        return;  // the horse's arrows going back to Jin
+    }
+    ctx.rsi = (ctx.rsi & ~0xFFFFFFFFull) | static_cast<uint32_t>(keep);
+    const uint32_t since = g_keptSince.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_keptLogged.load(std::memory_order_relaxed);
+    if (now - last >= 1000 && g_keptLogged.compare_exchange_strong(last, now)) {
+        g_keptSince.store(0, std::memory_order_relaxed);
+        Log("bow: infinite arrows: kept %s at %d (the game set %d%s, reason %016llX); %u kept "
+            "since the last line",
+            infinitearrows::KindName(kind), was, wanted, spilled ? ", on the horse" : "",
+            static_cast<unsigned long long>(reason), since);
+    }
+}
+
+void OnArrowCount(SafetyHookContext& ctx) { KeepArrows(ctx, false); }
+void OnArrowSpilled(SafetyHookContext& ctx) { KeepArrows(ctx, true); }
+
 void OnSetPose(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     uintptr_t returnAddress = 0;
@@ -4092,7 +6019,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     static cameramath::ViewHeading viewHeading;
     static float lastEye[3]{};
     static uint64_t lastVrTick = 0;
-    static cameramath::HeadAnchor headAnchor;
+    static moveview::MoveAnchor headAnchor;  // HeadAnchor, and his head in the game's moves
+    static cameramath::RideHeight rideHeight;
     static LARGE_INTEGER lastAnchorTime{};
     // Matched-pair stereo: consecutive game frames render the left and right eye
     // from one frozen centre view. Only the world's own motion differs between them;
@@ -4109,6 +6037,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     float viewAspect = 0.0f;
     bool onHero = false;
     float heroRoot[3]{};
+    float jinFront = NAN;  // the way Jin faces, for the bow's log
     cameramath::HeadSample head;
     if (xr::ImmersiveWanted() && !g_cutsceneHold.load(std::memory_order_relaxed) &&
         xr::LatestHead(&head) && ReadFloats(view + 0x680, tangents, 2) &&
@@ -4125,8 +6054,10 @@ void OnSetPose(SafetyHookContext& ctx) {
             float liveRoot[3], root[3], headBone[3];
             float front = heading;  // the game camera's, if Jin cannot be read
             PrepareHeadJoints();
+            const bool inMove = HeroInFinisher();  // one of the game's own moves
             onHero = ReadHero(view, liveRoot, root, headBone, &front);
             if (onHero) {
+                jinFront = front;
                 for (int i = 0; i < 3; ++i) {
                     heroRoot[i] = liveRoot[i];
                 }
@@ -4140,12 +6071,36 @@ void OnSetPose(SafetyHookContext& ctx) {
                     static_cast<double>(time.QuadPart - lastAnchorTime.QuadPart) /
                     static_cast<double>(frequency.QuadPart));
                 lastAnchorTime = time;
-                if (dt > 0.5f) {
-                    headAnchor.Reset();
+                headAnchor.Update(liveRoot, root, headBone, dt, inMove,
+                                  g_moveView.load(std::memory_order_relaxed), eye + 12);
+                // On the horse its root carries the slopes at once, and the gait's
+                // bounce on top is smoothed (RideHeight). Still one anchor: this only
+                // refines the height HeadAnchor gives.
+                float horseRoot[3];
+                if (HeroRiding() == 1 && ReadMountPosition(horseRoot)) {
+                    const float raw = eye[14];
+                    eye[14] = rideHeight.Update(raw, horseRoot[2], dt,
+                                                g_rideTime.load(std::memory_order_relaxed));
+                    const float moved = std::fabs(eye[14] - raw);
+                    if (moved > g_rideSmoothed.load(std::memory_order_relaxed)) {
+                        g_rideSmoothed.store(moved, std::memory_order_relaxed);
+                    }
+                } else {
+                    rideHeight.Reset();
                 }
-                headAnchor.Update(liveRoot, root, headBone, dt, eye + 12);
             } else {
-                headAnchor.Reset();
+                headAnchor.Lost(inMove);
+                rideHeight.Reset();
+            }
+            moveview::Stats moveStats;
+            if (headAnchor.Finished(inMove, &moveStats)) {
+                Log("view: in the game's %s the view was up to %.1f cm from Jin's head "
+                    "(%s; the old smoothing alone: %.1f cm), his newest root up to %.1f cm "
+                    "from his pose's; %d images, %d without Jin",
+                    realhit::MoveName(), moveStats.lag,
+                    g_moveView.load(std::memory_order_relaxed) ? "on his head"
+                                                               : "smoothed, no_move_view.txt",
+                    moveStats.oldLag, moveStats.rootGap, moveStats.images, moveStats.lost);
             }
             // Recentering, a teleport, or a return from a menu or cutscene faces the
             // way Jin faces; otherwise only the player's own turns change it. The game
@@ -4221,12 +6176,28 @@ void OnSetPose(SafetyHookContext& ctx) {
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
         TouchHands(onHero ? view : 0, centre, now);
+        TouchSwordWorld(onHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
+        hitlog::Sample(jinKnown ? jin : 0);
+        hitlog::WatchTags();
+        hitlog::AimScan(jinKnown ? jin : 0);
+        // Both hands: the left one holds the hilt, and the player's real left hand is on it
+        // too, not only its grip held from further off (one hand would swing it then).
         realhit::Update(jinKnown ? jin : 0, ignore,
-                        g_leftOnHilt.load(std::memory_order_relaxed));
+                        g_leftOnHilt.load(std::memory_order_relaxed) &&
+                            g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
+        blockhit::LogSparks();
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
+        {
+            // The left stick steers the horse from its own heading, not from the view.
+            const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
+            const bool riding = onHero && horseTick != 0 && now - horseTick <= 200 &&
+                                HeroRiding() == 1;
+            xr::SetRideSteer(riding ? g_horseHeading.load(std::memory_order_relaxed) : NAN,
+                             gaze, g_horseByStick.load(std::memory_order_relaxed));
+        }
         const float halfIpd = xr::HalfIpdMetres();
         if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
             std::lock_guard lock(recenterMutex);
@@ -4253,15 +6224,21 @@ void OnSetPose(SafetyHookContext& ctx) {
             frame.tick = now;
             frame.turn = facing - origin.yaw;
             frame.gaze = gaze;
+            realhit::SetGaze(gaze);
             frame.facing = facing;
             for (int i = 0; i < 3; ++i) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
+                frame.viewFromRoot[i] = centre[12 + i] - heroRoot[i];
                 frame.root[i] = heroRoot[i];
                 frame.recenter[i] = origin.position[i];
                 frame.lean[i] = lean[i];
             }
-            std::lock_guard lock(g_handMutex);
-            g_handFrame = frame;
+            {
+                std::lock_guard lock(g_handMutex);
+                g_handFrame = frame;
+            }
+            AimBow(base, eye + 12, origin, facing - origin.yaw, gaze, jinFront,
+                   now);
         }
         LARGE_INTEGER cameraTime{};
         QueryPerformanceCounter(&cameraTime);
@@ -4294,7 +6271,10 @@ void OnSetPose(SafetyHookContext& ctx) {
             blockhit::Met met;
             float age = 0.0f;
             sparks::Burst burst;
-            if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age)) {
+            // The game's own guards have the game's own sparks.
+            if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age) &&
+                met.source != blockhit::Source::GameParry &&
+                met.source != blockhit::Source::GameBlock) {
                 // Away from the attack, and up.
                 float speed = 0.0f;
                 for (float v : met.move) {
@@ -4311,12 +6291,19 @@ void OnSetPose(SafetyHookContext& ctx) {
                                                                  : 0.6f;
                 burst.seed = met.number;
             }
+            // sparks.txt: and where the blade met something solid. The newest two at once.
+            sparks::Burst all[3], two[2];
+            float ages[3], twoAges[2];
+            all[0] = burst;
+            ages[0] = burst.power > 0.0f ? age : -1.0f;
+            blockhit::ContactBursts(all + 1, ages + 1);
+            sparks::Newest(all, ages, 3, two, twoAges);
             static std::mutex sparksMutex;
             static sparks::ForPair forPair;
             std::lock_guard sparksLock(sparksMutex);
-            forPair.Update(rendered.pair, burst, age);
-            sparks::Project(forPair.burst(), forPair.age(), t_pose, tangents[0], tangents[1],
-                            &rendered.sparks);
+            forPair.Update(rendered.pair, two[0], twoAges[0], two[1], twoAges[1]);
+            sparks::Project(forPair.burst(), forPair.age(), forPair.older(), forPair.olderAge(),
+                            t_pose, tangents[0], tangents[1], &rendered.sparks);
         }
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
@@ -4346,6 +6333,13 @@ void OnSetPose(SafetyHookContext& ctx) {
             g_gazeMinusCamera.load(std::memory_order_relaxed) * 57.2957795f,
             onHero ? "jin" : "boom",
             static_cast<unsigned long long>(g_headHidden.load(std::memory_order_relaxed)));
+        if (onHero && HeroRiding() == 1) {
+            Log("ride: eye height smoothed by up to %.1f cm in the last second, upper body "
+                "lifted %.1f cm, %u parts hidden near the eye",
+                g_rideSmoothed.exchange(0.0f, std::memory_order_relaxed),
+                g_seatLift.load(std::memory_order_relaxed),
+                g_culled.load(std::memory_order_relaxed));
+        }
     }
 }
 
@@ -6073,6 +8067,9 @@ void ControlThread() {
         g_blockEffects.store(GetFileAttributesW((g_dir + L"no_block_effects.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES,
                              std::memory_order_relaxed);
+        // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
+        blockhit::SetContactSparks(GetFileAttributesW((g_dir + L"sparks.txt").c_str()) !=
+                                   INVALID_FILE_ATTRIBUTES);
         // window_sparks.txt: the sparks are in the window too, for recordings.
         capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
                                  INVALID_FILE_ATTRIBUTES);
@@ -6094,6 +8091,44 @@ void ControlThread() {
                 nativedrop::ValidPullSpeed(ReadFloatFile(g_dir + L"force_pull_speed.txt"));
             if (g_pullSpeed.exchange(speed) != speed) {
                 Log("drop: force pull at %.0f cm/s", speed);
+            }
+        }
+        // auto_center.txt: <foot start deg> <foot wait s>, how far and how long the player
+        // looks away, standing, before Jin's body turns to the view. Any number left out,
+        // or out of range, keeps its default.
+        {
+            float value[2] = {nativeturn::kStandStart * 57.2957795f, nativeturn::kStandWait};
+            std::ifstream file(g_dir + L"auto_center.txt");
+            float read = 0.0f;
+            for (int i = 0; i < 2 && file >> read; ++i) {
+                if (i == 0 ? nativeturn::ValidStandStart(read) : nativeturn::ValidStandWait(read)) {
+                    value[i] = read;
+                }
+            }
+            const float start = value[0] / 57.2957795f;
+            const bool changed = (g_standStart.exchange(start) != start) |
+                                 (g_standWait.exchange(value[1]) != value[1]);
+            if (changed) {
+                Log("turn: standing body turn from %.0f deg after %.2f s", value[0], value[1]);
+            }
+        }
+        // ride_camera.txt: <height time s> <cull radius cm>. Any number left out, or out of
+        // range, keeps its default; 0 turns either off.
+        {
+            float value[2] = {cameramath::RideHeight::kTime, nearcull::kRadius};
+            std::ifstream file(g_dir + L"ride_camera.txt");
+            float read = 0.0f;
+            for (int i = 0; i < 2 && file >> read; ++i) {
+                if (i == 0 ? cameramath::ValidRideTime(read) : nearcull::ValidRadius(read)) {
+                    value[i] = read;
+                }
+            }
+            const bool changed = (g_rideTime.exchange(value[0]) != value[0]) |
+                                 (g_cullRadius.exchange(value[1]) != value[1]);
+            if (changed) {
+                Log("ride: eye height smoothed over %.2f s, parts within %.0f cm of the eye "
+                    "hidden",
+                    value[0], value[1]);
             }
         }
         // shadow_distance.txt: how many times further the sun's shadows reach (0.5 to 4).
@@ -6166,8 +8201,318 @@ void ControlThread() {
         blockhit::SetOn(GetFileAttributesW((g_dir + L"physical_blocks.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
         // real_hits.txt makes real swings hit enemies.
+        realhit::SetGuards(GetFileAttributesW((g_dir + L"enemy_guards.txt").c_str()) !=
+                           INVALID_FILE_ATTRIBUTES);
+        realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES);
+        // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
+        realhit::SetGuardBreak(GetFileAttributesW((g_dir + L"guard_break.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES);
+        roommove::SetPace(GetFileAttributesW((g_dir + L"combat_pace.txt").c_str()) !=
+                          INVALID_FILE_ATTRIBUTES);
+        realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES);
+        // animal_hits.txt: real swings hit animals too (AnimalKind.h).
+        realhit::SetAnimals(GetFileAttributesW((g_dir + L"animal_hits.txt").c_str()) !=
+                            INVALID_FILE_ATTRIBUTES);
+        // hit_tag.txt: a tag hash in hex for every hit (empty: the one asked before the
+        // guard-break branch, 0027FF8070A4ED1C). An experiment toward enemies who guard.
+        {
+            uint64_t tag = 0;
+            std::ifstream file(g_dir + L"hit_tag.txt");
+            if (file) {
+                std::string text;
+                file >> text;
+                tag = text.empty() ? 0x0027FF8070A4ED1Cull : std::strtoull(text.c_str(), nullptr, 16);
+            }
+            realhit::SetExtraTag(tag);
+        }
+        {
+            int react = 1;
+            std::ifstream file(g_dir + L"guard_react.txt");
+            if (file) {
+                file >> react;
+            }
+            realhit::SetGuardReact(react != 0);
+        }
+        {
+            int kind = -1;
+            std::ifstream file(g_dir + L"hit_kind.txt");
+            if (file && !(file >> kind)) {
+                kind = 9;  // an empty file: the game's own attacks' kind
+            }
+            realhit::SetHitKind(kind);
+        }
+        realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES);
+        realhit::SetPairReact(GetFileAttributesW((g_dir + L"pair_react.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES);
+        realhit::SetSoloReact(GetFileAttributesW((g_dir + L"react_solo.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES);
+        realhit::SetBrowse(GetFileAttributesW((g_dir + L"react_browse.txt").c_str()) !=
+                           INVALID_FILE_ATTRIBUTES);
+        fakeattack::SetOn(GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) !=
+                          INVALID_FILE_ATTRIBUTES);
+        fakeattack::SetProbe(GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
+        // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
+        // <attacks>", each optional. More melee enemies and archers attack at once, archers
+        // shoot while the melee enemies attack, archers are not counted in the melee attack
+        // slots, melee waves get up to <crowd> attackers and last <attacks> times as many
+        // attacks (MoreAttackers.h).
+        {
+            std::ifstream file(g_dir + L"more_attackers.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            attackers::Set(on, attackers::Parse(text.c_str()));
+        }
+        // more_enemies.txt: "<how often> <how many> <groups>", each optional. The open
+        // world's wandering groups and ambushes spawn more often, more of them, and more
+        // of each pool at once (MoreEnemies.h).
+        {
+            std::ifstream file(g_dir + L"more_enemies.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            enemies::Set(on, enemies::Parse(text.c_str()));
+        }
+        // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
+        {
+            float lead[3] = {0.10f, 0.25f, 1.20f};
+            std::ifstream file(g_dir + L"parry_timing.txt");
+            float in[3];
+            if (file >> in[0] >> in[1] >> in[2]) {
+                std::memcpy(lead, in, sizeof(lead));
+            }
+            blockhit::SetParryLeads(lead[0], lead[1], lead[2]);
+        }
+        // first_person_cameras.txt: camera owners kept in Jin's head (hex offsets).
+        {
+            uint32_t sites[8] = {};
+            std::ifstream file(g_dir + L"first_person_cameras.txt");
+            int n = 0;
+            std::string word;
+            while (n < 8 && file >> word) {
+                const uint32_t site = static_cast<uint32_t>(std::strtoul(word.c_str(), nullptr, 16));
+                if (site != 0 && site != kWarpReturn) {
+                    sites[n++] = site;
+                }
+            }
+            bool changed = false;
+            for (int i = 0; i < 8; ++i) {
+                changed |= g_firstPersonSites[i].exchange(sites[i]) != sites[i];
+            }
+            if (changed) {
+                Log("camlock: %d more camera owner(s) stay in Jin's head", n);
+            }
+        }
+        // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
+        {
+            float in[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+            std::ifstream file(g_dir + L"parry_swing.txt");
+            float read[2];
+            if (file >> read[0] >> read[1]) {
+                in[0] = read[0];
+                in[1] = read[1];
+            }
+            blockhit::SetParrySwing(in[0], in[1]);
+        }
+        // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
+        // parries push the blade and the hand by the weapon, its speed and the guard.
+        {
+            const bool on = GetFileAttributesW((g_dir + L"recoil.txt").c_str()) !=
+                            INVALID_FILE_ATTRIBUTES;
+            float strength = 1.0f, settle = recoil::kSettle;
+            if (on) {
+                std::ifstream file(g_dir + L"recoil.txt");
+                float read = 0.0f;
+                if (file >> read) {
+                    strength = read;
+                    if (file >> read) {
+                        settle = read;
+                    }
+                }
+            }
+            blockhit::SetRecoil(on, strength, settle);
+            hitlog::WatchBlocks(on);
+        }
+        // vr_bow.txt: VR archery (VrBow.h). "<mode 0-3> <aim distance m> <full stick
+        // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-2>
+        // <reticle 0-2>", all optional.
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"vr_bow.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            float numbers[8] = {};
+            int count = 0;
+            if (exists) {
+                std::ifstream file(g_dir + L"vr_bow.txt");
+                while (count < 8 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            const vrbow::Config bow = vrbow::Parse(exists, numbers, count);
+            const vrbow::Config was = xr::BowConfig();
+            if (bow.on != was.on || bow.mode != was.mode ||
+                bow.aimDistance != was.aimDistance || bow.fullStick != was.fullStick ||
+                bow.invertPitch != was.invertPitch || bow.bowInHand != was.bowInHand ||
+                bow.grips != was.grips || bow.line != was.line || bow.reticle != was.reticle) {
+                if (bow.on) {
+                    Log("bow: vr_bow.txt ON: mode %d (arrows launched along the hands %s, "
+                        "stick on the game camera %s), through %.0f m ahead, full stick at "
+                        "%.0f deg off, pitch %s, bow in the left hand %s, %s, the arrow's line "
+                        "%s, the game's reticle %s; launch hooks %s",
+                        bow.mode, bow.launch ? "yes" : "no", bow.steer ? "yes" : "no",
+                        bow.aimDistance / 100.0f, bow.fullStick,
+                        bow.invertPitch ? "INVERTED" : "normal", bow.bowInHand ? "yes" : "no",
+                        bow.grips ? "taken with the GRIPS (LG the bow, RG an arrow)"
+                                  : "raised with the TRIGGERS (LT, then RT)",
+                        bow.line == 0   ? "from the controllers"
+                        : bow.line == 1 ? "from the index knuckles"
+                                        : "from the index knuckles, starting at the left one",
+                        bow.reticle == 0   ? "shown"
+                        : bow.reticle == 1 ? "hidden (the bow's)"
+                                           : "hidden (the bow's and the general one)",
+                        g_arrowTurnHook && g_arrowLaunchHook ? "in" : "NOT INSTALLED");
+                } else {
+                    Log("bow: vr_bow.txt off");
+                }
+            }
+            xr::SetBow(bow);
+        }
+        // bow_grips.txt: the bow with the grips (BowGrips.h). "<quiver 0 hip / 1 shoulder /
+        // 2 none> <bow reach cm> <quiver reach cm> <string joint -1 off / 0 found / N> <max
+        // draw cm> <arrow in the quiver 0/1> <player's LT 0 kept / 1 passes> <with the sword
+        // 1 takes / 0 not>", all optional.
+        {
+            float numbers[8] = {};
+            int count = 0;
+            if (GetFileAttributesW((g_dir + L"bow_grips.txt").c_str()) !=
+                INVALID_FILE_ATTRIBUTES) {
+                std::ifstream file(g_dir + L"bow_grips.txt");
+                while (count < 8 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            const bowgrips::Config grips = bowgrips::Parse(numbers, count);
+            const bowgrips::Config was = xr::BowGripConfig();
+            static bool loggedGrips = false;
+            if (!loggedGrips || grips.quiver != was.quiver || grips.bowReach != was.bowReach ||
+                grips.quiverReach != was.quiverReach || grips.stringJoint != was.stringJoint ||
+                grips.maxDraw != was.maxDraw || grips.arrowInQuiver != was.arrowInQuiver ||
+                grips.playerLT != was.playerLT || grips.withSword != was.withSword) {
+                loggedGrips = true;
+                Log("bow: grips: the bow within %.0f cm of the left wrist (on his back, or "
+                    "behind the left shoulder), the quiver %s within %.0f cm of the right "
+                    "wrist, the string %s, pulled at most %.0f cm, the arrow %s, the player's "
+                    "LT %s, with the sword out the grips %s (bow_grips.txt %s)",
+                    grips.bowReach, bowgrips::QuiverName(grips.quiver), grips.quiverReach,
+                    grips.stringJoint < 0    ? "left alone"
+                    : grips.stringJoint == 0 ? "joint found from the game's draw"
+                                             : "joint from bow_grips.txt",
+                    grips.maxDraw,
+                    grips.arrowInQuiver ? "in the quiver until taken" : "as the game holds it",
+                    grips.playerLT ? "passes to the game" : "kept from the game",
+                    grips.withSword ? "still take (the game puts it away)" : "take nothing",
+                    count > 0 ? "read" : "not there or empty: defaults");
+                if (grips.stringJoint > 0) {
+                    Log("bow: grips: the string is joint %d of the bow's skeleton",
+                        grips.stringJoint);
+                }
+            }
+            xr::SetBowGrips(grips);
+        }
+        // torso_gadgets.txt: gadgets taken from places on Jin's body with the grips
+        // (TorsoGadgets.h). "<reach cm> <throw m/s> <drink s> <heal 0 D-pad up / 1 down /
+        // 2 left / 3 right> <mouth cm>", all optional; off without the file.
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            float numbers[5] = {};
+            int count = 0;
+            if (exists) {
+                std::ifstream file(g_dir + L"torso_gadgets.txt");
+                while (count < 5 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            const torsogadgets::Config gadgets = torsogadgets::Parse(exists, numbers, count);
+            const torsogadgets::Config was = xr::GadgetConfig();
+            if (gadgets.on != was.on || gadgets.reach != was.reach ||
+                gadgets.throwSpeed != was.throwSpeed ||
+                gadgets.drinkSeconds != was.drinkSeconds || gadgets.heal != was.heal ||
+                gadgets.mouthRadius != was.mouthRadius) {
+                if (gadgets.on) {
+                    Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of the gourd (on "
+                        "the belt, right of the buckle) or a kunai (on the chest strap, left "
+                        "of the breastbone) takes it; the gourd held within %.0f cm of the "
+                        "mouth for %.1f s presses %s (the heal); a kunai let go at %.1f m/s "
+                        "or more presses RB (the game's throw of its selected tool)",
+                        gadgets.reach, gadgets.mouthRadius, gadgets.drinkSeconds,
+                        torsogadgets::HealButtonName(gadgets.heal), gadgets.throwSpeed);
+                } else {
+                    Log("gadgets: torso_gadgets.txt off");
+                }
+            }
+            xr::SetGadgets(gadgets);
+        }
+        // infinite_arrows.txt: Jin's arrows are not used up ("all": no ammo is), for bow
+        // tests (InfiniteArrows.h). Removed, they are spent again.
+        {
+            std::ifstream file(g_dir + L"infinite_arrows.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                std::getline(file, text, '\0');
+            }
+            const infinitearrows::Mode mode = infinitearrows::Parse(exists, text);
+            const int was = g_infiniteArrows.exchange(static_cast<int>(mode));
+            if (was != static_cast<int>(mode)) {
+                if (mode != infinitearrows::Mode::Off) {
+                    Log("bow: infinite arrows ON (%s: a lower count is not written; count hooks "
+                        "%s)",
+                        mode == infinitearrows::Mode::Arrows
+                            ? "the six kinds of arrows"
+                            : "arrows, darts, kunai and bombs",
+                        g_arrowCountHook && g_arrowSpilledHook ? "in" : "NOT INSTALLED");
+                } else {
+                    Log("bow: infinite arrows off (arrows are spent again)");
+                }
+            }
+        }
+        // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
+        // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
+        // lands (ArrowPath.h).
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"arrow_deflect.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            float numbers[5] = {};
+            int count = 0;
+            if (exists) {
+                std::ifstream file(g_dir + L"arrow_deflect.txt");
+                while (count < 5 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            arrows::Set(arrows::Parse(exists, numbers, count));
+        }
+        // game_parry.txt: the blade presses LB, and the game makes its own parry.
+        blockhit::SetGameParry(GetFileAttributesW((g_dir + L"game_parry.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES);
+        // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
+        hitlog::SetOn(GetFileAttributesW((g_dir + L"hit_log.txt").c_str()) !=
+                      INVALID_FILE_ATTRIBUTES);
+        hitlog::SetStateLog(GetFileAttributesW((g_dir + L"melee_tags.txt").c_str()) !=
+                            INVALID_FILE_ATTRIBUTES);
+        // record_states.txt: Jin and the last enemy, 20 times a second (HitLog.h).
+        hitlog::SetRecording(GetFileAttributesW((g_dir + L"record_states.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES);
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
         const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES;
@@ -6179,6 +8524,39 @@ void ControlThread() {
                                INVALID_FILE_ATTRIBUTES;
         if (g_handTouch.exchange(handTouch) != handTouch) {
             Log("touch: hands stop at solid things: %s", handTouch ? "ON" : "off");
+        }
+        // physical_sword.txt makes the drawn katana stop at solid things, with the hand.
+        // Optional: `<turn length> <flags>`, default `30 0x2` (BladeTouch.h, CastSolid).
+        {
+            std::ifstream file(g_dir + L"physical_sword.txt");
+            const bool on = static_cast<bool>(file);
+            float length = bladetouch::kTurnLength;
+            std::string flags;
+            uint32_t mask = groundray::kSolidFlag;
+            if (on && file >> length) {
+                if (file >> flags) {
+                    try {
+                        mask = static_cast<uint32_t>(std::stoul(flags, nullptr, 0));
+                    } catch (...) {
+                        mask = groundray::kSolidFlag;
+                    }
+                }
+            } else {
+                length = bladetouch::kTurnLength;
+            }
+            if (!(length >= 0.0f && length <= 200.0f)) {
+                length = bladetouch::kTurnLength;
+            }
+            if (mask == 0) {
+                mask = groundray::kSolidFlag;
+            }
+            const float oldLength = g_swordTurnLength.exchange(length);
+            const uint32_t oldMask = g_swordMask.exchange(mask);
+            if (g_physicalSword.exchange(on) != on || (on && (oldLength != length ||
+                                                              oldMask != mask))) {
+                Log("swordtouch: the sword stops at solid things: %s (turn length %.0f cm, "
+                    "flags 0x%X)", on ? "ON" : "off", length, mask);
+            }
         }
         // no_room_steps.txt lets his feet slide when he follows the player's steps.
         const bool roomSteps = GetFileAttributesW((g_dir + L"no_room_steps.txt").c_str()) ==
@@ -6303,6 +8681,49 @@ void ControlThread() {
         if (g_realisticGrab.exchange(realistic) != realistic) {
             Log("drop: %s", realistic ? "realistic grab" : "force pull");
         }
+        // ride_steer.txt: <straight band deg> <turn rate deg/s> <lead deg> for the left
+        // stick on the horse (RideAim in RideSteer.h). Any number left out, or out of
+        // range, keeps its default; a rate of 0 steers from the horse's own heading again.
+        {
+            const xr::SteerTuning defaults;
+            float value[3] = {defaults.band / xr::kSteerDegree, defaults.rate / xr::kSteerDegree,
+                              defaults.lead / xr::kSteerDegree};
+            std::ifstream file(g_dir + L"ride_steer.txt");
+            float read = 0.0f;
+            for (int i = 0; i < 3 && file >> read; ++i) {
+                const bool valid = i == 0   ? xr::ValidBand(read)
+                                   : i == 1 ? xr::ValidRate(read)
+                                            : xr::ValidLead(read);
+                if (valid) {
+                    value[i] = read;
+                }
+            }
+            static float last[3] = {-1.0f, -1.0f, -1.0f};
+            if (std::memcmp(last, value, sizeof(value)) != 0) {
+                std::memcpy(last, value, sizeof(value));
+                xr::SteerTuning tuning;
+                tuning.band = value[0] * xr::kSteerDegree;
+                tuning.rate = value[1] * xr::kSteerDegree;
+                tuning.lead = value[2] * xr::kSteerDegree;
+                xr::SetSteerTuning(tuning);
+                if (value[1] > 0.0f) {
+                    Log("horse: the stick holds a heading within %.0f deg of straight, and "
+                        "turns it up to %.0f deg/s, at most %.0f deg ahead of the horse",
+                        value[0], value[1], value[2]);
+                } else {
+                    Log("horse: the stick steers from the horse's own heading (ride_steer.txt "
+                        "rate 0)");
+                }
+            }
+        }
+        // horse_gaze_steer.txt steers the horse by the view again, as the game does.
+        const bool byStick = GetFileAttributesW((g_dir + L"horse_gaze_steer.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES
+                                 ? xr::kHorseByStickOnly
+                                 : false;
+        if (g_horseByStick.exchange(byStick) != byStick) {
+            Log("horse: steered by %s", byStick ? "the left stick alone" : "the view and stick");
+        }
         // no_horse_straight.txt lets the drawn horse curve with the game's.
         const bool straightOn =
             GetFileAttributesW((g_dir + L"no_horse_straight.txt").c_str()) ==
@@ -6340,6 +8761,12 @@ void ControlThread() {
                             INVALID_FILE_ATTRIBUTES;
         if (g_rollRelease.exchange(rollOn) != rollOn) {
             Log("roll: release %s", rollOn ? "on" : "off");
+        }
+        // no_move_view.txt smooths the view in the game's moves too, as before.
+        const bool moveViewOn = GetFileAttributesW((g_dir + L"no_move_view.txt").c_str()) ==
+                                INVALID_FILE_ATTRIBUTES;
+        if (g_moveView.exchange(moveViewOn) != moveViewOn) {
+            Log("view: on Jin's head in the game's moves %s", moveViewOn ? "on" : "off");
         }
         // no_climb_release.txt keeps the player's pose while he climbs.
         const bool climbOn = GetFileAttributesW((g_dir + L"no_climb_release.txt").c_str()) ==
@@ -6552,6 +8979,53 @@ void Start(const std::wstring& moduleDir) {
         }
     }
 
+    // Optional (vr_bow.txt): the arrow's launch. Only where the bytes are this build's; the
+    // velocity one is what aims, the turn only points the arrow the same way.
+    if (std::memcmp(base + kArrowLaunch, kArrowLaunchBytes, sizeof(kArrowLaunchBytes)) == 0 &&
+        std::memcmp(base + kArrowTurn, kArrowTurnBytes, sizeof(kArrowTurnBytes)) == 0) {
+        g_arrowTurnHook = safetyhook::create_mid(base + kArrowTurn, &OnArrowTurn);
+        g_arrowLaunchHook = safetyhook::create_mid(base + kArrowLaunch, &OnArrowLaunch);
+    }
+    // The game's HUD maps, to hide the aiming reticle (vr_bow.txt's 8th number).
+    if (std::memcmp(base + kUiMapGetter, kUiMapGetterBytes, sizeof(kUiMapGetterBytes)) == 0 &&
+        std::memcmp(base + kUiMapHide, kUiMapHideBytes, sizeof(kUiMapHideBytes)) == 0) {
+        int32_t disp = 0;
+        std::memcpy(&disp, base + kUiMapGetter + sizeof(kUiMapGetterBytes), 4);
+        const uint32_t maps = kUiMapGetter + 8 + 7 + disp;  // the lea is 7 bytes, at +8
+        if (maps == kUiMaps) {
+            g_uiMaps = reinterpret_cast<uintptr_t>(base) + maps;
+            g_uiMapHide = reinterpret_cast<UiMapHide>(base + kUiMapHide);
+        }
+    }
+    Log("bow: the game's HUD maps %s (+0x%X, hide +0x%X)",
+        g_uiMapHide ? "found: the aiming reticle can be hidden" : "NOT found (other bytes)",
+        kUiMaps, kUiMapHide);
+    if (g_arrowTurnHook && g_arrowLaunchHook) {
+        Log("bow: the arrow's launch hooked (+0x%X, +0x%X)", kArrowTurn, kArrowLaunch);
+    } else {
+        g_arrowTurnHook = {};
+        g_arrowLaunchHook = {};
+        Log("bow: the arrow's launch NOT hooked (other bytes); arrows keep the game's aim");
+    }
+
+    // Optional (infinite_arrows.txt): the inventory's count setters. Both or neither.
+    if (std::memcmp(base + infinitearrows::kCountCheck, infinitearrows::kCountBytes,
+                    sizeof(infinitearrows::kCountBytes)) == 0 &&
+        std::memcmp(base + infinitearrows::kSpilledCheck, infinitearrows::kSpilledBytes,
+                    sizeof(infinitearrows::kSpilledBytes)) == 0) {
+        g_arrowCountHook = safetyhook::create_mid(base + infinitearrows::kCountHook, &OnArrowCount);
+        g_arrowSpilledHook =
+            safetyhook::create_mid(base + infinitearrows::kSpilledHook, &OnArrowSpilled);
+    }
+    if (g_arrowCountHook && g_arrowSpilledHook) {
+        Log("bow: the arrow counts hooked (+0x%X, +0x%X); infinite_arrows.txt keeps them",
+            infinitearrows::kCountHook, infinitearrows::kSpilledHook);
+    } else {
+        g_arrowCountHook = {};
+        g_arrowSpilledHook = {};
+        Log("bow: the arrow counts NOT hooked (other bytes); infinite_arrows.txt does nothing");
+    }
+
     // Optional. Both or neither: one without the other would look wrong.
     if (std::memcmp(base + grass::kTileOffset, grass::kTileBytes, sizeof(grass::kTileBytes)) ==
             0 &&
@@ -6583,6 +9057,14 @@ void Start(const std::wstring& moduleDir) {
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
+    arrows::Install(reinterpret_cast<uintptr_t>(base));
+    // Before the hit log: its probes patch the start of +0xB15FB0, which this checks.
+    fakeattack::Install(reinterpret_cast<uintptr_t>(base),
+                        GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
+                            GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+    hitlog::Install(reinterpret_cast<uintptr_t>(base));
+    attackers::Install(reinterpret_cast<uintptr_t>(base));
+    enemies::Install(reinterpret_cast<uintptr_t>(base));
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
@@ -6634,6 +9116,10 @@ void Stop() {
     roommove::Remove();
     realhit::Remove();
     blockhit::Remove();
+    hitlog::Remove();
+    fakeattack::Remove();
+    attackers::Remove();
+    enemies::Remove();
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

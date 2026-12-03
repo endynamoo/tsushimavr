@@ -4,9 +4,13 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 
+#include "game/Broken.h"
+#include "game/GameMove.h"
 #include "game/NativeClimb.h"
+#include "game/NativeFinisher.h"
 
 using namespace tsv::nativeclimb;
 
@@ -25,7 +29,363 @@ void Check(const char* name, bool ok, float value = 0.0f) {
 
 }  // namespace
 
+// Finishers: the game takes his body, gives it back, and never keeps it past kLongest.
+// The game's own moves (GameMove.h), with each kind's timing.
+void TestGameMove() {
+    using namespace tsv::gamemove;
+    {
+        GameMove m;
+        m.Start(Kind::DodgeDash, 1000, 150.0f);
+        Check("move: a dash strike waits past 0.8 s",
+              m.Update(1850, 150.0f) == Event::Nothing && m.running());
+        Check("move: and lands at 0.85 s", m.Update(1860, 87.6f) == Event::Landed &&
+                                              m.landedAfter() == 860);
+        Check("move: it plays out", m.Update(2800, 87.6f) == Event::Nothing && m.running());
+        Check("move: then the player has him", m.Update(2900, 87.6f) == Event::Done && !m.running());
+        Check("move: the dash moves Jin itself", !ProfileOf(Kind::DodgeDash).pulls);
+    }
+    {
+        GameMove m;
+        m.Start(Kind::Finisher, 1000, 10.0f);
+        Check("move: a finisher that misses", m.Update(1460, 10.0f) == Event::Missed && !m.running());
+    }
+    // Jin's action after X (bouts 13 to 22, the state records): in every landing it changed
+    // within 68 ms, in no miss within 119 ms.
+    {
+        const auto play = [](int64_t before, int64_t after, uint32_t changeMs, uint32_t landMs,
+                             float health, uint64_t* endedAt) {
+            GameMove m;
+            m.Start(Kind::Finisher, 1000, health, before);
+            for (uint64_t t = 1000; t <= 1000 + 2000; t += 2) {  // the camera update
+                const uint64_t in = t - 1000;
+                const int64_t action = in >= changeMs ? after : before;
+                const float now = in >= landMs ? 0.0f : health;
+                const Event e = m.Update(t, now, action);
+                if (e != Event::Nothing) {
+                    *endedAt = in;
+                    return e;
+                }
+            }
+            *endedAt = 0;
+            return Event::Nothing;
+        };
+        uint64_t at = 0;
+        // bout 13, swing 28: 0x3C7 to 0x40C by 55 ms, the kill at 250 ms.
+        Check("start: a finisher whose X started lands",
+              play(0x3C7, 0x40C, 55, 250, 13.44f, &at) == Event::Landed && at == 250);
+        // The slowest landing: changed by 68 ms (bout 16, swing 190).
+        Check("start: the slowest start still lands",
+              play(0x2F0, 0x30F, 68, 250, 14.83f, &at) == Event::Landed);
+        // bout 22, swing 182: LB down, nothing changed, the old way 450 ms of nothing.
+        Check("start: X that started nothing is handed back at 150 ms",
+              play(0x500, 0x500, 9999, 9999, 6.12f, &at) == Event::NotStarted && at == 150);
+        // bout 15, swing 122: the action changed only between 119 and 182 ms (LB let go).
+        Check("start: a change after 150 ms is too late",
+              play(0x768, 0x76A, 182, 9999, 0.35f, &at) == Event::NotStarted && at == 150);
+        // X started something that never lands: the game's move, given kStartedLandMs.
+        Check("start: a start that does not land is a miss only after kStartedLandMs",
+              play(0x100, 0x101, 40, 9999, 9.0f, &at) == Event::Missed && at > kStartedLandMs);
+        // bout 23, 13:52:00: a guard-broken enemy, his action changed 16 ms after X, the
+        // paired move had not landed at 450 ms (then a hit into it, and a crash). It waits.
+        Check("start: a started paired move is not handed back at 450 ms",
+              play(0x300, 0x301, 16, 900, 13.74f, &at) == Event::Landed && at == 900);
+        // Bout 24: LB let go first, X kLetGoForXMs later. Leaving the guard changes Jin's
+        // action before X; that is not the move starting, and nothing is timed before X.
+        {
+            GameMove late;
+            late.Start(Kind::Finisher, 1000 + kLetGoForXMs, 12.0f, 0x200, true);
+            Check("let go: nothing before X", late.Update(1000, 12.0f, 0x300) == Event::Nothing &&
+                                                  late.Update(1150, 12.0f, 0x300) == Event::Nothing);
+            // At X his action is 0x300 (out of the guard), and X changes it to 0x340.
+            Check("let go: the action is read again at X",
+                  late.Update(1000 + kLetGoForXMs, 12.0f, 0x300) == Event::Nothing &&
+                      late.actionAfter() == -1);
+            Check("let go: X that starts nothing is still caught",
+                  late.Update(1000 + kLetGoForXMs + 151, 12.0f, 0x300) == Event::NotStarted);
+            GameMove lands;
+            lands.Start(Kind::Finisher, 1000 + kLetGoForXMs, 12.0f, 0x200, true);
+            lands.Update(1000 + kLetGoForXMs, 12.0f, 0x300);
+            lands.Update(1000 + kLetGoForXMs + 40, 12.0f, 0x340);
+            Check("let go: then it lands",
+                  lands.Update(1000 + kLetGoForXMs + 260, 0.0f, 0x340) == Event::Landed);
+        }
+        // Unreadable: as before, only the 450 ms.
+        GameMove blind;
+        blind.Start(Kind::Finisher, 1000, 9.0f, kUnknown);
+        Check("start: without his action, no early end",
+              blind.Update(1300, 9.0f, kUnknown) == Event::Nothing &&
+                  blind.Update(1460, 9.0f, kUnknown) == Event::Missed);
+        GameMove lost;
+        lost.Start(Kind::Finisher, 1000, 9.0f, 0x200);
+        Check("start: an action that cannot be read now is not 'nothing started'",
+              lost.Update(1200, 9.0f, kUnknown) == Event::Nothing);
+        GameMove seen;
+        seen.Start(Kind::Finisher, 1000, 9.0f, 0x200);
+        seen.Update(1030, 9.0f, 0x210);
+        Check("start: when it changed is kept", seen.actionAfter() == 30 &&
+                                                    seen.Update(1200, 9.0f, 0x210) ==
+                                                        Event::Nothing);
+        Check("start: only the finisher is checked early",
+              ProfileOf(Kind::Finisher).startMs == 150 && ProfileOf(Kind::Counter).startMs == 0 &&
+                  ProfileOf(Kind::DodgeDash).startMs == 0 &&
+                  ProfileOf(Kind::Execution).startMs == 0 &&
+                  ProfileOf(Kind::EndSuffering).startMs == 0);
+        GameMove dash;
+        dash.Start(Kind::DodgeDash, 1000, 150.0f, 0x10);
+        Check("start: the dash strike starts late (190 to 285 ms) and is not cut",
+              dash.Update(1200, 150.0f, 0x10) == Event::Nothing &&
+                  dash.Update(1300, 150.0f, 0x14) == Event::Nothing &&
+                  dash.Update(1547, 100.0f, 0x14) == Event::Landed);
+        Check("start: the offset", kJinAction == 0x16D0);
+    }
+    // LB down keeps the game's X from doing anything (14 of the 15 misses).
+    {
+        Check("guard: LB down (a block, 590 ms before X) stops the finisher",
+              GuardStopsX(Kind::Finisher, true, 0));
+        Check("guard: and the execution", GuardStopsX(Kind::Execution, true, 0));
+        Check("guard: LB just let go still does",
+              GuardStopsX(Kind::Finisher, false, 0) && GuardStopsX(Kind::Finisher, false, 149));
+        Check("guard: LB up 1.5 s (bout 22, swing 175, landed) does not",
+              !GuardStopsX(Kind::Finisher, false, 1530) &&
+                  !GuardStopsX(Kind::Finisher, false, kAfterGuardMs));
+        Check("guard: never down does not", !GuardStopsX(Kind::Finisher, false, ~0ULL));
+        Check("guard: the counter, the dash and the end of suffering are left alone",
+              !GuardStopsX(Kind::Counter, true, 0) && !GuardStopsX(Kind::DodgeDash, true, 0) &&
+                  !GuardStopsX(Kind::EndSuffering, true, 0));
+    }
+    {
+        GameMove m;
+        m.Start(Kind::Finisher, 1000, 10.0f);
+        m.Update(1250, 0.0f);
+        Check("move: a kill holds the whole animation", m.Update(2700, 0.0f) == Event::Nothing);
+        Check("move: then ends", m.Update(2900, 0.0f) == Event::Done);
+    }
+    {
+        GameMove m;
+        m.Start(Kind::Counter, 1000, 60.0f);
+        Check("move: the safety net", m.Update(1000 + kLongestMs + 1, 60.0f) != Event::Nothing &&
+                                          !m.running());
+        GameMove idle;
+        Check("move: nothing without a start", idle.Update(5000, 1.0f) == Event::Nothing);
+    }
+    // The execution: X into a broken guard, with the finisher's pull, and a little longer
+    // to land than the 250 to 262 ms of every logged finisher.
+    {
+        const Profile execution = ProfileOf(Kind::Execution);
+        Check("execution: pulls the two together", execution.pulls);
+        Check("execution: waits longer than any finisher took",
+              execution.landMs > 262 && execution.landMs >= ProfileOf(Kind::Finisher).landMs);
+        Check("execution: but not as long as the dash", execution.landMs < 1300);
+        GameMove m;
+        m.Start(Kind::Execution, 1000, 78.0f);
+        Check("execution: not landed at 0.45 s", m.Update(1450, 78.0f) == Event::Nothing);
+        Check("execution: an attack that does not kill lands",
+              m.Update(1500, 36.0f) == Event::Landed && m.landedAfter() == 500);
+        Check("execution: and plays out", m.Update(2150, 36.0f) == Event::Nothing && m.running());
+        Check("execution: then the player has him", m.Update(3150, 36.0f) == Event::Done);
+        GameMove missed;
+        missed.Start(Kind::Execution, 1000, 78.0f);
+        Check("execution: one that misses gives the player's hit",
+              missed.Update(1000 + execution.landMs + 1, 78.0f) == Event::Missed);
+        GameMove killed;
+        killed.Start(Kind::Execution, 1000, 36.0f);
+        killed.Update(1258, 0.0f);
+        Check("execution: a kill plays its whole animation", killed.Update(2800, 0.0f) == Event::Nothing && killed.Update(2900, 0.0f) == Event::Done);
+    }
+    // Which move a real hit becomes.
+    {
+        Kind kind = Kind::Standoff;
+        Check("choose: a plain hit is the player's own",
+              !Choose(false, false, true, false, false, &kind) && kind == Kind::Standoff);
+        Check("choose: a cut into a broken guard that does not kill is too",
+              !Choose(false, false, false, true, false, &kind));
+        Check("choose: a stab into a broken guard is the execution",
+              Choose(false, false, true, true, false, &kind) && kind == Kind::Execution);
+        Check("choose: even one that would kill",
+              Choose(false, false, true, true, true, &kind) && kind == Kind::Execution);
+        Check("choose: a cut that would kill is the finisher",
+              Choose(false, false, false, true, true, &kind) && kind == Kind::Finisher);
+        Check("choose: the slow motion comes first",
+              Choose(true, false, true, true, true, &kind) && kind == Kind::Counter);
+        Check("choose: after a dodge, the dash",
+              Choose(true, true, true, true, false, &kind) && kind == Kind::DodgeDash);
+        Check("choose: a stab into a suffering enemy ends his suffering",
+              Choose(false, false, true, false, true, &kind, true) &&
+                  kind == Kind::EndSuffering);
+        Check("choose: before the slow motion and a broken guard",
+              Choose(true, true, true, true, true, &kind, true) && kind == Kind::EndSuffering);
+        kind = Kind::Standoff;
+        Check("choose: a cut into him ends it too (bout 36: easier)",
+              Choose(false, false, false, false, true, &kind, true) &&
+                  kind == Kind::EndSuffering);
+    }
+    // Ending the suffering (bout 21: life state 2 at 0 health for 27 s, 3 once dead).
+    {
+        Check("suffering: downed with no health", Suffering(kDowned, 0.0f));
+        Check("suffering: not alive, nor dead, nor with health",
+              !Suffering(0, 0.0f) && !Suffering(kDead, 0.0f) && !Suffering(kDowned, 8.0f) &&
+                  !Suffering(-1, 0.0f));
+        Check("suffering: a NaN health counts as none", Suffering(kDowned, std::nanf("")));
+        Check("suffering: its value is 1 until he is dead",
+              MoveValue(Kind::EndSuffering, 0.0f, kDowned) == 1.0f &&
+                  MoveValue(Kind::EndSuffering, 0.0f, kDead) == 0.0f &&
+                  MoveValue(Kind::Execution, 36.0f, kDead) == 36.0f);
+        const Profile end = ProfileOf(Kind::EndSuffering);
+        Check("suffering: its own profile, no pull",
+              std::strcmp(end.name, "end-suffering") == 0 && !end.pulls && end.landMs > 547);
+        GameMove m;
+        m.Start(Kind::EndSuffering, 1000, MoveValue(Kind::EndSuffering, 0.0f, kDowned));
+        Check("suffering: waits while he lies there",
+              m.Update(1300, MoveValue(Kind::EndSuffering, 0.0f, kDowned)) == Event::Nothing);
+        Check("suffering: lands when he dies (547 ms in bout 21)",
+              m.Update(1547, MoveValue(Kind::EndSuffering, 0.0f, kDead)) == Event::Landed &&
+                  m.landedAfter() == 547);
+        Check("suffering: and holds the animation to its end",
+              m.Update(1547 + 1500, 0.0f) == Event::Nothing &&
+                  m.Update(1547 + end.afterMs + 1, 0.0f) == Event::Done);
+        GameMove far;
+        far.Start(Kind::EndSuffering, 1000, 1.0f);
+        Check("suffering: X too far from him misses",
+              far.Update(1000 + end.landMs + 1, 1.0f) == Event::Missed);
+    }
+}
+
+// Broken guards (Broken.h), with the values recorded on 2026-12-02.
+void TestBroken() {
+    using namespace tsv::broken;
+    Check("broken: 0 of 50 block points, alive (the one recorded break)",
+          IsBroken(Guard{50.0f, 0.0f, 78.0f}) && IsBroken(Guard{50.0f, 0.0f, 36.0f}));
+    Check("broken: whole block points are not",
+          !IsBroken(Guard{50.0f, 50.0f, 36.0f}) && !IsBroken(Guard{100.0f, 100.0f, 150.0f}));
+    Check("broken: worn down is not yet",
+          !IsBroken(Guard{75.0f, 46.25f, 2.0f}) && !IsBroken(Guard{100.0f, 37.5f, 24.0f}) &&
+              !IsBroken(Guard{50.0f, 0.5f, 10.0f}));
+    Check("broken: below 0 is", IsBroken(Guard{50.0f, -12.5f, 30.0f}));
+    Check("broken: the dead read 0 and are not", !IsBroken(Guard{25.0f, 0.0f, 0.0f}));
+    Check("broken: people with no block points are not", !IsBroken(Guard{0.0f, 0.0f, 50.0f}));
+    Check("broken: unreadable is not",
+          !IsBroken(Guard{}) && !IsBroken(Guard{std::nanf(""), 0.0f, 10.0f}) &&
+              !IsBroken(Guard{50.0f, std::nanf(""), 10.0f}) &&
+              !IsBroken(Guard{50.0f, 0.0f, std::nanf("")}));
+    const float recorded[4] = {78.0f, 25.0f, 50.0f, 0.0f};  // +0x1974 .. +0x1980
+    const Guard guard = FromBytes(recorded);
+    Check("broken: read in the game's order",
+          guard.health == 78.0f && guard.most == 50.0f && guard.left == 0.0f && IsBroken(guard));
+    Check("broken: the offsets", kHealth == 0x1974 && kMostBlock == 0x197C && kBlock == 0x1980 &&
+                                     kBlock - kHealth == 3 * sizeof(float));
+
+    // Wearing a guard down (guard_break.txt).
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Check("wear: a slow blow wears the least share",
+          near(Wear(100.0f, 1000.0f, false, false, true), 14.0f) &&
+              near(Wear(50.0f, 600.0f, false, false, true), 7.0f));
+    Check("wear: a hard one the most", near(Wear(100.0f, 4000.0f, false, false, true), 35.0f) &&
+                                           near(Wear(175.0f, 9000.0f, false, false, true),
+                                                61.25f));
+    Check("wear: in between, by speed", near(Wear(100.0f, 2500.0f, false, false, true), 24.5f));
+    Check("wear: a stab drives more", near(Wear(100.0f, 1000.0f, true, false, true), 17.5f));
+    Check("wear: so do both hands", near(Wear(100.0f, 4000.0f, false, true, true), 43.75f) &&
+                                        near(Wear(100.0f, 4000.0f, true, true, true), 54.6875f));
+    Check("wear: a touch that was not meant wears nothing",
+          Wear(100.0f, 3000.0f, false, false, false) == 0.0f);
+    Check("wear: nor a bad speed", Wear(100.0f, std::nanf(""), false, false, true) == 0.0f &&
+                                       Wear(100.0f, 0.0f, true, true, true) == 0.0f &&
+                                       Wear(100.0f, -500.0f, false, false, true) == 0.0f);
+    Check("wear: nor no guard", Wear(0.0f, 4000.0f, false, false, true) == 0.0f &&
+                                    Wear(std::nanf(""), 4000.0f, false, false, true) == 0.0f);
+    // Swings until one breaks the guard, as RealHit does: wear, or break below kBreakBelow.
+    const auto swings = [](Guard guard, float speed, bool thrust, bool twoHands) {
+        int count = 0;
+        while (count < 20) {
+            ++count;
+            const float wear = Wear(guard.most, speed, thrust, twoHands, true);
+            if (Breaks(guard, wear)) {
+                return count;
+            }
+            guard.left = Left(guard, wear);
+        }
+        return count;
+    };
+    // The guards recorded: 25 and 37.5 (bout 17, Normal), 50, 75 and 175 (bout 20, Hard).
+    bool hard = true, middling = true, slow = true, stabs = true, both = true;
+    for (const float most : {25.0f, 37.5f, 50.0f, 75.0f, 100.0f, 175.0f}) {
+        const Guard guard{most, most, 100.0f};
+        hard = hard && swings(guard, 4000.0f, false, false) == 3 &&
+               swings(guard, 5761.0f, false, false) == 3;
+        middling = middling && swings(guard, 2500.0f, false, false) == 4;
+        slow = slow && swings(guard, 1000.0f, false, false) == 7;
+        stabs = stabs && swings(guard, 4000.0f, true, false) == 3;
+        both = both && swings(guard, 4000.0f, true, true) == 2;
+    }
+    Check("wear: three hard cuts break any guard", hard);
+    Check("wear: four middling ones", middling);
+    Check("wear: seven slow ones", slow);
+    Check("wear: three hard stabs", stabs);
+    Check("wear: two hard stabs with both hands", both);
+    Check("wear: bout 20, 14.88 of 75 left: a hard cut breaks it",
+          Breaks(Guard{75.0f, 14.88f, 73.0f}, Wear(75.0f, 5761.0f, false, false, true)));
+    Check("break: less than a tenth left breaks it",
+          Breaks(Guard{50.0f, 7.0f, 63.0f}, 2.5f) && !Breaks(Guard{50.0f, 7.0f, 63.0f}, 1.5f));
+    Check("break: not a guard that is gone, or none",
+          !Breaks(Guard{37.5f, 0.0f, 63.0f}, 10.0f) && !Breaks(Guard{0.0f, 0.0f, 63.0f}, 10.0f));
+    Check("break: not with no wear", !Breaks(Guard{37.5f, 3.0f, 63.0f}, 0.0f) &&
+                                         !Breaks(Guard{37.5f, 3.0f, 63.0f}, std::nanf("")));
+    Check("break: the breaking hit takes all that is left",
+          BreakingBlock(Guard{75.0f, 12.5f, 63.0f}, 10.0f) >= 12.5f &&
+              BreakingBlock(Guard{50.0f, 2.0f, 63.0f}, 25.0f) == 25.0f);
+    Check("wear: never below 0, never above the most",
+          Left(Guard{50.0f, 5.0f, 10.0f}, 60.0f) == 0.0f &&
+              Left(Guard{50.0f, 50.0f, 10.0f}, -20.0f) == 50.0f);
+    Check("wear: a bad amount changes nothing",
+          Left(Guard{50.0f, 30.0f, 10.0f}, std::nanf("")) == 30.0f);
+}
+
+void TestFinisher() {
+    using tsv::nativefinisher::FinisherGate;
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        FinisherGate gate;
+        for (int i = 0; i < 60; ++i) gate.Update(false, false, dt);
+        Check("finisher: nothing, the player's body", !gate.finishing() && gate.control() == 1.0f);
+        for (int i = 0; i < static_cast<int>(fps); ++i) gate.Update(true, false, dt);
+        Check("finisher: the game has his body in one second",
+              gate.finishing() && gate.control() == 0.0f, gate.control());
+        gate.Update(false, false, dt);
+        Check("finisher: it ends with the sign", !gate.finishing() && gate.control() < 0.2f);
+        for (int i = 0; i < static_cast<int>(2 * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher: and the player has it back", gate.control() == 1.0f, gate.control());
+        for (int i = 0; i < static_cast<int>(10 * fps); ++i) gate.Update(true, false, dt);
+        Check("finisher: never longer than 8 s", !gate.finishing() && gate.control() > 0.99f,
+              gate.control());
+        gate.Update(false, false, dt);
+        gate.Update(true, false, dt);
+        Check("finisher: the next one starts again", gate.finishing());
+        gate.Update(true, true, dt);
+        Check("finisher: riding ends it at once", !gate.finishing() && gate.control() == 1.0f);
+        gate.Update(true, false, dt);
+        gate.Update(true, false, 1.0f);
+        Check("finisher: so does a gap", !gate.finishing() && gate.control() == 1.0f);
+        FinisherGate bad;
+        bad.Update(true, false, std::nanf(""));
+        Check("finisher: not a number changes nothing", !bad.finishing() && bad.control() == 1.0f);
+    }
+    {
+        tsv::nativefinisher::FinisherGate turnGate;
+        for (int i = 0; i < 120; ++i) {
+            turnGate.Update(true, false, 1.0f / 60.0f);
+        }
+        Check("finisher: the player keeps half the turn of his hands",
+              std::fabs(turnGate.turn() - tsv::nativefinisher::FinisherGate::kKeepTurn) < 0.01f &&
+                  turnGate.control() == 0.0f);
+        tsv::nativefinisher::FinisherGate plain;
+        Check("finisher: all of it otherwise", plain.turn() == 1.0f);
+    }
+}
+
 int main() {
+    TestFinisher();
+    TestGameMove();
+    TestBroken();
     for (const float fps : {60.0f, 72.0f, 144.0f}) {
         const float dt = 1.0f / fps;
         ClimbGate gate;

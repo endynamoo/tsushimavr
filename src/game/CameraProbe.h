@@ -45,6 +45,7 @@ void Stop();
 // game's 3D view; see cameramath::ImageTangents for the whole image.
 capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 
+
 // Latest camera palette basis/position written by the game. Safe to call from
 // another thread; returns false until the first camera-like write.
 bool GetSnapshot(Snapshot* out);

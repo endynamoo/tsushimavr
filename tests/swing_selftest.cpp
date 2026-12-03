@@ -7,6 +7,8 @@
 #include <limits>
 
 #include "game/BladeReach.h"
+#include "game/CombatPace.h"
+#include "game/Damage.h"
 #include "game/Swing.h"
 
 using namespace tsv::swing;
@@ -138,6 +140,36 @@ void TestHit() {
     Check("hit: not without end", !b.swing.Hit(99, kPoints - 1));
 }
 
+void TestGuarded() {
+    Blade b;
+    b.Move(0.0f, 4);
+    Check("guarded: not without a swing", !b.swing.Guarded(7, kPoints - 1) && !b.swing.spent());
+    b.Move(600.0f, 10);
+    Check("guarded: not where it is slow", !b.swing.Guarded(7, 0) && !b.swing.spent());
+    Check("guarded: no target", !b.swing.Guarded(0, kPoints - 1) && !b.swing.spent());
+    Check("guarded: someone before it is hit", b.swing.Hit(6, kPoints - 1));
+    Check("guarded: not who was hit already", !b.swing.Guarded(6, kPoints - 1) &&
+                                                  !b.swing.spent());
+    const uint32_t number = b.swing.number();
+    Check("guarded: it stops the stroke", b.swing.Guarded(7, kPoints - 1) && b.swing.spent());
+    Check("guarded: which hits nobody else",
+          b.swing.active() && !b.swing.Hit(8, kPoints - 1) && !b.swing.Guarded(8, kPoints - 1));
+    b.Move(600.0f, 6);
+    Check("guarded: nor later in it", b.swing.active() && b.swing.spent() &&
+                                          b.swing.number() == number &&
+                                          !b.swing.Hit(8, kPoints - 1));
+    b.Move(-600.0f, 6);
+    Check("guarded: the next stroke can hit", b.swing.number() == number + 1 &&
+                                                  !b.swing.spent() &&
+                                                  b.swing.Hit(8, kPoints - 1));
+    Check("guarded: but not who guarded, so soon", !b.swing.Hit(7, kPoints - 1));
+    b.Move(-600.0f, 30);
+    Check("guarded: who guarded, after 0.4 s", b.swing.Hit(7, kPoints - 1));
+    Check("guarded: once more", b.swing.Guarded(9, kPoints - 1) && b.swing.spent());
+    b.swing.Stop();
+    Check("guarded: not after it was put away", !b.swing.spent());
+}
+
 // A straight blade that moves by `move` (cm/s) in Jin's space.
 struct Straightly {
     Swing swing;
@@ -166,25 +198,44 @@ void TestThrust() {
         b.Move(none, 4);
         b.Move(forward, 4, images);
         Check("thrust: a poke is a thrust", b.swing.active() && b.swing.thrust());
-        Check("thrust: 20 cm is only a poke, however deep", !b.swing.MayHit(80.0f));
+        Check("thrust: under 15 cm of reach and 11 of the hand is only a poke",
+              b.swing.travel() <= 25.5f &&
+                  b.swing.MayHit(80.0f) ==
+                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
         b.Move(forward, 16, images);
         Check("thrust: how far it went", std::fabs(b.swing.travel() - 100.0f) < 0.5f);
-        Check("thrust: far enough and deep enough", b.swing.MayHit(45.1f));
-        Check("thrust: not deep enough", !b.swing.MayHit(44.9f) && !b.swing.MayHit(-60.0f) &&
+        Check("thrust: far enough and deep enough", b.swing.MayHit(7.1f));
+        Check("thrust: not deep enough", !b.swing.MayHit(6.9f) && !b.swing.MayHit(-60.0f) &&
                                              !b.swing.MayHit(kNan));
         b.Move(back, 4, images);
         Check("thrust: not when it is pulled out",
               b.swing.active() && b.swing.thrust() && b.swing.travel() == 0.0f &&
                   !b.swing.MayHit(80.0f));
-        b.Move(forward, 4, images);
-        Check("thrust: the next one starts again", !b.swing.MayHit(80.0f));
+        b.Move(forward, 3, images);
+        Check("thrust: the next one starts again",
+              b.swing.travel() <= 25.5f &&
+                  b.swing.MayHit(80.0f) ==
+                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
     }
-    Straightly edge;  // just before 90 cm, and just after
+    {
+        // A wobbly stab: forward, a little to the side, forward again. It adds up.
+        const float side[3] = {0.0f, 150.0f, 0.0f}, slant[3] = {450.0f, 120.0f, 0.0f};
+        Straightly w;
+        w.Move(none, 4);
+        w.Move(forward, 2);
+        w.Move(slant, 1);
+        w.Move(side, 1);
+        w.Move(forward, 3);
+        Check("thrust: a wobbly stab still adds up", w.swing.thrust() && w.swing.travel() >= 20.0f);
+        w.Move(back, 1);
+        Check("thrust: pulling back starts it again", w.swing.travel() == 0.0f);
+    }
+    Straightly edge;  // under 15 cm, and past it
     edge.Move(none, 4);
-    edge.Move(forward, 17);
-    Check("thrust: not at 85 cm", !edge.swing.MayHit(50.0f));
     edge.Move(forward, 2);
-    Check("thrust: at 95 cm", edge.swing.MayHit(50.0f));
+    Check("thrust: not at 10 cm", !edge.swing.MayHit(50.0f));
+    edge.Move(forward, 3);
+    Check("thrust: at 25 cm", edge.swing.MayHit(50.0f));
     // Some to the side is still a thrust. More to the side than forward is a cut.
     for (const float turn : {0.0f, 30.0f, 44.0f, 46.0f, 60.0f, 90.0f}) {
         for (const float way : {1.0f, -1.0f}) {
@@ -237,11 +288,11 @@ void TestThrust() {
     // After a rest, or when it is put away, the way before it does not count.
     Straightly rest;
     rest.Move(none, 4);
-    rest.Move(forward, 17);
+    rest.Move(forward, 3);
     rest.Move(none, 12);
     Check("thrust: a rest ends it", rest.swing.travel() == 0.0f && !rest.swing.thrust());
     rest.Move(forward, 3);
-    Check("thrust: 85 and 15 cm with a rest in between are two pokes",
+    Check("thrust: 15 and 15 cm with a rest in between are two pokes",
           !rest.swing.MayHit(80.0f));
     rest.Move(forward, 5);
     rest.swing.Stop();
@@ -576,10 +627,261 @@ void TestReach() {
 
 }  // namespace
 
+// Damage by how hard and where (damage_by_hit.txt).
+void TestDamage() {
+    using namespace tsv::damage;
+    Check("damage: a firm cut to the body is the weapon's own",
+          std::fabs(Amount(25.0f, 2500.0f, 110.0f) - 25.0f) < 0.01f);
+    Check("damage: a light one 0.6 of it",
+          std::fabs(Amount(25.0f, 1000.0f, 110.0f) - 15.0f) < 0.01f &&
+              std::fabs(Amount(25.0f, 300.0f, 110.0f) - 15.0f) < 0.01f);
+    Check("damage: a hard one 1.5, and no more",
+          std::fabs(Amount(25.0f, 5000.0f, 110.0f) - 37.5f) < 0.01f &&
+              std::fabs(Amount(25.0f, 9000.0f, 110.0f) - 37.5f) < 0.01f);
+    Check("damage: it rises with speed",
+          Amount(25.0f, 1500.0f, 110.0f) < Amount(25.0f, 2000.0f, 110.0f) &&
+              Amount(25.0f, 3000.0f, 110.0f) < Amount(25.0f, 4000.0f, 110.0f));
+    Check("damage: the head takes twice", std::fabs(Amount(25.0f, 2500.0f, 170.0f) - 50.0f) < 0.01f);
+    Check("damage: the neck is still the body", PartAt(153.0f) == Part::Body);
+    Check("damage: the legs three quarters",
+          std::fabs(Amount(25.0f, 2500.0f, 50.0f) - 18.75f) < 0.01f);
+    Check("damage: the parts' edges", PartAt(159.9f) == Part::Body && PartAt(160.0f) == Part::Head &&
+                                          PartAt(84.9f) == Part::Legs && PartAt(85.0f) == Part::Body);
+    Check("damage: not a number is the body, and the lightest",
+          PartAt(kNan) == Part::Body && std::fabs(Amount(25.0f, kNan, kNan) - 15.0f) < 0.01f);
+    Check("damage: always at least 1",
+          Amount(0.0f, 2500.0f, 110.0f) == 1.0f && Amount(kNan, 2500.0f, 110.0f) == 1.0f);
+}
+
+// Combat pace and the finisher pull (CombatPace.h).
+void TestCombatPace() {
+    using namespace tsv::combatpace;
+    const float dt = 1.0f / 60.0f;
+    {
+        Pace pace;
+        float step[2] = {0.0f, 0.0f};
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: a 1.5 m/s combat walk becomes 4.5 m/s", std::fabs(step[0] / dt - 450.0f) < 5.0f &&
+                                                              std::fabs(step[1]) < 1e-6f);
+    }
+    {
+        Pace pace;
+        float step[2] = {0.0f, 0.0f};
+        step[0] = 150.0f * dt;
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: eased in, not at once", step[0] / dt > 150.0f && step[0] / dt < 300.0f);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 0.0f;
+            step[1] = 150.0f * dt;
+            pace.Update(step, dt, 0.5f, true, true);
+        }
+        Check("pace: half the stick, half the pace", std::fabs(step[1] / dt - 225.0f) < 5.0f);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 100.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: at most 3 times", std::fabs(step[0] / dt - 300.0f) < 5.0f);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        step[0] = 600.0f * dt;
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: a dodge is left alone, even while easing", std::fabs(step[0] / dt - 600.0f) < 0.5f);
+    }
+    {
+        Pace calm, busy, still, idle;
+        float a[2] = {150.0f * dt, 0.0f}, b[2] = {150.0f * dt, 0.0f};
+        float c[2] = {5.0f * dt, 0.0f}, d[2] = {150.0f * dt, 0.0f};
+        for (int i = 0; i < 60; ++i) {
+            a[0] = b[0] = d[0] = 150.0f * dt;
+            c[0] = 5.0f * dt;
+            calm.Update(a, dt, 1.0f, false, true);
+            busy.Update(b, dt, 1.0f, true, false);
+            still.Update(c, dt, 1.0f, true, true);
+            idle.Update(d, dt, 0.1f, true, true);
+        }
+        Check("pace: not out of combat", std::fabs(a[0] / dt - 150.0f) < 0.5f);
+        Check("pace: not in a finisher or on the horse", std::fabs(b[0] / dt - 150.0f) < 0.5f);
+        Check("pace: not standing", std::fabs(c[0] / dt - 5.0f) < 0.5f);
+        Check("pace: not without the stick", std::fabs(d[0] / dt - 150.0f) < 0.5f);
+    }
+    {
+        Pace pace;
+        float step[2] = {kNan, 0.0f};
+        pace.Update(step, dt, kNan, true, true);
+        Check("pace: not a number changes nothing", pace.scale() == 1.0f);
+    }
+    // 2026-12-02: the game's own steps jump from frame to frame. Judged by the frame, each
+    // jump set the stretch back to 1, and in two fights it never got past 1.25.
+    {
+        Pace pace;
+        const float game = 1.0f / 120.0f;
+        double moved = 0.0, time = 0.0;
+        for (int i = 0; i < 480; ++i) {
+            float step[2] = {(i % 2 ? 300.0f : 0.0f) * game, 0.0f};  // every other frame
+            pace.Update(step, game, 1.0f, true, true);
+            if (i >= 240) {
+                moved += step[0];
+                time += game;
+            }
+        }
+        Check("pace: moved only every other frame, still 4.5 m/s",
+              std::fabs(moved / time - 450.0) < 15.0);
+    }
+    {
+        // Backing away at 150 cm/s, with the frames' times uneven (single frames of 273
+        // and 103 cm/s by the clock), a frame without a move and one that catches up.
+        Pace pace;
+        const float game = 1.0f / 120.0f;
+        const float times[10] = {1.0f, 1.0f, 0.55f, 1.45f, 1.0f, 1.0f, 1.0f, 0.6f, 1.4f, 1.0f};
+        const float moves[10] = {1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 2.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        double moved = 0.0, time = 0.0;
+        bool kept = true;
+        for (int i = 0; i < 600; ++i) {
+            float step[2] = {0.0f, -150.0f * game * moves[i % 10]};
+            pace.Update(step, game * times[i % 10], 1.0f, true, true);
+            if (i >= 300) {
+                moved -= step[1];
+                time += game * times[i % 10];
+                kept = kept && pace.scale() > 2.5f;
+            }
+        }
+        Check("pace: uneven frames keep the stretch", kept);
+        Check("pace: uneven frames, still 4.5 m/s", std::fabs(moved / time - 450.0) < 15.0);
+    }
+    {
+        Pace pace;
+        double moved = 0.0, time = 0.0;
+        for (int i = 0; i < 240; ++i) {
+            const float half = 75.0f * dt;  // the frame's move, in two updates
+            float a[2] = {half, 0.0f}, b[2] = {half, 0.0f};
+            pace.Update(a, dt - 0.00001f, 1.0f, true, true);
+            pace.Update(b, 0.00001f, 1.0f, true, true);
+            if (i >= 120) {
+                moved += a[0] + b[0];
+                time += dt;
+            }
+        }
+        Check("pace: two updates in a frame are one frame's move",
+              std::fabs(moved / time - 450.0) < 15.0);
+    }
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        bool alone = true;
+        for (int i = 0; i < 30; ++i) {
+            step[0] = 700.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+            alone = alone && std::fabs(step[0] / dt - 700.0f) < 0.5f;
+        }
+        Check("pace: a whole dodge from a stretched walk is left alone", alone);
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: after it, the stretch comes back", std::fabs(step[0] / dt - 450.0f) < 5.0f);
+    }
+    {
+        Pace pace;
+        float step[2] = {2000.0f, 0.0f};
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: a jump of the game's (a load) is left alone", step[0] == 2000.0f &&
+                                                                    pace.speed() == 0.0f);
+    }
+    {
+        const float jin[2] = {0.0f, 0.0f}, near[2] = {800.0f, 600.0f}, far[2] = {2000.0f, 0.0f};
+        const float bad[2] = {kNan, 0.0f};
+        Check("fight: an enemy 10 m away who attacked 2 s ago", FoeNear(2.0f, jin, near));
+        Check("fight: not 9 s later", !FoeNear(9.0f, jin, near));
+        Check("fight: not 20 m away", !FoeNear(1.0f, jin, far));
+        Check("fight: not a number is no fight", !FoeNear(kNan, jin, near) &&
+                                                    !FoeNear(1.0f, jin, bad) &&
+                                                    !FoeNear(-1.0f, jin, near));
+    }
+    {
+        const float jin[2] = {0.0f, 0.0f}, foe[2] = {300.0f, 0.0f};
+        float j[2], f[2];
+        Pull(jin, foe, dt, true, j, f);
+        Check("pull: toward each other, half each", j[0] > 0.0f && f[0] < 0.0f &&
+                                                       std::fabs(j[0] + f[0]) < 1e-4f &&
+                                                       std::fabs(j[1]) < 1e-6f);
+        Check("pull: no faster than 6 m/s", (j[0] - f[0]) / dt <= kPullFastest + 0.5f);
+        Pull(jin, foe, dt, false, j, f);
+        Check("pull: Jin all the way if the enemy cannot be moved", j[0] > 0.0f && f[0] == 0.0f);
+        float a[2] = {0.0f, 0.0f}, b[2] = {300.0f, 0.0f};
+        for (int i = 0; i < 300; ++i) {
+            Pull(a, b, dt, true, j, f);
+            a[0] += j[0];
+            b[0] += f[0];
+        }
+        Check("pull: they meet at kContact, and stop", std::fabs(b[0] - a[0] - kContact) < 0.5f &&
+                                                          b[0] - a[0] >= kContact - 1e-3f);
+        const float near[2] = {100.0f, 0.0f};
+        Pull(jin, near, dt, true, j, f);
+        Check("pull: nothing once they are close", j[0] == 0.0f && f[0] == 0.0f);
+        const float bad[2] = {kNan, 0.0f};
+        Pull(jin, bad, dt, true, j, f);
+        Check("pull: not a number, nothing", j[0] == 0.0f && f[0] == 0.0f);
+    }
+}
+
+// Which hits were meant (Swing.h Meant), from the log of 2026-12-02.
+void TestMeant() {
+    using tsv::swing::Meant;
+    const unsigned long long never = ~0ULL;
+    Check("meant: a firm cut", Meant(1034.0f, false, never, false));
+    Check("meant: a swing at 600 cm/s lands", Meant(600.0f, false, never, false));
+    Check("meant: not a drift at 400", !Meant(400.0f, false, never, false));
+    Check("meant: not 372 cm/s just after a guard", !Meant(372.0f, false, 580, false) &&
+                                                       !Meant(945.0f, false, 300, false));
+    Check("meant: not even a hard cut just after a guard", !Meant(3212.0f, false, 180, false) &&
+                                                        !Meant(3019.0f, true, 630, false));
+    Check("meant: a hard cut once the guard is over", Meant(2647.0f, false, 800, false));
+    Check("meant: a counter in the slow motion right after the guard",
+          Meant(900.0f, false, 20, true));
+    Check("meant: a thrust keeps the low bar", Meant(452.0f, true, never, false) &&
+                                                  !Meant(200.0f, true, never, false));
+    Check("meant: not a number is no hit", !Meant(kNan, false, never, false));
+}
+
 int main() {
+    TestDamage();
+    TestMeant();
+    Check("run: standing still needs the whole sweep", tsv::swing::CutNeeded(0.0f) == tsv::swing::kCut);
+    Check("run: a sprint at 550 cm/s lets 111 cm through", tsv::swing::CutNeeded(550.0f) <= 111.0f);
+    Check("run: never less than 80 cm", tsv::swing::CutNeeded(5000.0f) == tsv::swing::kCutRunning &&
+                                           tsv::swing::CutNeeded(kNan) == tsv::swing::kCut);
+    TestCombatPace();
     TestStartAndEnd();
     TestPairs();
     TestHit();
+    TestGuarded();
     TestThrust();
     TestShake();
     TestJumps();

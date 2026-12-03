@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "game/BladeBlock.h"
+#include "render/SparkMath.h"
 
 namespace tsv::blockhit {
 
@@ -20,6 +21,15 @@ bool On();  // it is on, and ready: the game's own block can be left out
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
 
+// What stopped the blade.
+enum class Source : uint8_t {
+    Met,        // the mod met an attack on Jin (the game never got its hit)
+    GameParry,  // the game's own guard, from LB (game_parry.txt), as the attack lands
+    GameBlock,  // the game blocked a hit on Jin (flags 03800000, no damage)
+    Guarded,    // an enemy's weapon or shield stopped the player's swing (EnemyGuard.h)
+};
+const char* Name(Source source);
+
 // The last attack that was met. Any thread.
 struct Met {
     uint32_t number = 0;  // from 1, and a new one for each
@@ -27,12 +37,74 @@ struct Met {
     bool twoHands = false;
     float at[3] = {};    // in the world (cm)
     float move[3] = {};  // how the enemy's blade moved there (cm/s), or 0
+    float away[3] = {};  // from the attacker to Jin, if `move` is not known, or 0
+    int32_t type = -1;   // the game's type of what met the blade (EnemyGuard.h), or -1
+    float length = 0.0f;  // cm, or 0
+    Source source = Source::Met;
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
 
+// Shows something that stopped the blade: sparks (not for the game's own guards, which
+// have theirs), a push (Recoil.h) and a clash in the controllers. `number` is set here.
+void Show(const Met& met);
+
+// recoil.txt: the push is by the weapon, its speed and the guard, and moves the hand too
+// (Recoil.h Plan). `strength` and `settle` are its numbers, made valid here.
+void SetRecoil(bool on, float strength, float settle);
+bool RecoilOn(float* strength = nullptr, float* settle = nullptr);  // false when off
+
+// Any thread (the game's damage function): a hit on Jin by `attacker` that the game
+// blocked. For recoil.txt, picked up by the camera update.
+void BlockedOnJin(uintptr_t attacker);
+
 // The camera update only: the blade is meeting this person's attack, or just did, so it
 // does not hit them.
 bool Clashes(uintptr_t person);
+
+// game_parry.txt: when the blade is set to meet an enemy's attack, press LB on the virtual
+// pad, and let the game make its own block, soft parry or perfect parry, with the enemy's
+// reaction. A hit that comes before the press is still met as before.
+void SetGameParry(bool on);
+bool GameParry();
+
+// How long before the blades meet LB goes down for a perfect parry, a soft parry and a block
+// (seconds, 0 to 1). parry_timing.txt.
+void SetParryLeads(float perfect, float soft, float block);
+
+// Jin guarded (LB, or the blade met an attack) in the last 0.6 s: his blade does not hit
+// then, so a parry does not also cut the enemy down.
+bool Guarding();
+
+// The game's own slow motion after a perfect parry or a perfect dodge (SlowMotion.h): a
+// swing then is the game's counter or dash strike (RealHit.h); once.
+bool CounterWindow();
+void CounterUsed();
+// The game's slow motion, for any reason: enemies do not guard then.
+bool SlowMotion();
+// Whether the open counter window came after a dodge (B): the game's dash strike.
+bool CounterIsDodge();
+
+// The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
+void SetParrySwing(float soft, float perfect);
+
+// Any thread: a weapon's hit window opened or closed (+0x87C000), enemies' too.
+void WindowChanged(uintptr_t weapon, bool open);
+
+// Any thread: the drawn sword left Jin's hand (`why` must stay valid: a literal). Within
+// 1 s of a guard, the camera update logs a "parry slip:" line.
+void NoteSwordLeft(const char* why);
+// sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h), without a
+// push or a clash: the world, where the drawn sword stops (physical_sword.txt), and the
+// armour of people it cuts.
+void SetContactSparks(bool on);
+bool ContactSparks();
+// Any thread. What the blade met, with the game's surface type (-1 if not known), for the
+// log; `burst` is the sparks made there, or null for none. `person`: a part of somebody.
+void Contact(const sparks::Burst* burst, int surface, bool person);
+// The newest two bursts of Contact, newest first, and their ages (s). Returns how many.
+int ContactBursts(sparks::Burst out[2], float age[2]);
+// The camera update: once a second, logs what the blade met and the sparks that it made.
+void LogSparks();
 
 }  // namespace tsv::blockhit

@@ -1058,7 +1058,9 @@ private:
             }
         } else if (Out() && in.drawn == 0) {
             if (!redrawing_) {
-                if (in.asked || (redrawn_ != 0 && in.now - redrawn_ < kRedrawMs)) {
+                // `busy`: the bow is up (LT, or the left grip holds it). The game puts the
+                // sword away for it, as it does for its own LT: that is not drawn again.
+                if (in.asked || in.busy || (redrawn_ != 0 && in.now - redrawn_ < kRedrawMs)) {
                     state_ = State::Stored;
                     Let();
                     return;

@@ -1,4 +1,5 @@
-// Offline checks for physical blocks (src/game/BladeBlock.h).
+// Offline checks for physical blocks (src/game/BladeBlock.h), and for enemies who guard
+// (src/game/EnemyGuard.h).
 
 #include <cmath>
 #include <cstdio>
@@ -6,8 +7,11 @@
 #include <limits>
 
 #include "game/BladeBlock.h"
+#include "game/SlowMotion.h"
 #include "game/Clash.h"
+#include "game/EnemyGuard.h"
 #include "game/Recoil.h"
+#include "xr/PadHold.h"
 
 using namespace tsv::blade;
 
@@ -24,7 +28,45 @@ void Check(const char* name, bool ok) {
     }
 }
 
+bool Near(float a, float b) { return std::fabs(a - b) < 0.05f; }
+
 constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+
+// The game's parry: held still is a block, however good the angle; speed makes the parry.
+void TestClassifySwing() {
+    (void)0;
+    Check("swing: held still at a right angle is a block",
+          ClassifySwing(0.0f, 0.0f, true) == Guard::Block);
+    Check("swing: a quick swing is a soft parry", ClassifySwing(30.0f, 1500.0f, true) == Guard::Soft);
+    Check("swing: a fast swing with both hands is perfect",
+          ClassifySwing(20.0f, 3000.0f, true) == Guard::Perfect);
+    Check("swing: one hand is only a block", ClassifySwing(5.0f, 9000.0f, false) == Guard::Block);
+    Check("swing: a fast swing at a bad angle is soft", ClassifySwing(40.0f, 9000.0f, true) == Guard::Soft);
+    Check("swing: past 45 degrees, nothing", ClassifySwing(50.0f, 300.0f, true) == Guard::None);
+    Check("swing: not a number, nothing", ClassifySwing(std::nanf(""), 300.0f, true) == Guard::None &&
+                                             ClassifySwing(5.0f, std::nanf(""), true) == Guard::None);
+    Check("swing: a fast swing that does not turn the blade is not perfect",
+          ClassifySwing(5.0f, 9000.0f, true, kSoftSwing, kPerfectSwing, 30.0f) == Guard::Soft &&
+              ClassifySwing(5.0f, 9000.0f, true, kSoftSwing, kPerfectSwing, 46.0f) ==
+                  Guard::Perfect);
+    {
+        const float down[3] = {0.0f, 0.0f, -800.0f}, up[3] = {0.0f, 0.0f, 900.0f},
+                    across[3] = {900.0f, 0.0f, 0.0f}, still[3] = {};
+        Check("against: swinging up into a downward attack parries",
+              Against(Guard::Perfect, up, down) == Guard::Perfect &&
+                  Against(Guard::Soft, up, down) == Guard::Soft);
+        Check("against: swinging down with it is a block",
+              Against(Guard::Perfect, down, down) == Guard::Block);
+        Check("against: across it is a block", Against(Guard::Soft, across, down) == Guard::Block);
+        Check("against: an attack's way not known is a block",
+              Against(Guard::Soft, up, still) == Guard::Block);
+        Check("against: a block stays one, and none stays none",
+              Against(Guard::Block, up, down) == Guard::Block &&
+                  Against(Guard::None, up, down) == Guard::None);
+    }
+    Check("swing: its own speeds", ClassifySwing(5.0f, 300.0f, true, 100.0f, 400.0f) == Guard::Soft &&
+                                       ClassifySwing(5.0f, 90.0f, true, 100.0f, 400.0f) == Guard::Block);
+}
 
 void TestClassify() {
     struct Case {
@@ -339,6 +381,14 @@ void TestBest() {
 
 void TestRecoil() {
     using namespace tsv::recoil;
+    // The old push (without recoil.txt), by its angle alone.
+    const auto old = [](float angle) {
+        Kick kick;
+        kick.angle = angle;
+        kick.spring = kSpring;
+        kick.damping = kDamping;
+        return kick;
+    };
     const float degree = 0.01745329f;
     Check("push: stronger for a worse block",
           std::fabs(AngleFor(Guard::Block, false) - 18 * degree) < 1e-5f &&
@@ -353,7 +403,7 @@ void TestRecoil() {
         for (const float angle : {5 * degree, 18 * degree}) {
             Recoil r;
             Check("push: none at first", !r.Update(1.0f / rate, turn) && turn[0] == 0.0f);
-            Check("push: can be", r.Push(way, move, angle));
+            Check("push: can be", r.Push(way, move, old(angle)));
             float most = 0.0f, back = 0.0f, when = 0.0f;
             bool ended = false;
             for (int i = 1; i <= static_cast<int>(1.5f * rate); ++i) {
@@ -377,7 +427,7 @@ void TestRecoil() {
     Recoil many;
     float most = 0.0f;
     for (int i = 0; i < 60; ++i) {
-        many.Push(way, move, 18 * degree);
+        many.Push(way, move, old(18 * degree));
         many.Update(1.0f / 90.0f, turn);
         most = std::fmax(most, std::sqrt(tsv::nativeweight::Dot(turn, turn)));
     }
@@ -391,16 +441,17 @@ void TestRecoil() {
     const float none[3] = {}, along[3] = {0, 0, -900}, nearly[3] = {20, 0, -900};
     const float bad[3] = {kNan, 0, 1};
     Check("push: not along the blade, or by nothing",
-          !r.Push(way, along, 0.2f) && !r.Push(way, nearly, 0.2f) && !r.Push(way, none, 0.2f) &&
-              !r.Push(none, move, 0.2f));
+          !r.Push(way, along, old(0.2f)) && !r.Push(way, nearly, old(0.2f)) &&
+              !r.Push(way, none, old(0.2f)) && !r.Push(none, move, old(0.2f)));
     Check("push: nor by something unreadable, or too far",
-          !r.Push(way, bad, 0.2f) && !r.Push(bad, move, 0.2f) && !r.Push(way, move, kNan) &&
-              !r.Push(way, move, 0.0f) && !r.Push(way, move, 3.0f));
+          !r.Push(way, bad, old(0.2f)) && !r.Push(bad, move, old(0.2f)) &&
+              !r.Push(way, move, old(kNan)) && !r.Push(way, move, old(0.0f)) &&
+              !r.Push(way, move, old(3.0f)));
     Check("push: so nothing moved", !r.Update(0.01f, turn));
-    r.Push(way, move, 0.2f);
+    r.Push(way, move, old(0.2f));
     r.Update(0.02f, turn);
     Check("push: a gap ends it", !r.Update(2.0f, turn) && !r.Update(0.01f, turn));
-    r.Push(way, move, 0.2f);
+    r.Push(way, move, old(0.2f));
     Check("push: and so does an unreadable time", !r.Update(kNan, turn) && !r.Update(0.01f, turn));
 
     // The grip stays where the hand is, and the sword stays a sword.
@@ -498,9 +549,267 @@ void TestCover() {
     Check("cover: not at an unreadable time", !cover.Covers(6.1) && !cover.Clashes(6.1));
 }
 
+void TestGuardTypes() {
+    using namespace tsv::enemyguard;
+    const int shields[] = {17, 18, 56};
+    const int weapons[] = {7, 8, 9, 15, 16, 33, 44, 45, 48, 49, 50, 53, 59};
+    for (int type = -2; type <= 80; ++type) {
+        bool shield = false, weapon = false;
+        for (const int t : shields) {
+            shield |= t == type;
+        }
+        for (const int t : weapons) {
+            weapon |= t == type;
+        }
+        Check("guard: which are shields", IsShield(type) == shield);
+        Check("guard: which are weapons", IsWeapon(type) == weapon);
+    }
+}
+
+// A guard stops only what comes from in front of him.
+void TestGuardFront() {
+    using namespace tsv::enemyguard;
+    const float forward[3] = {1.0f, 0.0f, 0.0f};  // he faces +X
+    const float place[3] = {100.0f, 50.0f, 0.0f};
+    const float ahead[3] = {200.0f, 50.0f, 150.0f};
+    const float side[3] = {100.0f, 150.0f, 150.0f};
+    const float wide[3] = {90.0f, 150.0f, 150.0f};    // 96 degrees
+    const float behind[3] = {0.0f, 50.0f, 150.0f};
+    const float back[3] = {50.0f, 100.0f, 150.0f};    // 135 degrees
+    Check("front: straight ahead", FromFront(forward, place, ahead));
+    Check("front: from the side", FromFront(forward, place, side));
+    Check("front: a little past it", FromFront(forward, place, wide));
+    Check("front: not from behind", !FromFront(forward, place, behind));
+    Check("front: nor behind a shoulder", !FromFront(forward, place, back));
+    Check("front: height does not matter",
+          FromFront(forward, place, ahead) && !FromFront(forward, place, behind));
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    const float nan3[3] = {kNan, 0.0f, 0.0f};
+    Check("front: no facing, as before", FromFront(up, place, behind) &&
+                                             FromFront(nan3, place, behind));
+    Check("front: on top of him, as before", FromFront(forward, place, place));
+    Check("front: a narrower one", !FromFront(forward, place, side, 60.0f));
+}
+
+void TestGuardEnds() {
+    using namespace tsv::enemyguard;
+    // Its Z points along world X, and it is at 10, 20, 130.
+    const float m[16] = {0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 10, 20, 130, 1};
+    float a[3], b[3];
+    Check("guard: a halberd's ends", Ends(m, -115.0f, 139.6f, a, b));
+    // Only 80 cm each way from its place (the hands) guards.
+    Check("guard: its low end, near the hands", Near(a[0], -70.0f) && Near(a[1], 20.0f) &&
+                                                     Near(a[2], 130.0f));
+    Check("guard: its high end, near the hands", Near(b[0], 90.0f) && Near(b[1], 20.0f) &&
+                                                      Near(b[2], 130.0f));
+    Check("guard: a pole held at one end still guards near the hands",
+          Ends(m, 0.0f, 255.0f, a, b) && Near(a[0], 10.0f) && Near(b[0], 90.0f));
+    Check("guard: a saber's ends", Ends(m, -14.2f, 76.7f, a, b) && Near(a[0], -4.2f) &&
+                                       Near(b[0], 86.7f));
+    Check("guard: no box, as a sheath has", !Ends(m, 0.0f, 0.0f, a, b));
+    Check("guard: a box the wrong way round", !Ends(m, 50.0f, -50.0f, a, b));
+    Check("guard: 30 cm is enough", Ends(m, 0.0f, 30.0f, a, b) && !Ends(m, 0.0f, 29.9f, a, b));
+    Check("guard: 400 cm is the most",
+          Ends(m, -200.0f, 200.0f, a, b) && !Ends(m, -200.0f, 200.1f, a, b));
+    Check("guard: a box that is not a number", !Ends(m, kNan, 50.0f, a, b));
+    for (const float size : {0.4f, 2.1f, kNan}) {
+        float bad[16];
+        for (int i = 0; i < 16; ++i) {
+            bad[i] = m[i];
+        }
+        bad[8] = size;
+        Check("guard: not a matrix", !Ends(bad, -14.2f, 76.7f, a, b));
+    }
+    for (const int at : {12, 13, 14}) {
+        float bad[16];
+        for (int i = 0; i < 16; ++i) {
+            bad[i] = m[i];
+        }
+        bad[at] = kNan;
+        Check("guard: no place", !Ends(bad, -14.2f, 76.7f, a, b));
+    }
+}
+
+void TestGuards() {
+    using namespace tsv::enemyguard;
+    // The player's blade points along X, from the hilt to where it would hit. The weapon is
+    // in front of the target, and `off` degrees from a right angle to the cut.
+    const float hilt[3] = {0.0f, 0.0f, 130.0f}, at[3] = {120.0f, 0.0f, 130.0f};
+    const float down[3] = {0.0f, 0.0f, -900.0f};
+    tsv::blade::Crossing out;
+    const auto weapon = [&](float off, float apart, float x, const float move[3]) {
+        const float r = off / 57.29578f;
+        const float way[3] = {0.0f, std::cos(r), std::sin(r)};
+        float a[3], b[3];
+        for (int k = 0; k < 3; ++k) {
+            const float middle = k == 0 ? x : k == 2 ? 130.0f : 0.0f;
+            a[k] = middle - 45.0f * way[k];
+            b[k] = middle + 45.0f * way[k];
+        }
+        for (float* end : {a, b}) {
+            end[0] += apart;
+        }
+        return Guards(a, b, hilt, at, move, &out);
+    };
+    Check("guard: level, against a cut from above", weapon(0.0f, 0.0f, 80.0f, down));
+    Check("guard: where they cross", Near(out.distance, 0.0f) && Near(out.at[0], 80.0f) &&
+                                         Near(out.at[1], 0.0f) && Near(out.at[2], 130.0f));
+    Check("guard: 44 degrees", weapon(44.0f, 0.0f, 80.0f, down) && Near(out.off, 44.0f));
+    Check("guard: -44 degrees", weapon(-44.0f, 0.0f, 80.0f, down) && Near(out.off, 44.0f));
+    Check("guard: not 46 degrees", !weapon(46.0f, 0.0f, 80.0f, down) && Near(out.off, 46.0f));
+    Check("guard: not along the cut", !weapon(90.0f, 0.0f, 80.0f, down));
+    // Past the place that is hit: as far behind the target as this.
+    Check("guard: 24.9 cm away", weapon(0.0f, 24.9f, 120.0f, down) && Near(out.distance, 24.9f));
+    Check("guard: not 25.1 cm away", !weapon(0.0f, 25.1f, 120.0f, down));
+    Check("guard: not behind the player's hand", !weapon(0.0f, -30.0f, 0.0f, down));
+    const float across[3] = {0.0f, 900.0f, 0.0f};
+    Check("guard: an upright one, against a cut from the side",
+          weapon(90.0f, 0.0f, 80.0f, across));
+    Check("guard: a level one does not stop that", !weapon(0.0f, 0.0f, 80.0f, across));
+    const float thrust[3] = {900.0f, 0.0f, 0.0f};
+    Check("guard: either stops a thrust", weapon(0.0f, 0.0f, 80.0f, thrust) &&
+                                              weapon(90.0f, 0.0f, 80.0f, thrust));
+    const float still[3] = {}, bad[3] = {kNan, 0.0f, 0.0f};
+    Check("guard: no move", !weapon(0.0f, 0.0f, 80.0f, still));
+    Check("guard: a move that is not a number", !weapon(0.0f, 0.0f, 80.0f, bad));
+    // A halberd's end far from its middle.
+    const float a[3] = {90.0f, -230.0f, 130.0f}, b[3] = {90.0f, 20.0f, 130.0f};
+    Check("guard: the end of a long one", Guards(a, b, hilt, at, down, &out));
+    Check("guard: no length of its own", !Guards(a, a, hilt, at, down, &out));
+    Check("guard: no blade", !Guards(a, b, hilt, hilt, down, &out));
+}
+
+void TestGuardNext() {
+    using namespace tsv::enemyguard;
+    const float from[3] = {10.0f, 0.0f, 100.0f}, to[3] = {110.0f, 0.0f, 100.0f};
+    float out[3] = {};
+    const float at[3] = {50.0f, 3.0f, 99.0f};
+    Check("guard: on from there, on the line", Next(from, to, at, out) && Near(out[0], 55.0f) &&
+                                                   Near(out[1], 0.0f) && Near(out[2], 100.0f));
+    const float behind[3] = {0.0f, 0.0f, 100.0f};
+    Check("guard: never back", Next(from, to, behind, out) && Near(out[0], 15.0f));
+    const float close[3] = {105.1f, 0.0f, 100.0f}, before[3] = {104.9f, 0.0f, 100.0f};
+    Check("guard: not past the end", !Next(from, to, close, out) && Next(from, to, before, out));
+    const float bad[3] = {kNan, 0.0f, 0.0f};
+    Check("guard: no way, or not a number",
+          !Next(from, from, at, out) && !Next(from, to, bad, out) && !Next(from, bad, at, out));
+}
+
 }  // namespace
 
+// The game's slow motion (SlowMotion.h).
+void TestSlowMotion() {
+    using tsv::slowmotion::Window;
+    {
+        Window w;
+        w.Update(1.0f, 1000, 900);
+        Check("slow motion: not at full speed", !w.open() && !w.slow());
+        Check("slow motion: opens 200 ms after LB or B", w.Update(0.1f, 1100, 900) && w.open() &&
+                                                            w.fromPress() == 200);
+        w.Update(0.1f, 1500, 900);
+        Check("slow motion: stays open while slow", w.open());
+        w.Use();
+        Check("slow motion: once", !w.open() && w.slow());
+        w.Update(1.0f, 2600, 900);
+        Check("slow motion: closes at full speed", !w.open() && !w.slow());
+        Check("slow motion: a new one opens again", w.Update(0.1f, 5000, 4800) && w.open());
+    }
+    {
+        Window w;
+        w.Update(1.0f, 1000, 0);
+        Check("slow motion: not without a press", !w.Update(0.1f, 1100, 0) && !w.open() && w.slow());
+        Window late;
+        late.Update(1.0f, 1000, 500);
+        Check("slow motion: not long after it", !late.Update(0.1f, 1100, 500) && !late.open());
+    }
+    {
+        Window w;
+        w.Update(1.0f, 1000, 900);
+        w.Update(0.1f, 1100, 900);
+        w.Update(0.0f, 1200, 900);
+        Check("slow motion: a pause changes nothing", w.open());
+        w.Update(kNan, 1300, 900);
+        Check("slow motion: not a number is full speed", !w.open() && !w.slow());
+    }
+}
+
+// A spear's thrust: guarded, timed by its point (BladeBlock.h Approach, ThrustTiming).
+void TestPoleDodge() {
+    using namespace tsv::blade;
+    Approach a;
+    float eta = 0.0f;
+    for (int i = 0; i <= 12; ++i) {
+        eta = a.Update(i / 60.0, 300.0f - 600.0f * i / 60.0f);  // 6 m/s toward the blade
+    }
+    Check("pole: a thrust's time to arrive", std::fabs(eta - 0.3f) < 0.05f);
+    Approach still;
+    for (int i = 0; i <= 12; ++i) {
+        eta = still.Update(i / 60.0, 200.0f);
+    }
+    Check("pole: a still spear never arrives", eta >= Approach::kNever);
+    Check("pole: a thrust along a line close to the blade is timed by its point",
+          ThrustTiming(29.0f, 0.13f));
+    Check("pole: not a line far from the blade", !ThrustTiming(90.0f, 0.13f));
+    Check("pole: not a point that is not coming", !ThrustTiming(29.0f, Approach::kNever));
+    Check("pole: not a number", !ThrustTiming(kNan, 0.2f) && !ThrustTiming(30.0f, kNan));
+    const float hilt[3] = {0, 0, 0}, tip[3] = {100, 0, 0};
+    const float beside[3] = {50, 30, 0}, past[3] = {140, 0, 30};
+    Check("pole: a point beside the blade", std::fabs(PointToBlade(beside, hilt, tip) - 30.0f) < 0.01f);
+    Check("pole: a point past its tip", std::fabs(PointToBlade(past, hilt, tip) - 50.0f) < 0.01f);
+}
+
+// LB's hold on the pad, and when a press still lets the game guard (the parry slips of
+// bouts 14 to 21).
+void TestPadHold() {
+    namespace hold = tsv::input::hold;
+    Check("hold: a block's 1600 ms from 1000", hold::Extend(0, 1000, 1600) == 2600);
+    Check("hold: a parry's 150 ms does not cut a block short",
+          hold::Extend(2600, 1200, 150) == 2600);
+    Check("hold: a later block goes on longer", hold::Extend(2600, 2000, 1600) == 3600);
+    const hold::Repress soft = hold::ReleaseThenHold(2600, 1500, 40, 150, true);
+    Check("hold: a soft parry lets go for 40 ms", soft.releaseUntil == 1540);
+    Check("hold: and the block goes on after it", soft.holdUntil == 2600);
+    const hold::Repress perfect = hold::ReleaseThenHold(2600, 1500, 40, 150, false);
+    Check("hold: a perfect parry holds 150 ms only", perfect.holdUntil == 1690);
+    const hold::Repress late = hold::ReleaseThenHold(1600, 1500, 40, 150, true);
+    Check("hold: kept, but never shorter than the press", late.holdUntil == 1690);
+    Check("hold: none left while let go", hold::Left(2600, 1540, 1520) == 0);
+    Check("hold: what is left", hold::Left(2600, 1540, 2000) == 600);
+    Check("hold: none after it", hold::Left(2600, 1540, 2600) == 0 && hold::Left(0, 0, 5) == 0);
+
+    Check("press: a block with LB down counts", PressCounts(Guard::Block, 1.2, true));
+    Check("press: a block with LB up does not (bout 14, 4095 ms)",
+          !PressCounts(Guard::Block, 4.095, false));
+    Check("press: a block just pressed but LB up does not", !PressCounts(Guard::Block, 0.1, false));
+    Check("press: a parry's short press counts after it is let go",
+          PressCounts(Guard::Soft, 0.3, false) && PressCounts(Guard::Perfect, 0.2, false));
+    Check("press: not long after", !PressCounts(Guard::Soft, 0.6, false));
+    Check("press: a parry still held counts", PressCounts(Guard::Soft, 1.1, true));
+    Check("press: none, or not a number, does not",
+          !PressCounts(Guard::None, 0.1, true) && !PressCounts(Guard::Block, kNan, true) &&
+              !PressCounts(Guard::Block, -0.1, true));
+
+    Check("slip: health lost 0.3 s after a guard", IsSlip(0.3, 47.5f, 5.0f, false));
+    Check("slip: the sword left the hand", IsSlip(0.9, 100.0f, 100.0f, true));
+    Check("slip: no loss is no slip", !IsSlip(0.3, 100.0f, 100.0f, false));
+    Check("slip: a gain is no slip", !IsSlip(0.3, 155.0f, 175.0f, false));
+    Check("slip: too long after the guard", !IsSlip(1.2, 100.0f, 50.0f, true));
+    Check("slip: not before it", !IsSlip(-0.1, 100.0f, 50.0f, true));
+    Check("slip: not numbers", !IsSlip(kNan, 100.0f, 50.0f, true) &&
+                                   !IsSlip(0.3, kNan, 50.0f, false) &&
+                                   !IsSlip(0.3, 100.0f, kNan, false));
+}
+
 int main() {
+    TestPadHold();
+    TestSlowMotion();
+    TestPoleDodge();
+    TestClassifySwing();
+    TestGuardTypes();
+    TestGuardFront();
+    TestGuardEnds();
+    TestGuards();
+    TestGuardNext();
     TestClassify();
     TestCross();
     TestRecent();
