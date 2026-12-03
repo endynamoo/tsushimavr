@@ -39,25 +39,52 @@ launcher's tested settings now turn all of this on. More in the
 
 ## Clips
 
-Newest first. All were recorded from the game window at normal speed, in one session
-each, and show one eye's view, slightly brightened and corrected to the headset's shape.
+Newest first, all recorded from the game window. The clips of 2026-12-03 show the whole
+window, brightened; the older ones show one eye's view, slightly brightened and corrected
+to the headset's shape.
+
+![A spearman's thrust slides past at arm's length as Jin dodges by him, then the view rushes at the next enemy in a red blur](assets/perfect-dodge-dash-strike.gif)
+
+*A perfect dodge of a spearman's thrust, in the game's slow motion, then the dash strike
+(2026-12-03).*
+
+![The katana goes into an archer's chest face to face, the screen flashes red from another enemy's hit, and the blade comes up for the next ones](assets/finisher-archer.gif)
+
+*A finisher on an archer, then the katana comes up for the next enemies (2026-12-03).*
+
+![The katana goes down into an enemy lying by a stone lantern, then comes up as another enemy runs in along the path](assets/finisher-by-lantern.gif)
+
+*A finisher on an enemy by a stone lantern, with the next one already running in
+(2026-12-03).*
+
+![An archer shoots from across a field, and a swat of the katana sends the arrow back](assets/perfect-arrow-deflect.gif)
+
+*A perfect deflect: an arrow shot from 17.8 m, swatted back with the blade (2026-12-03).*
+
+![A spearman on a forest path hops back out of reach of the katana's cut, then comes in again with a thrust](assets/spearman-hops-back.gif)
+
+*A spearman hops back from a cut, then thrusts (2026-12-03).*
+
+![On a sunlit road, the katana cuts an enemy, the screen flashes red from a hit, and he lifts a bloodied polearm as a second enemy comes up behind](assets/fight-on-a-road.gif)
+
+*Two enemies at once on a road: cuts, a hit taken, and blood (2026-12-03).*
+
+![Riding a black horse down a road, a hand reaches across to the hilt at the hip, draws the katana and holds it out to the side](assets/horse-sword-draw.gif)
+
+*Drawing the katana by hand in the saddle (2026-12-03).*
+
+![With the katana drawn, Jin rides at a red-armoured enemy and leaps from the saddle onto him, and the enemy ends up in the grass](assets/horse-leap-attack.gif)
+
+*A leap from the horse onto a red-armoured enemy (2026-12-03).*
 
 ![A spearman closes in, and sparks fly where the katana meets his spear](assets/spear-clash-sparks.gif)
 
 *The combat update (2026-12-02): the real blade meets a spear, and the game makes its own
 clash, with sparks.*
 
-![Sparks along the swinging katana as a bandit rushes in, then a cut](assets/clash-then-cut.gif)
-
-*A clash with a bandit, then a real cut that lands (2026-12-02).*
-
 ![A samurai's hit flashes the screen red, then his next swing meets the raised katana with sparks](assets/samurai-hit-then-block.gif)
 
 *Taking a hit, then blocking the next swing with the real blade (2026-12-02).*
-
-![A spearman raises his spear, the katana comes up to meet it, then he goes down](assets/counter-spear.gif)
-
-*A parry and the game's counter against a spearman (2026-12-02).*
 
 ![Blocks, soft parries and perfect parries with a katana, with a flash and sparks where the blades meet](assets/sparks.gif)
 
@@ -69,12 +96,6 @@ health. The sparks are normally drawn only in the headset.*
 
 *When Jin dies, his hand lets go of the katana (2026-12-01). It comes back after the
 load. The red flash and the text are the game's own.*
-
-![Real swings of the katana hitting enemies, a perfect parry and a soft parry with both hands, three blocks with one hand, and three cuts that finish an enemy](assets/combat.gif)
-
-*Real swings of the katana hit enemies through the game's own damage system, with no
-attack button, and the real blade blocks and parries (2026-12-01, an earlier build,
-before the sparks).*
 
 ![Drawing the katana with both hands, holding its hilt with both, sliding it back into the scabbard, taking real steps, touching a wall and riding](assets/progress.gif)
 
