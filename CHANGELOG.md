@@ -19,6 +19,32 @@ has releases.
   its trigger settings (on impact, when stuck or stopped, on damage, a fuse), then where it
   was when it set off. Not yet tried in the headset.
 - `torso_gadgets_selftest` 219 checks (was 191). TORSO-GADGETS "After bout 103".
+### The arrow locks in between the fingers
+
+- **The nocked arrow locks onto its line** (the owner after bout 103: "lock it in and pull it
+  through motion controls ... Tip of the arrow should sit between top 2 fingers on the
+  opposite hand. Arrow straight with some pivot. Aim from arrow head so pivot counts as
+  well"). At the nock the arrow leaves the game's grip in the right hand and swings in 0.25
+  s, eased, onto a straight line from the right index knuckle (the nock) through the rest
+  between the left index and middle fingers, halfway along their first bones. It may pivot
+  there at most 12 degrees off the bow's own line, the last quarter eased; further out it
+  stays at the limit and the nock is shown where the hand is along that line.
+- **The draw plays as far as the hand pulls**: the string's middle eases onto the nock and
+  follows it, and the bow's own skeleton goes from its pose at rest to its pose at the
+  game's full draw as far as the string is pulled (the game's draw itself is only RT, held
+  past 28 cm as before). After a shot the string goes back in 40 ms, after a let-down in
+  150 ms.
+- **The aim is the arrow's line**, so the draw hand counts as well as the bow hand, and the
+  arrow is launched from the rest along it.
+- Which way the arrow (joint 637) and the bow's line (joint 639) point in their joints is
+  learned from the game's own pose during the first draw of a session (the arrow lies from
+  the right hand to the bow then); until then the arrow is not laid and the pivot is free.
+- `vr_bow.txt`'s 7th number 3 is all this, and the new default (2 is the old knuckles'
+  line); `bow_grips.txt`'s 9th number is the pivot in degrees (0 keeps the arrow on the
+  bow's line, 90 lets it go anywhere). Not yet tried in the headset.
+- `arrow_nock_selftest` (new, 115 checks): the rest, the pivot, the aim, the arrow laid, the
+  lock-in, the draw's range with no jump at the nock or the loose, the learned axes and the
+  bow's bend. `vr_bow_selftest` 94, `bow_grips_selftest` 113.
 
 ### Archers one after another
 

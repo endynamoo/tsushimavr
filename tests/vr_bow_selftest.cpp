@@ -221,15 +221,17 @@ void TestConfig() {
     Check("parse: out of range keeps defaults", kept.mode == 1 &&
                                                     Near(kept.aimDistance, 2000.0f, 1e-3f) &&
                                                     Near(kept.fullStick, 12.0f, 1e-3f));
-    Check("parse: the knuckle line and no reticle by default",
-          plain.line == 2 && plain.reticle == 2 && plain.grips);
+    Check("parse: the arrow locked in at the nock and no reticle by default",
+          plain.line == 3 && plain.reticle == 2 && plain.grips);
     const float eight[8] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
     const vrbow::Config lines = vrbow::Parse(true, eight, 8);
     Check("parse: 7th and 8th numbers", lines.line == 0 && lines.reticle == 1);
-    const float badEight[8] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 3.0f, -1.0f};
+    const float knuckles[7] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 2.0f};
+    Check("parse: the old knuckles' line is 2", vrbow::Parse(true, knuckles, 7).line == 2);
+    const float badEight[8] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 4.0f, -1.0f};
     const vrbow::Config badLines = vrbow::Parse(true, badEight, 8);
     Check("parse: 7th and 8th out of range keep defaults",
-          badLines.line == 2 && badLines.reticle == 2);
+          badLines.line == 3 && badLines.reticle == 2);
     {
         const float origin[3] = {0.0f, 0.0f, 0.0f}, dir[3] = {1.0f, 0.0f, 0.0f};
         const float point[3] = {5.0f, 3.0f, 4.0f};

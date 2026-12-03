@@ -491,6 +491,14 @@ void TestConfig() {
     const grips::Config none = grips::Parse(off, 4);
     Check("parse: no quiver, string off", none.quiver == grips::Quiver::None &&
                                               none.stringJoint == -1);
+    Check("parse: the arrow pivots 12 degrees by default", Near(plain.pivot, 12.0f, 1e-4f));
+    const float nine[9] = {0.0f, 45.0f, 25.0f, 0.0f, 70.0f, 1.0f, 0.0f, 1.0f, 20.0f};
+    Check("parse: 9th number, the pivot", Near(grips::Parse(nine, 9).pivot, 20.0f, 1e-4f));
+    const float locked[9] = {0.0f, 45.0f, 25.0f, 0.0f, 70.0f, 1.0f, 0.0f, 1.0f, 0.0f};
+    Check("parse: a pivot of 0 keeps the arrow on the bow's line",
+          grips::Parse(locked, 9).pivot == 0.0f);
+    const float wide[9] = {0.0f, 45.0f, 25.0f, 0.0f, 70.0f, 1.0f, 0.0f, 1.0f, 120.0f};
+    Check("parse: a pivot past 90 keeps the default", Near(grips::Parse(wide, 9).pivot, 12.0f, 1e-4f));
     const float bowNumbers[6] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 0.0f};
     Check("vr_bow.txt: grips by default", tsv::vrbow::Parse(true, bowNumbers, 5).grips);
     Check("vr_bow.txt: 6th number 0 is the triggers",

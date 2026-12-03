@@ -9,9 +9,12 @@
 //                  anywhere puts it away (LT up), as the right grip keeps the sword
 //   an arrow       the right grip at the quiver (the game's quiver at his right hip, or
 //                  behind the right shoulder) takes an arrow into the right hand
-//   nock           the arrow hand within 20 cm of the bow hand: a tick in the right hand
+//   nock           the arrow hand within 20 cm of the bow hand: a tick in the right hand. The
+//                  arrow then locks onto its line, between the left index and middle fingers
+//                  (ArrowNock.h, with vr_bow.txt's 7th number 3)
 //   draw           pull back: past 28 cm the mod holds RT (the game's draw), 60 cm is full;
-//                  the string's middle follows the right hand (StringFinder, PullString)
+//                  the string's middle follows the right hand (StringFinder, PullString), and
+//                  the bow bends as far as it is pulled (arrownock::BowBend)
 //   loose          let go of the right grip: past 28 cm the mod lets go of RT and the game
 //                  shoots (RT is held for at least 0.18 s); before that, the arrow is let
 //                  down and no shot is made
@@ -64,12 +67,17 @@ struct Config {
     // bow and an arrow, and the game puts the sword away as it does for its LT; false they
     // take nothing until the sword is put away (bout 22's build).
     bool withSword = true;
+    // How far the nocked arrow may turn about its rest, off the bow's line (9th number,
+    // degrees; ArrowNock.h, with vr_bow.txt's 7th number 3). 12 lets the draw hand move about
+    // 13 cm to the side at a 60 cm draw, the spread from the chin to the ear, before the
+    // arrow stops turning; 0 keeps it on the bow's line, 90 lets it go anywhere.
+    float pivot = 12.0f;
 };
 
 // bow_grips.txt: "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm>
 // <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1> <player's LT
-// 0 kept / 1 passes> <with the sword 1 takes / 0 not>", all optional. Out-of-range numbers
-// keep the default.
+// 0 kept / 1 passes> <with the sword 1 takes / 0 not> <pivot degrees 0-90>", all optional.
+// Out-of-range numbers keep the default.
 inline Config Parse(const float* numbers, int count) {
     Config config;
     if (count > 0 && numbers[0] >= 0.0f && numbers[0] <= 2.0f) {
@@ -95,6 +103,9 @@ inline Config Parse(const float* numbers, int count) {
     }
     if (count > 7) {
         config.withSword = numbers[7] != 0.0f;
+    }
+    if (count > 8 && numbers[8] >= 0.0f && numbers[8] <= 90.0f) {
+        config.pivot = numbers[8];
     }
     return config;
 }

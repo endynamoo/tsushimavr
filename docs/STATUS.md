@@ -144,8 +144,9 @@ runtimes are untested):
 - It can be hard to start sliding the blade in. In a sideways pull with the scabbard
   held, Jin's right hand can be far from yours until the blade is free.
 - **The VR bow is unfinished** (`vr_bow.txt`, `infinite_arrows.txt`): the left grip takes the
-  bow from Jin's back, the right grip an arrow from the quiver, the string follows the
-  hand and letting go shoots along the index knuckles. Not yet right in the headset.
+  bow from Jin's back, the right grip an arrow from the quiver, the arrow locks in at the
+  nock between the left index and middle fingers and pivots a little, the string and the
+  bow follow the pull, and letting go shoots along the arrow. Not yet right in the headset.
 - **The gadgets are unfinished** (`torso_gadgets.txt`): the healing gourd on the belt
   (held at the mouth) and a kunai on the chest strap (thrown) press the game's own heal
   and throw. Bombs and the rest are not done.

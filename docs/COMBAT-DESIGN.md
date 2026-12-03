@@ -479,6 +479,90 @@ Steps for the next test (expected lines):
    knuckle. `STILL ATTACHED` or `not moved` means the start could not be moved.
 7. Send the log and a clip.
 
+### The arrow locked in (after bout 103, `vr_bow.txt`'s 7th number 3)
+
+The owner: "Arrow needs an animation like we did for the sheathe, we lock it in and pull it
+through motion controls and a animation plays to represent the range. Tip of the arrow
+should sit between top 2 fingers on the opposite hand. Arrow straight with some pivot. Aim
+from arrow head so pivot counts as well." Built as the sword's sheathe is
+(`src/game/ArrowNock.h`, `NockArrow` and `BendBow` in `CameraProbe.cpp`):
+
+- **Lock-in.** At the nock (the hands within 20 cm, as before) the arrow on joint 637 leaves
+  the game's grip in the right hand and swings onto its line in 0.25 s, eased at both ends,
+  as the blade lines up with the scabbard's mouth. The string's middle eases onto the nock
+  in the same time, so neither jumps.
+- **The line.** From the nock (the right index knuckle, as the knuckles' line had it)
+  through the rest: between the left index and middle fingers, halfway along their first
+  bones, read after the fingers are posed. The arrow (its joint turned the short way, its
+  roll kept) lies on it with the point the hand holds at the nock, so it passes between
+  those two fingers and its head is ahead of them.
+- **The pivot.** The line may turn about the rest away from the bow's own line by at most
+  12 degrees (`bow_grips.txt`'s 9th number), and the last quarter of that is eased, so the
+  aim has no corner. 12 lets the draw hand move about 13 cm to the side at a 60 cm draw, the
+  spread from anchoring at the chin to the ear, which is about as far as a real arrow turns
+  on the hand before it leaves it. Past that, the arrow stays at the limit, the bow hand
+  alone turns it, and the nock is shown where the hand is along the limited line.
+- **The pull.** The game's draw is RT and only knows drawn or not, so the range is shown
+  by what follows the hand: the string's middle on the nock, the arrow sliding back with
+  it, and the bow's own skeleton, which goes from its pose at rest to its pose at the
+  game's full draw as far as the string is pulled of the game's own full draw (eased at
+  both ends). Both poses are taken from the game's own pose: at rest after 0.8 s without a
+  draw, and the most drawn image of a draw. Joints that the game's draw moves at least 80%
+  as far as the string's middle (the string's other half) go with the nock. After a shot
+  the string goes back in 40 ms, after a let-down in 150 ms. RT and the tension in the hands
+  are as before (28 and 60 cm between the controllers).
+- **The aim** is the arrow's line, smoothed as before, so the pivot counts; the arrow is
+  launched from the rest along it (the 7th number 2's move of its start, from the rest).
+- **Learned, not known.** Which way the arrow points in joint 637, and the bow's line in
+  joint 639, are not in the game's files we know. Both are learned from the game's own pose
+  while it draws (RT down 0.3 s, its right hand's arrow at least 35 cm from the bow): the
+  arrow lies from the right hand to the bow then. After 20 such images each is the nearest
+  of its joint's axes, if within 15 degrees, or the average. So the first draw of a session
+  teaches them: until then the arrow is not laid and the pivot is free. The same draw shows
+  the bow's full draw, so the bow bends from the second draw on.
+
+Not known: whether the arrow (type 25 on 637) and the bow's line are along an axis of their
+joints; whether the bow's skeleton bends its limbs in the game's draw or only moves the
+string; whether the bow's line as the game holds it is where the player holds the draw (the
+log says how far off, as a pitch and a heading); whether 12 degrees feels like "some pivot".
+
+Steps for the next test (expected lines):
+
+1. Start: `bow: vr_bow.txt ON: ..., the arrow's line LOCKED IN at the nock: ...` and
+   `bow: grips: ..., the nocked arrow pivots at most 12 deg off the bow's line (...)`.
+2. **The first draw** (it teaches): take the bow and an arrow, nock, draw past 28 cm and hold
+   a second, loose. Expect `bow: the arrow locks in: it rests between the left index and
+   middle fingers, N cm from the nock; the bow's line is not known yet (the game's first draw
+   teaches it): it pivots freely`, then while held `bow: learned from the game's own draw (20
+   images): the arrow points along its joint's +X (the game's line A deg off it), the bow's
+   line along its joint's +X (B deg off): ...` (the axes may be others) and, after the loose,
+   `bow: the game's full draw learned: it moves the string's middle (joint K) D cm; each
+   joint (cm): ...`. A and B under 10 are good; `no axis within 15 deg` means the average is
+   used: send the log.
+3. **The second draw.** Nock slowly: the arrow should swing from the right hand's grip onto
+   the line between the left index and middle fingers in a quarter of a second, and the
+   string onto the right hand. `bow: the arrow is on its line: the hand's line N deg off the
+   bow's (U up, L left), the arrow M deg off it (limit 12)`. Say whether the arrow passes
+   between the two fingers and looks straight from hand to hand.
+4. **The pull.** Draw slowly to full and back a little, twice. Twice a second: `bow: arrow:
+   drawn N cm along its line, ...` and `bow: the string (joint K, found) on the nock: pulled
+   N cm (at most 70) of the game's full draw's D, the bow P% bent, on the nock 100%`. Say
+   whether the bow bends with the hand and whether anything jumps at the nock, at RT down
+   (28 cm) or at the loose.
+5. **The pivot.** At full draw, move the right hand slowly 15 cm to the side and back, then
+   up and down. The arrow should turn about the fingers and stop turning at about 13 cm;
+   past that `LIMITED` in the lines. Then keep the right hand still and turn the bow hand:
+   the arrow should follow it. Say whether the limit feels too tight or too loose (write
+   `0 45 25 0 70 1 0 1 20` in `bow_grips.txt` for 20 degrees, or 90 for no limit).
+6. **The aim.** Shoot at a mark 15 to 30 m away three times, once with the draw hand at the
+   chin, once at the ear, once with the hand far to the side. At each loose: `bow: at the
+   loose the arrow's line ... ran from the right index knuckle through the rest between the
+   left index and middle fingers, N cm along it; the hand's line A deg off the bow's and the
+   arrow B (limit 12)`, then the `ARROW ... launched along the knuckles` lines as before, now
+   from the rest. Say where each landed against where the arrow pointed.
+7. To compare with the old line, write `1 20 12 0 1 1 2 2` in `vr_bow.txt`.
+8. Send the log and a clip.
+
 ## 5. Ghost tools and traversal
 
 Taking the tools and the healing gourd from places on Jin's body with the grips, and

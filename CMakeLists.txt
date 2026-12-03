@@ -786,6 +786,19 @@ set_target_properties(bow_grips_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the nocked arrow: the rest between the fingers, the pivot and its limit,
+# the arrow laid on its line, the aim from it, the lock-in, the draw's range and the bow posed
+# by the hand (header only). Run:
+#   build\bin\arrow_nock_selftest.exe
+add_executable(arrow_nock_selftest tests/arrow_nock_selftest.cpp)
+target_include_directories(arrow_nock_selftest PRIVATE src)
+target_compile_options(arrow_nock_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(arrow_nock_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
 #   buildin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)

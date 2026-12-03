@@ -1,0 +1,568 @@
+// Offline checks for the nocked arrow (src/game/ArrowNock.h): the rest between the fingers,
+// the pivot and its limit, the arrow laid on its line, the aim from that line, the lock-in and
+// the draw's range (eased, rising with the pull, with no jump at the nock or the loose), the
+// axes learned from the game's draw, and the bow posed by the hand.
+//
+//   build\bin\arrow_nock_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "game/ArrowNock.h"
+#include "game/VrBow.h"
+
+namespace nock = tsv::arrownock;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+
+constexpr float kDeg = nock::kDegree;
+
+float Angle(const float a[3], const float b[3]) {
+    return tsv::vrbow::AngleBetween(a, b);
+}
+
+// A rigid joint turned `angle` about +Z, at `place`.
+void TurnedZ(float angle, const float place[3], float out[16]) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    const float m[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, place[0], place[1], place[2], 1};
+    std::memcpy(out, m, sizeof(m));
+}
+
+// The same, then turned `tilt` about its own new X.
+void Turned(float angle, float tilt, const float place[3], float out[16]) {
+    TurnedZ(angle, place, out);
+    const float x[3] = {out[0], out[1], out[2]};
+    for (int row = 1; row < 3; ++row) {
+        float turned[3];
+        nock::Rotate(x, tilt, out + row * 4, turned);
+        std::memcpy(out + row * 4, turned, sizeof(turned));
+    }
+}
+
+void TestRestPoint() {
+    // A fist round a grip: the index finger above the middle one, 2 cm apart.
+    const float index[2][3] = {{10.0f, 0.0f, 3.0f}, {13.0f, -1.0f, 1.0f}};
+    const float middle[2][3] = {{10.0f, 0.0f, 1.0f}, {13.0f, -1.0f, -1.0f}};
+    float rest[3];
+    Check("rest: made", nock::RestPoint(index, middle, rest));
+    Check("rest: halfway along the first bones, between the fingers",
+          Near(rest[0], 11.5f, 1e-4f) && Near(rest[1], -0.5f, 1e-4f) && Near(rest[2], 1.0f, 1e-4f));
+    // As far from each finger's first bone.
+    const float toIndex[3] = {rest[0] - 11.5f, rest[1] + 0.5f, rest[2] - 2.0f};
+    const float toMiddle[3] = {rest[0] - 11.5f, rest[1] + 0.5f, rest[2] - 0.0f};
+    Check("rest: as far from both fingers",
+          Near(nock::Length(toIndex), nock::Length(toMiddle), 1e-4f));
+    const float longBone[2][3] = {{10.0f, 0.0f, 3.0f}, {22.0f, 0.0f, 3.0f}};
+    Check("rest: a 12 cm bone is not a finger", !nock::RestPoint(longBone, middle, rest));
+    const float apart[2][3] = {{10.0f, 0.0f, 11.0f}, {13.0f, -1.0f, 9.0f}};
+    Check("rest: fingers 10 cm apart are not a hand's", !nock::RestPoint(apart, middle, rest));
+    float broken[2][3] = {{10.0f, 0.0f, 3.0f}, {13.0f, -1.0f, 1.0f}};
+    broken[1][2] = std::nanf("");
+    Check("rest: not a number", !nock::RestPoint(broken, middle, rest));
+}
+
+void TestSoftLimit() {
+    const float limit = 12.0f * kDeg;
+    Check("limit: the same below 3/4", Near(nock::SoftLimit(8.0f * kDeg, limit), 8.0f * kDeg, 1e-6f));
+    Check("limit: the limit past 5/4", Near(nock::SoftLimit(40.0f * kDeg, limit), limit, 1e-6f));
+    Check("limit: 0 keeps it on the bow's line", nock::SoftLimit(10.0f * kDeg, 0.0f) == 0.0f);
+    Check("limit: not a number is 0", nock::SoftLimit(std::nanf(""), limit) == 0.0f);
+    bool rising = true, under = true, smooth = true;
+    float was = 0.0f, slopeWas = 1.0f;
+    const float step = 0.01f * kDeg;
+    for (float a = step; a < 30.0f * kDeg; a += step) {
+        const float now = nock::SoftLimit(a, limit);
+        const float slope = (now - was) / step;
+        rising = rising && now >= was - 1e-7f;
+        under = under && now <= limit + 1e-6f;
+        smooth = smooth && std::fabs(slope - slopeWas) < 0.02f;  // no corner
+        was = now;
+        slopeWas = slope;
+    }
+    Check("limit: rises with the angle", rising);
+    Check("limit: never past the limit", under);
+    Check("limit: no corner", smooth);
+}
+
+void TestPivot() {
+    const float rest[3] = {0.0f, 0.0f, 0.0f};
+    const float bow[3] = {1.0f, 0.0f, 0.0f};
+    const float limit = 12.0f * kDeg;
+    nock::Line line;
+    {
+        const float hand[3] = {-60.0f, 0.0f, 0.0f};
+        Check("pivot: made", nock::Pivot(rest, hand, bow, limit, &line));
+        Check("pivot: along the bow", Near(line.dir[0], 1.0f, 1e-5f) && line.onBow &&
+                                          Near(line.depth, 60.0f, 1e-3f) && line.pivot == 0.0f);
+        Check("pivot: the nock at the hand", Near(line.nock[0], -60.0f, 1e-3f) &&
+                                                 Near(line.nock[1], 0.0f, 1e-4f));
+    }
+    {
+        // 6 cm to the side at 60: 5.7 degrees, free.
+        const float hand[3] = {-60.0f, 6.0f, 0.0f};
+        nock::Pivot(rest, hand, bow, limit, &line);
+        float own[3] = {60.0f, -6.0f, 0.0f};
+        nock::Normalize(own);
+        Check("pivot: free within the limit", Angle(line.dir, own) < 1e-3f && !line.limited);
+        Check("pivot: free, the nock at the hand",
+              Near(line.nock[0], -60.0f, 1e-3f) && Near(line.nock[1], 6.0f, 1e-3f));
+        Check("pivot: free, the angle", Near(line.off / kDeg, 5.71f, 0.01f) &&
+                                            Near(line.pivot, line.off, 1e-6f));
+    }
+    {
+        // 30 cm to the side at 60: 26.6 degrees, held at 12.
+        const float hand[3] = {-60.0f, 30.0f, 0.0f};
+        nock::Pivot(rest, hand, bow, limit, &line);
+        Check("pivot: limited", line.limited && Near(Angle(line.dir, bow) / kDeg, 12.0f, 0.01f));
+        Check("pivot: toward the hand's side, in its plane",
+              line.dir[1] < 0.0f && Near(line.dir[2], 0.0f, 1e-5f));
+        // The nock is where the hand is along the limited line.
+        const float fromHand[3] = {hand[0] - line.nock[0], hand[1] - line.nock[1],
+                                   hand[2] - line.nock[2]};
+        Check("pivot: the nock is the hand's place on the line",
+              Near(nock::Dot(fromHand, line.dir), 0.0f, 1e-3f));
+        const float fromRest[3] = {line.nock[0] - rest[0], line.nock[1] - rest[1],
+                                   line.nock[2] - rest[2]};
+        float across[3];
+        nock::Cross(fromRest, line.dir, across);
+        Check("pivot: the nock is on the line", nock::Length(across) < 1e-3f);
+        Check("pivot: drawn along the line", line.depth > 60.0f && line.depth < 67.1f);
+    }
+    {
+        const float hand[3] = {-60.0f, 30.0f, 0.0f};
+        nock::Pivot(rest, hand, bow, 0.0f, &line);
+        Check("pivot: a limit of 0 keeps it on the bow", Angle(line.dir, bow) < 1e-4f);
+        nock::Pivot(rest, hand, nullptr, limit, &line);
+        float own[3] = {60.0f, -30.0f, 0.0f};
+        nock::Normalize(own);
+        Check("pivot: no bow's line: the hand's", Angle(line.dir, own) < 1e-4f && !line.onBow);
+        // The same as the old knuckles' line.
+        float old[3];
+        Check("pivot: no bow's line is the knuckles' line",
+              tsv::vrbow::ArrowLine(rest, hand, old) && Angle(old, line.dir) < 1e-4f);
+    }
+    {
+        const float close[3] = {-2.0f, 1.0f, 0.0f};
+        Check("pivot: a hand on the rest lies on the bow's line",
+              nock::Pivot(rest, close, bow, limit, &line) && line.shortLine &&
+                  Angle(line.dir, bow) < 1e-5f);
+        Check("pivot: a hand on the rest and no bow's line: none",
+              !nock::Pivot(rest, close, nullptr, limit, &line));
+        const float ahead[3] = {60.0f, 0.0f, 0.0f};
+        Check("pivot: a hand in front of the bow: the bow's line",
+              nock::Pivot(rest, ahead, bow, limit, &line) && Angle(line.dir, bow) < 1e-5f &&
+                  line.depth < 0.0f);
+        const float wild[3] = {std::nanf(""), 0.0f, 0.0f};
+        Check("pivot: not a number", !nock::Pivot(rest, wild, bow, limit, &line));
+    }
+    // The hand swept across: the arrow turns without a jump, and never past the limit.
+    {
+        bool small = true, under = true, rising = true;
+        float lastDir[3] = {}, lastPivot = 0.0f;
+        bool first = true;
+        for (float y = 0.0f; y <= 40.0f; y += 0.1f) {
+            const float hand[3] = {-60.0f, y, 5.0f};
+            nock::Pivot(rest, hand, bow, limit, &line);
+            if (!first) {
+                small = small && Angle(line.dir, lastDir) < 0.15f * kDeg;
+                rising = rising && line.pivot >= lastPivot - 1e-6f;
+            }
+            under = under && line.pivot <= limit + 1e-5f;
+            std::memcpy(lastDir, line.dir, sizeof(lastDir));
+            lastPivot = line.pivot;
+            first = false;
+        }
+        Check("pivot: swept, no jump", small);
+        Check("pivot: swept, never past the limit", under);
+        Check("pivot: swept, turns further the further the hand goes", rising);
+    }
+}
+
+void TestAim() {
+    // The aim is the arrow's line: the draw hand counts within the limit, and past it only
+    // the bow does.
+    const float rest[3] = {0.0f, 0.0f, 150.0f};
+    const float bow[3] = {1.0f, 0.0f, 0.0f};
+    const float limit = 12.0f * kDeg;
+    nock::Line line;
+    float heading = 0.0f, pitch = 0.0f;
+    const float straight[3] = {-60.0f, 0.0f, 150.0f};
+    nock::Pivot(rest, straight, bow, limit, &line);
+    tsv::vrbow::Angles(line.dir, &heading, &pitch);
+    Check("aim: straight", Near(heading, 0.0f, 1e-5f) && Near(pitch, 0.0f, 1e-5f));
+    // The draw hand 5 cm left: the arrow and the aim turn right by atan(5/60).
+    const float left[3] = {-60.0f, 5.0f, 150.0f};
+    nock::Pivot(rest, left, bow, limit, &line);
+    tsv::vrbow::Angles(line.dir, &heading, &pitch);
+    Check("aim: the pivot counts", Near(heading, -std::atan(5.0f / 60.0f), 1e-4f));
+    // The draw hand 6 cm low: the aim rises.
+    const float low[3] = {-60.0f, 0.0f, 144.0f};
+    nock::Pivot(rest, low, bow, limit, &line);
+    tsv::vrbow::Angles(line.dir, &heading, &pitch);
+    Check("aim: a low hand aims high", Near(pitch, std::atan(6.0f / 60.0f), 1e-4f));
+    // Far to the side: held at the limit; then only the bow turns it.
+    const float far[3] = {-60.0f, 40.0f, 150.0f};
+    nock::Pivot(rest, far, bow, limit, &line);
+    tsv::vrbow::Angles(line.dir, &heading, &pitch);
+    Check("aim: past the limit, the limit", Near(heading, -limit, 1e-4f));
+    float turned[3] = {std::cos(5.0f * kDeg), std::sin(5.0f * kDeg), 0.0f};
+    nock::Pivot(rest, far, turned, limit, &line);
+    float heading2 = 0.0f;
+    tsv::vrbow::Angles(line.dir, &heading2, &pitch);
+    Check("aim: past the limit, the bow hand turns it", Near(heading2 - heading, 5.0f * kDeg, 1e-4f));
+    // The launch keeps the game's speed along the arrow's line.
+    const float game[3] = {5000.0f, 1000.0f, 800.0f};
+    float velocity[3];
+    Check("aim: launched along the line", tsv::vrbow::LaunchVelocity(game, line.dir, velocity) &&
+                                              Angle(velocity, line.dir) < 1e-3f);
+}
+
+void TestAxisFinder() {
+    // The arrow along its joint's +Y, in a joint turned 30 degrees about Z and tilted 20: the
+    // samples are the line from the hand to the bow, up to 6 degrees off the arrow.
+    const float place[3] = {-40.0f, -10.0f, 140.0f};
+    float joint[16];
+    Turned(30.0f * kDeg, 20.0f * kDeg, place, joint);
+    const float local[3] = {0.0f, 1.0f, 0.0f};
+    float truth[3];
+    nock::FromJoint(joint, local, truth);
+    nock::AxisFinder finder;
+    for (int i = 0; i < nock::AxisFinder::kSamples - 1; ++i) {
+        float sample[3];
+        const float across[3] = {joint[0], joint[1], joint[2]};
+        nock::Rotate(across, (static_cast<float>(i % 5) - 2.0f) * 3.0f * kDeg, truth, sample);
+        Check("axes: a sample is taken", finder.Add(joint, sample));
+    }
+    float axis[3], off = 0.0f;
+    bool snapped = false;
+    Check("axes: not known before the samples", !finder.Known());
+    float last[3];
+    const float up[3] = {joint[8], joint[9], joint[10]};
+    nock::Rotate(up, 4.0f * kDeg, truth, last);
+    finder.Add(joint, last);
+    Check("axes: known", finder.Axis(axis, &off, &snapped));
+    Check("axes: snapped to +Y", snapped && axis[1] == 1.0f && axis[0] == 0.0f && axis[2] == 0.0f);
+    Check("axes: the samples' average was near it", off < 6.0f * kDeg);
+    // 25 degrees between two axes: not snapped, the average.
+    nock::AxisFinder between;
+    float skew[3];
+    const float z[3] = {joint[8], joint[9], joint[10]};
+    nock::Rotate(z, 25.0f * kDeg, truth, skew);
+    for (int i = 0; i < nock::AxisFinder::kSamples; ++i) {
+        between.Add(joint, skew);
+    }
+    Check("axes: far from an axis, the average",
+          between.Axis(axis, &off, &snapped) && !snapped && Near(off / kDeg, 25.0f, 0.1f));
+    float back[3];
+    nock::FromJoint(joint, axis, back);
+    Check("axes: the average is the samples' line", Angle(back, skew) < 0.01f * kDeg);
+    float squashed[16];
+    std::memcpy(squashed, joint, sizeof(squashed));
+    squashed[0] *= 1.5f;
+    Check("axes: a scaled joint is not used", !between.Add(squashed, skew));
+}
+
+void TestLayArrow() {
+    // The arrow as the game holds it: along its joint's +X, the joint turned 25 degrees
+    // about Z and tilted, in the right hand at (-55, -3, 148).
+    const float place[3] = {-55.0f, -3.0f, 148.0f};
+    float held[16];
+    Turned(25.0f * kDeg, 15.0f * kDeg, place, held);
+    const float axis[3] = {1.0f, 0.0f, 0.0f};
+    const float hand[3] = {-52.0f, -2.0f, 149.0f};  // the right index knuckle
+    const float rest[3] = {0.0f, 0.0f, 150.0f};
+    const float bow[3] = {1.0f, 0.0f, 0.0f};
+    nock::Line line;
+    nock::Pivot(rest, hand, bow, 12.0f * kDeg, &line);
+    float laid[16];
+    Check("lay: made", nock::LayArrow(held, axis, hand, line, laid));
+    Check("lay: still rigid", tsv::nativesword::Rigid(laid));
+    float along[3];
+    nock::FromJoint(laid, axis, along);
+    Check("lay: along the line", Angle(along, line.dir) < 1e-3f);
+    // The arrow's own line passes through the rest and the nock.
+    for (const float* point : {rest, static_cast<const float*>(line.nock)}) {
+        const float to[3] = {point[0] - laid[12], point[1] - laid[13], point[2] - laid[14]};
+        float across[3];
+        nock::Cross(to, along, across);
+        Check("lay: through the rest and the nock", nock::Length(across) < 1e-2f);
+    }
+    // Turned the short way: the line across both directions is not turned.
+    float a[3], hinge[3];
+    nock::FromJoint(held, axis, a);
+    nock::Cross(a, line.dir, hinge);
+    nock::Normalize(hinge);
+    float heldLocal[3], laidLocal[3];
+    nock::IntoJoint(held, hinge, heldLocal);
+    nock::IntoJoint(laid, hinge, laidLocal);
+    Check("lay: turned the short way", Near(heldLocal[0], laidLocal[0], 1e-3f) &&
+                                           Near(heldLocal[1], laidLocal[1], 1e-3f) &&
+                                           Near(heldLocal[2], laidLocal[2], 1e-3f));
+    // The lock-in eases from the hand's grip to the line.
+    float mixed[16];
+    Check("lay: blended from the grip", tsv::nativedraw::Blend(held, laid, 0.0f, mixed) &&
+                                            Near(mixed[12], held[12], 1e-4f) &&
+                                            Near(mixed[0], held[0], 1e-4f));
+    tsv::nativedraw::Blend(held, laid, 1.0f, mixed);
+    Check("lay: blended onto the line", Near(mixed[12], laid[12], 1e-3f) &&
+                                            Near(mixed[0], laid[0], 1e-3f));
+    // Held the wrong way round, exactly: half a turn, still along the line.
+    const float behind[3] = {-60.0f, 0.0f, 150.0f};
+    nock::Line straight;
+    nock::Pivot(rest, behind, bow, 12.0f * kDeg, &straight);
+    float backward[16];
+    TurnedZ(180.0f * kDeg, place, backward);
+    Check("lay: half a turn", nock::LayArrow(backward, axis, behind, straight, laid) &&
+                                  tsv::nativesword::Rigid(laid));
+    nock::FromJoint(laid, axis, along);
+    Check("lay: half a turn, along the line", Angle(along, straight.dir) < 1e-3f);
+    float squashed[16];
+    std::memcpy(squashed, held, sizeof(squashed));
+    squashed[5] *= 2.0f;
+    Check("lay: a scaled joint is left alone", !nock::LayArrow(squashed, axis, hand, line, laid));
+}
+
+void TestLock() {
+    nock::Lock lock;
+    const float dt = 1.0f / 90.0f;
+    float was = lock.Update(true, true, dt);
+    Check("lock: no jump at the nock", was > 0.0f && was < 0.01f);
+    bool rising = true, gentle = true;
+    int frames = 1;
+    while (!lock.on() && frames < 100) {
+        const float now = lock.Update(true, true, dt);
+        rising = rising && now >= was;
+        gentle = gentle && now - was < 0.08f;
+        was = now;
+        ++frames;
+    }
+    Check("lock: rises", rising);
+    Check("lock: gently", gentle);
+    Check("lock: on in 0.25 s", lock.on() && frames >= 22 && frames <= 24 && was == 1.0f);
+    // Unnocked with the arrow still in the hand: eased off.
+    float off = lock.Update(false, true, dt);
+    Check("lock: eases off", off < 1.0f && off > 0.98f);
+    for (int i = 0; i < 30; ++i) {
+        off = lock.Update(false, true, dt);
+    }
+    Check("lock: off in 0.2 s", off == 0.0f);
+    // Shot or let down: the arrow left the hand, so nothing swings.
+    for (int i = 0; i < 30; ++i) {
+        lock.Update(true, true, dt);
+    }
+    Check("lock: an arrow that left is off at once", lock.Update(true, false, dt) == 0.0f);
+    lock.Update(true, true, dt);
+    const float kept = lock.share();
+    Check("lock: a pause changes nothing", lock.Update(true, true, 2.0f) == kept &&
+                                               lock.Update(true, true, std::nanf("")) == kept);
+}
+
+void TestFollow() {
+    nock::Follow follow;
+    Check("follow: at once with no time", follow.Update(1.0f, 0.011f, 0.0f) == 1.0f);
+    const float dt = 1.0f / 90.0f;
+    float was = 1.0f;
+    bool falling = true;
+    int frames = 0;
+    while (was > 0.0f && frames < 200) {
+        const float now = follow.Update(0.0f, dt, nock::kLooseTime);
+        falling = falling && now < was;
+        was = now;
+        ++frames;
+    }
+    Check("follow: a shot's string goes back", falling && was == 0.0f && frames < 40);
+    Check("follow: not in one image", frames > 3);
+    nock::Follow slow;
+    slow.Update(1.0f, dt, 0.0f);
+    int slowFrames = 0;
+    while (slow.value() > 0.0f && slowFrames < 400) {
+        slow.Update(0.0f, dt, nock::kLetDownTime);
+        ++slowFrames;
+    }
+    Check("follow: a let-down is slower than a shot", slowFrames > frames && slow.value() == 0.0f);
+    Check("follow: a pause goes to the goal", follow.Update(0.7f, 3.0f, 0.1f) == 0.7f);
+    Check("follow: not a number is ignored", follow.Update(std::nanf(""), dt, 0.1f) == 0.7f);
+}
+
+void TestDrawShare() {
+    const float full = 40.0f;
+    Check("share: none", nock::DrawShare(0.0f, full) == 0.0f);
+    Check("share: full", nock::DrawShare(full, full) == 1.0f);
+    Check("share: past full", nock::DrawShare(70.0f, full) == 1.0f);
+    Check("share: half", Near(nock::DrawShare(20.0f, full), 0.5f, 1e-6f));
+    Check("share: no full draw known", nock::DrawShare(20.0f, 0.0f) == 0.0f);
+    bool rising = true, gentle = true;
+    float was = 0.0f;
+    for (float pull = 0.5f; pull <= 50.0f; pull += 0.5f) {
+        const float now = nock::DrawShare(pull, full);
+        rising = rising && now >= was;
+        gentle = gentle && now - was <= 0.02f;  // 1.5 / 40 * 0.5 at most
+        was = now;
+    }
+    Check("share: rises with the pull", rising);
+    Check("share: no jump", gentle);
+    Check("share: eased at the start", nock::DrawShare(1.0f, full) < 1.0f / full);
+}
+
+// A bow of 5 joints: the grip, the two limb tips, and the string's middle in two halves at
+// (-20, 0, 0) from the grip, as bout 22's bow had them.
+void BowPose(float draw, float out[5 * 16]) {
+    const float places[5][3] = {{0.0f, 0.0f, 0.0f},
+                                {-8.0f * draw, 0.0f, 70.0f - 4.0f * draw},
+                                {-8.0f * draw, 0.0f, -70.0f + 4.0f * draw},
+                                {-20.0f - 40.0f * draw, 0.0f, 0.2f},
+                                {-20.0f - 40.0f * draw, 0.0f, -0.2f}};
+    for (int j = 0; j < 5; ++j) {
+        float m[16];
+        TurnedZ(0.0f, places[j], m);
+        if (j == 1 || j == 2) {  // the limbs bend
+            const float y[3] = {0.0f, 1.0f, 0.0f};
+            for (int row = 0; row < 3; ++row) {
+                float turned[3];
+                nock::Rotate(y, (j == 1 ? -0.3f : 0.3f) * draw, m + row * 4, turned);
+                std::memcpy(m + row * 4, turned, sizeof(turned));
+            }
+        }
+        std::memcpy(out + j * 16, m, sizeof(m));
+    }
+}
+
+void TestBowBend() {
+    nock::BowBend bend;
+    float pose[5 * 16];
+    BowPose(0.0f, pose);
+    uint64_t now = 1000;
+    bend.Update(pose, 5, true, now);  // drawn before any rest is known: nothing
+    Check("bend: nothing without a rest", !bend.Ready());
+    for (int i = 0; i < 100; ++i) {
+        now += 11;
+        bend.Update(pose, 5, false, now);
+    }
+    Check("bend: not drawn yet", !bend.Ready());
+    // The game's draw: from rest to full over 0.5 s, then held.
+    for (int i = 0; i <= 60; ++i) {
+        now += 11;
+        BowPose(std::fmin(1.0f, i / 45.0f), pose);
+        bend.Update(pose, 5, true, now);
+    }
+    Check("bend: learned", bend.Ready() && (bend.string() == 3 || bend.string() == 4));
+    Check("bend: the game's full draw", Near(bend.Full(bend.string()), 40.0f, 1e-3f));
+    Check("bend: the string's other half goes with it",
+          bend.IsString(3, bend.string()) && bend.IsString(4, bend.string()));
+    Check("bend: the limbs do not", !bend.IsString(1, bend.string()) &&
+                                        !bend.IsString(0, bend.string()));
+    // Let go, and at rest again: the rest is kept from the settled pose.
+    for (int i = 0; i < 100; ++i) {
+        now += 11;
+        BowPose(0.0f, pose);
+        bend.Update(pose, 5, false, now);
+    }
+    float out[5 * 16];
+    bool wrote[5] = {};
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    float rest[5 * 16], full[5 * 16];
+    BowPose(0.0f, rest);
+    BowPose(1.0f, full);
+    Check("bend: posed at rest", bend.Pose(0.0f, bend.string(), none, out, wrote));
+    bool same = true;
+    for (int k = 0; k < 5 * 16; ++k) {
+        same = same && Near(out[k], rest[k], 1e-4f);
+    }
+    Check("bend: at rest, the game's rest", same && wrote[0] && wrote[4]);
+    const float pulled[3] = {-40.0f, 0.0f, 0.0f};
+    bend.Pose(1.0f, bend.string(), pulled, out, wrote);
+    same = true;
+    for (int k = 0; k < 3 * 16; ++k) {
+        same = same && Near(out[k], full[k], 1e-3f);
+    }
+    Check("bend: at full, the limbs as the game bends them", same);
+    Check("bend: at full, the string on the nock",
+          Near(out[3 * 16 + 12], -60.0f, 1e-3f) && Near(out[4 * 16 + 12], -60.0f, 1e-3f) &&
+              Near(out[4 * 16 + 14], -0.2f, 1e-4f));
+    // Half drawn: the tips between rest and full.
+    const float half[3] = {-20.0f, 0.0f, 0.0f};
+    bend.Pose(nock::DrawShare(20.0f, bend.Full(bend.string())), bend.string(), half, out, wrote);
+    Check("bend: half drawn, the limbs half bent",
+          Near(out[1 * 16 + 12], -4.0f, 0.05f) && Near(out[1 * 16 + 14], 68.0f, 0.05f));
+    Check("bend: half drawn, the string half pulled", Near(out[3 * 16 + 12], -40.0f, 1e-3f));
+    // A different skeleton starts again.
+    float six[6 * 16];
+    std::memcpy(six, full, sizeof(full));
+    std::memcpy(six + 5 * 16, full, 16 * sizeof(float));
+    bend.Update(six, 6, false, now);
+    Check("bend: another skeleton starts again", !bend.Ready() && bend.count() == 6);
+}
+
+// A whole draw, as the pose and the bow's job do it each image: the lock-in, the pull along
+// the line, the bow's share, and the loose. Nothing jumps, and the share rises with the pull.
+void TestWholeDraw() {
+    const float dt = 1.0f / 90.0f;
+    nock::Lock lock;
+    nock::Follow held;
+    const float full = 40.0f;   // the game's full draw moves the string 40 cm
+    const float stringRest = 20.0f;  // the string rests 20 cm behind the rest
+    float lastPull = 0.0f, lastShown = 0.0f, lastShare = 0.0f;
+    bool gentle = true, rising = true;
+    // Nocked with the hand 12 cm behind the rest, then pulled back to 75 cm in 1 s, held,
+    // and loosed.
+    for (int frame = 0; frame < 180; ++frame) {
+        const float t = frame * dt;
+        const bool nocked = frame < 150;
+        const float depth = 12.0f + 63.0f * std::fmin(1.0f, std::fmax(0.0f, t - 0.3f));
+        const float share = lock.Update(nocked, nocked, dt);
+        float pull = 0.0f;
+        if (nocked) {
+            pull = std::fmax(0.0f, depth - stringRest);
+            lastPull = pull;
+        }
+        const float k = held.Update(nocked ? share : 0.0f, dt,
+                                    nocked ? 0.0f : nock::kLooseTime);
+        const float shown = lastPull * k;
+        const float bent = nock::DrawShare(shown, full);
+        if (frame > 0) {
+            // While held, no more than the hand moves in an image (63 cm a second) plus the
+            // lock-in; after the loose, the string snaps back over a few images, never in one.
+            gentle = gentle && std::fabs(shown - lastShown) < (nocked ? 1.5f : 0.3f * lastPull);
+            if (nocked) {
+                rising = rising && bent >= lastShare - 1e-6f;
+            }
+        }
+        lastShown = shown;
+        lastShare = bent;
+    }
+    Check("draw: the string never jumps", gentle);
+    Check("draw: the bow bends further as the hand pulls", rising);
+    Check("draw: back at rest after the loose", lastShown == 0.0f && lastShare == 0.0f);
+}
+
+}  // namespace
+
+int main() {
+    TestRestPoint();
+    TestSoftLimit();
+    TestPivot();
+    TestAim();
+    TestAxisFinder();
+    TestLayArrow();
+    TestLock();
+    TestFollow();
+    TestDrawShare();
+    TestBowBend();
+    TestWholeDraw();
+    std::printf("arrow_nock_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

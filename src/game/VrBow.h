@@ -60,9 +60,12 @@ struct Config {
     bool grips = true;
     // The arrow's line (7th number): 0 from the right controller through the left one (the
     // first builds), 1 from the right index knuckle (the nock) through the left one (the
-    // arrow rest) of Jin's drawn hands, 2 that, and the arrow starts at the left knuckle (the
-    // default; after bout 21).
-    int line = 2;
+    // arrow rest) of Jin's drawn hands, 2 that, and the arrow starts at the left knuckle
+    // (after bout 21). 3, the default (after bout 103): the arrow locks in at the nock and
+    // rests between the left index and middle fingers, pivots there at most bow_grips.txt's
+    // 9th number of degrees off the bow's line, is laid on that line, and the bow bends as far
+    // as the hand pulls the string; the aim and the launch are that line (ArrowNock.h).
+    int line = 3;
     // The game's aiming reticle while the bow is out (8th number): 0 shown, 1 the bow's
     // ("ReticleBow") hidden, 2 that and the general one ("Reticle") hidden (the default).
     int reticle = 2;
@@ -74,7 +77,7 @@ struct Config {
 };
 
 // vr_bow.txt: "<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
-// <bow in hand 0/1> <grips 1 / triggers 0> <line 0-2> <reticle 0-2>", all optional.
+// <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3> <reticle 0-2>", all optional.
 // Out-of-range numbers keep the default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
@@ -99,7 +102,7 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     if (count > 5) {
         config.grips = numbers[5] != 0.0f;
     }
-    if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 2.0f) {
+    if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 3.0f) {
         config.line = static_cast<int>(numbers[6]);
     }
     if (count > 7 && numbers[7] >= 0.0f && numbers[7] <= 2.0f) {
