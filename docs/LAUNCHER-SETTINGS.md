@@ -17,6 +17,9 @@ tests and development are not listed.
 |---|---|---|
 | Play flat: the mod does nothing at all | `flat_mode.txt` (read when the game starts) | VR |
 | The headset's OpenXR runtime, if not Windows' active one | `xr_runtime.txt`: the path of its `.json` (read when the game starts) | Windows' active runtime |
+| Safe mode for one start (offered by Play after a start that never showed the headset a frame): the extras are set aside as `.off`, the mod draws no overlays | `safe_mode.txt`: the switches set aside, one a line; the launcher puts them back when it opens | off |
+| D3D12 breadcrumbs (DRED) for a GPU fault | `dred.txt` (the mod also turns them on by itself after a failed start, and in safe mode) | off |
+| How far the last start got (written by the mod, read by the launcher) | `tsushimavr_progress.txt`; a crash also writes `tsushimavr_crash.dmp` | - |
 | The game's graphics settings for VR and for flat | the game's own, in the registry. The player's own are kept first in `tsushimavr_launcher.ini` | VR: as `tools/vr_graphics.ps1`. Flat: the player's own |
 | The tested settings for the alpha | **Use the tested settings** turns on those marked `tested` in `LauncherCore.h` | |
 

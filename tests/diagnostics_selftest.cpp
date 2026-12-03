@@ -68,12 +68,20 @@ void TestSafeModeDecision() {
     // The NVIDIA reports: the game vanished after the session began, or before the headset
     // images were made.
     Check("safe: crash before the first frame", progress::OfferSafeMode(make(Stage::Session, false, true), false));
-    Check("safe: vanished at the device", progress::OfferSafeMode(make(Stage::Device, false, false), false));
-    Check("safe: vanished in the session", progress::OfferSafeMode(make(Stage::Session, false, false), false));
+    Check("safe: vanished with the headset found (log 1)",
+          progress::OfferSafeMode(make(Stage::Headset, false, false), false));
+    Check("safe: vanished in the session (log 2)", progress::OfferSafeMode(make(Stage::Session, false, false), false));
+    Check("safe: crashed at the device", progress::OfferSafeMode(make(Stage::Device, false, true), false));
+    Check("safe: crashed at start", progress::OfferSafeMode(make(Stage::Started, false, true), false));
     Check("safe: crashed but closed by its own reporter",
           progress::OfferSafeMode(make(Stage::Device, true, true), false));
     // Not a failed start.
     Check("safe: no headset, closed normally", !progress::OfferSafeMode(make(Stage::Device, true, false), false));
+    Check("safe: no headset, the game ended its process",
+          !progress::OfferSafeMode(make(Stage::Device, false, false), false));
+    Check("safe: the headset found, closed normally",
+          !progress::OfferSafeMode(make(Stage::Headset, true, false), false));
+    Check("safe: Steam's first process", !progress::OfferSafeMode(make(Stage::Started, false, false), false));
     Check("safe: reached the headset, then crashed",
           !progress::OfferSafeMode(make(Stage::FirstXrFrame, false, true), false));
     Check("safe: game picture shown", !progress::OfferSafeMode(make(Stage::FirstGameFrame, false, false), false));
@@ -161,6 +169,11 @@ void TestSystemInfo() {
     gpus[2].vendorId = 0x1414;
     gpus[2].vramBytes = 64ull << 30;  // never the main one, however much it says
     Check("gpu: the main one", MainGpu(gpus) == 1);
+    std::vector<Gpu> listed = gpus;
+    listed.push_back(gpus[1]);  // the same adapter again, as Virtual Desktop's display shows it
+    const std::vector<Gpu> distinct = Distinct(listed);
+    Check("gpu: one of each, no Basic Render", distinct.size() == 2 && distinct[0].vendorId == 0x8086 &&
+                                                   distinct[1].vendorId == 0x10DE);
     Check("gpu: none", MainGpu({}) == -1);
     const std::wstring line = GpuLine(gpus[1]);
     Check("gpu: line", line.find(L"RTX 5070 Ti") != std::wstring::npos &&

@@ -75,6 +75,22 @@ struct Gpu {
     bool haveDriver = false;
 };
 
+// DXGI lists one adapter more than once on some PCs (Virtual Desktop's and other virtual
+// displays), and the Basic Render Driver without its software flag. One of each real GPU.
+inline std::vector<Gpu> Distinct(const std::vector<Gpu>& gpus) {
+    std::vector<Gpu> out;
+    for (const Gpu& gpu : gpus) {
+        if (VendorFromId(gpu.vendorId) == Vendor::Microsoft) continue;
+        bool seen = false;
+        for (const Gpu& kept : out) {
+            seen = seen || (kept.vendorId == gpu.vendorId && kept.deviceId == gpu.deviceId &&
+                            kept.vramBytes == gpu.vramBytes && kept.name == gpu.name);
+        }
+        if (!seen) out.push_back(gpu);
+    }
+    return out;
+}
+
 // The GPU that the game will use: the one with the most video memory, as the game picks
 // the first high-performance adapter and that is it on nearly every PC. Basic Render and
 // other software adapters do not count. -1 if there is none.
