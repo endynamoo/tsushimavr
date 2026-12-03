@@ -6885,6 +6885,10 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
         arrownock::FromJoint(bowJoint, bowLocal, forward);
         forwardKnown = arrownock::Normalize(forward);
     }
+    if (forwardKnown && between) {  // the head a little to the right (ArrowNock.h)
+        const float up[3] = {0.0f, 0.0f, 1.0f};
+        arrownock::ShiftRest(forward, up, rest);
+    }
     {
         float world[3]{}, line[3]{};
         nativedraw::ToModel(rest, root, world);

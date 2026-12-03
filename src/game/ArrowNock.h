@@ -142,6 +142,26 @@ inline bool RestPoint(const float index[2][3], const float middle[2][3], float o
     return true;
 }
 
+// The arrow's head a little to the right of the rest (the owner after bout 106: "the front
+// of the arrow head should be a little more to the right (and opposite for left handed
+// mode)"): this far, level, to the right of the bow's line. A left-handed bow (in the right
+// hand; not built yet) takes it to the left: kRestSide -1.
+inline constexpr float kRestRight = 2.0f;  // cm
+inline constexpr float kRestSide = 1.0f;   // +1 the bow in the left hand, -1 in the right
+
+// `rest` moved kRestRight to the side of the bow's line (`forward`, unit; `up` his up).
+inline void ShiftRest(const float forward[3], const float up[3], float rest[3]) {
+    float right[3];
+    Cross(forward, up, right);  // forward x up is his right when up is up
+    const float length = Length(right);
+    if (!(length > 1.0e-3f)) {
+        return;  // straight up or down: no side
+    }
+    for (int k = 0; k < 3; ++k) {
+        rest[k] += kRestSide * kRestRight * right[k] / length;
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // The line and its pivot.
 

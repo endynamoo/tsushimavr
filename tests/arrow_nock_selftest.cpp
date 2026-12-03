@@ -551,7 +551,23 @@ void TestWholeDraw() {
 
 }  // namespace
 
+void TestShiftRest() {
+    // Looking along +X with +Z up, his right is -Y: the rest goes 2 cm that way.
+    const float forward[3] = {1.0f, 0.0f, 0.0f};
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    float rest[3] = {10.0f, 5.0f, 100.0f};
+    nock::ShiftRest(forward, up, rest);
+    Check("shift: to his right", std::fabs(rest[1] - (5.0f - nock::kRestRight)) < 1e-4f &&
+                                     rest[0] == 10.0f && rest[2] == 100.0f);
+    // Straight up: no side to go to.
+    const float vertical[3] = {0.0f, 0.0f, 1.0f};
+    float still[3] = {1.0f, 2.0f, 3.0f};
+    nock::ShiftRest(vertical, up, still);
+    Check("shift: none along up", still[0] == 1.0f && still[1] == 2.0f && still[2] == 3.0f);
+}
+
 int main() {
+    TestShiftRest();
     TestRestPoint();
     TestSoftLimit();
     TestPivot();
