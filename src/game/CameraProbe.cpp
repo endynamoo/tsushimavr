@@ -69,6 +69,7 @@
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
+#include "game/EnemyDodge.h"
 #include "game/RealHit.h"
 #include "game/FakeAttack.h"
 #include "game/StandoffProbe.h"
@@ -9086,6 +9087,17 @@ void ControlThread() {
             }
             realhit::SetHitKind(kind);
         }
+        {
+            // enemy_dodge.txt: "<chance> <cooldown ms> <reaction>"; empty: 0.6 1500 4.
+            float chance = 0.6f;
+            int cooldown = 1500, reaction = 4;
+            std::ifstream file(g_dir + L"enemy_dodge.txt");
+            const bool on = static_cast<bool>(file);
+            if (on) {
+                file >> chance >> cooldown >> reaction;
+            }
+            enemydodge::Set(on, chance, cooldown, reaction);
+        }
         realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
         realhit::SetPairReact(GetFileAttributesW((g_dir + L"pair_react.txt").c_str()) !=
@@ -9942,6 +9954,7 @@ void Start(const std::wstring& moduleDir) {
     // Optional: without it, Jin does not follow the player's steps.
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
+    enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     // Before the hit log: its probes patch the start of +0xB15FB0, which this checks.

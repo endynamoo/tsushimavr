@@ -18,6 +18,7 @@
 #include "game/Broken.h"
 #include "game/ContactSparks.h"
 #include "game/FakeAttack.h"
+#include "game/EnemyDodge.h"
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
@@ -888,8 +889,14 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         }
         // Once per swing, as X announces its attack once (bout 74: a warning every 350 ms of a
         // swing, every answer "no reaction", and their state machine "grinding").
-        if (started && cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed) &&
-            g_aimOn.load(std::memory_order_relaxed)) {
+        // enemy_dodge.txt: the evade class asks the game and, when it says no, may evade anyway
+        // (EnemyDodge.h); then the warning is not needed.
+        uintptr_t holder = 0;
+        const bool evaded = started && cm < kAimReach && inCone && enemydodge::On() &&
+                            ReadValue(foe + kHolder, &holder) &&
+                            enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0);
+        if (!evaded && started && cm < kAimReach && inCone &&
+            g_dodgeReady.load(std::memory_order_relaxed) && g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
         }
         if (started && inCone && cm < bestCm) {
@@ -1512,7 +1519,25 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 openAgo == ~0ull ? -1LL : static_cast<long long>(openAgo));
         }
     }
-    if (!guarded && mayGuard && window >= 1 && facing) {
+    // Owner, 2026-12-03: our guard mod's no-damage block is OFF (the clash sparks stay);
+    // guard_window_block.txt brings it back.
+    static ULONGLONG checked = 0;
+    static bool windowBlock = false;
+    if (GetTickCount64() - checked > 2000) {
+        checked = GetTickCount64();
+        char dir[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, dir, MAX_PATH);
+        if (char* slash = std::strrchr(dir, 0x5C)) {  // the last backslash
+            slash[1] = 0;
+        }
+        std::strncat(dir, "guard_window_block.txt", MAX_PATH - std::strlen(dir) - 1);
+        const bool on = GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES;
+        if (on != windowBlock) {
+            Log("guard: guard_window_block.txt: an open guard window blocks VR hits: %s", on ? "ON" : "off");
+        }
+        windowBlock = on;
+    }
+    if (windowBlock && !guarded && mayGuard && window >= 1 && facing) {
         guarded = byWindow = true;
         guard = {};
         guard.type = 7;  // his katana
