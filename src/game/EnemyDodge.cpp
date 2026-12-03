@@ -31,6 +31,10 @@ constexpr int kMostFoes = 64;
 using TestDodgeFn = int (*)(uintptr_t holder, uintptr_t attacker, int kind);
 using ReactFn = void (*)(uintptr_t holder, int reaction);
 using PositionFn = const float* (*)(uintptr_t entity, float* out);
+// Opponent(exchange): the person at the other end of his exchange (+0x510), as +0xB20A96 asks.
+using OpponentFn = uintptr_t (*)(uintptr_t exchange);
+constexpr uintptr_t kOpponent = 0x8846B0;
+constexpr uintptr_t kExchange = 0x510;
 
 uintptr_t g_base = 0;
 bool g_ready = false;
@@ -83,6 +87,22 @@ int TestDodge(uintptr_t holder, uintptr_t jin, int kind) {
         return -2;
     }
 }
+// Whether he is in an exchange with Jin, as the game requires before any reaction (+0xB20A83:
+// +0x510 set, its +0x30 0, its opponent the attacker). Bout 80 crashed in his update
+// (+0xB1DCB0 from +0xB24351, an exchange whose person was gone) after forced reactions that
+// skipped this.
+bool InExchangeWith(uintptr_t holder, uintptr_t jin) {
+    __try {
+        const uintptr_t exchange = *reinterpret_cast<const uintptr_t*>(holder + kExchange);
+        if (exchange < 0x10000 || *reinterpret_cast<const int*>(exchange + 0x30) != 0) {
+            return false;
+        }
+        return reinterpret_cast<OpponentFn>(g_base + kOpponent)(exchange) == jin;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool React(uintptr_t holder, int reaction) {
     __try {
         reinterpret_cast<ReactFn>(g_base + kReact.offset)(holder, reaction);
@@ -188,9 +208,10 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind) {
     }
     int reaction = TestDodge(holder, jin, kind);
     const bool game = reaction >= 0;
-    // Bout 77: the reaction player fails for an idle enemy (state -1, waiting); it plays
-    // from his combat states (0, 1, 5 seen). So only those are forced.
-    if (!game && state < 0) {
+    // Forced only as the game would allow one: his state 0, 1 or 2 and an exchange with Jin
+    // (bout 77: the reaction player failed for idle enemies; bout 80: a crash after forcing
+    // from state 5 and outside an exchange).
+    if (!game && (state < 0 || state > 2 || !InExchangeWith(holder, jin))) {
         return false;
     }
     if (!game) {
@@ -202,7 +223,9 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind) {
     if (!Store(holder, jin, reaction, now)) {
         return false;
     }
-    const bool played = React(holder, reaction);
+    // As +0xB14A52: played at once only in state 2; otherwise his own update plays the stored
+    // reaction (+0xB2659F).
+    const bool played = state == 2 ? React(holder, reaction) : true;
     int after = -1, afterState = -1;
     ReadValue(holder + kWhich, &after);
     ReadValue(holder + kState, &afterState);
@@ -212,7 +235,8 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind) {
     if (logged++ < 80) {
         Log("dodge: %llX evades (reaction %d, %s; his state %d -> %d, stored %d after, %s)",
             static_cast<unsigned long long>(foe), reaction, game ? "the game's own" : "FORCED",
-            state, afterState, after, played ? "played" : "React FAILED");
+            state, afterState, after,
+            !played ? "React FAILED" : state == 2 ? "played" : "stored for his update");
     }
     return true;
 }
