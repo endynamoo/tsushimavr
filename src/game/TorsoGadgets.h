@@ -6,10 +6,10 @@
 //
 //   near       a hand comes within reach of a place, its grip not held: a light tick
 //   take       the grip pressed there takes the thing into that hand (a firmer pulse); the
-//              grip then does not reach the game (LB, RB) until it is let go. The gourd is
-//              the left hand's only (HandTakes): RG there takes nothing
-//   drink      the gourd held in LG at the mouth: RT presses the game's heal (D-pad up),
-//              once per press, and RT does not reach the game while it is there
+//              grip then does not reach the game (LB, RB) until it is let go
+//   drink      the gourd held at the mouth: the trigger of the hand that holds it (RG/RT or
+//              LG/LT) presses the game's heal (D-pad up), once per press, and that trigger
+//              does not reach the game while it is there
 //   throw      a kunai, a sticky bomb or a smoke bomb let go while the hand moves fast
 //              (1.2 m/s) first makes it the game's selected tool (its quick-fire ammo, the
 //              tool on its wheel) and then presses RB, the game's throw; let go slower, it is
@@ -96,12 +96,11 @@ inline bool Throwable(Item item) {
     return item != Item::Gourd && item != Item::None;
 }
 
-// Which hand takes a thing (0 left, 1 right). The gourd only the left: it is held to the mouth
-// with LG while RT heals (the owner, 2026-12-03). The darts on the left forearm only the
-// right. The rest either.
+// Which hand takes a thing (0 left, 1 right). The gourd either: the hand that holds it heals
+// with its own trigger (the owner, 2026-12-03: "RG/RT or LG/LT"). The darts on the left
+// forearm only the right. The rest either.
 inline bool HandTakes(Item item, int side) {
     switch (item) {
-        case Item::Gourd: return side == 0;
         case Item::Darts: return side == 1;
         case Item::None: return false;
         default: return true;
@@ -605,9 +604,10 @@ struct Input {
     bool bowPlace[2] = {};    // the hand is in reach of the bow (left) or the quiver (right)
     bool mouthKnown = false;
     float mouth[3] = {};      // metres, the room
-    float rt = 0.0f;          // the player's own RT, 0 to 1
-    bool bowRT = false;       // the bow has RT now (held, drawn, or up with LT): it comes
-                              // first, and the gourd neither heals with RT nor holds it back
+    float trigger[2] = {};    // the player's own triggers, 0 to 1: LT (0) and RT (1)
+    bool bowTrigger[2] = {};  // the bow has that trigger now (LT: the bow is held; RT: held,
+                              // drawn or up with LT): it comes first, and the gourd neither
+                              // heals with it nor holds it back
     float viewForward[3] = {0.0f, 0.0f, -1.0f};
     int count[kItems] = {-1, -1, -1, -1, -1, -1, -1};  // how many he has, -1 not known
     int quickFire = -2;       // the game's selected tool now (QuickFireAmmo), -2 not known
@@ -698,9 +698,10 @@ struct Output {
     HandOutput hand[2];
     bool rb = false;          // the game's RB, for a throw
     bool heal = false;        // the heal button (Config::heal)
-    bool keepRT = false;      // RT does not reach the game: the gourd is at the mouth, or RT
-                              // was held back there and is not let go yet
-    bool rtHeldBack = false;  // with keepRT: the player's RT is down, and kept from the game
+    bool keepTrigger[2] = {};  // that trigger (LT, RT) does not reach the game: its hand's
+                               // gourd is at the mouth, or it was held back there and is not
+                               // let go yet
+    bool triggerHeldBack[2] = {};  // with keepTrigger: it is down, and kept from the game
     int select = -1;          // the tool the game should take now (QuickFireAmmo), -1 none
     Press press = Press::None;  // RB went down in this update
     int pressAmmo = -1;       // with `press`: its tool
@@ -718,24 +719,27 @@ public:
                 motion_[side].Reset();
             }
         }
-        // The player's RT: one press, one edge.
-        const bool rtWas = rtDown_;
-        rtDown_ = in.rt >= (rtWas ? kRtLetGo : kRtPress);
-        rtPressed_ = rtDown_ && !rtWas;
+        // Each hand's trigger (LT, RT): one press, one edge.
+        for (int side = 0; side < 2; ++side) {
+            const bool was = trigDown_[side];
+            trigDown_[side] = in.trigger[side] >= (was ? kRtLetGo : kRtPress);
+            trigPressed_[side] = trigDown_[side] && !was;
+        }
         for (int side = 0; side < 2; ++side) {
             UpdateHand(config, in, side, &out.hand[side]);
         }
-        // RT is the gourd's while it is at the mouth: kept from the game there (no attack, no
-        // aim, no draw), and once kept while touched it stays kept until fully let go. The
-        // bow, when it has RT, comes first.
-        const bool mouth = atMouth_[0] || atMouth_[1];
-        if (in.bowRT || !(in.rt > kRtFree)) {
-            keptRT_ = false;
-        } else if (mouth) {
-            keptRT_ = true;
+        // A hand's trigger is its gourd's while the gourd is at the mouth: kept from the game
+        // there (no attack, aim or draw), and once kept while touched it stays kept until
+        // fully let go. The bow, when it has that trigger, comes first.
+        for (int side = 0; side < 2; ++side) {
+            if (in.bowTrigger[side] || !(in.trigger[side] > kRtFree)) {
+                kept_[side] = false;
+            } else if (atMouth_[side]) {
+                kept_[side] = true;
+            }
+            out.keepTrigger[side] = !in.bowTrigger[side] && (atMouth_[side] || kept_[side]);
+            out.triggerHeldBack[side] = out.keepTrigger[side] && trigDown_[side];
         }
-        out.keepRT = !in.bowRT && (mouth || keptRT_);
-        out.rtHeldBack = out.keepRT && rtDown_;
         // RB for the throws: one at a time, the next after a gap. Each first waits for the
         // game to take its tool (in.quickFire), when that is known.
         if (!waiting_ && in.now >= rbUntil_ + kGap && queued_ > 0) {
@@ -914,9 +918,10 @@ private:
                 out->event = at ? Event::AtMouth : Event::LeftMouth;
                 out->item = Item::Gourd;
             }
-            // RT pressed there: the game's heal, once per press and at most one per
-            // healGapMs; not while the bow has RT. Over AtMouth in the rare update both come.
-            if (atMouth_[side] && rtPressed_ && !in.bowRT) {
+            // The holding hand's trigger pressed there: the game's heal, once per press and at
+            // most one per healGapMs; not while the bow has that trigger. Over AtMouth in the
+            // rare update both come.
+            if (atMouth_[side] && trigPressed_[side] && !in.bowTrigger[side]) {
                 out->event = Event::Drank;
                 out->item = Item::Gourd;
                 out->sinceHeal = lastHeal_ ? in.now - lastHeal_ : 0;
@@ -954,9 +959,9 @@ private:
     Item held_[2] = {Item::None, Item::None};
     Item near_[2] = {Item::None, Item::None};
     bool atMouth_[2] = {};
-    bool rtDown_ = false;     // the player's RT is pressed (kRtPress, kRtLetGo)
-    bool rtPressed_ = false;  // it went down in this update
-    bool keptRT_ = false;     // RT was held back at the mouth and is not let go yet
+    bool trigDown_[2] = {};     // the player's LT / RT is pressed (kRtPress, kRtLetGo)
+    bool trigPressed_[2] = {};  // it went down in this update
+    bool kept_[2] = {};         // held back at the mouth and not let go yet
     uint64_t lastHeal_ = 0;
     uint64_t healUntil_ = 0;
     uint64_t rbUntil_ = 0;

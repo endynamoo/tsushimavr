@@ -58,8 +58,8 @@ struct Player {
     int healPresses = 0;
     bool wasRB = false;
     bool wasHeal = false;
-    float rt = 0.0f;      // the player's RT
-    bool bowRT = false;   // the bow has RT
+    float trig[2] = {};   // the player's LT, RT
+    bool bowTrig[2] = {};  // the bow has that trigger
 
     Player() {
         config.on = true;
@@ -106,8 +106,10 @@ struct Player {
         }
         in.now = now;
         in.quickFire = quickFire;
-        in.rt = rt;
-        in.bowRT = bowRT;
+        in.trigger[0] = trig[0];
+        in.trigger[1] = trig[1];
+        in.bowTrigger[0] = bowTrig[0];
+        in.bowTrigger[1] = bowTrig[1];
         last = machine.Update(config, in);
         if (follow && last.select >= 0) {
             quickFire = last.select;
@@ -353,20 +355,33 @@ void TestTakeAndDrink() {
     player.Step();
     Check("near: again after leaving", player.Count(0, Event::Near) == 2);
 
-    // The right hand at the gourd takes nothing (the gourd is LG's), and its press is kept
-    // from the game until let go.
+    // The right hand may take the gourd too (its own RT heals): RG takes it, LG then cannot.
     player.At(1, Item::Gourd, 6.0f);
     player.Step();
     player.grip[1] = true;
     player.Step();
-    Check("gourd: RG takes nothing", player.last.hand[1].held == Item::None &&
-                                         player.Count(1, Event::Took) == 0);
-    Check("gourd: RG is told why", player.Count(1, Event::Missed) >= 1 &&
-                                       player.last.hand[1].take);
+    Check("gourd: RG takes it", player.last.hand[1].held == Item::Gourd);
+    player.hand[1][0] = 0.02f;
+    player.hand[1][1] = 1.52f;
+    player.hand[1][2] = -0.10f;
+    player.Step();
+    player.trig[1] = 1.0f;
+    player.Step();
+    Check("gourd: RT heals the right hand's gourd", player.healPresses == 1 &&
+                                                       player.last.keepTrigger[1] &&
+                                                       !player.last.keepTrigger[0]);
+    player.trig[0] = 1.0f;
+    player.Step();
+    Check("gourd: LT is not the right hand's gourd's", !player.last.keepTrigger[0]);
+    player.trig[0] = player.trig[1] = 0.0f;
     player.grip[1] = false;
+    player.hand[1][0] = 0.2f;
+    player.hand[1][1] = 1.3f;
+    player.hand[1][2] = -0.2f;
     player.Away(1);
     player.Step();
-    Check("gourd: RG let go", !player.last.hand[1].take);
+    player.Wait(1100);  // past the heal gap
+    const int healsBefore = player.healPresses;
 
     // LG takes it.
     player.grip[0] = true;
@@ -382,59 +397,59 @@ void TestTakeAndDrink() {
     player.Step();
     Check("drink: at the mouth", player.last.hand[0].event == Event::AtMouth);
     Check("drink: how far", player.last.hand[0].mouth < 5.0f);
-    Check("drink: RT is the gourd's there", player.last.keepRT);
+    Check("drink: RT is the gourd's there", player.last.keepTrigger[0]);
     player.Wait(800);
     Check("drink: held there alone heals nothing", player.Count(0, Event::Drank) == 0 &&
-                                                       player.healPresses == 0);
+                                                       player.healPresses == healsBefore);
     // RT pressed: one heal.
-    player.rt = 1.0f;
+    player.trig[0] = 1.0f;
     player.Step();
-    Check("drink: RT heals", player.Count(0, Event::Drank) == 1 && player.healPresses == 1);
-    Check("drink: RT kept from the game", player.last.keepRT && player.last.rtHeldBack);
+    Check("drink: RT heals", player.Count(0, Event::Drank) == 1 && player.healPresses == healsBefore + 1);
+    Check("drink: RT kept from the game", player.last.keepTrigger[0] && player.last.triggerHeldBack[0]);
     player.Wait(300);
     Check("drink: held RT is one press", player.Count(0, Event::Drank) == 1);
     Check("drink: the heal is let go", !player.last.heal);
     // A wavering trigger is still one press (down from 0.6, up below 0.3).
-    player.rt = 0.4f;
+    player.trig[0] = 0.4f;
     player.Step();
-    player.rt = 0.8f;
+    player.trig[0] = 0.8f;
     player.Step();
     Check("drink: wavering is one press", player.Count(0, Event::Drank) == 1);
     // Let go and press again too soon: no second heal.
-    player.rt = 0.0f;
+    player.trig[0] = 0.0f;
     player.Step();
-    player.rt = 1.0f;
+    player.trig[0] = 1.0f;
     player.Step();
-    Check("drink: too soon", player.Count(0, Event::Drank) == 2 && player.healPresses == 1);
-    player.rt = 0.0f;
+    Check("drink: too soon", player.Count(0, Event::Drank) == 2 && player.healPresses == healsBefore + 1);
+    player.trig[0] = 0.0f;
     player.Wait(1100);
-    player.rt = 1.0f;
+    player.trig[0] = 1.0f;
     player.Step();
-    Check("drink: after the gap", player.healPresses == 2);
+    Check("drink: after the gap", player.healPresses == healsBefore + 2);
     // Away from the mouth with RT still down: still kept until let go.
     player.hand[0][1] = 1.2f;
     player.Step();
     Check("drink: left the mouth", player.Count(0, Event::LeftMouth) == 1);
-    Check("drink: RT stays kept until let go", player.last.keepRT);
-    player.rt = 0.0f;
+    Check("drink: RT stays kept until let go", player.last.keepTrigger[0]);
+    player.trig[0] = 0.0f;
     player.Step();
-    Check("drink: RT free again", !player.last.keepRT);
+    Check("drink: RT free again", !player.last.keepTrigger[0]);
     // RT away from the mouth heals nothing and reaches the game.
-    player.rt = 1.0f;
+    player.trig[0] = 1.0f;
     player.Step();
-    Check("drink: RT elsewhere is the game's", !player.last.keepRT && player.healPresses == 2);
-    player.rt = 0.0f;
+    Check("drink: RT elsewhere is the game's", !player.last.keepTrigger[0] && player.healPresses == healsBefore + 2);
+    player.trig[0] = 0.0f;
     player.Step();
     // The bow has RT: the gourd neither heals nor keeps it.
     player.hand[0][1] = 1.52f;
     player.Step();
-    player.bowRT = true;
-    player.rt = 1.0f;
+    player.bowTrig[0] = true;
+    player.trig[0] = 1.0f;
     player.Wait(1100);
-    Check("drink: the bow comes first", !player.last.keepRT &&
+    Check("drink: the bow comes first", !player.last.keepTrigger[0] &&
                                             player.Count(0, Event::Drank) == 3);
-    player.bowRT = false;
-    player.rt = 0.0f;
+    player.bowTrig[0] = false;
+    player.trig[0] = 0.0f;
     player.Step();
     // Let go: put back, no RB.
     player.grip[0] = false;
@@ -590,8 +605,7 @@ void TestWhoComesFirst() {
     player.distance[1][Index(Item::Gourd)] = 7.0f;
     player.grip[1] = true;
     player.Step();
-    // The gourd is nearer but LG's only (HandTakes): RG takes the nearest of its own.
-    Check("first: the nearer place of the hand's own", player.last.hand[1].held == Item::Kunai);
+    Check("first: the nearer place", player.last.hand[1].held == Item::Gourd);
     player.grip[1] = false;
     player.Step();
 
