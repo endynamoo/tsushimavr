@@ -1760,57 +1760,12 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     if (!ReadValue(comp + kTarget, &lent) || !lent) {
         return false;  // never push an entry of Jin's while his target is empty
     }
-    // Plan before the hooks answer for Jin: the game evaluates an opener from an idle Jin, as X
-    // does. The first reason that gives a plan is used.
-    // Phase 2 only with fake_guard.txt (bout 64: without the Blocked outcome it never paired).
-    static Planned planned;
-    bool evaluated = false;
-    bool pair = false;
-    for (const Try& attempt : kTries) {
-        if (!g_guardOn.load(std::memory_order_relaxed)) {
-            break;
-        }
-        pair = Plan(jin, comp, katana, row, key, foes[0], attempt, &planned, &evaluated);
-        if (evaluated) {
-            break;
-        }
-    }
-    if (g_heldOutcome) {
-        LendOutcome(katana, g_heldOutcome);  // the katana takes its own reference
-        uintptr_t now = 0;
-        if (ReadValue(katana + 0x678, &now) && now == g_heldOutcome) {
-            g_lentOutcome = g_heldOutcome;
-        }
-        Release(g_heldOutcome);
-        g_heldOutcome = 0;
-    }
+    // Only the warning now (bout 93, the combat arbiter): no plan, so no outcome and no pair at
+    // the swing's telling. The foes' guard rises from the ring entry, as before an X lands; the
+    // paired deflect waits for the blade to meet an open guard (DeflectAtContact).
     g_active.store(true);
     for (int i = 0; i < g_foeCount; ++i) {
         Push(foes[i]);
-    }
-    // The combat arbiter has the last word on a pair: none in its cooldown after the last one,
-    // nor while the game has Jin's body (bout 92: each swing into a guard started one again).
-    const char* paired = !g_guardOn.load(std::memory_order_relaxed) ? "off (fake_guard.txt)" : "none";
-    if (pair) {
-        switch (arbiter::AskPairStart()) {
-            case arbiter::PairVerdict::Allowed:
-                if (StartPair(jin, comp, katana, planned)) {
-                    arbiter::NotePairStarted(planned.outcome);
-                    paired = "STARTED";
-                } else {
-                    paired = "did not start";
-                }
-                break;
-            case arbiter::PairVerdict::Cooldown:
-                paired = "planned, NOT started (the arbiter's cooldown after the last pair)";
-                break;
-            case arbiter::PairVerdict::BodyBusy:
-                paired = "planned, NOT started (the game has Jin's body)";
-                break;
-            case arbiter::PairVerdict::GateShut:
-                paired = "planned, NOT started (the katana is not what the right hand fights with)";
-                break;
-        }
     }
     if (logged++ < 80) {
         uintptr_t onKatana = 0;
@@ -1820,9 +1775,72 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
         Log("fake attack: Jin attacks %d foe(s) with %016llX, impact in %.2f s (id %X); the ring "
             "entries carry outcome %d %s; paired reaction %s",
             g_foeCount, static_cast<unsigned long long>(key), static_cast<double>(seconds), g_id.load(),
-            carried, OutcomeName(carried), paired);
+            carried, OutcomeName(carried),
+            g_guardOn.load(std::memory_order_relaxed) ? "at contact only (an open guard met)"
+                                                      : "off (fake_guard.txt)");
     }
     return true;
+}
+
+bool DeflectAtContact(uintptr_t foe) {
+    static int logged = 0;
+    if (!foe || !g_active.load() || !g_guardOn.load(std::memory_order_relaxed) || !g_pairReady ||
+        g_pairBroken) {
+        return false;
+    }
+    const uintptr_t jin = g_jin.load(), comp = g_jinComp.load(), katana = g_katana.load(),
+                    row = g_row.load();
+    const uint64_t key = g_key.load();
+    if (!jin || !comp || !katana || !row) {
+        return false;
+    }
+    // The arbiter first: no plan at all in its cooldown, nor while the game has his body.
+    const arbiter::PairVerdict verdict = arbiter::AskPairStart();
+    if (verdict != arbiter::PairVerdict::Allowed) {
+        if (logged++ < 60) {
+            Log("fake attack: deflect: the blade met %llX in his open guard: no pair (%s)",
+                static_cast<unsigned long long>(foe),
+                verdict == arbiter::PairVerdict::Cooldown   ? "the arbiter's cooldown after the last one"
+                : verdict == arbiter::PairVerdict::BodyBusy ? "the game has Jin's body"
+                                                            : "the katana is not what the right hand fights with");
+        }
+        return false;
+    }
+    // As Begin planned before: the plan describes the move at him, and the hooks do not answer
+    // for Jin while the game evaluates it (an opener from an idle Jin, as X does).
+    LendSpec(comp, foe);
+    static Planned planned;
+    bool evaluated = false;
+    bool pair = false;
+    g_active.store(false);
+    for (const Try& attempt : kTries) {
+        pair = Plan(jin, comp, katana, row, key, foe, attempt, &planned, &evaluated);
+        if (evaluated) {
+            break;
+        }
+    }
+    g_active.store(true);
+    if (g_heldOutcome) {
+        LendOutcome(katana, g_heldOutcome);  // the katana takes its own reference
+        uintptr_t now = 0;
+        if (ReadValue(katana + 0x678, &now) && now == g_heldOutcome) {
+            g_lentOutcome = g_heldOutcome;
+        }
+        Release(g_heldOutcome);
+        g_heldOutcome = 0;
+    }
+    const bool started = pair && StartPair(jin, comp, katana, planned);
+    if (started) {
+        arbiter::NotePairStarted(planned.outcome);
+    }
+    if (logged++ < 60) {
+        Log("fake attack: deflect: the blade met %llX in his open guard: %s",
+            static_cast<unsigned long long>(foe),
+            started ? "his paired deflect STARTED, the contact is his block"
+            : pair  ? "his pair did not start (no animation): the contact is as before"
+                    : "the game planned no pair for him: the contact is as before");
+    }
+    return started;
 }
 
 bool HeldPair(PairView* out) {

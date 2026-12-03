@@ -133,7 +133,58 @@ void TestHand() {
     }
 }
 
-// 2. Who has Jin's body.
+// 2. When enemies are told of a swing (bout 93).
+void TestTelling() {
+    const float chest[3] = {200.0f, 0.0f, kChestHeight};  // a foe 2 m ahead (X forward)
+    {
+        // The wind-up: the tip goes up and back, fast, away from him.
+        const float tip[3] = {60.0f, 20.0f, 150.0f};
+        const float up[3] = {-300.0f, 0.0f, 900.0f};
+        Check("tell: a wind-up does not come toward him", ApproachSpeed(tip, up, chest) < 0.0f);
+        // The cut: down and forward, toward him.
+        const float cut[3] = {700.0f, -200.0f, -600.0f};
+        const float approach = ApproachSpeed(tip, cut, chest);
+        Check("tell: the cut does", approach >= kApproachSpeed && approach <= 1000.0f);
+        // Sideways past him, only a little toward.
+        const float side[3] = {50.0f, 900.0f, 0.0f};
+        Check("tell: a sweep to the side is not toward him",
+              ApproachSpeed(tip, side, chest) < kApproachSpeed);
+    }
+    {
+        const float at[3] = {200.0f, 0.0f, kChestHeight};
+        const float v[3] = {1000.0f, 0.0f, 0.0f};
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float bad[3] = {nan, 0.0f, 0.0f};
+        Check("tell: at him, or not known, is no approach",
+              ApproachSpeed(at, v, chest) == 0.0f && ApproachSpeed(bad, v, chest) == 0.0f);
+        const float tip[3] = {0.0f, 0.0f, kChestHeight};
+        const float vbad[3] = {nan, 0.0f, 0.0f};
+        Check("tell: a velocity not known is none", ApproachSpeed(tip, vbad, chest) == 0.0f);
+        Check("tell: straight at him, all of it", std::fabs(ApproachSpeed(tip, v, chest) - 1000.0f) < 0.1f);
+    }
+    Check("impact: when it gets there", std::fabs(ImpactSeconds(140.0f, 400.0f) - 0.25f) < 0.001f);
+    Check("impact: never sooner than 0.15 s", ImpactSeconds(50.0f, 2000.0f) == kImpactSoonest &&
+                                                   ImpactSeconds(10.0f, 500.0f) == kImpactSoonest);
+    Check("impact: never later than 0.4 s (the old fixed time)",
+          ImpactSeconds(300.0f, 200.0f) == kImpactLatest && ImpactSeconds(100.0f, 0.0f) == kImpactLatest &&
+              ImpactSeconds(std::numeric_limits<float>::quiet_NaN(), 300.0f) == kImpactLatest);
+    {
+        AnnounceGate gate;
+        Check("debounce: the first swing is told", gate.May(1000));
+        gate.Announced(1000, 5);
+        Check("debounce: not again within 0.4 s (a wind-up and its cut)",
+              !gate.May(1050) && !gate.May(1000 + kAnnounceGapMs - 1));
+        Check("debounce: after it", gate.May(1000 + kAnnounceGapMs));
+        gate.Contact(4);
+        Check("debounce: another swing's contact changes nothing", !gate.May(1100));
+        gate.Contact(5);
+        Check("debounce: but a swing that met somebody frees the next at once", gate.May(1100));
+        gate.Announced(1100, 6);
+        Check("debounce: and the gap starts again", !gate.May(1200));
+    }
+}
+
+// 3. Who has Jin's body.
 HeldPair Holding(int outcome, uint64_t start) {
     HeldPair pair;
     pair.holds = true;
@@ -286,26 +337,46 @@ void TestLine() {
     r.held = true;
     r.heldMs = 800;
     r.ended = PairEnd::Limit;
+    r.told = true;
+    r.toldMs = 120;
     Describe(r, text, sizeof(text));
-    CheckText("line: a pair to its limit", text,
-              "swing 12: sword, foes 1, outcome 9 Blocked, pair started, body pair 800 ms (limit), hits 0");
+    CheckText("line: a deflect to its limit", text,
+              "swing 12: sword, told +120 ms, foes 1, outcome 9 Blocked, pair started, body pair 800 ms "
+              "(limit), hits 0");
     r.ended = PairEnd::BreakOut;
     r.heldMs = 420;
     r.hits = 1;
     Describe(r, text, sizeof(text));
     CheckText("line: broken out", text,
-              "swing 12: sword, foes 1, outcome 9 Blocked, pair started, body pair 420 ms (broken out), hits 1");
+              "swing 12: sword, told +120 ms, foes 1, outcome 9 Blocked, pair started, body pair 420 ms "
+              "(broken out), hits 1");
     SwingRecord c;
     c.open = true;
     c.number = 13;
     c.gate = Gate::Sword;
+    c.told = true;
+    c.toldMs = 60;
     c.foes = 2;
     c.pair = PairNote::Cooldown;
     c.contact = 0;
     c.hits = 1;
     Describe(c, text, sizeof(text));
     CheckText("line: a hit in the cooldown", text,
-              "swing 13: sword, foes 2, outcome 0 Damage, pair blocked by cooldown, body player, hits 1");
+              "swing 13: sword, told +60 ms, foes 2, outcome 0 Damage, pair blocked by cooldown, body "
+              "player, hits 1");
+    SwingRecord w;
+    w.open = true;
+    w.number = 16;
+    w.gate = Gate::Sword;
+    Describe(w, text, sizeof(text));
+    CheckText("line: a wind-up, told nothing", text,
+              "swing 16: sword, told no (no approach), foes 0, outcome none, pair none, body player, "
+              "hits 0");
+    w.debounced = true;
+    Describe(w, text, sizeof(text));
+    CheckText("line: too soon after the last", text,
+              "swing 16: sword, told no (debounced), foes 0, outcome none, pair none, body player, "
+              "hits 0");
     SwingRecord b;
     b.open = true;
     b.number = 14;
@@ -313,7 +384,8 @@ void TestLine() {
     b.pair = PairNote::NotAllowed;
     Describe(b, text, sizeof(text));
     CheckText("line: the bow out", text,
-              "swing 14: shut (the bow is out), foes 0, outcome none, pair not allowed, body player, hits 0");
+              "swing 14: shut (the bow is out), told no, foes 0, outcome none, pair not allowed, body "
+              "player, hits 0");
     SwingRecord m;
     m.open = true;
     m.number = 15;
@@ -322,8 +394,8 @@ void TestLine() {
     m.body = Owner::GameMove;
     Describe(m, text, sizeof(text));
     CheckText("line: in the game's move", text,
-              "swing 15: shut (the game has his body), foes 0, outcome none, pair not allowed (the game "
-              "has his body), body game move, hits 0");
+              "swing 15: shut (the game has his body), told no, foes 0, outcome none, pair not allowed "
+              "(the game has his body), body game move, hits 0");
     Check("line: the outcome is the pair's when one started", OutcomeOf(r) == kBlocked);
     Check("line: else what the blade met", OutcomeOf(c) == 0);
     Check("line: most of the body", Most(Owner::Player, Owner::Pair) == Owner::Pair &&
@@ -383,6 +455,7 @@ void TestTrace() {
 int main() {
     TestGate();
     TestHand();
+    TestTelling();
     TestBody();
     TestLine();
     TestTrace();

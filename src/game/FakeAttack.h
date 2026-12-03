@@ -38,13 +38,20 @@ void SetGuard(bool on);
 inline constexpr uint64_t kGuardMemoryMs = 300;
 int GuardWindow(uintptr_t person, uint64_t* sinceMs = nullptr);
 
-// On the game thread, when a VR swing starts: Jin attacks `foes` (up to kMostFoes) with his
-// ability `key` (a row of his katana's ability table), meeting them in `seconds`. A pair of
-// ours starts only if the combat arbiter allows it (arbiter::AskPairStart: not in its cooldown,
-// nor while the game has his body).
+// On the game thread, when the combat arbiter tells enemies of a VR swing (its tip comes toward
+// them, CombatArbiter.h): Jin attacks `foes` (up to kMostFoes) with his ability `key` (a row of
+// his katana's ability table), meeting them in `seconds`. Only the warning: the ring entries,
+// with no outcome, and no pair (bout 93: a pair started there pulled Jin while the player
+// swung forward).
 inline constexpr int kMostFoes = 4;
 bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, uint64_t key,
            float seconds);
+// fake_guard.txt, on the game thread, while a fake attack lasts: the blade has just met `foe`
+// in his open guard window (RealHit.cpp). If the combat arbiter allows a pair
+// (arbiter::AskPairStart), the game's evaluator plans Jin's attack at him (his guard window
+// open: Blocked) and his paired deflect starts now, at the contact. True if it plays; the
+// caller then makes the contact his block, so the animation and the result agree.
+bool DeflectAtContact(uintptr_t foe);
 // Each frame on the game thread: ends the fake attack once `swinging` is false or it ran long.
 void Update(bool swinging);
 

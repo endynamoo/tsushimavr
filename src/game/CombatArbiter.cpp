@@ -20,6 +20,7 @@ std::mutex g_mutex;
 Body g_body;
 HandSwing g_hand;
 SwingRecord g_record;
+AnnounceGate g_announce;
 LARGE_INTEGER g_handQpc{};
 uint64_t g_followedHold = 0;  // the hold whose start was logged
 
@@ -215,10 +216,24 @@ bool OnSwingStart(uint32_t number) {
     return gate == Gate::Sword;
 }
 
-void NoteFoes(int count) {
+bool MayAnnounce() {
+    const uint64_t now = GetTickCount64();
     std::lock_guard lock(g_mutex);
+    const bool may = g_announce.May(now);
+    if (!may && g_record.open) {
+        g_record.debounced = true;
+    }
+    return may;
+}
+
+void NoteAnnounced(int foes) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    g_announce.Announced(now, g_record.number);
     if (g_record.open) {
-        g_record.foes = count;
+        g_record.told = true;
+        g_record.toldMs = now >= g_record.startMs ? now - g_record.startMs : 0;
+        g_record.foes = foes;
     }
 }
 
@@ -242,14 +257,18 @@ void OnSwingEnd() {
 
 void NoteContact(int outcome) {
     std::lock_guard lock(g_mutex);
-    if (g_record.open && g_record.contact < 0) {
-        g_record.contact = outcome;
+    if (g_record.open) {
+        g_announce.Contact(g_record.number);
+        if (g_record.contact < 0) {
+            g_record.contact = outcome;
+        }
     }
 }
 
 void NoteHit() {
     std::lock_guard lock(g_mutex);
     if (g_record.open) {
+        g_announce.Contact(g_record.number);
         ++g_record.hits;
         if (g_record.contact < 0) {
             g_record.contact = 0;

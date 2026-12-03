@@ -102,7 +102,30 @@ the browse (`react_browse.txt`), the fake attack (`fake_attack.txt`), its pair
 (`fake_guard.txt`) and its events at the end (`fake_events.txt`). Real hits, blocks and their
 damage keep their own rules. With the blade out of the hand, a running fake attack winds down.
 
-**2. Who drives Jin's body** (`Owner`):
+**2. Telling, then the deflect at contact** (bout 93: the fake attack went out at the swing's
+start, the wind-up crossing the start speed; with his guard window open the game chose 9
+Blocked and our pair started then, so the deflect pulled Jin exactly while the player swung
+forward, and the cut still landed for damage; 38 fake attacks, 10 of 37 gaps under 0.5 s, 20
+pairs, 16 handovers for 15.8 s, 9 hits):
+
+- Enemies are **told** of a swing once, at the first moment its tip comes toward a living foe
+  in reach and in the cone where the player looks, at `kApproachSpeed` = 150 cm/s or more
+  toward his chest (110 cm above his feet), not at the swing's start; and not within
+  `kAnnounceGapMs` = 400 ms of the last swing told, unless that one met somebody. Telling is
+  only the warning: the reactions and evade, the aim, and the fake attack's ring entries with
+  no outcome, its impact predicted from the approach (0.15 to 0.4 s). No plan, no outcome, no
+  pair.
+- The **deflect starts at contact**: when the blade meets a foe whose guard window is open
+  (or was, within 300 ms), from in front, in a swing that would count as a hit, and the
+  arbiter allows a pair, the game's evaluator plans Jin's attack at him (Blocked, his guard
+  window being open) and his paired deflect starts there (`fakeattack::DeflectAtContact`).
+  That contact is then **his block**: no damage, the sparks and recoil of a weapon guard, as
+  with `guard_window_block.txt`. So the animation and the result agree. The same when his own
+  weapon or shield stops the blade while his window is open (that was a block already; now
+  his deflect plays with it). Without a deflect (the cooldown, no plan), the contact is as
+  before.
+
+**3. Who drives Jin's body** (`Owner`):
 
 | Owner | When | Body |
 |---|---|---|
@@ -126,19 +149,23 @@ damage keep their own rules. With the blade out of the hand, a running fake atta
   its events); only the pair is refused.
 - Any other pair of ours (not 9 or 10) ends by the same rules, but the body stays the player's.
 
-**3. One line for each swing**, when it is over (after a pair's hold has ended, at most 3 s):
+**4. One line for each swing**, when it is over (after a pair's hold has ended, at most 3 s):
 
 ```
-combat: swing 12: sword, foes 1, outcome 9 Blocked, pair started, body pair 800 ms (limit), hits 0
-combat: swing 13: sword, foes 1, outcome 0 Damage, pair blocked by cooldown, body player, hits 1
-combat: swing 14: shut (the bow is out), foes 0, outcome none, pair not allowed, body player, hits 0
+combat: swing 12: sword, told +120 ms, foes 1, outcome 9 Blocked, pair started, body pair 800 ms (limit), hits 0
+combat: swing 13: sword, told +60 ms, foes 1, outcome 0 Damage, pair none, body player, hits 1
+combat: swing 14: sword, told no (no approach), foes 0, outcome none, pair none, body player, hits 0
+combat: swing 15: shut (the bow is out), told no, foes 0, outcome none, pair not allowed, body player, hits 0
 ```
 
-The outcome is the pair's when one started (the game's own decision), else what the blade met
-first. With them: `combat: body: a pair of ours (...) holds Jin ...` and `combat: body: the pair
-of ... let go of Jin after N ms (limit | broken out | the game ended it) ...`.
+`told` is when enemies were told, from the swing's start (`no (no approach)`: a wind-up;
+`no (debounced)`: too soon after the last). The outcome is the pair's when one started (the
+game's own decision), else what the blade met first. With them: `combat: swing N told: its tip
+comes toward ...`, `fake attack: deflect: the blade met ... in his open guard: ...`, `combat:
+body: a pair of ours (...) holds Jin ...` and `combat: body: the pair of ... let go of Jin after
+N ms (limit | broken out | the game ended it) ...`.
 
-**4. The body trace** ("track my position to the VRIK body"): while the game has his body and
+**5. The body trace** ("track my position to the VRIK body"): while the game has his body and
 for 0.5 s after, 10 times a second, `body: owner <pair|move|player> game share S, head gap H
 cm, left hand gap L cm, right hand gap R cm (right hand V cm/s)`: the distance from the
 player's view and wrists (from the controllers, as the arms are posed) to Jin's drawn head and

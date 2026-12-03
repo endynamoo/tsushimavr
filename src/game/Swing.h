@@ -201,6 +201,26 @@ public:
         }
     }
 
+    // Whether Hit (or Guarded) would take `target` now, without taking it: for what must happen
+    // just before, such as an enemy's paired deflect at the contact (CombatArbiter.h).
+    bool MayMeet(uintptr_t target, int point) const {
+        if (!active_ || spent_ || target == 0 || !(speed(point) >= kTouch) ||
+            targets_ >= kMostTargets) {
+            return false;
+        }
+        for (int i = 0; i < targets_; ++i) {
+            if (target_[i] == target) {
+                return false;
+            }
+        }
+        for (const Lately& hit : lately_) {
+            if (hit.target == target && clock_ - hit.time < kAgain) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // True once for each target in each swing, if `point` is fast enough there.
     bool Hit(uintptr_t target, int point) {
         if (!active_ || spent_ || target == 0 || !(speed(point) >= kTouch)) {

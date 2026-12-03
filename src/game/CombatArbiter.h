@@ -15,13 +15,20 @@
 //      then does a swing make enemies react (the captured and solo reactions, the warning,
 //      the evade, the browse, the aim, the fake attack and its events and pair). Real hits
 //      keep their own rules.
-//   2. Who drives Jin's body (Owner): the player; the game's own move (a finisher, an
+//   2. When enemies are told of a swing (bout 93): once, when its tip comes toward a foe in
+//      reach (ApproachSpeed), not at its start (a wind-up crossed the start speed too), and
+//      not within kAnnounceGapMs of the last swing told unless that one met somebody. Telling
+//      is only the warning (the fake attack's ring entries, the evade): no outcome and no
+//      pair then. The paired deflect starts only at contact, when the blade meets a foe whose
+//      guard window is open (fakeattack::DeflectAtContact), and that contact is then his
+//      block (no damage, sparks and recoil), so the animation and the result agree.
+//   3. Who drives Jin's body (Owner): the player; the game's own move (a finisher, an
 //      execution, an X move: realhit::Finishing, as before); or a pair of ours whose
 //      outcome is 9 Blocked or 10 Reversed, for at most kPairHoldMs from its start. The
 //      pair is ended then (SetPairState -1) even if the game's would go on; the player's own
 //      new swing ends it at once (the break-out); and no pair may start for
 //      kPairCooldownMs after one ended, so swings into a guard cannot chain holds.
-//   3. One line for each swing, when it is over: "combat: swing N: ...".
+//   4. One line for each swing, when it is over: "combat: swing N: ...".
 // The decisions are here, with no game code, and tested in tests/combat_arbiter_selftest.cpp.
 // CombatArbiter.cpp ties them to the game (RealHit.cpp, FakeAttack.cpp, CameraProbe.cpp).
 namespace tsv::arbiter {
@@ -54,6 +61,20 @@ inline constexpr uint64_t kTraceAfterMs = 500;
 inline constexpr int kTraceBudget = 150;
 // A swing's line waits for a pair's hold to end (at most kPairHoldMs), but never longer.
 inline constexpr uint64_t kSummaryWaitMs = 3000;
+// Telling enemies of a swing (bout 93: the fake attack went out at the swing's start, the
+// wind-up crossing Swing.h's start speed; 10 of 37 were under 0.5 s apart, some 0.05 s, the
+// wind-up and the cut counted twice). A swing is told once, when its tip comes toward a foe in
+// the cone and in reach at kApproachSpeed or more (toward his chest, kChestHeight above his
+// feet), and not within kAnnounceGapMs of the last one told unless that one met somebody.
+inline constexpr float kApproachSpeed = 150.0f;  // cm/s
+inline constexpr float kChestHeight = 110.0f;    // cm
+inline constexpr uint64_t kAnnounceGapMs = 400;
+// The fake attack's predicted impact, from the approach: the blade meets him about
+// kBodyRadius from his chest; never sooner than kImpactSoonest nor later than kImpactLatest
+// (the old fixed 0.4 s from the swing's start).
+inline constexpr float kBodyRadius = 40.0f;      // cm
+inline constexpr float kImpactSoonest = 0.15f;   // s
+inline constexpr float kImpactLatest = 0.4f;     // s
 
 inline constexpr int kBlocked = 9;
 inline constexpr int kReversed = 10;
@@ -108,6 +129,54 @@ inline const char* GateName(Gate gate) {
     }
     return "?";
 }
+
+// How fast the blade's tip comes toward `target` (cm/s; less than 0 going away). `tip` and
+// `target` in the world (cm), `velocity` the tip's (cm/s).
+inline float ApproachSpeed(const float tip[3], const float velocity[3], const float target[3]) {
+    const float d[3] = {target[0] - tip[0], target[1] - tip[1], target[2] - tip[2]};
+    const float distance = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(distance >= 1.0f) || !std::isfinite(distance)) {
+        return 0.0f;  // at him, or not known
+    }
+    const float along = (velocity[0] * d[0] + velocity[1] * d[1] + velocity[2] * d[2]) / distance;
+    return std::isfinite(along) ? along : 0.0f;
+}
+
+// When the blade should meet him (s from now): `distance` from the tip to his chest (cm),
+// `approach` its speed toward it (cm/s).
+inline float ImpactSeconds(float distance, float approach) {
+    if (!(approach > 0.0f) || !std::isfinite(distance)) {
+        return kImpactLatest;
+    }
+    const float seconds = (distance - kBodyRadius) / approach;
+    return seconds < kImpactSoonest   ? kImpactSoonest
+           : seconds > kImpactLatest ? kImpactLatest
+                                     : seconds;
+}
+
+// One telling a swing; none within kAnnounceGapMs of the last, unless that swing met somebody.
+class AnnounceGate {
+public:
+    bool May(uint64_t now) const { return !any_ || contact_ || now - lastMs_ >= kAnnounceGapMs; }
+    void Announced(uint64_t now, uint32_t swing) {
+        any_ = true;
+        lastMs_ = now;
+        swing_ = swing;
+        contact_ = false;
+    }
+    // The blade of swing `swing` met somebody (a hit, or a guard).
+    void Contact(uint32_t swing) {
+        if (any_ && swing == swing_) {
+            contact_ = true;
+        }
+    }
+
+private:
+    bool any_ = false;
+    bool contact_ = false;
+    uint64_t lastMs_ = 0;
+    uint32_t swing_ = 0;
+};
 
 // --- 2. Who drives Jin's body -------------------------------------------------------------
 enum class Owner { Player, GameMove, Pair };
@@ -364,7 +433,10 @@ struct SwingRecord {
     bool over = false;      // the swing itself has ended
     uint32_t number = 0;    // RealHit's swing number
     Gate gate = Gate::NoSword;
-    int foes = 0;           // in the cone and in reach at its start (at most 4)
+    bool told = false;      // enemies were told of it (its tip came toward one)
+    uint64_t toldMs = 0;    // when, from its start
+    bool debounced = false; // its tip came toward one, too soon after the last swing told
+    int foes = 0;           // told: the tip came toward them, in the cone and in reach (at most 4)
     int contact = -1;       // what the blade met first: 0 Damage (a hit), 9 Blocked (a guard)
     PairNote pair = PairNote::None;
     int pairOutcome = -1;
@@ -402,9 +474,17 @@ inline int Describe(const SwingRecord& r, char* out, size_t size) {
     } else {
         std::snprintf(shown, sizeof(shown), "none");
     }
-    return std::snprintf(out, size, "swing %u: %s, foes %d, outcome %s, pair %s, body %s, hits %d",
-                         r.number, GateName(r.gate), r.foes, shown, PairNoteName(r.pair), body,
-                         r.hits);
+    char told[48];
+    if (r.told) {
+        std::snprintf(told, sizeof(told), "+%llu ms", static_cast<unsigned long long>(r.toldMs));
+    } else {
+        std::snprintf(told, sizeof(told), "%s",
+                      r.gate != Gate::Sword ? "no" : r.debounced ? "no (debounced)" : "no (no approach)");
+    }
+    return std::snprintf(out, size,
+                         "swing %u: %s, told %s, foes %d, outcome %s, pair %s, body %s, hits %d",
+                         r.number, GateName(r.gate), told, r.foes, shown, PairNoteName(r.pair),
+                         body, r.hits);
 }
 
 // Whether the swing's line can be written: it is over, and no hold of ours still runs in it
@@ -469,14 +549,16 @@ void NoteBowOnHand(bool out);
 // that hold Jin, the limit and the break-out (it ends our pair), and the swing lines due.
 void Update();
 
-// The swing path (RealHit.cpp Aim, the game thread). OnSwingStart returns whether this swing
-// may make enemies react (SwingGate is Sword).
+// The swing path (RealHit.cpp Aim and Meet, the game thread). OnSwingStart returns whether this
+// swing may make enemies react (SwingGate is Sword). MayAnnounce: whether enemies may be told
+// of it now (AnnounceGate), asked once its tip comes toward a foe; NoteAnnounced when they are.
 bool OnSwingStart(uint32_t number);
-void NoteFoes(int count);
+bool MayAnnounce();
+void NoteAnnounced(int foes);
 void OnSwingEnd();
 void NoteContact(int outcome);
 void NoteHit();
-// FakeAttack.cpp, before SetPairState starts a pair of ours (the game thread).
+// FakeAttack.cpp, before it plans and starts a pair of ours at contact (the game thread).
 PairVerdict AskPairStart();
 void NotePairStarted(int outcome);
 

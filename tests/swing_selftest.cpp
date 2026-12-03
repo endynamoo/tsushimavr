@@ -137,7 +137,26 @@ void TestHit() {
     for (uintptr_t t = 20; t < 20 + kMostTargets - 1; ++t) {
         Check("hit: several", b.swing.Hit(t, kPoints - 1));
     }
-    Check("hit: not without end", !b.swing.Hit(99, kPoints - 1));
+    Check("hit: not without end", !b.swing.Hit(99, kPoints - 1) && !b.swing.MayMeet(99, kPoints - 1));
+}
+
+// MayMeet says what Hit and Guarded would, and takes nothing (the deflect at contact).
+void TestMayMeet() {
+    Blade b;
+    b.Move(0.0f, 4);
+    Check("may meet: not without a swing", !b.swing.MayMeet(7, kPoints - 1));
+    b.Move(600.0f, 10);
+    Check("may meet: not where it is slow, nor nobody",
+          !b.swing.MayMeet(7, 0) && !b.swing.MayMeet(0, kPoints - 1));
+    Check("may meet: yes, and again: it takes nothing",
+          b.swing.MayMeet(7, kPoints - 1) && b.swing.MayMeet(7, kPoints - 1));
+    Check("may meet: then Hit takes it", b.swing.Hit(7, kPoints - 1) && !b.swing.MayMeet(7, kPoints - 1));
+    Check("may meet: another one still", b.swing.MayMeet(8, kPoints - 1));
+    Check("may meet: a guard spends the stroke", b.swing.Guarded(8, kPoints - 1) &&
+                                                     !b.swing.MayMeet(9, kPoints - 1));
+    b.Move(-600.0f, 10);
+    Check("may meet: not again so soon, in the next swing either",
+          b.swing.active() && !b.swing.MayMeet(7, kPoints - 1) && b.swing.MayMeet(9, kPoints - 1));
 }
 
 void TestGuarded() {
@@ -884,6 +903,7 @@ int main() {
     TestStartAndEnd();
     TestPairs();
     TestHit();
+    TestMayMeet();
     TestGuarded();
     TestThrust();
     TestShake();

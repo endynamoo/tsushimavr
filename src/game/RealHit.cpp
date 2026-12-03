@@ -437,6 +437,7 @@ bool g_wasActive = false;
 // The combat arbiter's word on the swing now (CombatArbiter.h, at its start): it may make
 // enemies react only with the katana in the right hand and Jin's body the player's.
 bool g_fightThisSwing = false;
+bool g_toldThisSwing = false;  // enemies were told of it (once its tip came toward one)
 
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
     if (slot < 0x10000) {
@@ -465,7 +466,6 @@ std::atomic<bool> g_dodgeReady{false};
 std::atomic<float> g_gaze{0.0f};             // the player's head heading in the world, radians
 std::atomic<uint64_t> g_gazeTick{0};
 constexpr float kConeCos = 0.64f;            // about 50 degrees each side of the gaze
-constexpr uint64_t kWarnEveryMs = 350;       // while a swing lasts
 
 // The enemy's move update B1E1A0(holder, spec, ...) (old +0xB1DCB0, called from +0xB24841)
 // asks who the spec's person is (+0x884B20) and reads his +0x9C8 with no check (+0xB1E614 ..
@@ -856,10 +856,55 @@ void Warn(uintptr_t foe, uintptr_t jin, int kind) {
     }
 }
 
-// At the start of a VR swing, and every kWarnEveryMs while it lasts: the nearest living foe in
-// reach becomes Jin's attack target (as X does, bout 45), and every foe in the cone where the
-// player looks is warned that the swing is coming.
-void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
+// The tip of the drawn blade in the world and its velocity (cm/s), from distinct images (a
+// stereo pair's second image is the first's again): how fast it comes toward a foe.
+struct TipTrack {
+    bool known = false;
+    float at[3] = {};
+    float velocity[3] = {};
+    LARGE_INTEGER time{};
+};
+TipTrack g_tip;
+
+void TrackTip(const float tip[3]) {
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const double since =
+        g_tip.known && frequency.QuadPart != 0
+            ? static_cast<double>(time.QuadPart - g_tip.time.QuadPart) / static_cast<double>(frequency.QuadPart)
+            : 1.0;
+    const float d[3] = {tip[0] - g_tip.at[0], tip[1] - g_tip.at[1], tip[2] - g_tip.at[2]};
+    const float moved = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!g_tip.known || !(since > 0.0) || since > swing::kGap || !std::isfinite(moved)) {
+        g_tip.known = std::isfinite(tip[0] + tip[1] + tip[2]);
+        std::memcpy(g_tip.at, tip, sizeof(g_tip.at));
+        std::memset(g_tip.velocity, 0, sizeof(g_tip.velocity));
+        g_tip.time = time;
+        return;
+    }
+    if (moved < 0.01f) {
+        return;  // the same image again: the velocity stays
+    }
+    const float seconds = static_cast<float>(since);
+    const bool jump = moved > swing::kFarthest || moved / seconds > swing::kFastest;
+    for (int k = 0; k < 3; ++k) {
+        g_tip.velocity[k] = jump ? 0.0f : d[k] / seconds;
+    }
+    std::memcpy(g_tip.at, tip, sizeof(g_tip.at));
+    g_tip.time = time;
+}
+
+// Telling enemies of a VR swing (the combat arbiter, CombatArbiter.h, bout 93): once in each
+// swing, at the first moment its tip comes toward a living foe in reach and in the cone where
+// the player looks (arbiter::kApproachSpeed toward his chest), and not within
+// arbiter::kAnnounceGapMs of the last swing told unless that one met somebody. Then, for the
+// foes it comes toward: the captured and solo reactions, the evade or the warning, the aim (the
+// nearest becomes Jin's attack target, as X does, bout 45), the browse, and the fake attack
+// (its ring entries, meeting them when the approach says; no pair: that waits for the contact,
+// fakeattack::DeflectAtContact). Before, all of it went out at the swing's start, with the
+// wind-up. `tip` is the blade's tip in the world.
+void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     uintptr_t holder = 0;
     if (!ReadValue(jin + kHolder, &holder) || holder < 0x10000) {
         return;
@@ -884,22 +929,21 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     // react at all (the combat arbiter). Real hits keep their own rules (Meet).
     if (started) {
         g_fightThisSwing = arbiter::OnSwingStart(g_swing.number());
+        g_toldThisSwing = false;
     }
     const bool fight = active && g_fightThisSwing;
-    static uint64_t lastWarn = 0;
+    TrackTip(tip);
     // fake_attack.txt: Jin's light opener, or his heavy attack for a strong two-hand swing
-    // (bout 55 keys), at every foe in the cone, meeting them 0.4 s from the swing's start.
+    // (bout 55 keys), at the foes the tip comes toward.
     constexpr uint64_t kLightKey = 0x790CCCB07CE20218ull;
     constexpr uint64_t kHeavyKey = 0x522BABA1B8C7943Cull;
-    constexpr float kFakeImpact = 0.4f;
     fakeattack::Update(active);
     if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed) &&
          !g_soloOn.load(std::memory_order_relaxed) && !g_browseOn.load(std::memory_order_relaxed) &&
          !fakeattack::On()) ||
-        !active || (!started && now - lastWarn < kWarnEveryMs)) {
+        !fight || g_toldThisSwing) {
         return;
     }
-    lastWarn = now;
     float at[3] = {};
     if (!Read(jin + 0x180, at, sizeof(at))) {
         return;
@@ -907,10 +951,15 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
     const bool gazeKnown = now - g_gazeTick.load(std::memory_order_relaxed) < 500;
     const float gaze = g_gaze.load(std::memory_order_relaxed);
     const float look[2] = {std::cos(gaze), std::sin(gaze)};
-    uintptr_t best = 0;
-    float bestCm = kAimReach;
-    uintptr_t coned[fakeattack::kMostFoes] = {};
-    int conedCount = 0;
+    // The foes in reach and in the cone that the tip comes toward, the nearest first.
+    struct Toward {
+        uintptr_t foe;
+        float cm;        // from Jin
+        float chest;     // from the tip to his chest
+        float approach;  // cm/s
+    };
+    Toward toward[kFoes];
+    int count = 0;
     for (auto& f : g_foes) {
         const uintptr_t foe = f.load(std::memory_order_relaxed);
         uintptr_t vt = 0;
@@ -925,58 +974,75 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
         const float flat = std::sqrt(d[0] * d[0] + d[1] * d[1]);
         const bool inCone = !gazeKnown || flat < 1.0f ||
                             (d[0] * look[0] + d[1] * look[1]) / flat >= kConeCos;
-        if (cm < kAimReach && inCone && started) {
-            if (fight) {
-                PlayReaction(foe, jin);
-                PlaySolo(foe);
-            }
-            if (conedCount < fakeattack::kMostFoes) {
-                coned[conedCount++] = foe;
-            }
+        if (!(cm < kAimReach) || !inCone) {
+            continue;
         }
+        const float chest[3] = {there[0], there[1], there[2] + arbiter::kChestHeight};
+        const float approach = arbiter::ApproachSpeed(tip, g_tip.velocity, chest);
+        if (!(approach >= arbiter::kApproachSpeed)) {
+            continue;
+        }
+        const float c[3] = {chest[0] - tip[0], chest[1] - tip[1], chest[2] - tip[2]};
+        Toward t{foe, cm, std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]), approach};
+        int i = count++;
+        for (; i > 0 && toward[i - 1].cm > t.cm; --i) {
+            toward[i] = toward[i - 1];
+        }
+        toward[i] = t;
+    }
+    // None yet: keep looking while the swing lasts. Too soon after the last swing told: the
+    // same (a wind-up and its cut were two swings, bout 93).
+    if (count == 0 || !arbiter::MayAnnounce()) {
+        return;
+    }
+    g_toldThisSwing = true;
+    const int told = count < fakeattack::kMostFoes ? count : fakeattack::kMostFoes;
+    arbiter::NoteAnnounced(told);
+    for (int i = 0; i < count; ++i) {
+        const uintptr_t foe = toward[i].foe;
+        PlayReaction(foe, jin);
+        PlaySolo(foe);
         // Once per swing, as X announces its attack once (bout 74: a warning every 350 ms of a
         // swing, every answer "no reaction", and their state machine "grinding").
         // enemy_dodge.txt: the evade class asks the game and, when it says no, may evade anyway
         // (EnemyDodge.h); then the warning is not needed.
         uintptr_t holder = 0;
-        const bool evaded = fight && started && cm < kAimReach && inCone && enemydodge::On() &&
-                            ReadValue(foe + kHolder, &holder) &&
+        const bool evaded = enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                             enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0);
-        if (fight && !evaded && started && cm < kAimReach && inCone &&
-            g_dodgeReady.load(std::memory_order_relaxed) && g_aimOn.load(std::memory_order_relaxed)) {
+        if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
+            g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
         }
-        if (started && inCone && cm < bestCm) {
-            bestCm = cm;
-            best = foe;
-        }
     }
-    if (started) {
-        arbiter::NoteFoes(conedCount);
-    }
-    if (fight && started && conedCount > 0 && fakeattack::On()) {
-        for (int i = 1; i < conedCount; ++i) {  // the nearest first: he gets the paired reaction
-            if (coned[i] == best) {
-                coned[i] = coned[0];
-                coned[0] = best;
-            }
+    if (fakeattack::On()) {
+        uintptr_t coned[fakeattack::kMostFoes] = {};
+        for (int i = 0; i < told; ++i) {
+            coned[i] = toward[i].foe;
         }
         const bool heavy = twoHands && g_swing.speed(swing::kPoints - 1) >= kStaggerSpeed;
-        fakeattack::Begin(jin, FindKatana(jin), coned, conedCount, heavy ? kHeavyKey : kLightKey,
-                          kFakeImpact);
+        fakeattack::Begin(jin, FindKatana(jin), coned, told, heavy ? kHeavyKey : kLightKey,
+                          arbiter::ImpactSeconds(toward[0].chest, toward[0].approach));
     }
-    if (fight && best && started && g_browseOn.load(std::memory_order_relaxed)) {
+    const uintptr_t best = toward[0].foe;
+    if (g_browseOn.load(std::memory_order_relaxed)) {
         Browse(best);
     }
-    if (fight && best && g_aimOn.load(std::memory_order_relaxed) &&
-        (!current || current == g_aimed) && WriteTarget(slot, best)) {
+    if (g_aimOn.load(std::memory_order_relaxed) && (!current || current == g_aimed) &&
+        WriteTarget(slot, best)) {
         static int logged = 0;
         if (logged++ < 40) {
             Log("guard: aim: swing at %llX (%.0f cm) is Jin's attack target now",
-                static_cast<unsigned long long>(best), bestCm);
+                static_cast<unsigned long long>(best), toward[0].cm);
         }
         g_aimed = best;
         g_aimedTick = now;
+    }
+    static int toldLogged = 0;
+    if (toldLogged++ < 80) {
+        Log("combat: swing %u told: its tip comes toward %llX at %.0f cm/s (%.0f cm from his chest, "
+            "%.0f cm from Jin), %d foe(s)",
+            g_swing.number(), static_cast<unsigned long long>(best), toward[0].approach,
+            toward[0].chest, toward[0].cm, told);
     }
 }
 float g_last[swing::kPoints][3] = {};  // in the world
@@ -1094,6 +1160,7 @@ void Stop() {
     g_swing.Stop();
     g_lastKnown = false;
     g_since = 0.0f;
+    g_tip.known = false;
 }
 
 void Follow(ULONGLONG now) {
@@ -1591,7 +1658,24 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         windowBlock = on;
     }
-    if (windowBlock && !guarded && mayGuard && window >= 1 && facing) {
+    // The paired deflect (the combat arbiter, bout 93): it starts here, when the blade meets
+    // him with his guard window open, from in front, in a swing that counts (it would hit him);
+    // and then the contact is his block (no damage, sparks and recoil as for his weapon), so the
+    // deflect the game plays and the result agree. Without one, an open window blocks only
+    // with guard_window_block.txt, as before.
+    // His own weapon or shield stopping the blade with his window open is a deflect too.
+    bool deflect = false;
+    const bool ownGuard = guarded && (guard.owner == target || !guard.owner);
+    if (mayGuard && g_swing.MayMeet(target, point) &&
+        ((!windowBlock && !guarded && window >= 1 && facing) ||
+         (ownGuard && fakeattack::GuardWindow(target) >= 1))) {
+        const ULONGLONG pressed = input::LastGuardPress();
+        const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
+        if (swing::Meant(Meets(point), g_swing.thrust(), since, blockhit::CounterWindow())) {
+            deflect = fakeattack::DeflectAtContact(target);
+        }
+    }
+    if ((windowBlock || deflect) && !guarded && mayGuard && window >= 1 && facing) {
         guarded = byWindow = true;
         guard = {};
         guard.type = 7;  // his katana
@@ -1606,9 +1690,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
-        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s",
+        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s%s",
             g_swing.number(), static_cast<unsigned long long>(target), Health(target),
-            guard.type, byWindow ? (window == 2 ? " (his guard window was open moments ago: the game's block)" : " (his guard window is open: the game's block)") : "");
+            guard.type,
+            !byWindow     ? ""
+            : window == 2 ? " (his guard window was open moments ago: the game's block)"
+                          : " (his guard window is open: the game's block)",
+            deflect ? "; his paired deflect plays (the combat arbiter)" : "");
         blockhit::Met met;
         met.guard = blade::Guard::Block;
         met.twoHands = g_twoHands;
@@ -2361,7 +2449,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     Follow(now);
     FollowWear(now);
     g_swing.Update(model, dt);
-    Aim(jin, now, twoHands);
+    Aim(jin, now, twoHands, world[swing::kPoints - 1]);
     {
         bool jump = false;
         float speeds[swing::kPoints];
