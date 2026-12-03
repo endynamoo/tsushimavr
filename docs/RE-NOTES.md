@@ -1306,6 +1306,65 @@ empty melee wave is left empty and logged. The most attacks in the 24 records ar
 multiplied by the sixth number (default 2, 1 to 5), written with `VirtualProtect` after
 checking every record, its pointer and both users, and given back when the file goes.
 
+### Attackers at once (2026-12-03, after bouts 79 to 82)
+
+[static] on build v1053.9.1110.1020 (Steam 26564530); the old build v1053.9.0623.1807 in
+brackets (same code, moved). Evidence: the wave traces of bouts 79 to 82 (`wave_trace.txt`):
+every swordsman held role 0, but never two members were in a move at once, and during the
+mod's mixed waves (vtable old `+0x12952B0`, an arrow wave) no melee member moved at all.
+
+- **Who attacks is told by the wave, every update.** The melee wave's update (slot `+0x48`,
+  `+0xCD09A0` [`+0xCD04B0`]; the tag-team wave, kind 1, shares it) walks the director's
+  members. A member's `[m+8]` is his instruction holder (the melee brain's, `person+0xA58`
+  via `+0x699BD0` [`+0x699AD0`]); its `+0x50` is the instruction. For role 0 it asks
+  `+0xA7B1F0(holder, kind)` [`+0xA7AD00`] (picks an attack for the wave's kind) and
+  `+0xA85B60` -> `+0xA85BC0` [`+0xA85670`/`+0xA856D0`] (when he is ready: INT_MIN while
+  attacking, else his next attack's plan, his own wait by kind and difficulty, +0.25 s when
+  closing in, +0.5 s when held back), and a nav check. It sorts them (`+0xCC9C10`
+  [`+0xCC9720`]: attacking first, then by ready time) and tells each with
+  `+0xA84280 SetInstruction(holder, n)` [`+0xA83D90`], which also sets the brain's state
+  (`+0xA842D0`, brain `+0x20C`): 0 not an attacker (role 2), 1 hold back, 2 close in,
+  3 attack now; the brain itself sets 4 when the attack starts (`+0xA87410` [`+0xA86F20`],
+  after `+0xA79A30` [`+0xA79540`] allows it and `+0xA7B830` starts it).
+- **The cap.** `cmp r12d,[r15+0x708]; jge` at `+0xCCD40D` [`+0xCCCF1D`]: r12 counts members
+  with 4 plus those just told 3; a role-0 member gets 3 only below `[wave+0x708]`, when
+  `+0xAF4050(dir, actor)` [`+0xAF3B60`] (his brain's own cooldown `holder+0x88`, and the
+  wave's slot `+0x60`) has passed, and `[wave+0x710]` seconds after the wave's last attack
+  `[wave+0x73C]` (`+0xCCD441`). The others get 2 while attackers and closers are below
+  `[wave+0x70C]` (`+0xCCD4AF` [`+0xCCCFBF`]), then 1.
+- **The values.** `+0xCD3610` [`+0xCD3120`] copies `+0x6F8..+0x717` every update
+  (`+0xCD3695` [`+0xCD31A5`]) from the records of "The melee wave" (`+0x181D1B0`
+  [`+0x1808140`], 8 blocks of 3, 0x70 apart; `+0xCC2B50` [`+0xCC2660`] interpolates them and
+  rounds the ints): record `+4` the most attacks, `+8..+0x10` the mercy shares, **`+0x14` the
+  most attacking at once (1 in all 24)**, `+0x18` the most attacking or closing in (3),
+  `+0x1C` the wave's gap in seconds (1.75 to 0 by difficulty), `+0x20` a delay (-1, none).
+  Blocks 0-3 are the first half (pointers `+0x181DCD0` [`+0x1808C60`]), 4-7 the second
+  (`+0x181DD10` [`+0x1808CA0`], when `+0x51F120` [`+0x51F320`] is true). The tag-team wave
+  (`+0xAF33A0` [`+0xAF2EB0`]) has its own 24 at `+0x181D530`/`+0x181D6F0` (also 1 and 3).
+  One special table (`.data +0x19906E0`) is used when the director's single attacker is one
+  particular actor (`[+0x34D8DB0]+0xAE8`); also 1.
+- **Each enemy's own waits**: `.rdata +0x122D2A0` [`+0x121AFF0`], 7 kinds of attack x 4
+  difficulties (difficulty 1: 0.5, 0.75, 1, 1.5, 1, 1.5, 2 s), read only at `+0xA79B0C`,
+  `+0xA79C16`, `+0xA85EA0`, `+0xA85F6C`. Before it, `+0x122D290` [`+0x121AFE0`] (1, -1, -1,
+  -1 s by difficulty) is the brain's cooldown after an attack (`+0xA7F3F4`, `+0xA7DB87`).
+- **Arrow waves hold the melee back.** The ranged waves' update (`+0xCD0BF0` ->
+  `+0xCCE540` [`+0xCD0700` -> `+0xCCE050`]) only readies members of the shooting role
+  `[wave+0x6D4]` and gives every other member instruction 0 (`cmp [rsi],eax; jne` at
+  `+0xCCE884` [`+0xCCE394`] -> `xor edx,edx` `+0xCCE8F9`). So the melee list of a mixed wave
+  (the mod's `together`, or the game's after a retreat) gets role 0 and never attacks.
+- Another wave kind (15, vtable `+0x12A8368`, update `+0xCCCBD0` [`+0xCCC6E0`]) has the same
+  scheduler with the cap written in the code (`cmp r14d,1` at `+0xCCCE90` [`+0xCCC9A0`]).
+- Nothing else found that limits attackers per target: the brain's start check
+  (`+0xB0B600` [`+0xB0B110`]) only looks at attacks coming at the enemy himself.
+
+What the seventh and eighth numbers of `more_attackers.txt` do (MoreAttackers.h "At once"):
+the 24 melee records get `+0x14` = N (default 3, 1 to 8; 1 is the game's) and `+0x18` =
+N + 2, and `+0x1C` and the 28 waits at `+0x122D2A0` are divided by the eighth number
+(default 1, the game's; up to 4), after checking every field and every reader; all given
+back when the file goes. `together` (third number) is now off unless the file says 1.
+`wave_trace.txt` also shows each member's instruction (`i3` attack, `i4` attacking) and a
+melee wave's `at once` and `closing`.
+
 ## Arrows in flight (2026-12-02)
 
 All [static], from the pinned exe; nothing here has been seen in the game yet. Used by

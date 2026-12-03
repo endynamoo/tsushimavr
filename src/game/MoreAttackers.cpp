@@ -129,6 +129,22 @@ constexpr uint8_t kKeepFour[] = {0x3B, 0xC6, 0x0F, 0x4C, 0xF0};  // +0xAE93AE
 constexpr uint8_t kMostAttacksCheck[] = {0x8B, 0x86, 0xF8, 0x06, 0x00, 0x00, 0x39,
                                          0x86, 0x30, 0x07, 0x00, 0x00, 0x7D, 0x9A};  // +0xCC75C6
 constexpr uint8_t kMostAttacksUse[] = {0x48, 0x8D, 0x3D, 0x15, 0xAC, 0xD2, 0x00};    // +0xAF30B4
+// At once: the melee wave's update copies the record into the wave (+0xCD3695: movups
+// [rbx+0x6F8], movups [rbx+0x708]), compares the attackers with +0x708 (+0xCCD40D: cmp
+// r12d,[r15+0x708]; jge), the closers with +0x70C (+0xCCD4AF: cmp eax,[r15+0x70C]; jge),
+// and reads the gap +0x710 and the last attack +0x73C (+0xCCD441).
+constexpr uint8_t kRecordCopy[] = {0x0F, 0x11, 0x83, 0xF8, 0x06, 0x00, 0x00,
+                                   0x0F, 0x11, 0x8B, 0x08, 0x07, 0x00, 0x00};  // +0xCD3695
+constexpr uint8_t kAtOnceCheck[] = {0x45, 0x3B, 0xA7, 0x08, 0x07, 0x00, 0x00,
+                                    0x0F, 0x8D, 0x88, 0x00, 0x00, 0x00};  // +0xCCD40D
+constexpr uint8_t kEngagedCheck[] = {0x41, 0x3B, 0x87, 0x0C, 0x07, 0x00, 0x00, 0x7D, 0x16};  // +0xCCD4AF
+constexpr uint8_t kWaveGapUse[] = {0xF3, 0x41, 0x0F, 0x10, 0x8F, 0x10, 0x07, 0x00, 0x00,
+                                   0x66, 0x41, 0x0F, 0x6E, 0x87, 0x3C, 0x07, 0x00, 0x00};  // +0xCCD441
+// Each enemy's waits (kAttackGaps): its four readers, [image + index*4 + 0x122D2A0].
+constexpr uint8_t kGapUse1[] = {0xF3, 0x41, 0x0F, 0x10, 0xB4, 0x94, 0xA0, 0xD2, 0x22, 0x01};  // +0xA79B0C
+constexpr uint8_t kGapUse2[] = {0x41, 0x0F, 0x2F, 0x94, 0x94, 0xA0, 0xD2, 0x22, 0x01};        // +0xA79C16
+constexpr uint8_t kGapUse3[] = {0xF3, 0x44, 0x0F, 0x10, 0x84, 0x90, 0xA0, 0xD2, 0x22, 0x01};  // +0xA85EA0
+constexpr uint8_t kGapUse4[] = {0xF3, 0x0F, 0x10, 0x8C, 0x90, 0xA0, 0xD2, 0x22, 0x01};        // +0xA85F6C
 
 // The local hero (Jin), as +0xAE9EBE compares it.
 constexpr uintptr_t kLocalHero = 0x34DBC30;
@@ -189,6 +205,8 @@ std::atomic<uint64_t> g_arrowWaves{0};   // arrow waves the script asked for
 std::atomic<uint64_t> g_filled{0};       // and given melee attackers
 bool g_gatherReady = false;   // the candidate search and its list are as expected
 bool g_attacksReady = false;  // the most-attacks table and its users are as expected
+bool g_atOnceReady = false;   // and the at-once fields of the same records, and their users
+bool g_gapsReady = false;     // each enemy's waits and their four readers
 // Melee waves get up to this many attackers; 0 and 1 only log them, -1 (no file) neither.
 std::atomic<int> g_crowd{-1};
 std::atomic<uint64_t> g_waves{0};    // melee waves against Jin
@@ -276,6 +294,39 @@ bool WriteAttacks(float times) {
         }
     }
     return ok;
+}
+
+// How many of a melee wave's attackers swing at once (1: the game's), how many close in,
+// and the wave's gap after an attack, `often` times as short. Under g_lock.
+bool WriteAtOnce(int atOnce, float often) {
+    if (!g_atOnceReady) {
+        return false;
+    }
+    bool ok = true;
+    for (int d = 0; d < kDifficulties; ++d) {
+        for (int r = 0; r < kAttackRecords; ++r) {
+            const int32_t at = atOnce > kGameAtOnce ? atOnce : kGameAtOnce;
+            const int32_t engaged = at > kGameAtOnce ? Engaged(kGameEngaged, at) : kGameEngaged;
+            const float gap = Gap(kGameWaveGap[d][r], often);
+            ok = Write(g_base + RecordAt(d, r, kRecordAtOnce), &at, sizeof(at), false) && ok;
+            ok = Write(g_base + RecordAt(d, r, kRecordEngaged), &engaged, sizeof(engaged), false) &&
+                 ok;
+            ok = Write(g_base + RecordAt(d, r, kRecordGap), &gap, sizeof(gap), false) && ok;
+        }
+    }
+    return ok;
+}
+
+// Each enemy's own waits between attacks, `often` times as short (1: the game's). Under g_lock.
+bool WriteGaps(float often) {
+    if (!g_gapsReady) {
+        return false;
+    }
+    float gaps[kAttackGapCount];
+    for (int i = 0; i < kAttackGapCount; ++i) {
+        gaps[i] = Gap(kGameAttackGaps[i], often);
+    }
+    return Write(g_base + kAttackGaps, gaps, sizeof(gaps), false);
 }
 
 // The director fights Jin with no request of its own and no trainer.
@@ -569,6 +620,25 @@ void Install(uintptr_t base) {
         }
     }
     g_attacksReady = attacks;
+    // At once: the same records' other fields as the game has them, and every user.
+    bool atOnce = attacks && Matches(Bytes(0xCD3695, kRecordCopy)) &&
+                  Matches(Bytes(0xCCD40D, kAtOnceCheck)) &&
+                  Matches(Bytes(0xCCD4AF, kEngagedCheck)) && Matches(Bytes(0xCCD441, kWaveGapUse));
+    for (int d = 0; d < kDifficulties && atOnce; ++d) {
+        for (int r = 0; r < kAttackRecords && atOnce; ++r) {
+            int32_t at = 0, engaged = 0;
+            float gap = -1.0f;
+            atOnce = ReadValue(base + RecordAt(d, r, kRecordAtOnce), &at) && at == kGameAtOnce &&
+                     ReadValue(base + RecordAt(d, r, kRecordEngaged), &engaged) &&
+                     engaged == kGameEngaged && ReadValue(base + RecordAt(d, r, kRecordGap), &gap) &&
+                     gap == kGameWaveGap[d][r];
+        }
+    }
+    g_atOnceReady = atOnce;
+    g_gapsReady = Matches(Bytes(0xA79B0C, kGapUse1)) && Matches(Bytes(0xA79C16, kGapUse2)) &&
+                  Matches(Bytes(0xA85EA0, kGapUse3)) && Matches(Bytes(0xA85F6C, kGapUse4)) &&
+                  std::memcmp(reinterpret_cast<const void*>(base + kAttackGaps), kGameAttackGaps,
+                              sizeof(kGameAttackGaps)) == 0;
     if (arrows) {
         g_arrowHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSetArrowWave),
                                                 reinterpret_cast<void*>(&OnSetArrowWave));
@@ -582,9 +652,11 @@ void Install(uintptr_t base) {
         tables ? "ready" : "NOT ready (not as expected)", g_jumpReady ? "ready" : "NOT ready",
         g_hook ? "ready" : "NOT ready", g_ruleReady ? "ready" : "NOT ready",
         g_arrowHook ? "ready" : "NOT ready");
-    Log("attackers: crowds %s, most attacks a wave %s",
+    Log("attackers: crowds %s, most attacks a wave %s, at once %s, each enemy's waits %s",
         g_gatherReady && g_hook ? "ready" : "NOT ready",
-        g_attacksReady ? "ready" : "NOT ready (not as expected)");
+        g_attacksReady ? "ready" : "NOT ready (not as expected)",
+        g_atOnceReady ? "ready" : "NOT ready (not as expected)",
+        g_gapsReady ? "ready" : "NOT ready (not as expected)");
 }
 
 void Remove() {
@@ -604,6 +676,8 @@ void Remove() {
     if (g_attacksReady) {
         WriteAttacks(1.0f);
     }
+    WriteAtOnce(kGameAtOnce, 1.0f);
+    WriteGaps(1.0f);
 }
 
 void Set(bool on, const Settings& settings) {
@@ -616,13 +690,24 @@ void Set(bool on, const Settings& settings) {
                                  settings.together != g_now.together ||
                                  settings.free != g_now.free ||
                                  settings.crowd != g_now.crowd ||
-                                 settings.attacks != g_now.attacks));
+                                 settings.attacks != g_now.attacks ||
+                                 settings.atOnce != g_now.atOnce ||
+                                 settings.often != g_now.often));
     if (!changed) {
         return;
     }
     const bool attacksWritten = WriteAttacks(on ? settings.attacks : 1.0f);
     if (g_attacksReady && !attacksWritten) {
         Log("attackers: writing the most attacks FAILED");
+    }
+    const bool atOnceWritten =
+        WriteAtOnce(on ? settings.atOnce : kGameAtOnce, on ? settings.often : 1.0f);
+    if (g_atOnceReady && !atOnceWritten) {
+        Log("attackers: writing the attackers at once FAILED");
+    }
+    const bool gapsWritten = WriteGaps(on ? settings.often : 1.0f);
+    if (g_gapsReady && !gapsWritten) {
+        Log("attackers: writing each enemy's waits FAILED");
     }
     g_crowd.store(on && g_gatherReady && g_hook ? settings.crowd : -1);
     if (g_tablesReady) {
@@ -659,6 +744,14 @@ void Set(bool on, const Settings& settings) {
         MostAttacks(kGameMostAttacks[1][1], settings.attacks),
         MostAttacks(kGameMostAttacks[1][2], settings.attacks),
         g_attacksReady ? "" : " NOT written (not ready)");
+    Log("attackers: at once: %d melee attacker(s) swing at once and %d close in (the game: 1 "
+        "and 3)%s; each enemy waits 1/%.2f as long between attacks (difficulty 1: %.2f..%.2f s, "
+        "was %.2f..%.2f)%s",
+        settings.atOnce > kGameAtOnce ? settings.atOnce : kGameAtOnce,
+        settings.atOnce > kGameAtOnce ? Engaged(kGameEngaged, settings.atOnce) : kGameEngaged,
+        g_atOnceReady ? "" : " NOT written (not ready)", settings.often,
+        Gap(kGameAttackGaps[1], settings.often), Gap(kGameAttackGaps[25], settings.often),
+        kGameAttackGaps[1], kGameAttackGaps[25], g_gapsReady ? "" : " NOT written (not ready)");
     float budget[kBudgets];
     float archers[kArcherCounts];
     Budgets(kGameBudget, settings.melee, budget);
@@ -668,7 +761,8 @@ void Set(bool on, const Settings& settings) {
         settings.melee, budget[0], budget[kBudgets - 1], g_tablesReady ? "" : " NOT written",
         settings.archers, archers[0], archers[3], archers[4], archers[7],
         g_tablesReady ? "" : " NOT written", g_jumpReady ? "off" : "kept",
-        together ? "ON" : (settings.together ? "NOT ready" : "off"));
+        together ? "ON (a mixed wave is an arrow wave: its melee attackers only wait)"
+                 : (settings.together ? "NOT ready" : "off"));
     const char* rule = !free ? "keeps the game's rule"
                        : ruleWritten ? "lets melee groups form as a melee wave does"
                                      : "NOT changed (not ready)";

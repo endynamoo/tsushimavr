@@ -27,13 +27,15 @@ int main() {
     {
         const Settings s = Parse("");
         Check("an empty file gives the defaults", s.melee == kDefaultMelee &&
-                                                      s.archers == kDefaultArchers && s.together);
+                                                      s.archers == kDefaultArchers && !s.together);
         Check("no file text either", Parse(nullptr).melee == kDefaultMelee);
     }
     {
         const Settings s = Parse("5");
         Check("one number is the melee budget", s.melee == 5.0f, s.melee);
-        Check("and the rest are the defaults", s.archers == kDefaultArchers && s.together);
+        Check("and the rest are the defaults", s.archers == kDefaultArchers && !s.together &&
+                                                   s.atOnce == kDefaultAtOnce &&
+                                                   s.often == kDefaultOften);
     }
     {
         const Settings s = Parse("4 3 0\r\n");
@@ -174,6 +176,46 @@ int main() {
                                       MostAttacksAt(7, 2) == 0x181D4C0 + 0x48 + 4);
         Check("attacks: the pointers follow the records",
               kMostAttacks + kDifficulties * kDifficultyStride <= kMostAttacksPointers);
+    }
+    // At once: how many of a melee wave's attackers swing at the same time.
+    {
+        const Settings six = Parse("8 8 1 1 8 3");
+        Check("at once: six numbers give the defaults",
+              six.atOnce == kDefaultAtOnce && six.often == kDefaultOften);
+        const Settings eight = Parse("8 6 0 1 8 3 4 2");
+        Check("at once: a seventh and eighth number", eight.atOnce == 4 && eight.often == 2.0f);
+        Check("at once: the first six stay", eight.melee == 8.0f && eight.archers == 6.0f &&
+                                                 !eight.together && eight.free &&
+                                                 eight.crowd == 8 && eight.attacks == 3.0f);
+        Check("at once: 0 is the game's one", Parse("8 6 0 1 8 3 0").atOnce == 1);
+        Check("at once: held to 8", Parse("8 6 0 1 8 3 99").atOnce == kMostAtOnce);
+        Check("at once: a part is dropped", Parse("8 6 0 1 8 3 2.9").atOnce == 2);
+        Check("often: under 1 is the game's", Parse("8 6 0 1 8 3 3 0.5").often == 1.0f);
+        Check("often: held to 4", Parse("8 6 0 1 8 3 3 50").often == kMostOften);
+        Check("at once: the game's is 1 and 3", kGameAtOnce == 1 && kGameEngaged == 3);
+        Check("engaged: three attackers and two closing in", Engaged(kGameEngaged, 3) == 5);
+        Check("engaged: never fewer than the game's", Engaged(kGameEngaged, 1) == 3 &&
+                                                          Engaged(kGameEngaged, 0) == 3);
+        Check("engaged: eight", Engaged(kGameEngaged, kMostAtOnce) == 10);
+        Check("gap: twice as often is half", Gap(0.6f, 2.0f) == 0.3f, Gap(0.6f, 2.0f));
+        Check("gap: none stays none", Gap(0.0f, 2.0f) == 0.0f && Gap(-1.0f, 2.0f) == -1.0f);
+        Check("gap: 1 and less change nothing", Gap(1.5f, 1.0f) == 1.5f && Gap(1.5f, 0.5f) == 1.5f);
+        Check("gap: not a number changes nothing", Gap(1.5f, NAN) == 1.5f);
+        Check("at once: the fields of a record",
+              RecordAt(0, 0, kRecordAtOnce) == 0x181D1C4 &&
+                  RecordAt(1, 2, kRecordEngaged) == 0x181D220 + 0x48 + 0x18 &&
+                  RecordAt(7, 2, kRecordGap) == 0x181D4C0 + 0x48 + 0x1C);
+        Check("at once: the last field is inside the last record",
+              RecordAt(7, 2, kRecordGap) + 4 <= MostAttacksAt(7, 2) - kRecordMost + kRecordStride);
+        Check("at once: the most and the at-once of a record are 0x10 apart",
+              RecordAt(3, 1, kRecordAtOnce) - MostAttacksAt(3, 1) == 0x10);
+        Check("gaps: difficulty 1 waits 0.5 to 2 s",
+              kGameAttackGaps[0 * 4 + 1] == 0.5f && kGameAttackGaps[6 * 4 + 1] == 2.0f);
+        Check("gaps: 7 kinds of 4 difficulties", kAttackGapCount == 7 * 4 &&
+                                                    kAttackGaps == 0x122D2A0);
+        Check("wave gaps: difficulty 1", kGameWaveGap[1][0] == 0.6f &&
+                                             kGameWaveGap[1][1] == 0.15f &&
+                                             kGameWaveGap[1][2] == 0.0f);
     }
     // more_enemies.txt (MoreEnemies.h)
     {

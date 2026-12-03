@@ -9118,9 +9118,11 @@ void ControlThread() {
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
-        // <attacks>", each optional. More melee enemies and archers attack at once, archers
-        // shoot while the melee enemies attack, archers are not counted in the melee attack
-        // slots, melee waves get up to <crowd> attackers and last <attacks> times as many
+        // <attacks> <at once> <often>", each optional. More melee enemies and archers attack
+        // at once, archers shoot while the melee enemies attack (off by default: the melee
+        // then only wait), archers are not counted in the melee attack slots, melee waves get
+        // up to <crowd> attackers and last <attacks> times as many attacks, <at once> of
+        // them swing at the same time, and each enemy waits 1/<often> as long between
         // attacks (MoreAttackers.h).
         {
             std::ifstream file(g_dir + L"more_attackers.txt");

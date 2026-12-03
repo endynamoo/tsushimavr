@@ -25,6 +25,12 @@ constexpr uintptr_t kStride = 0x90, kRole = 0x10;
 // last), +0x6F8 the most attacks, +0x730 attacks so far, +0x738/+0x73C first and last.
 constexpr uintptr_t kHolder = 0x9C8, kState = 0x500, kPlace = 0x180, kHealth = 0x1974;
 constexpr int kMostDirectors = 16, kMostMembersShown = 12, kMostLines = 900;
+// The melee wave's vtable (+0x12A75C0; old build +0x1294FA0), and its +0x708 attackers at
+// once and +0x70C attackers or closers (MoreAttackers.h "At once"). A member's instruction
+// holder is [m+8], its instruction +0x50: 3 attack, 4 attacking, 2 close in, 1 hold back, 0 not
+// an attacker.
+constexpr uint32_t kMeleeWaveVtable = 0x12A75C0;
+constexpr uintptr_t kAtOnce = 0x708, kEngaged = 0x70C, kInstructionHolder = 8, kInstruction = 0x50;
 
 uintptr_t g_base = 0;
 std::atomic<bool> g_on{false};
@@ -109,6 +115,11 @@ std::string Describe(uintptr_t dir) {
                       Get<int>(wave + 0x73C, -1), Get<float>(wave + 0x6D8, -1.0f),
                       Get<float>(wave + 0x6DC, -1.0f), Get<float>(wave + 0x6E0, -1.0f));
         s += buf;
+        if (VtableOf(wave) == kMeleeWaveVtable) {
+            std::snprintf(buf, sizeof(buf), ", at once %d, closing %d", Get<int>(wave + kAtOnce, -1),
+                          Get<int>(wave + kEngaged, -1));
+            s += buf;
+        }
     }
     // Jin's incoming attacks (comp +0x18B0 first, +0x18B4 how many, 12 entries of 0x30 from
     // +0x18B8: a person; +0x18E4 0x7FFFFFFF while it waits), as +0xB14E70 walks them.
@@ -140,9 +151,11 @@ std::string Describe(uintptr_t dir) {
         const float d = placed ? std::sqrt((there[0] - at[0]) * (there[0] - at[0]) +
                                            (there[1] - at[1]) * (there[1] - at[1])) / 100.0f
                                : -1.0f;
+        const uintptr_t told = Get<uintptr_t>(m + kInstructionHolder, 0);
         // The distance in whole metres, so a line is not written for every step.
-        std::snprintf(buf, sizeof(buf), " [%llX r%d s%d hp%.0f %.0fm]",
+        std::snprintf(buf, sizeof(buf), " [%llX r%d i%d s%d hp%.0f %.0fm]",
                       static_cast<unsigned long long>(actor & 0xFFFFFF), role,
+                      told ? Get<int>(told + kInstruction, -9) : -9,
                       holder ? Get<int>(holder + kState, -9) : -9,
                       actor ? Get<float>(actor + kHealth, -1.0f) : -1.0f, d);
         s += buf;

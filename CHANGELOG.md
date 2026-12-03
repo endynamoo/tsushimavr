@@ -6,6 +6,19 @@ has releases.
 
 ## [Unreleased]
 
+### Several melee enemies attack at once
+
+- **The game let one melee attacker swing at a time**, on every difficulty: the melee
+  wave's update tells a role-0 enemy to attack only while fewer than its record's "at once"
+  (1 in all 24 records) are attacking. `more_attackers.txt`'s seventh number sets it
+  (default 3, 1 to 8; 1 is the game's), and two more close in. The eighth (default 1, up to
+  4) shortens each enemy's own wait between attacks and the wave's gap.
+- **Archers with melee (third number) is now off by default**: the mixed wave is an arrow
+  wave, and an arrow wave tells every non-archer to wait, so its melee attackers never
+  attacked (bouts 79 and 81).
+- `wave_trace.txt` shows what the wave tells each member (`i3` attack, `i4` attacking) and a
+  melee wave's attackers at once. RE-NOTES "Attackers at once".
+
 ### Dependencies checked before Play
 
 - **No Visual C++ runtime needed**: `tsushimavr.asi` (with ViGEmClient and the OpenXR loader)

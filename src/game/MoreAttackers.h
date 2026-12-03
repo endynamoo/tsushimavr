@@ -2,8 +2,9 @@
 
 // More enemies attack at once (more_attackers.txt). The game's encounter director lets a
 // few melee enemies attack at a time, by a budget, and a few archers, by a count. This
-// raises both, lets archers shoot while the melee enemies attack, and keeps archers out
-// of the melee attack slots. See "Enemies who attack" in docs/RE-NOTES.md. No game or Windows code here, so the logic can be tested on its own
+// raises both, lets more of a melee wave's attackers swing at the same time, and keeps
+// archers out of the melee attack slots. See "Enemies who attack" and "Attackers at once"
+// in docs/RE-NOTES.md. No game or Windows code here, so the logic can be tested on its own
 // (more_attackers_selftest).
 
 #include <cmath>
@@ -75,8 +76,66 @@ inline constexpr uintptr_t MostAttacksAt(int difficulty, int record) {
     return kMostAttacks + difficulty * kDifficultyStride + record * kRecordStride + kRecordMost;
 }
 
+// At once (2026-12-03, static on build v1053.9.1110.1020; old build in brackets). Every
+// update the melee wave (+0xCD09A0 [+0xCD04B0], its slot +0x48) sorts its members, those
+// attacking first (holder +0x50 == 4, the holder is [member+8]), then by when each is ready
+// (+0xA85B60), and tells each one what to do with +0xA84280 SetInstruction(holder, n)
+// [+0xA83D90]: 3 attack now, 2 close in, 1 hold back, 0 not an attacker (role 2). A role-0
+// member gets 3 only while fewer than [wave+0x708] are attacking or were just told to
+// (`cmp r12d,[r15+0x708]; jge` at +0xCCD40D [+0xCCCF1D]) and [wave+0x710] seconds passed
+// since the wave's last attack; the next ones get 2 while attackers and closers are fewer
+// than [wave+0x70C] (+0xCCD4AF [+0xCCCFBF]), the rest 1. +0x6F8..+0x717 are copied every
+// update (+0xCD3695 [+0xCD31A5]) from the records above: +0x14 the most attacking at once,
+// +0x18 the most attacking or closing in, +0x1C the wave's gap (seconds). The game has 1
+// and 3 in all 24 records: one melee attacker at a time on every difficulty, which is what
+// bouts 80 to 82 show (never two enemies in a move at once).
+inline constexpr uintptr_t kRecordAtOnce = 0x14, kRecordEngaged = 0x18, kRecordGap = 0x1C;
+inline constexpr int32_t kGameAtOnce = 1, kGameEngaged = 3;
+inline constexpr float kGameWaveGap[kDifficulties][kAttackRecords] = {
+    {1.75f, 0.75f, 0.5f}, {0.6f, 0.15f, 0.0f}, {0.15f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.25f, 0.6f, 0.4f},  {0.4f, 0.1f, 0.0f},  {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}};
+inline constexpr int kDefaultAtOnce = 3;
+inline constexpr int kMostAtOnce = 8;
+inline constexpr int32_t kEngagedMore = 2;  // closing in besides the attackers
+
+inline constexpr uintptr_t RecordAt(int difficulty, int record, uintptr_t field) {
+    return kMostAttacks + difficulty * kDifficultyStride + record * kRecordStride + field;
+}
+
+// Each enemy's own wait between attacks, by the kind of his next attack (0 to 6) and
+// difficulty (0 to 3): .rdata floats at +0x122D2A0 [+0x121AFF0], index kind * 4 +
+// difficulty, read only at +0xA79B0C, +0xA79C16 (the attack's start, +0xA79A30) and
+// +0xA85EA0, +0xA85F6C (when he is ready, +0xA85BC0). Difficulty 1: 0.5 to 2 s.
+inline constexpr uintptr_t kAttackGaps = 0x122D2A0;
+inline constexpr int kAttackGapCount = 28;
+inline constexpr float kGameAttackGaps[kAttackGapCount] = {
+    1.5f, 0.5f,  0.25f, 0.15f, 1.75f, 0.75f, 0.5f, 0.25f, 2.0f, 1.0f,  0.75f, 0.5f, 2.5f, 1.5f,
+    1.0f, 0.75f, 2.0f,  1.0f,  0.75f, 0.5f,  2.5f, 1.5f,  1.0f, 0.5f,  3.0f,  2.0f, 1.5f, 1.0f};
+inline constexpr float kDefaultOften = 1.0f;  // the game's waits
+inline constexpr float kMostOften = 4.0f;
+
+// The most attacking or closing in: the game's, or the attackers and two more.
+inline int32_t Engaged(int32_t game, int atOnce) {
+    const int32_t want = static_cast<int32_t>(atOnce) + kEngagedMore;
+    return want > game ? want : game;
+}
+
+// A wait `often` times as often: shorter, never negative; none (0 or less) stays none.
+inline float Gap(float game, float often) {
+    if (!(game > 0.0f) || !std::isfinite(often) || often <= 1.0f) {
+        return game;
+    }
+    return game / often;
+}
+
+// Archers with melee do not work as hoped: an arrow wave's update (+0xCD0BF0 -> +0xCCE540
+// [+0xCCE050]) gives every member whose role is not the shooting one ([wave+0x6D4], 3)
+// instruction 0 (`cmp [rsi],eax; jne` +0xCCE884 [+0xCCE394] -> `xor edx,edx` +0xCCE8F9), so
+// the melee list of a mixed wave never attacks. Bouts 79 and 81: no melee attack at all
+// while the mixed waves ran. So <together> is off unless the file asks for it.
+
 // What more_attackers.txt asks for: "<melee> <archers> <together> <free archers> <crowd>
-// <attacks>", all optional.
+// <attacks> <at once> <often>", all optional.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -87,10 +146,12 @@ inline constexpr float kMostCount = 10.0f;
 struct Settings {
     float melee = kDefaultMelee;
     float archers = kDefaultArchers;
-    bool together = true;  // archers shoot during the melee enemies' attacks
-    bool free = true;      // archers are not counted in the melee attack slots
+    bool together = false;  // archers shoot instead (a mixed wave holds the melee back)
+    bool free = true;       // archers are not counted in the melee attack slots
     int crowd = kDefaultCrowd;        // a melee wave gets up to this many attackers (0, 1: off)
     float attacks = kDefaultAttacks;  // times as many attacks before a melee wave ends
+    int atOnce = kDefaultAtOnce;      // melee attackers that swing at once (1: the game's)
+    float often = kDefaultOften;      // each enemy waits 1/often as long between attacks
 };
 
 // A number from the file, or the default when there is none or it is not a number. Out of
@@ -109,9 +170,9 @@ inline Settings Parse(const char* text) {
         return s;
     }
     const char* at = text;
-    float read[6] = {};
+    float read[8] = {};
     int n = 0;
-    while (n < 6 && *at) {
+    while (n < 8 && *at) {
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -127,6 +188,10 @@ inline Settings Parse(const char* text) {
     if (n > 3) s.free = read[3] != 0.0f;
     if (n > 4) s.crowd = static_cast<int>(Valid(read[4], kDefaultCrowd, kMostCrowd));
     if (n > 5) s.attacks = std::fmax(Valid(read[5], kDefaultAttacks, kMostTimes), 1.0f);
+    if (n > 6) {
+        s.atOnce = static_cast<int>(std::fmax(Valid(read[6], kDefaultAtOnce, kMostAtOnce), 1.0f));
+    }
+    if (n > 7) s.often = std::fmax(Valid(read[7], kDefaultOften, kMostOften), 1.0f);
     return s;
 }
 
