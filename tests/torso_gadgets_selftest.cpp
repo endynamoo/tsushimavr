@@ -831,6 +831,128 @@ void TestAim() {
                                        Near(player.last.hand[1].dir[2], -1.0f, 0.01f));
 }
 
+void TestLanding() {
+    float at[3], t = -1.0f;
+    // Dropped from 100 cm with nothing else: down in sqrt(2 * 100 / 980) s, right below.
+    const float high[3] = {50.0f, -20.0f, 100.0f};
+    const float still[3] = {0.0f, 0.0f, 0.0f};
+    Check("landing: a drop",
+          tg::LandingPoint(high, still, -980.0f, 0.0f, 10.0f, at, &t) && Near(t, 0.4518f, 0.001f) &&
+              Near(at[0], 50.0f, 0.01f) && Near(at[1], -20.0f, 0.01f) && Near(at[2], 0.0f, 0.01f));
+    // Thrown level at 1000 cm/s from 100 cm: 4.52 m on.
+    const float level[3] = {1000.0f, 0.0f, 0.0f};
+    Check("landing: level", tg::LandingPoint(high, level, -980.0f, 0.0f, 10.0f, at, &t) &&
+                                Near(at[0], 50.0f + 451.8f, 0.5f));
+    // Bout 103's smoke bomb: from 98 cm over Jin's feet at 2500 cm/s, 33 degrees down along
+    // the hand. It comes down about 1.5 m on (the log saw it 2.4 m on, sliding, 156 ms after).
+    const float start[3] = {0.0f, 0.0f, 98.0f};
+    const float down33[3] = {2500.0f * 0.8387f, 0.0f, -2500.0f * 0.5446f};
+    Check("landing: thrown down", tg::LandingPoint(start, down33, -980.0f, 0.0f, 10.0f, at, &t) &&
+                                      at[0] > 140.0f && at[0] < 155.0f && t > 0.06f && t < 0.08f);
+    // The game's own drop: straight down at 2500 cm/s, at Jin's feet in 39 ms.
+    const float drop[3] = {0.0f, 0.0f, -2500.0f};
+    Check("landing: the game's drop", tg::LandingPoint(start, drop, -980.0f, 0.0f, 10.0f, at, &t) &&
+                                          Near(at[0], 0.0f, 0.01f) && t > 0.035f && t < 0.04f);
+    // Thrown up from below the ground's height: the way down counts, not the way up.
+    const float low[3] = {0.0f, 0.0f, -50.0f};
+    const float up[3] = {0.0f, 0.0f, 980.0f};
+    Check("landing: from below, the way down",
+          tg::LandingPoint(low, up, -980.0f, 0.0f, 10.0f, at, &t) && t > 1.0f &&
+              Near(at[2], 0.0f, 0.01f));
+    // Never up to it, no pull down, too late, or junk: no point.
+    const float weak[3] = {0.0f, 0.0f, 100.0f};
+    Check("landing: never up to the ground",
+          !tg::LandingPoint(low, weak, -980.0f, 0.0f, 10.0f, at));
+    Check("landing: no gravity", !tg::LandingPoint(high, level, 0.0f, 0.0f, 10.0f, at));
+    Check("landing: gravity up", !tg::LandingPoint(high, level, 980.0f, 0.0f, 10.0f, at));
+    Check("landing: later than most", !tg::LandingPoint(high, level, -980.0f, 0.0f, 0.2f, at));
+    const float junk[3] = {NAN, 0.0f, 0.0f};
+    Check("landing: junk", !tg::LandingPoint(high, junk, -980.0f, 0.0f, 10.0f, at) &&
+                               !tg::LandingPoint(junk, level, -980.0f, 0.0f, 10.0f, at));
+    Check("landing: no seconds asked", tg::LandingPoint(high, level, -980.0f, 0.0f, 10.0f, at));
+}
+
+void TestChoiceKeeper() {
+    using Step = tg::ChoiceKeeper::Step;
+    int back = -9;
+    // Bout 103: the player's own choice was the kunai (18); the mod wrote the smoke bomb (19),
+    // pressed RB, and the launch was found 625 ms later. 300 ms after that, the kunai is put
+    // back, and only once.
+    tg::ChoiceKeeper keeper;
+    Check("choice: nothing to do at first", keeper.Update(false, 18, 1000, &back) == Step::None &&
+                                                back == -1);
+    keeper.Asked(18, 19, 1000);
+    Check("choice: remembers the player's", keeper.active() && keeper.own() == 18 &&
+                                                keeper.mine() == 19);
+    Check("choice: not while busy", keeper.Update(true, 19, 9000, &back) == Step::None);
+    keeper.Pressed(1150);
+    keeper.Launched(1775);
+    Check("choice: not at once after the launch",
+          keeper.Update(false, 19, 1800, &back) == Step::None && back == -1);
+    Check("choice: put back after the launch",
+          keeper.Update(false, 19, 2075, &back) == Step::PutBack && back == 18);
+    Check("choice: only once",
+          keeper.Update(false, 18, 2100, &back) == Step::None && !keeper.active());
+
+    // No launch found: put back 2.5 s after the press.
+    tg::ChoiceKeeper late;
+    late.Asked(18, 20, 1000);
+    late.Pressed(1150);
+    Check("choice: waits without a launch", late.Update(false, 20, 3600, &back) == Step::None);
+    Check("choice: put back late",
+          late.Update(false, 20, 3650, &back) == Step::PutBack && back == 18);
+
+    // Two throws: the first write's own choice is kept, the last tool is the mod's.
+    tg::ChoiceKeeper two;
+    two.Asked(18, 20, 1000);
+    two.Pressed(1150);
+    two.Asked(20, 19, 1300);  // the game's choice is still the mod's sticky bomb
+    Check("choice: two throws keep the first own", two.own() == 18 && two.mine() == 19);
+    two.Pressed(1450);
+    two.Launched(2100);
+    Check("choice: two throws, put back",
+          two.Update(false, 19, 2500, &back) == Step::PutBack && back == 18);
+    // A launch found before the next press does not count for it.
+    tg::ChoiceKeeper order;
+    order.Asked(18, 19, 1000);
+    order.Launched(1050);
+    order.Pressed(1100);
+    Check("choice: a launch before the press does not count",
+          order.Update(false, 19, 1500, &back) == Step::None);
+
+    // The player picked another tool on the wheel meanwhile: left alone.
+    tg::ChoiceKeeper wheel;
+    wheel.Asked(18, 19, 1000);
+    wheel.Pressed(1150);
+    wheel.Launched(1700);
+    Check("choice: the player's new pick is theirs",
+          wheel.Update(false, 20, 2100, &back) == Step::Theirs && back == -1 && !wheel.active());
+
+    // The player's own was the thrown tool: nothing to change.
+    tg::ChoiceKeeper same;
+    same.Asked(19, 19, 1000);
+    same.Launched(1600);
+    Check("choice: own is the thrown one", same.Update(false, 19, 2000, &back) == Step::None &&
+                                               back == -1 && !same.active());
+
+    // Not readable before the write: nothing is put back.
+    tg::ChoiceKeeper unknown;
+    unknown.Asked(-2, 19, 1000);
+    Check("choice: not known, nothing", !unknown.active() &&
+                                           unknown.Update(false, 19, 9000, &back) == Step::None);
+    // Not readable now: waits, and puts back when it can be read again.
+    tg::ChoiceKeeper loading;
+    loading.Asked(18, 19, 1000);
+    Check("choice: not readable now, waits", loading.Update(false, -2, 9000, &back) == Step::None &&
+                                                 loading.active());
+    Check("choice: then put back", loading.Update(false, 19, 9100, &back) == Step::PutBack &&
+                                       back == 18);
+    // A request for no tool changes nothing.
+    tg::ChoiceKeeper none;
+    none.Asked(18, -1, 1000);
+    Check("choice: no tool asked", !none.active());
+}
+
 void TestSlowThrow() {
     // 1.4 m/s, which threw nothing at 1.8 on 2026-12-02: a throw now.
     Player player;
@@ -1077,6 +1199,8 @@ int main() {
     TestTools();
     TestSelect();
     TestAim();
+    TestLanding();
+    TestChoiceKeeper();
     TestSlowThrow();
     TestMissed();
     TestMarker();

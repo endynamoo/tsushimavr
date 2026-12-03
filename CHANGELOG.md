@@ -6,6 +6,20 @@ has releases.
 
 ## [Unreleased]
 
+### The smoke bomb where it is thrown (after bout 103)
+
+- **The smoke at Jin's feet was the game's own throw.** The game puts a bomb's smoke where
+  the bomb sets off (RE-NOTES "Where a bomb sets off"), so the smoke bomb turned along the
+  hand already takes its smoke with it. The smoke at Jin came from nine more smoke bombs
+  the game dropped at his feet: each right grip that took nothing reached the game as RB,
+  and the mod had left the smoke bomb as the game's quick-fire choice. Now
+  `torso_gadgets.txt` puts the player's own choice back after each throw (300 ms after its
+  launch is found, or 2.5 s after its RB), unless it was changed on the wheel meanwhile.
+- **Where each thrown bomb sets off is logged**: where it should first come down on its line,
+  its trigger settings (on impact, when stuck or stopped, on damage, a fuse), then where it
+  was when it set off. Not yet tried in the headset.
+- `torso_gadgets_selftest` 219 checks (was 191). TORSO-GADGETS "After bout 103".
+
 ### Archers one after another
 
 - **An arrow wave's archers loosed a volley** (bout 90: "they attack at the same time"):

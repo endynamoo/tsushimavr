@@ -66,4 +66,12 @@ int QuickFireTool(int want);
 // so a bank the game might be using instead is never written. `item`: TorsoGadgets.h Item.
 bool TopUpGadget(int item);
 
+// Jin's saved quick-fire choice as it is (the tool the game makes his and RB throws), or -2
+// if it cannot be read. `want` 0 to 30 then writes it over; -1 only reads.
+int QuickFireChoice(int want);
+
+// The RB press (xr::GadgetThrow::tick) whose thrown tool's launch was last found in the
+// game's launch hook (and turned along the hand), 0 none yet.
+uint64_t GadgetLaunchFound();
+
 }  // namespace tsv::camera

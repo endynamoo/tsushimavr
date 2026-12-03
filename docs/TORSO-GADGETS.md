@@ -266,7 +266,8 @@ Found statically (RE-NOTES.md "The ghost tools"); not seen in the game yet.
   dword of the inventory, which the game makes his tool every frame if he has it. On a
   throw the mod writes the choice, waits until `+0x6D4` reads the same (a frame or two),
   then presses RB; after 150 ms it presses anyway and says so. The game's HUD shows the
-  change, as with its own keys. The choice stays after the throw, as if picked on the wheel.
+  change, as with its own keys. Since bout 103 the player's own choice is put back after
+  the throw (see "After bout 103"); before, the thrown tool stayed, as if picked on the wheel.
 - **The aim.** Every ammo's launch ends in `+0xBA9C70`, where its velocity is already set.
   Within 1.5 s of a throw's RB, the first ammo launched within 4 m of Jin is turned along the
   hand's line at the let-go (the room's heading as the arms use it), at the game's own
@@ -366,3 +367,49 @@ The markers showed and a sticky bomb was thrown, but untargeted it floated.
   a gadget there.
 - **The hilt** in the scabbard on his body is lit as a free right hand comes within 35 cm,
   bright within its reach (`highlight: the hilt lit`).
+
+### After bout 103 (2026-12-03)
+
+The owner: "smoke bomb should act like black bomb where it can be thrown". The log and the
+exe (RE-NOTES.md "Where a bomb sets off") say:
+
+- **The smoke follows the bomb.** The game spawns a bomb's trigger effect, the smoke bomb's
+  smoke, where the bomb is when it sets off. It does not use the target or Jin's place. The
+  mod's smoke bomb was turned along the hand (33 degrees down, at the game's 2500 cm/s) and
+  was still moving 2.4 m out 156 ms later, so its smoke rose wherever it set off after that:
+  a few metres out at most, because the throw went down into the ground (it came down about
+  1.5 m out). Where exactly was not logged.
+- **The smoke at Jin's feet was the game's own throw.** Nine more smoke bombs fell straight
+  down at Jin's feet in the next 30 s, none thrown by the mod. Each followed a right grip
+  that took nothing: that grip is plain RB for the game. The mod had left the smoke bomb as
+  the game's choice, so every such RB threw it the game's way.
+- **Now the player's own choice is put back** after a throw: 300 ms after its launch is
+  found, or 2.5 s after its RB if none is. A grip that takes nothing then does what it did
+  before the throw (the kunai in bout 103). A choice changed in the meantime (on the wheel)
+  is left as it is. Log: `gadgets: asked the game for SmokeBomb (19) before RB; ... its saved
+  choice ThrowingDagger (18)`, then `gadgets: the game's quick-fire choice put back to
+  ThrowingDagger (18), the player's own, after the throw ...`, or `... changed after the
+  throw ...: left as it is`.
+- **Where each bomb sets off is logged.** At the launch: `gadgets: the smoke bomb's smoke is
+  set to appear where the bomb sets off ...: on the line it was sent along it first comes
+  down to his feet's height N m from him at (x, y, z), T s after the launch ...; its
+  triggers: on impact ON/off (+0x7AC, s), when stuck ..., on damage ..., when stopped ...,
+  sticks ...; a fuse in N s / no fuse (+0x7B0)`. The bomb is then followed until it sets off:
+  `gadgets: the smoke bomb set off N ms after its launch at (x, y, z): its smoke is there, N m
+  from Jin ... and N m from where it was set to come down; the touch that set it off at (...)
+  / no touch recorded; its triggers: ...`. If it goes before it is seen to set off: `... gone
+  ... last seen at ...`. The landing point ignores drag and bounces (`LandingPoint`,
+  `torso_gadgets_selftest` 219 checks).
+
+**Next bout.** Throw the smoke bomb overarm, well ahead and a little up, then once down at
+the ground. Then squeeze the right grip away from everything a few times.
+
+- The `set off` line should be metres out for the overarm throw. `its triggers` says how the
+  game sets it off: on impact, when stopped, or a fuse.
+- If the smoke still shows at Jin, compare the time of the smoke in the video with the
+  `set off` line and any `gadget probe: an ammo launched ... pitch -90.0` (the game's drop,
+  with `gadget_probe.txt`).
+- After `quick-fire choice put back`, a grip that takes nothing should drop no smoke bomb.
+- The choice is part of the inventory, which the game saves. If the first `asked the game`
+  line says `its saved choice SmokeBomb (19)`, bout 103's choice was probably saved, and
+  that is what gets put back. Pick the kunai on the game's wheel once to clear it.

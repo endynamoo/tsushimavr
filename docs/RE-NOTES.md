@@ -1618,6 +1618,65 @@ All [static], from the pinned exe; not seen in the game yet. Used by `torso_gadg
   for the bow's arrows. Whether the quick fire's throw reaches it (and from where) is what
   `gadgets: the ... launch found (..., launched from +0x...)` and the probe will show.
 
+## Where a bomb sets off: the smoke bomb's smoke (2026-12-03, after bout 103)
+
+All [static], from the current exe (steam-26564530), with capstone and a headless Ghidra
+decompile. Used by `torso_gadgets.txt` (`CameraProbe.cpp` `ReadBombTriggers`, `FollowBomb`),
+which only reads them. The owner after bout 103: "smoke bomb should act like black bomb where
+it can be thrown".
+
+- **Both bombs are `CGrenade`** (vtable `+0x1275250`, from `CBomb` `+0x1274F98`): the sticky
+  bomb and the smoke bomb differ only in the settings the game's scripts give them. Both are
+  launched by `CBomb`'s launch (vtable `+0x228`, `+0xBB0730`, the `+0xBB0816` in the log): with
+  a target, `+0x872B60` solves the flight (speed `+0x780`, gravity `+0x378`) and `+0xBAC620`
+  stores the arrival; without one, the velocity is `+0x770`. Bout 103: the sticky bomb solved
+  to its target (arrival 23712), the smoke bomb had none (arrival -14400) and went straight
+  down at 2500 cm/s: `+0x770` is the drop at Jin's feet.
+- **Set off by its trigger time.** `CBomb`'s per-frame call (the list entry's `+0xBB0D60`;
+  `CGrenade`'s `+0xBB10D0` calls it first) sets the bomb off once the game's clock passes its
+  trigger time, the int at `+0x7B0` (0x7FFFFFFF none; `+0xBA96F0` makes it so): it calls
+  vtable `+0x210` (`+0xBB2550`), which calls the ammo's hit `+0xBAD500(bomb, bomb + 0x7B0)`.
+  A pending trigger at `+0x8A0` (set from the physics) is copied to `+0x7B0` when sooner.
+- **Where the effect appears.** `+0xBAD500` spawns the trigger effect from a prefab
+  (`+0x5A3760(prefab, 0x102, 0)`) and places it with `+0x93BA70(entity, GetPosition(bomb),
+  rotation)`: at the bomb itself, where it is when it sets off. The prefab is `+0x6C0`
+  (`TRIGGER_EFFECT_PROXY_SITE`), `+0x6C8` when what it hit is a character
+  (`TRIGGER_EFFECT_STEP_PROXY_SITE`), `+0x6D0` in water (`FIZZLE_EFFECT_PROXY_SITE`); the
+  descriptor shift by one applies (the offsets 0x6C0, 0x6C8, 0x6D0 sit in the blocks of the
+  names before). The impact effect goes to the trigger's touch point (`+0xA0` of the trigger).
+  Neither the ammo's target (`+0x670`) nor Jin's place is used. So the smoke follows the bomb:
+  turned along the hand, it appears where the bomb sets off, not where the game meant it.
+- **What sets the trigger time** (the bomb's script properties, names at `.data
+  +0x128A6A8..`, registrar near `+0x22C1C6`, with the shift by one):
+  - `SET_TRIGGER_ON_IMPACT(on, delay)` -> `+0xBB2500`: `+0x7AC` on, `+0x79C` delay. The
+    contact callback (vtable `+0x1E0`, `CBomb` `+0xBAF380`; `CGrenade`'s `+0xBAF6C0` calls it,
+    then works out the bounce) sets the pending trigger at the touch (`+0xBB0540`, which also
+    keeps the touch point).
+  - `SET_TRIGGER_ON_DAMAGE` -> `+0xBB24F0`: `+0x7AD`, `+0x798`; used by vtable `+0x1D8`
+    (`+0xBB09A0`, `+0xBB22F0`).
+  - `PRIME(delay)` -> `+0xCE6880` -> `+0xBB0460`: the trigger time itself, now + delay (a fuse).
+  - `SET_TRIGGER_ON_STUCK` -> `+0xBB2540`: `+0x7AE`, `+0x7A0`; `+0x7AF` makes it stick at a
+    touch (`+0xBAF870`), then `+0xBB2450` sets the trigger at that touch.
+  - `SET_TRIGGER_ON_STOPPED` (`CGrenade` only) -> `+0xBB2510`: `+0xBB4` on, `+0xBB8` delay,
+    `+0xBAC` the seconds at rest, `+0xBB0` a speed; `+0xBB10D0` sets the trigger at its touch
+    once it has rested that long.
+  Which of these the smoke bomb has is the scripts' choice and is not in the exe; the log now
+  reads them at the launch and when it sets off.
+- **The smoke at Jin in bout 103 was the game's own.** After the mod's smoke bomb (17:12:39.553,
+  turned along the hand, still flying 2.4 m out 156 ms later), nine more smoke bombs were
+  launched straight down at Jin's feet between 17:12:43 and 17:13:11, none by the mod. Each
+  came 620 to 890 ms after the right grip reached the game: eight after a press that took
+  nothing (`draw: right grip took nothing`, `gadgets: RG pressed ... took nothing`), one after
+  a draw the game refused let the held grip through (17:12:45.362), each with the game's slow
+  motion of its own throw (time scale 0.10) in between. A grip that takes nothing is plain RB
+  for the game, and the mod had left the smoke bomb as the game's saved quick-fire choice
+  (`+0x1CF7A54`), so each one threw it the game's way. `infinite_arrows.txt` kept the count
+  at 1.
+- **The `+0x6D4` read** (`QuickFireTool`, "Jin's quick-fire tool") showed Arrow and FireArrow
+  all bout, never the tool, so each throw waited the full 150 ms for it ("did NOT take the tool
+  in time") and was thrown anyway: the saved choice is what the game used. `+0x6D4` is
+  probably not the quick-fire tool.
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`

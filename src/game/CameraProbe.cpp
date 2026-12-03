@@ -5519,7 +5519,112 @@ const char* AmmoClassName(uintptr_t vtable) {
     return nullptr;
 }
 
-// A thrown gadget's launch, followed for 150 ms (in MeasureGadgets).
+// Where a bomb sets off (RE-NOTES.md "Where a bomb sets off", found statically 2026-12-03):
+// CBomb's per-frame call (+0xBB0D60) sets it off once the game's clock passes its trigger
+// time (+0x7B0, 0x7FFFFFFF none) through vtable +0x210 (+0xBB2550) and the ammo's hit
+// (+0xBAD500), which spawns its trigger effect (the smoke bomb's smoke) at GetPosition of the
+// bomb (+0x93C070, +0x93BA70). The trigger time comes from its settings, which the game's
+// scripts make: on impact (+0x7AC, after +0x79C s, at the touch), when stuck (+0x7AE, after
+// +0x7A0), on damage (+0x7AD, after +0x798), a fuse (PRIME: +0x7B0 itself), and for CGrenade
+// when it stops (+0xBB4, after +0xBB8 s, once at rest +0xBAC s). +0x7AF sticks it on a touch.
+// Read only; any that cannot be read leaves `known` false.
+constexpr uint32_t kBombVtable = 0x1274F98;
+constexpr uint32_t kGrenadeVtable = 0x1275250;
+constexpr uintptr_t kGameClock = 0x149EDF4;  // int, 1/1440 s
+constexpr int32_t kNoTrigger = 0x7FFFFFFF;
+
+struct BombTriggers {
+    bool known = false;
+    bool grenade = false;  // CGrenade: its "stopped" trigger is read too
+    uint8_t impact = 0, damage = 0, stuck = 0, sticky = 0, stopped = 0;
+    float impactDelay = 0.0f, damageDelay = 0.0f, stuckDelay = 0.0f, stoppedDelay = 0.0f,
+          restSeconds = 0.0f;
+    int32_t trigger = kNoTrigger;  // +0x7B0, the game's clock
+    int32_t clock = 0;
+};
+
+bool IsBomb(uintptr_t vtable) {
+    return g_mainImageBase && (vtable == g_mainImageBase + kBombVtable ||
+                               vtable == g_mainImageBase + kGrenadeVtable);
+}
+
+BombTriggers ReadBombTriggers(uintptr_t ammo, uintptr_t vtable) {
+    BombTriggers t;
+    if (!ammo || !IsBomb(vtable)) {
+        return t;
+    }
+    t.grenade = vtable == g_mainImageBase + kGrenadeVtable;
+    bool ok = ReadBytes(ammo + 0x7AC, &t.impact, 1) && ReadBytes(ammo + 0x7AD, &t.damage, 1) &&
+              ReadBytes(ammo + 0x7AE, &t.stuck, 1) && ReadBytes(ammo + 0x7AF, &t.sticky, 1) &&
+              ReadFloats(ammo + 0x79C, &t.impactDelay, 1) &&
+              ReadFloats(ammo + 0x798, &t.damageDelay, 1) &&
+              ReadFloats(ammo + 0x7A0, &t.stuckDelay, 1) &&
+              ReadBytes(ammo + 0x7B0, &t.trigger, 4) &&
+              ReadBytes(g_mainImageBase + kGameClock, &t.clock, 4);
+    if (ok && t.grenade) {
+        ok = ReadBytes(ammo + 0xBB4, &t.stopped, 1) &&
+             ReadFloats(ammo + 0xBB8, &t.stoppedDelay, 1) &&
+             ReadFloats(ammo + 0xBAC, &t.restSeconds, 1);
+    }
+    t.known = ok;
+    return t;
+}
+
+// "impact (after 0.00 s), stopped (...), ...; a fuse in 1.20 s" for the log.
+void DescribeTriggers(const BombTriggers& t, char* out, size_t size) {
+    if (!t.known) {
+        std::snprintf(out, size, "its triggers not readable");
+        return;
+    }
+    char fuse[64];
+    if (t.trigger == kNoTrigger) {
+        std::snprintf(fuse, sizeof(fuse), "no fuse");
+    } else {
+        std::snprintf(fuse, sizeof(fuse), "a fuse in %.2f s", (t.trigger - t.clock) / 1440.0f);
+    }
+    char stopped[96] = "";
+    if (t.grenade) {
+        std::snprintf(stopped, sizeof(stopped),
+                      ", when stopped %s (+0xBB4, after %.2f s at rest, %.2f s)",
+                      t.stopped ? "ON" : "off", t.restSeconds, t.stoppedDelay);
+    }
+    std::snprintf(out, size,
+                  "its triggers: on impact %s (+0x7AC, %.2f s), when stuck %s (+0x7AE, %.2f s), "
+                  "on damage %s (+0x7AD, %.2f s)%s, sticks %s (+0x7AF); %s (+0x7B0)",
+                  t.impact ? "ON" : "off", t.impactDelay, t.stuck ? "ON" : "off", t.stuckDelay,
+                  t.damage ? "ON" : "off", t.damageDelay, stopped, t.sticky ? "yes" : "no", fuse);
+}
+
+// Where a bomb is, as GetPosition (+0x93C070) has it: +0x120, or through its parent's joint
+// (+0x38, the byte +0xF4, joint +0xF0, the parent's joints at +0x278) when stuck to one.
+bool BombPlace(uintptr_t ammo, float out[3]) {
+    uintptr_t parent = 0;
+    uint8_t attached = 0;
+    float local[3]{};
+    if (!ReadFloats(ammo + 0x120, local, 3)) {
+        return false;
+    }
+    if (!ReadPointer(ammo + 0x38, &parent) || !parent || !ReadBytes(ammo + 0xF4, &attached, 1) ||
+        !attached) {
+        std::memcpy(out, local, sizeof(local));
+        return true;
+    }
+    int32_t joint = 0;
+    uintptr_t joints = 0;
+    float m[16]{};
+    if (!ReadBytes(ammo + 0xF0, &joint, 4) || joint < -1 || joint > 4096 ||
+        !ReadPointer(parent + 0x278, &joints) || !joints ||
+        !ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, m, 16)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = local[0] * m[i] + local[1] * m[4 + i] + local[2] * m[8 + i] + m[12 + i];
+    }
+    return true;
+}
+
+// A thrown gadget's launch, followed for 150 ms, and a bomb until it sets off (in
+// MeasureGadgets).
 struct GadgetFlight {
     uintptr_t ammo = 0;
     uintptr_t vtable = 0;
@@ -5528,9 +5633,18 @@ struct GadgetFlight {
     float sent[3] = {};
     bool logged = true;
     torsogadgets::Item item = torsogadgets::Item::None;
+    bool followed = true;  // a bomb: set off, gone or given up (and said so)
+    bool landingKnown = false;
+    float landing[3] = {};  // where it first comes down to Jin's feet's height (LandingPoint)
+    float jin[3] = {};      // Jin at the launch
+    float last[3] = {};     // its last place read
+    bool lastKnown = false;
+    uint64_t lastTick = 0;
 };
 std::mutex g_gadgetFlightMutex;
 GadgetFlight g_gadgetFlight;
+// The RB press (GadgetThrow::tick) whose launch was found last (GadgetLaunchFound).
+std::atomic<uint64_t> g_gadgetLaunchFound{0};
 
 void OnAmmoLaunch(SafetyHookContext& ctx) {
     namespace tg = torsogadgets;
@@ -5538,10 +5652,9 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
     const bool probe = g_gadgetProbe.load(std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
     xr::GadgetThrow thrown = xr::LastGadgetThrow();
-    static std::atomic<uint64_t> handled{0};  // the throw whose launch was found
     // Within 1.5 s of a throw's RB, and not while the bow is up (its arrows are its own).
     const bool fresh = thrown.tick != 0 && now >= thrown.tick && now - thrown.tick <= 1500 &&
-                       thrown.tick != handled.load(std::memory_order_relaxed) &&
+                       thrown.tick != g_gadgetLaunchFound.load(std::memory_order_relaxed) &&
                        !xr::LeftTriggerHeld();
     if (!ammo || (!probe && !fresh)) {
         return;
@@ -5594,7 +5707,7 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
     if (!fresh || !kind) {
         return;
     }
-    handled.store(thrown.tick, std::memory_order_relaxed);
+    g_gadgetLaunchFound.store(thrown.tick, std::memory_order_release);
     const tg::Config config = xr::GadgetConfig();
     // The hand's line in the world: the room's heading there is the arms' (HandFrame).
     float turn = 0.0f;
@@ -5639,6 +5752,35 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
                                                   : tg::AimName(aim),
         tg::Length(sent),
         config.aim && aim != tg::Aim::Unusable && !wrote ? " (NOT WRITTEN)" : "");
+    // A bomb's trigger effect (the smoke bomb's smoke) is spawned where the bomb is when it
+    // sets off, not at the game's target or at Jin: say where that should be on the line it
+    // was sent along, and follow it there (FollowGadgetFlight).
+    const bool bomb = IsBomb(vtable);
+    float landing[3]{}, landingSeconds = 0.0f;
+    const float pull = std::isfinite(gravity[2]) && gravity[2] < -1.0f ? gravity[2] : -980.0f;
+    const bool landingKnown =
+        bomb && tg::LandingPoint(start, sent, pull, jin[2], 10.0f, landing, &landingSeconds);
+    if (bomb) {
+        char triggers[400];
+        DescribeTriggers(ReadBombTriggers(ammo, vtable), triggers, sizeof(triggers));
+        const float away[3] = {landing[0] - jin[0], landing[1] - jin[1], 0.0f};
+        if (landingKnown) {
+            Log("gadgets: the %s's %s is set to appear where the bomb sets off (the game "
+                "spawns it at the bomb then, +0xBAD500), not at Jin: on the line it was sent "
+                "along it first comes down to his feet's height %.1f m from him at (%.0f, %.0f, "
+                "%.0f), %.2f s after the launch (no drag, no bounce); %s",
+                tg::Noun(thrown.item), thrown.item == tg::Item::Smoke ? "smoke" : "blast",
+                tg::Length(away) / 100.0f, landing[0], landing[1], landing[2], landingSeconds,
+                triggers);
+        } else {
+            Log("gadgets: the %s's %s is set to appear where the bomb sets off (the game "
+                "spawns it at the bomb then, +0xBAD500), not at Jin: where it comes down is "
+                "not predicted (it does not come down to his feet's height within 10 s on that "
+                "line); %s",
+                tg::Noun(thrown.item), thrown.item == tg::Item::Smoke ? "smoke" : "blast",
+                triggers);
+        }
+    }
     std::lock_guard lock(g_gadgetFlightMutex);
     g_gadgetFlight.ammo = ammo;
     g_gadgetFlight.vtable = vtable;
@@ -5647,18 +5789,114 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
     std::memcpy(g_gadgetFlight.sent, sent, sizeof(sent));
     g_gadgetFlight.item = thrown.item;
     g_gadgetFlight.logged = false;
+    g_gadgetFlight.followed = !bomb;
+    g_gadgetFlight.landingKnown = landingKnown;
+    std::memcpy(g_gadgetFlight.landing, landing, sizeof(landing));
+    std::memcpy(g_gadgetFlight.jin, jin, sizeof(jin));
+    std::memcpy(g_gadgetFlight.last, start, sizeof(start));
+    g_gadgetFlight.lastKnown = false;
+    g_gadgetFlight.lastTick = now;
 }
 
-// Where a thrown gadget went, 150 ms after its launch (pose thread).
+// A thrown bomb, each pose update until it sets off (or is gone, or 10 s pass): where it is
+// then is where its trigger effect (the smoke) appears. Returns true when it is done.
+bool FollowBomb(GadgetFlight* flight, uint64_t now) {
+    namespace tg = torsogadgets;
+    uintptr_t vtable = 0;
+    float at[3]{};
+    const bool alive = ReadPointer(flight->ammo, &vtable) && vtable == flight->vtable &&
+                       BombPlace(flight->ammo, at);
+    int32_t trigger = kNoTrigger, clock = 0;
+    const bool timed = alive && ReadBytes(flight->ammo + 0x7B0, &trigger, 4) &&
+                       ReadBytes(g_mainImageBase + kGameClock, &clock, 4);
+    if (alive) {
+        std::memcpy(flight->last, at, sizeof(at));
+        flight->lastKnown = true;
+        flight->lastTick = now;
+    }
+    const bool setOff = timed && trigger != kNoTrigger && trigger <= clock;
+    const bool late = now - flight->tick >= 10000;
+    if (alive && !setOff && !late) {
+        return false;
+    }
+    const float* where = flight->last;
+    const float fromJin[3] = {where[0] - flight->jin[0], where[1] - flight->jin[1], 0.0f};
+    const float fromLanding[3] = {where[0] - flight->landing[0], where[1] - flight->landing[1],
+                                  where[2] - flight->landing[2]};
+    char landing[96];
+    if (flight->landingKnown) {
+        std::snprintf(landing, sizeof(landing), "%.1f m from where it was set to come down",
+                      tg::Length(fromLanding) / 100.0f);
+    } else {
+        std::snprintf(landing, sizeof(landing), "its landing was not predicted");
+    }
+    const char* noun = tg::Noun(flight->item);
+    const char* effect = flight->item == tg::Item::Smoke ? "smoke" : "blast";
+    if (setOff) {
+        // The touch that set it off, when it was one (impact, stuck): the trigger's +0xA0.
+        float touch[3]{};
+        char touchText[96] = "no touch recorded (a fuse, or not a touch)";
+        if (ReadFloats(flight->ammo + 0x7B0 + 0xA0, touch, 3) &&
+            (touch[0] != 0.0f || touch[1] != 0.0f || touch[2] != 0.0f)) {
+            std::snprintf(touchText, sizeof(touchText),
+                          "the touch that set it off at (%.0f, %.0f, %.0f)", touch[0], touch[1],
+                          touch[2]);
+        }
+        char triggers[400];
+        DescribeTriggers(ReadBombTriggers(flight->ammo, vtable), triggers, sizeof(triggers));
+        Log("gadgets: the %s set off %llu ms after its launch at (%.0f, %.0f, %.0f): its %s "
+            "is there, %.1f m from Jin (where he was at the throw) and %s; %s; %s",
+            noun, static_cast<unsigned long long>(now - flight->tick), where[0], where[1],
+            where[2], effect, tg::Length(fromJin) / 100.0f, landing, touchText, triggers);
+    } else if (!alive) {
+        Log("gadgets: the %s gone (not readable, or another object) %llu ms after its launch "
+            "without being seen to set off; %s at (%.0f, %.0f, %.0f) %llu ms after the launch, "
+            "%.1f m from Jin and %s (its %s most likely appeared there)",
+            noun, static_cast<unsigned long long>(now - flight->tick),
+            flight->lastKnown ? "last seen" : "never read; sent from", where[0], where[1],
+            where[2], static_cast<unsigned long long>(flight->lastTick - flight->tick),
+            tg::Length(fromJin) / 100.0f, landing, effect);
+    } else {
+        Log("gadgets: the %s not set off 10 s after its launch (its trigger time +0x7B0 %d, "
+            "2147483647 none; the clock %d); now at (%.0f, %.0f, %.0f), %.1f m from Jin and "
+            "%s: not followed further",
+            noun, trigger, clock, where[0], where[1], where[2], tg::Length(fromJin) / 100.0f,
+            landing);
+    }
+    return true;
+}
+
+// Where a thrown gadget went, 150 ms after its launch, and where a bomb set off (pose
+// thread).
 void FollowGadgetFlight(uint64_t now) {
     GadgetFlight flight;
+    bool line150 = false;
     {
         std::lock_guard lock(g_gadgetFlightMutex);
-        if (g_gadgetFlight.logged || now - g_gadgetFlight.tick < 150) {
+        if (!g_gadgetFlight.ammo || (g_gadgetFlight.logged && g_gadgetFlight.followed)) {
             return;
         }
-        g_gadgetFlight.logged = true;
+        if (!g_gadgetFlight.logged && now - g_gadgetFlight.tick >= 150) {
+            g_gadgetFlight.logged = true;
+            line150 = true;
+        }
         flight = g_gadgetFlight;
+    }
+    if (!flight.followed && FollowBomb(&flight, now)) {
+        flight.followed = true;
+    }
+    {
+        // Kept unless a newer throw's launch has replaced it meanwhile.
+        std::lock_guard lock(g_gadgetFlightMutex);
+        if (g_gadgetFlight.ammo == flight.ammo && g_gadgetFlight.tick == flight.tick) {
+            g_gadgetFlight.followed = flight.followed;
+            std::memcpy(g_gadgetFlight.last, flight.last, sizeof(flight.last));
+            g_gadgetFlight.lastKnown = flight.lastKnown;
+            g_gadgetFlight.lastTick = flight.lastTick;
+        }
+    }
+    if (!line150) {
+        return;
     }
     uintptr_t vtable = 0;
     float at[3]{}, velocity[3]{};
@@ -10464,6 +10702,26 @@ int QuickFireTool(int want) {
         return -2;
     }
     return tool;
+}
+
+int QuickFireChoice(int want) {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    if (!pawn || !QuickFireFound()) {
+        return -2;
+    }
+    const uintptr_t at = QuickFireChoiceAt();
+    int32_t choice = -2;
+    if (!at || !ReadBytes(at, &choice, 4) || choice < -1 || choice >= 31) {
+        return -2;  // not readable, or not a tool: nothing is written over it
+    }
+    if (want >= 0 && want < 31 && choice != want) {
+        WriteInt32(at, want);
+    }
+    return choice;
+}
+
+uint64_t GadgetLaunchFound() {
+    return g_gadgetLaunchFound.load(std::memory_order_acquire);
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

@@ -854,6 +854,132 @@ inline void RoomToGame(const float room[3], float turn, float out[3]) {
     out[2] = z;
 }
 
+// Where a thrown thing first comes down to the height `groundZ` (game space, cm, Z up): from
+// `start` (cm) at `velocity` (cm/s), pulled down by `gravityZ` (cm/s per second, below 0),
+// with no drag and no bounce. A bomb that sets off at its first touch sets off there, and
+// the game puts its trigger effect (the smoke bomb's smoke) where the bomb is when it sets
+// off (RE-NOTES.md "Where a bomb sets off"). False when it does not come down to that height
+// within `most` seconds: no pull down, thrown from below it and never reaching it, or not
+// finite. `seconds` (may be null) is when.
+inline bool LandingPoint(const float start[3], const float velocity[3], float gravityZ,
+                         float groundZ, float most, float out[3], float* seconds = nullptr) {
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(start[i]) || !std::isfinite(velocity[i])) {
+            return false;
+        }
+    }
+    if (!std::isfinite(gravityZ) || !(gravityZ < -1.0f) || !std::isfinite(groundZ) ||
+        !(most > 0.0f)) {
+        return false;
+    }
+    // z(t) = start.z + vz t + g t^2 / 2 = groundZ: the later root is the way down.
+    const double g = gravityZ;
+    const double vz = velocity[2];
+    const double above = static_cast<double>(start[2]) - groundZ;
+    const double disc = vz * vz - 2.0 * g * above;
+    if (disc < 0.0) {
+        return false;
+    }
+    const double t = (-vz - std::sqrt(disc)) / g;
+    if (!(t >= 0.0) || t > most) {
+        return false;
+    }
+    out[0] = static_cast<float>(start[0] + velocity[0] * t);
+    out[1] = static_cast<float>(start[1] + velocity[1] * t);
+    out[2] = groundZ;
+    if (seconds) {
+        *seconds = static_cast<float>(t);
+    }
+    return true;
+}
+
+// The game's saved quick-fire choice around the mod's throws. A throw writes the thrown
+// tool there before RB (the game throws what it holds), and it stayed after the throw. The
+// right grip that takes nothing is plain RB for the game, so each such press threw that
+// tool again: in bout 103 the smoke bomb, left as the choice, fell at Jin's feet nine times
+// in 30 s, straight down where the game drops it, and that was the smoke seen at Jin. Now
+// the player's own choice (as it was before the mod's first write) is put back once the
+// throw's launch has been found and has had `kAfterLaunchMs` to finish, or `kAfterMs` after
+// the last write when no launch is found. If the choice has changed in the meantime (the
+// player picked another tool on the game's wheel), it is left as it is. Pure logic:
+// PlayGadgets reads and writes the game.
+class ChoiceKeeper {
+public:
+    static constexpr uint64_t kAfterLaunchMs = 300;
+    static constexpr uint64_t kAfterMs = 2500;
+
+    enum class Step {
+        None,     // nothing to do now
+        PutBack,  // write `putBack` as the game's choice
+        Theirs,   // the choice changed since the mod's write: left alone, nothing to put back
+    };
+
+    // The mod is about to write `want` (0 to 30) over the game's choice `was` (-2 not known).
+    // The first write after a put back (or ever) remembers the player's own.
+    void Asked(int was, int want, uint64_t now) {
+        if (want < 0 || want > 30) {
+            return;
+        }
+        if (!active_) {
+            own_ = was;
+            active_ = was >= 0 && was <= 30;  // nothing to put back when it is not known
+        }
+        mine_ = want;
+        since_ = now;
+        launchedAt_ = 0;
+    }
+
+    // RB went down for the throw (a write came first): the wait starts again.
+    void Pressed(uint64_t now) {
+        since_ = now;
+        launchedAt_ = 0;
+    }
+
+    // The launch of the throw last pressed for was found (in the game's launch hook).
+    void Launched(uint64_t now) {
+        if (active_ && launchedAt_ == 0) {
+            launchedAt_ = now;
+        }
+    }
+
+    // Each update. `busy`: a throw is queued, waits for its tool, or RB is down. `choice`: the
+    // game's choice now (-2 not known).
+    Step Update(bool busy, int choice, uint64_t now, int* putBack) {
+        *putBack = -1;
+        if (!active_ || busy) {
+            return Step::None;
+        }
+        if (choice == -2) {
+            return Step::None;  // not readable now (a loading screen): try again later
+        }
+        const bool launched = launchedAt_ != 0 && now >= launchedAt_ + kAfterLaunchMs;
+        const bool late = now >= since_ + kAfterMs;
+        if (!launched && !late) {
+            return Step::None;
+        }
+        active_ = false;
+        if (choice != mine_) {
+            return Step::Theirs;
+        }
+        if (own_ == mine_) {
+            return Step::None;  // the player's own was this tool: nothing to change
+        }
+        *putBack = own_;
+        return Step::PutBack;
+    }
+
+    bool active() const { return active_; }
+    int own() const { return own_; }
+    int mine() const { return mine_; }
+
+private:
+    bool active_ = false;
+    int own_ = -1;
+    int mine_ = -1;
+    uint64_t since_ = 0;
+    uint64_t launchedAt_ = 0;
+};
+
 // ---------------------------------------------------------------------------------------
 // The hands.
 

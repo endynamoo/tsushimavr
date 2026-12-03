@@ -1092,12 +1092,20 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         g_gadgetHeld[side].store(static_cast<int>(machine.held(side)), std::memory_order_relaxed);
     }
     // A throw waits for its tool: ask the game for it (its saved choice; the game makes it
-    // his tool on its next frame), once on the first update and again if it changes.
+    // his tool on its next frame), once on the first update and again if it changes. The
+    // player's own choice is put back after the throw (keeper, below).
     static int asked = -1;
+    static tg::ChoiceKeeper keeper;
+    static uint64_t lastPress = 0;
     if (out.select >= 0 && out.select != asked) {
+        const int choice = camera::QuickFireChoice(-1);
+        keeper.Asked(choice, out.select, now);
         const int was = camera::QuickFireTool(out.select);
-        Log("gadgets: asked the game for %s (%d) before RB; its tool was %s (%d)",
-            tg::AmmoName(out.select), out.select, tg::AmmoName(was), was);
+        Log("gadgets: asked the game for %s (%d) before RB; its tool was %s (%d), its saved "
+            "choice %s (%d)%s",
+            tg::AmmoName(out.select), out.select, tg::AmmoName(was), was,
+            tg::AmmoName(choice), choice,
+            keeper.active() ? "" : " (nothing to put back after the throw)");
     } else if (out.select >= 0) {
         camera::QuickFireTool(out.select);
     }
@@ -1133,10 +1141,40 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         }
         g_gadgetPressItem.store(static_cast<int>(done.item), std::memory_order_relaxed);
         g_gadgetPressTick.store(now, std::memory_order_release);
+        lastPress = now;
+        keeper.Pressed(now);
         const int tool = camera::QuickFireTool(-1);
         Log("gadgets: RB pressed for the %s's throw after %llu ms: %s (the game's tool %s, %d)",
             tg::Noun(done.item), static_cast<unsigned long long>(out.waited),
             tg::PressName(out.press), tg::AmmoName(tool), tool);
+    }
+    // The player's own quick-fire choice back after the throw. Left as the thrown tool, the
+    // right grip that takes nothing (plain RB) threw it again: in bout 103 the smoke bomb fell
+    // at Jin's feet nine times that way, and that was the smoke seen at Jin.
+    if (keeper.active()) {
+        if (lastPress != 0 && camera::GadgetLaunchFound() == lastPress) {
+            keeper.Launched(now);
+        }
+        int back = -1;
+        const int mine = keeper.mine();
+        const bool busy = out.select >= 0 || out.rb || pendingCount > 0;
+        switch (keeper.Update(busy, camera::QuickFireChoice(-1), now, &back)) {
+            case tg::ChoiceKeeper::Step::PutBack: {
+                const int was = camera::QuickFireChoice(back);
+                Log("gadgets: the game's quick-fire choice put back to %s (%d), the player's "
+                    "own, after the throw (it was %s, %d): RB from a grip that takes nothing "
+                    "throws that, not the %s again the game's way",
+                    tg::AmmoName(back), back, tg::AmmoName(was), was, tg::AmmoName(mine));
+                break;
+            }
+            case tg::ChoiceKeeper::Step::Theirs:
+                Log("gadgets: the game's quick-fire choice changed after the throw (not %s "
+                    "any more): left as it is, the player's own %s (%d) not put back",
+                    tg::AmmoName(mine), tg::AmmoName(keeper.own()), keeper.own());
+                break;
+            case tg::ChoiceKeeper::Step::None:
+                break;
+        }
     }
 
     if (out.hand[0].take) {
