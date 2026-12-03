@@ -385,6 +385,9 @@ public:
         float leftToHilt = 1.0e9f;  // cm from the left hand to its place on the drawn hilt
         bool leftOnHilt = false;    // it holds that: it cannot take the scabbard
         bool anchors = false;       // the left hand holds the scabbard as in the game
+        // How many times the draw button is pressed, kRetryMs apart, before the game has
+        // refused (HorseSword.h: after a dismount, or in the saddle). 1 is once.
+        int tries = 1;
     };
     struct Output {
         State state = State::Unknown;
@@ -411,6 +414,7 @@ public:
         bool inserting = false;
         float lined = 1.0f;    // on its way in: 1 once it is in line
         bool pressDraw = false;
+        int drawTry = 0;         // which of the `tries` that press is, from 0
         bool redrawing = false;  // the game put it away by itself
         bool scabbardDropped = false;  // with the sword, if that is in it
         bool nearMouth = false;  // in his hand, with the blade pointing at the mouth
@@ -575,8 +579,11 @@ public:
         out.nearMouth = state_ == State::Held && nearMouth_;
         out.miss = out.nearMouth ? miss_ : 0;
         out.redrawing = redrawing_ && Out();
-        out.pressDraw = (state_ == State::Drawing && in.now - since_ < kDrawMs) ||
-                        (out.redrawing && in.now - redrawn_ < kDrawMs);
+        if (state_ == State::Drawing) {
+            out.pressDraw = Pressing(in.now - since_, in.tries, &out.drawTry);
+        } else if (out.redrawing) {
+            out.pressDraw = Pressing(in.now - redrawn_, in.tries, &out.drawTry);
+        }
         return out;
     }
 
@@ -584,6 +591,23 @@ private:
     static constexpr uint64_t kDrawMs = 120;  // LB: it drew within 1/60 s
     static constexpr uint64_t kDrawWaitMs = 800;
     static constexpr uint64_t kRedrawMs = 3000;  // twice within this: the game wins
+    static constexpr uint64_t kRetryMs = 250;    // from one press to the next (`tries`)
+    static constexpr int kMostTries = 8;
+
+    static int Tries(int tries) { return tries < 1 ? 1 : tries > kMostTries ? kMostTries : tries; }
+    // How long the game has to draw it: after the last press, as long as after one.
+    static uint64_t WaitMs(int tries) {
+        return kDrawWaitMs + static_cast<uint64_t>(Tries(tries) - 1) * kRetryMs;
+    }
+    // Whether the button is down `elapsed` ms after the first press, and which press it is.
+    static bool Pressing(uint64_t elapsed, int tries, int* which) {
+        const uint64_t press = elapsed / kRetryMs;
+        if (press >= static_cast<uint64_t>(Tries(tries))) {
+            return false;
+        }
+        *which = static_cast<int>(press);
+        return elapsed - press * kRetryMs < kDrawMs;
+    }
     static constexpr float kLostSeconds = 0.3f;
     static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static constexpr float kPi = 3.1415927f;
@@ -1049,7 +1073,7 @@ private:
             // The game may refuse for a while, such as with the bow out. That must not
             // give it back, so this asks again later, but not while the bow is used. It
             // is the same in his hand without a scabbard, as it has nowhere else to go.
-            if (redrawing_ && in.now - redrawn_ >= kDrawWaitMs) {
+            if (redrawing_ && in.now - redrawn_ >= WaitMs(in.tries)) {
                 redrawing_ = false;
             } else if (!redrawing_ && !in.busy &&
                        (redrawn_ == 0 || in.now - redrawn_ >= kRedrawMs)) {
@@ -1067,7 +1091,7 @@ private:
                 }
                 redrawing_ = true;
                 redrawn_ = in.now;
-            } else if (in.now - redrawn_ >= kDrawWaitMs) {
+            } else if (in.now - redrawn_ >= WaitMs(in.tries)) {
                 redrawing_ = false;
                 state_ = State::Stored;  // the game refused
                 Let();
@@ -1097,7 +1121,7 @@ private:
         case State::Drawing:
             if (in.drawn == 1) {
                 state_ = State::Sliding;
-            } else if (in.now - since_ >= kDrawWaitMs) {
+            } else if (in.now - since_ >= WaitMs(in.tries)) {
                 state_ = State::Stored;  // the game refused: take hold again to retry
                 Let();
             }

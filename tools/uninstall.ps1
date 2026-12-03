@@ -89,7 +89,8 @@ $names = @(
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'more_attackers.txt',
     'more_enemies.txt', 'recoil.txt', 'vr_bow.txt', 'bow_grips.txt', 'game_parry.txt',
     'damage_by_hit.txt', 'finishers.txt', 'combat_pace.txt', 'animal_hits.txt',
-    'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt',
+    'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
+    'horse_sword.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',

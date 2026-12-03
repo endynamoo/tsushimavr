@@ -251,6 +251,8 @@ second, with no restart. Delete a file to return to the default.
 | `vr_bow.txt` | Unfinished: the bow with the hands |
 | `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
 | `torso_gadgets.txt` | Unfinished: the gourd and kunai from Jin's body |
+| `dismount_draw.txt` | Not yet tested: a draw right after the horse works as on foot (the scabbard's place in the saddle is kept apart from its place on foot, and LB is pressed again for 3 s after the saddle or the air) |
+| `horse_sword.txt` | Not yet tested: the sword drawn in the saddle, and real swings from it. The file may name the buttons pressed in turn until the game draws it (`LB X` by default; `LB`, `X`, `Y`, `RB`) |
 | `self_touch.txt` | Stop empty hands at Jin's body, each other, the hilt and the scabbard |
 | `no_touch_haptics.txt` | No buzz when a hand is near or touches something |
 | `open_hand.txt` | Open Jin's empty hands |

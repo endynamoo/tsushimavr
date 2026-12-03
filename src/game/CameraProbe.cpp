@@ -64,6 +64,7 @@
 #include "game/NativeStep.h"
 #include "game/NearCull.h"
 #include "game/HitLog.h"
+#include "game/HorseSword.h"
 #include "game/InfiniteArrows.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
@@ -559,6 +560,11 @@ uint64_t g_recoilTick = 0;  // 0: none
 constexpr float kBothHandsCm = 12.0f;  // the real left hand this near the hilt: both hands
 std::atomic<float> g_swordWeight{1.0f};    // sword_weight.txt, 0 (off) to 2
 std::atomic<bool> g_realisticGrab{false};  // realistic_grab.txt: no force pull
+// The sword around the horse (HorseSword.h).
+std::atomic<bool> g_dismountDraw{false};  // dismount_draw.txt turns it on
+std::atomic<bool> g_horseSword{false};    // horse_sword.txt turns it on, with its buttons
+std::mutex g_horsePlanMutex;
+horsesword::Plan g_horsePlan = horsesword::DefaultHorse();
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
 std::atomic<bool> g_anchors{false};        // anchors.txt turns it on
 std::atomic<float> g_hiltSlide{0.0f};      // cm along the hilt (see HiltAnchor.h)
@@ -1751,6 +1757,19 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.leftToHilt = toHilt <= hilt::LeftHold::kReach ? toHilt : hilt::LeftHold::kNone;
     in.level = g_swordLevel.load(std::memory_order_relaxed);
     in.turned = g_holsterTurned.load(std::memory_order_relaxed);
+    // Which buttons draw it, and how often (HorseSword.h).
+    static horsesword::DrawPlan drawPlan;
+    const int riding = HeroRiding();
+    horsesword::Plan horsePlan;
+    {
+        std::lock_guard plan(g_horsePlanMutex);
+        horsePlan = g_horsePlan;
+    }
+    const bool horseOn = g_horseSword.load(std::memory_order_relaxed);
+    const horsesword::Plan plan =
+        drawPlan.Update(riding, HeroAirborne(), in.now,
+                        g_dismountDraw.load(std::memory_order_relaxed), horseOn, horsePlan);
+    in.tries = plan.count;
     {
         std::lock_guard blade(g_bladeMutex);
         // Not on its way to the hand: let go of then, it falls when it gets there.
@@ -1928,7 +1947,46 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                            blockhit::GameParry()));
     buttons.inReach[1] = out.inReach[1];
     buttons.draw = out.pressDraw;
+    const int press = out.drawTry >= 0 && out.drawTry < plan.count ? out.drawTry : 0;
+    buttons.drawWith = plan.button[press];
     xr::SetSword(buttons);
+    {
+        // Each press of the draw button, and when the game drew it (HorseSword.h).
+        static bool pressing = false;
+        static int lastPress = -1;
+        static uint64_t firstPress = 0;
+        const char* where = riding == 1         ? "in the saddle"
+                            : drawPlan.settling() ? "just off the horse or landed"
+                                                  : "on foot";
+        if (out.pressDraw && (!pressing || press != lastPress)) {
+            if (!pressing && press == 0) {
+                firstPress = in.now;
+            }
+            if (plan.count > 1 || riding == 1) {
+                Log("draw: pressing %s for the game's draw (%d of %d, %s%s)",
+                    horsesword::Name(buttons.drawWith), press + 1, plan.count, where,
+                    riding == 1 && !horseOn ? ", horse_sword.txt is off" : "");
+            }
+            lastPress = press;
+        }
+        pressing = out.pressDraw;
+        if ((last.state == State::Drawing || last.redrawing) && in.drawn == 1 &&
+            firstPress != 0 && (plan.count > 1 || riding == 1)) {
+            Log("draw: the game drew it %llu ms after the first press, on press %d (%s), %s",
+                static_cast<unsigned long long>(in.now - firstPress), lastPress + 1,
+                lastPress >= 0 && lastPress < plan.count
+                    ? horsesword::Name(plan.button[lastPress])
+                    : "?",
+                where);
+            firstPress = 0;
+        }
+        if (last.state == State::Drawing && out.state == State::Stored && firstPress != 0) {
+            Log("draw: the game did NOT draw it after %d press(es) in %llu ms (%s): take hold "
+                "again",
+                lastPress + 1, static_cast<unsigned long long>(in.now - firstPress), where);
+            firstPress = 0;
+        }
+    }
     if (out.state != State::Unknown) {
         g_swordOut.store(out.state == State::Held, std::memory_order_relaxed);
         static nativedraw::PutAwayHold hold;
@@ -3116,10 +3174,15 @@ bool WriteJoint(uintptr_t joints, uint32_t joint, const float matrix[16]) {
 void PinScabbard(uintptr_t joints) {
     g_holsterTurned.store(false, std::memory_order_relaxed);
     static std::mutex mutex;
-    static nativedraw::Holster holster;
+    static horsesword::Holsters holster;
     static LARGE_INTEGER lastTime{};
     static uint64_t logged = 0;
     const int drawn = g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1;
+    const int riding = HeroRiding();
+    const bool airborne = HeroAirborne();
+    // dismount_draw.txt (or horse_sword.txt): the saddle has its own place (HorseSword.h).
+    const bool split = g_dismountDraw.load(std::memory_order_relaxed) ||
+                       g_horseSword.load(std::memory_order_relaxed);
     float hips[16]{}, joint[16]{}, pinned[16]{};
     if (drawn < 0 || !ReadFloats(joints + nativelegs::kHips * 0x40, hips, 16) ||
         !ReadFloats(joints + nativedraw::kScabbard * 0x40, joint, 16)) {
@@ -3134,7 +3197,15 @@ void PinScabbard(uintptr_t joints) {
     lastTime = time;
     // Not while he climbs or rolls, when it swings about.
     const bool learn = drawn == 0 && g_control.load(std::memory_order_relaxed) >= 1.0f;
-    if (!holster.Update(learn, dt, hips, joint, pinned)) {
+    const horsesword::Holsters::Which was = holster.which();
+    const bool known = holster.Update(split, riding, learn, airborne, dt, hips, joint, pinned);
+    if (split && holster.which() != was) {
+        Log("holster: the scabbard goes to its place %s (%s)",
+            holster.which() == horsesword::Holsters::Which::Saddle ? "IN THE SADDLE"
+                                                                   : "ON FOOT",
+            known ? "known" : "not learned yet, the game's for now");
+    }
+    if (!known) {
         return;
     }
     const bool turn = g_swordTurn.load(std::memory_order_relaxed);
@@ -8713,6 +8784,55 @@ void ControlThread() {
             INVALID_FILE_ATTRIBUTES;
         if (g_realisticGrab.exchange(realistic) != realistic) {
             Log("drop: %s", realistic ? "realistic grab" : "force pull");
+        }
+        // dismount_draw.txt: a draw right after the horse works as on foot (HorseSword.h).
+        const bool dismountDraw =
+            GetFileAttributesW((g_dir + L"dismount_draw.txt").c_str()) !=
+            INVALID_FILE_ATTRIBUTES;
+        if (g_dismountDraw.exchange(dismountDraw) != dismountDraw) {
+            Log("draw: after the horse, the scabbard's own place on foot and LB again for "
+                "%.1f s: %s",
+                horsesword::kSettleMs / 1000.0, dismountDraw ? "ON" : "off");
+        }
+        // horse_sword.txt: the sword drawn in the saddle, with the buttons in the file
+        // ("LB X" if it names none, HorseSword.h).
+        {
+            const bool horseSword = GetFileAttributesW((g_dir + L"horse_sword.txt").c_str()) !=
+                                    INVALID_FILE_ATTRIBUTES;
+            horsesword::Plan plan = horsesword::DefaultHorse();
+            bool named = false;
+            if (horseSword) {
+                std::ifstream file(g_dir + L"horse_sword.txt");
+                std::string text((std::istreambuf_iterator<char>(file)),
+                                 std::istreambuf_iterator<char>());
+                named = text.find_first_not_of(" ,\t\r\n") != std::string::npos;
+                if (named && !horsesword::Parse(text.c_str(), &plan)) {
+                    static std::string warned;
+                    if (warned != text) {
+                        warned = text;
+                        Log("horse: horse_sword.txt names a button it does not know (LB, X, Y "
+                            "or RB): LB X instead");
+                    }
+                    plan = horsesword::DefaultHorse();
+                }
+            }
+            bool changed = false;
+            {
+                std::lock_guard lock(g_horsePlanMutex);
+                changed = g_horsePlan.count != plan.count ||
+                          std::memcmp(g_horsePlan.button, plan.button, sizeof(plan.button)) != 0;
+                g_horsePlan = plan;
+            }
+            if (g_horseSword.exchange(horseSword) != horseSword || (horseSword && changed)) {
+                char names[64] = {};
+                size_t used = 0;
+                for (int i = 0; i < plan.count && used + 4 < sizeof(names); ++i) {
+                    used += std::snprintf(names + used, sizeof(names) - used, "%s%s",
+                                          i ? " " : "", horsesword::Name(plan.button[i]));
+                }
+                Log("horse: the sword in the saddle: %s%s%s", horseSword ? "ON, drawn with " : "off",
+                    horseSword ? names : "", horseSword && !named ? " (the default)" : "");
+            }
         }
         // ride_steer.txt: <straight band deg> <turn rate deg/s> <lead deg> for the left
         // stick on the horse (RideAim in RideSteer.h). Any number left out, or out of

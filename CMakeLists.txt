@@ -287,6 +287,17 @@ set_target_properties(draw_trace_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the sword around the horse (header only). Run:
+#   build\bin\horse_sword_selftest.exe
+add_executable(horse_sword_selftest tests/horse_sword_selftest.cpp)
+target_include_directories(horse_sword_selftest PRIVATE src)
+target_compile_options(horse_sword_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(horse_sword_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the standoff probe's pure part (header only). Run:
 #   build\bin\standoff_probe_selftest.exe
 add_executable(standoff_probe_selftest tests/standoff_probe_selftest.cpp)
