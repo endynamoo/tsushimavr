@@ -922,7 +922,50 @@ void TracePair(safetyhook::Context& ctx) {
     TraceRows(plan2 ? plan2 : plan1, ctx.rcx, g_tracePairs, kMostTracePairs);
 }
 
+// PersonOf(spec) (+0x884B20, old +0x8846B0), or 0.
+uintptr_t PersonOfSpec(uintptr_t spec) {
+    using Fn = uintptr_t (*)(uintptr_t);
+    __try {
+        return reinterpret_cast<Fn>(g_base + 0x884B20)(spec);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool ClearPair(uintptr_t comp) {
+    __try {
+        *reinterpret_cast<volatile uintptr_t*>(comp + 0xEA8) = 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Bout 90 crashed at +0xB205B8 (reading 0x9C8): an enemy's plan reset Jin's move
+// (SetMoveState(comp, -1) from +0x87B3DE, in CommitPlan) while his comp was still marked paired
+// (+0xEA8) and his target spec (+0x510, the one a fake attack lends him) had no person: the
+// pair branch reads [PersonOf(spec)+0x9C8] (+0xB1FC10 .. +0xB205B8). With no person there is
+// nobody to unpair, so the stale mark is cleared first and the game skips that branch.
+void GuardPairReset(uintptr_t comp, int state) {
+    uintptr_t pair = 0, spec = 0;
+    if (state != -1 || !Read(comp + 0xEA8, &pair, 8) || !pair || !Read(comp + 0x510, &spec, 8)) {
+        return;
+    }
+    if (spec && PersonOfSpec(spec)) {
+        return;
+    }
+    if (ClearPair(comp)) {
+        static int logged = 0;
+        if (logged++ < 20) {
+            Log("guard: a move reset on %llX with a pair but no target person: the pair mark "
+                "cleared (it would crash, +0xB205B8)",
+                static_cast<unsigned long long>(comp));
+        }
+    }
+}
+
 void OnMoveState(safetyhook::Context& ctx) {
+    GuardPairReset(ctx.rcx, static_cast<int>(ctx.rdx));
     uintptr_t owner = 0;
     if (g_traceOn.load(std::memory_order_relaxed) && Read(ctx.rcx + 0x28, &owner, 8)) {
         TraceMove(ctx, owner, static_cast<int>(ctx.rdx));
