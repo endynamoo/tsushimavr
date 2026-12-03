@@ -14,7 +14,9 @@
 // Jin's comp and katana are never written. RE-NOTES.md "Faking Jin's attack".
 namespace tsv::fakeattack {
 
-void Install(uintptr_t base);
+// Installs the hooks only if `wanted` (fake_attack.txt or plan_probe.txt there at start): they
+// are experiments, and a player without them gets the game's functions untouched.
+void Install(uintptr_t base, bool wanted);
 void Remove();
 void SetOn(bool on);
 bool On();

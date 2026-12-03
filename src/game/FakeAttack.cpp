@@ -793,8 +793,12 @@ void End() {
 
 }  // namespace
 
-void Install(uintptr_t base) {
+void Install(uintptr_t base, bool wanted) {
     g_base = base;
+    if (!wanted) {
+        Log("fake attack: not installed (fake_attack.txt or plan_probe.txt at start installs it)");
+        return;
+    }
     const Code* codes[] = {&kImpact, &kSoonest, &kAttackId, &kMatch, &kTargetOk, &kPush, &kClose, &kSpecCtor, &kWeakAdd, &kWeakDrop};
     bool all = true;
     for (const Code* c : codes) {

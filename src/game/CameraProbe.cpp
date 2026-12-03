@@ -9059,7 +9059,9 @@ void Start(const std::wstring& moduleDir) {
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     // Before the hit log: its probes patch the start of +0xB15FB0, which this checks.
-    fakeattack::Install(reinterpret_cast<uintptr_t>(base));
+    fakeattack::Install(reinterpret_cast<uintptr_t>(base),
+                        GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
+                            GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
