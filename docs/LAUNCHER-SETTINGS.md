@@ -99,6 +99,10 @@ setting:
 | How near the left hand has to be to take the hilt | `LeftHold::kReach` in `HiltAnchor.h` | 20 cm | not set yet |
 | How far away the left hand lets go of it | `LeftHold::kLetGo` in `HiltAnchor.h` | 40 cm | not set yet |
 | How long the left hand takes to glide there, and back | `kTake` and `kLeave` of `LeftHold` | 0.15 s and 0.25 s | not set yet |
+| A hand whose grip holds the reins (`reins.txt`) goes onto them, where the game holds them | `no_rein_anchors.txt` turns it off | on | on or off |
+| How long a hand takes to glide onto the reins, and back | `kTake` and `kLeave` of `Hold` in `ReinAnchor.h` | 0.15 s and 0.25 s | not set yet |
+| How far past what the steering uses a controller goes before its hand lets go of the reins, and comes back to take them again | `kLetGo` and `kRetake` of `Hold` in `ReinAnchor.h` | 25 cm and 15 cm | not set yet |
+| How near the game's own fist has to be to the rein's end to be the grip (else the made one) | `kGameNear` in `ReinAnchor.h` | 12 cm | not set yet |
 | How much deeper in the palm the scabbard is than in the game | `kHoldDeeper` in `NativeDraw.h` | 2.4 cm | confirmed |
 | Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | confirmed |
 | What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |

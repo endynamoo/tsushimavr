@@ -809,6 +809,19 @@ set_target_properties(reins_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's hands on the reins: the reins' ends from the horse's joints, the
+# fist, the game's hand and the made one, and the hold's easing and letting go (header only).
+# Run:
+#   build\bin\rein_anchor_selftest.exe
+add_executable(rein_anchor_selftest tests/rein_anchor_selftest.cpp)
+target_include_directories(rein_anchor_selftest PRIVATE src)
+target_compile_options(rein_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_anchor_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the gadgets on Jin's body: the places, taking with the grips, what the
 # sword and the bow keep, drinking at the mouth and throwing (header only). Run:
 #   build\bin\torso_gadgets_selftest.exe

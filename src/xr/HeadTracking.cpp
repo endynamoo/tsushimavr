@@ -1321,6 +1321,8 @@ reins::Pose g_reinPose;  // under g_reinMutex, as the tick
 uint64_t g_reinPoseTick = 0;
 reins::Config g_reinConfig;  // only PollActions' thread
 reins::Reins g_reins;
+// GetTickCount64 while that grip holds the reins, or 0, for the hands on them (ReinHeld).
+std::atomic<uint64_t> g_reinHeldTick[2] = {0, 0};
 
 void ReadReins() {
     static uint64_t read = 0;
@@ -1392,6 +1394,9 @@ void TakeReins(input::GamepadState* pad) {
     in.busy[1] = sword.handle || (sword.known && !sword.stored) || bow ||
                  g_gadgetGrip[1].load(std::memory_order_relaxed);
     const reins::Output out = g_reins.Update(config, in);
+    for (int side = 0; side < 2; ++side) {
+        g_reinHeldTick[side].store(out.held[side] ? now : 0, std::memory_order_relaxed);
+    }
     for (int side = 0; side < 2; ++side) {
         const float* at = in.pose.hand[side];
         switch (out.event[side]) {
@@ -4290,6 +4295,14 @@ void SetReinPose(const reins::Pose& pose) {
     std::lock_guard lock(g_reinMutex);
     g_reinPose = pose;
     g_reinPoseTick = GetTickCount64();
+}
+
+bool ReinHeld(int hand) {
+    if (hand < 0 || hand > 1) {
+        return false;
+    }
+    const uint64_t tick = g_reinHeldTick[hand].load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
 }
 
 void SetRide(bool riding, float speed) {

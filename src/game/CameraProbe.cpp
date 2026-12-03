@@ -76,6 +76,7 @@
 #include "game/FakeAttack.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
+#include "game/ReinAnchor.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
@@ -575,6 +576,14 @@ horsesword::Plan g_airPlan = horsesword::DefaultAir();      // the same
 // cm from each hand to where its grip takes the scabbard (left) or the hilt (right), -1 none,
 // for the reins (Reins.h Pose::other). Written by DriveDraw.
 std::atomic<float> g_swordReach[2] = {-1.0f, -1.0f};
+// His hands on the reins (ReinAnchor.h): on unless no_rein_anchors.txt. The horse's pose
+// (NoteReinEnds) gives where the reins' ends are in his model space, and where its joint 8,
+// his seat, is in the world, to compare with his root.
+std::atomic<bool> g_reinAnchors{false};
+std::mutex g_reinEndsMutex;
+float g_reinEnds[2][3] = {};  // under g_reinEndsMutex, as the rest
+float g_reinSeat[3] = {};
+uint64_t g_reinEndsTick = 0;  // 0: never
 
 // Reads a switch file that may name the buttons that draw the sword (HorseSword.h).
 void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::Plan& fallback,
@@ -2612,6 +2621,7 @@ struct LateArm {
     nativearms::HandTarget real{};    // the player's
     nativearms::HandTarget target{};  // and where the drawn one starts from
     float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
+    float rein = 0.0f;     // how far the hand is on the reins (ReinAnchor.h), 0 to 1
 };
 
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
@@ -2652,9 +2662,143 @@ void MeasureReins(const float world[16], const float* joints, const float grips[
     xr::SetReinPose(pose);
 }
 
+// His hands on the reins (ReinAnchor.h): each one's grip on them, and how far the hand is
+// there, 0 to 1.
+struct ReinHands {
+    nativearms::HandTarget grip[2]{};
+    float weight[2] = {0.0f, 0.0f};
+};
+
+const char* HandName(int side) {
+    return side == 0 ? "left" : "right";
+}
+
+// For each grip that holds the reins (reins.txt, xr::ReinHeld): where its hand holds them,
+// from the reins' ends on the drawn horse (NoteReinEnds) and the game's own hands (`game`,
+// before any edit), and how far it is there. `world` is his root, and `grips` are the
+// controllers' grips in his model space.
+ReinHands HoldReins(const float world[16], const nativesword::Before& game,
+                    const float grips[2][3], const bool valid[2]) {
+    static std::mutex mutex;
+    static reinanchor::Hold holds[2];
+    static reinanchor::Source used[2] = {reinanchor::Source::None, reinanchor::Source::None};
+    static LARGE_INTEGER last{};
+    static uint64_t logged[2] = {0, 0};
+    static uint64_t measured = 0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart != 0
+                         ? static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart))
+                         : 0.0f;
+    last = time;
+    const uint64_t now = GetTickCount64();
+    const bool riding = HeroRiding() == 1;
+    const bool on = g_reinAnchors.load(std::memory_order_relaxed) && riding;
+    // From the horse while it is read, or where they were in the recording.
+    float ends[2][3]{};
+    float seat[3] = {NAN, NAN, NAN};
+    bool fromHorse = false;
+    {
+        std::lock_guard horse(g_reinEndsMutex);
+        fromHorse = g_reinEndsTick != 0 && now - g_reinEndsTick <= 200;
+        std::memcpy(ends, fromHorse ? g_reinEnds : reinanchor::kRecorded, sizeof(ends));
+        if (fromHorse) {
+            std::memcpy(seat, g_reinSeat, sizeof(seat));
+        }
+    }
+    const char* where = fromHorse ? "on the horse" : "as recorded (the horse is not read)";
+    ReinHands out;
+    float gaps[2] = {-1.0f, -1.0f};
+    for (int side = 0; side < 2; ++side) {
+        const float unknown[3] = {NAN, NAN, NAN};
+        reinanchor::Hold& hold = holds[side];
+        const reinanchor::Event event =
+            hold.Update(on && xr::ReinHeld(side), valid[side] ? grips[side] : unknown, dt);
+        const float* own = game.valid ? game.hands[side] : nullptr;
+        reinanchor::Source source = reinanchor::Source::None;
+        if (hold.held() || hold.weight() > 0.0f) {
+            source = reinanchor::OnRein(side, ends[side], own, &out.grip[side], &gaps[side],
+                                        used[side]);
+            out.weight[side] = source != reinanchor::Source::None ? hold.weight() : 0.0f;
+        } else if (own && on) {
+            nativearms::HandTarget hand{};
+            reinanchor::OnRein(side, ends[side], own, &hand, &gaps[side]);  // for the log
+        }
+        used[side] = source;
+        const float* end = ends[side];
+        switch (event) {
+            case reinanchor::Event::Took:
+                Log("reins: the %s hand TAKES the rein (%s; the game's fist %.1f cm from the "
+                    "rein's end, which is at %.0f %.0f %.0f from his root, %s)",
+                    HandName(side), reinanchor::SourceName(source), gaps[side], end[0], end[1],
+                    end[2], where);
+                logged[side] = now;
+                break;
+            case reinanchor::Event::Away:
+                Log("reins: the %s hand LETS GO of the rein: the controller is %.0f cm past what "
+                    "the steering uses (the grip still holds the reins)",
+                    HandName(side), hold.beyond());
+                break;
+            case reinanchor::Event::Back:
+                Log("reins: the %s hand takes the rein AGAIN (the controller %.0f cm past the "
+                    "steering's travel)",
+                    HandName(side), hold.beyond());
+                break;
+            case reinanchor::Event::LetGo:
+                Log("reins: the %s hand lets go of the rein (the grip let go%s)", HandName(side),
+                    riding ? "" : ", or he is off the horse");
+                break;
+            case reinanchor::Event::None:
+                if (hold.held() && now - logged[side] >= 1000) {
+                    logged[side] = now;
+                    Log("reins: the %s hand %s the rein (%s, %.0f%% there; the game's fist %.1f "
+                        "cm from its end %s; the controller %.0f cm past the steering's travel)",
+                        HandName(side), hold.on() ? "holds" : "is off",
+                        reinanchor::SourceName(source), out.weight[side] * 100.0f, gaps[side],
+                        where, hold.beyond());
+                }
+                break;
+        }
+    }
+    // Every 2 s on the horse: the game's own hands against the reins' ends, to measure its
+    // grip as the hilt's was (HiltAnchor.h), and his root against the horse's joint 8, which
+    // he sat on in the recording.
+    if (on && game.valid && now - measured >= 2000) {
+        measured = now;
+        float wrist[2][3]{}, fingers[2][3]{}, thumb[2][3]{};
+        for (int side = 0; side < 2; ++side) {
+            nativearms::HandTarget hand{};
+            if (reinanchor::FromJoint(side, game.hands[side], &hand)) {
+                for (int k = 0; k < 3; ++k) {
+                    wrist[side][k] = hand.wrist[k] - ends[side][k];
+                    fingers[side][k] = hand.fingers[k];
+                    thumb[side][k] = hand.thumb[k];
+                }
+            }
+        }
+        const float seatGap = std::hypot(world[12] - seat[0], world[13] - seat[1],
+                                         world[14] - seat[2]);
+        Log("reins: riding; the ends %s at %.1f %.1f %.1f and %.1f %.1f %.1f from his root (%.1f "
+            "cm from the horse's seat); the game's fists %.1f and %.1f cm from them, its wrists "
+            "%.1f %.1f %.1f and %.1f %.1f %.1f from them, fingers %.2f %.2f %.2f and %.2f %.2f "
+            "%.2f, thumbs %.2f %.2f %.2f and %.2f %.2f %.2f",
+            where, ends[0][0], ends[0][1], ends[0][2], ends[1][0], ends[1][1], ends[1][2],
+            fromHorse ? seatGap : -1.0f, gaps[0], gaps[1], wrist[0][0], wrist[0][1],
+            wrist[0][2], wrist[1][0], wrist[1][1], wrist[1][2], fingers[0][0], fingers[0][1],
+            fingers[0][2], fingers[1][0], fingers[1][1], fingers[1][2], thumb[0][0],
+            thumb[0][1], thumb[0][2], thumb[1][0], thumb[1][1], thumb[1][2]);
+    }
+    return out;
+}
+
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
+// `before` is his own pose, before any edit (for his hands on the reins).
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
-                                          const HandFrame& frame, float scabbard[16],
+                                          const HandFrame& frame,
+                                          const nativesword::Before& before, float scabbard[16],
                                           LateArm* late) {
     float world[16]{};  // Jin's root: rows forward, left, up, position
     if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
@@ -2760,6 +2904,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] &&
                   (draw.state == nativedraw::State::Held ||
                    g_leftShare.load(std::memory_order_relaxed) > 0.0f);
+    // A grip that holds the reins holds nothing else (Reins.h), so its hand goes to them.
+    const ReinHands rein = HoldReins(world, before, gripsAt, frame.valid);
+    late->rein = rein.weight[0];
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -2775,6 +2922,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 grip.thumb[k] = -hand[8 + k];
             }
             hilt::Glide(grip, draw.leftShare, &target);
+        }
+        if (rein.weight[side] > 0.0f) {
+            hilt::Glide(rein.grip[side], rein.weight[side], &target);
         }
         if (side == 0 && late->waits) {
             late->seen = true;
@@ -2851,12 +3001,16 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                                                     : nullptr;
             swordBuzz = TouchSword(world, held, why, &target);
         }
-        // Only the drawn hand stops. The sword has used the player's own above.
-        const float selfBuzz =
-            StopAtSelf(side, joints, control,
-                       side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight, &target);
+        // Only the drawn hand stops. The sword has used the player's own above. A hand on
+        // the reins stays on them.
+        const float selfBuzz = StopAtSelf(
+            side, joints, control,
+            std::fmax(side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight,
+                      rein.weight[side]),
+            &target);
         const float buzz = TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
-                                   !(side == 1 && (anchored || draw.weight > 0.0f)), &target);
+                                   !(side == 1 && (anchored || draw.weight > 0.0f)) &&
+                                   !(rein.weight[side] > 0.0f), &target);
         FeelTouch(side, selfBuzz, std::fmax(buzz, swordBuzz));
         posed[side] = PoseOneArm(joints, count, side, control, torso, target, &error[side],
                                  &lift[side])
@@ -3109,6 +3263,38 @@ bool MoveHorseSafely(float* joints, uint32_t count, float x, float y) {
     }
 }
 
+bool ReinEndsSafely(const float* joints, uint32_t count, float ends[2][3], float seat[16]) {
+    __try {
+        if (!reinanchor::Ends(joints, count, ends)) {
+            return false;
+        }
+        std::memcpy(seat, joints + reinanchor::kRider * 16, 16 * sizeof(float));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Where the reins' ends are on the drawn horse, in his model space, for his hands on them
+// (ReinAnchor.h). After FaceHorse, which turns the drawn horse and him with it.
+void NoteReinEnds(uintptr_t job, uintptr_t joints, uint32_t count) {
+    if (!g_reinAnchors.load(std::memory_order_relaxed) || HeroRiding() != 1) {
+        return;
+    }
+    float ends[2][3]{}, seat[16]{}, world[16]{};  // world: the horse's root
+    if (!ReinEndsSafely(reinterpret_cast<const float*>(joints), count, ends, seat) ||
+        !ReadFloats(job, world, 16)) {
+        return;
+    }
+    std::lock_guard lock(g_reinEndsMutex);
+    std::memcpy(g_reinEnds, ends, sizeof(ends));
+    for (int k = 0; k < 3; ++k) {
+        g_reinSeat[k] = world[12 + k] + seat[12] * world[k] + seat[13] * world[4 + k] +
+                        seat[14] * world[8 + k];
+    }
+    g_reinEndsTick = GetTickCount64();
+}
+
 // Keeps the drawn horse facing the way it did while it backs up, and on a straight line
 // (see NativeHorse.h).
 // Only its drawn pose changes.
@@ -3259,6 +3445,7 @@ void OnHorsePoseDone(uintptr_t job, uintptr_t output, uintptr_t joints) {
     const bool wanted = HorseHoldWanted();
     if (!ReuseLeftPose(g_heldHorse, job, output, joints, count, wanted)) {
         FaceHorse(job, joints, count);
+        NoteReinEnds(job, joints, count);  // the reins' ends, for his hands on them
         KeepLeftPose(g_heldHorse, job, output, joints, count, wanted);
     }
 }
@@ -3763,10 +3950,12 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         } else {
             known = false;
         }
-        const float selfBuzz = StopAtSelf(0, joints, late.control,
-                                          std::fmax(hold.weight(), draw.leftShare), &target);
-        const float buzz =
-            TouchHand(0, late.world, late.control >= 1.0f && !known, &target);
+        // A hand on the reins (late.rein) stays on them, as one on the hilt does.
+        const float selfBuzz = StopAtSelf(
+            0, joints, late.control,
+            std::fmax(std::fmax(hold.weight(), draw.leftShare), late.rein), &target);
+        const float buzz = TouchHand(
+            0, late.world, late.control >= 1.0f && !known && !(late.rein > 0.0f), &target);
         FeelTouch(0, selfBuzz, buzz);
         float error = 0.0f, lift = 0.0f;
         PoseOneArm(joints, count, 0, late.control, late.torso, target, &error, &lift);
@@ -4322,7 +4511,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     LateArm late;
     if (g_jinArms.load(std::memory_order_relaxed)) {
         PinScabbard(joints);
-        draw = PoseJinArms(job, joints, count, frame, scabbard, &late);
+        draw = PoseJinArms(job, joints, count, frame, props, scabbard, &late);
         // While the game has his arms (climbing or rolling), no button may draw it, and
         // it stays where it was: in the scabbard unless the player drew it.
         const int drawn = draw.state == nativedraw::State::Unknown &&
@@ -9648,6 +9837,13 @@ void ControlThread() {
                              INVALID_FILE_ATTRIBUTES;
         if (g_anchors.exchange(anchors) != anchors) {
             Log("anchor: the hilt %s", anchors ? "ON" : "off");
+        }
+        // no_rein_anchors.txt leaves his hands with the controllers on the reins.
+        const bool reinAnchors = GetFileAttributesW((g_dir + L"no_rein_anchors.txt").c_str()) ==
+                                 INVALID_FILE_ATTRIBUTES;
+        if (g_reinAnchors.exchange(reinAnchors) != reinAnchors) {
+            Log("reins: his hands on the reins %s", reinAnchors ? "ON (when reins.txt holds them)"
+                                                               : "off (no_rein_anchors.txt)");
         }
         // open_hand.txt opens his empty hands.
         const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=

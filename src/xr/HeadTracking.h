@@ -134,6 +134,10 @@ void SetRideSteer(float horse, float view, bool byStick);
 // counts for 0.3 s.
 void SetReinPose(const reins::Pose& pose);
 
+// True while that grip (0 left, 1 right) holds the reins, for his hand on them
+// (ReinAnchor.h). False if that is old.
+bool ReinHeld(int hand);
+
 // How the left stick holds and turns the horse's heading (ride_steer.txt, RideSteer.h).
 void SetSteerTuning(const SteerTuning& tuning);
 
