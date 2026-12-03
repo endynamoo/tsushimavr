@@ -189,6 +189,8 @@ uint64_t g_gadgetReachTick = 0;
 std::atomic<uint64_t> g_gadgetPressTick{0};
 std::atomic<int> g_gadgetPressItem{static_cast<int>(torsogadgets::Item::None)};
 GadgetThrow g_gadgetThrow;  // under g_gadgetMutex
+std::atomic<int> g_gadgetHeld[2] = {static_cast<int>(torsogadgets::Item::None),
+                                    static_cast<int>(torsogadgets::Item::None)};
 bool TrainingMode();
 bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
@@ -1011,6 +1013,8 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         }
         g_gadgetGrip[0].store(false, std::memory_order_relaxed);
         g_gadgetGrip[1].store(false, std::memory_order_relaxed);
+        g_gadgetHeld[0].store(static_cast<int>(tg::Item::None), std::memory_order_relaxed);
+        g_gadgetHeld[1].store(static_cast<int>(tg::Item::None), std::memory_order_relaxed);
         wasOn = false;
         return;
     }
@@ -1045,6 +1049,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     const tg::Output out = machine.Update(config, in);
     for (int side = 0; side < 2; ++side) {
         g_gadgetGrip[side].store(grips[side] && machine.taken(side), std::memory_order_relaxed);
+        g_gadgetHeld[side].store(static_cast<int>(machine.held(side)), std::memory_order_relaxed);
     }
     // A throw waits for its tool: ask the game for it (its saved choice; the game makes it
     // his tool on its next frame), once on the first update and again if it changes.
@@ -1125,7 +1130,13 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::Event::Near:
                 Log("gadgets: %s near the %s (%.0f cm from its place %s)", grip,
                     tg::Noun(hand.item), hand.distance, where);
-                PulseHand(side, 0.15f, 12000000);
+                PulseHand(side, 0.35f, 25000000);  // 0.15 for 12 ms was not felt (bout 66)
+                break;
+            case tg::Event::Missed:
+                Log("gadgets: %s pressed %.0f cm from the %s (%s) and took nothing: %s "
+                    "(within %.0f takes)",
+                    grip, hand.distance, tg::Noun(hand.item), where, tg::MissName(hand.miss),
+                    config.reach);
                 break;
             case tg::Event::Took:
                 Log("gadgets: %s took the %s (%.0f cm from its place %s); the grip does not "
@@ -3184,6 +3195,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             const capture::RenderedView& shown = g_frames[stereo ? eye : 1].view;
             if (shown.vr) {
                 highlight::Draw(g_list, shown.scabbard);
+                highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
                 sparks::Draw(g_list, shown.sparks);
             }
         } else {
@@ -3810,6 +3822,13 @@ uint64_t GadgetPress(torsogadgets::Item* item) {
     const uint64_t tick = g_gadgetPressTick.load(std::memory_order_acquire);
     *item = static_cast<torsogadgets::Item>(g_gadgetPressItem.load(std::memory_order_relaxed));
     return tick;
+}
+
+torsogadgets::Item GadgetHeld(int hand) {
+    if (hand < 0 || hand > 1) {
+        return torsogadgets::Item::None;
+    }
+    return static_cast<torsogadgets::Item>(g_gadgetHeld[hand].load(std::memory_order_relaxed));
 }
 
 GadgetThrow LastGadgetThrow() {

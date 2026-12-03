@@ -225,7 +225,8 @@ inline const char* HealButtonName(HealButton button) {
 
 struct Config {
     bool on = false;
-    float reach = 12.0f;        // cm from the hand's grip to a place
+    float reach = 15.0f;        // cm from the hand's grip to a place (12 in bout 66: hands
+                                // hovered at 11 to 12 cm and nothing was taken)
     float throwSpeed = 1.2f;    // m/s the hand must move at to throw (at 1.8 nothing was
                                 // thrown on 2026-12-02: the fastest let-go was 1.8)
     float drinkSeconds = 0.5f;  // at the mouth
@@ -450,7 +451,30 @@ enum class Event {
     Drank,      // held there long enough: the heal is pressed (or too soon after the last)
     Thrown,     // let go fast: its tool selected, then RB pressed for the game's throw
     PutBack,    // let go slowly, or a gourd already drunk
+    Missed,     // the grip pressed near a place (within twice the reach) took nothing
 };
+
+// Why a press near a place took nothing (with Event::Missed).
+enum class Miss {
+    None,
+    Far,        // out of reach (HandOutput::distance says how far)
+    Sword,      // the hand holds the scabbard or the handle, or is in the sword's reach
+    Bow,        // the bow is held: both grips are its own
+    BowPlace,   // the hand is in reach of the bow on his back (left) or the quiver (right)
+    Holding,    // the hand already holds something, or its grip took one
+};
+
+inline const char* MissName(Miss miss) {
+    switch (miss) {
+        case Miss::None: return "none";
+        case Miss::Far: return "out of reach";
+        case Miss::Sword: return "the sword has that hand";
+        case Miss::Bow: return "the bow is held";
+        case Miss::BowPlace: return "the hand is at the bow or the quiver, which come first";
+        case Miss::Holding: return "the hand already holds one";
+    }
+    return "?";
+}
 
 inline const char* EventName(Event event) {
     switch (event) {
@@ -463,6 +487,7 @@ inline const char* EventName(Event event) {
         case Event::Drank: return "drank";
         case Event::Thrown: return "thrown";
         case Event::PutBack: return "put back";
+        case Event::Missed: return "missed";
     }
     return "?";
 }
@@ -500,7 +525,53 @@ struct HandOutput {
     float drink = 0.0f;       // 0 to 1, how far through the drink
     bool pressed = false;     // with Drank: the heal was pressed (false: too soon)
     uint64_t sinceHeal = 0;   // with Drank: ms since the last heal press
+    Miss miss = Miss::None;   // with Missed: why
 };
+
+// The marker to show (MarkerFor): a built place a free hand is near, or what a hand holds.
+struct Marker {
+    Item item = Item::None;   // None: nothing to show
+    int side = -1;            // the hand it is for
+    bool held = false;        // in that hand (show it at the hand), not at its place
+    float strength = 0.0f;    // 1 in reach, less on the way to it
+};
+
+// A free hand within `show` cm of a built place shows that place (the nearest of all):
+// strong in reach, faint on the way. A hand that holds a thing shows it in that hand,
+// which comes first.
+inline Marker MarkerFor(const Reaches& reach, const Item held[2], float reachCm, float show) {
+    Marker marker;
+    for (int side = 0; side < 2; ++side) {
+        if (held[side] != Item::None) {
+            marker.item = held[side];
+            marker.side = side;
+            marker.held = true;
+            marker.strength = 0.8f;
+            return marker;
+        }
+    }
+    if (!reach.known) {
+        return marker;
+    }
+    float best = -1.0f;
+    for (int side = 0; side < 2; ++side) {
+        if (reach.busy[side]) {
+            continue;
+        }
+        for (int i = 0; i < kItems; ++i) {
+            const float d = reach.distance[side][i];
+            if (kPlaces[i].built && d >= 0.0f && d <= show && (best < 0.0f || d < best)) {
+                best = d;
+                marker.item = kPlaces[i].item;
+                marker.side = side;
+            }
+        }
+    }
+    if (marker.item != Item::None) {
+        marker.strength = best <= reachCm ? 1.0f : 0.35f;
+    }
+    return marker;
+}
 
 // How a throw's RB came to be pressed, in the update it went down.
 enum class Press {
@@ -616,6 +687,33 @@ private:
         was_[side] = grip;
         const bool busy = in.bowHeld || in.reach.busy[side] || in.bowPlace[side];
 
+        if (pressed) {
+            // A press near a place (twice the reach) that takes nothing: why, for the log.
+            float nearCm = -1.0f;
+            Config wide = config;
+            wide.reach = 2.0f * config.reach;
+            const Item nearItem = Nearest(wide, in.reach, side, &nearCm);
+            float cm = -1.0f;
+            const Item inReach = Nearest(config, in.reach, side, &cm);
+            Miss miss = Miss::None;
+            if (held_[side] != Item::None || taken_[side]) {
+                miss = Miss::Holding;
+            } else if (in.bowHeld) {
+                miss = Miss::Bow;
+            } else if (in.reach.busy[side]) {
+                miss = Miss::Sword;
+            } else if (in.bowPlace[side]) {
+                miss = Miss::BowPlace;
+            } else if (inReach == Item::None) {
+                miss = Miss::Far;
+            }
+            if (nearItem != Item::None && miss != Miss::None) {
+                out->event = Event::Missed;
+                out->item = nearItem;
+                out->distance = nearCm;
+                out->miss = miss;
+            }
+        }
         if (pressed && held_[side] == Item::None && !taken_[side] && !busy) {
             float cm = -1.0f;
             const Item item = Nearest(config, in.reach, side, &cm);

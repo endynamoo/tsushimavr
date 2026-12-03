@@ -298,3 +298,20 @@ Found statically (RE-NOTES.md "The ghost tools"); not seen in the game yet.
    one. Say which buttons it took; the `gadget probe: craft item ...` and `gadget probe: an
    ammo launched ...` lines show what it spent and what launched it.
 7. A slow let-go of a bomb: `put back`, nothing thrown.
+
+### After bout 66 (2026-12-03)
+
+The owner could not see or take anything: the log has 139 "near" lines (hands 4 to 12 cm
+from the sticky bomb and the kunai) and not one take, and nothing says why. Now:
+
+- **A marker.** A free hand within 30 cm of a built place shows that place as a short
+  upright orange bar (8 cm, the scabbard highlight's look, drawn over the image): faint on
+  the way, bright in reach. A hand holding a thing shows the bar at that hand. Log:
+  `gadgets: marker shown on the sticky bomb (in the chest pouch, right, high)`.
+- **A firmer tick** on coming within reach (0.35 for 25 ms; was 0.15 for 12 ms).
+- **Reach 15 cm** (was 12; hands hovered at 11 to 12).
+- **Why a press took nothing**: a grip pressed within twice the reach of a place that takes
+  nothing logs `gadgets: RG pressed N cm from the sticky bomb (...) and took nothing: <out of
+  reach / the sword has that hand / the bow is held / the hand is at the bow or the quiver,
+  which come first>`.
+- The tool selection needs no HUD: the log says which tool the game had and took.

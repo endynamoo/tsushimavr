@@ -24,6 +24,7 @@ struct RenderedView {
     uint64_t pair = 0;    // stereo pair number, 0 = mono
     int eye = 0;          // 0 left, 1 right; only meaningful when pair != 0
     glow::Glow scabbard;  // its highlight, where it is in this image
+    glow::Glow gadget;    // the torso gadget a hand is near or holds (torso_gadgets.txt)
     sparks::Shown sparks;  // of the last block, where they are in this image
 };
 

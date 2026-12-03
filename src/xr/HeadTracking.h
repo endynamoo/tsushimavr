@@ -82,6 +82,8 @@ struct GadgetThrow {
     float speed = 0.0f;
 };
 GadgetThrow LastGadgetThrow();
+// What that hand holds (TorsoGadgets.h), for the marker drawn on it.
+torsogadgets::Item GadgetHeld(int hand);
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);

@@ -243,7 +243,7 @@ void TestConfig() {
     Check("config: off without the file", !config.on);
     config = tg::Parse(true, none, 0);
     Check("config: on with the file", config.on);
-    Check("config: defaults", config.reach == 12.0f && config.throwSpeed == 1.2f &&
+    Check("config: defaults", config.reach == 15.0f && config.throwSpeed == 1.2f &&
                                   config.drinkSeconds == 0.5f &&
                                   config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f &&
                                   config.aim && config.keepDegrees == 12.0f &&
@@ -256,7 +256,7 @@ void TestConfig() {
     const float wrong[7] = {200.0f, 0.0f, -1.0f, 7.0f, 1.0f, 2.0f, 60.0f};
     config = tg::Parse(true, wrong, 7);
     Check("config: out of range keeps the defaults",
-          config.reach == 12.0f && config.throwSpeed == 1.2f && config.drinkSeconds == 0.5f &&
+          config.reach == 15.0f && config.throwSpeed == 1.2f && config.drinkSeconds == 0.5f &&
               config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f && config.aim &&
               config.keepDegrees == 12.0f);
     const float aim[7] = {12.0f, 1.2f, 0.5f, 0.0f, 14.0f, 0.0f, 0.0f};
@@ -501,7 +501,8 @@ void TestWhoComesFirst() {
     Check("first: no tick in the sword's reach", player.Count(1, Event::Near) == 0);
     player.grip[1] = true;
     player.Step();
-    Check("first: the sword's", player.last.hand[1].event == Event::None &&
+    Check("first: the sword's", player.last.hand[1].event == Event::Missed &&
+                                    player.last.hand[1].miss == tg::Miss::Sword &&
                                     !player.last.hand[1].take);
     player.grip[1] = false;
     player.busy[1] = false;
@@ -547,7 +548,7 @@ void TestWhoComesFirst() {
     player.Step();
 
     // Out of reach: the grip is the game's.
-    player.At(1, Item::Kunai, 13.0f);
+    player.At(1, Item::Kunai, 16.0f);
     player.grip[1] = true;
     player.Step();
     Check("first: out of reach", !player.last.hand[1].take);
@@ -756,6 +757,89 @@ void TestSlowThrow() {
                                                   player.last.hand[1].speed > 1.2f);
 }
 
+void TestMissed() {
+    // Pressed 20 cm from the sticky bomb (reach 15): missed, out of reach, with how far.
+    Player player;
+    player.At(1, Item::Sticky, 20.0f);
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("missed: far", player.last.hand[1].event == Event::Missed &&
+                             player.last.hand[1].miss == tg::Miss::Far &&
+                             player.last.hand[1].item == Item::Sticky &&
+                             Near(player.last.hand[1].distance, 20.0f, 0.01f));
+    Check("missed: the grip is the game's", !player.last.hand[1].take);
+    player.grip[1] = false;
+    player.Step();
+    // In reach but at the quiver: the bow's place comes first.
+    player.At(1, Item::Sticky, 5.0f);
+    player.bowPlace[1] = true;
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("missed: the quiver", player.last.hand[1].event == Event::Missed &&
+                                    player.last.hand[1].miss == tg::Miss::BowPlace);
+    player.grip[1] = false;
+    player.bowPlace[1] = false;
+    player.Step();
+    // The sword's hand.
+    player.busy[1] = true;
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("missed: the sword", player.last.hand[1].event == Event::Missed &&
+                                   player.last.hand[1].miss == tg::Miss::Sword);
+    player.grip[1] = false;
+    player.busy[1] = false;
+    player.Step();
+    // Far from every place (more than twice the reach): no line at all.
+    player.Away(1);
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("missed: nothing near, nothing said", player.last.hand[1].event == Event::None);
+    player.grip[1] = false;
+    player.Step();
+    // In reach and free: taken, not missed.
+    player.At(1, Item::Smoke, 14.0f);
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("missed: 14 cm is taken now", player.last.hand[1].event == Event::Took &&
+                                            player.last.hand[1].held == Item::Smoke);
+    player.grip[1] = false;
+    player.Step();
+}
+
+void TestMarker() {
+    tg::Reaches reach;
+    reach.known = true;
+    tg::Unknown(&reach);
+    const Item none[2] = {Item::None, Item::None};
+    tg::Marker m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
+    Check("marker: nothing near", m.item == Item::None && m.strength == 0.0f);
+    reach.distance[1][Index(Item::Sticky)] = 25.0f;
+    m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
+    Check("marker: faint on the way", m.item == Item::Sticky && m.side == 1 && !m.held &&
+                                          m.strength > 0.0f && m.strength < 0.5f);
+    reach.distance[0][Index(Item::Kunai)] = 10.0f;
+    m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
+    Check("marker: the nearest, strong in reach", m.item == Item::Kunai && m.side == 0 &&
+                                                      m.strength == 1.0f);
+    reach.distance[0][Index(Item::Powder)] = 2.0f;
+    m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
+    Check("marker: not for a place not built", m.item == Item::Kunai);
+    reach.busy[0] = true;
+    m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
+    Check("marker: not for the sword's hand", m.item == Item::Sticky && m.side == 1);
+    const Item held[2] = {Item::None, Item::Smoke};
+    m = tg::MarkerFor(reach, held, 15.0f, 30.0f);
+    Check("marker: what a hand holds first", m.item == Item::Smoke && m.side == 1 && m.held);
+    reach.known = false;
+    m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
+    Check("marker: not known, nothing", m.item == Item::None);
+}
+
 }  // namespace
 
 int main() {
@@ -769,6 +853,8 @@ int main() {
     TestSelect();
     TestAim();
     TestSlowThrow();
+    TestMissed();
+    TestMarker();
     std::printf("torso_gadgets_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -2549,7 +2549,7 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
-                    const nativedraw::SwordDraw::Output& draw);
+                    const nativedraw::SwordDraw::Output& draw, const float world[16]);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -2676,8 +2676,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         float eye[3];  // the view, in his model space
         toModel(frame.eyeFromRoot, eye);
         MeasureBowReach(world, wrists, frame.valid, eye, draw);  // vr_bow.txt, the grips
-        MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye,
-                       draw);  // torso_gadgets.txt
+        MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
+                       world);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
     }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
@@ -5429,10 +5429,47 @@ void ProbeGadgets() {
 // `torso` the chest's axes, `grips` the controllers' grips and `leftHand` the left hand as
 // drawn (X along the fingers), `eye` the view. Also, after a press the gadgets made: what
 // it did (Jin's health after a heal; the kunai counts and his things after a throw).
+// The marker of the torso gadgets (TorsoGadgets.h MarkerFor), in the world, for the
+// camera to place in each image (as the scabbard's highlight).
+std::mutex g_gadgetGlowMutex;
+glow::Line g_gadgetGlow;
+uint64_t g_gadgetGlowTick = 0;
+
+// Shows the place a free hand is near, or the thing a hand holds, as a short upright
+// glowing bar (8 cm) drawn over the image. `point` is in Jin's model space, `world` his
+// root (rows forward, left, up, position).
+void ShowGadgetMarker(bool on, const float point[3], const float world[16], float strength) {
+    static glow::Fade fade;
+    static uint64_t last = 0;
+    static float at[3] = {};
+    const uint64_t now = GetTickCount64();
+    const float dt = last ? static_cast<float>(now - last) / 1000.0f : 0.0f;
+    last = now;
+    if (on) {
+        std::memcpy(at, point, sizeof(at));
+    }
+    glow::Line line;
+    line.strength = fade.Update(on, dt) * std::fmax(strength, on ? strength : 0.6f);
+    if (line.strength > 0.0f) {
+        for (int i = 0; i < glow::kPoints; ++i) {
+            const float m[3] = {at[0], at[1],
+                                at[2] + 4.0f - 8.0f * static_cast<float>(i) /
+                                                   static_cast<float>(glow::kPoints - 1)};
+            for (int k = 0; k < 3; ++k) {
+                line.point[i][k] = world[12 + k] + m[0] * world[k] + m[1] * world[4 + k] +
+                                   m[2] * world[8 + k];
+            }
+        }
+    }
+    std::lock_guard lock(g_gadgetGlowMutex);
+    g_gadgetGlow = line;
+    g_gadgetGlowTick = now;
+}
+
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
-                    const nativedraw::SwordDraw::Output& draw) {
+                    const nativedraw::SwordDraw::Output& draw, const float world[16]) {
     namespace tg = torsogadgets;
     const tg::Config config = xr::GadgetConfig();
     static std::mutex mutex;
@@ -5442,6 +5479,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     FollowGadgetFlight(GetTickCount64());
     if (!config.on) {
         placesLogged = false;
+        ShowGadgetMarker(false, eye, world, 0.0f);
         return;
     }
     tg::Body body;
@@ -5479,6 +5517,33 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         }
     }
     xr::SetGadgetReach(reach);
+    {
+        // Where they are: the place a free hand comes near (30 cm), or what a hand holds.
+        const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
+        const tg::Marker marker = tg::MarkerFor(reach, held, config.reach, 30.0f);
+        static tg::Item shown = tg::Item::None;
+        bool on = false;
+        float point[3]{};
+        if (marker.item != tg::Item::None) {
+            const int index = static_cast<int>(marker.item);
+            if (marker.held && valid[marker.side]) {
+                std::memcpy(point, grips[marker.side], sizeof(point));
+                on = true;
+            } else if (!marker.held && placed[index]) {
+                std::memcpy(point, places[index], sizeof(point));
+                on = true;
+            }
+        }
+        const tg::Item now = on ? marker.item : tg::Item::None;
+        if (now != shown) {
+            if (now != tg::Item::None) {
+                Log("gadgets: marker shown on the %s (%s)", tg::Noun(now),
+                    marker.held ? "in the hand" : tg::kPlaces[static_cast<int>(now)].where);
+            }
+            shown = now;
+        }
+        ShowGadgetMarker(on, point, world, marker.strength);
+    }
 
     const uint64_t now = GetTickCount64();
     const int gourd = static_cast<int>(tg::Item::Gourd);
@@ -6699,6 +6764,14 @@ void OnSetPose(SafetyHookContext& ctx) {
                 }
             }
             glow::Project(line, t_pose, tangents[0], tangents[1], &rendered.scabbard);
+            glow::Line gadget;
+            {
+                std::lock_guard lock(g_gadgetGlowMutex);
+                if (g_gadgetGlowTick != 0 && now - g_gadgetGlowTick <= 100) {
+                    gadget = g_gadgetGlow;
+                }
+            }
+            glow::Project(gadget, t_pose, tangents[0], tangents[1], &rendered.gadget);
 
             blockhit::Met met;
             float age = 0.0f;
