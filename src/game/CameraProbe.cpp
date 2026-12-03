@@ -1925,6 +1925,24 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
+        // On his death, now and then it turns point-down as it falls, so that it stands in
+        // the ground where it can, easier to find (the owner, 2026-12-03: 1 in 3).
+        if (ok && katana.point && realhit::JinIsDead()) {
+            static uint32_t seed = static_cast<uint32_t>(GetTickCount64()) | 1u;
+            seed = seed * 1664525u + 1013904223u;
+            const float roll = static_cast<float>(seed >> 8) / 16777216.0f;
+            if (roll < nativedrop::kDeathPointDownChance) {
+                const float leanX = (static_cast<float>((seed >> 4) & 0xFF) / 255.0f - 0.5f) * 0.3f;
+                const float leanY = (static_cast<float>((seed >> 12) & 0xFF) / 255.0f - 0.5f) * 0.3f;
+                fallen.PointDown(0.25f, leanX, leanY);
+                Log("drop: on his death the sword turns point-down as it falls (%.2f < %.2f; "
+                    "leaning %.2f %.2f): it stands in the ground where it can",
+                    roll, nativedrop::kDeathPointDownChance, leanX, leanY);
+            } else {
+                Log("drop: on his death it falls as it is (%.2f, point-down below %.2f)", roll,
+                    nativedrop::kDeathPointDownChance);
+            }
+        }
         blockhit::NoteSwordLeft("the sword left his hand (dropped)");
     }
     if (out.state != State::Dropped && out.state != State::Unknown && fallen.active()) {

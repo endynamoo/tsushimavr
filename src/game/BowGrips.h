@@ -149,6 +149,8 @@ struct Reaches {
     Reach quiver;    // the right wrist to the game's quiver, and to the quiver's spot
     bool swordOut = false;  // the sword is in his hand (drawn, held or on its way out)
     bool scabbardFirst = false;  // the left hand is in reach of the scabbard: that goes first
+    bool gourdFirst = false;     // the right hand is nearer the gourd than the quiver
+                                 // (torsogadgets::GourdFirst): the gourd goes first
 };
 
 // Why a grip took nothing.
@@ -160,6 +162,7 @@ enum class Refusal {
     ScabbardFirst,  // the left hand is at the scabbard (the sword's draw goes first)
     SwordOut,       // the sword is in his hand and bow_grips.txt's 8th number is 0
     SwordOutNear,   // the sword is out and the hand is not right at the bow
+    GourdFirst,     // the right hand is nearer the gourd on the belt than the quiver
 };
 
 inline const char* RefusalName(Refusal why) {
@@ -170,6 +173,7 @@ inline const char* RefusalName(Refusal why) {
         case Refusal::OutOfReach: return "out of reach";
         case Refusal::ScabbardFirst: return "the scabbard is in reach and goes first";
         case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
+        case Refusal::GourdFirst: return "the gourd is nearer and goes first";
         case Refusal::SwordOutNear:
             return "the sword is out: the left hand must be within 15 cm of the bow";
     }
@@ -186,6 +190,9 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
     }
     if (left && r.scabbardFirst) {
         return Refusal::ScabbardFirst;
+    }
+    if (!left && r.gourdFirst) {
+        return Refusal::GourdFirst;
     }
     if (!reach.in) {
         return Refusal::OutOfReach;

@@ -619,6 +619,28 @@ void SteerAndFeelBow(input::GamepadState* pad, const vrbow::Config& config,
 // holds LT for the game, the right grip takes an arrow from his quiver, nocks it at the
 // bow and draws (RT); letting go of the right grip shoots. `grips` are the player's own,
 // before the sword used them.
+// The right wrist's distance to the quiver: the nearer of the game's quiver and its spot, or
+// -1 when neither is known.
+float QuiverCm(const bowgrips::Reach& quiver) {
+    if (quiver.object >= 0.0f && quiver.spot >= 0.0f) {
+        return std::fmin(quiver.object, quiver.spot);
+    }
+    return quiver.object >= 0.0f ? quiver.object : quiver.spot;
+}
+
+// Whether the right hand is nearer the gourd on the belt than the quiver, so the quiver takes
+// nothing (torsogadgets::GourdFirst; the gadgets must be on and measured lately).
+bool RightHandGourdFirst(uint64_t now, const bowgrips::Reach& quiver) {
+    std::lock_guard lock(g_gadgetMutex);
+    if (!g_gadgetConfig.on || !g_gadgetReach.known || g_gadgetReachTick == 0 ||
+        now - g_gadgetReachTick > 200) {
+        return false;
+    }
+    return torsogadgets::GourdFirst(
+        g_gadgetReach.distance[1][static_cast<int>(torsogadgets::Item::Gourd)], QuiverCm(quiver),
+        g_gadgetConfig.reach);
+}
+
 void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const bool grips[2],
                   float stickX, float stickY, uint64_t now, bool reset) {
     static bowgrips::Grips machine;
@@ -641,6 +663,7 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             in.reach = g_bowReach;
         }
     }
+    in.reach.gourdFirst = RightHandGourdFirst(now, in.reach.quiver);
     in.grip[0] = grips[0];
     in.grip[1] = grips[1];
     float q[4];
@@ -1028,7 +1051,11 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         if (g_vrBowConfig.on && g_vrBowConfig.grips && g_bowReachTick != 0 &&
             now - g_bowReachTick <= 200) {
             in.bowPlace[0] = g_bowReach.bow.in;
-            in.bowPlace[1] = g_bowReach.quiver.in;
+            // The quiver comes first, unless the hand is nearer the gourd ("nearest wins").
+            in.bowPlace[1] = g_bowReach.quiver.in &&
+                             !(in.reach.known &&
+                               tg::GourdFirst(in.reach.distance[1][static_cast<int>(tg::Item::Gourd)],
+                                              QuiverCm(g_bowReach.quiver), config.reach));
         }
         // The bow has RT (PlayBow already set it on the pad): held or drawn with the grips,
         // up with LT with the triggers. Otherwise the pad's RT is still the player's own.

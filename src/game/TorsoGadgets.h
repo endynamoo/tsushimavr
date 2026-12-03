@@ -96,6 +96,20 @@ inline bool Throwable(Item item) {
     return item != Item::Gourd && item != Item::None;
 }
 
+// How near a hand must be to take a thing: the gourd a little further than the rest (bout
+// 97: the right grip 14 cm from it, on the belt by the quiver's spot, took an arrow instead).
+inline constexpr float kGourdExtraCm = 5.0f;
+struct Config;
+float ItemReach(const Config& config, Item item);
+
+// Whether the right hand at the belt is nearer the gourd than the quiver (cm, -1 not known):
+// then the gourd goes first, and the quiver takes nothing (the owner, 2026-12-03: "nearest
+// wins").
+inline bool GourdFirst(float gourdCm, float quiverCm, float reach) {
+    return gourdCm >= 0.0f && gourdCm <= reach + kGourdExtraCm &&
+           (!(quiverCm >= 0.0f) || gourdCm < quiverCm);
+}
+
 // Which hand takes a thing (0 left, 1 right). The gourd either: the hand that holds it heals
 // with its own trigger (the owner, 2026-12-03: "RG/RT or LG/LT"). The darts on the left
 // forearm only the right. The rest either.
@@ -293,6 +307,10 @@ struct Config {
                                 // its throw's, when that is more)
     uint64_t settleMs = 120;    // ms a hand stays within reach before its grip takes one
 };
+
+inline float ItemReach(const Config& config, Item item) {
+    return item == Item::Gourd ? config.reach + kGourdExtraCm : config.reach;
+}
 
 // torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <unused> <heal 0 up
 // / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
@@ -794,7 +812,7 @@ private:
         for (int i = 0; i < kItems; ++i) {
             const float d = reach.distance[side][i];
             if (kPlaces[i].built && (anyHand || HandTakes(kPlaces[i].item, side)) &&
-                d >= 0.0f && d <= config.reach && (*cm < 0.0f || d < *cm)) {
+                d >= 0.0f && d <= ItemReach(config, kPlaces[i].item) && (*cm < 0.0f || d < *cm)) {
                 best = kPlaces[i].item;
                 *cm = d;
             }

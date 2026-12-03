@@ -1067,10 +1067,21 @@ private:
         if (off > 30.0f || along > kClear + 8.0f || z[2] < kTurned - 0.15f) {
             armed_ = true;
         }
+        // Or once it has been in the hand a while (2026-12-03: drawn, then put back along the
+        // held scabbard 2 to 8 cm off, refused as "not away yet" for 7 s).
+        if (!armed_ && state_ == State::Held) {
+            if (heldAt_ == 0) {
+                heldAt_ = in.now ? in.now : 1;
+            } else if (in.now >= heldAt_ + kArmMs) {
+                armed_ = true;
+            }
+        }
         nearMouth_ = off <= 35.0f && along >= 30.0f && along <= kClear + 40.0f;
+        // Wider than before (20 cm off, 50 in): the same day's misses were 16 to 25 cm off
+        // and up to 56 cm in.
         miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
-                (off <= 20.0f ? 0 : kTooFarOff) |
-                (along >= kClear - 50.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
+                (off <= 24.0f ? 0 : kTooFarOff) |
+                (along >= kClear - 58.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
                 (z[2] >= kTurned ? 0 : kTooTurned);
         return miss_ == 0;
     }
@@ -1202,6 +1213,7 @@ private:
         place_ = slid ? 1.0f : 0.0f;
         state_ = State::Held;
         armed_ = false;
+        heldAt_ = 0;
         Let();
     }
 
@@ -1247,6 +1259,8 @@ private:
     float deepestAt_[3] = {};  // and where the right hand was, on the scabbard
     bool nearMouth_ = false;
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
+    uint64_t heldAt_ = 0;     // when Enters first saw it held since it was drawn (ms), or 0
+    static constexpr uint64_t kArmMs = 700;  // in the hand this long: it may go back
     int miss_ = 0;
     float lost_[2] = {};
     float at_[2][3] = {};
