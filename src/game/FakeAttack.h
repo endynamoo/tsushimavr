@@ -33,7 +33,10 @@ void SetProbe(bool on);
 void SetGuard(bool on);
 // With fake_guard.txt: 1 if `person`'s animation has the game's guard window open now (the tag
 // 0x25BD552CE3D14B that +0x86EC80 blocks a real X with), 0 if not, -1 if not known or off.
-int GuardWindow(uintptr_t person);
+// 2 if it is closed now but was seen open within kGuardMemoryMs (looked at each frame of a
+// fake attack); `sinceMs` gets how long ago it was last seen open (~0 if never).
+inline constexpr uint64_t kGuardMemoryMs = 300;
+int GuardWindow(uintptr_t person, uint64_t* sinceMs = nullptr);
 
 // On the game thread, when a VR swing starts: Jin attacks `foes` (up to kMostFoes) with his
 // ability `key` (a row of his katana's ability table), meeting them in `seconds`.

@@ -1154,15 +1154,60 @@ bool On() {
     return g_ready && g_on.load(std::memory_order_relaxed);
 }
 
-int GuardWindow(uintptr_t person) {
-    if (!person || !g_hasTagOk || !g_guardOn.load(std::memory_order_relaxed)) {
-        return -1;
-    }
+namespace {
+// When each person's guard window was last seen open (a short memory, so a window that closes
+// between the swing's start and the blade's contact still counts).
+struct OpenSeen {
+    uintptr_t person = 0;
+    uint64_t ms = 0;
+};
+OpenSeen g_openSeen[16];
+std::atomic<uint64_t> g_lastLookMs{0};
+
+int WindowNow(uintptr_t person) {
     __try {
         return reinterpret_cast<HasTagFn>(g_base + kHasTag.offset)(person, 0x10, kGuardWindowTag) ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
+}
+
+void SeenOpen(uintptr_t person, uint64_t now) {
+    OpenSeen* slot = &g_openSeen[0];
+    for (OpenSeen& o : g_openSeen) {
+        if (o.person == person) {
+            slot = &o;
+            break;
+        }
+        if (o.ms < slot->ms) {
+            slot = &o;
+        }
+    }
+    *slot = {person, now};
+}
+}  // namespace
+
+int GuardWindow(uintptr_t person, uint64_t* sinceMs) {
+    if (sinceMs) {
+        *sinceMs = ~0ull;
+    }
+    if (!person || !g_hasTagOk || !g_guardOn.load(std::memory_order_relaxed)) {
+        return -1;
+    }
+    const uint64_t now = GetTickCount64();
+    const int open = WindowNow(person);
+    if (open == 1) {
+        SeenOpen(person, now);
+    }
+    for (const OpenSeen& o : g_openSeen) {
+        if (o.person == person && sinceMs) {
+            *sinceMs = now - o.ms;
+        }
+    }
+    if (open != 1 && sinceMs && *sinceMs <= kGuardMemoryMs) {
+        return 2;
+    }
+    return open;
 }
 
 bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, uint64_t key,
@@ -1260,6 +1305,16 @@ void Update(bool swinging) {
     EndOldPairs(!g_on.load(std::memory_order_relaxed));
     if (!g_active.load(std::memory_order_relaxed)) {
         return;
+    }
+    // While a fake attack lasts, keep looking at the foes' guard windows (GuardWindow's memory).
+    if (g_hasTagOk && g_guardOn.load(std::memory_order_relaxed)) {
+        const uint64_t now = GetTickCount64();
+        for (int i = 0; i < kMostFoes; ++i) {
+            const uintptr_t foe = g_foes[i].load(std::memory_order_relaxed);
+            if (foe && WindowNow(foe) == 1) {
+                SeenOpen(foe, now);
+            }
+        }
     }
     const uint64_t ms = GetTickCount64() - g_startMs;
     const bool past = Now() > g_tick.load(std::memory_order_relaxed) + kTicksPerSecond / 4;

@@ -78,6 +78,15 @@ constexpr Probe kMoveState{0xB1F130, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 
 constexpr Probe kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
 constexpr Probe kRingPush{0xB15FB0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
 safetyhook::MidHook g_moveHook, g_pairHook, g_ringHook;
+// pair_trace.txt: how one enemy's attack makes another enemy guard (infighting, bout 69).
+// +0xB20E00 CommitPlan(comp, plan): a plan's rows started on `comp`'s owner; SetMoveState
+// state 2 calls it on the TARGET's comp with params +0x988 (and sets the attacker's comp
+// +0x1CC0 to it meanwhile); during it the comp's +0x1CB8 is the plan.
+constexpr Probe kCommit{0xB20E00, {0x4C, 0x8B, 0xDC, 0x55, 0x57, 0x41, 0x54, 0x49, 0x8D, 0xAB, 0x88, 0xFC}};
+safetyhook::MidHook g_commitHook;
+std::atomic<bool> g_traceOn{false};
+std::atomic<int> g_traceLines{0};
+constexpr int kMostTraceLines = 90;
 // +0xB12140(comp, gadget, reason, {keys, n}*, 1, target spec*, -1): an ability request.
 constexpr Probe kAbility{0xB12140, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41}};
 safetyhook::MidHook g_abilityHook;
@@ -744,8 +753,155 @@ uintptr_t SpecTarget(uintptr_t spec) {
     return person;
 }
 
+// --- pair_trace.txt --------------------------------------------------------------------------
+bool TraceLine() {
+    return g_traceOn.load(std::memory_order_relaxed) &&
+           g_traceLines.fetch_add(1, std::memory_order_relaxed) < kMostTraceLines;
+}
+
+// The first return addresses on the stack (at a function's first instruction, [rsp] is its
+// caller), as module offsets. Values that only look like code addresses can be among them.
+void Callers(uintptr_t rsp, unsigned long long out[5]) {
+    int n = 0;
+    for (uintptr_t off = 0; off < 0x800 && n < 5; off += 8) {
+        uintptr_t v = 0;
+        if (Read(rsp + off, &v, 8) && v > g_base + 0x1000 && v < g_base + 0x10EA000) {
+            out[n++] = static_cast<unsigned long long>(v - g_base);
+        }
+    }
+    for (; n < 5; ++n) {
+        out[n] = 0;
+    }
+}
+
+// A plan's rows (0xE8 each from +0x18, count at +0x1D18), marking the rows on `defenderComp`.
+void TraceRows(uintptr_t plan, uintptr_t defenderComp) {
+    int32_t count = -1;
+    if (!plan || !Read(plan + 0x1D18, &count, 4) || count <= 0 || count > 32) {
+        return;
+    }
+    for (int32_t i = 0; i < count && i < 12; ++i) {
+        const uintptr_t r = plan + 0x18 + static_cast<uintptr_t>(i) * 0xE8;
+        int32_t type = -1, subtype = -1, id = 0;
+        uint32_t flags = 0;
+        uintptr_t object = 0, attacker = 0;
+        Read(r, &type, 4);
+        Read(r + 8, &object, 8);
+        Read(r + 0x10, &subtype, 4);
+        Read(r + 0x18, &flags, 4);
+        Read(r + 0x30, &id, 4);
+        Read(r + 0x70, &attacker, 8);
+        if (!TraceLine()) {
+            return;
+        }
+        Log("pairtrace:   row %d: type %d on %llX%s, subtype %d, flags %X, id %d, attacker %llX", i, type,
+            static_cast<unsigned long long>(object), object == defenderComp ? " (THE DEFENDER)" : "",
+            subtype, flags, id, static_cast<unsigned long long>(attacker));
+    }
+}
+
+void OnCommit(safetyhook::Context& ctx) {
+    uintptr_t owner = 0;
+    if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
+        VtableOf(owner) == kHeroVtable) {
+        return;
+    }
+    int32_t count = -1;
+    Read(ctx.rdx + 0x1D18, &count, 4);
+    if (count <= 0 || !TraceLine()) {
+        return;  // empty plans are common; only plans that start something
+    }
+    unsigned long long from[5];
+    Callers(ctx.rsp, from);
+    Log("pairtrace: CommitPlan on %s %llX's comp, plan %llX (%d rows), from +%llX +%llX +%llX +%llX +%llX",
+        WhoIs(owner), static_cast<unsigned long long>(owner), static_cast<unsigned long long>(ctx.rdx),
+        count, from[0], from[1], from[2], from[3], from[4]);
+    TraceRows(ctx.rdx, ctx.rcx);
+}
+
+// SetMoveState of a non-Jin mover: state 0 (params +0x980 outcome, +0x988 the target's plan)
+// and state 2 (when the target's plan is committed).
+void TraceMove(safetyhook::Context& ctx, uintptr_t owner, int state) {
+    if (!g_traceOn.load(std::memory_order_relaxed) || VtableOf(owner) == kHeroVtable ||
+        (state != 0 && state != 2) || !ctx.r8) {
+        return;
+    }
+    uintptr_t outcome = 0, plan = 0, spec = 0, target = 0;
+    int32_t result = -99, rows = -1, kind = -1;
+    Read(ctx.r8 + 0x980, &outcome, 8);
+    Read(ctx.r8 + 0x988, &plan, 8);
+    Read(outcome + 0x28, &result, 4);
+    Read(plan + 0x1D18, &rows, 4);
+    Read(ctx.r8, &spec, 8);
+    if (state == 2) {
+        Read(ctx.rcx + 0x510, &spec, 8);
+    }
+    Read(spec + 0x30, &kind, 4);
+    if (kind == 0 || kind == 1 || kind == 7) {
+        Read(spec + 0x38, &target, 8);
+    }
+    // Moves at Jin are many; those at other people (infighting) are what we trace.
+    if (VtableOf(target) == kHeroVtable || (state == 0 && rows <= 0) || !TraceLine()) {
+        return;
+    }
+    unsigned long long from[5];
+    Callers(ctx.rsp, from);
+    Log("pairtrace: %s %llX move state %d at %s %llX: params %llX, outcome %d, target's plan %llX (%d rows), "
+        "from +%llX +%llX +%llX +%llX +%llX",
+        WhoIs(owner), static_cast<unsigned long long>(owner), state, WhoIs(target),
+        static_cast<unsigned long long>(target), static_cast<unsigned long long>(ctx.r8), result,
+        static_cast<unsigned long long>(plan), rows, from[0], from[1], from[2], from[3], from[4]);
+    if (state == 0) {
+        uintptr_t targetComp = 0;
+        Read(target + 0x9C8, &targetComp, 8);
+        TraceRows(plan, targetComp);
+    }
+}
+
+// SetPairState(comp, 0, info) of a pair whose attacker is not Jin.
+void TracePair(safetyhook::Context& ctx) {
+    uintptr_t info[15] = {};
+    if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.r8, info, sizeof(info)) ||
+        VtableOf(info[0]) == kHeroVtable || !info[0] || !TraceLine()) {
+        return;
+    }
+    uintptr_t defender = 0, attackerComp = 0, weapon = 0, outcome = 0, plan1 = 0, plan2 = 0;
+    int32_t state = -99, result = -99;
+    Read(ctx.rcx + 0x28, &defender, 8);
+    Read(info[0] + 0x9C8, &attackerComp, 8);
+    Read(attackerComp + 0x500, &state, 4);
+    Read(attackerComp + 0x570, &weapon, 8);
+    Read(weapon + 0x678, &outcome, 8);
+    Read(outcome + 0x28, &result, 4);
+    Read(attackerComp + 0x1CC0, &plan1, 8);
+    Read(ctx.rcx + 0x1CB8, &plan2, 8);
+    unsigned long long from[5];
+    Callers(ctx.rsp, from);
+    Log("pairtrace: PAIR %s %llX meets %s %llX: attacker's move state %d, his weapon %llX outcome %d, "
+        "attacker comp +0x1CC0 plan %llX, defender comp +0x1CB8 plan %llX, from +%llX +%llX +%llX +%llX +%llX",
+        WhoIs(defender), static_cast<unsigned long long>(defender), WhoIs(info[0]),
+        static_cast<unsigned long long>(info[0]), state, static_cast<unsigned long long>(weapon), result,
+        static_cast<unsigned long long>(plan1), static_cast<unsigned long long>(plan2), from[0], from[1],
+        from[2], from[3], from[4]);
+    if (TraceLine()) {
+        Log("pairtrace:   info %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX",
+            static_cast<unsigned long long>(info[0]), static_cast<unsigned long long>(info[1]),
+            static_cast<unsigned long long>(info[2]), static_cast<unsigned long long>(info[3]),
+            static_cast<unsigned long long>(info[4]), static_cast<unsigned long long>(info[5]),
+            static_cast<unsigned long long>(info[6]), static_cast<unsigned long long>(info[7]),
+            static_cast<unsigned long long>(info[8]), static_cast<unsigned long long>(info[9]),
+            static_cast<unsigned long long>(info[10]), static_cast<unsigned long long>(info[11]),
+            static_cast<unsigned long long>(info[12]), static_cast<unsigned long long>(info[13]),
+            static_cast<unsigned long long>(info[14]));
+    }
+    TraceRows(plan2 ? plan2 : plan1, ctx.rcx);
+}
+
 void OnMoveState(safetyhook::Context& ctx) {
     uintptr_t owner = 0;
+    if (g_traceOn.load(std::memory_order_relaxed) && Read(ctx.rcx + 0x28, &owner, 8)) {
+        TraceMove(ctx, owner, static_cast<int>(ctx.rdx));
+    }
     if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8)) {
         return;
     }
@@ -791,6 +947,7 @@ void OnMoveState(safetyhook::Context& ctx) {
 void OnPairState(safetyhook::Context& ctx) {
     if (static_cast<int>(ctx.rdx) == 0) {
         realhit::OnPairStart(ctx.rcx, ctx.r8);
+        TracePair(ctx);
     }
     uintptr_t owner = 0;
     if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
@@ -986,6 +1143,12 @@ void Install(uintptr_t base) {
             }
         }
         Log("incoming: %d of 7 probes ready (melee_tags.txt turns them on)", ready);
+        if (std::memcmp(reinterpret_cast<const void*>(base + kCommit.offset), kCommit.bytes,
+                        sizeof(kCommit.bytes)) == 0) {
+            g_commitHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCommit.offset), &OnCommit);
+        }
+        Log("pairtrace: %s (pair_trace.txt turns it on)",
+            g_commitHook && g_pairHook && g_moveHook ? "ready" : "NOT ready");
     }
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
@@ -1007,6 +1170,7 @@ void Remove() {
     g_reactHook = {};
     g_moveHook = {};
     g_pairHook = {};
+    g_commitHook = {};
     g_ringHook = {};
     g_abilityHook = {};
     g_hook = {};
@@ -1157,6 +1321,14 @@ void Sample(uintptr_t jin) {
 void SetStateLog(bool on) {
     if (g_stateOn.exchange(on) != on) {
         Log("meleetag: the tags of the game's melee hits are logged: %s", on ? "ON" : "off");
+    }
+}
+
+void SetPairTrace(bool on) {
+    if (g_traceOn.exchange(on) != on) {
+        g_traceLines.store(0);
+        Log("pairtrace: pair_trace.txt: trace pairs, plans and moves of other attackers: %s",
+            on ? "ON" : "off");
     }
 }
 

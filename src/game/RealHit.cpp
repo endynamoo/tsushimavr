@@ -1460,7 +1460,22 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // real X, +0x86EC80) blocks a VR hit that comes from in front of him: no damage, sparks
     // and recoil as for a guard of his weapon.
     bool byWindow = false;
-    if (!guarded && mayGuard && fakeattack::GuardWindow(target) == 1 && FacesFrom(target, hilt)) {
+    uint64_t openAgo = ~0ull;
+    const int window = guarded || !mayGuard ? -1 : fakeattack::GuardWindow(target, &openAgo);
+    const bool facing = window >= 1 && FacesFrom(target, hilt);
+    if (window >= 0 || (!mayGuard && fakeattack::GuardWindow(target) >= 0)) {
+        static ULONGLONG logged = 0;
+        if (!(window >= 1 && facing) && GetTickCount64() - logged >= 200) {
+            logged = GetTickCount64();
+            Log("guard: swing %u at %llX not blocked by his guard window: %s%s (last seen open %lld ms ago)",
+                g_swing.number(), static_cast<unsigned long long>(target),
+                !mayGuard ? (isAnimal ? "an animal" : suffering ? "a finisher" : guardBroken ? "his guard is broken" : "slow motion")
+                : window == 0 ? "it is closed" : "he does not face the blade",
+                window == 2 ? " (open moments ago)" : "",
+                openAgo == ~0ull ? -1LL : static_cast<long long>(openAgo));
+        }
+    }
+    if (!guarded && mayGuard && window >= 1 && facing) {
         guarded = byWindow = true;
         guard = {};
         guard.type = 7;  // his katana
@@ -1477,7 +1492,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
         Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s",
             g_swing.number(), static_cast<unsigned long long>(target), Health(target),
-            guard.type, byWindow ? " (his guard window is open: the game's block)" : "");
+            guard.type, byWindow ? (window == 2 ? " (his guard window was open moments ago: the game's block)" : " (his guard window is open: the game's block)") : "");
         blockhit::Met met;
         met.guard = blade::Guard::Block;
         met.twoHands = g_twoHands;

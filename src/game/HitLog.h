@@ -16,6 +16,9 @@ void SetOn(bool on);
 // recoil.txt: hits on Jin that his guard stopped (flags 03800000, no damage) go to
 // blockhit::BlockedOnJin, logged or not.
 void WatchBlocks(bool on);
+// pair_trace.txt: log how a non-Jin attacker's move makes its target guard (SetMoveState,
+// CommitPlan, SetPairState: callers, plans and rows; about 90 lines). Logging only.
+void SetPairTrace(bool on);
 // melee_tags.txt: log the reaction tag of each kind of the game's melee hits (an experiment).
 void SetStateLog(bool on);
 // With melee_tags.txt: log the last foe's behaviour tags as they change (game thread).
