@@ -213,7 +213,10 @@ Each returns at once while `miss_mark.txt` is off.
 - **The enemies' answers**: fake attacks and their outcomes, paired reactions started.
 - **Hand-overs of Jin's body**: each `finisher: START`/`END` span (finishers, counters, and
   the pairs that hold him), rolls, and how the game's moves ended.
-- **Guards, blocks and parries**, **Evades**.
+- **Guards, blocks and parries**: each kind of block and parry; how long before the blades
+  met LB went down (in the attack's window, or before it); and for VR swings, what the game
+  chose (Damage, Blocked, ...) with the enemy's guard window open or closed. **Evades**: asked,
+  evaded, did not.
 - **Attackers at once**: from `wave_trace.txt` (members told 3 or 4, all directors
   together), from the census, and the most in each 10 s.
 - **Arrows at Jin**: how many, hit, missed or deflected, the time between them, how many

@@ -44,6 +44,8 @@ def rows(m, per_minute):
         ('rolls', n(m['roll_count'])),
         ('blocks and parries (LB for an attack)', n(sum(c for k, c in m['blocks'].items() if k.startswith('LB for an attack')))),
         ('sword slipped after a block', n(m['blocks'].get('the sword slipped after a block', 0))),
+        ('LB before the blades meet, median ms', med([ms for _, _, ms in m['lb_timing']])),
+        ("VR swings met an open guard window", n(sum(c for k, c in m['guard_windows'].items() if k.endswith('OPEN')))),
         ('evades', n(sum(c for k, c in m['evades'].items() if k.startswith('evaded')))),
         ('asked to evade, did not', n(m['evades'].get('did not evade', 0))),
         ('attackers at once, most (wave trace)', str(m['attacking_peak'])),

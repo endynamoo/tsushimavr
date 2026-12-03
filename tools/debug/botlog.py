@@ -295,6 +295,23 @@ def metrics(log):
         elif l.sub == 'parry slip':
             blocks['the sword slipped after a block'] += 1
     m['blocks'] = blocks
+    # Jin's LB against an attack: in the attack's window or before it, and how long before the
+    # blades meet; and what the enemies' guard windows were when the game chose an outcome.
+    timing = []
+    for l in L:
+        if l.sub == 'parry':
+            mm = re.match(r'LB for an attack by \S+, (BEFORE|in) (-?\d+) ms into its window, (-?\d+|[0-9A-F]+) ms '
+                          r'before they meet: ([a-z ]+?) \(', l.text)
+            # A meet that is not known shows as a huge number: left out.
+            if mm and re.fullmatch(r'-?\d+', mm.group(3)) and -10000 <= int(mm.group(3)) <= 10000:
+                timing.append((mm.group(4), mm.group(1) == 'in', int(mm.group(3))))
+    m['lb_timing'] = timing
+    m['guard_windows'] = collections.Counter()
+    for l in L:
+        if l.sub == 'fake attack':
+            mm = re.search(r'the game chose -?\d+ (\w+) .*his guard window (OPEN|closed)', l.text)
+            if mm:
+                m['guard_windows'][f'{mm.group(1)}, his guard window {mm.group(2)}'] += 1
 
     # Evades.
     m['evades'] = collections.Counter()

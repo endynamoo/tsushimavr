@@ -46,6 +46,9 @@ started 2026-12-03 23:59:50
 [23:59:54.000] arrow: a CBullet at Jin from 12.0 m, 5000 cm/s, lands in 0.30 s (by its flight, aimed at 1, Jin 2, passes 30 cm from his chest)
 [23:59:56.000] arrow: a CBullet at Jin from 10.0 m, 5000 cm/s, lands in 0.25 s (by its flight, aimed at 1, Jin 2, passes 30 cm from his chest)
 [23:59:56.400] arrow: the one from 10.0 m HIT Jin, no LB: the blade came 31 cm from its path at best, swatting at 450 cm/s there, health 200.0 -> 157.5
+[23:59:56.500] parry: LB for an attack by 4E12A3456, BEFORE 120 ms into its window, 340 ms before they meet: block (40 cm apart, 10 deg from a right angle, swing 200 cm/s, turned 5 deg, one hand)
+[23:59:56.600] parry: LB for an attack by 4E12A3456, in 30 ms into its window, 160 ms before they meet: perfect parry (40 cm apart, 10 deg from a right angle, swing 900 cm/s, turned 5 deg, both hands)
+[23:59:56.700] fake attack: guard: the game chose 9 Blocked for 790CCCB07CE20218 at 4E12A3456 (weapon mode 1, his guard window OPEN, his move state 5); kept
 [23:59:57.000] dodge: 4E12A3456 evades (reaction 3, the game's own; his state 5 -> 7, stored 0 after, played)
 [23:59:57.100] dodge: 4E12B3456 did not evade: 2 rule(s) of type 1, 4 direction(s) tried (busy, no room, or no evade set)
 [23:59:58.000] input: L3 pressed
@@ -92,7 +95,7 @@ def test_clock():
 def test_log():
     log = botlog.Log(path='sample.log', text=SAMPLE)
     check('log: started', log.started == '2026-12-03 23:59:50')
-    check('log: lines', len(log.lines) == 32)
+    check('log: lines', len(log.lines) == 35)
     check('log: subsystems with spaces', any(l.sub == 'fake attack' for l in log.lines) and
           any(l.sub == 'miss mark 1' for l in log.lines))
     check('log: past midnight is later', log.last > log.first and botlog.clock(log.last) == '00:00:02.000')
@@ -114,7 +117,11 @@ def test_log():
     check('metrics: the census', m['census_attacking_peak'] == 3)
     check('metrics: arrows', m['arrows_at_jin'] == 2 and m['arrow_gaps_ms'] == [2000] and
           m['arrow_outcomes'].get('HIT Jin') == 1 and m['arrows_at_once'] == 1)
-    check('metrics: evades', m['evades'].get("evaded (the game's own)") == 1 and m['evades'].get('did not evade') == 1)
+    check('metrics: LB timing', m['lb_timing'] == [('block', False, 340), ('perfect parry', True, 160)])
+    check('metrics: blocks', m['blocks'].get('LB for an attack: block') == 1 and
+          m['blocks'].get('LB for an attack: perfect parry') == 1)
+    check('metrics: guard windows', m['guard_windows'].get('Blocked, his guard window OPEN') == 1)
+    check('metrics: evades',m['evades'].get("evaded (the game's own)") == 1 and m['evades'].get('did not evade') == 1)
     check('metrics: a death', len(m['deaths']) == 1)
     check('metrics: a miss mark', len(m['miss_marks']) == 1 and m['miss_marks'][0]['verdict'].startswith('the blade never')
           and botlog.clock(m['miss_marks'][0]['ms']) == '23:59:58.100')

@@ -161,7 +161,22 @@ def report(log, args):
         w('')
     else:
         w('No blocks or parries logged.')
-    interesting = [(k, c) for k, c in m['guard'].most_common() if 'ready' not in k and 'watching for' not in k]
+    timing = m['lb_timing']
+    if timing:
+        before = [ms for _, _, ms in timing]
+        inside = sum(1 for _, i, _ in timing if i)
+        w('')
+        w(f'- LB against an attack: {len(timing)} time(s), {inside} in its window and {len(timing) - inside} '
+          f'before it; {statistics.median(before):.0f} ms before the blades meet (median; '
+          f'{min(before)} to {max(before)})')
+        for result in sorted({r for r, _, _ in timing}):
+            values = [ms for r, _, ms in timing if r == result]
+            w(f'  - {result}: {len(values)}, {statistics.median(values):.0f} ms before they meet (median)')
+    if m['guard_windows']:
+        w('')
+        w("- What the game chose for VR swings, and the enemy's guard window then: " +
+          ', '.join(f'{k}: {c}' for k, c in m['guard_windows'].most_common()))
+    interesting =[(k, c) for k, c in m['guard'].most_common() if 'ready' not in k and 'watching for' not in k]
     if interesting:
         w('')
         w("The enemies' guards (guard: lines, by kind):")
