@@ -144,11 +144,16 @@ def test_log():
 def test_names():
     names = botlog.Names()
     check('names: loaded', len(names.points) > 100)
-    check('names: a signature', any('SetPose' in l for l in names.exact(0x8072C0)))
-    near = names.nearest_below(0x8072C0 + 5)
-    check('names: the nearest below', near is not None and near[0] == 0x8072C0)
-    check('names: describe', 'SetPose' in names.describe(0x8072C0))
-    check('names: describe in a function', 'in function +0x8072C0' in names.describe(0x8072D0, (0x8072C0, 0x807300)))
+    # The first signature of the build the source is for (SetPose when this was written).
+    import re
+    text = open(os.path.join(botlog.REPO, 'src', 'core', 'Signatures.h'), encoding='utf-8').read()
+    name, rva = re.search(r'\{"(\w+)", 0x([0-9A-Fa-f]+),', text).groups()
+    rva = int(rva, 16)
+    check('names: a signature', any(name in l for l in names.exact(rva)))
+    near = names.nearest_below(rva + 5)
+    check('names: the nearest below', near is not None and near[0] == rva)
+    check('names: describe', name in names.describe(rva))
+    check('names: describe in a function', f'in function +0x{rva:X}' in names.describe(rva + 0x10, (rva, rva + 0x40)))
     check('names: none far away', names.nearest_below(0x10, reach=0x10) is None)
 
 
