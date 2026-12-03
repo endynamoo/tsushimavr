@@ -30,15 +30,27 @@ inline constexpr unsigned long long kAfterGuardMs = 700;
 // always hits".
 inline constexpr unsigned long long kNoHitAfterGuardMs = 250;
 
+// Whom that guard was for, as far as the mod knows (GuardFoes below).
+enum class GuardFor : uint8_t {
+    Unknown,  // the player's own LB or B, or LB for an arrow: it could be anyone
+    This,     // the attack of the one the blade meets now
+    Another,  // another enemy's attack, and not his
+};
+
 // Whether a blade meeting a target this fast is a hit the player meant. `sinceGuard`: ms
 // since LB or B went down, or a big number. `counter`: in the game's own slow motion.
-inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool counter) {
+// `guardFor`: whom that guard was for.
+inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool counter,
+                  GuardFor guardFor = GuardFor::Unknown) {
     if (!std::isfinite(speed)) {
         return false;
     }
     // None at all right after a guard, unless it is the game's counter; then until
-    // kAfterGuardMs only a clearly meant one.
-    if (!counter && sinceGuard < kNoHitAfterGuardMs) {
+    // kAfterGuardMs only a clearly meant one. The parry's own motion swings the blade into
+    // the one it is for, so a guard for another enemy's attack does not keep a clearly
+    // meant cut off this one (bout 96: LB for one enemy, and a cut at 4,430 cm/s into a
+    // second 141 ms later was dropped).
+    if (!counter && sinceGuard < kNoHitAfterGuardMs && guardFor != GuardFor::Another) {
         return false;
     }
     if (!counter && sinceGuard < kAfterGuardMs) {
@@ -49,6 +61,63 @@ inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool 
     }
     return speed >= kCutTouch;
 }
+
+// Whom a guard was for. The mod presses LB for an enemy's attack (BlockHit.cpp Press,
+// game_parry.txt), and the pad sends it a frame or two later, or kGapMs (40 ms) later when
+// a block becomes a parry: a press noted this long before LB went down is what put it
+// down. A press for another attack while LB is still down sends nothing new, but the
+// game's guard is then for him too.
+inline constexpr unsigned long long kPressToPadMs = 100;
+inline constexpr int kGuardFoes = 8;
+
+class GuardFoes {
+public:
+    // The mod pressed LB for `foe`'s attack at `tick` (ms), before the pad can send it.
+    void Note(uintptr_t foe, unsigned long long tick) {
+        if (!foe) {
+            return;
+        }
+        noted_[next_] = {foe, tick};
+        next_ = (next_ + 1) % kGuardFoes;
+    }
+
+    // Whom LB or B going down at `press` (ms) was for, when the blade meets `target`.
+    // Unknown when the mod did not put it down. `foe`, if not null: the attacker that it
+    // was for (`target` when it was for him), or 0 when that is not known.
+    GuardFor For(uintptr_t target, unsigned long long press, uintptr_t* foe = nullptr) const {
+        bool known = false, same = false;
+        uintptr_t first = 0;
+        unsigned long long firstTick = 0;
+        for (const Noted& noted : noted_) {
+            // Before kPressToPadMs: an earlier guard's.
+            if (!noted.foe || !press || noted.tick + kPressToPadMs < press) {
+                continue;
+            }
+            if (noted.tick <= press && (!first || noted.tick < firstTick)) {
+                first = noted.foe;
+                firstTick = noted.tick;
+            }
+            known = known || noted.tick <= press;
+            same = same || (target && noted.foe == target);
+        }
+        const GuardFor result = !known || !target ? GuardFor::Unknown
+                                : same            ? GuardFor::This
+                                                  : GuardFor::Another;
+        if (foe) {
+            *foe = result == GuardFor::This ? target : result == GuardFor::Another ? first : 0;
+        }
+        return result;
+    }
+
+private:
+    struct Noted {
+        uintptr_t foe = 0;
+        unsigned long long tick = 0;
+    };
+    Noted noted_[kGuardFoes];
+    int next_ = 0;
+};
+
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
 // thrust, and not a cut. It only counts after this much forward (an arm that reaches out,
 // not a wrist), with the hand that far too, and this deep. Measured in Jin's space, so

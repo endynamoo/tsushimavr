@@ -892,9 +892,78 @@ void TestMeant() {
     Check("meant: not a number is no hit", !Meant(kNan, false, never, false));
 }
 
+// A guard's no-hit time is only for the one it was for (bout 96: LB for 5C5B9455000, and a
+// cut at 4,430 cm/s into 5C5B9482000 141 ms later was dropped).
+void TestGuardFor() {
+    using tsv::swing::GuardFor;
+    using tsv::swing::GuardFoes;
+    using tsv::swing::Meant;
+    Check("guard for: the same foe, right after it, no hit",
+          !Meant(4430.0f, false, 141, false, GuardFor::This) &&
+              !Meant(4430.0f, true, 240, false, GuardFor::This));
+    Check("guard for: another foe, right after it, a clear cut lands",
+          Meant(4430.0f, false, 141, false, GuardFor::Another) &&
+              Meant(1000.0f, false, 0, false, GuardFor::Another));
+    Check("guard for: another foe, right after it, not a slow one",
+          !Meant(600.0f, false, 141, false, GuardFor::Another) &&
+              !Meant(999.0f, false, 200, false, GuardFor::Another) &&
+              !Meant(600.0f, true, 141, false, GuardFor::Another));
+    Check("guard for: nobody known, right after it, no hit",
+          !Meant(4430.0f, false, 141, false, GuardFor::Unknown) &&
+              !Meant(4430.0f, false, 141, false));
+    Check("guard for: 250 to 700 ms as before, whoever it was for",
+          Meant(3899.0f, false, 400, false, GuardFor::This) &&
+              Meant(3899.0f, false, 400, false, GuardFor::Another) &&
+              !Meant(800.0f, false, 400, false, GuardFor::This) &&
+              !Meant(800.0f, false, 400, false, GuardFor::Another) &&
+              !Meant(800.0f, false, 400, false, GuardFor::Unknown));
+    Check("guard for: after 700 ms as before, whoever it was for",
+          Meant(600.0f, false, 800, false, GuardFor::This) &&
+              Meant(600.0f, false, 800, false, GuardFor::Another) &&
+              Meant(600.0f, false, 800, false, GuardFor::Unknown) &&
+              !Meant(400.0f, false, 800, false, GuardFor::Another));
+    Check("guard for: the counter as before",
+          Meant(900.0f, false, 20, true, GuardFor::This) &&
+              Meant(900.0f, false, 20, true, GuardFor::Unknown));
+
+    const uintptr_t a = 0x5C5B9455000, b = 0x5C5B9482000, c = 0x5C5B946E000;
+    uintptr_t foe = 1;
+    GuardFoes none;
+    Check("guard foes: nothing noted, nobody known",
+          none.For(a, 79821, &foe) == GuardFor::Unknown && foe == 0);
+    GuardFoes foes;
+    foes.Note(a, 79814);  // "parry: LB for an attack by 5C5B9455000", 7 ms before the pad
+    Check("guard foes: the press was for him",
+          foes.For(a, 79821, &foe) == GuardFor::This && foe == a);
+    Check("guard foes: another enemy, with whom it was for",
+          foes.For(b, 79821, &foe) == GuardFor::Another && foe == a);
+    Check("guard foes: a block that became a parry, 40 ms later",
+          foes.For(b, 79814 + 47) == GuardFor::Another &&
+              foes.For(a, 79814 + 47) == GuardFor::This);
+    Check("guard foes: a press long before is another guard's",
+          foes.For(a, 79814 + 500, &foe) == GuardFor::Unknown && foe == 0 &&
+              foes.For(b, 79814 + 500) == GuardFor::Unknown);
+    Check("guard foes: noted after LB went down, it did not put it down",
+          foes.For(b, 79800) == GuardFor::Unknown);
+    Check("guard foes: no press, nobody known", foes.For(a, 0) == GuardFor::Unknown);
+    foes.Note(b, 79900);  // LB still down: the game's guard is for him too
+    Check("guard foes: a second attack while LB is down is his too",
+          foes.For(b, 79821) == GuardFor::This && foes.For(a, 79821) == GuardFor::This &&
+              foes.For(c, 79821, &foe) == GuardFor::Another && foe == a);
+    Check("guard foes: no target, nobody known", foes.For(0, 79821) == GuardFor::Unknown);
+    foes.Note(0, 79950);
+    Check("guard foes: nobody noted changes nothing", foes.For(c, 79821) == GuardFor::Another);
+    for (int i = 0; i < tsv::swing::kGuardFoes; ++i) {
+        foes.Note(c, 90000 + i);
+    }
+    Check("guard foes: the oldest go", foes.For(a, 79821) == GuardFor::Unknown &&
+                                           foes.For(c, 90000) == GuardFor::This);
+}
+
 int main() {
     TestDamage();
     TestMeant();
+    TestGuardFor();
     Check("run: standing still needs the whole sweep", tsv::swing::CutNeeded(0.0f) == tsv::swing::kCut);
     Check("run: a sprint at 550 cm/s lets 111 cm through", tsv::swing::CutNeeded(550.0f) <= 111.0f);
     Check("run: never less than 80 cm", tsv::swing::CutNeeded(5000.0f) == tsv::swing::kCutRunning &&

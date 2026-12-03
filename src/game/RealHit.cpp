@@ -1383,6 +1383,28 @@ bool Facing(uintptr_t owner, const float hilt[3], int32_t type) {
     return false;
 }
 
+// How long ago LB or B went down (ms, or a big number), and whom that guard was for, when the
+// blade meets `target` (Swing.h Meant): the parry's own motion swings the blade into the one
+// it is for, and not into another enemy (bout 96).
+struct AfterGuard {
+    ULONGLONG since = ~0ULL;
+    swing::GuardFor guardFor = swing::GuardFor::Unknown;
+    uintptr_t foe = 0;  // the attacker it was for, or 0 if not known
+};
+AfterGuard SinceGuard(uintptr_t target) {
+    AfterGuard after;
+    const ULONGLONG pressed = input::LastGuardPress();
+    if (!pressed) {
+        return after;
+    }
+    after.since = GetTickCount64() - pressed;
+    // B is the player's own dodge, whoever it was from.
+    if (!input::LastGuardWasDodge()) {
+        after.guardFor = blockhit::GuardWasFor(target, pressed, &after.foe);
+    }
+    return after;
+}
+
 // guard_break.txt: a swing that `owner`'s guard stopped wears his block points down by how
 // hard it was (Broken.h), through the game's own setter and with no hit, so that he does not
 // play a hit reaction. The swing that leaves less than kBreakBelow is a hit with no health
@@ -1395,17 +1417,16 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
             static_cast<unsigned long long>(hit.target));
         return;
     }
-    const ULONGLONG pressed = input::LastGuardPress();
-    const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
+    const AfterGuard after = SinceGuard(hit.target);
     const float speed = Meets(point);
     const bool thrust = g_swing.thrust();
     const broken::Guard was = GuardOf(hit.target);
     const float wear = broken::Wear(was.most, speed, thrust, g_twoHands,
-                                    swing::Meant(speed, thrust, since, false));
+                                    swing::Meant(speed, thrust, after.since, false, after.guardFor));
     if (!(was.most > 0.0f) || !(wear > 0.0f)) {
         Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
             g_swing.number(), thrust ? "a thrust" : "a cut", speed,
-            since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
+            after.since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
         return;
     }
     const bool breaks = broken::Breaks(was, wear);
@@ -1672,9 +1693,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (mayGuard && g_swing.MayMeet(target, point) &&
         ((!windowBlock && !guarded && window >= 1 && facing) ||
          (ownGuard && fakeattack::GuardWindow(target) >= 1))) {
-        const ULONGLONG pressed = input::LastGuardPress();
-        const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
-        if (swing::Meant(Meets(point), g_swing.thrust(), since, blockhit::CounterWindow())) {
+        const AfterGuard after = SinceGuard(target);
+        if (swing::Meant(Meets(point), g_swing.thrust(), after.since, blockhit::CounterWindow(),
+                         after.guardFor)) {
             deflect = fakeattack::DeflectAtContact(target);
         }
     }
@@ -1721,29 +1742,49 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         arbiter::NoteContact(9);
         return true;
     }
+    // Said in the hit's line when it counts only because the guard just before was for
+    // another enemy's attack (Swing.h Meant).
+    char forAnother[112] = "";
     {
-        const ULONGLONG pressed = input::LastGuardPress();
-        const ULONGLONG since = pressed ? GetTickCount64() - pressed : ~0ULL;
+        const AfterGuard after = SinceGuard(target);
+        const bool counter = blockhit::CounterWindow();
         const float speed =
             isAnimal ? animal::MeetSpeed(riding, g_swing.speed(point),
                                          point >= 0 && point < swing::kPoints
                                              ? g_worldSpeed[point]
                                              : 0.0f)
                      : Meets(point);
-        if (!swing::Meant(speed, g_swing.thrust(), since, blockhit::CounterWindow())) {
+        if (!swing::Meant(speed, g_swing.thrust(), after.since, counter, after.guardFor)) {
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 250) {
                 logged = GetTickCount64();
-                char after[48] = "";
-                if (since < swing::kAfterGuardMs) {
-                    std::snprintf(after, sizeof(after), " %llu ms after a guard",
-                                  static_cast<unsigned long long>(since));
+                char guardText[96] = "";
+                if (after.since < swing::kAfterGuardMs && after.guardFor == swing::GuardFor::This) {
+                    std::snprintf(guardText, sizeof(guardText), " %llu ms after a guard for his own attack",
+                                  static_cast<unsigned long long>(after.since));
+                } else if (after.since < swing::kAfterGuardMs &&
+                           after.guardFor == swing::GuardFor::Another) {
+                    std::snprintf(guardText, sizeof(guardText),
+                                  " %llu ms after a guard for an attack by %llX",
+                                  static_cast<unsigned long long>(after.since),
+                                  static_cast<unsigned long long>(after.foe));
+                } else if (after.since < swing::kAfterGuardMs) {
+                    std::snprintf(guardText, sizeof(guardText), " %llu ms after a guard",
+                                  static_cast<unsigned long long>(after.since));
                 }
                 Log("real hit: swing %u at %llX not meant: %s at %.0f cm/s%s",
                     g_swing.number(), static_cast<unsigned long long>(target),
-                    g_swing.thrust() ? "a thrust" : "a cut", speed, after);
+                    g_swing.thrust() ? "a thrust" : "a cut", speed, guardText);
             }
             return false;
+        }
+        if (!counter && after.since < swing::kNoHitAfterGuardMs &&
+            after.guardFor == swing::GuardFor::Another) {
+            std::snprintf(forAnother, sizeof(forAnother),
+                          "; %llu ms after a guard, but that was for an attack by %llX, another "
+                          "enemy: it counts at %.0f cm/s",
+                          static_cast<unsigned long long>(after.since),
+                          static_cast<unsigned long long>(after.foe), speed);
         }
     }
     if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
@@ -1767,11 +1808,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         hit.amount = animal::Amount(plain, speed);
         Log("hit: animal %s (%s) swing %u id %u target %llX (%.2f health) point %d at %.0f "
             "cm/s%s: %s, %.1f of the weapon's %.0f (%.0f cm swept, %.0f by the hand, %.0f "
-            "forward, %.0f deep)",
+            "forward, %.0f deep)%s",
             animal::KindOf(seen), animal::Temper(seen.archetype), g_swingNumber, hit.id,
             static_cast<unsigned long long>(target), g_before, point, speed,
             riding ? ", riding" : "", g_swing.thrust() ? "thrust" : "cut", hit.amount, plain,
-            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
+            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother);
         if (!MakeHit(hit)) {
             return false;
         }
@@ -1780,10 +1821,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return true;
     }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
-        "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)",
+        "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)%s",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
-        g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
+        g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother);
     fakeattack::NoteContact(target, 0);  // fake_events.txt: the hit landed (0 Damage)
     arbiter::NoteContact(0);
     // damage_by_hit.txt: by how hard, and where (Damage.h).

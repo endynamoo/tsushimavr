@@ -90,6 +90,9 @@ constexpr ULONGLONG kGuardCooldownMs = 600;  // no hits by Jin this long after h
 std::atomic<ULONGLONG> g_guardedTick{0};
 std::atomic<ULONGLONG> g_perfectTick{0};  // a perfect parry was pressed
 constexpr ULONGLONG kCounterMs = 2000;
+// Whom the mod pressed LB for (Swing.h GuardFoes): RealHit asks, after a guard.
+std::mutex g_guardFoesLock;
+swing::GuardFoes g_guardFoes;
 constexpr unsigned kGapMs = 40;     // LB let go between a block and the parry after it
 constexpr double kRearm = 1.4;      // s after a press with no window, the next can come
 constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the game cannot use
@@ -563,6 +566,11 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (guard == blade::Guard::Perfect) {
         g_perfectTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
+    {
+        // Before the press, so that it is never newer than the time the pad gives LB.
+        std::lock_guard lock(g_guardFoesLock);
+        g_guardFoes.Note(owner, GetTickCount64());
+    }
     if (upgrade) {
         // Let go of the block for a moment, so the game sees a new press: its parry. A soft
         // parry goes on as the block after it, if the swing came early (3 of 3 such parries
@@ -886,6 +894,11 @@ void CounterUsed() {
 bool Guarding() {
     const ULONGLONG tick = g_guardedTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick < kGuardCooldownMs;
+}
+
+swing::GuardFor GuardWasFor(uintptr_t target, unsigned long long press, uintptr_t* foe) {
+    std::lock_guard lock(g_guardFoesLock);
+    return g_guardFoes.For(target, press, foe);
 }
 
 void SetParrySwing(float soft, float perfect) {
