@@ -110,6 +110,22 @@ std::string Describe(uintptr_t dir) {
                       Get<float>(wave + 0x6DC, -1.0f), Get<float>(wave + 0x6E0, -1.0f));
         s += buf;
     }
+    // Jin's incoming attacks (comp +0x18B0 first, +0x18B4 how many, 12 entries of 0x30 from
+    // +0x18B8: a person; +0x18E4 0x7FFFFFFF while it waits), as +0xB14980 walks them.
+    if (jin) {
+        const uintptr_t comp = Get<uintptr_t>(target + kHolder, 0);
+        const int first = Get<int>(comp + 0x18B0, 0), n = Get<int>(comp + 0x18B4, -1);
+        std::snprintf(buf, sizeof(buf), " | Jin's incoming %d:", n);
+        s += buf;
+        for (int i = 0; comp && i < n && i < 12; ++i) {
+            const int slot = (first + i) % 12;
+            const uintptr_t e = comp + 0x18B8 + static_cast<uintptr_t>(slot) * 0x30;
+            const uintptr_t person = Get<uintptr_t>(e, 0);  // a person (+0xB149BB: his +0x9C8)
+            std::snprintf(buf, sizeof(buf), " %llX%s", static_cast<unsigned long long>(person & 0xFFFFFF),
+                          Get<int>(e + 0x2C, 0) == 0x7FFFFFFF ? "(waits)" : "");
+            s += buf;
+        }
+    }
     const uintptr_t members = Get<uintptr_t>(dir + kMembers, 0);
     const int n = Get<int>(dir + kMemberCount, 0);
     std::snprintf(buf, sizeof(buf), " | %d members:", n);
