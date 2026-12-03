@@ -7,8 +7,9 @@ Last brought up to date: the night of 2026-12-01.
 
 > **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D, Jin's
 > real arms, and drawing and handling the katana work on the development setup.
-> Room scale works, with stepping legs, but is off by default. Physical combat with the
-> katana is unfinished, and off by default too. VR menus and packaging do not work. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
+> Room scale works, with stepping legs. Physical combat with the katana works through the
+> game's own moves (the combat update, 2026-12-02), but enemies do not block real swings
+> yet. Without the launcher's tested settings, most of it is off. VR menus do not work. It is **not yet comparable to the Cyberpunk 2077 VR mod**; the gaps are
 > tracked in [docs/CYBERPUNK-PARITY-PLAN.md](CYBERPUNK-PARITY-PLAN.md).
 
 **Working today** (checked in a headset from 2026-11-29 to 2026-12-01: the pinned game
@@ -79,6 +80,32 @@ runtimes are untested):
   45 a block. With one hand, the best is a soft parry. An attack that is met does no damage,
   with sparks, a push on the blade and a clash in the controllers. Off by default
   (`physical_blocks.txt`).
+- **The game's own blocks and parries** (`game_parry.txt`, approved in the headset on
+  2026-12-02): the blade presses LB on the virtual pad, and the game makes its own block,
+  soft parry or perfect parry. A blade across the attack blocks. A swing against it is a
+  parry: soft from a tip speed of 12 m/s round the hilt, perfect from 24 m/s with a 45 degree
+  turn of the wrist, both hands on the hilt, and at most 35 degrees from a right angle. One
+  hand only blocks. Counters play in the game's slow motion, spears are met by their point,
+  and pole attacks can be dodged.
+- **Damage by hit** (`damage_by_hit.txt`): by how hard and where a swing or stab lands.
+  Jin's own damage is halved, as real swings come more often.
+- **Finishers and executions** (`finishers.txt`): a swing that would kill becomes the game's
+  finisher (X is pressed for it), not on a guarding enemy; a stab into a broken guard is the
+  execution; any swing with X held for 0.9 s ends a downed enemy's suffering. The view holds
+  on Jin's head, and his arms near the eye are hidden.
+- **Recoil and sparks** (`recoil.txt`, `sparks.txt`): blocks push the blade and hand back by
+  the enemy's weapon. Small sparks, one per swing or thrust, where the blade meets a tree,
+  wall or rock. The drawn katana stops at solid things (`physical_sword.txt`), and hands
+  stop at metal.
+- **Bigger fights** (`more_attackers.txt`, `more_enemies.txt`): in the tested settings up to
+  8 swordsmen and 8 archers attack at once, and more groups spawn in the open world. Good
+  on Hard in the headset. Jin keeps his own pace near enemies (`combat_pace.txt`).
+- **Animals** (`animal_hits.txt`): real cuts and stabs hit deer, boars, bears, wolves, dogs,
+  foxes and other horses, never Jin's own.
+- **Arrows** (`arrow_deflect.txt`): swat an arrow with the blade (tip at 9 m/s, 15 for a
+  perfect deflect) and the game deflects it.
+- **Calling the horse:** D-pad left, or a thumb on a thumb rest with the hand at the mouth
+  and no grip held.
 - **Crouching:** when you crouch while Jin stands still on foot, his body goes down
   and his knees bend over planted feet. This is off while riding.
 - **Clear view:** Jin's head, hair, helmet and mask are hidden in first person.
@@ -98,11 +125,13 @@ runtimes are untested):
   between them. Jin and his horse are each drawn in one place for both. A full
   72 pairs per second needs about 144 fps. At 2560x1440 with the `-Stereo` graphics
   settings, a 20-second test averaged 151 fps and 71.5 pairs per second.
-- **Physical combat is unfinished.** Hits go through shields, and the blade goes through
-  things around you. How hard a swing is does not change its damage. Enemies do not
-  guard against real swings, or react to your blocks. Blocks have no sound, and perfect
-  parries with the real blade have no slow motion. Some attacks are not met, and arrows cannot be blocked.
-  With `real_hits.txt` off, the katana does no damage by hand.
+- **Physical combat is unfinished.** Enemies guard and parry the game's own attacks, but
+  not real swings: those always land, and go through shields. Making enemies block real
+  swings is the work in progress (`fake_attack.txt`, an experiment: enemies react to a
+  real swing as to X, but do not block it yet). The mod's own guard, where enemy weapons
+  stop the blade with sparks and hard swings break the guard (`enemy_guards.txt`,
+  `guard_break.txt`), is off. Blocks have no sound of their own. With `real_hits.txt` off,
+  the katana does no damage by hand.
 - The katana's buttons (X, Y and RB) are blocked while you handle it by hand: X and Y while it is put away or dropped, and RB while you
   hold it. Stealth kills and standoffs still need VR versions.
 - The blade and dropped items go through walls, and so do hands with `hand_touch.txt` off.
@@ -114,7 +143,12 @@ runtimes are untested):
   types have been seen in a test.
 - It can be hard to start sliding the blade in. In a sideways pull with the scabbard
   held, Jin's right hand can be far from yours until the blade is free.
-- The bow is not built for VR. While it is out, a dropped katana shows on Jin's body.
+- **The VR bow is unfinished** (`vr_bow.txt`, `infinite_arrows.txt`): the left grip takes the
+  bow from Jin's back, the right grip an arrow from the quiver, the string follows the
+  hand and letting go shoots along the index knuckles. Not yet right in the headset.
+- **The gadgets are unfinished** (`torso_gadgets.txt`): the healing gourd on the belt
+  (held at the mouth) and a kunai on the chest strap (thrown) press the game's own heal
+  and throw. Bombs and the rest are not done.
 - Fast travel is recognised by the buttons pressed before it, which is provisional.
 - With room scale, a step and a lean can look the same, and your view can go through
   walls. With it off, Jin does not move when you walk around your room, and a small step
@@ -203,6 +237,20 @@ second, with no restart. Delete a file to return to the default.
 | `window_sparks.txt` | Draw the sparks in the game's window too, for recordings |
 | `no_block_effects.txt` | No sparks and no push when the blade blocks |
 | `real_hits.txt` | Real swings of the katana hit enemies |
+| `game_parry.txt` | The blade makes the game's own blocks and parries |
+| `damage_by_hit.txt` | Damage by how hard and where a swing hits |
+| `finishers.txt` | Killing swings become the game's finishers and executions |
+| `combat_pace.txt` | Jin keeps his own pace in a fight |
+| `recoil.txt` | Blocks push the blade and hand back |
+| `sparks.txt` | Sparks where the blade meets the world |
+| `physical_sword.txt` | The drawn katana stops at solid things |
+| `animal_hits.txt` | Real swings hit animals |
+| `arrow_deflect.txt` | Swat arrows away with the blade |
+| `more_attackers.txt` | `<melee> <archers> <together> <free archers> <crowd> <attacks>` (tested: `8 8 1 1 8 3`) |
+| `more_enemies.txt` | `<how often> <how many> <groups>` (tested: `16 8 4`) |
+| `vr_bow.txt` | Unfinished: the bow with the hands |
+| `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
+| `torso_gadgets.txt` | Unfinished: the gourd and kunai from Jin's body |
 | `self_touch.txt` | Stop empty hands at Jin's body, each other, the hilt and the scabbard |
 | `no_touch_haptics.txt` | No buzz when a hand is near or touches something |
 | `open_hand.txt` | Open Jin's empty hands |

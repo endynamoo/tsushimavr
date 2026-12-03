@@ -7,8 +7,35 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC): first perso
 headset, Jin's own body following yours, and a katana you draw, swing, block and parry
 with your hands.
 
-**Open alpha: Friday, 2026-12-04.** · **Last update: the night of 2026-12-01.** ·
-**Total working hours so far: 41.**
+**Open alpha: Friday, 2026-12-04.** · **Last update: the combat update, the night of
+2026-12-02.** · **Total working hours so far: 53.**
+
+## The combat update (2026-12-02)
+
+Fights are now played with the real katana, through the game's own moves:
+
+- **The game's own blocks and parries** from the real blade: a blade put across an attack
+  blocks, and a fast swing against it (with both hands) is a soft or perfect parry, with
+  the game's slow motion and counters. Spears are met by their point.
+- **Damage by how hard and where a swing hits**, with stabs.
+- **Finishers and executions:** a killing swing becomes the game's finisher, a stab into a
+  broken guard its execution, and a swing with X held ends a downed enemy's suffering. The
+  view stays on Jin's head through them.
+- **Recoil** of the blade and hand by the enemy's weapon, and **sparks** where the blade
+  meets trees, walls and rock. The drawn katana stops at solid things.
+- **Bigger fights:** up to 8 swordsmen and 8 archers attack at once, and more groups spawn
+  in the open world. Jin keeps his own pace in a fight.
+- **Animals** can be fought with real cuts and stabs. Fighting other people (NPCs) is
+  planned.
+- **Arrows** can be swatted away with the blade.
+- **Riding:** the left stick alone steers, the view turns with your head, and the horse is
+  called with D-pad left or a thumb at the mouth.
+
+Still outstanding for the alpha: **enemies that block your swings** (they guard and
+parry the game's own attacks, but not real swings yet), **the VR bow** and **the gadgets**
+(the healing gourd and kunai from Jin's body). Both are in the build, unfinished. The
+launcher's tested settings now turn all of this on. More in the
+[current status](docs/STATUS.md).
 
 ## Clips
 
@@ -42,8 +69,7 @@ room scale, a hand on a wall, and riding (2026-12-01).*
 *Drawing the katana by hand, sticking it in the ground, dropping and pulling back the
 katana and scabbard, and sliding the blade back in (2026-11-30).*
 
-Physical combat is unfinished and off by default: see the
-[current status](docs/STATUS.md).
+Physical combat is unfinished: see the [current status](docs/STATUS.md).
 
 ## Timeline to the open alpha
 
@@ -54,7 +80,8 @@ Physical combat is unfinished and off by default: see the
 | **2026-11-29** | First person from the headset with 6DoF, stereo 3D, Jin's own arms and body following yours, riding, thatched roofs, and longer shadows and grass |
 | **2026-11-30** | The katana by hand: draw, put away, drop, throw, pull back and stick in the ground, with weight. Room scale with stepping feet, hands that stop at solid things, and first fingers |
 | **2026-12-01** | Grips on the hilt and scabbard. Real hits, and blocks and parries with the real blade, with sparks and a clash in the controllers. A launcher, an uninstaller and a dev release pipeline. Signatures for 82 game offsets, so a game update can be followed. 29 self-tests |
-| **Next** | Enemies that guard, damage by how hard and where a swing hits, reactions to parries, sword physics, staying in range of enemies, three hand problems with surfaces, VR interactions, cutscenes, the intro mission and the open world, and a new player's install of the zip |
+| **2026-12-02** | **The combat update:** the game's own blocks, parries and counters from the real blade, damage by how hard and where a swing hits, finishers and executions, recoil, sparks on the world, a katana that stops at solid things, bigger fights, animals, swatting arrows, smoother riding and a horse call. A first VR bow and gadgets on Jin's body. A crash after finishers fixed, and every log line checked. The launcher's tested settings are the fight setup. 43 self-tests |
+| **Next** | Enemies that block and parry real swings, the VR bow, the gadgets (kunai, bombs, healing), standoffs, Jin's head in his shadow, three hand problems with surfaces, VR interactions, cutscenes, the intro mission and the open world, and a new player's install of the zip |
 | **2026-12-04** | **Open alpha:** a zip with the tested settings on. Whether there is also an installer is decided on the day |
 | **After** | The beta, with polish for the hands |
 
@@ -75,6 +102,9 @@ The gates for the alpha are in [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md).
 | Right grip | Hold it to draw and keep hold of the katana. Let go to drop, throw or put it away. Near a dropped katana, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
 | Left stick click, with the scabbard held | Push the hilt up with your thumb |
+| D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
+| Left grip behind the left shoulder, right grip at the right hip | Take the bow, and an arrow from the quiver; pull it back past the bow and let go to shoot (unfinished) |
+| A grip at the belt, right of the buckle / on the chest strap | Take the healing gourd (hold it at your mouth) / a kunai (throw it) (unfinished) |
 
 The settings files, and what each one does, are in the
 [current status](docs/STATUS.md#live-settings). The launcher changes them too.
