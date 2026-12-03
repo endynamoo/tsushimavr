@@ -405,8 +405,13 @@ struct Switch {
 };
 
 void Loop() {
-    // Named, so that a crash dump says whose thread it is (tools/debug/crash_report.py).
-    SetThreadDescription(GetCurrentThread(), L"TsushimaVR debug probes");
+    // Named, so that a crash dump says whose thread it is (tools/debug/crash_report.py). Looked
+    // up, not imported: a Windows without it must still load the mod.
+    using Describe = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+    if (const auto describe = reinterpret_cast<Describe>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))) {
+        describe(GetCurrentThread(), L"TsushimaVR debug probes");
+    }
     const Switch switches[] = {
         {L"sync_marks.txt", &g_marksOn,
          "a mark every second, and every switch file that comes or goes"},
