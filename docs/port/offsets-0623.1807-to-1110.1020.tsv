@@ -1,4 +1,5 @@
 # old	new	how	where (old build v1053.9.0623.1807 -> new v1053.9.1110.1020, Steam build 26564530)
+# Not addresses (masks in EnemyDodge.cpp and WaveTrace.cpp, wrongly mapped in 849f74b and put back): FFFFFF, 1000000; nor 10000, 2000000.
 462260	462060	.text same function 462260->462060 size 1C1	core\Signatures.h:170
 4BE470	4BE270	.text same function 4BE470->4BE270 size 1E	core\Signatures.h:105; game\RealHit.cpp:56
 51F320	51F120	.text same function 51F320->51F120 size 29	game\MoreAttackers.h:22
@@ -265,8 +266,6 @@ CF572E	CF5C1E	.text AMBIGUOUS window x26 (26 identical functions) -> resolved by
 EDEEF0	EF1D90	.text same function EDEEF0->EF1D90 size 22	core\Signatures.h:56; game\CameraProbe.cpp:2; game\CameraProbe.cpp:94; game\CameraProbe.h:38
 F12BF0	F25A90	.text local window no pdata	core\Signatures.h:171; game\AudioProbe.cpp:21
 F12C10	F25AB0	.text same function F12C10->F25AB0 size 173	core\Signatures.h:172; game\AudioProbe.cpp:24
-FFFFFF	1012E9F	.text same function FFFC50->1012AF0 size 5B8	game\EnemyDodge.cpp:59; game\WaveTrace.cpp:124; game\WaveTrace.cpp:145
-1000000	1012EA0	.text same function FFFC50->1012AF0 size 5B8	game\EnemyDodge.cpp:59
 10EA000	10FC000	.rdata data ref 1 of 1 references agree	game\HitLog.cpp:790
 1122150	11340F0	.rdata data ref 24 of 24 references agree	core\Signatures.h:82; game\NativeDraw.h:70
 112DBC0	113FB70	.rdata data ref 2 of 2 references agree	core\Signatures.h:63; game\AnimalKind.h:8; game\AnimalKind.h:29; game\EnemyScan.cpp:49; game\FakeAttack.cpp:131; game\GroundRay.cpp:117

@@ -121,7 +121,7 @@ std::string Describe(uintptr_t dir) {
             const int slot = (first + i) % 12;
             const uintptr_t e = comp + 0x18B8 + static_cast<uintptr_t>(slot) * 0x30;
             const uintptr_t person = Get<uintptr_t>(e, 0);  // a person (+0xB14EAB: his +0x9C8)
-            std::snprintf(buf, sizeof(buf), " %llX%s", static_cast<unsigned long long>(person & 0x1012E9F),
+            std::snprintf(buf, sizeof(buf), " %llX%s", static_cast<unsigned long long>(person & 0xFFFFFF),
                           Get<int>(e + 0x2C, 0) == 0x7FFFFFFF ? "(waits)" : "");
             s += buf;
         }
@@ -142,7 +142,7 @@ std::string Describe(uintptr_t dir) {
                                : -1.0f;
         // The distance in whole metres, so a line is not written for every step.
         std::snprintf(buf, sizeof(buf), " [%llX r%d s%d hp%.0f %.0fm]",
-                      static_cast<unsigned long long>(actor & 0x1012E9F), role,
+                      static_cast<unsigned long long>(actor & 0xFFFFFF), role,
                       holder ? Get<int>(holder + kState, -9) : -9,
                       actor ? Get<float>(actor + kHealth, -1.0f) : -1.0f, d);
         s += buf;
