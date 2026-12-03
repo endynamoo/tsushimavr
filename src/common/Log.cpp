@@ -54,7 +54,15 @@ void LogInit(HMODULE self) {
     WideCharToMultiByte(CP_UTF8, 0, g_path.c_str(), -1, narrow, sizeof(narrow), nullptr, nullptr);
 
     std::lock_guard lock(g_mutex);
-    g_file = _fsopen(narrow, rotated ? "w" : "a", _SH_DENYNO);
+    // Always appending: the crash handler writes its lines at the end through its own handle
+    // (LogRaw), and a "w" stream kept its own position and wrote over them (a tester's log,
+    // 2026-12-03: the crash's first 19 frames lost). A rotated log is emptied first.
+    if (rotated) {
+        if (FILE* fresh = _fsopen(narrow, "w", _SH_DENYNO)) {
+            std::fclose(fresh);
+        }
+    }
+    g_file = _fsopen(narrow, "a", _SH_DENYNO);
     if (g_file) {
         SYSTEMTIME st{};
         GetLocalTime(&st);

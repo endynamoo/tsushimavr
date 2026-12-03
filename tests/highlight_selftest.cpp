@@ -15,6 +15,7 @@
 
 #include "game/CameraMath.h"
 #include "render/Highlight.h"
+#include "render/ShaderSet.h"
 
 using namespace tsv;
 
@@ -375,9 +376,22 @@ void TestDraw() {
               error.step[0] != 0 && FAILED(error.result));
 }
 
+// The mod's shaders are built in as signed DXIL (render/ShaderSet.h): a tester's NVIDIA
+// driver overflowed its compiler's stack on the DXBC ones (2026-12-03).
+void TestShaderSet() {
+    for (const char* name : {"xr_blit", "xr_panel", "highlight", "sparks"}) {
+        char label[96];
+        std::snprintf(label, sizeof(label), "shaders: %s is built in as signed DXIL", name);
+        Check(label, tsv::shaders::HasDxil(name) && tsv::shaders::DxilSigned(name));
+    }
+    Check("shaders: an unknown one has none", !tsv::shaders::HasDxil("nothing"));
+    Check("shaders: the tests use DXIL (no dxbc_shaders.txt here)", !tsv::shaders::PreferDxbc());
+}
+
 }  // namespace
 
 int main() {
+    TestShaderSet();
     TestProject();
     TestAgainstHeadset();
     TestFade();
