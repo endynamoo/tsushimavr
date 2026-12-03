@@ -156,8 +156,8 @@ void TestPlaces() {
     // The kunai: on the chest, forward and to his left.
     Check("place: chest anchor known", tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at));
     Check("place: kunai in front", at[0] > 10.0f);
-    Check("place: kunai to the left", at[1] > 5.0f);
-    Check("place: kunai below the chest joint", at[2] < 135.0f && at[2] > 120.0f);
+    Check("place: kunai at the breastbone or to its right, away from the hilt", at[1] < 0.0f);
+    Check("place: kunai high on the chest", at[2] > 135.0f && at[2] < 150.0f);
     // The gourd: on the belt, in front, to his right.
     const float gourdAhead = tg::kPlaces[Index(Item::Gourd)].offset[0];
     Check("place: the gourd off the armour", gourdAhead >= 24.0f);
@@ -173,7 +173,8 @@ void TestPlaces() {
     body.left[1] = 0.0f;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
     Check("place: turned gourd ahead along +Y", Near(at[1], gourdAhead, 0.01f));
-    Check("place: turned gourd right along +X", Near(at[0], 9.0f, 0.01f));
+    Check("place: turned gourd right along +X",
+          Near(at[0], -tg::kPlaces[Index(Item::Gourd)].offset[1], 0.01f));
 
     // Leaning forward 30 degrees: the chest places lean, the belt's stay level.
     const float s = std::sin(0.5236f), c = std::cos(0.5236f);
@@ -190,7 +191,8 @@ void TestPlaces() {
     Check("place: leaning, the gourd stays level", Near(at[2], 99.0f, 0.01f));
     Check("place: leaning, the gourd as far ahead", Near(at[0], gourdAhead, 0.01f));
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at);
-    Check("place: leaning, the kunai lower", at[2] < 128.0f);
+    Check("place: leaning, the kunai lower than upright",
+          at[2] < 135.0f + tg::kPlaces[Index(Item::Kunai)].offset[2] - 1.0f);
 
     // Bent right over (the chest's forward straight down): the belt still has a heading.
     body.forward[0] = 0.0f;
@@ -211,19 +213,20 @@ void TestPlaces() {
               a == b && (!a || tg::Distance(viaPlace, viaAnchor) < 1e-4f));
     }
 
-    // At rest (RestBody, as logged in bouts 98 to 100): the gourd 26 cm in front of the hips,
-    // 9 to their right, at the belt; the kunai in front of the chest, left, a little lower.
+    // At rest (RestBody, as logged in bouts 98 to 100): the gourd 25 cm in front of the hips,
+    // 20 to their right, at the belt; the kunai in front of the chest, high, at its middle.
+    // (Bout 106: all of them moved to his right, away from the hilt.)
     {
         const tg::Body rest = tg::RestBody();
         float gourd[3], kunai[3];
         tg::PlacePoint(rest, tg::kPlaces[Index(Item::Gourd)], gourd);
         tg::PlacePoint(rest, tg::kPlaces[Index(Item::Kunai)], kunai);
-        Check("place: at rest, the gourd at (33, -9, 100)", Near(gourd[0], 33.0f, 1e-3f) &&
-                                                               Near(gourd[1], -9.0f, 1e-3f) &&
-                                                               Near(gourd[2], 100.0f, 1e-3f));
-        Check("place: at rest, the kunai at (29, 9, 123)", Near(kunai[0], 29.0f, 1e-3f) &&
-                                                              Near(kunai[1], 9.0f, 1e-3f) &&
-                                                              Near(kunai[2], 123.0f, 1e-3f));
+        Check("place: at rest, the gourd at (32, -20, 100)", Near(gourd[0], 32.0f, 1e-3f) &&
+                                                                Near(gourd[1], -20.0f, 1e-3f) &&
+                                                                Near(gourd[2], 100.0f, 1e-3f));
+        Check("place: at rest, the kunai at (28, -1, 135)", Near(kunai[0], 28.0f, 1e-3f) &&
+                                                               Near(kunai[1], -1.0f, 1e-3f) &&
+                                                               Near(kunai[2], 135.0f, 1e-3f));
         Check("place: at rest, the eye above the chest and in front of it",
               tg::kRestEye[2] > rest.chest[2] + 30.0f && tg::kRestEye[0] > rest.chest[0]);
     }
@@ -283,7 +286,7 @@ void TestPlaces() {
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Sticky)], at);
     Check("place: the sticky bomb to the right, high", at[1] < -5.0f && at[2] > 125.0f);
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Smoke)], at);
-    Check("place: the smoke bomb to the right, below it", at[1] < -5.0f && at[2] < 120.0f);
+    Check("place: the smoke bomb at his right flank", at[1] < -25.0f && at[2] < 135.0f);
 }
 
 void TestConfig() {

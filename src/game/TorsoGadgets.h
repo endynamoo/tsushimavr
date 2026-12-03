@@ -82,15 +82,18 @@ struct Place {
 // in bout 68 the markers at 14 cm (chest) and 16 (belt) forward were inside his body. Bout
 // 101, with meshes on them: pushed off the armour another 2 to 4 cm (the owner: "push off the
 // torso armor").
+// Bout 106 (the owner): "the gadgets on his torso should be farther right so it rarely ever
+// or never can interact with a katana grab and interrupt it": all of them on his right side,
+// away from the hilt (which lies across his belly from the left hip), the gourd still out of
+// the hip quiver's 25 cm reach (BowGrips.h).
 inline constexpr Place kPlaces[kItems] = {
-    {Item::Gourd, Anchor::Belt, {26.0f, -9.0f, 2.0f}, true, "on the belt, right of the buckle"},
-    {Item::Kunai, Anchor::Chest, {23.0f, 9.0f, -6.0f}, true,
-     "on the chest strap, left of the breastbone"},
-    {Item::Sticky, Anchor::Chest, {23.0f, -9.0f, -4.0f}, true, "in the chest pouch, right, high"},
+    {Item::Gourd, Anchor::Belt, {25.0f, -20.0f, 2.0f}, true, "on the belt at his right front"},
+    {Item::Kunai, Anchor::Chest, {22.0f, -1.0f, 6.0f}, true, "on the chest strap, high"},
+    {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
     {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
-    {Item::Smoke, Anchor::Chest, {22.0f, -9.0f, -20.0f}, true, "in the chest pouch, right, low"},
+    {Item::Smoke, Anchor::Chest, {20.0f, -30.0f, -6.0f}, true, "at his right flank, in front"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };
@@ -306,7 +309,7 @@ inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
 
 // A worn thing's own place and turn (its +Z, X and Y; his model space), as a child of its
 // anchor: the gourd upright with its net's loop out in front, away from the armour; the kunai
-// pair flat on the chest strap, points down and a little to his left; a bomb upright.
+// pair flat on the chest strap, points down and a little to his right; a bomb upright.
 struct Pose {
     float at[3] = {};
     float x[3] = {1.0f, 0.0f, 0.0f};
@@ -338,7 +341,7 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
     }
     if (item == Item::Kunai) {
         for (int i = 0; i < 3; ++i) {
-            z[i] = -0.9f * f.up[i] + 0.35f * f.left[i];
+            z[i] = -0.9f * f.up[i] - 0.35f * f.left[i];  // down and out to his right
             x[i] = f.left[i];
         }
         if (!Unit(z)) {

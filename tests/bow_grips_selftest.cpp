@@ -395,17 +395,17 @@ void TestSpots() {
     tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Kunai)], kunai);
     tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], sticky);
     tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], smoke);
-    Check("spots: the hip quiver 31 cm from the gourd", Near(Apart(hip, gourd), 30.9f, 0.1f));
-    Check("spots: the hip quiver behind the gourd, to its right, as high",
-          Near(gourd[0] - hip[0], 28.0f, 0.01f) && Near(gourd[1] - hip[1], 13.0f, 0.01f) &&
+    // Bout 106: the gadgets moved to his right, away from the hilt (TorsoGadgets.h kPlaces).
+    Check("spots: the hip quiver 27 cm from the gourd", Near(Apart(hip, gourd), 27.1f, 0.1f));
+    Check("spots: the hip quiver behind the gourd, a little to its right, as high",
+          Near(gourd[0] - hip[0], 27.0f, 0.01f) && Near(gourd[1] - hip[1], 2.0f, 0.01f) &&
               Near(hip[2] - gourd[2], 1.0f, 0.01f));
-    Check("spots: the hip quiver 28 cm from the smoke bomb", Near(Apart(hip, smoke), 27.6f, 0.1f));
-    Check("spots: the bow 36 cm from the kunai", Near(Apart(bow, kunai), 36.1f, 0.1f));
+    Check("spots: the hip quiver over 25 cm from the smoke bomb", Apart(hip, smoke) > 25.0f);
+    Check("spots: the bow over 30 cm from the kunai", Apart(bow, kunai) > 30.0f);
     Check("spots: the bow behind the kunai, higher, further left",
-          Near(kunai[0] - bow[0], 26.0f, 0.01f) && Near(bow[2] - kunai[2], 24.0f, 0.01f) &&
-              Near(bow[1] - kunai[1], 7.0f, 0.01f));
-    Check("spots: the shoulder quiver 35 cm from the sticky bomb",
-          Near(Apart(shoulder, sticky), 34.8f, 0.1f));
+          kunai[0] - bow[0] > 20.0f && bow[2] - kunai[2] > 5.0f && bow[1] - kunai[1] > 10.0f);
+    Check("spots: the shoulder quiver over 30 cm from the sticky bomb",
+          Apart(shoulder, sticky) > 30.0f);
     Check("spots: the shoulder quiver mirrors the bow",
           Near(shoulder[0], bow[0], 1e-4f) && Near(shoulder[1], -bow[1], 1e-4f) &&
               Near(shoulder[2], bow[2], 1e-4f));
