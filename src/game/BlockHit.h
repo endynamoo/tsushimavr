@@ -73,9 +73,12 @@ bool GameParry();
 // (seconds, 0 to 1). parry_timing.txt.
 void SetParryLeads(float perfect, float soft, float block);
 
-// Jin guarded (LB, or the blade met an attack) in the last 0.6 s: his blade does not hit
-// then, so a parry does not also cut the enemy down.
-bool Guarding();
+// Whether Jin guarded in the last kGuardingMs (Swing.h GuardingFoes: the mod's soft or
+// perfect parry, an attack the blade met, or the window of an attack LB was pressed for
+// opening), and whom against, when the blade meets `target`: his blade does not hit that
+// one then, so a parry does not also cut the enemy down; another enemy only by a clearly
+// meant cut (Swing.h MayHitWhileGuarding). Any thread.
+swing::Guarding GuardingFor(uintptr_t target);
 
 // game_parry.txt: whom LB going down at `press` (input::LastGuardPress) was for, when the
 // blade meets `target` (Swing.h GuardFoes): the attacks the mod pressed it for. Unknown when

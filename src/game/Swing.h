@@ -118,6 +118,108 @@ private:
     int next_ = 0;
 };
 
+// Jin's own guard (BlockHit.cpp): for kGuardingMs after the mod's soft or perfect parry, an
+// attack that the blade met itself, or the hit window opening of an attack the mod pressed
+// LB for, his blade hit nobody, so that a parry did not also cut the enemy down. That is now
+// only for the one it was against, or when that is not known; another enemy is hit only by
+// a clearly meant cut, as just after LB (Meant), and the game's counter does not lower the
+// bar: it is for the one parried.
+inline constexpr unsigned long long kGuardingMs = 600;
+static_assert(kGuardingMs <= kAfterGuardMs, "another enemy needs kGuardedTouch all through");
+
+enum class GuardingWhy : uint8_t {
+    Parry,   // the mod pressed LB for a soft or perfect parry
+    Met,     // the blade met the attack, and the mod blocked it itself (no LB)
+    Landed,  // the hit window of an attack the mod pressed LB for opened: the game's guard
+};
+inline const char* Name(GuardingWhy why) {
+    switch (why) {
+    case GuardingWhy::Parry:
+        return "a parry";
+    case GuardingWhy::Met:
+        return "the blade met it";
+    case GuardingWhy::Landed:
+        return "its window opened after LB";
+    }
+    return "?";
+}
+
+// Whether Jin still guards, and whom against, when the blade meets someone.
+struct Guarding {
+    unsigned long long since = ~0ULL;  // ms since he guarded, or a big number
+    GuardFor guardFor = GuardFor::Unknown;
+    uintptr_t foe = 0;  // the attacker it was against, or 0 if not known
+    GuardingWhy why = GuardingWhy::Parry;
+    bool on() const { return since < kGuardingMs; }
+};
+
+class GuardingFoes {
+public:
+    // Jin guarded against `foe`'s attack (0: nobody known) at `tick` (ms).
+    void Start(GuardingWhy why, uintptr_t foe, unsigned long long tick) {
+        started_[next_] = {foe, tick, why, true};
+        next_ = (next_ + 1) % kGuardFoes;
+    }
+
+    // At `now` (ms), when the blade meets `target`: This if a guard that goes on was
+    // against him, Unknown if one was against nobody known, Another if all were against
+    // others; with the newest such guard.
+    Guarding For(uintptr_t target, unsigned long long now) const {
+        const Started* mine = nullptr;
+        const Started* unknown = nullptr;
+        const Started* newest = nullptr;
+        for (const Started& started : started_) {
+            if (!started.used || Since(started, now) >= kGuardingMs) {
+                continue;
+            }
+            if (target && started.foe == target && (!mine || started.tick > mine->tick)) {
+                mine = &started;
+            }
+            if (!started.foe && (!unknown || started.tick > unknown->tick)) {
+                unknown = &started;
+            }
+            if (!newest || started.tick > newest->tick) {
+                newest = &started;
+            }
+        }
+        Guarding guarding;
+        const Started* use = mine ? mine : unknown ? unknown : newest;
+        if (!use) {
+            return guarding;
+        }
+        guarding.since = Since(*use, now);
+        guarding.guardFor = mine                ? GuardFor::This
+                            : unknown || !target ? GuardFor::Unknown
+                                                 : GuardFor::Another;
+        guarding.foe = use->foe;
+        guarding.why = use->why;
+        return guarding;
+    }
+
+private:
+    struct Started {
+        uintptr_t foe = 0;
+        unsigned long long tick = 0;
+        GuardingWhy why = GuardingWhy::Parry;
+        bool used = false;
+    };
+    static unsigned long long Since(const Started& started, unsigned long long now) {
+        return now > started.tick ? now - started.tick : 0;
+    }
+    Started started_[kGuardFoes];
+    int next_ = 0;
+};
+
+// Whether a hit may land while Jin still guards: never on the one it was against or when
+// that is not known, and on another enemy only a clearly meant one, whatever the counter.
+inline bool MayHitWhileGuarding(float speed, bool thrust, const Guarding& guarding) {
+    if (!guarding.on()) {
+        return true;
+    }
+    return guarding.guardFor == GuardFor::Another &&
+           Meant(speed, thrust, guarding.since, false, GuardFor::Another);
+}
+
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
 // thrust, and not a cut. It only counts after this much forward (an arm that reaches out,
 // not a wrist), with the hand that far too, and this deep. Measured in Jin's space, so

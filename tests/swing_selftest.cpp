@@ -5,6 +5,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <string>
 
 #include "game/BladeReach.h"
 #include "game/CombatPace.h"
@@ -960,10 +961,91 @@ void TestGuardFor() {
                                            foes.For(c, 90000) == GuardFor::This);
 }
 
+// Jin's own guard keeps the blade off the one it was against for 600 ms (BlockHit.cpp), and
+// off another enemy only for a cut that is not clearly meant: for each way it starts.
+void TestGuarding() {
+    using tsv::swing::GuardFor;
+    using tsv::swing::Guarding;
+    using tsv::swing::GuardingFoes;
+    using tsv::swing::GuardingWhy;
+    using tsv::swing::MayHitWhileGuarding;
+    const uintptr_t a = 0x5C5B9455000, b = 0x5C5B9482000, c = 0x5C5B946E000;
+    const unsigned long long t = 79814;
+    Check("guarding: none, any hit", !Guarding().on() && MayHitWhileGuarding(600.0f, false, Guarding()));
+    for (const GuardingWhy why : {GuardingWhy::Parry, GuardingWhy::Met, GuardingWhy::Landed}) {
+        char name[96];
+        std::snprintf(name, sizeof(name), "guarding (%s):", tsv::swing::Name(why));
+        GuardingFoes foes;
+        foes.Start(why, a, t);
+        const Guarding other = foes.For(b, t + 141);
+        Check((std::string(name) + " another enemy, with whom it was against").c_str(),
+              other.on() && other.guardFor == GuardFor::Another && other.foe == a &&
+                  other.why == why && other.since == 141);
+        Check((std::string(name) + " another enemy, a clear cut counts").c_str(),
+              MayHitWhileGuarding(4430.0f, false, other) &&
+                  MayHitWhileGuarding(1000.0f, false, other) &&
+                  MayHitWhileGuarding(1000.0f, true, other));
+        Check((std::string(name) + " another enemy, not a slow one").c_str(),
+              !MayHitWhileGuarding(600.0f, false, other) &&
+                  !MayHitWhileGuarding(999.0f, false, other) &&
+                  !MayHitWhileGuarding(600.0f, true, other) &&
+                  !MayHitWhileGuarding(kNan, false, other));
+        const Guarding same = foes.For(a, t + 141);
+        Check((std::string(name) + " the same enemy, no hit").c_str(),
+              same.on() && same.guardFor == GuardFor::This &&
+                  !MayHitWhileGuarding(4430.0f, false, same) &&
+                  !MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)));
+        GuardingFoes nobody;
+        nobody.Start(why, 0, t);
+        const Guarding unknown = nobody.For(b, t + 141);
+        Check((std::string(name) + " nobody known, no hit").c_str(),
+              unknown.on() && unknown.guardFor == GuardFor::Unknown &&
+                  !MayHitWhileGuarding(4430.0f, false, unknown));
+        Check((std::string(name) + " over after 600 ms, for everyone").c_str(),
+              !foes.For(a, t + 600).on() && MayHitWhileGuarding(600.0f, false, foes.For(a, t + 600)) &&
+                  MayHitWhileGuarding(600.0f, false, nobody.For(b, t + 600)));
+    }
+    GuardingFoes foes;
+    foes.Start(GuardingWhy::Parry, a, t);
+    foes.Start(GuardingWhy::Met, b, t + 100);
+    const Guarding third = foes.For(c, t + 200);
+    Check("guarding: two at once, each is kept off",
+          foes.For(a, t + 200).guardFor == GuardFor::This &&
+              foes.For(b, t + 200).guardFor == GuardFor::This &&
+              foes.For(a, t + 200).since == 200 && foes.For(b, t + 200).since == 100);
+    Check("guarding: two at once, a third by the newest",
+          third.guardFor == GuardFor::Another && third.foe == b && third.why == GuardingWhy::Met &&
+              third.since == 100);
+    Check("guarding: the first is over, the second goes on",
+          foes.For(a, t + 650).guardFor == GuardFor::Another && foes.For(a, t + 650).foe == b &&
+              !foes.For(c, t + 700).on());
+    Check("guarding: no target, nobody known",
+          foes.For(0, t + 200).guardFor == GuardFor::Unknown);
+    foes.Start(GuardingWhy::Landed, 0, t + 150);
+    Check("guarding: one against nobody known keeps everyone off",
+          foes.For(c, t + 200).guardFor == GuardFor::Unknown &&
+              !MayHitWhileGuarding(4430.0f, false, foes.For(c, t + 200)) &&
+              foes.For(a, t + 200).guardFor == GuardFor::This);
+    // Bout 96 with a parry: LB for 9455 and Jin's guard against him; the cut into 9482.
+    GuardFoes pressed;
+    pressed.Note(a, t);
+    GuardingFoes parry;
+    parry.Start(GuardingWhy::Parry, a, t);
+    const unsigned long long press = t + 7, now = press + 141;
+    const GuardFor pressFor = pressed.For(b, press);
+    Check("guarding: bout 96 with a parry, the clear cut into the other counts",
+          tsv::swing::Meant(4430.0f, false, now - press, false, pressFor) &&
+              MayHitWhileGuarding(4430.0f, false, parry.For(b, now)));
+    Check("guarding: bout 96 with a parry, not into the one parried",
+          !tsv::swing::Meant(4430.0f, false, now - press, false, pressed.For(a, press)) &&
+              !MayHitWhileGuarding(4430.0f, false, parry.For(a, now)));
+}
+
 int main() {
     TestDamage();
     TestMeant();
     TestGuardFor();
+    TestGuarding();
     Check("run: standing still needs the whole sweep", tsv::swing::CutNeeded(0.0f) == tsv::swing::kCut);
     Check("run: a sprint at 550 cm/s lets 111 cm through", tsv::swing::CutNeeded(550.0f) <= 111.0f);
     Check("run: never less than 80 cm", tsv::swing::CutNeeded(5000.0f) == tsv::swing::kCutRunning &&

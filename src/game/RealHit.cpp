@@ -1385,14 +1385,17 @@ bool Facing(uintptr_t owner, const float hilt[3], int32_t type) {
 
 // How long ago LB or B went down (ms, or a big number), and whom that guard was for, when the
 // blade meets `target` (Swing.h Meant): the parry's own motion swings the blade into the one
-// it is for, and not into another enemy (bout 96).
+// it is for, and not into another enemy (bout 96). And Jin's own guard just before, which
+// keeps the blade off the one it was against (Swing.h MayHitWhileGuarding).
 struct AfterGuard {
     ULONGLONG since = ~0ULL;
     swing::GuardFor guardFor = swing::GuardFor::Unknown;
     uintptr_t foe = 0;  // the attacker it was for, or 0 if not known
+    swing::Guarding guarding;
 };
 AfterGuard SinceGuard(uintptr_t target) {
     AfterGuard after;
+    after.guarding = blockhit::GuardingFor(target);
     const ULONGLONG pressed = input::LastGuardPress();
     if (!pressed) {
         return after;
@@ -1403,6 +1406,12 @@ AfterGuard SinceGuard(uintptr_t target) {
         after.guardFor = blockhit::GuardWasFor(target, pressed, &after.foe);
     }
     return after;
+}
+
+// Whether the blade meeting him this fast is a hit the player meant, after both.
+bool MeantAfter(const AfterGuard& after, float speed, bool thrust, bool counter) {
+    return swing::Meant(speed, thrust, after.since, counter, after.guardFor) &&
+           swing::MayHitWhileGuarding(speed, thrust, after.guarding);
 }
 
 // guard_break.txt: a swing that `owner`'s guard stopped wears his block points down by how
@@ -1422,7 +1431,7 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point) {
     const bool thrust = g_swing.thrust();
     const broken::Guard was = GuardOf(hit.target);
     const float wear = broken::Wear(was.most, speed, thrust, g_twoHands,
-                                    swing::Meant(speed, thrust, after.since, false, after.guardFor));
+                                    MeantAfter(after, speed, thrust, false));
     if (!(was.most > 0.0f) || !(wear > 0.0f)) {
         Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
             g_swing.number(), thrust ? "a thrust" : "a cut", speed,
@@ -1549,8 +1558,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Why("no health", target, vtable);
         return false;
     }
-    if (blockhit::Guarding()) {
-        Why("Jin guarded just now", target, vtable);
+    // Not the one Jin guarded against just now, or anyone if that is not known; another
+    // enemy only by a clearly meant cut (MeantAfter, below).
+    if (const swing::Guarding guarding = blockhit::GuardingFor(target);
+        guarding.on() && guarding.guardFor != swing::GuardFor::Another) {
+        Why(guarding.guardFor == swing::GuardFor::This ? "Jin guarded just now, against him"
+                                                       : "Jin guarded just now",
+            target, vtable);
         return false;
     }
     float deep = 0.0f, length = 0.0f;
@@ -1694,8 +1708,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         ((!windowBlock && !guarded && window >= 1 && facing) ||
          (ownGuard && fakeattack::GuardWindow(target) >= 1))) {
         const AfterGuard after = SinceGuard(target);
-        if (swing::Meant(Meets(point), g_swing.thrust(), after.since, blockhit::CounterWindow(),
-                         after.guardFor)) {
+        if (MeantAfter(after, Meets(point), g_swing.thrust(), blockhit::CounterWindow())) {
             deflect = fakeattack::DeflectAtContact(target);
         }
     }
@@ -1742,9 +1755,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         arbiter::NoteContact(9);
         return true;
     }
-    // Said in the hit's line when it counts only because the guard just before was for
-    // another enemy's attack (Swing.h Meant).
+    // Said in the hit's line when it counts only because the guard just before (LB, or Jin's
+    // own guard) was for another enemy's attack (Swing.h Meant, MayHitWhileGuarding).
     char forAnother[112] = "";
+    char guardedAnother[160] = "";
     {
         const AfterGuard after = SinceGuard(target);
         const bool counter = blockhit::CounterWindow();
@@ -1754,12 +1768,24 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                                              ? g_worldSpeed[point]
                                              : 0.0f)
                      : Meets(point);
-        if (!swing::Meant(speed, g_swing.thrust(), after.since, counter, after.guardFor)) {
+        const bool afterPress =
+            swing::Meant(speed, g_swing.thrust(), after.since, counter, after.guardFor);
+        if (!afterPress || !swing::MayHitWhileGuarding(speed, g_swing.thrust(), after.guarding)) {
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 250) {
                 logged = GetTickCount64();
-                char guardText[96] = "";
-                if (after.since < swing::kAfterGuardMs && after.guardFor == swing::GuardFor::This) {
+                char guardText[128] = "";
+                if (afterPress) {  // Jin's own guard just before: not a clear cut
+                    std::snprintf(guardText, sizeof(guardText),
+                                  " %llu ms after Jin guarded (%s) against %llX%s",
+                                  static_cast<unsigned long long>(after.guarding.since),
+                                  swing::Name(after.guarding.why),
+                                  static_cast<unsigned long long>(after.guarding.foe),
+                                  after.guarding.guardFor == swing::GuardFor::Another
+                                      ? ", another enemy"
+                                      : "");
+                } else if (after.since < swing::kAfterGuardMs &&
+                           after.guardFor == swing::GuardFor::This) {
                     std::snprintf(guardText, sizeof(guardText), " %llu ms after a guard for his own attack",
                                   static_cast<unsigned long long>(after.since));
                 } else if (after.since < swing::kAfterGuardMs &&
@@ -1786,6 +1812,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                           static_cast<unsigned long long>(after.since),
                           static_cast<unsigned long long>(after.foe), speed);
         }
+        if (after.guarding.on()) {  // so it was against another enemy (MayHitWhileGuarding)
+            std::snprintf(guardedAnother, sizeof(guardedAnother),
+                          "; Jin guarded just now (%s, %llu ms ago) against %llX, which would "
+                          "have kept it off, but this is another enemy: it counts at %.0f cm/s",
+                          swing::Name(after.guarding.why),
+                          static_cast<unsigned long long>(after.guarding.since),
+                          static_cast<unsigned long long>(after.guarding.foe), speed);
+        }
     }
     if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
         return false;
@@ -1808,11 +1842,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         hit.amount = animal::Amount(plain, speed);
         Log("hit: animal %s (%s) swing %u id %u target %llX (%.2f health) point %d at %.0f "
             "cm/s%s: %s, %.1f of the weapon's %.0f (%.0f cm swept, %.0f by the hand, %.0f "
-            "forward, %.0f deep)%s",
+            "forward, %.0f deep)%s%s",
             animal::KindOf(seen), animal::Temper(seen.archetype), g_swingNumber, hit.id,
             static_cast<unsigned long long>(target), g_before, point, speed,
             riding ? ", riding" : "", g_swing.thrust() ? "thrust" : "cut", hit.amount, plain,
-            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother);
+            g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother, guardedAnother);
         if (!MakeHit(hit)) {
             return false;
         }
@@ -1821,10 +1855,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return true;
     }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
-        "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)%s",
+        "%s (%.0f cm swept, %.0f by the hand, %.0f forward, %.0f deep)%s%s",
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
-        g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother);
+        g_swing.swept(), g_swing.hand(), g_swing.travel(), deep, forAnother, guardedAnother);
     fakeattack::NoteContact(target, 0);  // fake_events.txt: the hit landed (0 Damage)
     arbiter::NoteContact(0);
     // damage_by_hit.txt: by how hard, and where (Damage.h).

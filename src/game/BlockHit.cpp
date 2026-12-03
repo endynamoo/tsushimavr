@@ -86,13 +86,19 @@ std::atomic<float> g_recoilSettle{recoil::kSettle};
 constexpr int kBlocked = 4;
 std::atomic<uintptr_t> g_blocked[kBlocked];  // attackers whose hit on Jin the game blocked
 std::atomic<uint32_t> g_blockedNext{0};
-constexpr ULONGLONG kGuardCooldownMs = 600;  // no hits by Jin this long after he guards
-std::atomic<ULONGLONG> g_guardedTick{0};
 std::atomic<ULONGLONG> g_perfectTick{0};  // a perfect parry was pressed
 constexpr ULONGLONG kCounterMs = 2000;
-// Whom the mod pressed LB for (Swing.h GuardFoes): RealHit asks, after a guard.
+// Whom the mod pressed LB for (Swing.h GuardFoes), and whom Jin guarded against for the
+// next kGuardingMs, in which his blade does not hit them (GuardingFoes): RealHit asks.
 std::mutex g_guardFoesLock;
 swing::GuardFoes g_guardFoes;
+swing::GuardingFoes g_guarding;
+
+void StartGuarding(swing::GuardingWhy why, uintptr_t foe) {
+    std::lock_guard lock(g_guardFoesLock);
+    g_guarding.Start(why, foe, GetTickCount64());
+}
+
 constexpr unsigned kGapMs = 40;     // LB let go between a block and the parry after it
 constexpr double kRearm = 1.4;      // s after a press with no window, the next can come
 constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the game cannot use
@@ -480,7 +486,7 @@ void TakeWindows(uintptr_t jin, double now) {
         if (open && !weapon->open) {
             weapon->openedAt = now;
             if (weapon->pressed) {
-                g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);  // it lands
+                StartGuarding(swing::GuardingWhy::Landed, owner);  // it lands
                 Log("parry: the game's hit window opened %.0f ms after LB (for a %s)",
                     (now - weapon->pressedAt) * 1000.0, blade::Name(weapon->pressGuard));
             }
@@ -561,7 +567,7 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         weapon->health = Health();
     }
     if (guard != blade::Guard::Block) {
-        g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);  // a parry, now
+        StartGuarding(swing::GuardingWhy::Parry, owner);  // a parry, now
     }
     if (guard == blade::Guard::Perfect) {
         g_perfectTick.store(GetTickCount64(), std::memory_order_relaxed);
@@ -761,7 +767,7 @@ bool Meets(uintptr_t request) {
     NoteGuard(weapon, owner, guard, true, now);
     weapon->cover.Set(now);
     weapon->landed = true;  // the mod's own: the game's guard does not land as well
-    g_guardedTick.store(GetTickCount64(), std::memory_order_relaxed);
+    StartGuarding(swing::GuardingWhy::Met, owner);
     Show(MetBy(weapon, owner, guard, Source::Met, at));
     return true;
 }
@@ -891,9 +897,9 @@ void CounterUsed() {
     g_slow.Use();
 }
 
-bool Guarding() {
-    const ULONGLONG tick = g_guardedTick.load(std::memory_order_relaxed);
-    return tick != 0 && GetTickCount64() - tick < kGuardCooldownMs;
+swing::Guarding GuardingFor(uintptr_t target) {
+    std::lock_guard lock(g_guardFoesLock);
+    return g_guarding.For(target, GetTickCount64());
 }
 
 swing::GuardFor GuardWasFor(uintptr_t target, unsigned long long press, uintptr_t* foe) {
