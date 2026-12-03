@@ -107,6 +107,8 @@ SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
 SafetyHookMid g_arrowTurnHook;    // the arrow's launch turns it (vr_bow.txt)
 SafetyHookMid g_arrowLaunchHook;  // the arrow's launch velocity (vr_bow.txt)
+SafetyHookMid g_ammoLaunchHook;   // any ammo's launch: thrown gadgets (torso_gadgets.txt)
+std::atomic<bool> g_gadgetProbe{false};  // gadget_probe.txt: logs only
 SafetyHookMid g_arrowCountHook;    // Jin's arrow counts are set (infinite_arrows.txt)
 SafetyHookMid g_arrowSpilledHook;  // the horse's, on Iki (infinite_arrows.txt)
 std::atomic<int> g_infiniteArrows{0};  // infinitearrows::Mode, as an int
@@ -5086,19 +5088,307 @@ float JinHealth() {
     return health;
 }
 
-// The kunai count (craft item 15) in each of the inventory's three banks, as candidates:
+// The craft item of a thrown gadget (InfiniteArrows.h KindName): 15 the kunai, 16 the
+// smoke bomb, 17 the sticky bomb; -1 none.
+int CraftKind(torsogadgets::Item item) {
+    switch (item) {
+        case torsogadgets::Item::Kunai: return 15;
+        case torsogadgets::Item::Smoke: return 16;
+        case torsogadgets::Item::Sticky: return 17;
+        default: return -1;
+    }
+}
+
+// The count of craft item `kind` in each of the inventory's three banks, as candidates:
 // which bank is Jin's is decided by flags not read here (RE-NOTES.md "Arrows, darts and
 // bombs in the inventory"). -1 for one that cannot be read. Only read.
-void KunaiCounts(int out[3]) {
+void CraftCounts(int kind, int out[3]) {
     constexpr uintptr_t kInventory = 0x1CE05A0;
     constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
-    constexpr uintptr_t kKunai = 15;
     for (int i = 0; i < 3; ++i) {
         out[i] = -1;
-        if (g_mainImageBase) {
-            ReadBytes(g_mainImageBase + kInventory + kBanks[i] + 8 + kKunai * 4, &out[i], 4);
+        if (g_mainImageBase && kind >= 0) {
+            ReadBytes(g_mainImageBase + kInventory + kBanks[i] + 8 + kind * 4, &out[i], 4);
         }
     }
+}
+
+bool WriteInt32(uintptr_t address, int32_t value);
+
+// The game's quick-fire tool, the one RB throws (TorsoGadgets.h QuickFireAmmo; RE-NOTES.md
+// "The ghost tools"). Jin's tool now is CHero +0x6D4 (CURRENT_QUICK_FIRE_AMMO's getter
+// +0xBF6540). His saved choice is a dword of the inventory: +0x1CE2D44, or +0x1CE5034 when
+// the byte +0x1D718E8 is 1 (PREFERRED_QUICK_FIRE_AMMO's getter +0x8E27A0, with +0x59A800).
+// Every frame the hero's update (+0x8FC4E5, +0x8FCD60) makes the saved choice his tool when
+// he has it, and tells the HUD; the game's own select keys (+0x901216) only write the choice
+// (+0x52B950) and call the same. So the mod writes the choice and reads the tool back.
+constexpr uint32_t kQuickFireGetter = 0x8E27A0;
+constexpr uint8_t kQuickFireGetterBytes[] = {
+    0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x49, 0x38, 0x80, 0xB9, 0x70, 0x40, 0x00, 0x00, 0x00,
+    0x75, 0x2B, 0xE8, 0xBA, 0x40, 0xF6, 0xFF, 0x84, 0xC0, 0x74, 0x22, 0x48, 0x8D, 0x0D, 0xFF,
+    0xAA, 0x5D, 0x01, 0xE8, 0x3A, 0x80, 0xCB, 0xFF, 0x8B, 0x0D, 0x78, 0x05, 0x40, 0x01, 0x84,
+    0xC0, 0x0F, 0x45, 0x0D, 0x5F, 0x28, 0x40, 0x01, 0x8B, 0xC1, 0x48, 0x83, 0xC4, 0x28, 0xC3};
+constexpr uint32_t kSaveSlotTest = 0x59A800;  // cmp byte [+0x1D718E8], 1; sete al; ret
+constexpr uint8_t kSaveSlotTestBytes[] = {0x80, 0x3D, 0xE1, 0x70, 0x7D, 0x01,
+                                          0x01, 0x0F, 0x94, 0xC0, 0xC3};
+constexpr uint32_t kSaveSlotByte = 0x1D718E8;
+constexpr uint32_t kQuickFireChoice[2] = {0x1CE2D44, 0x1CE5034};
+constexpr uint32_t kHeroQuickFire = 0x6D4;
+
+bool QuickFireFound() {
+    if (!g_mainImageBase) {
+        return false;
+    }
+    static const bool found = [] {
+        const auto* base = reinterpret_cast<const uint8_t*>(g_mainImageBase);
+        const bool ok =
+            std::memcmp(base + kQuickFireGetter, kQuickFireGetterBytes,
+                        sizeof(kQuickFireGetterBytes)) == 0 &&
+            std::memcmp(base + kSaveSlotTest, kSaveSlotTestBytes, sizeof(kSaveSlotTestBytes)) == 0;
+        Log("gadgets: the game's quick-fire tool %s (Jin +0x%X, his saved choice +0x%X or "
+            "+0x%X)",
+            ok ? "found: a thrown tool is selected before RB"
+               : "NOT found (other bytes): RB throws whatever the game has selected",
+            kHeroQuickFire, kQuickFireChoice[0], kQuickFireChoice[1]);
+        return ok;
+    }();
+    return found;
+}
+
+// Jin's saved choice's address, or 0.
+uintptr_t QuickFireChoiceAt() {
+    uint8_t slot = 0;
+    if (!g_mainImageBase || !ReadBytes(g_mainImageBase + kSaveSlotByte, &slot, 1)) {
+        return 0;
+    }
+    return g_mainImageBase + kQuickFireChoice[slot == 1 ? 1 : 0];
+}
+
+// Every ammo launched (+0xBA9780, the launch all of them end in: vtable +0x228, rcx the
+// ammo). Its launch velocity (+0x370, cm/s), its target (+0x670) and arrival (+0x730, the
+// game clock) are set by then and only read after (RE-NOTES.md "Arrows in flight"). A thrown
+// gadget's is turned along the hand there; with gadget_probe.txt every one near Jin is logged.
+constexpr uint32_t kAmmoLaunch = 0xBA9780;
+constexpr uint8_t kAmmoLaunchBytes[] = {0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x5B,
+                                        0x18, 0x49, 0x89, 0x7B, 0x20, 0x55};
+struct AmmoClass {
+    const char* name;
+    uint32_t vtable;
+};
+constexpr AmmoClass kAmmoClasses[] = {
+    {"CAmmo", 0x12624B8}, {"CBullet", 0x1262760}, {"CBomb", 0x1262DF8},
+    {"CGrenade", 0x12630B0}, {"CMissile", 0x128C3C8},
+};
+
+const char* AmmoClassName(uintptr_t vtable) {
+    for (const AmmoClass& c : kAmmoClasses) {
+        if (vtable == g_mainImageBase + c.vtable) {
+            return c.name;
+        }
+    }
+    return nullptr;
+}
+
+// A thrown gadget's launch, followed for 150 ms (in MeasureGadgets).
+struct GadgetFlight {
+    uintptr_t ammo = 0;
+    uintptr_t vtable = 0;
+    uint64_t tick = 0;
+    float start[3] = {};
+    float sent[3] = {};
+    bool logged = true;
+    torsogadgets::Item item = torsogadgets::Item::None;
+};
+std::mutex g_gadgetFlightMutex;
+GadgetFlight g_gadgetFlight;
+
+void OnAmmoLaunch(SafetyHookContext& ctx) {
+    namespace tg = torsogadgets;
+    const uintptr_t ammo = static_cast<uintptr_t>(ctx.rcx);
+    const bool probe = g_gadgetProbe.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    xr::GadgetThrow thrown = xr::LastGadgetThrow();
+    static std::atomic<uint64_t> handled{0};  // the throw whose launch was found
+    // Within 1.5 s of a throw's RB, and not while the bow is up (its arrows are its own).
+    const bool fresh = thrown.tick != 0 && now >= thrown.tick && now - thrown.tick <= 1500 &&
+                       thrown.tick != handled.load(std::memory_order_relaxed) &&
+                       !xr::LeftTriggerHeld();
+    if (!ammo || (!probe && !fresh)) {
+        return;
+    }
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0, from = 0, target = 0;
+    float start[3]{}, game[3]{}, jin[3]{};
+    int32_t arrival = 0;
+    if (!pawn || !ReadPointer(ammo, &vtable) || !ReadFloats(ammo + 0x640, start, 3) ||
+        !ReadFloats(ammo + 0x370, game, 3) || !ReadFloats(pawn + kPawnPosition, jin, 3)) {
+        return;
+    }
+    ReadPointer(static_cast<uintptr_t>(ctx.rsp), &from);  // who launched it
+    ReadPointer(ammo + 0x670, &target);
+    ReadBytes(ammo + 0x730, &arrival, 4);
+    const float fromJin = std::hypot(start[0] - jin[0], start[1] - jin[1], start[2] - jin[2]);
+    if (!(fromJin <= 400.0f)) {
+        return;  // not near Jin: not his
+    }
+    const char* kind = AmmoClassName(vtable);
+    const uint64_t fromOffset =
+        from >= g_mainImageBase && from - g_mainImageBase < 0x4000000 ? from - g_mainImageBase : 0;
+    const float speed = std::sqrt(game[0] * game[0] + game[1] * game[1] + game[2] * game[2]);
+    float gh = 0.0f, gp = 0.0f;
+    vrbow::Angles(game, &gh, &gp);
+    if (probe) {
+        static uint64_t window = 0;
+        static int inWindow = 0;
+        if (now - window >= 1000) {
+            window = now;
+            inWindow = 0;
+        }
+        if (++inWindow <= 8) {
+            Log("gadget probe: an ammo launched %.0f cm from Jin: %s (vtable +0x%llX), "
+                "launched from +0x%llX; from (%.0f, %.0f, %.0f) at %.0f cm/s, heading %.1f "
+                "pitch %.1f; target %llX, arrival %d; %llu ms after the mod's last RB for a "
+                "throw",
+                fromJin, kind ? kind : "not a known ammo class",
+                static_cast<unsigned long long>(vtable - g_mainImageBase),
+                static_cast<unsigned long long>(fromOffset), start[0], start[1], start[2], speed,
+                gh / vrbow::kDegree, gp / vrbow::kDegree, static_cast<unsigned long long>(target),
+                arrival,
+                static_cast<unsigned long long>(thrown.tick ? now - thrown.tick : 0));
+        }
+    }
+    if (!fresh || !kind) {
+        return;
+    }
+    handled.store(thrown.tick, std::memory_order_relaxed);
+    const tg::Config config = xr::GadgetConfig();
+    // The hand's line in the world: the room's heading there is the arms' (HandFrame).
+    float turn = 0.0f;
+    bool turnKnown = false;
+    {
+        std::lock_guard lock(g_handMutex);
+        if (g_handFrame.tick != 0 && now - g_handFrame.tick <= 500) {
+            turn = g_handFrame.turn;
+            turnKnown = true;
+        }
+    }
+    float hand[3]{}, sent[3]{}, apart = 0.0f;
+    tg::Aim aim = tg::Aim::Unusable;
+    if (turnKnown) {
+        tg::RoomToGame(thrown.dir, turn, hand);
+        aim = tg::AimThrow(game, hand, config.keepDegrees, sent, &apart);
+    }
+    bool wrote = false;
+    if (config.aim && aim == tg::Aim::Hand) {
+        // Along the hand, at the game's speed; arrived at once, so it is not steered back to
+        // the game's target on the way (as the bow's arrows, OnArrowLaunch).
+        wrote = WriteFloat(ammo + 0x370, sent[0]) && WriteFloat(ammo + 0x374, sent[1]) &&
+                WriteFloat(ammo + 0x378, sent[2]) && WriteInt32(ammo + 0x730, 0);
+    } else {
+        std::memcpy(sent, game, sizeof(sent));
+    }
+    float hh = 0.0f, hp = 0.0f;
+    vrbow::Angles(hand, &hh, &hp);
+    Log("gadgets: the %s's launch found (%s %llX, launched from +0x%llX, %llu ms after RB): "
+        "the game's line heading %.1f pitch %.1f at %.0f cm/s (target %llX), the hand's "
+        "heading %.1f pitch %.1f, %.0f deg apart: %s%s",
+        tg::Noun(thrown.item), kind, static_cast<unsigned long long>(ammo),
+        static_cast<unsigned long long>(fromOffset),
+        static_cast<unsigned long long>(now - thrown.tick), gh / vrbow::kDegree,
+        gp / vrbow::kDegree, speed, static_cast<unsigned long long>(target),
+        hh / vrbow::kDegree, hp / vrbow::kDegree, apart,
+        !turnKnown ? "the room's heading not known, left alone"
+        : !config.aim && aim == tg::Aim::Hand ? "left to the game's aim (6th number 0)"
+                                              : tg::AimName(aim),
+        config.aim && aim == tg::Aim::Hand && !wrote ? " (NOT WRITTEN)" : "");
+    std::lock_guard lock(g_gadgetFlightMutex);
+    g_gadgetFlight.ammo = ammo;
+    g_gadgetFlight.vtable = vtable;
+    g_gadgetFlight.tick = now;
+    std::memcpy(g_gadgetFlight.start, start, sizeof(start));
+    std::memcpy(g_gadgetFlight.sent, sent, sizeof(sent));
+    g_gadgetFlight.item = thrown.item;
+    g_gadgetFlight.logged = false;
+}
+
+// Where a thrown gadget went, 150 ms after its launch (pose thread).
+void FollowGadgetFlight(uint64_t now) {
+    GadgetFlight flight;
+    {
+        std::lock_guard lock(g_gadgetFlightMutex);
+        if (g_gadgetFlight.logged || now - g_gadgetFlight.tick < 150) {
+            return;
+        }
+        g_gadgetFlight.logged = true;
+        flight = g_gadgetFlight;
+    }
+    uintptr_t vtable = 0;
+    float at[3]{}, velocity[3]{};
+    if (!ReadPointer(flight.ammo, &vtable) || vtable != flight.vtable ||
+        !ReadFloats(flight.ammo + 0x120, at, 3) || !ReadFloats(flight.ammo + 0x370, velocity, 3)) {
+        Log("gadgets: the %s 150 ms after its launch: gone (or not readable)",
+            torsogadgets::Noun(flight.item));
+        return;
+    }
+    const float travel[3] = {at[0] - flight.start[0], at[1] - flight.start[1],
+                             at[2] - flight.start[2]};
+    Log("gadgets: the %s %llu ms after its launch: %.0f cm on, %.0f deg from the line it was "
+        "sent along (more than a few: the game steered it), now at %.0f cm/s",
+        torsogadgets::Noun(flight.item), static_cast<unsigned long long>(now - flight.tick),
+        torsogadgets::Length(travel), torsogadgets::DegreesBetween(travel, flight.sent),
+        torsogadgets::Length(velocity));
+}
+
+// gadget_probe.txt: Jin's quick-fire tool and saved choice, and his ammo counts (craft items
+// 6 to 18 in all three banks), logged when they change (pose thread). Logs only.
+void ProbeGadgets() {
+    static int lastTool = -3, lastChoice = -3;
+    static int lastCounts[3][19];
+    static bool countsKnown = false;
+    if (!g_gadgetProbe.load(std::memory_order_relaxed)) {
+        countsKnown = false;
+        lastTool = lastChoice = -3;
+        return;
+    }
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    int32_t tool = -2, choice = -2;
+    if (pawn && QuickFireFound()) {
+        ReadBytes(pawn + kHeroQuickFire, &tool, 4);
+        const uintptr_t at = QuickFireChoiceAt();
+        if (at) {
+            ReadBytes(at, &choice, 4);
+        }
+    }
+    if (tool != lastTool || choice != lastChoice) {
+        lastTool = tool;
+        lastChoice = choice;
+        Log("gadget probe: Jin's quick-fire tool is %s (%d), his saved choice %s (%d)",
+            torsogadgets::AmmoName(tool), tool, torsogadgets::AmmoName(choice), choice);
+    }
+    constexpr uintptr_t kInventory = 0x1CE05A0;
+    constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
+    int counts[3][19];
+    for (int b = 0; b < 3; ++b) {
+        for (int k = 0; k < 19; ++k) {
+            counts[b][k] = -1;
+            if (g_mainImageBase) {
+                ReadBytes(g_mainImageBase + kInventory + kBanks[b] + 8 + k * 4, &counts[b][k], 4);
+            }
+        }
+    }
+    if (countsKnown) {
+        for (int k = 6; k < 19; ++k) {
+            for (int b = 0; b < 3; ++b) {
+                if (counts[b][k] != lastCounts[b][k]) {
+                    Log("gadget probe: craft item %d (%s) in bank +0x%llX: %d -> %d", k,
+                        infinitearrows::KindName(k), static_cast<unsigned long long>(kBanks[b]),
+                        lastCounts[b][k], counts[b][k]);
+                }
+            }
+        }
+    }
+    std::memcpy(lastCounts, counts, sizeof(counts));
+    countsKnown = true;
 }
 
 // How far each controller's grip is from each place on Jin's body, in his model space, for
@@ -5115,6 +5405,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     static std::mutex mutex;
     std::lock_guard lock(mutex);
     static bool placesLogged = false;
+    ProbeGadgets();  // gadget_probe.txt
+    FollowGadgetFlight(GetTickCount64());
     if (!config.on) {
         placesLogged = false;
         return;
@@ -5179,11 +5471,15 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     }
     if (close && now - logged >= 1000) {
         logged = now;
-        Log("gadgets: reach: LG %.0f cm from the gourd and %.0f from the kunai%s; RG %.0f and "
-            "%.0f%s (within %.0f takes)",
-            reach.distance[0][gourd], reach.distance[0][kunai],
-            reach.busy[0] ? ", in the sword's reach" : "", reach.distance[1][gourd],
-            reach.distance[1][kunai], reach.busy[1] ? ", in the sword's reach" : "",
+        const int sticky = static_cast<int>(tg::Item::Sticky);
+        const int smoke = static_cast<int>(tg::Item::Smoke);
+        Log("gadgets: reach: LG %.0f cm from the gourd, %.0f from the kunai, %.0f from the "
+            "sticky bomb and %.0f from the smoke bomb%s; RG %.0f, %.0f, %.0f and %.0f%s "
+            "(within %.0f takes)",
+            reach.distance[0][gourd], reach.distance[0][kunai], reach.distance[0][sticky],
+            reach.distance[0][smoke], reach.busy[0] ? ", in the sword's reach" : "",
+            reach.distance[1][gourd], reach.distance[1][kunai], reach.distance[1][sticky],
+            reach.distance[1][smoke], reach.busy[1] ? ", in the sword's reach" : "",
             config.reach);
     }
 
@@ -5200,13 +5496,13 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         seen = press;
         what = item;
         healthBefore = JinHealth();
-        KunaiCounts(countsBefore);
+        CraftCounts(CraftKind(item), countsBefore);
         carriedLogged = item == tg::Item::Gourd;
         afterLogged = false;
     }
     if (!carriedLogged && now - seen >= 300) {
         carriedLogged = true;
-        LogCarried("0.3 s after a gadget's RB");  // does the game put a kunai in his hand?
+        LogCarried("0.3 s after a gadget's RB");  // does the game put the tool in his hand?
     }
     if (!afterLogged && now - seen >= 1500) {
         afterLogged = true;
@@ -5217,11 +5513,12 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 health > healthBefore + 0.01f ? "HEALED" : "no heal seen");
         } else {
             int counts[3];
-            KunaiCounts(counts);
-            Log("gadgets: the kunai count in the inventory's three banks (+0xC50, +0x2F40, "
-                "+0x4AE0): %d %d %d at the throw, %d %d %d 1.5 s later; Jin's health %.1f",
-                countsBefore[0], countsBefore[1], countsBefore[2], counts[0], counts[1],
-                counts[2], JinHealth());
+            CraftCounts(CraftKind(what), counts);
+            Log("gadgets: the %s count (craft item %d) in the inventory's three banks (+0xC50, "
+                "+0x2F40, +0x4AE0): %d %d %d at the throw, %d %d %d 1.5 s later (one less: "
+                "thrown, unless infinite_arrows.txt says all); Jin's health %.1f",
+                tg::Noun(what), CraftKind(what), countsBefore[0], countsBefore[1],
+                countsBefore[2], counts[0], counts[1], counts[2], JinHealth());
         }
     }
 }
@@ -6498,6 +6795,15 @@ void OnGrassDraw(SafetyHookContext& ctx) {
 bool WriteFloat(uintptr_t address, float value) {
     __try {
         *reinterpret_cast<float*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool WriteInt32(uintptr_t address, int32_t value) {
+    __try {
+        *reinterpret_cast<int32_t*>(address) = value;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -8534,15 +8840,16 @@ void ControlThread() {
         }
         // torso_gadgets.txt: gadgets taken from places on Jin's body with the grips
         // (TorsoGadgets.h). "<reach cm> <throw m/s> <drink s> <heal 0 D-pad up / 1 down /
-        // 2 left / 3 right> <mouth cm>", all optional; off without the file.
+        // 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
+        // degrees>", all optional; off without the file.
         {
             const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-            float numbers[5] = {};
+            float numbers[7] = {};
             int count = 0;
             if (exists) {
                 std::ifstream file(g_dir + L"torso_gadgets.txt");
-                while (count < 5 && file >> numbers[count]) {
+                while (count < 7 && file >> numbers[count]) {
                     ++count;
                 }
             }
@@ -8551,20 +8858,39 @@ void ControlThread() {
             if (gadgets.on != was.on || gadgets.reach != was.reach ||
                 gadgets.throwSpeed != was.throwSpeed ||
                 gadgets.drinkSeconds != was.drinkSeconds || gadgets.heal != was.heal ||
-                gadgets.mouthRadius != was.mouthRadius) {
+                gadgets.mouthRadius != was.mouthRadius || gadgets.aim != was.aim ||
+                gadgets.keepDegrees != was.keepDegrees) {
                 if (gadgets.on) {
                     Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of the gourd (on "
-                        "the belt, right of the buckle) or a kunai (on the chest strap, left "
-                        "of the breastbone) takes it; the gourd held within %.0f cm of the "
-                        "mouth for %.1f s presses %s (the heal); a kunai let go at %.1f m/s "
-                        "or more presses RB (the game's throw of its selected tool)",
+                        "the belt, right of the buckle), a kunai (on the chest strap, left of "
+                        "the breastbone), a sticky bomb (chest pouch, right, high) or a smoke "
+                        "bomb (chest pouch, right, low) takes it; the gourd held within %.0f "
+                        "cm of the mouth for %.1f s presses %s (the heal); a tool let go at "
+                        "%.1f m/s or more is made the game's selected tool, then RB throws "
+                        "it, launched %s (the game's own line kept within %.0f deg of the "
+                        "hand's)",
                         gadgets.reach, gadgets.mouthRadius, gadgets.drinkSeconds,
-                        torsogadgets::HealButtonName(gadgets.heal), gadgets.throwSpeed);
+                        torsogadgets::HealButtonName(gadgets.heal), gadgets.throwSpeed,
+                        gadgets.aim ? "along the hand" : "where the game aims (6th number 0)",
+                        gadgets.keepDegrees);
                 } else {
                     Log("gadgets: torso_gadgets.txt off");
                 }
             }
             xr::SetGadgets(gadgets);
+        }
+        // gadget_probe.txt: logs only. Jin's quick-fire tool and saved choice when they
+        // change, his ammo counts (craft items 6 to 18, all three banks) when they change, and
+        // every ammo launched within 4 m of him: to find the black powder bomb's throw.
+        {
+            const bool probe = GetFileAttributesW((g_dir + L"gadget_probe.txt").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES;
+            if (g_gadgetProbe.exchange(probe, std::memory_order_relaxed) != probe) {
+                Log("gadget probe: gadget_probe.txt %s",
+                    probe ? "ON: logs Jin's quick-fire tool, his ammo counts and every ammo "
+                            "launched near him (logs only)"
+                          : "off");
+            }
         }
         // infinite_arrows.txt: Jin's arrows are not used up ("all": no ammo is), for bow
         // tests (InfiniteArrows.h). Removed, they are spent again.
@@ -9160,6 +9486,14 @@ void Start(const std::wstring& moduleDir) {
         g_arrowLaunchHook = {};
         Log("bow: the arrow's launch NOT hooked (other bytes); arrows keep the game's aim");
     }
+    // Every ammo's launch, for the thrown gadgets (torso_gadgets.txt) and gadget_probe.txt.
+    if (std::memcmp(base + kAmmoLaunch, kAmmoLaunchBytes, sizeof(kAmmoLaunchBytes)) == 0) {
+        g_ammoLaunchHook = safetyhook::create_mid(base + kAmmoLaunch, &OnAmmoLaunch);
+    }
+    Log("gadgets: the ammo's launch %s (+0x%X)",
+        g_ammoLaunchHook ? "hooked: a thrown tool can be launched along the hand"
+                         : "NOT hooked (other bytes): thrown tools keep the game's aim",
+        kAmmoLaunch);
 
     // Optional (infinite_arrows.txt): the inventory's count setters. Both or neither.
     if (std::memcmp(base + infinitearrows::kCountCheck, infinitearrows::kCountBytes,
@@ -9269,6 +9603,7 @@ void Stop() {
     g_grassTileHook = {};
     g_grassDrawHook = {};
     g_swordTimerHook = {};
+    g_ammoLaunchHook = {};
     groundray::Remove();
     roommove::Remove();
     realhit::Remove();
@@ -9278,6 +9613,25 @@ void Stop() {
     standoff::Remove();
     attackers::Remove();
     enemies::Remove();
+}
+
+int QuickFireTool(int want) {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    if (!pawn || !QuickFireFound()) {
+        return -2;
+    }
+    if (want >= 0 && want < 31) {
+        const uintptr_t at = QuickFireChoiceAt();
+        int32_t choice = -1;
+        if (at && ReadBytes(at, &choice, 4) && choice != want) {
+            WriteInt32(at, want);
+        }
+    }
+    int32_t tool = -2;
+    if (!ReadBytes(pawn + kHeroQuickFire, &tool, 4) || tool < -1 || tool >= 31) {
+        return -2;
+    }
+    return tool;
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

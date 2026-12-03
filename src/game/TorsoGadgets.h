@@ -8,8 +8,10 @@
 //   take       the grip pressed there takes the thing into that hand (a firmer pulse); the
 //              grip then does not reach the game (LB, RB) until it is let go
 //   drink      the gourd held at the mouth for 0.5 s presses the game's heal (D-pad up)
-//   throw      a kunai let go while the hand moves fast (1.8 m/s) presses RB for the game's
-//              throw of its selected tool; let go slower, it is put back
+//   throw      a kunai, a sticky bomb or a smoke bomb let go while the hand moves fast
+//              (1.2 m/s) first makes it the game's selected tool (its quick-fire ammo, the
+//              tool on its wheel) and then presses RB, the game's throw; let go slower, it is
+//              put back. The thrown thing's launch is then turned along the hand (AimThrow).
 //
 // The sword comes first (a hand in its reach takes the hilt or the scabbard), then the
 // bow (while it is held, both grips are its own; the right grip at the quiver takes an
@@ -78,16 +80,52 @@ inline constexpr Place kPlaces[kItems] = {
     {Item::Gourd, Anchor::Belt, {16.0f, -9.0f, 2.0f}, true, "on the belt, right of the buckle"},
     {Item::Kunai, Anchor::Chest, {14.0f, 9.0f, -6.0f}, true,
      "on the chest strap, left of the breastbone"},
-    {Item::Sticky, Anchor::Chest, {14.0f, -9.0f, -4.0f}, false, "in the chest pouch, right, high"},
-    {Item::Powder, Anchor::Chest, {14.0f, -9.0f, -20.0f}, false,
-     "in the chest pouch, right, low"},
-    {Item::Smoke, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
+    {Item::Sticky, Anchor::Chest, {14.0f, -9.0f, -4.0f}, true, "in the chest pouch, right, high"},
+    // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
+    // on the map, not built, until its own throw is known (gadget_probe.txt).
+    {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
+    {Item::Smoke, Anchor::Chest, {14.0f, -9.0f, -20.0f}, true, "in the chest pouch, right, low"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };
 
 inline bool Throwable(Item item) {
     return item != Item::Gourd && item != Item::None;
+}
+
+// The game's quick-fire ammo (the tool RB throws, on its wheel): an enum of 31 kinds whose
+// names are at .data +0x17A77C0 ("Arrow", ... "ThrowingDagger" 18, "SmokeBomb" 19,
+// "StickyBomb" 20, "FireBlade" 21, ...). The wheel holds 18 to 21 (+0x112EBE8) and the
+// game's own keys select them (+0x901216). -1: not a quick-fire tool. The black powder bomb
+// (FireBombHero, 17) has no ability to unlock it as quick fire (+0x17F6620), so the game
+// never takes it there.
+inline constexpr int kAmmoKunai = 18;
+inline constexpr int kAmmoSmoke = 19;
+inline constexpr int kAmmoSticky = 20;
+inline constexpr int kAmmoFireBlade = 21;
+
+inline int QuickFireAmmo(Item item) {
+    switch (item) {
+        case Item::Kunai: return kAmmoKunai;
+        case Item::Smoke: return kAmmoSmoke;
+        case Item::Sticky: return kAmmoSticky;
+        default: return -1;
+    }
+}
+
+inline const char* AmmoName(int ammo) {
+    static const char* const kNames[31] = {
+        "Arrow", "FireArrow", "FireArrowNoDamage", "PoisonArrow", "SpiritArrow",
+        "OniArrowMortar", "OniArrowMortarFragment", "HwachaArrow", "MongolFlashBomb",
+        "MongolGrenade", "FlashBomb", "FireBomb", "FireBombLethalShockwave",
+        "FireBombNoDamage", "CannonProjectile", "ThrowingDaggerMongol", "ThrowingBottleMongol",
+        "FireBombHero", "ThrowingDagger", "SmokeBomb", "StickyBomb", "FireBlade",
+        "LegendsPickup", "Caltrop", "HealingGourd", "DirtThrow", "OniShieldMolotov",
+        "WeakenBurst", "ThrowingDaggerSpirit", "ThrowingDaggerHeavy", "ThrowingDaggerFire"};
+    if (ammo == -1) {
+        return "none";
+    }
+    return ammo >= 0 && ammo < 31 ? kNames[ammo] : "?";
 }
 
 // Where the anchors are, in Jin's model space.
@@ -188,18 +226,22 @@ inline const char* HealButtonName(HealButton button) {
 struct Config {
     bool on = false;
     float reach = 12.0f;        // cm from the hand's grip to a place
-    float throwSpeed = 1.8f;    // m/s the hand must move at to throw
+    float throwSpeed = 1.2f;    // m/s the hand must move at to throw (at 1.8 nothing was
+                                // thrown on 2026-12-02: the fastest let-go was 1.8)
     float drinkSeconds = 0.5f;  // at the mouth
     HealButton heal = HealButton::Up;
     float mouthRadius = 14.0f;  // cm from the mouth
     uint64_t pressMs = 90;      // how long RB is pressed for a throw
     uint64_t healMs = 150;      // how long the heal button is pressed
     uint64_t healGapMs = 2000;  // at least this between two heals
+    bool aim = true;            // the throw's launch along the hand (false: the game's aim)
+    float keepDegrees = 12.0f;  // the game's own line is kept when the hand's is this close
+    uint64_t selectMs = 150;    // RB waits at most this for the game to take the tool
 };
 
 // torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <drink s> <heal 0 up
-// / 1 down / 2 left / 3 right> <mouth cm>", all optional. Out-of-range numbers keep the
-// default.
+// / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
+// degrees>", all optional. Out-of-range numbers keep the default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
@@ -217,6 +259,12 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     }
     if (count > 4 && numbers[4] >= 5.0f && numbers[4] <= 40.0f) {
         config.mouthRadius = numbers[4];
+    }
+    if (count > 5 && (numbers[5] == 0.0f || numbers[5] == 1.0f)) {
+        config.aim = numbers[5] == 1.0f;
+    }
+    if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 45.0f) {
+        config.keepDegrees = numbers[6];
     }
     return config;
 }
@@ -266,7 +314,8 @@ class Motion {
 public:
     static constexpr int kSamples = 24;
     static constexpr uint64_t kSpan = 40;    // ms over which a speed is measured
-    static constexpr uint64_t kWindow = 120; // ms in which the fastest counts
+    static constexpr uint64_t kWindow = 200; // ms in which the fastest counts (the let-go
+                                             // often comes well after the fastest part)
 
     void Reset() { count_ = 0; }
 
@@ -326,6 +375,69 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------
+// The aim: the launch of the thrown thing, in game space (cm/s, Z up).
+
+enum class Aim {
+    Hand,      // turned along the hand, at the game's speed
+    Kept,      // the hand's line is within `keepDegrees` of the game's (its target): kept
+    Unusable,  // no game speed, or no hand line: left alone
+};
+
+inline const char* AimName(Aim aim) {
+    switch (aim) {
+        case Aim::Hand: return "turned along the hand";
+        case Aim::Kept: return "the game's kept (the hand's line is close to it)";
+        case Aim::Unusable: return "left alone (no usable line)";
+    }
+    return "?";
+}
+
+// The degrees between two lines (0 if either is nothing).
+inline float DegreesBetween(const float a[3], const float b[3]) {
+    const float la = Length(a), lb = Length(b);
+    if (!(la > 1e-6f) || !(lb > 1e-6f)) {
+        return 0.0f;
+    }
+    float c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb);
+    c = c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c);
+    return std::acos(c) * 57.2957795f;
+}
+
+// `game` is the launch velocity the game chose, `hand` the hand's line (game space, any
+// length). `out` is what to launch with: the game's speed along the hand, or the game's own.
+inline Aim AimThrow(const float game[3], const float hand[3], float keepDegrees, float out[3],
+                    float* apart = nullptr) {
+    for (int i = 0; i < 3; ++i) {
+        out[i] = game[i];
+    }
+    const float speed = Length(game);
+    const float size = Length(hand);
+    if (apart) {
+        *apart = DegreesBetween(game, hand);
+    }
+    if (!(speed > 1.0f) || !(speed < 1.0e6f) || !(size > 1e-6f) || !std::isfinite(size)) {
+        return Aim::Unusable;
+    }
+    if (DegreesBetween(game, hand) <= keepDegrees) {
+        return Aim::Kept;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = hand[i] / size * speed;
+    }
+    return Aim::Hand;
+}
+
+// A line of the player's room (OpenXR stage: +X right, +Y up, -Z forward) in the game's
+// world, `turn` radians about +Z (the stage's heading there, as the arms use it).
+inline void RoomToGame(const float room[3], float turn, float out[3]) {
+    const float x = -room[2], y = -room[0], z = room[1];
+    const float c = std::cos(turn), s = std::sin(turn);
+    out[0] = c * x - s * y;
+    out[1] = s * x + c * y;
+    out[2] = z;
+}
+
+// ---------------------------------------------------------------------------------------
 // The hands.
 
 enum class Event {
@@ -336,7 +448,7 @@ enum class Event {
     AtMouth,    // the gourd came to the mouth
     LeftMouth,  // and went away before it was drunk
     Drank,      // held there long enough: the heal is pressed (or too soon after the last)
-    Thrown,     // let go fast: RB pressed for the game's throw
+    Thrown,     // let go fast: its tool selected, then RB pressed for the game's throw
     PutBack,    // let go slowly, or a gourd already drunk
 };
 
@@ -370,6 +482,7 @@ struct Input {
     float mouth[3] = {};      // metres, the room
     float viewForward[3] = {0.0f, 0.0f, -1.0f};
     int count[kItems] = {-1, -1, -1, -1, -1, -1, -1};  // how many he has, -1 not known
+    int quickFire = -2;       // the game's selected tool now (QuickFireAmmo), -2 not known
     uint64_t now = 0;         // ms
 };
 
@@ -382,16 +495,39 @@ struct HandOutput {
     float speed = 0.0f;       // with Thrown, PutBack: m/s (the fastest just before)
     float right = 0.0f;       // with Thrown: degrees right of the view, and up
     float up = 0.0f;
+    float dir[3] = {};        // with Thrown: the hand's line in the room (a unit vector)
     float mouth = -1.0f;      // cm from the mouth, while the gourd is held
     float drink = 0.0f;       // 0 to 1, how far through the drink
     bool pressed = false;     // with Drank: the heal was pressed (false: too soon)
     uint64_t sinceHeal = 0;   // with Drank: ms since the last heal press
 };
 
+// How a throw's RB came to be pressed, in the update it went down.
+enum class Press {
+    None,
+    AtOnce,    // nothing to select (the game's tool not known, or not a quick-fire tool)
+    Selected,  // the game took the tool
+    TimedOut,  // it did not within Config::selectMs: pressed anyway
+};
+
+inline const char* PressName(Press press) {
+    switch (press) {
+        case Press::None: return "none";
+        case Press::AtOnce: return "at once";
+        case Press::Selected: return "the game took the tool";
+        case Press::TimedOut: return "the game did NOT take the tool in time";
+    }
+    return "?";
+}
+
 struct Output {
     HandOutput hand[2];
     bool rb = false;          // the game's RB, for a throw
     bool heal = false;        // the heal button (Config::heal)
+    int select = -1;          // the tool the game should take now (QuickFireAmmo), -1 none
+    Press press = Press::None;  // RB went down in this update
+    int pressAmmo = -1;       // with `press`: its tool
+    uint64_t waited = 0;      // with `press`: ms it waited for the tool
 };
 
 class Gadgets {
@@ -408,10 +544,35 @@ public:
         for (int side = 0; side < 2; ++side) {
             UpdateHand(config, in, side, &out.hand[side]);
         }
-        // RB for the throws: one press at a time, the next after a gap.
-        if (in.now >= rbUntil_ + kGap && rbQueued_ > 0) {
-            --rbQueued_;
-            rbUntil_ = in.now + config.pressMs;
+        // RB for the throws: one at a time, the next after a gap. Each first waits for the
+        // game to take its tool (in.quickFire), when that is known.
+        if (!waiting_ && in.now >= rbUntil_ + kGap && queued_ > 0) {
+            waiting_ = true;
+            waitAmmo_ = queue_[0];
+            waitSince_ = in.now;
+            for (int i = 1; i < queued_; ++i) {
+                queue_[i - 1] = queue_[i];
+            }
+            --queued_;
+        }
+        if (waiting_) {
+            Press press = Press::None;
+            if (waitAmmo_ < 0 || in.quickFire == -2) {
+                press = Press::AtOnce;
+            } else if (in.quickFire == waitAmmo_) {
+                press = Press::Selected;
+            } else if (in.now - waitSince_ >= config.selectMs) {
+                press = Press::TimedOut;
+            } else {
+                out.select = waitAmmo_;
+            }
+            if (press != Press::None) {
+                waiting_ = false;
+                rbUntil_ = in.now + config.pressMs;
+                out.press = press;
+                out.pressAmmo = waitAmmo_;
+                out.waited = in.now - waitSince_;
+            }
         }
         out.rb = in.now < rbUntil_;
         out.heal = in.now < healUntil_;
@@ -441,11 +602,10 @@ private:
         return best;
     }
 
-    void RequestRB(uint64_t now, uint64_t pressMs) {
-        if (now >= rbUntil_ + kGap && rbQueued_ == 0) {
-            rbUntil_ = now + pressMs;
-        } else if (rbQueued_ < 2) {
-            ++rbQueued_;
+    // A throw of `ammo` (QuickFireAmmo, -1 none): its tool, then RB (in Update).
+    void RequestRB(int ammo) {
+        if (queued_ < kQueue) {
+            queue_[queued_++] = ammo;
         }
     }
 
@@ -488,7 +648,10 @@ private:
                 if (Throwable(item) && in.hand[side].tracked && speed >= config.throwSpeed) {
                     out->event = Event::Thrown;
                     ThrowAngles(dir, in.viewForward, &out->right, &out->up);
-                    RequestRB(in.now, config.pressMs);
+                    for (int i = 0; i < 3; ++i) {
+                        out->dir[i] = dir[i];
+                    }
+                    RequestRB(QuickFireAmmo(item));
                 } else {
                     out->event = Event::PutBack;
                 }
@@ -563,7 +726,12 @@ private:
     uint64_t lastHeal_ = 0;
     uint64_t healUntil_ = 0;
     uint64_t rbUntil_ = 0;
-    int rbQueued_ = 0;
+    static constexpr int kQueue = 3;
+    int queue_[kQueue] = {};
+    int queued_ = 0;
+    bool waiting_ = false;
+    int waitAmmo_ = -1;
+    uint64_t waitSince_ = 0;
 };
 
 }  // namespace tsv::torsogadgets

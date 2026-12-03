@@ -10,7 +10,8 @@ places on Jin's body in his model space, and the input thread runs a pure state 
 drives the game through the virtual pad.
 
 A first slice is built, off unless `torso_gadgets.txt` is in the game folder: the gourd
-(the game's heal) and the kunai (the game's throw). Nothing here has been seen in the game
+(the game's heal), the kunai, the sticky bomb and the smoke bomb (the game's throw, each
+selected first, §10). Nothing here has been seen in the game
 yet. Numbers are starting points for the headset.
 
 ## 1. What the game has
@@ -118,8 +119,10 @@ Seen from the front, the player looking down:
   plan is to throw from the right hand toward it (a throw whose line is within 30 degrees of
   the point presses the game's button). Needs the button and the point first.
 
-**Which tool the game throws.** RB throws the tool the game has selected, so the first slice
-relies on the player having chosen the kunai on the game's wheel. Three ways forward, in this
+**Which tool the game throws.** Done since 2026-12-03 by way 1 below (§10): the mod
+makes the thrown tool the game's selected one, then presses RB. Before that, RB threw the
+tool the game had selected, and the first slice relied on the player having chosen the
+kunai on the game's wheel. Three ways forward, in this
 order:
 
 1. **The game's selected slot**, found in memory (a write on the wheel's choice, or the
@@ -239,3 +242,59 @@ lost. The mod adds only the 2 s between heals.
 6. The throw along the hand: the ammo's launch given the hand's line and speed, as for the
    arrows.
 7. Darts on the forearm, the wind chime, and the grappling hook thrown at its point.
+
+## 10. Bombs, the selected tool and the aim (2026-12-03)
+
+Found statically (RE-NOTES.md "The ghost tools"); not seen in the game yet.
+
+- **Places.** The sticky bomb in the chest pouch, right, high (chest 14, -9, -4) and the
+  smoke bomb right below it (chest 14, -9, -20), both built. The black powder bomb is on the
+  map at the back of the belt but not built: the game never makes it a quick-fire tool (it
+  has no unlock there), so RB cannot throw it; `gadget_probe.txt` is there to find its own
+  throw.
+- **Selecting.** The game's quick-fire tools are 18 the kunai, 19 the smoke bomb, 20 the
+  sticky bomb (21 the Way of the Flame). Jin's tool is CHero `+0x6D4`; his saved choice is a
+  dword of the inventory, which the game makes his tool every frame if he has it. On a
+  throw the mod writes the choice, waits until `+0x6D4` reads the same (a frame or two),
+  then presses RB; after 150 ms it presses anyway and says so. The game's HUD shows the
+  change, as with its own keys. The choice stays after the throw, as if picked on the wheel.
+- **The aim.** Every ammo's launch ends in `+0xBA9780`, where its velocity is already set.
+  Within 1.5 s of a throw's RB, the first ammo launched within 4 m of Jin is turned along the
+  hand's line at the let-go (the room's heading as the arms use it), at the game's own
+  speed, and its arrival is set to 0 so the game does not steer it back to its target (as
+  the bow's arrows). If the hand's line is within 12 degrees of the game's (it was thrown at
+  the game's target), the game's own line is kept. 150 ms later the log says how far it went
+  and how far from the line it was sent along.
+- **Speed.** On 2026-12-02 no throw reached 1.8 m/s (the fastest let-go was 1.8 and was put
+  back), so the default is now 1.2 m/s, with the fastest of the last 0.2 s (was 0.12 s).
+- **Settings** (`torso_gadgets.txt`): "<reach cm> <throw m/s> <drink s> <heal 0 up / 1 down
+  / 2 left / 3 right> <mouth cm> <aim 1 along the hand / 0 the game's> <keep degrees>",
+  defaults 12 1.2 0.5 0 14 1 12.
+- **`gadget_probe.txt`** (logs only): Jin's quick-fire tool and saved choice when they
+  change, his ammo counts (craft items 6 to 18 in all three banks) when they change, and
+  every ammo launched within 4 m of him (its class, the code that launched it, its line and
+  speed, its target).
+
+### Headset steps
+
+1. `torso_gadgets.txt` (empty) and `gadget_probe.txt` (empty) in the game folder. Expect at
+   start `gadgets: the ammo's launch hooked`, then in the game `gadgets: the game's
+   quick-fire tool found` and `gadget probe: Jin's quick-fire tool is ... his saved choice
+   ...`.
+2. Change the tool on the game's own wheel: a `gadget probe: Jin's quick-fire tool is ...`
+   line for each change (this proves the addresses).
+3. Kunai (chest, left): take, throw at an enemy. `gadgets: kunai thrown at N m/s`, `gadgets:
+   RB pressed for the kunai's throw after N ms: the game took the tool`, `gadget probe: an
+   ammo launched ...`, `gadgets: the kunai's launch found (...): ...`, `gadgets: the kunai
+   150 ms after its launch: ...`. Did Jin throw one?
+4. Sticky bomb (chest pouch, right, high), then smoke bomb (below it): `gadgets: asked the
+   game for StickyBomb (20) before RB`, the probe's tool line, `RB pressed ... the game took
+   the tool`. Did the HUD switch, and did that bomb fly? "did NOT take the tool in time"
+   means it is not unlocked, or the address is wrong (step 2 tells which).
+5. Throw well to the side of where you look: `... N deg apart: turned along the hand`, and
+   150 ms later a small "deg from the line" if it kept flying that way. If thrown things fly
+   badly, put `12 1.2 0.5 0 14 0` in `torso_gadgets.txt` (the game's aim).
+6. The black powder bomb with the game's own controls only (no grips): select it and throw
+   one. Say which buttons it took; the `gadget probe: craft item ...` and `gadget probe: an
+   ammo launched ...` lines show what it spent and what launched it.
+7. A slow let-go of a bomb: `put back`, nothing thrown.

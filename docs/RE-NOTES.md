@@ -1431,6 +1431,46 @@ All [static], from the pinned exe; not seen in the game yet. Used by `infinite_a
   written. The refill's reason is let through on the horse's side. Each hook checks the
   bytes from the `lea` before it through the `cmp`.
 
+## The ghost tools: the quick-fire tool and its throw (2026-12-03)
+
+All [static], from the pinned exe; not seen in the game yet. Used by `torso_gadgets.txt`
+(`src/game/TorsoGadgets.h`, `CameraProbe.cpp` `QuickFireTool` and `OnAmmoLaunch`) and
+`gadget_probe.txt` (logs only).
+
+- **The tools are "quick-fire ammo".** An enum of 31 kinds, names at `.data +0x17A77C0`:
+  0 `Arrow` ... 10 `FlashBomb`, 11 `FireBomb`, 17 `FireBombHero`, 18 `ThrowingDagger` (the
+  kunai), 19 `SmokeBomb`, 20 `StickyBomb`, 21 `FireBlade` (the Way of the Flame), 23
+  `Caltrop`, 24 `HealingGourd`, ... 28 to 30 the kunai's variants. Not the craft item kinds
+  (those count them: kunai 15, smoke 16, sticky 17).
+- **The wheel** holds 18 to 21 (`+0x112EBE8`, after the four stances at `+0x112EBD8`), and
+  the PC's own keys (`u_action_selectkunai`, `selectstickybomb`, `selectwayoftheflame`,
+  `selectsmokebomb`, input actions 0x82 to 0x85) select 18, 20, 21 and 19 (`+0x9011A0`).
+  Whether a tool can be selected: `+0x8E7EF0(hero, ammo)`, the ability `+0x17F6620[ammo]`
+  (18: 82, 19: 83, 20: 84, 21: 87) through `+0x8E8330`. `FireBombHero` (17) has none (-1),
+  so the black powder bomb is never a quick-fire tool: it is thrown some other way, not
+  known yet (the "Throw" ranged weapon, aimed with LT and thrown with RT, is the guess:
+  `RangedThrow` and `ThrowAimArc` exist). `gadget_probe.txt` logs what one of the game's own
+  black powder throws spends and launches.
+- **Jin's tool** is CHero `+0x6D4` (`CURRENT_QUICK_FIRE_AMMO`'s getter `+0xBF6540`; by the
+  script names' shift by one), and `+0x6D8` the clock when it changed. `+0x8F66B0(hero, ammo)`
+  sets both and posts `HeroQuickFireAmmoChanged` (event 0x5E) for the HUD.
+- **His saved choice** (`PREFERRED_QUICK_FIRE_AMMO`, getter `+0x8E27A0`, setter `+0x8F67E0`)
+  is a dword of the inventory `+0x1CE05A0`: `+0xE70 + 0x1934` = `+0x1CE2D44`, or
+  `+0x3160 + 0x1934` = `+0x1CE5034` when `+0x59A800` is true (the byte `+0x1D718E8` is 1).
+  `+0x52B950(inventory, ammo)` writes it (and marks the save changed).
+- **Each frame** the hero's update (CHero vtable `+0x330`, `+0x8FBBF0`) calls `+0x8FCD60` at
+  `+0x8FC4E5`: the saved choice, if Jin can use it, else the first tool he can, becomes his
+  tool through `+0x8F66B0`. The game's keys only write the choice and call the same. So the
+  mod writes the choice and waits (at most 150 ms) until `+0x6D4` reads the same before it
+  presses RB.
+- **Every ammo's launch** ends in `+0xBA9780` (vtable `+0x228`, from `+0xBA9750`, the class
+  launches `+0xBA9EC0` and `+0xBB0321`, and the script's `FIRE_AMMO` `+0x873070`): rcx the
+  ammo, its velocity `+0x370` (cm/s), target `+0x670` and arrival `+0x730` already set; the
+  launch reads the velocity (`+0xBA9C4D`), it does not set it. The mod's hook there turns a
+  thrown tool's velocity along the hand (at the game's speed) and sets the arrival to 0, as
+  for the bow's arrows. Whether the quick fire's throw reaches it (and from where) is what
+  `gadgets: the ... launch found (..., launched from +0x...)` and the probe will show.
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`

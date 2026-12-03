@@ -188,6 +188,7 @@ torsogadgets::Reaches g_gadgetReach;
 uint64_t g_gadgetReachTick = 0;
 std::atomic<uint64_t> g_gadgetPressTick{0};
 std::atomic<int> g_gadgetPressItem{static_cast<int>(torsogadgets::Item::None)};
+GadgetThrow g_gadgetThrow;  // under g_gadgetMutex
 bool TrainingMode();
 bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
@@ -1040,9 +1041,57 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         tg::Rotate(headQ, forward, in.viewForward);
     }
     in.now = now;
+    in.quickFire = camera::QuickFireTool(-1);  // -2 when it cannot be read: RB at once
     const tg::Output out = machine.Update(config, in);
     for (int side = 0; side < 2; ++side) {
         g_gadgetGrip[side].store(grips[side] && machine.taken(side), std::memory_order_relaxed);
+    }
+    // A throw waits for its tool: ask the game for it (its saved choice; the game makes it
+    // his tool on its next frame), once on the first update and again if it changes.
+    static int asked = -1;
+    if (out.select >= 0 && out.select != asked) {
+        const int was = camera::QuickFireTool(out.select);
+        Log("gadgets: asked the game for %s (%d) before RB; its tool was %s (%d)",
+            tg::AmmoName(out.select), out.select, tg::AmmoName(was), was);
+    } else if (out.select >= 0) {
+        camera::QuickFireTool(out.select);
+    }
+    asked = out.select;
+    // The throws in the order they were made, each waiting for its RB (out.press).
+    static GadgetThrow pending[3];
+    static int pendingCount = 0;
+    for (int side = 0; side < 2; ++side) {
+        const tg::HandOutput& hand = out.hand[side];
+        if (hand.event == tg::Event::Thrown && pendingCount < 3) {
+            GadgetThrow& next = pending[pendingCount++];
+            next.item = hand.item;
+            next.ammo = tg::QuickFireAmmo(hand.item);
+            next.speed = hand.speed;
+            for (int i = 0; i < 3; ++i) {
+                next.dir[i] = hand.dir[i];
+            }
+        }
+    }
+    if (out.press != tg::Press::None) {
+        GadgetThrow done;
+        if (pendingCount > 0) {
+            done = pending[0];
+            for (int i = 1; i < pendingCount; ++i) {
+                pending[i - 1] = pending[i];
+            }
+            --pendingCount;
+        }
+        done.tick = now;
+        {
+            std::lock_guard lock(g_gadgetMutex);
+            g_gadgetThrow = done;
+        }
+        g_gadgetPressItem.store(static_cast<int>(done.item), std::memory_order_relaxed);
+        g_gadgetPressTick.store(now, std::memory_order_release);
+        const int tool = camera::QuickFireTool(-1);
+        Log("gadgets: RB pressed for the %s's throw after %llu ms: %s (the game's tool %s, %d)",
+            tg::Noun(done.item), static_cast<unsigned long long>(out.waited),
+            tg::PressName(out.press), tg::AmmoName(tool), tool);
     }
 
     if (out.hand[0].take) {
@@ -1116,10 +1165,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 break;
             case tg::Event::Thrown:
                 Log("gadgets: %s thrown at %.1f m/s by %s, %.0f deg right of the view and %.0f "
-                    "up: RB pressed (the game throws the tool it has selected)",
-                    tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up);
-                g_gadgetPressItem.store(index, std::memory_order_relaxed);
-                g_gadgetPressTick.store(now, std::memory_order_release);
+                    "up: its tool (%s) is selected, then RB throws it",
+                    tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up,
+                    tg::AmmoName(tg::QuickFireAmmo(hand.item)));
                 PulseHand(side, 0.6f, 30000000);
                 break;
             case tg::Event::PutBack:
@@ -3752,6 +3800,11 @@ uint64_t GadgetPress(torsogadgets::Item* item) {
     const uint64_t tick = g_gadgetPressTick.load(std::memory_order_acquire);
     *item = static_cast<torsogadgets::Item>(g_gadgetPressItem.load(std::memory_order_relaxed));
     return tick;
+}
+
+GadgetThrow LastGadgetThrow() {
+    std::lock_guard lock(g_gadgetMutex);
+    return g_gadgetThrow;
 }
 
 void SetBowSteer(float x, float y) {

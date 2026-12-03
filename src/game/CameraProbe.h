@@ -54,4 +54,10 @@ bool GetSnapshot(Snapshot* out);
 // copy (or while the seqlock write is in progress).
 bool GetEyePose(EyePose* out);
 
+// The game's quick-fire tool, the one RB throws (TorsoGadgets.h QuickFireAmmo: 18 the kunai,
+// 19 the smoke bomb, 20 the sticky bomb). `want` 0 to 30 makes it Jin's saved choice, which
+// the game makes his tool on its next frame if he has it; -1 only reads. Returns Jin's tool
+// now, or -2 if it cannot be read (not in the game, or another build).
+int QuickFireTool(int want);
+
 }  // namespace tsv::camera

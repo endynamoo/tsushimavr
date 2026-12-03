@@ -153,6 +153,15 @@ CraftInventory        0x1CE05A0 data  docs/RE-NOTES.md          the inventory th
 CraftKindNames        0x17AB380 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
 ArrowCountKeep        0x52CB51  code  src/game/InfiniteArrows.h hook: ecx = the old count, esi = the new one, rbp = the kind
 ArrowSpilledKeep      0x52CCE4  code  src/game/InfiniteArrows.h hook: the same for the horse's count
+# Thrown gadgets (torso_gadgets.txt, gadget_probe.txt)
+QuickFireChoiceGet    0x8E27A0  code  src/game/CameraProbe.cpp  PREFERRED_QUICK_FIRE_AMMO's getter: Jin's saved quick-fire choice
+SaveSlotTest          0x59A800  code  src/game/CameraProbe.cpp  true when the second save slot's inventory is in use
+SaveSlotByte          0x1D718E8 data  src/game/CameraProbe.cpp  the byte it tests (1: the second slot)
+QuickFireChoice       0x1CE2D44 data  src/game/CameraProbe.cpp  Jin's saved quick-fire choice (inventory +0xE70 +0x1934)
+QuickFireChoiceAlt    0x1CE5034 data  src/game/CameraProbe.cpp  the same in the second slot (inventory +0x3160 +0x1934)
+QuickFireRefresh      0x8FCD60  code  docs/RE-NOTES.md          makes the saved choice Jin's tool (CHero +0x6D4) if he has it, each frame
+QuickFireSelectKeys   0x9011A0  code  docs/RE-NOTES.md          the game's own select keys (actions 0x82 to 0x85: kunai, sticky, flame, smoke)
+QuickFireWheel        0x112EBE8 data  docs/RE-NOTES.md          the quick-fire wheel's tools (18 to 21), after the four stances
 
 # The game's HUD maps (vr_bow.txt's 8th number hides the aiming reticle, maps 16 and 17)
 UiMapGetter           0x99A110  code  src/game/CameraProbe.cpp  returns HUD map edx (0 to 0x57) from the array below

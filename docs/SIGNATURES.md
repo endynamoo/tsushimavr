@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**136 of 148** offsets have a unique pattern.
+**144 of 156** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -158,6 +158,14 @@ globals, tables and vtables).
 | CraftKindNames | `+0x17AB380` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
 | ArrowCountKeep | `+0x52CB51` | Direct | `8B 4C 08 08 89 8C 24 80 00 00 00 3B F1` | 4 | hook: ecx = the old count, esi = the new one, rbp = the kind | `src/game/InfiniteArrows.h` |
 | ArrowSpilledKeep | `+0x52CCE4` | Direct | `8B 8C 08 14 01 00 00 89 8C 24 80 00 00 00` | 7 | hook: the same for the horse's count | `src/game/InfiniteArrows.h` |
+| QuickFireChoiceGet | `+0x8E27A0` | Direct | `48 83 EC 28 48 8B 49 38 80 B9 70 40 00 00 00 75 ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 84 C0 0F 45 0D ?? ?? ?? ?? 8B C1 48 83 C4 28 C3 B8 FF FF FF FF 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC 48 63 C2` | 0 | PREFERRED_QUICK_FIRE_AMMO's getter: Jin's saved quick-fire choice | `src/game/CameraProbe.cpp` |
+| SaveSlotTest | `+0x59A800` | Direct | `80 3D ?? ?? ?? ?? 01 0F 94 C0 C3 CC` | 0 | true when the second save slot's inventory is in use | `src/game/CameraProbe.cpp` |
+| SaveSlotByte | `+0x1D718E8` | RIP (15 uses) | `80 3D ?? ?? ?? ?? 01 48 8B 6C 24 50` | 0 | the byte it tests (1: the second slot) | `src/game/CameraProbe.cpp` |
+| QuickFireChoice | `+0x1CE2D44` | RIP (4 uses) | `8B 1D ?? ?? ?? ?? 84 C0 0F 45 1D ?? ?? ?? ?? 83 FB FF 74 ?? 8B D3` | 0 | Jin's saved quick-fire choice (inventory +0xE70 +0x1934) | `src/game/CameraProbe.cpp` |
+| QuickFireChoiceAlt | `+0x1CE5034` | RIP (4 uses) | `0F 45 1D ?? ?? ?? ?? 83 FB FF 74 ?? 8B D3` | 0 | the same in the second slot (inventory +0x3160 +0x1934) | `src/game/CameraProbe.cpp` |
+| QuickFireRefresh | `+0x8FCD60` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B 49 38 80 B9 70 40 00 00 00` | 0 | makes the saved choice Jin's tool (CHero +0x6D4) if he has it, each frame | `docs/RE-NOTES.md` |
+| QuickFireSelectKeys | `+0x9011A0` | Direct | `40 56 48 83 EC 30 48 8B F1 48 8D 0D ?? ?? ?? ??` | 0 | the game's own select keys (actions 0x82 to 0x85: kunai, sticky, flame, smoke) | `docs/RE-NOTES.md` |
+| QuickFireWheel | `+0x112EBE8` | RIP (2 uses) | `4C 8D 35 ?? ?? ?? ?? 4C 89 7C 24 68` | 0 | the quick-fire wheel's tools (18 to 21), after the four stances | `docs/RE-NOTES.md` |
 | UiMapGetter | `+0x99A110` | Direct | `83 FA 57 77 ?? 48 63 C2 48 8D 0D ?? ?? ?? ??` | 0 | returns HUD map edx (0 to 0x57) from the array below | `src/game/CameraProbe.cpp` |
 | UiMaps | `+0x347AAF8` | RIP (6 uses) | `48 8D 0D ?? ?? ?? ?? 48 63 C2 49 8B D8` | 0 | the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow) | `src/game/CameraProbe.cpp` |
 | UiMapHide | `+0x6F9120` | Direct | `40 57 48 83 EC 30 80 B9 5E 07 00 00 00` | 0 | hides a HUD map: clears +0x75E, fades it out | `src/game/CameraProbe.cpp` |

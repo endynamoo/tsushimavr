@@ -1,11 +1,13 @@
 // Offline checks for the gadgets on Jin's body (src/game/TorsoGadgets.h): the places, the
 // settings, taking with the grips, what the sword and the bow keep, drinking at the mouth,
-// throwing and putting back, the buttons the game gets, and the hand's speed.
+// throwing and putting back, the buttons the game gets, the hand's speed, the tool the game
+// must take before RB, and the throw's aim along the hand.
 //
 //   build\bin\torso_gadgets_selftest.exe
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 #include "game/TorsoGadgets.h"
 
@@ -46,6 +48,8 @@ struct Player {
     bool bowPlace[2] = {};
     bool tracked = true;
     int count[tg::kItems] = {-1, -1, -1, -1, -1, -1, -1};
+    int quickFire = -2;  // the game's tool, -2 not known
+    bool follow = false;  // the game takes the tool asked for on the next update
     int events[2][16] = {};
     int rbPresses = 0;
     int healPresses = 0;
@@ -94,7 +98,11 @@ struct Player {
             in.count[i] = count[i];
         }
         in.now = now;
+        in.quickFire = quickFire;
         last = machine.Update(config, in);
+        if (follow && last.select >= 0) {
+            quickFire = last.select;
+        }
         for (int side = 0; side < 2; ++side) {
             ++events[side][static_cast<int>(last.hand[side].event)];
         }
@@ -189,15 +197,44 @@ void TestPlaces() {
     Check("place: darts behind the left wrist",
           tg::PlacePoint(body, tg::kPlaces[Index(Item::Darts)], at) && Near(at[0], 22.0f, 0.01f));
 
-    // The map keeps its places apart, and only the first two are built.
+    // The map keeps its places apart; the gourd, the kunai, the sticky and the smoke bombs
+    // are built.
     int built = 0;
     for (int i = 0; i < tg::kItems; ++i) {
         built += tg::kPlaces[i].built ? 1 : 0;
         Check("place: in the order of the items", tg::kPlaces[i].item == static_cast<Item>(i));
     }
-    Check("place: the gourd and the kunai are built", built == 2 &&
-                                                      tg::kPlaces[Index(Item::Gourd)].built &&
-                                                      tg::kPlaces[Index(Item::Kunai)].built);
+    Check("place: four are built", built == 4 && tg::kPlaces[Index(Item::Gourd)].built &&
+                                       tg::kPlaces[Index(Item::Kunai)].built &&
+                                       tg::kPlaces[Index(Item::Sticky)].built &&
+                                       tg::kPlaces[Index(Item::Smoke)].built &&
+                                       !tg::kPlaces[Index(Item::Powder)].built);
+    // Built places in front, at least 15 cm apart from each other (the reach is 12).
+    body = tg::Body();
+    body.chest[2] = 135.0f;
+    body.hips[2] = 97.0f;
+    float points[tg::kItems][3];
+    for (int i = 0; i < tg::kItems; ++i) {
+        tg::PlacePoint(body, tg::kPlaces[i], points[i]);
+    }
+    bool apart = true, front = true;
+    for (int i = 0; i < tg::kItems; ++i) {
+        if (!tg::kPlaces[i].built) {
+            continue;
+        }
+        front = front && points[i][0] > 10.0f;
+        for (int j = i + 1; j < tg::kItems; ++j) {
+            if (tg::kPlaces[j].built && tg::Distance(points[i], points[j]) < 15.0f) {
+                apart = false;
+            }
+        }
+    }
+    Check("place: the built ones in front", front);
+    Check("place: the built ones apart", apart);
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Sticky)], at);
+    Check("place: the sticky bomb to the right, high", at[1] < -5.0f && at[2] > 125.0f);
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Smoke)], at);
+    Check("place: the smoke bomb to the right, below it", at[1] < -5.0f && at[2] < 120.0f);
 }
 
 void TestConfig() {
@@ -206,19 +243,25 @@ void TestConfig() {
     Check("config: off without the file", !config.on);
     config = tg::Parse(true, none, 0);
     Check("config: on with the file", config.on);
-    Check("config: defaults", config.reach == 12.0f && config.throwSpeed == 1.8f &&
+    Check("config: defaults", config.reach == 12.0f && config.throwSpeed == 1.2f &&
                                   config.drinkSeconds == 0.5f &&
-                                  config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f);
+                                  config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f &&
+                                  config.aim && config.keepDegrees == 12.0f &&
+                                  config.selectMs == 150);
     const float numbers[5] = {18.0f, 2.5f, 0.8f, 1.0f, 20.0f};
     config = tg::Parse(true, numbers, 5);
     Check("config: read", config.reach == 18.0f && config.throwSpeed == 2.5f &&
                               config.drinkSeconds == 0.8f &&
                               config.heal == tg::HealButton::Down && config.mouthRadius == 20.0f);
-    const float wrong[5] = {200.0f, 0.0f, -1.0f, 7.0f, 1.0f};
-    config = tg::Parse(true, wrong, 5);
+    const float wrong[7] = {200.0f, 0.0f, -1.0f, 7.0f, 1.0f, 2.0f, 60.0f};
+    config = tg::Parse(true, wrong, 7);
     Check("config: out of range keeps the defaults",
-          config.reach == 12.0f && config.throwSpeed == 1.8f && config.drinkSeconds == 0.5f &&
-              config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f);
+          config.reach == 12.0f && config.throwSpeed == 1.2f && config.drinkSeconds == 0.5f &&
+              config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f && config.aim &&
+              config.keepDegrees == 12.0f);
+    const float aim[7] = {12.0f, 1.2f, 0.5f, 0.0f, 14.0f, 0.0f, 0.0f};
+    config = tg::Parse(true, aim, 7);
+    Check("config: the game's aim, nothing kept", !config.aim && config.keepDegrees == 0.0f);
     Check("config: names", tg::HealButtonName(tg::HealButton::Left)[0] == 'D');
 }
 
@@ -522,7 +565,7 @@ void TestWhoComesFirst() {
     player.Step();
 
     // A place on the map that is not built: the grip is the game's.
-    player.At(1, Item::Sticky, 3.0f);
+    player.At(1, Item::Powder, 3.0f);
     player.grip[1] = true;
     player.Step();
     Check("first: not built", !player.last.hand[1].take && player.Count(1, Event::Took) == 1);
@@ -540,6 +583,179 @@ void TestWhoComesFirst() {
     player.Step();
 }
 
+void TestTools() {
+    Check("tools: the kunai's", tg::QuickFireAmmo(Item::Kunai) == 18);
+    Check("tools: the smoke bomb's", tg::QuickFireAmmo(Item::Smoke) == 19);
+    Check("tools: the sticky bomb's", tg::QuickFireAmmo(Item::Sticky) == 20);
+    Check("tools: none for the gourd and the black powder bomb",
+          tg::QuickFireAmmo(Item::Gourd) == -1 && tg::QuickFireAmmo(Item::Powder) == -1);
+    Check("tools: names", std::string(tg::AmmoName(18)) == "ThrowingDagger" &&
+                              std::string(tg::AmmoName(19)) == "SmokeBomb" &&
+                              std::string(tg::AmmoName(20)) == "StickyBomb" &&
+                              std::string(tg::AmmoName(21)) == "FireBlade" &&
+                              std::string(tg::AmmoName(-1)) == "none" &&
+                              std::string(tg::AmmoName(31)) == "?");
+}
+
+// Throws one `item` with the right hand, 0.4 m forward in 110 ms.
+void ThrowOne(Player& player, Item item) {
+    player.At(1, item, 5.0f);
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    player.Swing(1, 0.4f, 110);
+    player.grip[1] = false;
+}
+
+void TestSelect() {
+    // The game's tool known and right: RB at once, "selected".
+    Player player;
+    player.quickFire = 20;
+    ThrowOne(player, Item::Sticky);
+    player.Step();
+    Check("select: thrown", player.last.hand[1].event == Event::Thrown &&
+                                player.last.hand[1].item == Item::Sticky);
+    Check("select: already the tool", player.last.press == tg::Press::Selected &&
+                                          player.last.pressAmmo == 20 && player.last.rb &&
+                                          player.last.waited == 0);
+    player.Wait(200);
+
+    // Another tool selected: RB waits while the tool is asked for, then goes down.
+    player.quickFire = 18;
+    ThrowOne(player, Item::Smoke);
+    player.Step();
+    Check("select: asks for the smoke bomb", player.last.select == 19 && !player.last.rb &&
+                                                 player.last.press == tg::Press::None);
+    player.Step();
+    Check("select: still waiting", player.last.select == 19 && !player.last.rb);
+    player.quickFire = 19;  // the game took it
+    player.Step();
+    Check("select: RB once the game took it", player.last.rb &&
+                                                  player.last.press == tg::Press::Selected &&
+                                                  player.last.pressAmmo == 19 &&
+                                                  player.last.waited == 22);
+    Check("select: no longer asked", player.last.select == -1);
+    player.Wait(200);
+    Check("select: two presses", player.rbPresses == 2);
+
+    // The game never takes it (not unlocked, or the address wrong): pressed anyway in 150 ms.
+    player.quickFire = 18;
+    ThrowOne(player, Item::Sticky);
+    int waits = 0;
+    for (int i = 0; i < 30 && !player.last.rb; ++i) {
+        player.Step();
+        waits += player.last.select == 20 ? 1 : 0;
+    }
+    Check("select: timed out", player.last.press == tg::Press::TimedOut && player.last.rb &&
+                                   player.last.waited >= 150 && player.last.waited < 165);
+    Check("select: asked for all that time", waits >= 13);
+    player.Wait(200);
+
+    // Not known (-2): at once, as before.
+    player.quickFire = -2;
+    ThrowOne(player, Item::Kunai);
+    player.Step();
+    Check("select: not known, at once", player.last.press == tg::Press::AtOnce && player.last.rb);
+    player.Wait(200);
+    Check("select: four presses", player.rbPresses == 4);
+
+    // Two throws of different tools together: each waits for its own.
+    Player two;
+    two.quickFire = 18;
+    two.follow = true;  // the game takes what is asked for, one update later
+    two.At(0, Item::Kunai, 5.0f);
+    two.At(1, Item::Smoke, 5.0f);
+    two.Step();
+    two.grip[0] = two.grip[1] = true;
+    two.Step();
+    for (int s = 0; s < 10; ++s) {
+        two.hand[0][2] -= 0.04f;
+        two.hand[1][2] -= 0.04f;
+        two.Step();
+    }
+    two.grip[0] = two.grip[1] = false;
+    int asked[32] = {};
+    int pressed[32] = {};
+    for (int i = 0; i < 60; ++i) {
+        two.Step();
+        if (two.last.select >= 0) {
+            ++asked[two.last.select];
+        }
+        if (two.last.press != tg::Press::None) {
+            ++pressed[two.last.pressAmmo];
+        }
+    }
+    Check("select: two thrown", two.Count(0, Event::Thrown) == 1 && two.Count(1, Event::Thrown) == 1);
+    Check("select: each its own press", pressed[18] == 1 && pressed[19] == 1 && two.rbPresses == 2);
+    Check("select: the smoke bomb asked for", asked[19] >= 1);
+}
+
+void TestAim() {
+    // Game space: X forward, Z up. The game lobs at 1500 cm/s ahead and a little up.
+    const float game[3] = {1450.0f, 0.0f, 380.0f};
+    float out[3], apart = 0.0f;
+    // The hand threw 40 degrees to the left: turned, at the game's speed.
+    const float left[3] = {0.766f, 0.643f, 0.0f};
+    Check("aim: along the hand", tg::AimThrow(game, left, 12.0f, out, &apart) == tg::Aim::Hand);
+    Check("aim: the game's speed", Near(tg::Length(out), tg::Length(game), 0.5f));
+    Check("aim: the hand's line", Near(out[1] / tg::Length(out), 0.643f, 0.001f) &&
+                                      Near(out[2], 0.0f, 0.001f));
+    Check("aim: how far apart", apart > 40.0f && apart < 45.0f);
+    // Close to the game's line (its target): kept.
+    const float close[3] = {0.97f, 0.05f, 0.24f};
+    Check("aim: close is kept", tg::AimThrow(game, close, 12.0f, out) == tg::Aim::Kept &&
+                                    out[0] == game[0] && out[2] == game[2]);
+    Check("aim: nothing kept with 0", tg::AimThrow(game, close, 0.0f, out) == tg::Aim::Hand);
+    // No speed, or no line: left alone.
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    Check("aim: no game speed", tg::AimThrow(none, left, 12.0f, out) == tg::Aim::Unusable);
+    Check("aim: no hand line", tg::AimThrow(game, none, 12.0f, out) == tg::Aim::Unusable &&
+                                   out[0] == game[0]);
+
+    // The room to the game: forward (-Z) is +X with no turn; up is +Z; right (+X) is -Y.
+    float g[3];
+    const float forward[3] = {0.0f, 0.0f, -1.0f};
+    tg::RoomToGame(forward, 0.0f, g);
+    Check("room: forward", Near(g[0], 1.0f, 1e-5f) && Near(g[1], 0.0f, 1e-5f));
+    const float up[3] = {0.0f, 1.0f, 0.0f};
+    tg::RoomToGame(up, 0.7f, g);
+    Check("room: up stays up", Near(g[2], 1.0f, 1e-5f) && Near(g[0], 0.0f, 1e-5f));
+    const float right[3] = {1.0f, 0.0f, 0.0f};
+    tg::RoomToGame(right, 0.0f, g);
+    Check("room: right is -Y", Near(g[1], -1.0f, 1e-5f));
+    // Turned 90 degrees (the stage faces the world's +Y): forward is +Y.
+    tg::RoomToGame(forward, 1.5707963f, g);
+    Check("room: turned", Near(g[1], 1.0f, 1e-5f) && Near(g[0], 0.0f, 1e-5f));
+
+    // A throw's line comes out of the machine with the throw.
+    Player player;
+    ThrowOne(player, Item::Kunai);
+    player.Step();
+    Check("aim: the throw's line", player.last.hand[1].event == Event::Thrown &&
+                                       Near(player.last.hand[1].dir[2], -1.0f, 0.01f));
+}
+
+void TestSlowThrow() {
+    // 1.4 m/s, which threw nothing at 1.8 on 2026-12-02: a throw now.
+    Player player;
+    ThrowOne(player, Item::Kunai);  // sets up; replace its swing with a slower one
+    player.Wait(300);
+    player.rbPresses = 0;
+    player.At(1, Item::Kunai, 5.0f);
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    player.Swing(1, 0.154f, 110);  // 1.4 m/s
+    // The let-go comes 150 ms after the fastest part (the hand already still).
+    for (int i = 0; i < 14; ++i) {
+        player.Step();
+    }
+    player.grip[1] = false;
+    player.Step();
+    Check("slow: 1.4 m/s let go late throws", player.last.hand[1].event == Event::Thrown &&
+                                                  player.last.hand[1].speed > 1.2f);
+}
+
 }  // namespace
 
 int main() {
@@ -549,6 +765,10 @@ int main() {
     TestTakeAndDrink();
     TestThrow();
     TestWhoComesFirst();
+    TestTools();
+    TestSelect();
+    TestAim();
+    TestSlowThrow();
     std::printf("torso_gadgets_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

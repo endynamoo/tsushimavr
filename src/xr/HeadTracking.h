@@ -71,6 +71,17 @@ void SetGadgetReach(const torsogadgets::Reaches& reach);
 // The last press made for a gadget (a heal, or RB for a throw): when (GetTickCount64, 0
 // never) and for what.
 uint64_t GadgetPress(torsogadgets::Item* item);
+// The last throw of a gadget, for its launch: when RB went down for it (GetTickCount64, 0
+// never), what was thrown, its quick-fire tool, and the hand's line in the room (OpenXR
+// stage, a unit vector) and speed (m/s) at the let-go.
+struct GadgetThrow {
+    uint64_t tick = 0;
+    torsogadgets::Item item = torsogadgets::Item::None;
+    int ammo = -1;
+    float dir[3] = {};
+    float speed = 0.0f;
+};
+GadgetThrow LastGadgetThrow();
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);
