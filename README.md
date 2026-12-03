@@ -1,5 +1,7 @@
 # Tsushima VR
 
+**If Flat2VR discord mods see this, please look at my autoban from your server.**
+
 > **Development build, not a player release yet.** This repository is pre-alpha source.
 > The open alpha will be a zip with a launcher (see [docs/INSTALL.md](docs/INSTALL.md)).
 
