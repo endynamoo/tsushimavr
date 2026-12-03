@@ -39,6 +39,7 @@ constexpr Code kPosition{0x93C070, {0x4C, 0x8B, 0x41, 0x38, 0x48, 0x8B, 0xC2, 0x
 // The melee behaviour node (as +0xA87C00 reads it).
 constexpr uintptr_t kNodePerson = 0x38;
 constexpr uintptr_t kNodeGadget = 0x148;    // his melee weapon (+0xA884D2)
+constexpr uintptr_t kNodeEvadeSet = 0x320;  // the evade set +0xA88A80 chose, or 0 (+0xA88C7A)
 constexpr uintptr_t kNodeRules = 0x328;     // entries of 0x40, count at +0x330
 constexpr uintptr_t kNodeRuleCount = 0x330;
 constexpr uintptr_t kRuleSize = 0x40;
@@ -75,10 +76,37 @@ struct Foe {
     uint64_t last = 0;  // GetTickCount64 of his last evade of ours
 };
 Foe g_foes[kMostFoes];
+// Why an evade did not start in a node update. Bouts 95 to 98 (2026-12-03): 69 asked, none
+// played, and no "dodge: class" line in any of 41 logs, so Evade never got past the node's
+// list: +0xA87C00 starts with `cmp dword [rcx+0x330], 0; je` (static, build 1110.1020), and
+// that list (entries of 0x40) holds the reactions the node can play now. +0xA88A80 fills it
+// with an evade set (type 1, the set at node +0x320) only when the node's data has one for his
+// class and stance. The old line ("busy, no room, or no evade set") did not say which.
+enum class Why { None, NoList, Empty, NoRule, NoRoom, NoPlace };
+const char* WhyText(Why why) {
+    switch (why) {
+        case Why::None: return "no update of his node read";
+        case Why::NoList: return "his node could not be read";
+        case Why::Empty: return "his node had no reactions at all (its list was empty)";
+        case Why::NoRule: return "his node had reactions, none of the rule type asked for";
+        case Why::NoRoom: return "no direction had room";
+        case Why::NoPlace: return "his place or Jin's could not be read";
+    }
+    return "?";
+}
+
 struct Pending {
     uintptr_t person = 0;
     uintptr_t jin = 0;
     uint64_t tick = 0;
+    // Tried again in each update of his node until it plays or kPendingMs runs out: the
+    // node's list may fill a frame or two after the swing was told.
+    int updates = 0;
+    Why why = Why::None;
+    int count = 0;      // the node's reactions, last seen
+    int rules = 0;      // of them, of the rule type asked for
+    int directions = 0; // tried, in all
+    uintptr_t set = 0;  // the node's evade set (+0x320), last seen, or 0
 };
 Pending g_pending[kMostPending];
 std::atomic<int> g_pendingCount{0};
@@ -192,19 +220,30 @@ void Describe(uintptr_t person, uintptr_t entries, int count) {
 // As +0xA88401..+0xA88570 does for a rule whose time came: from "away from the attacker",
 // each of the row's angles (mirrored in a random order when the row says so) until one
 // direction has room and the evade starts.
-bool Evade(uintptr_t node, uintptr_t person, uintptr_t jin, int* rules, int* tries) {
+bool Evade(uintptr_t node, uintptr_t person, uintptr_t jin, int* rules, int* tries, Why* why,
+           int* listed, uintptr_t* set) {
     uintptr_t entries = 0, gadget = 0;
     int count = 0;
-    if (!ReadValue(node + kNodeRules, &entries) || !ReadValue(node + kNodeRuleCount, &count) ||
-        !ReadValue(node + kNodeGadget, &gadget) || !entries || !gadget || count <= 0 ||
-        count > kMostRules) {
+    *why = Why::NoList;
+    if (!ReadValue(node + kNodeRuleCount, &count) || !ReadValue(node + kNodeEvadeSet, set)) {
+        return false;
+    }
+    *listed = count;
+    if (count == 0) {
+        *why = Why::Empty;  // the game's own reaction update returns at once too
+        return false;
+    }
+    if (!ReadValue(node + kNodeRules, &entries) || !ReadValue(node + kNodeGadget, &gadget) ||
+        !entries || !gadget || count < 0 || count > kMostRules) {
         return false;
     }
     Describe(person, entries, count);
     float me[4] = {}, him[4] = {};
     if (!Place(person, me) || !Place(jin, him)) {
+        *why = Why::NoPlace;
         return false;
     }
+    *why = Why::NoRule;
     const float away = std::atan2(me[1] - him[1], me[0] - him[0]);
     const int wanted = g_ruleType.load(std::memory_order_relaxed);
     for (int i = 0; i < count; ++i) {
@@ -235,6 +274,9 @@ bool Evade(uintptr_t node, uintptr_t person, uintptr_t jin, int* rules, int* tri
                 }
             }
         }
+    }
+    if (*rules > 0) {
+        *why = Why::NoRoom;
     }
     return false;
 }
@@ -278,10 +320,21 @@ void OnReactions(SafetyHookContext& ctx) {
             }
             if (tick - p.tick > kPendingMs) {
                 static int logged = 0;
-                if (logged++ < 40) {
-                    Log("dodge: %llX: no melee reaction update of his within %llu ms (not in melee?)",
-                        static_cast<unsigned long long>(p.person),
-                        static_cast<unsigned long long>(kPendingMs));
+                if (logged++ < 80) {
+                    if (p.updates == 0) {
+                        Log("dodge: %llX: no melee reaction update of his within %llu ms (not in "
+                            "melee?)",
+                            static_cast<unsigned long long>(p.person),
+                            static_cast<unsigned long long>(kPendingMs));
+                    } else {
+                        Log("dodge: %llX did not evade in %llu ms (%d update(s) of his node): %s; "
+                            "%d reaction(s), %d rule(s) of type %d, %d direction(s) tried; evade "
+                            "set %s",
+                            static_cast<unsigned long long>(p.person),
+                            static_cast<unsigned long long>(kPendingMs), p.updates, WhyText(p.why),
+                            p.count, p.rules, g_ruleType.load(), p.directions,
+                            p.set ? "chosen" : "none");
+                    }
                 }
                 p = Pending{};
                 g_pendingCount.fetch_sub(1);
@@ -289,26 +342,37 @@ void OnReactions(SafetyHookContext& ctx) {
             }
             if (p.person == person) {
                 jin = p.jin;
-                p = Pending{};
-                g_pendingCount.fetch_sub(1);
             }
         }
     }
     if (!jin) {
         return;
     }
-    int rules = 0, tries = 0;
-    const bool evaded = Evade(node, person, jin, &rules, &tries);
-    if (evaded) {
-        std::lock_guard lock(g_lock);
-        Slot(person)->last = tick;
-    } else {
-        static int logged = 0;
-        if (logged++ < 80) {
-            Log("dodge: %llX did not evade: %d rule(s) of type %d, %d direction(s) tried (busy, "
-                "no room, or no evade set)",
-                static_cast<unsigned long long>(person), rules, g_ruleType.load(), tries);
+    int rules = 0, tries = 0, listed = 0;
+    Why why = Why::None;
+    uintptr_t set = 0;
+    const bool evaded = Evade(node, person, jin, &rules, &tries, &why, &listed, &set);
+    std::lock_guard lock(g_lock);
+    Pending* mine = nullptr;
+    for (auto& p : g_pending) {
+        if (p.person == person) {
+            mine = &p;
         }
+    }
+    if (evaded) {
+        Slot(person)->last = tick;
+        if (mine) {
+            *mine = Pending{};
+            g_pendingCount.fetch_sub(1);
+        }
+    } else if (mine) {
+        // Kept: tried again in his next update, until kPendingMs.
+        ++mine->updates;
+        mine->why = why;
+        mine->count = listed;
+        mine->rules = rules;
+        mine->directions += tries;
+        mine->set = set;
     }
 }
 

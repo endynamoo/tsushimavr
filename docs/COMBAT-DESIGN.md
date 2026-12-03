@@ -194,6 +194,14 @@ three times as long. Now (`CombatPace.h` `Pace`, `PairPause`):
   pair let go of Jin after N ms`, the per-second `pace:` line ends with `a pair moved him in N`,
   and `room: ... WAITING (a pair moves him)`.
 
+**7. Evades** (`enemy_dodge.txt`): bouts 95 to 98 asked 69 times and none played. The node's
+list of reactions was empty every time: the game's reaction update (`+0xA87C00`) returns at once
+then, and `+0xA88A80` fills that list only with an evade set the node's data has for his class
+and stance. A request is now tried again in each update of his node for 300 ms, and its line
+says why it did not play and whether an evade set was chosen:
+`dodge: X did not evade in 300 ms (N update(s) of his node): his node had no reactions at all
+(its list was empty); 0 reaction(s), 0 rule(s) of type 1, 0 direction(s) tried; evade set none`.
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with

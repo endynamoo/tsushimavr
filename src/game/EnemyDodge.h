@@ -18,6 +18,13 @@
 // (+0xA87C00 [+0xA87710]) with EvadeToward +0xA7AF40 [+0xA7AA50]. A VR swing never makes that
 // time come, so with enemy_dodge.txt a swing asks for the evade and the node's next update
 // plays one of its own evade rules, in the direction the game would choose.
+//
+// Bouts 95 to 98 (2026-12-03): 69 asked, none played; the node's list of reactions was empty
+// every time (+0xA87C00 returns at once then, and +0xA88A80 fills it only with an evade set the
+// node's data has for his class and stance). A request is now tried again in each update of
+// his node for kPendingMs, and its line says why it did not play ("his node had no reactions
+// at all", "none of the rule type", "no direction had room") and whether an evade set was
+// chosen, so the next bout shows which enemies can evade at all.
 
 #include <cstdint>
 
