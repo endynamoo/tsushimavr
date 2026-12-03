@@ -1681,6 +1681,24 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     if (!target) {
         return false;
     }
+    // X's attack target is the enemy the swing hit, not the one the game would pick (bout 67:
+    // "the targeting doesn't match what I'm aiming at", a dropped finisher). Jin's +0x530 is
+    // where X keeps its target (bout 45); set just before X, as aim_target.txt does.
+    {
+        uintptr_t holder = 0, was = 0;
+        const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+        if (jin && ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+            ReadValue(holder + kAttackTarget, &was);
+            const bool set = was == target || WriteTarget(holder + kAttackTarget, target);
+            static int logged = 0;
+            if (logged++ < 40) {
+                Log("finisher: X aimed at %llX, the enemy the swing hit (the game's target was "
+                    "%llX)%s",
+                    static_cast<unsigned long long>(target), static_cast<unsigned long long>(was),
+                    set ? "" : ": writing it FAILED");
+            }
+        }
+    }
     // The end of suffering wants X held (GameMove.h); the rest a tap.
     const unsigned pressMs =
         kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
