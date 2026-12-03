@@ -3663,6 +3663,8 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
 // Lights up the scabbard when the player is trying to put the sword away. Keeps where it
 // was drawn, in the world, for the camera update of the same image. Last of all: anything
 // else may still move the scabbard.
+constexpr float kHiltGlow = 24.0f;  // cm of the handle lit, from the scabbard's mouth
+
 void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw::Output& draw) {
     static std::mutex mutex;
     static glow::Fade fade;
@@ -3675,14 +3677,39 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
     const float dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
                                         static_cast<double>(frequency.QuadPart));
     lastTime = time;
-    const bool on = g_highlight.load(std::memory_order_relaxed) &&
+    const bool sheathe = g_highlight.load(std::memory_order_relaxed) &&
                     nativedraw::ShowTarget(draw.nearMouth, draw.miss, draw.inserting, draw.lined);
-    if (on != wasOn) {
-        Log("highlight: %s", on ? "ON" : "off");
-        wasOn = on;
+    // Bout 71: the hilt in the scabbard on his body, lit as a free right hand comes within
+    // 35 cm of it (bright within the draw's reach), in the same style.
+    using nativedraw::State;
+    const bool stored = draw.state == State::Stored || draw.state == State::Sheathed;
+    const float toHilt = draw.reach[1];
+    const bool hilt = !sheathe && g_highlight.load(std::memory_order_relaxed) && stored &&
+                      !draw.hold[1] && !draw.scabbardDropped && toHilt >= 0.0f &&
+                      toHilt <= 35.0f && xr::GadgetHeld(1) == torsogadgets::Item::None;
+    static bool hiltWas = false;
+    static float hiltStrength = 0.35f;
+    if (hilt) {
+        hiltStrength = toHilt <= nativedraw::kReach[1] ? 1.0f : 0.35f;
+    }
+    if (hilt != hiltWas) {
+        if (hilt) {
+            Log("highlight: the hilt lit (the right wrist %.0f cm from it, its reach %.0f)",
+                toHilt, nativedraw::kReach[1]);
+        }
+        hiltWas = hilt;
+    }
+    const bool on = sheathe || hilt;
+    if (sheathe != wasOn) {
+        Log("highlight: %s", sheathe ? "ON" : "off");
+        wasOn = sheathe;
+    }
+    static bool showHilt = false;
+    if (on) {
+        showHilt = hilt;
     }
     glow::Line line;
-    line.strength = fade.Update(on, dt);
+    line.strength = fade.Update(on, dt) * (showHilt ? hiltStrength : 1.0f);
     float root[16]{}, joint[16]{}, world[16]{};
     if (line.strength > 0.0f) {
         if (!ReadFloats(job, root, 16) ||
@@ -3694,8 +3721,14 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
             const float curve = g_swordCurve.load(std::memory_order_relaxed);
             const float level = g_swordLevel.load(std::memory_order_relaxed);
             for (int i = 0; i < glow::kPoints; ++i) {
-                const float z = nativedraw::kClear * static_cast<float>(i) /
-                                static_cast<float>(glow::kPoints - 1);
+                const float f = static_cast<float>(i) / static_cast<float>(glow::kPoints - 1);
+                if (showHilt) {
+                    // The handle, out of the mouth (the grip is at -Z: "wrist at Z -11").
+                    const float at[3] = {0.0f, 0.0f, -kHiltGlow * f};
+                    nativedraw::ToModel(at, world, line.point[i]);
+                    continue;
+                }
+                const float z = nativedraw::kClear * f;
                 const float at[3] = {0.0f, nativedraw::CurveY(z, curve, level), z};
                 nativedraw::ToModel(at, world, line.point[i]);
             }
@@ -5018,6 +5051,8 @@ struct BowMarks {
     bool known[2] = {};
     bool in[2] = {};
     float point[2][3] = {};
+    float wrist[2] = {-1.0f, -1.0f};  // cm from the wrist (as the grips measure), -1 none
+    float radius[2] = {};             // the grips' reach
 };
 std::mutex g_bowMarksMutex;
 BowMarks g_bowMarks;
@@ -5036,7 +5071,6 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
     reach.swordOut = draw.state == nativedraw::State::Held ||
                      draw.state == nativedraw::State::Drawing ||
                      draw.state == nativedraw::State::Sliding;
-    reach.scabbardFirst = draw.inReach[0];
     uint32_t bowJoint = 0, quiverJoint = 0;
     float bow[3]{}, quiver[3]{}, spot[3]{};
     const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
@@ -5044,6 +5078,16 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
     if (valid[0]) {
         bowgrips::FromEye(eye, bowgrips::kBowSpot, spot);
         reach.bow = bowgrips::Measure(wrists[0], bowKnown, bow, true, spot, grips.bowReach);
+    }
+    {
+        // Bout 71: "the scabbard goes first" refused the bow to a hand 33 to 48 cm from it.
+        // Only when the hand is nearer the scabbard than the bow.
+        float bowCm = reach.bow.object;
+        if (reach.bow.spot >= 0.0f && (bowCm < 0.0f || reach.bow.spot < bowCm)) {
+            bowCm = reach.bow.spot;
+        }
+        reach.scabbardFirst = draw.inReach[0] &&
+                              !(draw.reach[0] >= 0.0f && bowCm >= 0.0f && bowCm < draw.reach[0]);
     }
     const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
     const bool hip = grips.quiver == bowgrips::Quiver::Hip;
@@ -5059,6 +5103,14 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
         // The game's thing where it can be read, its spot on the body otherwise.
         marks.known[0] = valid[0];
         marks.in[0] = reach.bow.in;
+        marks.radius[0] = grips.bowReach;
+        marks.radius[1] = grips.quiverReach;
+        for (int side = 0; side < 2; ++side) {
+            const bowgrips::Reach& r = side == 0 ? reach.bow : reach.quiver;
+            marks.wrist[side] = r.object >= 0.0f && (r.spot < 0.0f || r.object < r.spot)
+                                    ? r.object
+                                    : r.spot;
+        }
         if (bowKnown) {
             std::memcpy(marks.point[0], bow, sizeof(bow));
         } else {
@@ -5098,7 +5150,8 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
             "%.0f; the sword %s (%s)%s; the bow %s, %s",
             reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot,
             reach.bow.in ? " IN REACH" : "",
-            reach.scabbardFirst ? " (the scabbard goes first)" : "", reach.quiver.object,
+            reach.scabbardFirst ? " (the scabbard goes first: it is nearer)" : "",
+            reach.quiver.object,
             quiverJoint, quiver[0], quiver[1], quiver[2], reach.quiver.spot,
             reach.quiver.in ? " IN REACH" : "", eye[0], eye[1], eye[2],
             reach.swordOut ? "OUT" : "away", state >= 0 && state < 7 ? kStates[state] : "?",
@@ -5663,6 +5716,34 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
         }
     }
+    {
+        // Bout 71: the hand going for the hilt took the bombs on its way. The sword goes first
+        // within its grab reach or when nearer, and a gadget needs a hand that stays.
+        static tg::Settle settle[2];
+        static bool firstWas[2] = {};
+        const uint64_t tick = GetTickCount64();
+        for (int side = 0; side < 2; ++side) {
+            float nearest = -1.0f;
+            for (int i = 0; i < tg::kItems; ++i) {
+                const float d = reach.distance[side][i];
+                if (tg::kPlaces[i].built && d >= 0.0f && (nearest < 0.0f || d < nearest)) {
+                    nearest = d;
+                }
+            }
+            reach.swordFirst[side] =
+                tg::SwordFirst(draw.reach[side], nativedraw::kReach[side], nearest);
+            reach.settled[side] = settle[side].Update(
+                nearest >= 0.0f && nearest <= config.reach, tick, config.settleMs);
+            const bool close = nearest >= 0.0f && nearest <= 2.0f * config.reach;
+            if (reach.swordFirst[side] && close && !firstWas[side]) {
+                Log("gadgets: %s %.0f cm from the %s, %.0f from the nearest gadget: the sword "
+                    "goes first (its reach %.0f)",
+                    side == 0 ? "LG" : "RG", draw.reach[side],
+                    side == 0 ? "scabbard" : "hilt", nearest, nativedraw::kReach[side]);
+            }
+            firstWas[side] = reach.swordFirst[side] && close;
+        }
+    }
     xr::SetGadgetReach(reach);
     {
         // Where they are: the place a free hand comes near (30 cm), or what a hand holds.
@@ -5690,25 +5771,34 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             shown = now;
         }
         float strength = marker.strength;
-        // No gadget near: the bow on his back (the left hand) or the quiver (the right),
-        // in the same style, within 30 cm of a free hand.
+        // The bow on his back (the left hand) or the quiver (the right), in the same style:
+        // measured from the wrist, as the grips take them, faint within 15 cm more than
+        // their reach and bright in it. In reach they win over a gadget (the grips' take
+        // does: Miss::BowPlace); otherwise only with no gadget near. Bout 71 showed the
+        // quiver's marker once: the gourd's and the bombs' won.
         static int bowShown = -1;
         int bowNow = -1;
-        if (!on) {
+        {
             BowMarks marks;
             {
                 std::lock_guard bowLock(g_bowMarksMutex);
                 marks = g_bowMarks;
             }
             float best = -1.0f;
+            bool bestIn = false;
             for (int side = 0; side < 2; ++side) {
                 if (!marks.known[side] || !valid[side] || draw.hold[side] ||
-                    xr::GadgetHeld(side) != tg::Item::None) {
+                    xr::GadgetHeld(side) != tg::Item::None || !(marks.wrist[side] >= 0.0f) ||
+                    marks.wrist[side] > marks.radius[side] + 15.0f) {
                     continue;
                 }
-                const float d = tg::Distance(grips[side], marks.point[side]);
-                if (d <= 30.0f && (best < 0.0f || d < best)) {
-                    best = d;
+                if (on && !marks.in[side]) {
+                    continue;
+                }
+                if (best < 0.0f || (marks.in[side] && !bestIn) ||
+                    (marks.in[side] == bestIn && marks.wrist[side] < best)) {
+                    best = marks.wrist[side];
+                    bestIn = marks.in[side];
                     bowNow = side;
                 }
             }
@@ -9188,11 +9278,11 @@ void ControlThread() {
         {
             const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-            float numbers[8] = {};
+            float numbers[9] = {};
             int count = 0;
             if (exists) {
                 std::ifstream file(g_dir + L"torso_gadgets.txt");
-                while (count < 8 && file >> numbers[count]) {
+                while (count < 9 && file >> numbers[count]) {
                     ++count;
                 }
             }
@@ -9203,7 +9293,7 @@ void ControlThread() {
                 gadgets.drinkSeconds != was.drinkSeconds || gadgets.heal != was.heal ||
                 gadgets.mouthRadius != was.mouthRadius || gadgets.aim != was.aim ||
                 gadgets.keepDegrees != was.keepDegrees ||
-                gadgets.leastSpeed != was.leastSpeed) {
+                gadgets.leastSpeed != was.leastSpeed || gadgets.settleMs != was.settleMs) {
                 if (gadgets.on) {
                     Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of the gourd (on "
                         "the belt, right of the buckle), a kunai (on the chest strap, left of "
@@ -9212,11 +9302,14 @@ void ControlThread() {
                         "cm of the mouth for %.1f s presses %s (the heal); a tool let go at "
                         "%.1f m/s or more is made the game's selected tool, then RB throws "
                         "it, launched %s (the game's own line kept within %.0f deg of the "
-                        "hand's) at %.0f m/s or the game's speed when more, with its gravity",
+                        "hand's) at %.0f m/s or the game's speed when more, with its gravity; a "
+                        "hand takes after %llu ms in reach, and never when the sword's hilt or "
+                        "scabbard is in its reach or nearer",
                         gadgets.reach, gadgets.mouthRadius, gadgets.drinkSeconds,
                         torsogadgets::HealButtonName(gadgets.heal), gadgets.throwSpeed,
                         gadgets.aim ? "along the hand" : "where the game aims (6th number 0)",
-                        gadgets.keepDegrees, gadgets.leastSpeed / 100.0f);
+                        gadgets.keepDegrees, gadgets.leastSpeed / 100.0f,
+                        static_cast<unsigned long long>(gadgets.settleMs));
                 } else {
                     Log("gadgets: torso_gadgets.txt off");
                 }

@@ -4087,8 +4087,9 @@ bool GadgetHasGrip(int hand) {
     const uint64_t now = GetTickCount64();
     std::lock_guard lock(g_gadgetMutex);
     if (!g_gadgetConfig.on || g_gadgetReachTick == 0 || now - g_gadgetReachTick > 200 ||
-        !g_gadgetReach.known || g_gadgetReach.busy[hand]) {
-        return false;
+        !g_gadgetReach.known || g_gadgetReach.busy[hand] || g_gadgetReach.swordFirst[hand] ||
+        !g_gadgetReach.settled[hand]) {
+        return false;  // the sword's (bout 71: the hilt lost presses to the bombs)
     }
     for (int i = 0; i < tg::kItems; ++i) {
         const float d = g_gadgetReach.distance[hand][i];

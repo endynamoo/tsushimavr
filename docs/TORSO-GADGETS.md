@@ -331,3 +331,29 @@ The markers showed and a sticky bomb was thrown, but untargeted it floated.
   (left hand) or the quiver (right) is marked, from within 30 cm. It is bright when the
   grips take it. A dropped sword or scabbard is lit along its length: faint within 6 m of
   a hand, bright within the force pull's 2 m. `no_highlight.txt` turns that off.
+
+### After bout 71 (2026-12-03)
+
+- **The sword goes first.** In bout 71 the right hand took the sticky and smoke bombs (20
+  takes) on its way to the hilt. Now a gadget is not taken in either of these cases, and the
+  press goes to the draw:
+  - the hand is within the sword's grab reach (19.8 cm to the hilt from the right wrist,
+    24.2 to the scabbard from the left);
+  - the hand is nearer the sword than any gadget.
+
+  The log says `gadgets: RG N cm from the hilt, M from the nearest gadget: the sword goes
+  first`.
+- **A hand must settle.** A take needs the hand within reach for 120 ms (the 9th number),
+  so one passing by takes nothing (`took nothing: the hand only passed by`). Reach is back
+  to 12 cm.
+- **The bow and the quiver.** In bout 71 the grips refused them in three ways:
+  - out of reach: the left wrist was 50 to 75 cm from the bow (45 takes), the right 26 to
+    48 from the hip quiver's spot (25 takes);
+  - "the scabbard goes first", at 33 to 48 cm from the bow;
+  - the sword was out.
+
+  The scabbard now goes first only when the hand is nearer it than the bow. Their marker
+  is measured from the wrist, as the grips are. It is bright in their reach and wins over
+  a gadget there.
+- **The hilt** in the scabbard on his body is lit as a free right hand comes within 35 cm,
+  bright within its reach (`highlight: the hilt lit`).

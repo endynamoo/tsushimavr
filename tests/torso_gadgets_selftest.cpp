@@ -45,6 +45,8 @@ struct Player {
     float distance[2][tg::kItems] = {};
     bool known = true;
     bool busy[2] = {};
+    bool swordFirst[2] = {};
+    bool settled[2] = {true, true};
     bool bowHeld = false;
     bool bowPlace[2] = {};
     bool tracked = true;
@@ -87,6 +89,8 @@ struct Player {
                 in.reach.distance[side][i] = distance[side][i];
             }
             in.reach.busy[side] = busy[side];
+            in.reach.swordFirst[side] = swordFirst[side];
+            in.reach.settled[side] = settled[side];
             in.bowPlace[side] = bowPlace[side];
         }
         in.reach.known = known;
@@ -252,7 +256,7 @@ void TestConfig() {
     Check("config: off without the file", !config.on);
     config = tg::Parse(true, none, 0);
     Check("config: on with the file", config.on);
-    Check("config: defaults", config.reach == 15.0f && config.throwSpeed == 1.2f &&
+    Check("config: defaults", config.reach == 12.0f && config.throwSpeed == 1.2f &&
                                   config.drinkSeconds == 0.5f &&
                                   config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f &&
                                   config.aim && config.keepDegrees == 12.0f &&
@@ -265,7 +269,7 @@ void TestConfig() {
     const float wrong[7] = {200.0f, 0.0f, -1.0f, 7.0f, 1.0f, 2.0f, 60.0f};
     config = tg::Parse(true, wrong, 7);
     Check("config: out of range keeps the defaults",
-          config.reach == 15.0f && config.throwSpeed == 1.2f && config.drinkSeconds == 0.5f &&
+          config.reach == 12.0f && config.throwSpeed == 1.2f && config.drinkSeconds == 0.5f &&
               config.heal == tg::HealButton::Up && config.mouthRadius == 14.0f && config.aim &&
               config.keepDegrees == 12.0f);
     const float aim[7] = {12.0f, 1.2f, 0.5f, 0.0f, 14.0f, 0.0f, 0.0f};
@@ -831,14 +835,62 @@ void TestMissed() {
     player.grip[1] = false;
     player.Step();
     // In reach and free: taken, not missed.
-    player.At(1, Item::Smoke, 14.0f);
+    player.At(1, Item::Smoke, 11.0f);
     player.Step();
     player.grip[1] = true;
     player.Step();
-    Check("missed: 14 cm is taken now", player.last.hand[1].event == Event::Took &&
-                                            player.last.hand[1].held == Item::Smoke);
+    Check("missed: 11 cm is taken", player.last.hand[1].event == Event::Took &&
+                                        player.last.hand[1].held == Item::Smoke);
     player.grip[1] = false;
     player.Step();
+}
+
+void TestSwordFirst() {
+    // Bout 71: the right hand on its way to the hilt took the bombs.
+    Check("sword: within its reach", tg::SwordFirst(18.0f, 19.8f, 5.0f));
+    Check("sword: nearer than the gadget", tg::SwordFirst(25.0f, 19.8f, 30.0f));
+    Check("sword: the gadget nearer and the hilt out of reach",
+          !tg::SwordFirst(30.0f, 19.8f, 8.0f));
+    Check("sword: cannot be taken", !tg::SwordFirst(-1.0f, 19.8f, 8.0f));
+    Check("sword: no gadget known", tg::SwordFirst(40.0f, 19.8f, -1.0f));
+    Player player;
+    player.At(1, Item::Smoke, 6.0f);
+    player.swordFirst[1] = true;
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("sword: the bomb not taken", !player.last.hand[1].take &&
+                                           player.last.hand[1].held == Item::None &&
+                                           player.last.hand[1].event == Event::Missed &&
+                                           player.last.hand[1].miss == tg::Miss::SwordFirst);
+    player.grip[1] = false;
+    player.swordFirst[1] = false;
+    player.Step();
+    // Passing by: in reach, but not for long enough.
+    player.settled[1] = false;
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("sword: passing takes nothing", !player.last.hand[1].take &&
+                                              player.last.hand[1].miss == tg::Miss::Passing);
+    player.grip[1] = false;
+    player.settled[1] = true;
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("sword: settled takes", player.last.hand[1].event == Event::Took);
+    // The settling itself.
+    tg::Settle settle;
+    Check("settle: out", !settle.Update(false, 1000, 120));
+    Check("settle: just in", !settle.Update(true, 1010, 120));
+    Check("settle: not yet", !settle.Update(true, 1100, 120));
+    Check("settle: long enough", settle.Update(true, 1130, 120));
+    Check("settle: a break starts again",
+          !settle.Update(false, 1140, 120) && !settle.Update(true, 1150, 120));
+    Check("settle: 0 takes at once", tg::Settle().Update(true, 5, 0));
+    const float nine[9] = {12, 1.2f, 0.5f, 0, 14, 1, 12, 14, 200};
+    Check("config: 9th number, the settle", tg::Parse(true, nine, 9).settleMs == 200);
+    Check("config: settle default", tg::Parse(true, nine, 0).settleMs == 120);
 }
 
 void TestMarker() {
@@ -885,6 +937,7 @@ int main() {
     TestSlowThrow();
     TestMissed();
     TestMarker();
+    TestSwordFirst();
     std::printf("torso_gadgets_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

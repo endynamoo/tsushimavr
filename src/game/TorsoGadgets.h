@@ -199,6 +199,42 @@ struct Reaches {
     bool known = false;
     float distance[2][kItems] = {};  // cm from each hand's grip to each place, -1 not known
     bool busy[2] = {};               // the hand is in the sword's reach: the grip is its own
+    // The sword goes first (SwordFirst): the hilt for the right hand, the scabbard for the
+    // left, when the hand is within its grab reach or nearer it than any gadget.
+    bool swordFirst[2] = {};
+    // The hand has stayed within a gadget's reach long enough to take it (Settle), not just
+    // passed by on its way to the hilt. True when not measured.
+    bool settled[2] = {true, true};
+};
+
+// Bout 71: the right hand going for the hilt took the sticky and smoke bombs on its way.
+// The sword's grab wins when the hand is within its reach (`swordReach`, cm) or nearer it
+// than the nearest gadget. `swordCm` -1: the sword cannot be taken by that hand now.
+inline bool SwordFirst(float swordCm, float swordReach, float gadgetCm) {
+    if (!(swordCm >= 0.0f)) {
+        return false;
+    }
+    return swordCm <= swordReach || !(gadgetCm >= 0.0f) || swordCm <= gadgetCm;
+}
+
+// How long a hand has been within a gadget's reach without a break: a take needs `ms` of
+// it, so a hand passing by on its way elsewhere takes nothing.
+class Settle {
+public:
+    bool Update(bool in, uint64_t now, uint64_t ms) {
+        if (!in) {
+            since_ = 0;
+            return false;
+        }
+        if (since_ == 0) {
+            since_ = now == 0 ? 1 : now;
+        }
+        return now >= since_ && now - since_ >= ms;
+    }
+    uint64_t For(uint64_t now) const { return since_ && now >= since_ ? now - since_ : 0; }
+
+private:
+    uint64_t since_ = 0;
 };
 
 inline void Unknown(Reaches* reach) {
@@ -226,8 +262,8 @@ inline const char* HealButtonName(HealButton button) {
 
 struct Config {
     bool on = false;
-    float reach = 15.0f;        // cm from the hand's grip to a place (12 in bout 66: hands
-                                // hovered at 11 to 12 cm and nothing was taken)
+    float reach = 12.0f;        // cm from the hand's grip to a place (15 in bout 71 took
+                                // the bombs from a hand on its way to the hilt)
     float throwSpeed = 1.2f;    // m/s the hand must move at to throw (at 1.8 nothing was
                                 // thrown on 2026-12-02: the fastest let-go was 1.8)
     float drinkSeconds = 0.5f;  // at the mouth
@@ -241,11 +277,13 @@ struct Config {
     uint64_t selectMs = 150;    // RB waits at most this for the game to take the tool
     float leastSpeed = 1400.0f; // cm/s a thrown tool leaves at, at least (the game's own, or
                                 // its throw's, when that is more)
+    uint64_t settleMs = 120;    // ms a hand stays within reach before its grip takes one
 };
 
 // torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <drink s> <heal 0 up
 // / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
-// degrees> <least throw m/s>", all optional. Out-of-range numbers keep the default.
+// degrees> <least throw m/s> <settle ms>", all optional. Out-of-range numbers keep the
+// default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
@@ -272,6 +310,9 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     }
     if (count > 7 && numbers[7] >= 3.0f && numbers[7] <= 40.0f) {
         config.leastSpeed = numbers[7] * 100.0f;
+    }
+    if (count > 8 && numbers[8] >= 0.0f && numbers[8] <= 600.0f) {
+        config.settleMs = static_cast<uint64_t>(numbers[8]);
     }
     return config;
 }
@@ -489,6 +530,8 @@ enum class Miss {
     Bow,        // the bow is held: both grips are its own
     BowPlace,   // the hand is in reach of the bow on his back (left) or the quiver (right)
     Holding,    // the hand already holds something, or its grip took one
+    SwordFirst, // the hilt (right) or the scabbard (left) is within reach or nearer
+    Passing,    // the hand was not within reach long enough (Config::settleMs)
 };
 
 inline const char* MissName(Miss miss) {
@@ -499,6 +542,8 @@ inline const char* MissName(Miss miss) {
         case Miss::Bow: return "the bow is held";
         case Miss::BowPlace: return "the hand is at the bow or the quiver, which come first";
         case Miss::Holding: return "the hand already holds one";
+        case Miss::SwordFirst: return "the sword goes first (the hilt or the scabbard is in reach or nearer)";
+        case Miss::Passing: return "the hand only passed by (not long enough in reach)";
     }
     return "?";
 }
@@ -582,7 +627,7 @@ inline Marker MarkerFor(const Reaches& reach, const Item held[2], float reachCm,
     }
     float best = -1.0f;
     for (int side = 0; side < 2; ++side) {
-        if (reach.busy[side]) {
+        if (reach.busy[side] || reach.swordFirst[side]) {
             continue;
         }
         for (int i = 0; i < kItems; ++i) {
@@ -712,7 +757,8 @@ private:
         const bool pressed = grip && !was_[side];
         const bool released = !grip && was_[side];
         was_[side] = grip;
-        const bool busy = in.bowHeld || in.reach.busy[side] || in.bowPlace[side];
+        const bool busy = in.bowHeld || in.reach.busy[side] || in.bowPlace[side] ||
+                          in.reach.swordFirst[side] || !in.reach.settled[side];
 
         if (pressed) {
             // A press near a place (twice the reach) that takes nothing: why, for the log.
@@ -729,10 +775,14 @@ private:
                 miss = Miss::Bow;
             } else if (in.reach.busy[side]) {
                 miss = Miss::Sword;
+            } else if (in.reach.swordFirst[side]) {
+                miss = Miss::SwordFirst;
             } else if (in.bowPlace[side]) {
                 miss = Miss::BowPlace;
             } else if (inReach == Item::None) {
                 miss = Miss::Far;
+            } else if (!in.reach.settled[side]) {
+                miss = Miss::Passing;
             }
             if (nearItem != Item::None && miss != Miss::None) {
                 out->event = Event::Missed;
