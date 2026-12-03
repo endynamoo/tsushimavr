@@ -164,5 +164,16 @@ Ghost of Tsushima is a trademark of Sony Interactive Entertainment. This is an
 unofficial, non-commercial community mod, not affiliated with Sucker Punch, Nixxes,
 Sony or PlayStation.
 
+### Testers
+
+**Huge thanks** to our testers from the community Discord, for actively testing the
+builds, reporting bugs and quality assurance, and for their ideas for the design. The mod
+is better for every report.
+
+| Tester | Roles |
+|---|---|
+| notagameaddict | Tester, QA, Designer |
+| phoenx | Tester, QA, Designer |
+
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->
