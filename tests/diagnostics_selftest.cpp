@@ -10,6 +10,7 @@
 
 #include "core/LaunchProgress.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/Preflight.h"
 #include "launcher/SystemInfo.h"
 #include "platform/CrashFormat.h"
 
@@ -253,9 +254,78 @@ void TestSafeModeFiles() {
           taken.size() == 2 && taken[0] == L"real_hits.txt" && taken[1] == L"sparks.txt");
 }
 
+// What blocks Play, what only warns, and the OpenXR .json reading.
+void TestPreflight() {
+    using namespace preflight;
+    const auto Run = [](const Input& in) { return preflight::Check(in); };
+    Input good;
+    good.gameFound = true;
+    good.buildSupported = true;
+    good.buildText = L"Supported";
+    good.modInstalled = true;
+    good.loader = L"d3d12.dll";
+    good.vigemInstalled = good.vigemRunning = true;
+    good.runtimeName = L"Virtual Desktop";
+    good.runtimeJson = good.runtimeLibrary = true;
+    good.folderWritable = true;
+    const auto has = [](const std::vector<Item>& items, Level level, Fix fix) {
+        for (const Item& i : items) {
+            if (i.level == level && i.fix == fix) return true;
+        }
+        return false;
+    };
+    const auto warns = [](const std::vector<Item>& items) {
+        int n = 0;
+        for (const Item& i : items) n += i.level == Level::Warn;
+        return n;
+    };
+    Check("pre: all there, nothing blocks", !Blocks(Run(good)) && warns(Run(good)) == 0);
+
+    Input in = good;
+    in.vigemInstalled = in.vigemRunning = false;
+    Check("pre: no ViGEmBus blocks", Blocks(Run(in)) && has(Run(in), Level::Block, Fix::GetViGEmBus));
+    Check("pre: its fix comes first", FirstFix(Run(in)) == Fix::GetViGEmBus);
+    in = good;
+    in.vigemRunning = false;
+    Check("pre: ViGEmBus not running blocks", Blocks(Run(in)));
+    in = good;
+    in.runtimeName.clear();
+    Check("pre: no OpenXR runtime blocks", has(Run(in), Level::Block, Fix::OpenXrHelp));
+    in = good;
+    in.runtimeLibrary = false;
+    Check("pre: the runtime's dll missing blocks", has(Run(in), Level::Block, Fix::OpenXrHelp));
+    in = good;
+    in.runtimeJson = false;
+    Check("pre: the runtime's json missing blocks", Blocks(Run(in)));
+    in = good;
+    in.vigemInstalled = in.vigemRunning = false;
+    in.runtimeName.clear();
+    in.flat = true;
+    Check("pre: flat needs neither", !Blocks(Run(in)));
+    in = good;
+    in.buildSupported = false;
+    in.loader.clear();
+    in.folderWritable = false;
+    in.modInstalled = false;
+    in.proxies = {L"dxgi.dll (ReShade)"};
+    Check("pre: the rest only warn", !Blocks(Run(in)) && warns(Run(in)) == 5);
+    in = good;
+    in.gameFound = false;
+    Check("pre: no game blocks, with Browse", has(Run(in), Level::Block, Fix::Browse));
+
+    Check("json: library_path", LibraryPath(L"{\"runtime\": {\"library_path\": \".\\\\vdxr.dll\"}}") == L".\\vdxr.dll");
+    Check("json: no key", LibraryPath(L"{\"runtime\": {}}").empty());
+    Check("json: unclosed", LibraryPath(L"{\"library_path\": \"abc").empty());
+    Check("lib: relative to the json",
+          LibraryFile(L"C:\\VD\\OpenXR\\vd.json", L"vdxr.dll") == L"C:\\VD\\OpenXR\\vdxr.dll");
+    Check("lib: absolute", LibraryFile(L"C:\\a\\b.json", L"D:\\x\\y.dll") == L"D:\\x\\y.dll");
+    Check("lib: empty", LibraryFile(L"C:\\a\\b.json", L"").empty());
+}
+
 }  // namespace
 
 int main() {
+    TestPreflight();
     TestProgress();
     TestSafeModeDecision();
     TestCrashFormat();

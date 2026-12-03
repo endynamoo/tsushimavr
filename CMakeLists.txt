@@ -109,6 +109,12 @@ unset(CMAKE_DISABLE_FIND_PACKAGE_PythonInterp)
 target_include_directories(tsushimavr PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(tsushimavr PRIVATE openxr_loader)
 
+# The static C runtime in the ASI and the libraries it links: the mod must load on a PC
+# without the Visual C++ 2015-2022 runtime (it would fail to load, with no message). No
+# CRT object (FILE*, heap memory, std::string) crosses its boundary: its exports are plain.
+set_property(TARGET tsushimavr ViGEmClient openxr_loader PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 set_target_properties(tsushimavr PROPERTIES
     PREFIX ""
     SUFFIX ".asi"
