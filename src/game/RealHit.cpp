@@ -463,6 +463,38 @@ std::atomic<uint64_t> g_gazeTick{0};
 constexpr float kConeCos = 0.64f;            // about 50 degrees each side of the gaze
 constexpr uint64_t kWarnEveryMs = 350;       // while a swing lasts
 
+// The enemy's move update B1E1A0(holder, spec, ...) (old +0xB1DCB0, called from +0xB24841)
+// asks who the spec's person is (+0x884B20) and reads his +0x9C8 with no check (+0xB1E614 ..
+// +0xB1E620). Bouts 80 and 86 crashed there, reading 0x9C8: a spec whose person was gone.
+// Returning at once is a path of its own (its +0xF08 / +0xF0A flags), and its caller uses no
+// result; so when the person is gone the update is skipped, never the crash.
+constexpr Code kSpecUpdate{0xB1E1A0, {0x40, 0x55, 0x57, 0x41, 0x56, 0x48, 0x8D, 0xAC, 0x24, 0xE0, 0xEC, 0xFF}};
+constexpr uintptr_t kPersonOfSpec = 0x884B20;  // old +0x8846B0
+using PersonOfSpecFn = uintptr_t (*)(uintptr_t spec);
+SafetyHookInline g_specUpdateHook;
+std::atomic<uint32_t> g_specSkips{0};
+
+uintptr_t PersonOfSpec(uintptr_t spec) {
+    __try {
+        return reinterpret_cast<PersonOfSpecFn>(g_base + kPersonOfSpec)(spec);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+void OnSpecUpdate(uintptr_t holder, uintptr_t spec, uintptr_t extra) {
+    if (spec && !PersonOfSpec(spec)) {
+        const uint32_t n = g_specSkips.fetch_add(1);
+        if (n < 20 || n % 500 == 0) {
+            Log("guard: an enemy's move update skipped: his spec %llX has no person (it would "
+                "crash, +0xB1E620), %u so far",
+                static_cast<unsigned long long>(spec), n + 1);
+        }
+        return;
+    }
+    g_specUpdateHook.call<void>(holder, spec, extra);
+}
+
 int TestDodge(uintptr_t holder, uintptr_t jin, int kind) {
     __try {
         return Function<TestDodgeFn>(kTestDodge)(holder, jin, kind);
@@ -1876,6 +1908,13 @@ void Install(uintptr_t base) {
                                                         : "NOT ready");
     Log("guard: pair reactions: %s", g_pairReady.load() ? "ready (pair_react.txt turns them on)"
                                                         : "NOT ready");
+    if (std::memcmp(reinterpret_cast<const void*>(base + kSpecUpdate.offset), kSpecUpdate.bytes,
+                    sizeof(kSpecUpdate.bytes)) == 0) {
+        g_specUpdateHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSpecUpdate.offset),
+                                                     reinterpret_cast<void*>(&OnSpecUpdate));
+    }
+    Log("guard: the enemy move update's missing-person check: %s",
+        g_specUpdateHook ? "ON" : "NOT installed (the code is not as expected)");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
     g_ready.store(static_cast<bool>(g_hook));
     Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
@@ -1894,6 +1933,7 @@ void Remove() {
     g_ready.store(false);
     g_hook = {};
     g_soloHook = {};
+    g_specUpdateHook = {};
 }
 
 void SetOn(bool on) {
