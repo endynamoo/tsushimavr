@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "debug/DebugTools.h"
 #include "game/WaveTrace.h"
 
 namespace tsv::attackers {
@@ -629,6 +630,7 @@ void OnSetMeleeWave(uintptr_t director, const ListView* melee) {
     int32_t given = -1;
     ReadValue(reinterpret_cast<uintptr_t>(melee) + 8, &given);
     wavetrace::OnWave(false, director, from, given, 0);
+    debugtools::NoteDirector(director);  // enemy_census.txt, jin_states.txt, miss_mark.txt
     uintptr_t crowd[kMostCrowd] = {};
     ListView view{};
     const ListView* list = Crowd(director, melee, from, crowd, &view) ? &view : melee;
@@ -704,6 +706,7 @@ void OnSetArrowWave(uintptr_t director, const ListView* archers, const ListView*
         ReadValue(reinterpret_cast<uintptr_t>(archers) + 8, &archerCount);
     }
     wavetrace::OnWave(true, director, from, meleeCount, archerCount);
+    debugtools::NoteDirector(director);
     if (!Fill(director, archers, melee, from)) {
         g_arrowHook.call<void>(director, archers, melee);
     }

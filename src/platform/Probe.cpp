@@ -33,6 +33,7 @@
 #include "core/ModSwitches.h"
 #include "common/Log.h"
 #include "core/GameBuild.h"
+#include "debug/DebugTools.h"
 #include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
@@ -2073,6 +2074,7 @@ bool Start() {
         guard::Start(g_dir);
         camera::Start(g_dir);
         audio::Start(g_dir);
+        debugtools::Start(g_dir);  // the Debug tab's newer diagnostics (src/debug/DebugTools.h)
     } else {
         Log("probe: unsupported build — pattern, page-guard and camera hooks skipped");
     }
@@ -2097,6 +2099,7 @@ void Shutdown() {
     }
     xr::Stop();
     enemy::Stop();
+    debugtools::Stop();
     audio::Stop();
     camera::Stop();
     guard::Stop();

@@ -44,6 +44,7 @@ add_library(tsushimavr SHARED
     src/xr/HudLayer.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
+    src/debug/DebugTools.cpp
     src/platform/CrashGuard.cpp
     src/platform/DrawTrace.cpp
     src/render/FrameCapture.cpp
@@ -814,6 +815,19 @@ add_executable(diagnostics_selftest tests/diagnostics_selftest.cpp)
 target_include_directories(diagnostics_selftest PRIVATE src)
 target_compile_options(diagnostics_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(diagnostics_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the debug probes' pure part: the miss marker's ring and verdict, the
+# enemy census's rows, Jin's states and the sync marks' folder watch (header only). Run:
+#   build\bin\debug_tools_selftest.exe
+add_executable(debug_tools_selftest tests/debug_tools_selftest.cpp)
+target_include_directories(debug_tools_selftest PRIVATE src)
+target_compile_options(debug_tools_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(debug_tools_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(debug_tools_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

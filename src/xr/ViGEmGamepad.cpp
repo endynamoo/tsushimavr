@@ -12,6 +12,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "debug/DebugTools.h"
 #include "game/StandoffProbe.h"
 #include "xr/PadHold.h"
 
@@ -282,7 +283,10 @@ void Update(const GamepadState& state) {
         g_lbUp.store(GetTickCount64(), std::memory_order_relaxed);
     }
     g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
-    if (effective.leftThumb && !previous.leftThumb) Log("input: L3 pressed");
+    if (effective.leftThumb && !previous.leftThumb) {
+        Log("input: L3 pressed");
+        debugtools::OnMissButton();  // miss_mark.txt (src/debug/DebugTools.h)
+    }
     if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
     if (standoffProbe && !effective.dpadUp && previous.dpadUp) Log("input: D-pad up released");
     if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");

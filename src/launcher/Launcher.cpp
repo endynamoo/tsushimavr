@@ -83,6 +83,8 @@ enum : int {
     kIdRefreshSystem,
     kIdGetViGEmBus,
     kIdOpenXrHelp,
+    kIdDebugList,
+    kIdPresetBase = 900,    // the Debug tab's preset buttons, in the order of DebugPresets()
     kIdSettingBase = 1000,  // a setting's check box; its number boxes are +1 and +2
 };
 
@@ -539,6 +541,9 @@ struct Row {
     size_t setting = 0;
     HWND check = nullptr, label = nullptr, range = nullptr;
     HWND edit[2] = {};
+    // The Debug tab's rows are items with check boxes in one list (g_debugList), by group.
+    HWND list = nullptr;
+    int item = -1;
 };
 
 HINSTANCE g_instance = nullptr;
@@ -552,6 +557,7 @@ std::vector<Row> g_rows;
 std::vector<std::pair<uint32_t, uint32_t>> g_resolutions;
 bool g_editingFlat = false;  // which profile the Graphics page shows
 HWND g_gamePath, g_status, g_modeVr, g_modeFlat, g_headset, g_advanced, g_systemText;
+HWND g_debugList = nullptr;
 System g_system;
 HWND g_profileVr, g_profileFlat, g_own, g_display, g_resolution, g_upscaler, g_upscale, g_aa,
     g_quality, g_vsync, g_frameGen, g_lens, g_graphicsNote;
@@ -930,6 +936,7 @@ void CheckGame() {
 void LayoutRows() {
     std::vector<int> y(static_cast<size_t>(Tab::Count), 44);
     for (Row& row : g_rows) {
+        if (row.list) continue;  // the Debug tab's list lays itself out
         const Setting& s = Settings()[row.setting];
         const bool show = !s.advanced || g_state.advanced;
         int& at = y[static_cast<size_t>(s.tab)];
@@ -949,6 +956,10 @@ void LayoutRows() {
 
 void ShowValue(const Row& row, const Value& v) {
     const Setting& s = Settings()[row.setting];
+    if (row.list) {
+        ListView_SetCheckState(row.list, row.item, v.on ? TRUE : FALSE);
+        return;
+    }
     if (s.kind != Kind::Numbers) {
         Check(row.check, v.on);
         return;
@@ -968,7 +979,88 @@ void LoadSettings() {
     }
 }
 
+// The Debug tab: the diagnostics in one list with check boxes, by group, and presets above
+// it that set the whole list (LauncherCore.h DebugSwitches, DebugPresets).
+HWND g_debugNote = nullptr;
+
+void BuildDebugPage(HWND page) {
+    Text(page, L"Debug: diagnostics", 16, 12, 600, 22, g_bold);
+    Text(page,
+         L"Each one only logs, to tsushimavr.log or a file beside it; none is in the tested settings. "
+         L"A preset sets the whole list. Save or Play writes the files. docs/DEBUG-TOOLS.md: what to "
+         L"record, and which script reads the log.",
+         16, 38, 750, 34);
+    const auto& presets = DebugPresets();
+    for (size_t i = 0; i < presets.size(); ++i) {
+        Make(page, L"BUTTON", presets[i].name, BS_PUSHBUTTON | WS_TABSTOP, 16 + static_cast<int>(i) * 112, 76,
+             104, 28, kIdPresetBase + static_cast<int>(i));
+    }
+    g_debugNote = Text(page, L"", 16 + static_cast<int>(presets.size()) * 112, 76, 760 - static_cast<int>(presets.size()) * 112, 32);
+    RECT client;
+    GetClientRect(page, &client);
+    const int height = std::max(120, MulDiv(client.bottom, 96, g_dpi) - 116 - 8);
+    HWND list = Make(page, WC_LISTVIEWW, L"",
+                     LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,
+                     16, 116, 750, height, kIdDebugList);
+    g_debugList = list;
+    ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP |
+                                                LVS_EX_INFOTIP | LVS_EX_DOUBLEBUFFER);
+    const wchar_t* headers[] = {L"Switch", L"What it logs"};
+    const int widths[] = {180, 545};
+    for (int c = 0; c < 2; ++c) {
+        LVCOLUMNW column{};
+        column.mask = LVCF_TEXT | LVCF_WIDTH;
+        column.pszText = const_cast<wchar_t*>(headers[c]);
+        column.cx = S(widths[c]);
+        ListView_InsertColumn(list, c, &column);
+    }
+    ListView_EnableGroupView(list, TRUE);
+    for (int g = 0; g < static_cast<int>(DebugGroup::Count); ++g) {
+        LVGROUP group{};
+        group.cbSize = sizeof(group);
+        group.mask = LVGF_HEADER | LVGF_GROUPID;
+        group.pszHeader = const_cast<wchar_t*>(DebugGroupName(static_cast<DebugGroup>(g)));
+        group.iGroupId = g;
+        ListView_InsertGroup(list, -1, &group);
+    }
+    const auto& all = Settings();
+    int count = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Setting& s = all[i];
+        const DebugSwitch* d = s.tab == Tab::Debug ? FindDebug(s.file) : nullptr;
+        if (!d) continue;
+        LVITEMW item{};
+        item.mask = LVIF_TEXT | LVIF_GROUPID | LVIF_PARAM;
+        item.iItem = count++;
+        item.pszText = const_cast<wchar_t*>(s.file);
+        item.iGroupId = static_cast<int>(d->group);
+        item.lParam = static_cast<LPARAM>(i);
+        Row row;
+        row.setting = i;
+        row.list = list;
+        row.item = ListView_InsertItem(list, &item);
+        ListView_SetItemText(list, row.item, 1, const_cast<wchar_t*>(s.label));
+        g_rows.push_back(row);
+    }
+}
+
+// A preset's files on, every other debug file off (not saved until Save or Play).
+void ApplyPreset(size_t index) {
+    const DebugPreset& preset = DebugPresets()[index];
+    for (const Row& row : g_rows) {
+        if (!row.list) continue;
+        Value v = Default(Settings()[row.setting]);
+        v.on = PresetHas(preset, Settings()[row.setting].file);
+        ShowValue(row, v);
+    }
+    SetWindowTextW(g_debugNote, (std::wstring(preset.name) + L": " + preset.what + L". Save to keep it.").c_str());
+}
+
 void BuildSettingPage(HWND page, Tab tab) {
+    if (tab == Tab::Debug) {
+        BuildDebugPage(page);
+        return;
+    }
     Text(page, (std::wstring(TabName(tab)) + L" settings").c_str(), 16, 12, 600, 22, g_bold);
     const auto& all = Settings();
     for (size_t i = 0; i < all.size(); ++i) {
@@ -1002,6 +1094,10 @@ bool CollectSettings(std::vector<Value>* values, std::wstring* problems) {
         const Setting& s = Settings()[row.setting];
         Value& v = (*values)[row.setting];
         v = Default(s);
+        if (row.list) {
+            v.on = ListView_GetCheckState(row.list, row.item) != FALSE;
+            continue;
+        }
         if (s.kind != Kind::Numbers) {
             v.on = Checked(row.check);
             continue;
@@ -1527,7 +1623,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     }
                     break;
                 }
-                default: break;
+                default:
+                    if (id >= kIdPresetBase && id < kIdPresetBase + static_cast<int>(DebugPresets().size()) &&
+                        code == BN_CLICKED) {
+                        ApplyPreset(static_cast<size_t>(id - kIdPresetBase));
+                    }
+                    break;
             }
             return 0;
         }
