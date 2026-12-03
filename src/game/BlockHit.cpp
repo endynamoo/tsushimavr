@@ -25,14 +25,14 @@ namespace {
 
 // (request, mode): where every hit is asked for. Who asks also cleans up, and nobody uses
 // what it returns. Real hits check these bytes too, before this hook is there.
-constexpr uintptr_t kSubmit = 0x85A5D0;
+constexpr uintptr_t kSubmit = 0x85AA40;
 constexpr uint8_t kSubmitBytes[12] = {0x48, 0x89, 0x74, 0x24, 0x10, 0x57,
                                       0x48, 0x83, 0xEC, 0x20, 0x83, 0x79};
 constexpr uintptr_t kId = 0x04;  // in a request: the attack's id, or -1
 constexpr uintptr_t kTarget = 0x18;
 constexpr uintptr_t kBy = 0x30;  // the weapon
 constexpr uint32_t kNoId = 0xFFFFFFFF;
-constexpr uintptr_t kWeaponVtable = 0x11F6C90;
+constexpr uintptr_t kWeaponVtable = 0x1208CB0;
 constexpr uintptr_t kWindow = 0x778;   // in a weapon: 1 while its attack can hit
 constexpr uintptr_t kMatrix = 0x150;   // its place: rows X, Y, Z and the position
 constexpr float kLength = 100.0f;      // cm along its Z, as the game itself uses

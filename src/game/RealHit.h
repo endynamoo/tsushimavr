@@ -47,11 +47,11 @@ void SetGaze(float heading);
 // captured per enemy class, and a VR swing plays the class's reaction on the enemies in the
 // cone; a hit on an enemy who is reacting to Jin is stamped Blocked, as the game does.
 void SetPairReact(bool on);
-// +0xB1E980 SetPairState(comp, 0, info) was called (game thread).
+// +0xB1EE70 SetPairState(comp, 0, info) was called (game thread).
 void OnPairStart(uintptr_t comp, uintptr_t info);
 // react_solo.txt: each enemy class's own reaction abilities (what his melee AI fires,
-// +0xA7ABE0) are logged and kept per class; a VR swing fires the class's last one on the
-// enemies in the cone (+0x872EB0), and hits on them for 1.2 s are stamped Blocked.
+// +0xA7B0D0) are logged and kept per class; a VR swing fires the class's last one on the
+// enemies in the cone (+0x873320), and hits on them for 1.2 s are stamped Blocked.
 void SetSoloReact(bool on);
 // react_browse.txt: each VR swing makes the nearest enemy in the cone play the next ability
 // of his own weapon (its rows: [gadget+0x28]+0x350, 0xE0 each, count +0x358), and logs it,

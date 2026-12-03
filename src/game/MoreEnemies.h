@@ -15,23 +15,23 @@
 
 namespace tsv::enemies {
 
-// The game's clock (+0x1489DF4) counts 1440 a second.
+// The game's clock (+0x149EDF4) counts 1440 a second.
 inline constexpr int64_t kTicksPerSecond = 1440;
 
-// Mid hook on `mov [rsi+0x10C0], eax` at +0x9FD021: eax is the clock time at which the pool
-// (rsi) may spawn again, and ebx the clock when it was worked out (+0x9FCFCC).
-inline constexpr uintptr_t kCooldownAt = 0x9FD021;
+// Mid hook on `mov [rsi+0x10C0], eax` at +0x9FD511: eax is the clock time at which the pool
+// (rsi) may spawn again, and ebx the clock when it was worked out (+0x9FD4BC).
+inline constexpr uintptr_t kCooldownAt = 0x9FD511;
 // Mid hooks on `cmp [pawn count], eax`: eax is SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD
-// (manager +0x1D0) at +0x9FA14F, and UNSPAWN_SYSTEMICS_NPC_THRESHOLD (+0x1D4) at +0x9FEEE1.
-inline constexpr uintptr_t kSuppressAt = 0x9FA14F;
-inline constexpr uintptr_t kUnspawnAt = 0x9FEEE1;
-inline constexpr uintptr_t kPawnCount = 0x33B4948;  // int: every spawned pawn (inferred)
-inline constexpr uintptr_t kClock = 0x1489DF4;
-// Mid hook in the pool's constructor (+0x9F1B80, its only caller ADD_POOL at +0x9F3E78),
-// at `mov ebx,r8d` (+0x9F1B96): r9d is how many groups of the pool may live at once
+// (manager +0x1D0) at +0x9FA63F, and UNSPAWN_SYSTEMICS_NPC_THRESHOLD (+0x1D4) at +0x9FF3D1.
+inline constexpr uintptr_t kSuppressAt = 0x9FA63F;
+inline constexpr uintptr_t kUnspawnAt = 0x9FF3D1;
+inline constexpr uintptr_t kPawnCount = 0x33C9648;  // int: every spawned pawn (inferred)
+inline constexpr uintptr_t kClock = 0x149EDF4;
+// Mid hook in the pool's constructor (+0x9F2070, its only caller ADD_POOL at +0x9F4368),
+// at `mov ebx,r8d` (+0x9F2086): r9d is how many groups of the pool may live at once
 // (pool+0x28). The constructor makes the pool's slots (+0x1048, 0x50 bytes each) for
 // that many, so it is raised there, before they are made, and never later.
-inline constexpr uintptr_t kPoolMadeAt = 0x9F1B96;
+inline constexpr uintptr_t kPoolMadeAt = 0x9F2086;
 
 // "<how often> <how many> <groups>", all optional.
 inline constexpr float kDefaultOften = 8.0f;   // cooldowns are an eighth as long

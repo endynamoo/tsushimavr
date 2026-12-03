@@ -18,7 +18,7 @@
 
 namespace tsv::nativedrop {
 
-inline constexpr uintptr_t kClockOffset = 0x1489DF4;  // the game's clock, 1440 a second
+inline constexpr uintptr_t kClockOffset = 0x149EDF4;  // the game's clock, 1440 a second
 inline constexpr float kGravity = 981.0f;      // cm/s^2
 inline constexpr float kMostSpeed = 1200.0f;   // cm/s, so a bad sample cannot lose it
 inline constexpr float kThickness = 3.0f;      // cm above the floor when it lies there
@@ -592,7 +592,7 @@ enum class Moved {
 // clock (headset, 2026-11-30: 121 after a fast travel and 82 after what was probably a
 // death), so the player's own steps decide: START in play opens the map, and Y on it
 // travels. This is from ONE real fast travel, so it is temporary. The game has a
-// FastTravel restart flag (0x10, see 0x831C30), but where it is kept was not found.
+// FastTravel restart flag (0x10, see 0x8320A0), but where it is kept was not found.
 class TravelWatch {
 public:
     // Call it for every image in play. Times are in ms: `start` and `y` are the last

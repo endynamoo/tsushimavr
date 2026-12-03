@@ -60,7 +60,7 @@ separate: the IK reads the final eye pose from the pose path and never edits
 either camera matrix.
 
 The palette camera entry is at `base + 0x240` (`base = rcx + 0x80` at the builder
-entry `module+0xEDEEF0`). The palette is a column-vector camera-to-world matrix:
+entry `module+0xEF1D90`). The palette is a column-vector camera-to-world matrix:
 columns are right / up / forward, translation is column 3 (`m[3], m[7], m[11]`).
 See `skills/vr-development/SKILL.md` §"Camera matrix layout gotcha". The legacy
 row-based writes (`m[12..14]`) in `CameraProbe.cpp` are a different pose matrix and
@@ -114,8 +114,8 @@ proven**. §12 defines the proof and the fallback matcher.
 ### 1.4 Builder / palette
 
 ```
-builder entry      module+0xEDEEF0
-builder return     module+0xB2E1BC
+builder entry      module+0xEF1D90
+builder return     module+0xB2E6AC
 destination base   rcx + 0x80
 camera entry       base + 0x240
 source matrices    rdx, count r8, stride 0x40
@@ -309,7 +309,7 @@ XR thread (OpenXR):
   (seqlock: write seq odd, write data, write seq even)
 
 Game render thread:
-  builder entry (module+0xEDEEF0)
+  builder entry (module+0xEF1D90)
     -> identify the hero transform job (count 656 / source pointer / head matrix)
     -> snapshot the 656 TRS records and/or the 0x40 world-matrix batch
     -> compose the chains we touch (hips..chest, neck..head, clavicle..hand)
@@ -956,7 +956,7 @@ void OnAnimationTail(Job* job) {
 
 If neither shadow path is possible, save the original quaternions for the
 controlled bones, write the IK quats in place just before the builder, and
-restore them at the builder return (`module+0xB2E1BC`). This is the least safe:
+restore them at the builder return (`module+0xB2E6AC`). This is the least safe:
 
 - Another thread may read the pose during the window.
 - If the builder is called multiple times, the restore must be keyed by call.

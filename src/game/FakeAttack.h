@@ -4,13 +4,13 @@
 
 // fake_attack.txt: a VR swing looks to enemies like a real attack of Jin's, without Jin
 // running a game move (the owner, 2026-12-02: "use what we have, we just need all the
-// hooks"). A real entry goes into each foe's own ring of incoming attacks (+0xB15FB0, closed
-// by +0xB0BCC0), and five game functions are hooked for Jin only, while a fake attack lasts:
-//   +0xB20810 PredictImpactTime(Jin's comp)   -> the predicted contact tick
-//   +0xB11AB0 FindSoonestIncomingAttack(foe)  -> our ring entry, if sooner
-//   +0x8733A0 attack id of Jin's katana        -> a fresh id per swing
-//   +0x871E00 ability match of Jin's katana    -> as if the chosen ability row were current
-//   +0x871EE0 target check of Jin's katana     -> true
+// hooks"). A real entry goes into each foe's own ring of incoming attacks (+0xB164A0, closed
+// by +0xB0C1B0), and five game functions are hooked for Jin only, while a fake attack lasts:
+//   +0xB20D00 PredictImpactTime(Jin's comp)   -> the predicted contact tick
+//   +0xB11FA0 FindSoonestIncomingAttack(foe)  -> our ring entry, if sooner
+//   +0x873810 attack id of Jin's katana        -> a fresh id per swing
+//   +0x872270 ability match of Jin's katana    -> as if the chosen ability row were current
+//   +0x872350 target check of Jin's katana     -> true
 // Jin's comp and katana are never written. RE-NOTES.md "Faking Jin's attack".
 namespace tsv::fakeattack {
 
@@ -20,7 +20,7 @@ void Install(uintptr_t base, bool wanted);
 void Remove();
 void SetOn(bool on);
 bool On();
-// plan_probe.txt: log only. Every plan the game evaluates for Jin (+0xB0E8E0: his X, his Y,
+// plan_probe.txt: log only. Every plan the game evaluates for Jin (+0xB0EDD0: his X, his Y,
 // any ability), with its arguments and the rows it plans, to copy them in a fake attack.
 void SetProbe(bool on);
 

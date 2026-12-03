@@ -143,7 +143,7 @@ void TestSource(const std::string& root) {
         for (char& c : want) {
             c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         }
-        // "0x806E50", or "+0x806E50" in the docs.
+        // "0x8072C0", or "+0x8072C0" in the docs.
         Check(name + " is still at " + offset + " in " + source,
               upper.find(want) != std::string::npos);
     }

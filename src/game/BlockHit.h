@@ -88,7 +88,7 @@ bool CounterIsDodge();
 // The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
 void SetParrySwing(float soft, float perfect);
 
-// Any thread: a weapon's hit window opened or closed (+0x87C000), enemies' too.
+// Any thread: a weapon's hit window opened or closed (+0x87C470), enemies' too.
 void WindowChanged(uintptr_t weapon, bool open);
 
 // Any thread: the drawn sword left Jin's hand (`why` must stay valid: a literal). Within

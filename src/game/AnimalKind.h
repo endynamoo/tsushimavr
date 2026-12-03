@@ -5,10 +5,10 @@
 // tested on its own (animal_selftest). See "Animals" in RE-NOTES.md.
 //
 // The game has no class of its own for animals [static]. Deer, boars, bears, wolves, dogs,
-// foxes and the rest are characters (`CStep`, vtable +0x112DBC0, the same as people), told
+// foxes and the rest are characters (`CStep`, vtable +0x113FB70, the same as people), told
 // apart by their archetype, the int at +0x3E84 (Dog 4, Deer 5, Bear 6, Boar 9, Wolf 24, ...).
-// The game's own flags for each archetype are a table at +0x180CE10: 0x1 for people, 0x2 for
-// animals. Horses are `CHorse` (vtable +0x125E700), made from `CStep`, with the archetype
+// The game's own flags for each archetype are a table at +0x1821E80: 0x1 for people, 0x2 for
+// animals. Horses are `CHorse` (vtable +0x1270860), made from `CStep`, with the archetype
 // Horse (11); the byte at +0x41B0 of a horse is the script's IS_HERO_HORSE. Birds are
 // `CBird`, which is not a character: not here.
 
@@ -20,16 +20,16 @@
 namespace tsv::animal {
 
 inline constexpr uintptr_t kArchetype = 0x3E84;      // int in a character
-inline constexpr uintptr_t kFlagsTable = 0x180CE10;  // the game's flags, one u32 each
-// Byte in a CHorse: the script's IS_HERO_HORSE, set by +0xB7DFA0.
+inline constexpr uintptr_t kFlagsTable = 0x1821E80;  // the game's flags, one u32 each
+// Byte in a CHorse: the script's IS_HERO_HORSE, set by +0xB7E490.
 inline constexpr uintptr_t kHeroHorse = 0x41B0;
 inline constexpr uintptr_t kMount = 0xAE8;           // in Jin: the horse he rides, or 0
 
-// The classes made from CStep (their constructors call +0x689840), and Jin's own.
-inline constexpr uintptr_t kStepVtable = 0x112DBC0;      // type 14: people and animals
-inline constexpr uintptr_t kStepSwapVtable = 0x11728D0;  // type 17: CStepSwap
-inline constexpr uintptr_t kHorseVtable = 0x125E700;     // type 16: CHorse
-inline constexpr uintptr_t kHeroVtable = 0x1202ED0;      // type 15: CHero, Jin
+// The classes made from CStep (their constructors call +0x689940), and Jin's own.
+inline constexpr uintptr_t kStepVtable = 0x113FB70;      // type 14: people and animals
+inline constexpr uintptr_t kStepSwapVtable = 0x11849C0;  // type 17: CStepSwap
+inline constexpr uintptr_t kHorseVtable = 0x1270860;     // type 16: CHorse
+inline constexpr uintptr_t kHeroVtable = 0x1214EF0;      // type 15: CHero, Jin
 
 // The game's flags of an archetype.
 inline constexpr uint32_t kPersonFlag = 0x1;
@@ -44,8 +44,8 @@ struct Archetype {
     uint32_t flags;
 };
 
-// The names are the game's (the table at +0x17B5430, which +0x817A80 reads); the flags are
-// the table at +0x180CE10 (read by +0xB3DFC0). The mod checks that the game's flags are
+// The names are the game's (the table at +0x17B5430, which +0x817EF0 reads); the flags are
+// the table at +0x1821E80 (read by +0xB3E4B0). The mod checks that the game's flags are
 // these before it uses any of this.
 inline constexpr int kArchetypes = 82;
 inline constexpr Archetype kTable[kArchetypes] = {

@@ -21,7 +21,7 @@
 // the Cyberpunk 2077 VR port's muzzle ray): the line from the drawing hand through the bow
 // hand is the arrow, whatever the head does. The Cyberpunk port finds the one place where the
 // game makes a shot's ray from its camera and gives it the muzzle's instead. Here that place
-// is the arrow's launch (+0x873070, found on 2026-12-02 from the arrow's class): for the
+// is the arrow's launch (+0x8734E0, found on 2026-12-02 from the arrow's class): for the
 // player it reads the main view's final pose (+0x140 forward, +0x170 place) to turn the new
 // arrow, then asks the aim for its velocity. The mod gives it the bow's line in both places
 // and keeps the game's speed (LaunchVelocity), so the arrow leaves along the hands and drops

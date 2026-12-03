@@ -102,9 +102,9 @@ int main() {
     {
         // The tables are where the game reads them, and do not overlap.
         Check("the archer tables follow each other",
-              kArchers + 0x10 == 0x12228D0 && kArcherCounts * 4 == 0x20);
+              kArchers + 0x10 == 0x1234A20 && kArcherCounts * 4 == 0x20);
         Check("the budget is 11 floats", kBudgets * 4 == 0x2C);
-        Check("the one-archer jump", kOneArcher == 0xAE99C8 && kJe == 0x74 && kJmp == 0xEB);
+        Check("the one-archer jump", kOneArcher == 0xAE9EB8 && kJe == 0x74 && kJmp == 0xEB);
     }
     // Archers not counted.
     {
@@ -112,7 +112,7 @@ int main() {
         Check("a fourth 0 counts them, as the game", !Parse("20 4 1 0").free);
         Check("and the others stay", Parse("20 4 1 0").melee == kMostMelee &&
                                          Parse("20 4 1 0").together);
-        Check("the arrow wave's rule byte", kArrowRule == 0xAE907A &&
+        Check("the arrow wave's rule byte", kArrowRule == 0xAE956A &&
                                                 kGameWaveRules[kArrowWave] == kOtherRule);
         Check("a melee wave has the melee rule", kGameWaveRules[0] == kMeleeRule);
         // Swordsmen against the player: one costs 2 + 1 = 3, four of one kind 2 + 4 = 6.
@@ -169,9 +169,9 @@ int main() {
         Check("attacks: never over 99", MostAttacks(40, 5.0f) == kMostAttacksEver);
         Check("attacks: not a number is the game's", MostAttacks(4, NAN) == 4);
         Check("attacks: none stays none", MostAttacks(0, 3.0f) == 0);
-        Check("attacks: records", MostAttacksAt(0, 0) == 0x1808144 &&
-                                      MostAttacksAt(1, 0) == 0x18081B4 &&
-                                      MostAttacksAt(7, 2) == 0x1808450 + 0x48 + 4);
+        Check("attacks: records", MostAttacksAt(0, 0) == 0x181D1B4 &&
+                                      MostAttacksAt(1, 0) == 0x181D224 &&
+                                      MostAttacksAt(7, 2) == 0x181D4C0 + 0x48 + 4);
         Check("attacks: the pointers follow the records",
               kMostAttacks + kDifficulties * kDifficultyStride <= kMostAttacksPointers);
     }
@@ -230,9 +230,9 @@ int main() {
         Check("live: held to the most", en::Live(20, 4.0f) == en::kMostLive);
         Check("live: a game's own above the most stays", en::Live(40, 2.0f) == 40);
         Check("live: not a number changes nothing", en::Live(3, NAN) == 3);
-        Check("enemies: pool hook", en::kPoolMadeAt == 0x9F1B96);
-        Check("enemies: hook sites", en::kCooldownAt == 0x9FD021 && en::kSuppressAt == 0x9FA14F &&
-                                         en::kUnspawnAt == 0x9FEEE1);
+        Check("enemies: pool hook", en::kPoolMadeAt == 0x9F2086);
+        Check("enemies: hook sites", en::kCooldownAt == 0x9FD511 && en::kSuppressAt == 0x9FA63F &&
+                                         en::kUnspawnAt == 0x9FF3D1);
     }
     std::printf("more_attackers: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

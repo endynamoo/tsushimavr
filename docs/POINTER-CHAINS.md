@@ -56,12 +56,12 @@ control. All of them have signatures (`PoseOwner…` and `FovOwner…`):
 
 | SetPose returns to | Owner | Seen live |
 |---|---|---|
-| `+0x673FC1` | the gameplay camera | yes |
-| `+0xA38841` | menus, and menu-like screens in play | yes |
-| `+0x916C4C` | a spawn or warp | yes |
-| `+0x642BF0` | the loop that poses extra views | yes |
-| `+0xA33174` | the same function as GoTFix's cutscene FOV (`+0xA33219`) | no |
-| `+0x5A0515`, `+0xA3332D`, `+0xA333A9`, `+0xA3477F`, `+0xA34C8A`, `+0xA358FF` | unknown | no |
+| `+0x6740C1` | the gameplay camera | yes |
+| `+0xA38D31` | menus, and menu-like screens in play | yes |
+| `+0x9170CC` | a spawn or warp | yes |
+| `+0x642CF0` | the loop that poses extra views | yes |
+| `+0xA33664` | the same function as GoTFix's cutscene FOV (`+0xA33709`) | no |
+| `+0x5A0675`, `+0xA3381D`, `+0xA33899`, `+0xA34C6F`, `+0xA3517A`, `+0xA35DEF` | unknown | no |
 
 The cutscene camera is almost certainly one of the `+0xA3xxxx` places, which are all near
 the cutscene FOV code. Which one, needs a cutscene in the running game.

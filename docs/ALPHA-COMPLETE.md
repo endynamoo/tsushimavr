@@ -17,7 +17,7 @@ scoped in `docs/A2-BETA-TASKS.md` as beta.
 | Mono | `xr: eye diff max=0`; full-screen right-eye image |
 | Stereo | per-eye world-pinned quad layers; user-confirmed |
 | Cutscene handling | automatic `camera: cutscene hold (fov=0.563/0.694, manual=0)`; cutscenes force mono |
-| Camera tracking | yaw + recentered position; camera palette hook at `+0xEDEEF0` / `+0xB2E1BC` |
+| Camera tracking | yaw + recentered position; camera palette hook at `+0xEF1D90` / `+0xB2E6AC` |
 | VRIK arms | two-bone IK, cyan segments and hands verified in monitor |
 | Body prototype | torso/hip/knee/foot segments rendered green in monitor |
 | Sword | tracked swing, debug target hit, haptics, virtual X game attack |

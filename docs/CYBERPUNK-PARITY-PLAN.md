@@ -177,7 +177,7 @@ No toe-in. Both eyes use parallel orientation, runtime eye translations and thei
 
 ### 4.2 Camera injection: native base + head-bone anchor + readback
 
-Follow CP's separation of concerns (`LocateCamera` for native base, `PatchCamera` for write, `FinalCamera` for rendered readback) and its one-sample rule, not its RVAs. TS's existing hooks at `+0x806E50`, `+0xAB3C3E`, `+0xB2E309`, builder `+0xEDEEF0`/return `+0xB2E1BC` are useful measurement seams, but the current fixed forward/lateral/up boom and manual target selection are not a lock.
+Follow CP's separation of concerns (`LocateCamera` for native base, `PatchCamera` for write, `FinalCamera` for rendered readback) and its one-sample rule, not its RVAs. TS's existing hooks at `+0x8072C0`, `+0xAB412E`, `+0xB2E7F9`, builder `+0xEF1D90`/return `+0xB2E6AC` are useful measurement seams, but the current fixed forward/lateral/up boom and manual target selection are not a lock.
 
 1. Read Jin's world head/neck/root transforms from the validated 656-record palette and compute an eye socket from the head plus a persistent anatomical eye offset. This replaces the fixed boom; IK never re-applies that offset.
 2. Preserve the untouched game base for heading and scene ownership. Compose `worldEye = nativeHeadEye + worldFromStage(HMD offset)` with the same `PosePacket` used by body and hands; do not derive next frame's base from a matrix already containing VR rotation.

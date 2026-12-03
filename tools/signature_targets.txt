@@ -4,168 +4,168 @@
 #       data = a global, a table or a vtable, found through the code that uses it
 #
 # Camera and view
-SetPose               0x806E50  code  src/game/CameraProbe.cpp  View::SetPose(view, matrix)
-SetFov                0x806F50  code  src/game/CameraProbe.cpp  View::SetFov(view, radians)
-RebuildProjection     0x807F30  code  src/game/CameraProbe.cpp  builds view+0x200 from tanH and tanV
-MainView              0x1EDBCC0 data  src/game/CameraProbe.cpp  pointer to the main View
-ViewVtable            0x1143850 data  docs/RE-NOTES.md          vtable of View
-GameplayCameraReturn  0x673FC1  code  src/game/CameraProbe.cpp  SetPose return address: the gameplay camera
-MenuCameraReturn      0xA38841  code  docs/RE-NOTES.md          SetPose return address: menus and menu-like screens
-WarpCameraReturn      0x916C4C  code  src/game/CameraProbe.cpp  SetPose return address: a spawn or warp
-WarpReadsMainView     0x916C2F  code  src/game/CameraProbe.cpp  the spawn/warp code that reads the main view
-CutsceneFovShared     0xA33174  code  docs/RE-NOTES.md          shares a function with the cutscene FOV code (not seen live)
-RenderCamera          0xAB3C3E  code  src/game/CameraProbe.cpp  mid hook: the render camera
+SetPose               0x8072C0  code  src/game/CameraProbe.cpp  View::SetPose(view, matrix)
+SetFov                0x8073C0  code  src/game/CameraProbe.cpp  View::SetFov(view, radians)
+RebuildProjection     0x8083A0  code  src/game/CameraProbe.cpp  builds view+0x200 from tanH and tanV
+MainView              0x1EF09D0 data  src/game/CameraProbe.cpp  pointer to the main View
+ViewVtable            0x1155820 data  docs/RE-NOTES.md          vtable of View
+GameplayCameraReturn  0x6740C1  code  src/game/CameraProbe.cpp  SetPose return address: the gameplay camera
+MenuCameraReturn      0xA38D31  code  docs/RE-NOTES.md          SetPose return address: menus and menu-like screens
+WarpCameraReturn      0x9170CC  code  src/game/CameraProbe.cpp  SetPose return address: a spawn or warp
+WarpReadsMainView     0x9170AF  code  src/game/CameraProbe.cpp  the spawn/warp code that reads the main view
+CutsceneFovShared     0xA33664  code  docs/RE-NOTES.md          shares a function with the cutscene FOV code (not seen live)
+RenderCamera          0xAB412E  code  src/game/CameraProbe.cpp  mid hook: the render camera
 # Every other call of View::SetPose (return addresses: the camera's possible owners).
 # One of the 0xA3xxxx ones is the cutscene camera; which one is not known yet.
-PoseOwner5A0515       0x5A0515  code  docs/SIGNATURES.md        SetPose return: unknown owner
-PoseOwnerExtraViews   0x642BF0  code  docs/SIGNATURES.md         SetPose return: the loop that poses extra views (seen live)
-PoseOwnerA3332D       0xA3332D  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
-PoseOwnerA333A9       0xA333A9  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
-PoseOwnerA3477F       0xA3477F  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
-PoseOwnerA34C8A       0xA34C8A  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
-PoseOwnerA358FF       0xA358FF  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwner5A0515       0x5A0675  code  docs/SIGNATURES.md        SetPose return: unknown owner
+PoseOwnerExtraViews   0x642CF0  code  docs/SIGNATURES.md         SetPose return: the loop that poses extra views (seen live)
+PoseOwnerA3332D       0xA3381D  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA333A9       0xA33899  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA3477F       0xA34C6F  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA34C8A       0xA3517A  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
+PoseOwnerA358FF       0xA35DEF  code  docs/SIGNATURES.md        SetPose return: scripted camera, unknown
 # Every call of View::SetFov (return addresses)
-FovOwnerGameplay      0x673FE2  code  docs/SIGNATURES.md        SetFov return: the gameplay camera
-FovOwner99AC6D        0x99AC6D  code  docs/SIGNATURES.md        SetFov return: unknown
-FovOwnerA32564        0xA32564  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
-FovOwnerCutscene      0xA33219  code  docs/SIGNATURES.md        SetFov return: GoTFix's cutscene FOV
-FovOwnerA3333A        0xA3333A  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
-FovOwnerA3478C        0xA3478C  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
-FovOwnerMenu          0xA38850  code  docs/SIGNATURES.md        SetFov return: menus
+FovOwnerGameplay      0x6740E2  code  docs/SIGNATURES.md        SetFov return: the gameplay camera
+FovOwner99AC6D        0x99B15D  code  docs/SIGNATURES.md        SetFov return: unknown
+FovOwnerA32564        0xA32A54  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
+FovOwnerCutscene      0xA33709  code  docs/SIGNATURES.md        SetFov return: GoTFix's cutscene FOV
+FovOwnerA3333A        0xA3382A  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
+FovOwnerA3478C        0xA34C7C  code  docs/SIGNATURES.md        SetFov return: scripted camera, unknown
+FovOwnerMenu          0xA38D40  code  docs/SIGNATURES.md        SetFov return: menus
 # Skeleton
-PaletteBuildJob       0xB2E090  code  src/game/CameraProbe.cpp  the skeleton job
-ModelPoseBuilder      0xEDEEF0  code  src/game/CameraProbe.cpp  local joints to model-space matrices
-ModelPoseDone         0xB2E1BC  code  src/game/CameraProbe.cpp  hook: model-space pose complete (edit here)
-WorldPoseDone         0xB2E309  code  src/platform/CallSiteState.h  hook: world matrices complete
-BoneNodePalette       0x93AE40  code  src/game/CameraProbe.cpp  bone node reads the palette at +0x278
-BoneNodePalette2      0x93AEF0  code  src/game/CameraProbe.cpp  bone attachment route
+PaletteBuildJob       0xB2E580  code  src/game/CameraProbe.cpp  the skeleton job
+ModelPoseBuilder      0xEF1D90  code  src/game/CameraProbe.cpp  local joints to model-space matrices
+ModelPoseDone         0xB2E6AC  code  src/game/CameraProbe.cpp  hook: model-space pose complete (edit here)
+WorldPoseDone         0xB2E7F9  code  src/platform/CallSiteState.h  hook: world matrices complete
+BoneNodePalette       0x93B2C0  code  src/game/CameraProbe.cpp  bone node reads the palette at +0x278
+BoneNodePalette2      0x93B370  code  src/game/CameraProbe.cpp  bone attachment route
 # Characters
-HeroVtable            0x1202ED0 data  src/game/CameraProbe.cpp  Jin's pawn (type 15)
-HorseVtable           0x125E700 data  src/game/CameraProbe.cpp  Jin's horse
-PersonVtable          0x112DBC0 data  src/game/RealHit.cpp      enemies and other people on foot
-PawnVtable2           0x11728D0 data  src/game/EnemyScan.cpp    a pawn type (constructor seen)
-PawnVtable4           0x1295C88 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
-PawnVtable5           0x1295D48 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
-PawnVtable6           0x1295E08 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
-SetMaxHealth          0x69F600  code  src/game/EnemyScan.cpp    writes actor+0x1970
-SetCurrentHealth      0x69F3D0  code  src/game/EnemyScan.cpp    writes actor+0x1974
+HeroVtable            0x1214EF0 data  src/game/CameraProbe.cpp  Jin's pawn (type 15)
+HorseVtable           0x1270860 data  src/game/CameraProbe.cpp  Jin's horse
+PersonVtable          0x113FB70 data  src/game/RealHit.cpp      enemies and other people on foot
+PawnVtable2           0x11849C0 data  src/game/EnemyScan.cpp    a pawn type (constructor seen)
+PawnVtable4           0x12A82A8 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
+PawnVtable5           0x12A8368 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
+PawnVtable6           0x12A8428 data  src/game/EnemyScan.cpp    a pawn type, from its constructor
+SetMaxHealth          0x69F700  code  src/game/EnemyScan.cpp    writes actor+0x1970
+SetCurrentHealth      0x69F4D0  code  src/game/EnemyScan.cpp    writes actor+0x1974
 # Animals (AnimalKind.h): characters told apart by their archetype (+0x3E84)
-ArchetypeFlags        0x180CE10 data  src/game/AnimalKind.h     u32 flags of each of the 82 archetypes: 0x1 people, 0x2 animals
-ArchetypeFlagsOf      0xB3DFC0  code  docs/RE-NOTES.md          an archetype's flags, from that table
+ArchetypeFlags        0x1821E80 data  src/game/AnimalKind.h     u32 flags of each of the 82 archetypes: 0x1 people, 0x2 animals
+ArchetypeFlagsOf      0xB3E4B0  code  docs/RE-NOTES.md          an archetype's flags, from that table
 ArchetypeNames        0x17B5430 data  docs/RE-NOTES.md          names of the 82 archetypes, in order
-SetArchetype          0x69DD50  code  docs/RE-NOTES.md          sets a character's archetype (+0x3E84)
-ArchetypeData         0xB60AE0  code  docs/RE-NOTES.md          an archetype's data (kept at character +0x3FE8)
-SetHeroHorse          0xB7DFA0  code  src/game/AnimalKind.h     sets a horse's IS_HERO_HORSE byte (+0x41B0)
-StepConstructor       0x689840  code  docs/RE-NOTES.md          CStep's constructor: CStepSwap, CHero and CHorse call it
-BirdVtable            0x128A348 data  docs/RE-NOTES.md          CBird (type 18): not a character
-MoveCopy              0x93F600  code  src/game/RoomMove.h       copies Jin's next position over his current one
-RoomMoveHook          0x93F765  code  src/game/RoomMove.cpp     hook: after the next position is checked
+SetArchetype          0x69DE50  code  docs/RE-NOTES.md          sets a character's archetype (+0x3E84)
+ArchetypeData         0xB60FD0  code  docs/RE-NOTES.md          an archetype's data (kept at character +0x3FE8)
+SetHeroHorse          0xB7E490  code  src/game/AnimalKind.h     sets a horse's IS_HERO_HORSE byte (+0x41B0)
+StepConstructor       0x689940  code  docs/RE-NOTES.md          CStep's constructor: CStepSwap, CHero and CHorse call it
+BirdVtable            0x129C5E8 data  docs/RE-NOTES.md          CBird (type 18): not a character
+MoveCopy              0x93FA80  code  src/game/RoomMove.h       copies Jin's next position over his current one
+RoomMoveHook          0x93FBE5  code  src/game/RoomMove.cpp     hook: after the next position is checked
 # Carried objects and the sword
-CarriedVtable         0x11F6C90 data  src/game/RealHit.cpp      Jin's sword, scabbard and other carried things
-PutAwayCheck          0x8E7630  code  src/game/NativeDraw.h     the idle put-away check
-PutAwayTimer          0x900F4F  code  src/game/NativeDraw.h     hook: mov edx, ebx; call PutAwayCheck
-PutAwayLimit          0x1122150 data  src/game/NativeDraw.h     the shared 15 s limit (not written)
-Clock                 0x1489DF4 data  src/game/NativeDrop.h     the game's clock, 1440 a second
+CarriedVtable         0x1208CB0 data  src/game/RealHit.cpp      Jin's sword, scabbard and other carried things
+PutAwayCheck          0x8E7AA0  code  src/game/NativeDraw.h     the idle put-away check
+PutAwayTimer          0x9013BF  code  src/game/NativeDraw.h     hook: mov edx, ebx; call PutAwayCheck
+PutAwayLimit          0x11340F0 data  src/game/NativeDraw.h     the shared 15 s limit (not written)
+Clock                 0x149EDF4 data  src/game/NativeDrop.h     the game's clock, 1440 a second
 SurfaceNames          0x17A1910 data  src/game/NativeDrop.h     the table of surface type names (only named in a comment)
-FastTravelFlag        0x831C30  code  src/game/NativeDrop.h     names the restart flags (0x10 FastTravel, 0x100 SkipCutscene)
-TryFastTravel         0xCEA770  code  docs/RE-NOTES.md          TRY_FAST_TRAVEL
-TryFastTravel2        0x8E7500  code  docs/RE-NOTES.md          called by TRY_FAST_TRAVEL
+FastTravelFlag        0x8320A0  code  src/game/NativeDrop.h     names the restart flags (0x10 FastTravel, 0x100 SkipCutscene)
+TryFastTravel         0xCEAC60  code  docs/RE-NOTES.md          TRY_FAST_TRAVEL
+TryFastTravel2        0x8E7970  code  docs/RE-NOTES.md          called by TRY_FAST_TRAVEL
 # Rays and the world
-Ray                   0x594F80  code  src/game/GroundRay.cpp    the game's ray
-RayFilter             0x594DC0  code  src/game/GroundRay.cpp    the ray's filter
-RayInside             0x5953A5  code  src/game/GroundRay.cpp    inside the ray
-World                 0x1EDDCC0 data  src/game/GroundRay.cpp    the world
-Surface               0x9E4510  code  src/game/GroundRay.cpp    a hit's surface type
-Terrain               0x62FCF0  code  src/game/GroundRay.cpp    terrain height
+Ray                   0x5950E0  code  src/game/GroundRay.cpp    the game's ray
+RayFilter             0x594F20  code  src/game/GroundRay.cpp    the ray's filter
+RayInside             0x595505  code  src/game/GroundRay.cpp    inside the ray
+World                 0x1EF29D0 data  src/game/GroundRay.cpp    the world
+Surface               0x9E4A00  code  src/game/GroundRay.cpp    a hit's surface type
+Terrain               0x62FDF0  code  src/game/GroundRay.cpp    terrain height
 # Hits and blocks
-WeaponHit             0x8750A0  code  src/game/RealHit.cpp      a sword's hit request
-HitSetup              0x84B600  code  src/game/RealHit.cpp      hit step: setup
-HitTarget             0x859C60  code  src/game/RealHit.cpp      hit step: target
-HitWeapon             0x859AA0  code  src/game/RealHit.cpp      hit step: weapon
-HitPlace              0x859730  code  src/game/RealHit.cpp      hit step: place
-HitAmount             0x858FB0  code  src/game/RealHit.cpp      hit step: amount
-HitBlockAmount        0x858F70  code  src/game/RealHit.cpp      hit step: block damage
-SetBlockPoints        0x69DF00  code  src/game/RealHit.cpp      person: set block points left
-HitTags               0x859540  code  src/game/RealHit.cpp      hit step: tags
-HitFlag               0x8597C0  code  src/game/RealHit.cpp      hit step: flag
-HitSubmit             0x85A5D0  code  src/game/RealHit.cpp      hit step: submit (also BlockHit.cpp)
-HitRelease            0x842420  code  src/game/RealHit.cpp      hit step: release
-HitFreeTags           0x4BE470  code  src/game/RealHit.cpp      hit step: free tags
-SideOfTarget          0x847910  code  src/game/RealHit.cpp      a target's side
-SideOfWeapon          0x847980  code  src/game/RealHit.cpp      a weapon's side
-HitAllowed            0x846990  code  src/game/RealHit.cpp      whether two sides may hit
-BodyPart              0x58D380  code  src/game/RealHit.cpp      a hit's body part
-NewHitId              0x84DA50  code  src/game/RealHit.cpp      a new hit id
-HitWindow             0x87C000  code  src/game/RealHit.cpp      the attack window
+WeaponHit             0x875510  code  src/game/RealHit.cpp      a sword's hit request
+HitSetup              0x84BA70  code  src/game/RealHit.cpp      hit step: setup
+HitTarget             0x85A0D0  code  src/game/RealHit.cpp      hit step: target
+HitWeapon             0x859F10  code  src/game/RealHit.cpp      hit step: weapon
+HitPlace              0x859BA0  code  src/game/RealHit.cpp      hit step: place
+HitAmount             0x859420  code  src/game/RealHit.cpp      hit step: amount
+HitBlockAmount        0x8593E0  code  src/game/RealHit.cpp      hit step: block damage
+SetBlockPoints        0x69E000  code  src/game/RealHit.cpp      person: set block points left
+HitTags               0x8599B0  code  src/game/RealHit.cpp      hit step: tags
+HitFlag               0x859C30  code  src/game/RealHit.cpp      hit step: flag
+HitSubmit             0x85AA40  code  src/game/RealHit.cpp      hit step: submit (also BlockHit.cpp)
+HitRelease            0x842890  code  src/game/RealHit.cpp      hit step: release
+HitFreeTags           0x4BE270  code  src/game/RealHit.cpp      hit step: free tags
+SideOfTarget          0x847D80  code  src/game/RealHit.cpp      a target's side
+SideOfWeapon          0x847DF0  code  src/game/RealHit.cpp      a weapon's side
+HitAllowed            0x846E00  code  src/game/RealHit.cpp      whether two sides may hit
+BodyPart              0x58D4E0  code  src/game/RealHit.cpp      a hit's body part
+NewHitId              0x84DEC0  code  src/game/RealHit.cpp      a new hit id
+HitWindow             0x87C470  code  src/game/RealHit.cpp      the attack window
 # Arrows in flight (ArrowDeflect.cpp)
-UpdateLists           0x1EDDAB8 data  src/game/ArrowDeflect.cpp the game's update lists {entries, count} every 0x18
-AmmoVtable            0x12624B8 data  src/game/ArrowDeflect.cpp vtable of CAmmo (id 0x1D)
-BulletVtable          0x1262760 data  src/game/ArrowDeflect.cpp vtable of CBullet (id 0x21)
-BombVtable            0x1262DF8 data  src/game/ArrowDeflect.cpp vtable of CBomb (id 0x1E)
-GrenadeVtable         0x12630B0 data  src/game/ArrowDeflect.cpp vtable of CGrenade (id 0x20)
-MissileVtable         0x128C3C8 data  src/game/ArrowDeflect.cpp vtable of CMissile (id 0x1F)
-AmmoTickTarget        0xBAC4F9  code  src/game/ArrowDeflect.cpp the ammo's tick reads its target (+0x670)
-AmmoTickClock         0xBAC508  code  src/game/ArrowDeflect.cpp the ammo's tick reads the clock
-AmmoTickArrival       0xBAC534  code  src/game/ArrowDeflect.cpp the ammo's tick reads its arrival (+0x730)
-AmmoTickVelocity      0xBAC7F1  code  src/game/ArrowDeflect.cpp the ammo's tick reads its velocity (+0x370)
-GetPosition           0x93BBF0  code  src/game/ArrowDeflect.cpp an object's place (+0x120 when not attached)
-AmmoAddToList         0xBAAC90  code  src/game/ArrowDeflect.cpp the ammo's spawn takes its list entry (+0x590)
-AmmoTick              0xBAC4C0  code  docs/RE-NOTES.md          the ammo's tick: steered to its target, or by its velocity
-AmmoLaunch            0xBA9780  code  docs/RE-NOTES.md          launches any ammo
-AmmoFireAtTarget      0xBA9640  code  docs/RE-NOTES.md          solves the flight to a target, then launches
-AmmoHit               0xBAD010  code  docs/RE-NOTES.md          an ammo's hit (on Jin, with no id)
+UpdateLists           0x1EF27C8 data  src/game/ArrowDeflect.cpp the game's update lists {entries, count} every 0x18
+AmmoVtable            0x1274618 data  src/game/ArrowDeflect.cpp vtable of CAmmo (id 0x1D)
+BulletVtable          0x12748C0 data  src/game/ArrowDeflect.cpp vtable of CBullet (id 0x21)
+BombVtable            0x1274F98 data  src/game/ArrowDeflect.cpp vtable of CBomb (id 0x1E)
+GrenadeVtable         0x1275250 data  src/game/ArrowDeflect.cpp vtable of CGrenade (id 0x20)
+MissileVtable         0x129E6A8 data  src/game/ArrowDeflect.cpp vtable of CMissile (id 0x1F)
+AmmoTickTarget        0xBAC9E9  code  src/game/ArrowDeflect.cpp the ammo's tick reads its target (+0x670)
+AmmoTickClock         0xBAC9F8  code  src/game/ArrowDeflect.cpp the ammo's tick reads the clock
+AmmoTickArrival       0xBACA24  code  src/game/ArrowDeflect.cpp the ammo's tick reads its arrival (+0x730)
+AmmoTickVelocity      0xBACCE1  code  src/game/ArrowDeflect.cpp the ammo's tick reads its velocity (+0x370)
+GetPosition           0x93C070  code  src/game/ArrowDeflect.cpp an object's place (+0x120 when not attached)
+AmmoAddToList         0xBAB180  code  src/game/ArrowDeflect.cpp the ammo's spawn takes its list entry (+0x590)
+AmmoTick              0xBAC9B0  code  docs/RE-NOTES.md          the ammo's tick: steered to its target, or by its velocity
+AmmoLaunch            0xBA9C70  code  docs/RE-NOTES.md          launches any ammo
+AmmoFireAtTarget      0xBA9B30  code  docs/RE-NOTES.md          solves the flight to a target, then launches
+AmmoHit               0xBAD500  code  docs/RE-NOTES.md          an ammo's hit (on Jin, with no id)
 # Enemies: who attacks at once (MoreAttackers.h)
-SetMeleeWave          0xAF2B00  code  src/game/MoreAttackers.cpp  SET_MELEE_ATTACK_WAVE (director, list)
-SetArrowWave          0xAF1AD0  code  src/game/MoreAttackers.cpp  SET_ARROW_ATTACK_WAVE (director, archers, melee)
-ChooseArchers         0xAE92E0  code  src/game/MoreAttackers.cpp  CHOOSE_RANGED_ATTACKERS (director, out)
-MeleeWaveScriptCall   0xCF5716  code  src/game/MoreAttackers.cpp  return address: the script's melee wave
-MeleeBudget           0x1222760 data  src/game/MoreAttackers.h    melee attack budget against the player
-ArcherCountRead       0xAE994C  code  docs/RE-NOTES.md            reads the archer counts (+0x12228C0)
-OneArcherJump         0xAE99C8  code  src/game/MoreAttackers.h    je: the one-archer rule
-LocalHero             0x34C6F20 data  src/game/MoreAttackers.cpp  pointer to the local hero (Jin)
-ChooseMelee           0xAE8AC0  code  src/game/MoreAttackers.cpp  CHOOSE_MELEE_ATTACKERS (director, others, trainer, rule, out)
-WaveRuleRead          0xAE8B5C  code  src/game/MoreAttackers.h    reads the melee chooser's rule by wave kind (+0xAE9078)
-MeleeCandidates       0xAE9DB0  code  src/game/MoreAttackers.h    the melee chooser's candidates (director, most, others, trainer, out)
-WaveMostAttacksCheck  0xCC70D6  code  src/game/MoreAttackers.h    a melee wave ends after its most attacks (wave +0x6F8)
-WaveMostAttacksTable  0xAF2BC4  code  src/game/MoreAttackers.h    the only reader of the most-attacks tables (+0x1808C60)
-ArrowWaveScriptCall   0xCE7BAE  code  src/game/MoreAttackers.cpp  return address: the script's arrow wave
+SetMeleeWave          0xAF2FF0  code  src/game/MoreAttackers.cpp  SET_MELEE_ATTACK_WAVE (director, list)
+SetArrowWave          0xAF1FC0  code  src/game/MoreAttackers.cpp  SET_ARROW_ATTACK_WAVE (director, archers, melee)
+ChooseArchers         0xAE97D0  code  src/game/MoreAttackers.cpp  CHOOSE_RANGED_ATTACKERS (director, out)
+MeleeWaveScriptCall   0xCF5C06  code  src/game/MoreAttackers.cpp  return address: the script's melee wave
+MeleeBudget           0x12348B0 data  src/game/MoreAttackers.h    melee attack budget against the player
+ArcherCountRead       0xAE9E3C  code  docs/RE-NOTES.md            reads the archer counts (+0x1234A10)
+OneArcherJump         0xAE9EB8  code  src/game/MoreAttackers.h    je: the one-archer rule
+LocalHero             0x34DBC30 data  src/game/MoreAttackers.cpp  pointer to the local hero (Jin)
+ChooseMelee           0xAE8FB0  code  src/game/MoreAttackers.cpp  CHOOSE_MELEE_ATTACKERS (director, others, trainer, rule, out)
+WaveRuleRead          0xAE904C  code  src/game/MoreAttackers.h    reads the melee chooser's rule by wave kind (+0xAE9568)
+MeleeCandidates       0xAEA2A0  code  src/game/MoreAttackers.h    the melee chooser's candidates (director, most, others, trainer, out)
+WaveMostAttacksCheck  0xCC75C6  code  src/game/MoreAttackers.h    a melee wave ends after its most attacks (wave +0x6F8)
+WaveMostAttacksTable  0xAF30B4  code  src/game/MoreAttackers.h    the only reader of the most-attacks tables (+0x181DCD0)
+ArrowWaveScriptCall   0xCE809E  code  src/game/MoreAttackers.cpp  return address: the script's arrow wave
 # Enemies: open-world spawns (MoreEnemies.h)
-PoolCooldownWrite     0x9FD021  code  src/game/MoreEnemies.h      hook: eax = when a systemic pool may spawn again
-SystemicSuppressCheck 0x9FA14F  code  src/game/MoreEnemies.h      hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD
-SystemicUnspawnCheck  0x9FEEE1  code  src/game/MoreEnemies.h      hook: eax = UNSPAWN_SYSTEMICS_NPC_THRESHOLD
-PawnCount             0x33B4948 data  src/game/MoreEnemies.h      int: spawned pawns, compared with those thresholds
-PoolMade              0x9F1B96  code  src/game/MoreEnemies.h      hook: r9d = how many groups of a new pool may live at once
-PoolRoomCheck         0x9FE576  code  docs/RE-NOTES.md            the only read of that count: the pool has room
-SystemicManager       0x34DA090 data  docs/RE-NOTES.md            pointer to the CSystemicManager
-SystemicManagerVtable 0x12132F8 data  docs/RE-NOTES.md            vtable of CSystemicManager
+PoolCooldownWrite     0x9FD511  code  src/game/MoreEnemies.h      hook: eax = when a systemic pool may spawn again
+SystemicSuppressCheck 0x9FA63F  code  src/game/MoreEnemies.h      hook: eax = SUPPRESS_NEW_SYSTEMICS_NPC_THRESHOLD
+SystemicUnspawnCheck  0x9FF3D1  code  src/game/MoreEnemies.h      hook: eax = UNSPAWN_SYSTEMICS_NPC_THRESHOLD
+PawnCount             0x33C9648 data  src/game/MoreEnemies.h      int: spawned pawns, compared with those thresholds
+PoolMade              0x9F2086  code  src/game/MoreEnemies.h      hook: r9d = how many groups of a new pool may live at once
+PoolRoomCheck         0x9FEA66  code  docs/RE-NOTES.md            the only read of that count: the pool has room
+SystemicManager       0x34EEDA0 data  docs/RE-NOTES.md            pointer to the CSystemicManager
+SystemicManagerVtable 0x12255A8 data  docs/RE-NOTES.md            vtable of CSystemicManager
 # Picture and audio
-GrassTile             0x798863  code  src/game/GrassDetail.h    hook: xmm13 = 1250^2
-GrassDraw             0x79A0C2  code  src/game/GrassDetail.h    hook: xmm13 = 1250, xmm14 = 1000
-# The arrow's launch (vr_bow.txt), in +0x873070
-ArrowTurn             0x873209  code  src/game/CameraProbe.cpp  hook: the launch turns the arrow along the view (xmm2 forward, xmm3 place)
-ArrowLaunch           0x873335  code  src/game/CameraProbe.cpp  hook: the arrow's velocity at [rsp+0x70], before it takes it
+GrassTile             0x798903  code  src/game/GrassDetail.h    hook: xmm13 = 1250^2
+GrassDraw             0x79A162  code  src/game/GrassDetail.h    hook: xmm13 = 1250, xmm14 = 1000
+# The arrow's launch (vr_bow.txt), in +0x8734E0
+ArrowTurn             0x873679  code  src/game/CameraProbe.cpp  hook: the launch turns the arrow along the view (xmm2 forward, xmm3 place)
+ArrowLaunch           0x8737A5  code  src/game/CameraProbe.cpp  hook: the arrow's velocity at [rsp+0x70], before it takes it
 # Arrows, darts and bombs in the inventory (infinite_arrows.txt)
-CraftCountSet         0x52CAF0  code  docs/RE-NOTES.md          sets a craft item's count (inventory, kind, count, reason, flag)
-CraftSpilledSet       0x52CC80  code  docs/RE-NOTES.md          sets what spilled over to the horse, the same way
-CraftCountAdjust      0x8E2250  code  docs/RE-NOTES.md          adds to a craft item's count (hero, kind, delta, reason, flag, spill)
-CraftRefill           0x8E9120  code  docs/RE-NOTES.md          moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27
-CraftInventory        0x1CE05A0 data  docs/RE-NOTES.md          the inventory that holds the counts
+CraftCountSet         0x52C970  code  docs/RE-NOTES.md          sets a craft item's count (inventory, kind, count, reason, flag)
+CraftSpilledSet       0x52CB00  code  docs/RE-NOTES.md          sets what spilled over to the horse, the same way
+CraftCountAdjust      0x8E26C0  code  docs/RE-NOTES.md          adds to a craft item's count (hero, kind, delta, reason, flag, spill)
+CraftRefill           0x8E9590  code  docs/RE-NOTES.md          moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27
+CraftInventory        0x1CF52B0 data  docs/RE-NOTES.md          the inventory that holds the counts
 CraftKindNames        0x17AB380 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
-ArrowCountKeep        0x52CB51  code  src/game/InfiniteArrows.h hook: ecx = the old count, esi = the new one, rbp = the kind
-ArrowSpilledKeep      0x52CCE4  code  src/game/InfiniteArrows.h hook: the same for the horse's count
+ArrowCountKeep        0x52C9D1  code  src/game/InfiniteArrows.h hook: ecx = the old count, esi = the new one, rbp = the kind
+ArrowSpilledKeep      0x52CB64  code  src/game/InfiniteArrows.h hook: the same for the horse's count
 
 # The game's HUD maps (vr_bow.txt's 8th number hides the aiming reticle, maps 16 and 17)
-UiMapGetter           0x99A110  code  src/game/CameraProbe.cpp  returns HUD map edx (0 to 0x57) from the array below
-UiMaps                0x347AAF8 data  src/game/CameraProbe.cpp  the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow)
-UiMapHide             0x6F9120  code  src/game/CameraProbe.cpp  hides a HUD map: clears +0x75E, fades it out
-UiMapShow             0x6F7C80  code  docs/RE-NOTES.md          shows a HUD map: sets +0x75E (one of three ways)
-UiMapName             0x8320C0  code  docs/RE-NOTES.md          a HUD map's name, from the table at .data +0x17A6640
-ShadowDistance        0x1498844 data  src/game/ShadowDistance.h the sun's shadow distance (CSM2)
-ShadowBoxDistance     0x1498848 data  docs/RE-NOTES.md          CSM3, a box for some shadow passes
+UiMapGetter           0x99A600  code  src/game/CameraProbe.cpp  returns HUD map edx (0 to 0x57) from the array below
+UiMaps                0x348F7F8 data  src/game/CameraProbe.cpp  the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow)
+UiMapHide             0x6F9220  code  src/game/CameraProbe.cpp  hides a HUD map: clears +0x75E, fades it out
+UiMapShow             0x6F7D80  code  docs/RE-NOTES.md          shows a HUD map: sets +0x75E (one of three ways)
+UiMapName             0x832530  code  docs/RE-NOTES.md          a HUD map's name, from the table at .data +0x17A6640
+ShadowDistance        0x14AD844 data  src/game/ShadowDistance.h the sun's shadow distance (CSM2)
+ShadowBoxDistance     0x14AD848 data  docs/RE-NOTES.md          CSM3, a box for some shadow passes
 GrassPoints           0x113A930 data  docs/RE-NOTES.md          grass blade points and batch sizes
-GrassTileLevel        0x79882E  code  docs/RE-NOTES.md          picks each grass tile's detail level
-QualityPresets        0x462260  code  docs/RE-NOTES.md          applies the quality presets
+GrassTileLevel        0x7988CE  code  docs/RE-NOTES.md          picks each grass tile's detail level
+QualityPresets        0x462060  code  docs/RE-NOTES.md          applies the quality presets
 AntiAliasNames        0x1485588 data  docs/RE-NOTES.md          names of the anti-aliasing modes
-AudioSetPositionStub  0xF12BF0  code  src/game/AudioProbe.cpp   exported stub, jumps to the body
-AudioSetPosition      0xF12C10  code  src/game/AudioProbe.cpp   sets a sound's position
-AudioListener         0x5B929E  code  src/game/AudioProbe.cpp   registers "Listener"
+AudioSetPositionStub  0xF25A90  code  src/game/AudioProbe.cpp   exported stub, jumps to the body
+AudioSetPosition      0xF25AB0  code  src/game/AudioProbe.cpp   sets a sound's position
+AudioListener         0x5B93FE  code  src/game/AudioProbe.cpp   registers "Listener"

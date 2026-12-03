@@ -27,7 +27,7 @@ development build, the game folder after deployment):
 One item per line. `#` starts a comment, blank lines are ignored.
 
 ```
-# the transform object from the camera hook (module+0xB2E309)
+# the transform object from the camera hook (module+0xB2E7F9)
 rbx=caller
 
 # watch the buffer the object points at, and its entry at +0xC0
@@ -118,7 +118,7 @@ that is a result too (the buffer head is not read).
 ## Live test: the look-at target
 
 The camera caller at `module+0xB2E09D` holds a transform object in RBX. Writing
-the palette camera translation at `module+0xB2E309` works, but yaw/pitch there
+the palette camera translation at `module+0xB2E7F9` works, but yaw/pitch there
 are ignored, so the view direction comes from an upstream look-at target. The
 suspect fields are `[rbx+0x98]` (a buffer of camera-like matrices, `+0xC0`
 inside it) and the pointer fields at `[rbx+0x20]` / `[rbx+0x26]`.

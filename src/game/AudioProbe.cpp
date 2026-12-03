@@ -18,11 +18,11 @@ namespace tsv::audio {
 namespace {
 
 // Body of AK::SoundEngine::SetPosition(AkGameObjectID rcx, const AkTransform& rdx).
-// The exported stub at +0xF12BF0 only range-checks the ID and jumps here, so [rsp]
+// The exported stub at +0xF25A90 only range-checks the ID and jumps here, so [rsp]
 // is still the caller's return address. AkTransform: front +0x00, top +0x0C,
 // position +0x18, three floats each.
-constexpr uint32_t kSetPositionBody = 0xF12C10;
-constexpr uint64_t kMainListener = 0;  // registered as "Listener" at +0x5B929E
+constexpr uint32_t kSetPositionBody = 0xF25AB0;
+constexpr uint64_t kMainListener = 0;  // registered as "Listener" at +0x5B93FE
 constexpr float kJumpDegrees = 10.0f;
 constexpr int kMaxSites = 4;
 
