@@ -5631,7 +5631,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
                 continue;
             }
             const float d = torsogadgets::Distance(grips[side], at);
-            if (d <= 600.0f && (best < 0.0f || d < best)) {
+            if (d <= nativedrop::kPullReach && (best < 0.0f || d < best)) {  // bout 74: lit only in pull range
                 best = d;
                 which = item;
             }
