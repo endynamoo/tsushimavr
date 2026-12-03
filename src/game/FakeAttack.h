@@ -46,6 +46,16 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
 // Each frame on the game thread: ends the fake attack once `swinging` is false or it ran long.
 void Update(bool swinging);
 
+// fake_events.txt (with fake_attack.txt): when a fake attack ends, each foe it met is told, as
+// SetMoveState tells the target of a real X (+0xB1F620 -> event 0x99 on +0x4E5580), that Jin's
+// move went to state 4 with its outcome; the foe's melee node then runs the game's own response
+// to that outcome (+0xA7DD30: his stance, mode, squad), as after a real X. Jin's comp shows the
+// state only while the event is handled. RE-NOTES.md "The guard after X".
+void SetEvents(bool on);
+// What a VR swing of the current fake attack did to `foe`: 0 Damage (the hit landed), 9 Blocked
+// (his guard stopped it). Ignored for foes the fake attack is not aimed at.
+void NoteContact(uintptr_t foe, int outcome);
+
 // Ending a downed enemy's suffering (bout 79): X is the game's end-suffering only while the
 // game offers it (its prompt: X goes to the context gadget, ability 7C81438F87D68CB5);
 // otherwise X is a plain attack on the katana, a whiff that took Jin's body three times.

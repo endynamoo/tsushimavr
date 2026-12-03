@@ -1608,6 +1608,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (g_guardBreak.load(std::memory_order_relaxed)) {
             WearGuard(hit, guard.owner, point);
         }
+        fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         return true;
     }
     {
@@ -1672,6 +1673,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, g_swing.thrust() ? "thrust" : "cut",
         g_swing.swept(), g_swing.hand(), g_swing.travel(), deep);
+    fakeattack::NoteContact(target, 0);  // fake_events.txt: the hit landed (0 Damage)
     // damage_by_hit.txt: by how hard, and where (Damage.h).
     damage::Landed landed;
     const float plain = hit.amount;  // the game's own attack does this much

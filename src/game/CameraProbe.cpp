@@ -9115,6 +9115,8 @@ void ControlThread() {
                              INVALID_FILE_ATTRIBUTES);
         fakeattack::SetGuard(GetFileAttributesW((g_dir + L"fake_guard.txt").c_str()) !=
                              INVALID_FILE_ATTRIBUTES);
+        fakeattack::SetEvents(GetFileAttributesW((g_dir + L"fake_events.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES);
         standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=

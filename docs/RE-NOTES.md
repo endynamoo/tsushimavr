@@ -1742,3 +1742,50 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
   half, no foe row, no pair. `fake_guard.txt` turns a Damage/Stun/Miss of the fake attack's own
   evaluation into Blocked when the ability has a Blocked animation, and puts the outcome on the
   katana, as SetMoveState does.
+
+### The guard after X (static, 2026-12-03, new build v1110; old build in brackets)
+- **Nothing writes the guard window tag** `0x25BD552CE3D14B`: only three places read it
+  (`+0x86F19D` in the Blocked candidates `+0x86F0F0` [`+0x86EC80`], `+0xA82D80`
+  [`+0xA82890`], `+0xB26CAC` [`+0xB267BC`]). It comes from the animation the enemy plays, his own guard: an ability his
+  melee node plays on his weapon with `+0xA7B0D0(node, gadget, key, spec)` [`+0xA7ABE0`] ->
+  `+0x873320(gadget, {key}, 1, 117, spec, -1)` [`+0x872EB0`].
+- **The reactions to an incoming attack** (`+0xA87C00` [`+0xA87710`], node list `+0x328`, 0x40
+  each, count `+0x330`): kind 1 = the always-on set `+0xA88A80` [`+0xA88590`] picks by his stance
+  (`node+0x2A0`), tilt (`node+0x45C/+0x460`) and a roll (`node+0x318`); kind 0 = a react mode
+  (`+0xA85000` [`+0xA84B10`], from a response); kind 2 = a stance gadget (type 0x3A). For a
+  new attack id (`+0x873810` [`+0x8733A0`]) it matches the attacker's current ability
+  (`+0x872220` [`+0x871DB0`]: list +0 must match, list +0x10 must not), then schedules at
+  impact (`+0xB20EB0` [`+0xB209C0`]) minus 1/6..1/3 s and plays it within 1/6 s (`+0xA7AF40`
+  [`+0xA7AA50`] -> `+0xA7B0D0`). Refused when the head entry of his ring is in group
+  `0x2665BE5CC`, or the attack's outcome is already 9/10.
+- **Announce** `+0xB14F90(comp, kind)` [`+0xB14AA0`] is an **animation event** of Jin's clip:
+  the person's event handler `+0x693F30` [`+0x693E30`] maps `0x852483FACF43B2BD` to kind 0 and
+  `0xDE152D7E7785D189` to kind 3. It needs comp `+0x510` and `(unsigned) +0x500 <= 1`, computes
+  the impact from his animation (`+0xA22750`), and `+0xB14DA0` [`+0xB148B0`] stores it in his
+  4-slot ring `+0x3F0` (0x40 each from `+0x400`; id from `++[+0x1821BF8]` [`+0x180CB88`]) and asks
+  only the enemies **attacking Jin** (open entries of Jin's ring `+0x18B0`) through `+0xB20F30`
+  [`+0xB20A40`] (their own move state 0-2 aimed at Jin: trading, evades 4/5). The ring's only
+  reader `+0xB16E90` [`+0xB169A0`] has no caller. So the announce is not what raises an idle
+  enemy's guard.
+- **The defender's pair row** is built by the attacker's move update `+0xB26230` [`+0xB25D40`]
+  at state 1 -> 2, only when his comp `+0xA10` (the partner half) is set: type 1, flags 0xB,
+  `+0x20 = [[defComp+0x30]+0x18]`, **id `++[+0x1821BFC]`** [`+0x180CB8C`] (a global pair counter:
+  bout 72's 35, 53, 67, 68), `+0x70` attacker, `+0x78` lead (s), tags `+0x80` = which of
+  `DFD5770A05E7C817, DFD57709ECD8A454, 25BD552CE50AE2, 25BD552CE3D14B, ABD6867E14759CE0`
+  (type 0x10) his animation has now, count `+0xC0`. Then `+0xB0FB20` [`+0xB0F630`] plans for him
+  (rows that stop his own abilities; a running pair is named by `comp+0x1660`), SetMoveState(2)
+  commits it on his comp (`+0xB212F0` [`+0xB20E00`]), whose type-1 row writes `+0x1660` and calls SetPairState.
+- **SetMoveState** `+0xB1F620` [`+0xB1F130`] ends with two synchronous events on the global
+  dispatcher `+0x4E5580(+0x1CF2A30, id, data)` [`+0x4E5780`, `+0x1CDDD30`]: 0x98 with the mover,
+  0x99 with the move's target. The melee node (vtable `+0x122D0F0` [`+0x121AE40`], handler
+  `+0xA7F7C0` [`+0xA7F2D0`], registered for 0x98/0x99/0xD2 when its state leaves -1) on 0x99: when its pair
+  partner's (`comp+0x10B8`) move state became 4, it hashes the outcome on the partner's weapon
+  (`+0x570 -> +0x678 -> +0x28`, names at `+0x12A2E50` [`+0x1290B30`]: Damage `617B78F8081F`,
+  Blocked `2668B370F`, Reversed `6F09A449B038`) and runs the response picker `+0xA7DD30` [`+0xA7D840`]
+  (data-driven: stance `+0xA85590` [`+0xA850A0`], node state `+0xA842D0` [`+0xA83DE0`]
+  mirrored to `[person+0x1670]+0x2A4` for his animation, react mode `+0xA85000`, squad
+  `+0xAED3E0` [`+0xAECEF0`]). Event 0x24 (a hit) runs it with
+  context 1/2. A fake attack never changes Jin's move state, so this never ran for VR swings.
+- `fake_events.txt` (with `fake_attack.txt`) sends that 0x99 at the end of a VR swing to each
+  foe it met (Jin's state 4 and the katana's outcome shown only during the call);
+  `plan_probe.txt` logs `guard probe:` lines (reactions played, stance changes, responses).
