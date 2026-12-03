@@ -88,7 +88,9 @@ struct Place {
 // the hip quiver's 25 cm reach (BowGrips.h).
 inline constexpr Place kPlaces[kItems] = {
     {Item::Gourd, Anchor::Belt, {25.0f, -20.0f, 2.0f}, true, "on the belt at his right front"},
-    {Item::Kunai, Anchor::Chest, {22.0f, -1.0f, 6.0f}, true, "on the chest strap, high"},
+    // Bout 107 (the owner): "perhaps put kunai on a forearm": on the left forearm, taken by
+    // the right hand across the body, far from the hilt at his left hip.
+    {Item::Kunai, Anchor::Wrist, {-10.0f, 0.0f, 3.0f}, true, "on the left forearm"},
     {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
@@ -122,6 +124,7 @@ inline bool GourdFirst(float gourdCm, float quiverCm, float reach) {
 inline bool HandTakes(Item item, int side) {
     switch (item) {
         case Item::Darts: return side == 1;
+        case Item::Kunai: return side == 1;  // on the left forearm
         case Item::None: return false;
         default: return true;
     }
@@ -340,8 +343,9 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
         out->at[i] = place[i];
     }
     if (item == Item::Kunai) {
+        // Along the left forearm, points toward the elbow, flat on its top.
         for (int i = 0; i < 3; ++i) {
-            z[i] = -0.9f * f.up[i] - 0.35f * f.left[i];  // down and out to his right
+            z[i] = -f.forward[i];
             x[i] = f.left[i];
         }
         if (!Unit(z)) {

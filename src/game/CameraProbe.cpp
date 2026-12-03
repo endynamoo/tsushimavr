@@ -559,6 +559,7 @@ std::atomic<bool> g_swordTurn{true};       // no_sword_turn.txt turns it off
 std::atomic<bool> g_holsterTurned{false};  // it is turned in this pose
 std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 std::atomic<bool> g_gadgetMeshes{true};    // no_gadget_meshes.txt turns them off
+std::atomic<bool> g_bowBend{false};        // bow_bend.txt: the hand's pull poses the bow
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
 // The push on the hand that holds the drawn blade (recoil.txt, Recoil.h), in the world (cm):
 // KickBlade sets it, and the next image's right arm goes with it (PoseJinArms).
@@ -6583,7 +6584,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                                           valid[1] && held[1] == tg::Item::None};
                     float axis[3];
                     const float angle = pivots[i].Update(frame, places[i], grips, free, dt, axis);
-                    tg::PivotPose(frame, tg::kPlaces[i].item, axis, angle, &pose);
+                    if (tg::kPlaces[i].anchor != tg::Anchor::Wrist) {  // no swing on a forearm
+                        tg::PivotPose(frame, tg::kPlaces[i].item, axis, angle, &pose);
+                    }
                     for (int k = 0; k < 3; ++k) {
                         mesh.origin[k] = pose.at[k];
                         mesh.x[k] = pose.x[k];
@@ -7189,8 +7192,13 @@ void WatchBowJob(uintptr_t job, uintptr_t joints) {
                            draw.stage == vrbow::Stage::Drawing ||
                            draw.stage == vrbow::Stage::Full);
     if (xr::BowConfig().line >= 3) {
-        BendBow(joints, m, static_cast<int>(count), world, bow, draw, drawn, onString, string,
-                finder, now, &mostPulled);
+        // The owner after bout 107: the game's own draw should have more of the bow ("game
+        // controls more"): its draw plays as it is, and the arrow still locks in on its line.
+        // bow_bend.txt poses the bow's skeleton by the hand's pull again (BendBow).
+        if (g_bowBend.load(std::memory_order_relaxed)) {
+            BendBow(joints, m, static_cast<int>(count), world, bow, draw, drawn, onString,
+                    string, finder, now, &mostPulled);
+        }
         return;
     }
     float rest[3]{}, hand[3]{}, pulled[3]{};
@@ -10078,6 +10086,13 @@ void ControlThread() {
         // window_sparks.txt: the sparks are in the window too, for recordings.
         capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
                                  INVALID_FILE_ATTRIBUTES);
+        // bow_bend.txt: the hand's pull poses the bow's skeleton (the game's draw otherwise).
+        const bool bowBend = GetFileAttributesW((g_dir + L"bow_bend.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES;
+        if (g_bowBend.exchange(bowBend) != bowBend) {
+            Log("bow: %s", bowBend ? "the hand's pull poses the bow (bow_bend.txt)"
+                                   : "the game's own draw plays the bow");
+        }
         // no_gadget_meshes.txt hides the torso gadgets' meshes.
         const bool meshesOn = GetFileAttributesW((g_dir + L"no_gadget_meshes.txt").c_str()) ==
                               INVALID_FILE_ATTRIBUTES;

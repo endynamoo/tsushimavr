@@ -153,11 +153,8 @@ void TestPlaces() {
     body.chest[2] = 135.0f;
     body.hips[2] = 97.0f;
     float at[3];
-    // The kunai: on the chest, forward and to his left.
-    Check("place: chest anchor known", tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at));
-    Check("place: kunai in front", at[0] > 10.0f);
-    Check("place: kunai at the breastbone or to its right, away from the hilt", at[1] < 0.0f);
-    Check("place: kunai high on the chest", at[2] > 135.0f && at[2] < 150.0f);
+    // The kunai: on the left forearm (bout 107), only with the wrist known.
+    Check("place: no wrist, no kunai", !tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at));
     // The gourd: on the belt, in front, to his right.
     const float gourdAhead = tg::kPlaces[Index(Item::Gourd)].offset[0];
     Check("place: the gourd off the armour", gourdAhead >= 24.0f);
@@ -190,9 +187,6 @@ void TestPlaces() {
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
     Check("place: leaning, the gourd stays level", Near(at[2], 99.0f, 0.01f));
     Check("place: leaning, the gourd as far ahead", Near(at[0], gourdAhead, 0.01f));
-    tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at);
-    Check("place: leaning, the kunai lower than upright",
-          at[2] < 135.0f + tg::kPlaces[Index(Item::Kunai)].offset[2] - 1.0f);
 
     // Bent right over (the chest's forward straight down): the belt still has a heading.
     body.forward[0] = 0.0f;
@@ -218,15 +212,11 @@ void TestPlaces() {
     // (Bout 106: all of them moved to his right, away from the hilt.)
     {
         const tg::Body rest = tg::RestBody();
-        float gourd[3], kunai[3];
+        float gourd[3];
         tg::PlacePoint(rest, tg::kPlaces[Index(Item::Gourd)], gourd);
-        tg::PlacePoint(rest, tg::kPlaces[Index(Item::Kunai)], kunai);
         Check("place: at rest, the gourd at (32, -20, 100)", Near(gourd[0], 32.0f, 1e-3f) &&
                                                                 Near(gourd[1], -20.0f, 1e-3f) &&
                                                                 Near(gourd[2], 100.0f, 1e-3f));
-        Check("place: at rest, the kunai at (28, -1, 135)", Near(kunai[0], 28.0f, 1e-3f) &&
-                                                               Near(kunai[1], -1.0f, 1e-3f) &&
-                                                               Near(kunai[2], 135.0f, 1e-3f));
         Check("place: at rest, the eye above the chest and in front of it",
               tg::kRestEye[2] > rest.chest[2] + 30.0f && tg::kRestEye[0] > rest.chest[0]);
     }
@@ -263,8 +253,8 @@ void TestPlaces() {
     }
     bool apart = true, front = true;
     for (int i = 0; i < tg::kItems; ++i) {
-        if (!tg::kPlaces[i].built) {
-            continue;
+        if (!tg::kPlaces[i].built || tg::kPlaces[i].anchor == tg::Anchor::Wrist) {
+            continue;  // a forearm's place moves with the arm
         }
         front = front && points[i][0] > 10.0f;
         for (int j = i + 1; j < tg::kItems; ++j) {
@@ -276,7 +266,8 @@ void TestPlaces() {
     Check("place: the built ones in front", front);
     Check("place: on the armour (20 cm or more ahead, bout 68)", [&] {
         for (int i = 0; i < tg::kItems; ++i) {
-            if (tg::kPlaces[i].built && !(tg::kPlaces[i].offset[0] >= 20.0f)) {
+            if (tg::kPlaces[i].built && tg::kPlaces[i].anchor != tg::Anchor::Wrist &&
+                !(tg::kPlaces[i].offset[0] >= 20.0f)) {
                 return false;
             }
         }
@@ -494,12 +485,12 @@ void TestTakeAndDrink() {
 
 void TestThrow() {
     Player player;
-    player.At(0, Item::Kunai, 6.0f);
+    player.At(0, Item::Sticky, 6.0f);
     player.Step();
-    player.grip[0] = true;  // the left hand may take one too
+    player.grip[0] = true;  // the left hand may take a bomb (the kunai, on its own forearm, not)
     player.Step();
-    Check("throw: LG took a kunai", player.last.hand[0].event == Event::Took &&
-                                        player.last.hand[0].held == Item::Kunai);
+    Check("throw: LG took a sticky bomb", player.last.hand[0].event == Event::Took &&
+                                              player.last.hand[0].held == Item::Sticky);
     // A slow move and a let-go: put back, no RB.
     player.Swing(0, 0.05f, 110);
     player.grip[0] = false;
@@ -526,7 +517,7 @@ void TestThrow() {
     Check("throw: RB let go", !player.last.rb);
 
     // Two throws close together: two presses, one after the other.
-    player.At(0, Item::Kunai, 6.0f);
+    player.At(0, Item::Sticky, 6.0f);  // the kunai is the right hand's
     player.At(1, Item::Kunai, 6.0f);
     player.Step();
     player.grip[0] = player.grip[1] = true;
@@ -741,7 +732,7 @@ void TestSelect() {
     Player two;
     two.quickFire = 18;
     two.follow = true;  // the game takes what is asked for, one update later
-    two.At(0, Item::Kunai, 5.0f);
+    two.At(0, Item::Sticky, 5.0f);  // the kunai is the right hand's
     two.At(1, Item::Smoke, 5.0f);
     two.Step();
     two.grip[0] = two.grip[1] = true;
@@ -764,7 +755,7 @@ void TestSelect() {
         }
     }
     Check("select: two thrown", two.Count(0, Event::Thrown) == 1 && two.Count(1, Event::Thrown) == 1);
-    Check("select: each its own press", pressed[18] == 1 && pressed[19] == 1 && two.rbPresses == 2);
+    Check("select: each its own press", pressed[20] == 1 && pressed[19] == 1 && two.rbPresses == 2);
     Check("select: the smoke bomb asked for", asked[19] >= 1);
 }
 
@@ -1095,13 +1086,13 @@ void TestMarker() {
     m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
     Check("marker: faint on the way", m.item == Item::Sticky && m.side == 1 && !m.held &&
                                           m.strength > 0.0f && m.strength < 0.5f);
-    reach.distance[0][Index(Item::Kunai)] = 10.0f;
+    reach.distance[0][Index(Item::Gourd)] = 10.0f;
     m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
-    Check("marker: the nearest, strong in reach", m.item == Item::Kunai && m.side == 0 &&
+    Check("marker: the nearest, strong in reach", m.item == Item::Gourd && m.side == 0 &&
                                                       m.strength == 1.0f);
     reach.distance[0][Index(Item::Powder)] = 2.0f;
     m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
-    Check("marker: not for a place not built", m.item == Item::Kunai);
+    Check("marker: not for a place not built", m.item == Item::Gourd);
     reach.busy[0] = true;
     m = tg::MarkerFor(reach, none, 15.0f, 30.0f);
     Check("marker: not for the sword's hand", m.item == Item::Sticky && m.side == 1);
@@ -1132,10 +1123,21 @@ void TestWorn() {
                          pose.x[1] * (pose.y[0] * pose.z[2] - pose.y[2] * pose.z[0]) +
                          pose.x[2] * (pose.y[0] * pose.z[1] - pose.y[1] * pose.z[0]);
     Check("worn: the gourd's axes right-handed", Near(handed, 1.0f, 1e-3f));
-    tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], place);
-    Check("worn: kunai pose", tg::WornPose(Item::Kunai, chest, place, &pose));
-    Check("worn: the kunai points down", pose.z[2] < -0.8f);
-    Check("worn: the pair flat on the chest (its X across him)", std::fabs(pose.x[0]) < 0.05f);
+    // The kunai on the left forearm (bout 107): along it, points toward the elbow.
+    tg::Body armed = body;
+    armed.wristKnown = true;
+    armed.wrist[0] = 30.0f;
+    armed.wrist[1] = 10.0f;
+    armed.wrist[2] = 110.0f;
+    armed.wristForward[0] = 1.0f;
+    armed.wristForward[1] = 0.0f;
+    armed.wristForward[2] = 0.0f;
+    tg::Frame wrist;
+    Check("worn: wrist frame", tg::AnchorFrame(armed, tg::Anchor::Wrist, &wrist));
+    Check("worn: kunai on the forearm", tg::PlacePoint(armed, tg::kPlaces[Index(Item::Kunai)], place));
+    Check("worn: the kunai behind the wrist, on top", place[0] < 25.0f && place[2] > 110.0f);
+    Check("worn: kunai pose", tg::WornPose(Item::Kunai, wrist, place, &pose));
+    Check("worn: the kunai points toward the elbow", pose.z[0] < -0.99f);
     // The pivot: no hand, none; a hand at it, some, toward it, never past the most.
     tg::Pivot pivot;
     const float far[2][3] = {{100, 100, 100}, {100, 100, 100}};
@@ -1164,13 +1166,13 @@ void TestWorn() {
     tg::WornPose(Item::Gourd, belt, place, &turned);
     tg::PivotPose(belt, Item::Gourd, axis, angle, &turned);
     Check("pivot: never in toward him", turned.at[0] >= place[0] - 0.01f);
-    // The kunai is taken anywhere along it: a hand on its blades, 12 cm below the place,
+    // The kunai is taken anywhere along it: a hand on its blades, 12 cm from the place,
     // is near it.
     {
         tg::Frame c2;
-        tg::AnchorFrame(body, tg::Anchor::Chest, &c2);
+        tg::AnchorFrame(armed, tg::Anchor::Wrist, &c2);
         float kp[3];
-        tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], kp);
+        tg::PlacePoint(armed, tg::kPlaces[Index(Item::Kunai)], kp);
         tg::Pose kpose;
         tg::WornPose(Item::Kunai, c2, kp, &kpose);
         float from[3], to[3];

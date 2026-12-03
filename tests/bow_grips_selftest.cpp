@@ -401,9 +401,8 @@ void TestSpots() {
           Near(gourd[0] - hip[0], 27.0f, 0.01f) && Near(gourd[1] - hip[1], 2.0f, 0.01f) &&
               Near(hip[2] - gourd[2], 1.0f, 0.01f));
     Check("spots: the hip quiver over 25 cm from the smoke bomb", Apart(hip, smoke) > 25.0f);
-    Check("spots: the bow over 30 cm from the kunai", Apart(bow, kunai) > 30.0f);
-    Check("spots: the bow behind the kunai, higher, further left",
-          kunai[0] - bow[0] > 20.0f && bow[2] - kunai[2] > 5.0f && bow[1] - kunai[1] > 10.0f);
+    // The kunai is on the left forearm (bout 107): it moves with the arm, not near the bow's spot.
+    (void)kunai;
     Check("spots: the shoulder quiver over 30 cm from the sticky bomb",
           Apart(shoulder, sticky) > 30.0f);
     Check("spots: the shoulder quiver mirrors the bow",
