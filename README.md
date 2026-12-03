@@ -42,6 +42,23 @@ launcher's tested settings now turn all of this on. More in the
 Newest first. All were recorded from the game window at normal speed, in one session
 each, and show one eye's view, slightly brightened and corrected to the headset's shape.
 
+![A spearman closes in, and sparks fly where the katana meets his spear](assets/spear-clash-sparks.gif)
+
+*The combat update (2026-12-02): the real blade meets a spear, and the game makes its own
+clash, with sparks.*
+
+![Sparks along the swinging katana as a bandit rushes in, then a cut](assets/clash-then-cut.gif)
+
+*A clash with a bandit, then a real cut that lands (2026-12-02).*
+
+![A samurai's hit flashes the screen red, then his next swing meets the raised katana with sparks](assets/samurai-hit-then-block.gif)
+
+*Taking a hit, then blocking the next swing with the real blade (2026-12-02).*
+
+![A spearman raises his spear, the katana comes up to meet it, then he goes down](assets/counter-spear.gif)
+
+*A parry and the game's counter against a spearman (2026-12-02).*
+
 ![Blocks, soft parries and perfect parries with a katana, with a flash and sparks where the blades meet](assets/sparks.gif)
 
 *Blocks, soft parries and perfect parries (2026-12-01). Better blocks make bigger sparks,
