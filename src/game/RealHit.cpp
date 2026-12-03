@@ -886,7 +886,9 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands) {
                 coned[conedCount++] = foe;
             }
         }
-        if (cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed) &&
+        // Once per swing, as X announces its attack once (bout 74: a warning every 350 ms of a
+        // swing, every answer "no reaction", and their state machine "grinding").
+        if (started && cm < kAimReach && inCone && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
         }
