@@ -2118,6 +2118,31 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             out.hold[0] ? "held" : "in the holster", in.turned ? 1 : 0, in.curve);
     }
     wasInHand = inHand;
+    // The hand-off from the scabbard to the hand (NativeDraw.h, Leave): how fast it came free,
+    // and how long the rest of the blade and the turn to the hand took.
+    {
+        static uint64_t freeAt = 0, clearAt = 0;
+        static float freeOut = 0.0f, freeSpeed = 0.0f;
+        if (last.state == State::Sliding && !last.inserting && out.state == State::Held) {
+            freeAt = in.now;
+            clearAt = 0;
+            freeOut = last.travel;
+            freeSpeed = in.dt > 0.0f ? (out.travel - last.travel) / in.dt : 0.0f;
+        } else if (out.state != State::Held) {
+            freeAt = 0;
+        }
+        if (freeAt != 0 && clearAt == 0 && out.travel >= nativedraw::kOutside) {
+            clearAt = in.now;
+        }
+        if (freeAt != 0 && out.place == 0.0f) {
+            Log("draw: free at %.0f cm going %.0f cm/s; all out %llu ms later, in the hand %llu "
+                "ms after that",
+                freeOut, freeSpeed,
+                static_cast<unsigned long long>(clearAt ? clearAt - freeAt : 0),
+                static_cast<unsigned long long>(clearAt ? in.now - clearAt : 0));
+            freeAt = 0;
+        }
+    }
     // Where the held sword is when it comes near the mouth, to see why it did not go in.
     static uint64_t bladeLogged = 0;
     if (out.nearMouth && in.now - bladeLogged >= 250) {
