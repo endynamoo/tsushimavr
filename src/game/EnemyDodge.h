@@ -1,25 +1,37 @@
 #pragma once
 
 // Enemy evades, as their own class (owner, bout 76: "movement should live in a locomotion
-// class"). The game lets an enemy evade a swing only while he is already in an exchange with
-// the attacker (his combat state 0, 1 or 2, the attacker his opponent, +0xB20F30) and his
-// evade cooldown (+0xB119E0) is over; it answers with reaction 4 or 5, stores it on him
-// (+0x564 the time, +0x56C which, +0x550 the attacker's place, +0x568 his heading) and
-// plays it (+0xB0C3E0). A VR swing at an idle enemy is always "no". With enemy_dodge.txt,
-// a VR swing asks the game first and, when it says no, evades anyway by a chance, the way
-// the game stores one, with a cooldown of our own per enemy.
+// class"). Addresses: game build v1053.9.1110.1020 (old v1053.9.0623.1807 in brackets).
+//
+// What the earlier version called was not an enemy's evade (static RE, 2026-12-03): the test
+// +0xB211A0/+0xB20F30 [+0xB20CB0/+0xB20A40] and React +0xB0C3E0 [+0xB0BEF0] belong to the
+// ATTACKER. When a person plays an evade, his animation fires an event (+0x693F30
+// [+0x693E30], person vtable +0x1C8: hash DE152D7E7785D189 kind 3, 852483FACF43B2BD kind 0) that runs +0xB14F90
+// -> +0xB14DA0 [+0xB14AA0 -> +0xB148B0]: every attacker in his ring of incoming attacks is
+// asked whether his attack was dodged (4) or perfectly dodged (5); if so the ATTACKER's move
+// gets the outcome Miss/PerfectMiss/NoReaction (+0xB12960 [+0xB12470], lists {7,4} and
+// {8,7,4}) and goes to state 3, "missed". Asked about an enemy, it made HIS attack whiff
+// (bouts 77-82: 1 -> 3 -> 4 -> 5, no animation).
+//
+// An enemy's own evade is an ability of his melee weapon that his melee behaviour node plays
+// from its evade set (+0xA88A80 [+0xA88590]) when an incoming attack's time comes
+// (+0xA87C00 [+0xA87710]) with EvadeToward +0xA7AF40 [+0xA7AA50]. A VR swing never makes that
+// time come, so with enemy_dodge.txt a swing asks for the evade and the node's next update
+// plays one of its own evade rules, in the direction the game would choose.
 
 #include <cstdint>
 
 namespace tsv::enemydodge {
 
-// base: the game's image. If any of the game's code is not as expected, nothing is forced.
+// base: the game's image. If any of the game's code is not as expected, nothing is hooked.
 void Install(uintptr_t base);
-// enemy_dodge.txt: "<chance 0..1> <cooldown ms> <reaction 4 or 5>"; no file: off.
-void Set(bool on, float chance, int cooldownMs, int reaction);
+void Remove();
+// enemy_dodge.txt: "<chance 0..1> <cooldown ms> <rule type>"; no file: off. The rule type is 1
+// (the evade set; the old values 4 and 5 mean 1), or 0 for the node's type-0 reaction rules.
+void Set(bool on, float chance, int cooldownMs, int ruleType);
 bool On();
 // Jin's VR swing starts at this enemy (foe: the person; holder: his combat component).
-// kind: the game's attack kind (0 one hand, 3 two hands). True if he evades.
+// kind: unused (0 one hand, 3 two hands). True if an evade was asked for.
 bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind);
 
 }  // namespace tsv::enemydodge

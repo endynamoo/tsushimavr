@@ -9088,15 +9088,16 @@ void ControlThread() {
             realhit::SetHitKind(kind);
         }
         {
-            // enemy_dodge.txt: "<chance> <cooldown ms> <reaction>"; empty: 0.6 1500 4.
+            // enemy_dodge.txt: "<chance> <cooldown ms> <rule type>"; empty: 0.6 1500 1 (the
+            // evade set; the old 4 or 5 still mean 1).
             float chance = 0.6f;
-            int cooldown = 1500, reaction = 4;
+            int cooldown = 1500, ruleType = 1;
             std::ifstream file(g_dir + L"enemy_dodge.txt");
             const bool on = static_cast<bool>(file);
             if (on) {
-                file >> chance >> cooldown >> reaction;
+                file >> chance >> cooldown >> ruleType;
             }
-            enemydodge::Set(on, chance, cooldown, reaction);
+            enemydodge::Set(on, chance, cooldown, ruleType);
         }
         realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
@@ -10020,6 +10021,7 @@ void Stop() {
     groundray::Remove();
     roommove::Remove();
     realhit::Remove();
+    enemydodge::Remove();
     blockhit::Remove();
     hitlog::Remove();
     fakeattack::Remove();
