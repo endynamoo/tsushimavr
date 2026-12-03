@@ -44,7 +44,7 @@ struct Archetype {
     uint32_t flags;
 };
 
-// The names are the game's (the table at +0x17B5430, which +0x817EF0 reads); the flags are
+// The names are the game's (the table at +0x17CA5F0, which +0x817EF0 reads); the flags are
 // the table at +0x1821E80 (read by +0xB3E4B0). The mod checks that the game's flags are
 // these before it uses any of this.
 inline constexpr int kArchetypes = 82;

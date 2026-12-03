@@ -24,7 +24,7 @@
 
 namespace tsv::infinitearrows {
 
-// The craft item kinds (the game's enum, names at .data +0x17AB380).
+// The craft item kinds (the game's enum, names at .data +0x17C0540).
 inline constexpr int kArrowKinds = 6;   // ArrowNormal, Fire, Heavy, Piercing, Explosive, Spirit
 inline constexpr int kAmmoKinds = 19;   // and the darts, then the bombs and kunai
 inline constexpr int kKinds = 48;       // then the ingredients

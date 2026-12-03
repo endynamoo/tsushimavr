@@ -692,7 +692,7 @@ bool Ray(world, start, end, filter, hit, normal, object, part, fraction)   +0x59
   Then it returns 0 if `part` is -1. Otherwise, the terrain goes on to `+0x62FDF0`, where
   `part` is a place on the map and not an index, and other objects use a list at `part`
   [static]. `+0xC695F1` is a ray whose hit goes straight into it [static].
-- **Surface numbers:** the order of the table of names at `+0x17A1910`: 0 Unspecified,
+- **Surface numbers:** the order of the table of names at `+0x17B6AC0`: 0 Unspecified,
   1 Leaves, 2 Stone, 3 SolidMetal, 4 Ice, 5 Bamboo, 6 Water, 7 Wood, 8 Body, 9 Dirt,
   10 Grass, 11 Gravel, 12 Tile, 13 Fabric, 14 Sand, 15 Snow, 16 Leather, 17 Ash, 18 Mud,
   19 PackedDirt, 20 Straw, 21 Puddle, 22 Moss, 23 RiverRock, 24 RedGoo and 25 Ink. That
@@ -1037,7 +1037,7 @@ All [static]. Leads for making enemies go into the game's own guard state.
   `DieInOneHit` 0x10000, `AllowStandOff` 0x20000, `AllowDropLoot` 0x40000, `AllowHeroMount`
   0x80000, `SuppressDamageDismount` 0x100000, `ForceWeaponEquipped` 0x200000,
   `ForcePlayerMarker` 0x400000, **`InfiniteBlock` 0x800000**, `IgnoreAttractNoise`
-  0x1012EA0, `Distracted` 0x2000000, `BattleAwareness` 0x4000000, `DuelAwareness`
+  0x1000000, `Distracted` 0x2000000, `BattleAwareness` 0x4000000, `DuelAwareness`
   0x8000000, `DisableGroundSmoothing` 0x20000000, `OnlySensesHeroes` 0x40000000.
 - `InfiniteBlock` is tested in two places only: `+0x9156BE` (set: a value from the
   difficulty, through the hero's vtable `+0x248` and `+0x819EF0`, instead of 3; likely his
@@ -1090,7 +1090,7 @@ All [static]. Leads for making enemies go into the game's own guard state.
   0x100 FleeInFear, 0x200 Bump, 0x400 Corrode, 0x800 BreakSource, 0x1000 BreakTarget,
   0x2000 Blocked, 0x4000 MeleeReact, 0x8000 StunBasedOnDHp, 0x10000 HitByDart,
   0x20000 ThrowingDagger, 0x40000 AwareOfAttacker, 0x80000 IgnoreAp, 0x100000 Ignite,
-  0x200000 HeadShot, 0x400000 CaltropSlow, 0x800000 DebuffStagger, 0x1012EA0
+  0x200000 HeadShot, 0x400000 CaltropSlow, 0x800000 DebuffStagger, 0x1000000
   DebuffKnockDown, 0x2000000 DebuffCripple, 0x4000000 DebuffBleed. Code in the damage
   step tests them at `[reg+0x90]` of a request (`+0x84C3D3`, `+0x84D85E`, `+0x851236`).
   The hit record's flags at `+0x90` that the hit log prints do not fit these names, so it
@@ -1423,7 +1423,7 @@ All [static], from the pinned exe. Used by `vr_bow.txt`'s 8th number
 (`src/game/CameraProbe.cpp`, `HideReticle`) to hide the bow's aiming reticle, which sits in
 the middle of the flat view and has nothing to do with where the arrow goes in VR.
 
-- **The names.** `+0x832530` names a HUD map from a table at `.data +0x17A6640` that
+- **The names.** `+0x832530` names a HUD map from a table at `.data +0x17BB800` that
   starts with "OverlayTitleE3". 2 is "ArrowHudSelect", 3 "BowHudSelect", 11 "HitMarker",
   16 "Reticle", 17 "ReticleBow" and 20 "ThrowAimArc".
 - **The maps.** `+0x99A600` returns map `edx` (0 to 0x57) from an array of 0x58 pointers
@@ -1446,7 +1446,7 @@ All [static], from the pinned exe; not seen in the game yet. Used by `infinite_a
 (`src/game/InfiniteArrows.h`, hooks in `CameraProbe.cpp`).
 
 - **Jin's ammo is craft items.** The craft item kinds (CIK) are an enum of 48 names at
-  `.data +0x17AB380` (the parser `+0x8176E0` walks `+0x17AB380..+0x17AB500`): 0
+  `.data +0x17C0540` (the parser `+0x8176E0` walks `+0x17C0540..+0x17AB500`): 0
   `ArrowNormal`, 1 `ArrowFire`, 2 `ArrowHeavy`, 3 `ArrowPiercing`, 4 `ArrowExplosive`, 5
   `ArrowSpirit`, 6 to 9 the darts, 10 to 18 the bombs, kunai (`AmmoThrowingDagger`, 15) and
   `AmmoFireBlade`, then the ingredients. The code treats the first 0x13 (19) as ammo: only
@@ -1520,7 +1520,7 @@ All [static], from the pinned exe; not seen in the game yet. Used by `torso_gadg
 (`src/game/TorsoGadgets.h`, `CameraProbe.cpp` `QuickFireTool` and `OnAmmoLaunch`) and
 `gadget_probe.txt` (logs only).
 
-- **The tools are "quick-fire ammo".** An enum of 31 kinds, names at `.data +0x17A77C0`:
+- **The tools are "quick-fire ammo".** An enum of 31 kinds, names at `.data +0x17BC980`:
   0 `Arrow` ... 10 `FlashBomb`, 11 `FireBomb`, 17 `FireBombHero`, 18 `ThrowingDagger` (the
   kunai), 19 `SmokeBomb`, 20 `StickyBomb`, 21 `FireBlade` (the Way of the Flame), 23
   `Caltrop`, 24 `HealingGourd`, ... 28 to 30 the kunai's variants. Not the craft item kinds
@@ -1637,7 +1637,7 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
   their archetype; horses are `CHorse`, which is a `CStep` too. `CBird` is made from
   `+0xB487B0`, not a character: birds have no health at `+0x1974` and are not handled.
 - **The archetype** is the int at `+0x3E84`: getter `+0xBF65E0`, setter `+0x69DE50`
-  (which compares it with 0x4A, Shaman). Its 82 names are the table at `+0x17B5430`, which
+  (which compares it with 0x4A, Shaman). Its 82 names are the table at `+0x17CA5F0`, which
   `+0x817EF0` reads to turn a name into a number; `+0xB60FD0` takes it up to 0x51 and gives
   its data, kept at `+0x3FE8`. Code compares it with 4 (Dog, `+0x87FDED`, `+0x94E286`), 8
   (Snake, `+0xA42435`), 0xB (Horse, `+0xA4B03F`, `+0xA6307F`) and 0xD (Samurai,

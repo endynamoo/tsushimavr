@@ -52,7 +52,7 @@ SetCurrentHealth      0x69F4D0  code  src/game/EnemyScan.cpp    writes actor+0x1
 # Animals (AnimalKind.h): characters told apart by their archetype (+0x3E84)
 ArchetypeFlags        0x1821E80 data  src/game/AnimalKind.h     u32 flags of each of the 82 archetypes: 0x1 people, 0x2 animals
 ArchetypeFlagsOf      0xB3E4B0  code  docs/RE-NOTES.md          an archetype's flags, from that table
-ArchetypeNames        0x17B5430 data  docs/RE-NOTES.md          names of the 82 archetypes, in order
+ArchetypeNames        0x17CA5F0 data  docs/RE-NOTES.md          names of the 82 archetypes, in order
 SetArchetype          0x69DE50  code  docs/RE-NOTES.md          sets a character's archetype (+0x3E84)
 ArchetypeData         0xB60FD0  code  docs/RE-NOTES.md          an archetype's data (kept at character +0x3FE8)
 SetHeroHorse          0xB7E490  code  src/game/AnimalKind.h     sets a horse's IS_HERO_HORSE byte (+0x41B0)
@@ -66,7 +66,7 @@ PutAwayCheck          0x8E7AA0  code  src/game/NativeDraw.h     the idle put-awa
 PutAwayTimer          0x9013BF  code  src/game/NativeDraw.h     hook: mov edx, ebx; call PutAwayCheck
 PutAwayLimit          0x11340F0 data  src/game/NativeDraw.h     the shared 15 s limit (not written)
 Clock                 0x149EDF4 data  src/game/NativeDrop.h     the game's clock, 1440 a second
-SurfaceNames          0x17A1910 data  src/game/NativeDrop.h     the table of surface type names (only named in a comment)
+SurfaceNames          0x17B6AC0 data  src/game/NativeDrop.h     the table of surface type names (only named in a comment)
 FastTravelFlag        0x8320A0  code  src/game/NativeDrop.h     names the restart flags (0x10 FastTravel, 0x100 SkipCutscene)
 TryFastTravel         0xCEAC60  code  docs/RE-NOTES.md          TRY_FAST_TRAVEL
 TryFastTravel2        0x8E7970  code  docs/RE-NOTES.md          called by TRY_FAST_TRAVEL
@@ -150,7 +150,7 @@ CraftSpilledSet       0x52CB00  code  docs/RE-NOTES.md          sets what spille
 CraftCountAdjust      0x8E26C0  code  docs/RE-NOTES.md          adds to a craft item's count (hero, kind, delta, reason, flag, spill)
 CraftRefill           0x8E9590  code  docs/RE-NOTES.md          moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27
 CraftInventory        0x1CF52B0 data  docs/RE-NOTES.md          the inventory that holds the counts
-CraftKindNames        0x17AB380 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
+CraftKindNames        0x17C0540 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
 ArrowCountKeep        0x52C9D1  code  src/game/InfiniteArrows.h hook: ecx = the old count, esi = the new one, rbp = the kind
 ArrowSpilledKeep      0x52CB64  code  src/game/InfiniteArrows.h hook: the same for the horse's count
 # Thrown gadgets (torso_gadgets.txt, gadget_probe.txt)
@@ -168,7 +168,7 @@ UiMapGetter           0x99A600  code  src/game/CameraProbe.cpp  returns HUD map 
 UiMaps                0x348F7F8 data  src/game/CameraProbe.cpp  the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow)
 UiMapHide             0x6F9220  code  src/game/CameraProbe.cpp  hides a HUD map: clears +0x75E, fades it out
 UiMapShow             0x6F7D80  code  docs/RE-NOTES.md          shows a HUD map: sets +0x75E (one of three ways)
-UiMapName             0x832530  code  docs/RE-NOTES.md          a HUD map's name, from the table at .data +0x17A6640
+UiMapName             0x832530  code  docs/RE-NOTES.md          a HUD map's name, from the table at .data +0x17BB800
 ShadowDistance        0x14AD844 data  src/game/ShadowDistance.h the sun's shadow distance (CSM2)
 ShadowBoxDistance     0x14AD848 data  docs/RE-NOTES.md          CSM3, a box for some shadow passes
 GrassPoints           0x113A930 data  docs/RE-NOTES.md          grass blade points and batch sizes

@@ -77,7 +77,7 @@ inline constexpr float kRayDown = 2000.0f;   // cm down from there
 inline constexpr float kAnswerWait = 0.15f;  // s without an answer, then his feet's height
 inline constexpr float kMostRise = 1.19f;    // it lies at 50 degrees at most
 
-// The game's surface types, in the order of its table of names (+0x17A1910).
+// The game's surface types, in the order of its table of names (+0x17B6AC0).
 inline constexpr const char* kSurfaces[] = {
     "Unspecified", "Leaves", "Stone",   "SolidMetal", "Ice",   "Bamboo", "Water",
     "Wood",        "Body",   "Dirt",    "Grass",      "Gravel", "Tile",   "Fabric",

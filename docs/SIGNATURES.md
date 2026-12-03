@@ -66,7 +66,7 @@ globals, tables and vtables).
 | SetCurrentHealth | `+0x69F4D0` | Direct | `48 89 5C 24 08 57 48 81 EC D0 00 00 00 48 8B D9` | 0 | writes actor+0x1974 | `src/game/EnemyScan.cpp` |
 | ArchetypeFlags | `+0x1821E80` | RIP (1 uses) | `4C 8D 35 ?? ?? ?? ?? 0F 1F 80 00 00 00 00 44 8D 5B FF` | 0 | u32 flags of each of the 82 archetypes: 0x1 people, 0x2 animals | `src/game/AnimalKind.h` |
 | ArchetypeFlagsOf | `+0xB3E4B0` | Direct | `83 F9 FF 75 ?? 33 C0 C3 48 63 C1 48 8D 0D ?? ?? ?? ?? 8B 04 81 C3 CC CC CC CC CC CC CC CC CC CC 48 83 EC 38` | 0 | an archetype's flags, from that table | `docs/RE-NOTES.md` |
-| ArchetypeNames | `+0x17B5430` | data | **none:** no code reaches it directly |  | names of the 82 archetypes, in order | `docs/RE-NOTES.md` |
+| ArchetypeNames | `+0x17CA5F0` | data | **none:** 1 references, none with a unique pattern |  | names of the 82 archetypes, in order | `docs/RE-NOTES.md` |
 | SetArchetype | `+0x69DE50` | Direct | `48 89 74 24 10 57 48 83 EC 20 48 8B F9 8B F2 8B 89 84 3E 00 00` | 0 | sets a character's archetype (+0x3E84) | `docs/RE-NOTES.md` |
 | ArchetypeData | `+0xB60FD0` | Direct | `48 8B 05 ?? ?? ?? ?? 48 85 C0 74 ?? 83 F9 51` | 0 | an archetype's data (kept at character +0x3FE8) | `docs/RE-NOTES.md` |
 | SetHeroHorse | `+0xB7E490` | Direct | `40 57 48 83 EC 20 48 8B F9 38 91 B0 41 00 00` | 0 | sets a horse's IS_HERO_HORSE byte (+0x41B0) | `src/game/AnimalKind.h` |
@@ -79,7 +79,7 @@ globals, tables and vtables).
 | PutAwayTimer | `+0x9013BF` | Direct | `48 8D 8E B0 0B 00 00 F3 0F 10 15 ?? ?? ?? ?? 8B D3` | 15 | hook: mov edx, ebx; call PutAwayCheck | `src/game/NativeDraw.h` |
 | PutAwayLimit | `+0x11340F0` | RIP (32 uses) | `F3 0F 10 05 ?? ?? ?? ?? F3 0F 58 C6` | 0 | the shared 15 s limit (not written) | `src/game/NativeDraw.h` |
 | Clock | `+0x149EDF4` | RIP (60 uses) | `66 0F 6E 05 ?? ?? ?? ?? 66 0F 6E CA` | 0 | the game's clock, 1440 a second | `src/game/NativeDrop.h` |
-| SurfaceNames | `+0x17A1910` | data | **none:** no code reaches it directly |  | the table of surface type names (only named in a comment) | `src/game/NativeDrop.h` |
+| SurfaceNames | `+0x17B6AC0` | data | **none:** no code reaches it directly |  | the table of surface type names (only named in a comment) | `src/game/NativeDrop.h` |
 | FastTravelFlag | `+0x8320A0` | Direct | `81 F9 00 01 00 00 7F ?? 74 ?? 81 F9 80 00 00 00 0F 87 ?? ?? ?? ?? 48 63 C1 48 8D 15 ?? ?? ?? ?? 0F B6 84 02 D8 21 83 00` | 0 | names the restart flags (0x10 FastTravel, 0x100 SkipCutscene) | `src/game/NativeDrop.h` |
 | TryFastTravel | `+0xCEAC60` | Direct | `40 53 48 83 EC 20 48 8B DA 48 8B 52 08 E8 ?? ?? ?? ?? 88 03 48 83 C4 20 5B C3 CC CC CC CC CC CC E9 ?? ?? ?? ?? CC CC CC CC CC CC CC CC CC CC CC 40 53 48 83 EC 20` | 0 | TRY_FAST_TRAVEL | `docs/RE-NOTES.md` |
 | TryFastTravel2 | `+0x8E7970` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 85 D2 74 ?? 48 8B 9A 00 06 00 00` | 0 | called by TRY_FAST_TRAVEL | `docs/RE-NOTES.md` |
@@ -155,7 +155,7 @@ globals, tables and vtables).
 | CraftCountAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | adds to a craft item's count (hero, kind, delta, reason, flag, spill) | `docs/RE-NOTES.md` |
 | CraftRefill | `+0x8E9590` | Direct | `48 89 5C 24 10 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 40` | 0 | moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27 | `docs/RE-NOTES.md` |
 | CraftInventory | `+0x1CF52B0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB 00 00 01 00` | 0 | the inventory that holds the counts | `docs/RE-NOTES.md` |
-| CraftKindNames | `+0x17AB380` | data | **none:** no code reaches it directly |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
+| CraftKindNames | `+0x17C0540` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
 | ArrowCountKeep | `+0x52C9D1` | Direct | `8B 4C 08 08 89 8C 24 80 00 00 00 3B F1` | 4 | hook: ecx = the old count, esi = the new one, rbp = the kind | `src/game/InfiniteArrows.h` |
 | ArrowSpilledKeep | `+0x52CB64` | Direct | `8B 8C 08 14 01 00 00 89 8C 24 80 00 00 00` | 7 | hook: the same for the horse's count | `src/game/InfiniteArrows.h` |
 | QuickFireChoiceGet | `+0x8E2C10` | Direct | `48 83 EC 28 48 8B 49 38 80 B9 70 40 00 00 00 75 ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 84 C0 0F 45 0D ?? ?? ?? ?? 8B C1 48 83 C4 28 C3 B8 FF FF FF FF 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC 48 63 C2` | 0 | PREFERRED_QUICK_FIRE_AMMO's getter: Jin's saved quick-fire choice | `src/game/CameraProbe.cpp` |
@@ -170,7 +170,7 @@ globals, tables and vtables).
 | UiMaps | `+0x348F7F8` | RIP (6 uses) | `48 8D 0D ?? ?? ?? ?? 48 63 C2 49 8B D8` | 0 | the HUD maps, 0x58 pointers (16 Reticle, 17 ReticleBow) | `src/game/CameraProbe.cpp` |
 | UiMapHide | `+0x6F9220` | Direct | `40 57 48 83 EC 30 80 B9 5E 07 00 00 00` | 0 | hides a HUD map: clears +0x75E, fades it out | `src/game/CameraProbe.cpp` |
 | UiMapShow | `+0x6F7D80` | Direct | `40 53 48 83 EC 30 80 B9 5E 07 00 00 00 48 8B D9 0F 85 ?? ?? ?? ??` | 0 | shows a HUD map: sets +0x75E (one of three ways) | `docs/RE-NOTES.md` |
-| UiMapName | `+0x832530` | code | **none:** no unique pattern within 96 bytes |  | a HUD map's name, from the table at .data +0x17A6640 | `docs/RE-NOTES.md` |
+| UiMapName | `+0x832530` | code | **none:** no unique pattern within 96 bytes |  | a HUD map's name, from the table at .data +0x17BB800 | `docs/RE-NOTES.md` |
 | ShadowDistance | `+0x14AD844` | RIP (11 uses) | `F3 0F 10 05 ?? ?? ?? ?? 41 0F 28 E3` | 0 | the sun's shadow distance (CSM2) | `src/game/ShadowDistance.h` |
 | ShadowBoxDistance | `+0x14AD848` | RIP (1 uses) | `F3 0F 10 05 ?? ?? ?? ?? 48 8D 55 30` | 0 | CSM3, a box for some shadow passes | `docs/RE-NOTES.md` |
 | GrassPoints | `+0x113A930` | data | **none:** no code reaches it directly |  | grass blade points and batch sizes | `docs/RE-NOTES.md` |
