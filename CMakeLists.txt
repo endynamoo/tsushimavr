@@ -696,6 +696,17 @@ set_target_properties(gadget_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for heavy swings (header only). Run:
+#   build\bin\heavy_swing_selftest.exe
+add_executable(heavy_swing_selftest tests/heavy_swing_selftest.cpp)
+target_include_directories(heavy_swing_selftest PRIVATE src)
+target_compile_options(heavy_swing_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(heavy_swing_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the weight of the blade (header only). Run:
 #   build\bin\native_weight_selftest.exe
 add_executable(native_weight_selftest tests/native_weight_selftest.cpp)

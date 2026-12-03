@@ -298,6 +298,10 @@ public:
 
     float swept() const { return swept_; }  // cm: the furthest that the tip got in it
     float hand() const { return hand_; }    // and the hand
+    // cm/s: the tip's fastest in this stroke so far. The speed where the blade meets someone
+    // is often less (the stroke slows, or it meets him nearer the hilt), so how hard a stroke
+    // was is read here (HeavySwing.h).
+    float peak() const { return peak_; }
 
     // A flick or a poke may not hit, and nor may pulling it back out. `deep` is how much of
     // the drawn blade is past the place where it met someone (cm): less than 0 is short of
@@ -427,7 +431,7 @@ public:
             active_ = true;
             targets_ = 0;
             spent_ = false;
-            swept_ = hand_ = 0.0f;
+            swept_ = hand_ = peak_ = 0.0f;
             std::memcpy(tipFrom_, tipWas, sizeof(tipFrom_));
             std::memcpy(handFrom_, handWas, sizeof(handFrom_));
             ++number_;
@@ -435,6 +439,7 @@ public:
         if (active_) {
             swept_ = std::fmax(swept_, Apart(points[kPoints - 1], tipFrom_));
             hand_ = std::fmax(hand_, Apart(points[0], handFrom_));
+            peak_ = std::fmax(peak_, tip);
         }
     }
 
@@ -509,7 +514,7 @@ public:
         targets_ = 0;
         thrust_ = false;
         travel_ = thrustHand_ = slow_ = 0.0f;
-        swept_ = hand_ = 0.0f;
+        swept_ = hand_ = peak_ = 0.0f;
         std::memset(way_, 0, sizeof(way_));
         std::memset(speed_, 0, sizeof(speed_));
     }
@@ -541,6 +546,7 @@ private:
     float slow_ = 0.0f;         // s the tip has been slower than kEnd
     float swept_ = 0.0f;
     float hand_ = 0.0f;
+    float peak_ = 0.0f;
     float way_[3] = {};  // the tip's last move
     float tipFrom_[3] = {};  // where the stroke started
     float handFrom_[3] = {};

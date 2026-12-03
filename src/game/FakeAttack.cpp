@@ -4,11 +4,13 @@
 
 #include <atomic>
 #include <cstring>
+#include <iterator>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "game/CombatArbiter.h"
+#include "game/HeavySwing.h"
 
 namespace tsv::fakeattack {
 namespace {
@@ -171,8 +173,19 @@ using PairStateFn = void (*)(uintptr_t comp, int state, const void* info);
 struct Try {
     int reason;
     bool withKey;  // only plans that hold the opener's key, or any the reason allows
+    // The ability shown to the game as the katana's current one while it evaluates, if the
+    // katana has it; 0: the combat stance when the current one is no stance (kNotStances).
+    uint64_t from = 0;
 };
 constexpr Try kTries[] = {{0, true}, {0, false}, {117, true}};
+// Jin's heavy attack (HeavySwing.h): Y plans it with reason 118 and its key (bouts 59 and 72),
+// in bout 72 from the ability Y's first plan had started (kHeavyStart). Then as the light
+// opener's, so that a guard that the heavy plan cannot meet still meets X's block.
+constexpr Try kHeavyTries[] = {{heavy::kHeavyReason, true},
+                               {heavy::kHeavyReason, true, heavy::kHeavyStart},
+                               {0, true},
+                               {0, false},
+                               {117, true}};
 constexpr size_t kPlanSize = 0x1D20;   // rows of 0xE8 from +0x18, count at +0x1D18
 constexpr size_t kRowSize = 0xE8;
 constexpr int kMostRows = 32;
@@ -314,9 +327,14 @@ void OnOutcome(uintptr_t weapon, void* desc, void* partner, const uint64_t* row,
     }
     const bool soft = outcome == 0 || outcome == 3 || outcome == 7;
     bool supported = false;
+    // Jin's heavy attack is left as the game chose it: a heavy that his open guard does not
+    // block is one the game itself does not let him block (+0x87AA70 checks the ability), as Y
+    // gets through a shield, and making it Blocked would undo the heavy (HeavySwing.h).
+    const bool heavyAttack = g_key.load(std::memory_order_relaxed) == heavy::kHeavyKey;
     // Bout 67: forced with his window closed, the game planned no reaction for him. Only an
     // open guard window is a block (as the game itself decides a real X).
-    if (g_guardOn.load(std::memory_order_relaxed) && object && soft && key && window == 1) {
+    if (g_guardOn.load(std::memory_order_relaxed) && object && soft && key && window == 1 &&
+        !heavyAttack) {
         __try {
             supported = reinterpret_cast<SupportsFn>(g_base + kSupports.offset)(weapon, key, kBlocked);
             if (supported) {
@@ -341,6 +359,7 @@ void OnOutcome(uintptr_t weapon, void* desc, void* partner, const uint64_t* row,
             : !g_guardOn.load(std::memory_order_relaxed) ? "; left (fake_guard.txt off)"
             : !soft ? "; kept"
             : window != 1 ? "; kept (his guard window is not open)"
+            : heavyAttack ? "; kept (Jin's heavy attack: the game's own choice)"
             : "; NOT blockable (no Blocked animation for this ability)");
     }
 }
@@ -793,15 +812,27 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     g_natural = g_final = -99;
     g_forced = false;
     bool ok = false;
-    // From the combat stance (see kCombatStance), put back right after.
+    // From the combat stance (see kCombatStance), or from the try's own ability; put back right
+    // after.
     uintptr_t current = 0, stance = 0;
     uint64_t currentKey = 0;
     ReadValue(katana + 0x5E8, &current);
     ReadValue(current, &currentKey);
     bool swapped = false;
-    for (uint64_t k : kNotStances) {
-        if (currentKey == k && (stance = RowOf(katana, kCombatStance)) != 0) {
-            swapped = true;
+    uint64_t shown = kCombatStance;
+    if (attempt.from) {
+        stance = RowOf(katana, attempt.from);
+        if (!stance) {
+            *due = wasDue;
+            return false;  // the katana has no such ability: not evaluated, the next try goes on
+        }
+        swapped = stance != current;
+        shown = attempt.from;
+    } else {
+        for (uint64_t k : kNotStances) {
+            if (currentKey == k && (stance = RowOf(katana, kCombatStance)) != 0) {
+                swapped = true;
+            }
         }
     }
     t_describing = true;
@@ -835,9 +866,16 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     }
     if (log) {
         ++(ok ? logged : refusedLogged);
-        Log("fake attack: pair: evaluated with the katana's current ability %016llX%s",
-            static_cast<unsigned long long>(currentKey),
-            swapped ? ", shown to the game as the combat stance B268C4A0500EBF05" : "");
+        if (swapped) {
+            Log("fake attack: pair: evaluated with the katana's current ability %016llX, shown to "
+                "the game as %s%016llX",
+                static_cast<unsigned long long>(currentKey),
+                shown == kCombatStance ? "the combat stance " : "",
+                static_cast<unsigned long long>(shown));
+        } else {
+            Log("fake attack: pair: evaluated with the katana's current ability %016llX",
+                static_cast<unsigned long long>(currentKey));
+        }
         uint8_t flags = 0;
         uintptr_t busy1 = 0, busy2 = 0;
         ReadValue(katana + 0xE2, &flags);
@@ -1713,7 +1751,7 @@ int GuardWindow(uintptr_t person, uint64_t* sinceMs) {
 }
 
 bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, uint64_t key,
-           float seconds) {
+           float seconds, const char* why) {
     End();
     if (!On() || !jin || !katana || count <= 0) {
         return false;
@@ -1772,10 +1810,11 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
         int carried = -99;
         ReadValue(katana + 0x678, &onKatana);
         ReadValue(onKatana + 0x28, &carried);
-        Log("fake attack: Jin attacks %d foe(s) with %016llX, impact in %.2f s (id %X); the ring "
-            "entries carry outcome %d %s; paired reaction %s",
-            g_foeCount, static_cast<unsigned long long>(key), static_cast<double>(seconds), g_id.load(),
-            carried, OutcomeName(carried),
+        Log("fake attack: Jin attacks %d foe(s) with %016llX%s%s%s, impact in %.2f s (id %X); the "
+            "ring entries carry outcome %d %s; paired reaction %s",
+            g_foeCount, static_cast<unsigned long long>(key), why ? " (" : "", why ? why : "",
+            why ? ")" : "", static_cast<double>(seconds), g_id.load(), carried,
+            OutcomeName(carried),
             g_guardOn.load(std::memory_order_relaxed) ? "at contact only (an open guard met)"
                                                       : "off (fake_guard.txt)");
     }
@@ -1813,9 +1852,17 @@ bool DeflectAtContact(uintptr_t foe) {
     bool evaluated = false;
     bool pair = false;
     g_active.store(false);
-    for (const Try& attempt : kTries) {
-        pair = Plan(jin, comp, katana, row, key, foe, attempt, &planned, &evaluated);
+    const bool heavyAttack = key == heavy::kHeavyKey;
+    const Try* tries = heavyAttack ? kHeavyTries : kTries;
+    const size_t count = heavyAttack ? std::size(kHeavyTries) : std::size(kTries);
+    for (size_t i = 0; i < count; ++i) {
+        pair = Plan(jin, comp, katana, row, key, foe, tries[i], &planned, &evaluated);
         if (evaluated) {
+            if (heavyAttack && logged < 60) {
+                Log("fake attack: deflect: Jin's heavy attack at %llX planned by try %zu (reason %d%s)",
+                    static_cast<unsigned long long>(foe), i + 1, tries[i].reason,
+                    tries[i].from ? ", from the heavy's start" : "");
+            }
             break;
         }
     }

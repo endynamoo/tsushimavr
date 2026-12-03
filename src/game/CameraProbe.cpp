@@ -9683,6 +9683,9 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES);
+        // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
+        realhit::SetHeavySwings(GetFileAttributesW((g_dir + L"no_heavy_swing.txt").c_str()) ==
+                                INVALID_FILE_ATTRIBUTES);
         // animal_hits.txt: real swings hit animals too (AnimalKind.h).
         realhit::SetAnimals(GetFileAttributesW((g_dir + L"animal_hits.txt").c_str()) !=
                             INVALID_FILE_ATTRIBUTES);

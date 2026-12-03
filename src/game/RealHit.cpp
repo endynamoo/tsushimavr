@@ -24,6 +24,7 @@
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
+#include "game/HeavySwing.h"
 #include "game/RoomMove.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
@@ -440,6 +441,30 @@ bool g_wasActive = false;
 // enemies react only with the katana in the right hand and Jin's body the player's.
 bool g_fightThisSwing = false;
 bool g_toldThisSwing = false;  // enemies were told of it (once its tip came toward one)
+
+// Heavy swings (HeavySwing.h): a big, hard swing is Jin's heavy attack. no_heavy_swing.txt
+// turns it off, and every swing is his light attack again.
+std::atomic<bool> g_heavyOn{true};
+heavy::Latch g_heavy;  // the camera update's own
+// The fake attack of the swing now: whom it told, whether as the heavy attack, and when the
+// blade should meet them (GetTickCount64), so that a swing that becomes heavy can be told anew.
+uintptr_t g_toldFoes[fakeattack::kMostFoes] = {};
+int g_toldCount = 0;
+bool g_toldHeavy = false;
+uint64_t g_toldImpactMs = 0;
+uint32_t g_metSwing = 0;  // the last swing whose blade met somebody (a hit or his guard)
+
+// The swing now is Jin's heavy attack.
+bool HeavyNow() {
+    return g_heavyOn.load(std::memory_order_relaxed) && g_heavy.HeavyIn(g_swing.number());
+}
+
+// "a heavy swing: 4210 cm/s, 171 cm swept, both hands", for the log lines.
+void HeavyWords(char* out, size_t size) {
+    char what[64];
+    heavy::Describe(g_heavy.verdict(), what, sizeof(what));
+    std::snprintf(out, size, "a heavy swing: %s", what);
+}
 
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
     if (slot < 0x10000) {
@@ -932,14 +957,49 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     if (started) {
         g_fightThisSwing = arbiter::OnSwingStart(g_swing.number());
         g_toldThisSwing = false;
+        g_toldHeavy = false;
+        g_toldCount = 0;
     }
     const bool fight = active && g_fightThisSwing;
     TrackTip(tip);
-    // fake_attack.txt: Jin's light opener, or his heavy attack for a strong two-hand swing
-    // (bout 55 keys), at the foes the tip comes toward.
-    constexpr uint64_t kLightKey = 0x790CCCB07CE20218ull;
-    constexpr uint64_t kHeavyKey = 0x522BABA1B8C7943Cull;
+    // The swing's word, light or heavy (HeavySwing.h), kept for the whole of it: its line, the
+    // fake attack's key, and what it does where it meets somebody.
+    if (g_heavy.Update(g_swing.number(), active, g_swing.peak(), g_swing.swept(), g_swing.hand(),
+                       twoHands, g_swing.thrust()) &&
+        g_heavyOn.load(std::memory_order_relaxed)) {
+        const heavy::Verdict& v = g_heavy.verdict();
+        if (fight) {
+            arbiter::NoteHeavy(v.peak, v.swept, v.twoHands);
+        }
+        static int logged = 0;
+        if (logged++ < 200) {
+            char words[96];
+            HeavyWords(words, sizeof(words));
+            Log("combat: swing %u is heavy (%s): Jin's heavy attack%s", g_swing.number(), words,
+                fight ? "" : ", but it does not fight (the combat arbiter)");
+        }
+    }
+    // fake_attack.txt: Jin's light opener, or his heavy attack for a heavy swing (HeavySwing.h),
+    // at the foes the tip comes toward. A swing told as the light one that has become heavy,
+    // before its blade met anybody, is told again as the heavy one.
     fakeattack::Update(active);
+    if (fight && fakeattack::On() && g_toldCount > 0 &&
+        heavy::Retell(g_toldThisSwing, g_toldHeavy, HeavyNow(), g_metSwing == g_swing.number())) {
+        g_toldHeavy = true;  // once, whatever comes of it
+        const uint64_t left = g_toldImpactMs > now ? g_toldImpactMs - now : 0;
+        const float seconds = std::fmin(arbiter::kImpactLatest,
+                                        std::fmax(arbiter::kImpactSoonest,
+                                                  static_cast<float>(left) / 1000.0f));
+        char words[96];
+        HeavyWords(words, sizeof(words));
+        const bool retold = fakeattack::Begin(jin, FindKatana(jin), g_toldFoes, g_toldCount,
+                                              heavy::kHeavyKey, seconds, words);
+        static int logged = 0;
+        if (logged++ < 80) {
+            Log("fake attack: swing %u became heavy after it was told: %s", g_swing.number(),
+                retold ? "told again as Jin's heavy attack" : "telling it again FAILED");
+        }
+    }
     if ((!g_aimOn.load(std::memory_order_relaxed) && !g_pairOn.load(std::memory_order_relaxed) &&
          !g_soloOn.load(std::memory_order_relaxed) && !g_browseOn.load(std::memory_order_relaxed) &&
          !fakeattack::On()) ||
@@ -1021,9 +1081,19 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         for (int i = 0; i < told; ++i) {
             coned[i] = toward[i].foe;
         }
-        const bool heavy = twoHands && g_swing.speed(swing::kPoints - 1) >= kStaggerSpeed;
-        fakeattack::Begin(jin, FindKatana(jin), coned, told, heavy ? kHeavyKey : kLightKey,
-                          arbiter::ImpactSeconds(toward[0].chest, toward[0].approach));
+        const bool heavyNow = HeavyNow();
+        char words[96] = "";
+        if (heavyNow) {
+            HeavyWords(words, sizeof(words));
+        }
+        const float seconds = arbiter::ImpactSeconds(toward[0].chest, toward[0].approach);
+        if (fakeattack::Begin(jin, FindKatana(jin), coned, told, heavy::KeyFor(heavyNow), seconds,
+                              heavyNow ? words : nullptr)) {
+            std::memcpy(g_toldFoes, coned, sizeof(g_toldFoes));
+            g_toldCount = told;
+            g_toldHeavy = heavyNow;
+            g_toldImpactMs = now + static_cast<uint64_t>(seconds * 1000.0f);
+        }
     }
     const uintptr_t best = toward[0].foe;
     if (g_browseOn.load(std::memory_order_relaxed)) {
@@ -1042,9 +1112,9 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     static int toldLogged = 0;
     if (toldLogged++ < 80) {
         Log("combat: swing %u told: its tip comes toward %llX at %.0f cm/s (%.0f cm from his chest, "
-            "%.0f cm from Jin), %d foe(s)",
+            "%.0f cm from Jin), %d foe(s), %s",
             g_swing.number(), static_cast<unsigned long long>(best), toward[0].approach,
-            toward[0].chest, toward[0].cm, told);
+            toward[0].chest, toward[0].cm, told, HeavyNow() ? "heavy" : "light");
     }
 }
 float g_last[swing::kPoints][3] = {};  // in the world
@@ -1173,8 +1243,7 @@ struct Refused {
     float deepest = 0.0f;
     float needed = 0.0f;
 };
-Refused g_refused;
-uint32_t g_metSwing = 0;  // the last swing that hit someone, or that a guard stopped
+Refused g_refused;  // g_metSwing (above): the last swing that hit someone, or that a guard stopped
 
 void NoteRefused(float deep, float run) {
     if (g_refused.swing != g_swing.number()) {
@@ -1495,7 +1564,11 @@ bool MeantAfter(const AfterGuard& after, float speed, bool thrust, bool counter)
 // play a hit reaction. The swing that leaves less than kBreakBelow is a hit with no health
 // damage and enough block damage for the game's own guard break; then his guard stops
 // nothing, and a stab is the game's execution. `thrust`: what Meet judged it (Swing.h Judge).
-void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust) {
+// `heavyHit`: Jin's heavy attack (HeavySwing.h), which wears it as the game's Y does (with or
+// without guard_break.txt) and breaks a shield's guard at once; `shield`: a shield stopped it.
+// `paired`: his paired deflect plays the contact, so a heavy makes no staggering hit into it.
+void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool heavyHit = false,
+               bool shield = false, bool paired = false) {
     if (owner != hit.target) {
         Log("guard: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
             g_swing.number(), static_cast<unsigned long long>(owner),
@@ -1505,16 +1578,19 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust) {
     const AfterGuard after = SinceGuard(hit.target);
     const float speed = Meets(point);
     const broken::Guard was = GuardOf(hit.target);
-    const float wear = broken::Wear(was.most, speed, thrust, g_twoHands,
-                                    MeantAfter(after, speed, thrust, false));
+    const bool meant = MeantAfter(after, speed, thrust, false);
+    const float light = broken::Wear(was.most, speed, thrust, g_twoHands, meant);
+    const bool heavyWear = heavyHit && meant;
+    const float wear = heavyWear ? heavy::BlockedWear(was.most, light) : light;
     if (!(was.most > 0.0f) || !(wear > 0.0f)) {
         Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
             g_swing.number(), thrust ? "a thrust" : "a cut", speed,
             after.since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
         return;
     }
-    const bool breaks = broken::Breaks(was, wear);
-    const bool staggers = !breaks && g_twoHands && speed >= kStaggerSpeed &&
+    const bool breaks = heavyWear ? heavy::BreaksGuard(shield, was, wear) : broken::Breaks(was, wear);
+    const bool strong = g_twoHands && speed >= kStaggerSpeed;
+    const bool staggers = !breaks && (heavyHit ? !paired : strong) &&
                           g_guardReact.load(std::memory_order_relaxed) &&
                           g_addTagReady.load(std::memory_order_relaxed);
     if (breaks) {
@@ -1530,8 +1606,8 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust) {
             static_cast<unsigned long long>(hit.target));
         return;
     } else if (staggers) {
-        // A strong two-hand swing into his guard staggers him (the owner, bout 34): a hit
-        // with no damage and the blocked tag (the wear is set above).
+        // A strong two-hand swing into his guard staggers him (the owner, bout 34), and so does
+        // Jin's heavy attack: a hit with no damage and the blocked tag (the wear is set above).
         Hit blocked = hit;
         blocked.id = Function<NewIdFn>(kNewId)();
         blocked.amount = 0.0f;
@@ -1546,13 +1622,49 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust) {
     g_wornFrom = was.left;
     g_wornExpected = broken::Left(was, breaks ? broken::BreakingBlock(was, wear) : wear);
     g_wornTick = GetTickCount64();
-    Log("guard: swing %u at %llX: %.1f block damage (%s at %.0f cm/s%s), %.2f of %.2f left: %s",
+    char heavyWords[112] = "";
+    if (heavyWear) {
+        char words[96];
+        HeavyWords(words, sizeof(words));
+        std::snprintf(heavyWords, sizeof(heavyWords), "; Jin's heavy attack (%s)%s", words,
+                      shield ? " into a shield" : "");
+    }
+    Log("guard: swing %u at %llX: %.1f block damage (%s at %.0f cm/s%s), %.2f of %.2f left: %s%s",
         g_swing.number(), static_cast<unsigned long long>(hit.target), wear,
         thrust ? "a thrust" : "a cut", speed, g_twoHands ? ", both hands" : "", was.left,
         was.most,
-        breaks     ? "BREAKS it, a hit with the rest as block damage"
-        : staggers ? "worn, and a strong two-hand swing: a blocked hit, he staggers"
-                   : "worn, no hit");
+        breaks && heavyWear && shield ? "BREAKS it (a heavy swing breaks a shield's guard), a hit "
+                                        "with the rest as block damage"
+        : breaks                      ? "BREAKS it, a hit with the rest as block damage"
+        : staggers && heavyHit        ? "worn, and a heavy swing: a blocked hit, he staggers"
+        : staggers                    ? "worn, and a strong two-hand swing: a blocked hit, he staggers"
+        : heavyHit && paired          ? "worn, no hit (his paired deflect is his reaction)"
+                                      : "worn, no hit",
+        heavyWords);
+}
+
+// Whether `person` carries a shield (EnemyGuard.h IsShield) among his things, and its type: a
+// heavy swing that his guard stops then breaks it (HeavySwing.h).
+bool CarriesShield(uintptr_t person, int32_t* type) {
+    uintptr_t holder = 0, owner = 0, items = 0;
+    int32_t count = 0;
+    if (!ReadValue(person + kHolder, &holder) || !ReadValue(holder + 0x28, &owner) ||
+        owner != person || !ReadValue(holder + kItems, &items) ||
+        !ReadValue(holder + kItemCount, &count) || count <= 0 || count > kMostItems) {
+        return false;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t item = 0;
+        int32_t t = 0;
+        if (ReadValue(items + i * sizeof(item), &item) && OwnerOfWeapon(item) == person &&
+            TypeOf(item, &t) && enemyguard::IsShield(t)) {
+            if (type) {
+                *type = t;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 // sparks.txt: the blade met a part of `target` on its way from `from` to `to`. Armour sparks,
@@ -1829,8 +1941,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_followedKind = nullptr;
         g_before = Health(target);
         g_followTick = GetTickCount64();
-        if (g_guardBreak.load(std::memory_order_relaxed)) {
-            WearGuard(hit, guard.owner, point, thrust);
+        // Jin's heavy attack wears it as the game's Y does, with or without guard_break.txt,
+        // and breaks a shield's guard (HeavySwing.h); his own guard window counts as his shield
+        // when he carries one.
+        const bool heavyHit = HeavyNow() && !thrust;
+        if (g_guardBreak.load(std::memory_order_relaxed) || heavyHit) {
+            const bool shield = enemyguard::IsShield(guard.type) ||
+                                (byWindow && CarriesShield(target, nullptr));
+            WearGuard(hit, guard.owner, point, thrust, heavyHit, shield, deflect);
         }
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
@@ -1965,6 +2083,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             hit.amount = damage::Amount(plain, landed.speed, height);
             Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
                 damage::Name(landed.part), height, landed.speed, hit.amount, plain);
+        }
+        // Jin's heavy attack lands at least 1.25 of a firm cut there (HeavySwing.h).
+        if (HeavyNow() && !thrust) {
+            const float was = hit.amount;
+            hit.amount = heavy::HealthAmount(hit.amount, damage::Amount(plain, damage::kFirm, height));
+            char words[96];
+            HeavyWords(words, sizeof(words));
+            Log("damage: %s: %.1f (was %.1f)", words, hit.amount, was);
         }
         landed.amount = hit.amount;
         landed.killed = !(g_before > hit.amount);
@@ -2330,6 +2456,13 @@ void SetAnimals(bool on) {
     if (g_animals.exchange(on) != on) {
         Log("animal hit: real swings hit animals: %s%s", on ? "ON" : "off",
             on && !g_animalsReady.load() ? " (but NOT ready)" : "");
+    }
+}
+
+void SetHeavySwings(bool on) {
+    if (g_heavyOn.exchange(on) != on) {
+        Log("combat: heavy swings (a big, hard swing is Jin's heavy attack): %s",
+            on ? "ON" : "off (no_heavy_swing.txt: every swing is the light attack)");
     }
 }
 

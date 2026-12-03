@@ -448,6 +448,11 @@ struct SwingRecord {
     int hits = 0;           // real hits made (or handed to the game's X)
     uint64_t startMs = 0;
     uint64_t overMs = 0;
+    // Jin's heavy attack (HeavySwing.h), and the stroke as it was when it became one.
+    bool heavy = false;
+    float heavyPeak = 0.0f;   // cm/s, the tip's fastest
+    float heavySwept = 0.0f;  // cm
+    bool heavyTwoHands = false;
 };
 
 // The outcome the line shows: the pair's (the game's own decision) if one started, else what
@@ -481,10 +486,16 @@ inline int Describe(const SwingRecord& r, char* out, size_t size) {
         std::snprintf(told, sizeof(told), "%s",
                       r.gate != Gate::Sword ? "no" : r.debounced ? "no (debounced)" : "no (no approach)");
     }
+    // Only a heavy swing says so: the light ones keep the line they always had.
+    char heavy[80] = "";
+    if (r.heavy) {
+        std::snprintf(heavy, sizeof(heavy), ", heavy (%.0f cm/s, %.0f cm swept, %s)", r.heavyPeak,
+                      r.heavySwept, r.heavyTwoHands ? "both hands" : "one hand");
+    }
     return std::snprintf(out, size,
-                         "swing %u: %s, told %s, foes %d, outcome %s, pair %s, body %s, hits %d",
+                         "swing %u: %s, told %s, foes %d, outcome %s, pair %s, body %s, hits %d%s",
                          r.number, GateName(r.gate), told, r.foes, shown, PairNoteName(r.pair),
-                         body, r.hits);
+                         body, r.hits, heavy);
 }
 
 // Whether the swing's line can be written: it is over, and no hold of ours still runs in it
@@ -558,6 +569,9 @@ void NoteAnnounced(int foes);
 void OnSwingEnd();
 void NoteContact(int outcome);
 void NoteHit();
+// The swing became Jin's heavy attack (HeavySwing.h): its tip's fastest (cm/s), its sweep (cm)
+// and whether both hands held the hilt, for its line.
+void NoteHeavy(float peak, float swept, bool twoHands);
 // FakeAttack.cpp, before it plans and starts a pair of ours at contact (the game thread).
 PairVerdict AskPairStart();
 void NotePairStarted(int outcome);

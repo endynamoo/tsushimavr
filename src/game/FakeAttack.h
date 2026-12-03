@@ -42,10 +42,12 @@ int GuardWindow(uintptr_t person, uint64_t* sinceMs = nullptr);
 // them, CombatArbiter.h): Jin attacks `foes` (up to kMostFoes) with his ability `key` (a row of
 // his katana's ability table), meeting them in `seconds`. Only the warning: the ring entries,
 // with no outcome, and no pair (bout 93: a pair started there pulled Jin while the player
-// swung forward).
+// swung forward). The key is his light opener, or his heavy attack for a heavy swing
+// (HeavySwing.h); `why`, if not null, is said in the log line after the key. Called again for
+// the same swing, it ends the first telling and tells them anew (a swing that became heavy).
 inline constexpr int kMostFoes = 4;
 bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, uint64_t key,
-           float seconds);
+           float seconds, const char* why = nullptr);
 // fake_guard.txt, on the game thread, while a fake attack lasts: the blade has just met `foe`
 // in his open guard window (RealHit.cpp). If the combat arbiter allows a pair
 // (arbiter::AskPairStart), the game's evaluator plans Jin's attack at him (his guard window

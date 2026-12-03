@@ -294,6 +294,16 @@ void NoteHit() {
     }
 }
 
+void NoteHeavy(float peak, float swept, bool twoHands) {
+    std::lock_guard lock(g_mutex);
+    if (g_record.open && !g_record.heavy) {
+        g_record.heavy = true;
+        g_record.heavyPeak = peak;
+        g_record.heavySwept = swept;
+        g_record.heavyTwoHands = twoHands;
+    }
+}
+
 PairVerdict AskPairStart() {
     const uint64_t now = GetTickCount64();
     const bool gate = MayFightWithSword();

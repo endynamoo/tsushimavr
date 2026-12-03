@@ -31,6 +31,8 @@ void SetMoveFeel(bool free);
 bool MovesFree();
 // damage_by_hit.txt: a real hit's damage by how hard and where it lands (Damage.h).
 void SetDamageByHit(bool on);
+// no_heavy_swing.txt turns heavy swings off (HeavySwing.h): every swing is the light attack.
+void SetHeavySwings(bool on);
 // animal_hits.txt: real swings hit animals too (deer, boars, bears, wolves, dogs, foxes,
 // horses that are not Jin's, ...), by how hard they land (AnimalKind.h). Off: the blade
 // leaves them alone, as it leaves Jin's own horse always.
