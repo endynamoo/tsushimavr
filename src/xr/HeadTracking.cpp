@@ -3103,7 +3103,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
                 highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
-                gadgetmesh::Draw(g_list, shown.meshes);  // the torso gadgets, worn or held
+                gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth,
+                                 g_swapchainHeight);  // the torso gadgets, worn or held
                 sparks::Draw(g_list, shown.sparks);
             }
         } else {

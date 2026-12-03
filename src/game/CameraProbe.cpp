@@ -5777,33 +5777,6 @@ void PlacedToWorld(const float world[16], gadgetmesh::Placed* p) {
     }
 }
 
-// A gadget worn at its place: upright, facing his front; the kunai point down in its strap.
-bool WornPlace(const float place[3], const float forward[3], const float left[3],
-               const float up[3], int shape, gadgetmesh::Placed* out) {
-    float z[3], x[3], y[3];
-    for (int k = 0; k < 3; ++k) {
-        z[k] = shape == gadgetmesh::kKunai ? -0.9f * up[k] + 0.35f * left[k] : up[k];
-        x[k] = forward[k];
-    }
-    if (!Unit3(z)) {
-        return false;
-    }
-    const float along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
-    for (int k = 0; k < 3; ++k) {
-        x[k] -= z[k] * along;
-    }
-    if (!Unit3(x)) {
-        return false;
-    }
-    Cross3(z, x, y);
-    for (int k = 0; k < 3; ++k) {
-        out->origin[k] = place[k];
-        out->x[k] = x[k];
-        out->y[k] = y[k];
-        out->z[k] = z[k];
-    }
-    return std::isfinite(place[0]) && std::isfinite(place[1]) && std::isfinite(place[2]);
-}
 
 // Shows the place a free hand is near, or the thing a hand holds, as a short upright
 // glowing bar (8 cm) drawn over the image. `point` is in Jin's model space, `world` his
@@ -6070,6 +6043,11 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         gadgetmesh::Placed shown[gadgetmesh::kMostShown];
         int count = 0;
         static int lastCount = -1, lastHeld[2] = {-1, -1};
+        static tg::Pivot pivots[tg::kItems];
+        static uint64_t lastMeshTick = 0;
+        const uint64_t meshTick = GetTickCount64();
+        const float dt = lastMeshTick ? static_cast<float>(meshTick - lastMeshTick) / 1000.0f : 0.0f;
+        lastMeshTick = meshTick;
         const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
         const bool meshes = g_gadgetMeshes.load(std::memory_order_relaxed);
         for (int i = 0; meshes && i < tg::kItems && count < gadgetmesh::kMostShown; ++i) {
@@ -6090,10 +6068,27 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             if (inHand >= 0) {
                 ok = handsTracked[inHand] && HeldPlace(hands[inHand], inHand, &mesh);
             } else if (placed[i]) {
+                // A child of its anchor, giving a little to a free hand that comes to it.
                 if (shape == gadgetmesh::kKunai) {
                     mesh.shape = gadgetmesh::kKunaiWorn;  // the pair in its strap
                 }
-                ok = WornPlace(places[i], torso.forward, torso.left, torso.up, shape, &mesh);
+                tg::Frame frame;
+                tg::Pose pose;
+                if (tg::AnchorFrame(body, tg::kPlaces[i].anchor, &frame) &&
+                    tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose)) {
+                    const bool free[2] = {valid[0] && held[0] == tg::Item::None,
+                                          valid[1] && held[1] == tg::Item::None};
+                    float axis[3];
+                    const float angle = pivots[i].Update(frame, places[i], grips, free, dt, axis);
+                    tg::PivotPose(frame, tg::kPlaces[i].item, axis, angle, &pose);
+                    for (int k = 0; k < 3; ++k) {
+                        mesh.origin[k] = pose.at[k];
+                        mesh.x[k] = pose.x[k];
+                        mesh.y[k] = pose.y[k];
+                        mesh.z[k] = pose.z[k];
+                    }
+                    ok = true;
+                }
             }
             if (ok) {
                 PlacedToWorld(world, &mesh);

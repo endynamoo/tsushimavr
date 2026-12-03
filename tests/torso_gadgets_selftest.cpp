@@ -159,6 +159,8 @@ void TestPlaces() {
     Check("place: kunai to the left", at[1] > 5.0f);
     Check("place: kunai below the chest joint", at[2] < 135.0f && at[2] > 120.0f);
     // The gourd: on the belt, in front, to his right.
+    const float gourdAhead = tg::kPlaces[Index(Item::Gourd)].offset[0];
+    Check("place: the gourd off the armour", gourdAhead >= 24.0f);
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
     Check("place: gourd in front", at[0] > 10.0f);
     Check("place: gourd to the right", at[1] < -5.0f);
@@ -170,7 +172,7 @@ void TestPlaces() {
     body.left[0] = -1.0f;
     body.left[1] = 0.0f;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
-    Check("place: turned gourd ahead along +Y", Near(at[1], 22.0f, 0.01f));
+    Check("place: turned gourd ahead along +Y", Near(at[1], gourdAhead, 0.01f));
     Check("place: turned gourd right along +X", Near(at[0], 9.0f, 0.01f));
 
     // Leaning forward 30 degrees: the chest places lean, the belt's stay level.
@@ -186,7 +188,7 @@ void TestPlaces() {
     body.up[2] = c;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
     Check("place: leaning, the gourd stays level", Near(at[2], 99.0f, 0.01f));
-    Check("place: leaning, the gourd 22 cm ahead", Near(at[0], 22.0f, 0.01f));
+    Check("place: leaning, the gourd as far ahead", Near(at[0], gourdAhead, 0.01f));
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at);
     Check("place: leaning, the kunai lower", at[2] < 128.0f);
 
@@ -196,7 +198,7 @@ void TestPlaces() {
     body.up[0] = 1.0f;
     body.up[2] = 0.0f;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
-    Check("place: bent over, the gourd ahead", Near(at[0], 22.0f, 0.01f) && std::isfinite(at[1]));
+    Check("place: bent over, the gourd ahead", Near(at[0], gourdAhead, 0.01f) && std::isfinite(at[1]));
 
     // The forearm: only with the wrist.
     Check("place: no wrist, no darts",
@@ -955,7 +957,64 @@ void TestMarker() {
 
 }  // namespace
 
+void TestWorn() {
+    tg::Body body;
+    body.chest[2] = 135.0f;
+    body.hips[2] = 97.0f;
+    tg::Frame belt, chest;
+    Check("worn: belt frame", tg::AnchorFrame(body, tg::Anchor::Belt, &belt));
+    Check("worn: chest frame", tg::AnchorFrame(body, tg::Anchor::Chest, &chest));
+    float place[3];
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], place);
+    tg::Pose pose;
+    Check("worn: gourd pose", tg::WornPose(Item::Gourd, belt, place, &pose));
+    Check("worn: the gourd upright", Near(pose.z[2], 1.0f, 1e-4f));
+    Check("worn: its loop out in front (its -Y is his forward)", Near(-pose.y[0], 1.0f, 1e-4f));
+    const float handed = pose.x[0] * (pose.y[1] * pose.z[2] - pose.y[2] * pose.z[1]) -
+                         pose.x[1] * (pose.y[0] * pose.z[2] - pose.y[2] * pose.z[0]) +
+                         pose.x[2] * (pose.y[0] * pose.z[1] - pose.y[1] * pose.z[0]);
+    Check("worn: the gourd's axes right-handed", Near(handed, 1.0f, 1e-3f));
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], place);
+    Check("worn: kunai pose", tg::WornPose(Item::Kunai, chest, place, &pose));
+    Check("worn: the kunai points down", pose.z[2] < -0.8f);
+    Check("worn: the pair flat on the chest (its X across him)", std::fabs(pose.x[0]) < 0.05f);
+    // The pivot: no hand, none; a hand at it, some, toward it, never past the most.
+    tg::Pivot pivot;
+    const float far[2][3] = {{100, 100, 100}, {100, 100, 100}};
+    const bool both[2] = {true, true};
+    float axis[3];
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], place);
+    Check("pivot: no hand near, no turn", pivot.Update(belt, place, far, both, 0.02f, axis) == 0.0f);
+    const float near[2][3] = {{100, 100, 100}, {place[0] + 2.0f, place[1] - 3.0f, place[2]}};
+    float angle = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        angle = pivot.Update(belt, place, near, both, 0.02f, axis);
+    }
+    Check("pivot: a hand at it turns it", angle > 0.1f);
+    Check("pivot: never past the most", angle <= tg::kPivotMost + 1e-4f);
+    tg::Pose turned;
+    tg::WornPose(Item::Gourd, belt, place, &turned);
+    tg::PivotPose(belt, Item::Gourd, axis, angle, &turned);
+    Check("pivot: its bottom swings toward the hand (to his right, -Y)",
+          turned.at[1] < place[1] - 0.1f);
+    // A hand straight behind it (in toward him): it does not swing into the armour.
+    tg::Pivot inward;
+    const float behind[2][3] = {{place[0] - 5.0f, place[1], place[2]}, {100, 100, 100}};
+    for (int i = 0; i < 60; ++i) {
+        angle = inward.Update(belt, place, behind, both, 0.02f, axis);
+    }
+    tg::WornPose(Item::Gourd, belt, place, &turned);
+    tg::PivotPose(belt, Item::Gourd, axis, angle, &turned);
+    Check("pivot: never in toward him", turned.at[0] >= place[0] - 0.01f);
+    // Gone again when the hand leaves.
+    for (int i = 0; i < 100; ++i) {
+        angle = pivot.Update(belt, place, far, both, 0.02f, axis);
+    }
+    Check("pivot: back when the hand leaves", angle < 0.01f);
+}
+
 int main() {
+    TestWorn();
     TestPlaces();
     TestConfig();
     TestMath();

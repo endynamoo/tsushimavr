@@ -78,16 +78,18 @@ struct Place {
 // Starting points, to be moved in the headset with the "gadgets: reach" lines. Kept off the
 // left hip (the scabbard and the hilt, both grips), the right hip a little back (the
 // quiver), and behind the shoulders (the bow, the other quiver). On the armour's outside:
-// in bout 68 the markers at 14 cm (chest) and 16 (belt) forward were inside his body.
+// in bout 68 the markers at 14 cm (chest) and 16 (belt) forward were inside his body. Bout
+// 101, with meshes on them: pushed off the armour another 2 to 4 cm (the owner: "push off the
+// torso armor").
 inline constexpr Place kPlaces[kItems] = {
-    {Item::Gourd, Anchor::Belt, {22.0f, -9.0f, 2.0f}, true, "on the belt, right of the buckle"},
-    {Item::Kunai, Anchor::Chest, {21.0f, 9.0f, -6.0f}, true,
+    {Item::Gourd, Anchor::Belt, {26.0f, -9.0f, 2.0f}, true, "on the belt, right of the buckle"},
+    {Item::Kunai, Anchor::Chest, {23.0f, 9.0f, -6.0f}, true,
      "on the chest strap, left of the breastbone"},
-    {Item::Sticky, Anchor::Chest, {21.0f, -9.0f, -4.0f}, true, "in the chest pouch, right, high"},
+    {Item::Sticky, Anchor::Chest, {23.0f, -9.0f, -4.0f}, true, "in the chest pouch, right, high"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
     {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
-    {Item::Smoke, Anchor::Chest, {20.0f, -9.0f, -20.0f}, true, "in the chest pouch, right, low"},
+    {Item::Smoke, Anchor::Chest, {22.0f, -9.0f, -20.0f}, true, "in the chest pouch, right, low"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };
@@ -178,13 +180,24 @@ inline float Distance(const float a[3], const float b[3]) {
 }
 
 // A place in Jin's model space. False if its anchor is not known.
-inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
-    const float* o = place.offset;
-    switch (place.anchor) {
-        case Anchor::Chest:
+// An anchor's frame in his model space: its point and its axes. A thing worn there is its
+// child: it keeps its place and turn in this frame (the owner, 2026-12-03: "a child to an
+// anchor that drives its movement").
+struct Frame {
+    float at[3] = {};
+    float forward[3] = {1.0f, 0.0f, 0.0f};
+    float left[3] = {0.0f, 1.0f, 0.0f};
+    float up[3] = {0.0f, 0.0f, 1.0f};
+};
+
+inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
+    switch (anchor) {
+        case Anchor::Chest:  // joint 10, along its own axes (it leans and twists with him)
             for (int i = 0; i < 3; ++i) {
-                out[i] = body.chest[i] + o[0] * body.forward[i] + o[1] * body.left[i] +
-                         o[2] * body.up[i];
+                out->at[i] = body.chest[i];
+                out->forward[i] = body.forward[i];
+                out->left[i] = body.left[i];
+                out->up[i] = body.up[i];
             }
             return true;
         case Anchor::Belt: {
@@ -205,20 +218,253 @@ inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
             f[1] /= size;
             const float l[3] = {-f[1], f[0], 0.0f};
             for (int i = 0; i < 3; ++i) {
-                out[i] = body.hips[i] + o[0] * f[i] + o[1] * l[i] + (i == 2 ? o[2] : 0.0f);
+                out->at[i] = body.hips[i];
+                out->forward[i] = f[i];
+                out->left[i] = l[i];
+                out->up[i] = i == 2 ? 1.0f : 0.0f;
             }
             return true;
         }
-        case Anchor::Wrist:
+        case Anchor::Wrist: {
             if (!body.wristKnown) {
                 return false;
             }
-            for (int i = 0; i < 3; ++i) {
-                out[i] = body.wrist[i] + o[0] * body.wristForward[i];
+            // Along the fingers; its up as near his up as can be.
+            float f[3] = {body.wristForward[0], body.wristForward[1], body.wristForward[2]};
+            const float fl = Length(f);
+            if (!(fl > 1.0e-3f)) {
+                return false;
             }
+            float u[3] = {0.0f, 0.0f, 1.0f};
+            for (int i = 0; i < 3; ++i) {
+                f[i] /= fl;
+            }
+            const float along = u[0] * f[0] + u[1] * f[1] + u[2] * f[2];
+            for (int i = 0; i < 3; ++i) {
+                u[i] -= f[i] * along;
+            }
+            const float ul = Length(u);
+            if (!(ul > 1.0e-3f)) {
+                u[0] = 1.0f;
+                u[1] = u[2] = 0.0f;
+            } else {
+                for (float& v : u) {
+                    v /= ul;
+                }
+            }
+            for (int i = 0; i < 3; ++i) {
+                out->at[i] = body.wrist[i];
+                out->forward[i] = f[i];
+                out->up[i] = u[i];
+            }
+            out->left[0] = u[1] * f[2] - u[2] * f[1];
+            out->left[1] = u[2] * f[0] - u[0] * f[2];
+            out->left[2] = u[0] * f[1] - u[1] * f[0];
             return true;
+        }
     }
     return false;
+}
+
+inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
+    Frame frame;
+    if (!AnchorFrame(body, place.anchor, &frame)) {
+        return false;
+    }
+    const float* o = place.offset;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = frame.at[i] + o[0] * frame.forward[i] + o[1] * frame.left[i] +
+                 o[2] * frame.up[i];
+    }
+    return true;
+}
+
+// A worn thing's own place and turn (its +Z, X and Y; his model space), as a child of its
+// anchor: the gourd upright with its net's loop out in front, away from the armour; the kunai
+// pair flat on the chest strap, points down and a little to his left; a bomb upright.
+struct Pose {
+    float at[3] = {};
+    float x[3] = {1.0f, 0.0f, 0.0f};
+    float y[3] = {0.0f, 1.0f, 0.0f};
+    float z[3] = {0.0f, 0.0f, 1.0f};
+};
+
+inline void Cross(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+inline bool Unit(float v[3]) {
+    const float l = Length(v);
+    if (!(l > 1.0e-4f) || !std::isfinite(l)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        v[i] /= l;
+    }
+    return true;
+}
+
+inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out) {
+    float z[3], x[3], y[3];
+    for (int i = 0; i < 3; ++i) {
+        out->at[i] = place[i];
+    }
+    if (item == Item::Kunai) {
+        for (int i = 0; i < 3; ++i) {
+            z[i] = -0.9f * f.up[i] + 0.35f * f.left[i];
+            x[i] = f.left[i];
+        }
+        if (!Unit(z)) {
+            return false;
+        }
+        const float along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+        for (int i = 0; i < 3; ++i) {
+            x[i] -= z[i] * along;
+        }
+        if (!Unit(x)) {
+            return false;
+        }
+        Cross(z, x, y);
+    } else if (item == Item::Gourd) {
+        for (int i = 0; i < 3; ++i) {
+            z[i] = f.up[i];
+            y[i] = -f.forward[i];  // its loop is to its -Y: out in front
+        }
+        Cross(y, z, x);
+    } else {
+        for (int i = 0; i < 3; ++i) {
+            z[i] = f.up[i];
+            x[i] = f.forward[i];
+        }
+        Cross(z, x, y);
+    }
+    for (int i = 0; i < 3; ++i) {
+        out->x[i] = x[i];
+        out->y[i] = y[i];
+        out->z[i] = z[i];
+    }
+    return std::isfinite(place[0]) && std::isfinite(place[1]) && std::isfinite(place[2]);
+}
+
+// Where a worn thing hangs from, above its place (cm along its anchor's up): it pivots there.
+inline float HangAbove(Item item) {
+    switch (item) {
+        case Item::Gourd: return 8.0f;  // its cord at the belt
+        case Item::Kunai: return 5.0f;  // the handles' ends, in the strap
+        default: return 3.5f;           // the pouch's mouth
+    }
+}
+
+// A worn thing gives a little to a hand that comes to it (the owner: "just slightly pivot to
+// touch to a safe amount to reduce clipping"): it turns about where it hangs toward the hand,
+// at most kPivotMost, never in toward his body, and eases there and back.
+inline constexpr float kPivotReach = 14.0f;  // cm from its place: it starts to give
+inline constexpr float kPivotMost = 0.24f;   // rad (14 degrees), with the hand on it
+inline constexpr float kPivotSeconds = 0.12f;
+
+class Pivot {
+public:
+    // `hands`: the grips (model space), `valid` which; `place` the thing's place. Returns the
+    // turn now: about `axis` (unit) by the returned angle (rad), 0 for none.
+    float Update(const Frame& f, const float place[3], const float hands[2][3],
+                 const bool valid[2], float dt, float axis[3]) {
+        // The nearest free hand, and how near.
+        float want = 0.0f, toward[3] = {0.0f, 0.0f, 0.0f};
+        float best = kPivotReach;
+        for (int s = 0; s < 2; ++s) {
+            if (!valid[s]) {
+                continue;
+            }
+            const float d[3] = {hands[s][0] - place[0], hands[s][1] - place[1],
+                                hands[s][2] - place[2]};
+            const float dist = Length(d);
+            if (!(dist < best)) {
+                continue;
+            }
+            // Level, in its frame: along its up it does not swing; never in toward him.
+            float t[3];
+            const float up = d[0] * f.up[0] + d[1] * f.up[1] + d[2] * f.up[2];
+            for (int i = 0; i < 3; ++i) {
+                t[i] = d[i] - f.up[i] * up;
+            }
+            const float in = t[0] * f.forward[0] + t[1] * f.forward[1] + t[2] * f.forward[2];
+            if (in < 0.0f) {
+                for (int i = 0; i < 3; ++i) {
+                    t[i] -= f.forward[i] * in;
+                }
+            }
+            if (!Unit(t)) {
+                continue;
+            }
+            best = dist;
+            const float share = (kPivotReach - dist) / (kPivotReach - 3.0f);
+            want = kPivotMost * (share < 0.0f ? 0.0f : (share > 1.0f ? 1.0f : share));
+            for (int i = 0; i < 3; ++i) {
+                toward[i] = t[i];
+            }
+        }
+        const float ease = dt > 0.0f && dt < 0.5f ? 1.0f - std::exp(-dt / kPivotSeconds) : 1.0f;
+        angle_ += (want - angle_) * ease;
+        if (want > 0.0f) {
+            for (int i = 0; i < 3; ++i) {
+                way_[i] += (toward[i] - way_[i]) * ease;
+            }
+        }
+        // Its bottom toward the hand: about down x toward.
+        const float down[3] = {-f.up[0], -f.up[1], -f.up[2]};
+        float w[3] = {way_[0], way_[1], way_[2]};
+        if (!Unit(w)) {
+            return 0.0f;
+        }
+        Cross(down, w, axis);
+        if (!Unit(axis) || !(angle_ > 1.0e-3f)) {
+            return 0.0f;
+        }
+        return angle_;
+    }
+    float angle() const { return angle_; }
+
+private:
+    float angle_ = 0.0f;
+    float way_[3] = {1.0f, 0.0f, 0.0f};
+};
+
+// Turns `v` about `axis` (unit) by `angle` (rad).
+inline void Turn(const float v[3], const float axis[3], float angle, float out[3]) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    float k[3];
+    Cross(axis, v, k);
+    const float d = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+    for (int i = 0; i < 3; ++i) {
+        out[i] = v[i] * c + k[i] * s + axis[i] * d * (1.0f - c);
+    }
+}
+
+// The pose turned about the point it hangs from.
+inline void PivotPose(const Frame& f, Item item, const float axis[3], float angle, Pose* pose) {
+    if (!(angle > 0.0f)) {
+        return;
+    }
+    float hang[3], rel[3], turned[3];
+    for (int i = 0; i < 3; ++i) {
+        hang[i] = pose->at[i] + f.up[i] * HangAbove(item);
+        rel[i] = pose->at[i] - hang[i];
+    }
+    Turn(rel, axis, angle, turned);
+    for (int i = 0; i < 3; ++i) {
+        pose->at[i] = hang[i] + turned[i];
+    }
+    float x[3], y[3], z[3];
+    Turn(pose->x, axis, angle, x);
+    Turn(pose->y, axis, angle, y);
+    Turn(pose->z, axis, angle, z);
+    for (int i = 0; i < 3; ++i) {
+        pose->x[i] = x[i];
+        pose->y[i] = y[i];
+        pose->z[i] = z[i];
+    }
 }
 
 // What the pose thread measured, read by the input thread.

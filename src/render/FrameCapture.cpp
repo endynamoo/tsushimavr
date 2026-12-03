@@ -7,10 +7,12 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "game/CameraMath.h"
 #include "platform/CrashGuard.h"
+#include "render/GadgetMesh.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
 
@@ -44,6 +46,10 @@ struct State {
     DXGI_FORMAT painterFormat = DXGI_FORMAT_UNKNOWN;
     bool painterReady = false;
     ComPtr<ID3D12DescriptorHeap> targets;  // one, written again for each image
+    // The torso gadgets' meshes in the window too (with the sparks' switch).
+    gadgetmesh::Painter meshes;
+    DXGI_FORMAT meshesFormat = DXGI_FORMAT_UNKNOWN;
+    bool meshesReady = false;
 };
 
 std::atomic<bool> g_windowSparks{false};
@@ -265,6 +271,34 @@ void DrawWindowSparks(State& s, ID3D12Device* device, ID3D12GraphicsCommandList*
     s.painter.Draw(list, shown);
 }
 
+// The game's folder, with its last backslash.
+std::wstring ExeDirectory() {
+    wchar_t path[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir(path, n);
+    const size_t cut = dir.find_last_of(L'\\');
+    return cut == std::wstring::npos ? std::wstring() : dir.substr(0, cut + 1);
+}
+
+// The gadgets' meshes, for this format (once, as the sparks' painter).
+bool PrepareMeshes(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (s.meshesFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
+        s.meshesFormat = format;
+        gadgetmesh::Error error;
+        int fromGame = 0;
+        s.meshesReady = s.meshes.Initialize(device, format, &error, ExeDirectory().c_str(),
+                                            &fromGame);
+        if (s.meshesReady) {
+            Log("gadget meshes: also in the window (format %d; %d of the game's own)",
+                static_cast<int>(format), fromGame);
+        } else {
+            Log("gadget meshes: NOT in the window, %s failed (0x%08X)", error.step,
+                static_cast<unsigned>(error.result));
+        }
+    }
+    return s.meshesReady && s.meshesFormat == format;
+}
+
 // Whether there is anything to draw in the window, and where.
 bool WindowSparks(State& s, ID3D12Device* device, const D3D12_RESOURCE_DESC& source,
                   const RenderedView& view, float region[4]) {
@@ -350,6 +384,36 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         slot.list->ResourceBarrier(1, &target);
         last = D3D12_RESOURCE_STATE_RENDER_TARGET;
         DrawWindowSparks(s, device.Get(), slot.list.Get(), backbuffer, region, view.sparks);
+    }
+    // The gadgets' meshes too, where the 3D view is (recordings: window_sparks.txt).
+    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.meshes.count > 0 &&
+        source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+        const float width = static_cast<float>(source.Width);
+        const float height = static_cast<float>(source.Height);
+        float tanH = 0.0f, tanV = 0.0f;
+        cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
+        float place[4];
+        if (sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, place) &&
+            PreparePainter(s, device.Get(), source.Format) &&
+            PrepareMeshes(s, device.Get(), source.Format)) {
+            if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                const D3D12_RESOURCE_BARRIER target =
+                    Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                slot.list->ResourceBarrier(1, &target);
+                last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+            device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+            const D3D12_VIEWPORT viewport{place[0], place[1], place[2], place[3], 0.0f, 1.0f};
+            const D3D12_RECT scissor{static_cast<LONG>(std::floor(place[0])),
+                                     static_cast<LONG>(std::floor(place[1])),
+                                     static_cast<LONG>(std::ceil(place[0] + place[2])),
+                                     static_cast<LONG>(std::ceil(place[1] + place[3]))};
+            slot.list->RSSetViewports(1, &viewport);
+            slot.list->RSSetScissorRects(1, &scissor);
+            s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(source.Width),
+                          static_cast<uint32_t>(source.Height));
+        }
     }
     D3D12_RESOURCE_BARRIER end[2] = {
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),

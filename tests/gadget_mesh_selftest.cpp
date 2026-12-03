@@ -238,7 +238,7 @@ bool Render(const gadgetmesh::Shown& shown, std::vector<uint8_t>* out) {
     list->RSSetScissorRects(1, &scissor);
     list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     list->ClearRenderTargetView(rtv, blue, 0, nullptr);
-    gadgetmesh::Draw(list, shown);
+    gadgetmesh::Draw(list, shown, rtv, kWidth, kHeight);
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = target;
@@ -313,6 +313,30 @@ void TestDraw() {
     Check("draw: a fair part of the image", changed > 1500 && changed < 30000);
 }
 
+void TestDepth() {
+    // A dark bomb straight behind the gourd's lower bulb, drawn after it: the gourd stays in
+    // front (the meshes' own depth).
+    gadgetmesh::Shown shown;
+    gadgetmesh::Placed gourd;
+    gourd.shape = gadgetmesh::kGourd;
+    gourd.origin[0] = 40.0f;
+    gadgetmesh::Placed bomb;
+    bomb.shape = gadgetmesh::kSticky;
+    bomb.origin[0] = 52.0f;
+    bomb.origin[2] = -7.0f * 52.0f / 40.0f;  // on the same line from the eye as (40, 0, -7)
+    gadgetmesh::Project(gourd, kCamera, 1.0f, 1.0f, 1.0f, &shown.item[shown.count++]);
+    gadgetmesh::Project(bomb, kCamera, 1.0f, 1.0f, 1.0f, &shown.item[shown.count++]);
+    std::vector<uint8_t> image;
+    if (!Render(shown, &image)) {
+        Check("depth: rendered", false);
+        return;
+    }
+    const int x = kWidth / 2, y = kHeight / 2 + 22;
+    const uint8_t* p = &image[(y * kWidth + x) * 4];
+    std::printf("depth: the pixel there is %d %d %d\n", p[0], p[1], p[2]);
+    Check("depth: the gourd in front of the bomb behind it", p[0] > p[2] + 20);
+}
+
 }  // namespace
 
 int main() {
@@ -320,6 +344,7 @@ int main() {
     TestModels();
     TestProject();
     TestDraw();
+    TestDepth();
     std::printf("gadget_mesh_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
