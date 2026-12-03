@@ -38,6 +38,7 @@ add_library(tsushimavr SHARED
     src/game/BowPhysics.cpp
     src/game/MeshRenderer.cpp
     src/xr/HeadTracking.cpp
+    src/xr/HudLayer.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
     src/platform/CrashGuard.cpp
@@ -195,6 +196,18 @@ add_executable(camera_math_selftest tests/camera_math_selftest.cpp)
 target_include_directories(camera_math_selftest PRIVATE src)
 target_compile_options(camera_math_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(camera_math_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the HUD in VR (src/xr/HudLayout.h, header only). Run:
+#   build\bin\hud_layout_selftest.exe
+add_executable(hud_layout_selftest tests/hud_layout_selftest.cpp)
+target_include_directories(hud_layout_selftest PRIVATE src)
+target_compile_options(hud_layout_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(hud_layout_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(hud_layout_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

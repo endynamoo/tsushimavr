@@ -205,6 +205,7 @@ turn that off.
 | Stereo in matched pairs | `stereo_on.txt` turns it on | off | on or off |
 | Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
+| The HUD's edges on a panel in front of you | `hud.txt` turns it on | off | on or off; numbers in the file (`docs/STATUS.md`) |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
 
 The launcher's Graphics page changes the game's own graphics settings, as

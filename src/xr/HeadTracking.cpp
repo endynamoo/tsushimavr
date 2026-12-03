@@ -7,6 +7,7 @@
 
 #include "xr/HeadTracking.h"
 #include "xr/HorseBack.h"
+#include "xr/HudLayer.h"
 #include "xr/RideSteer.h"
 #include "xr/StickShift.h"
 
@@ -2723,6 +2724,45 @@ void CreateOverlayPipelines() {
     }
 }
 
+// --- The HUD in VR (hud.txt; src/xr/HudLayer.cpp, HudLayout.h) ---------------------------
+// The edges of the game's image, where its HUD is, on a quad of their own in front of the
+// player, which lazily follows the head. The game image itself is shown as before.
+
+void CreateHudLayer() {
+    if (crash::SafeMode()) {
+        return;
+    }
+    hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
+                     g_swapchainHeight, g_exeDir);
+}
+
+// While the headset's frame is recorded: the right (or only) image's edges.
+void RecordHud(bool haveGame) {
+    if (!haveGame || !g_frames[1].view.vr || ProjectionTest() || ProjectionSliceOne() ||
+        !hudlayer::Wanted()) {
+        return;
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
+    srv.ptr += static_cast<UINT64>(g_frames[1].slot) * g_srvSize;
+    hudlayer::Record(g_list, g_srvHeap, srv);
+}
+
+// At the end of the frame: the quad, if it was drawn, at the live head.
+bool HudQuad(const XrView* views, uint32_t viewCount, XrCompositionLayerQuad* quad) {
+    if (viewCount < 2) {
+        return false;
+    }
+    const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                           (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                           (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+    const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
+                                  views[0].pose.orientation.z, views[0].pose.orientation.w};
+    return hudlayer::Layer(g_space, head, orientation, g_frames[1].view.tanH,
+                           g_frames[1].view.tanV, quad);
+}
+
+// --- end of the HUD in VR ------------------------------------------------------------------
+
 bool CreateSwapchain() {
     uint32_t viewCount = 0;
     if (!Check(xrEnumerateViewConfigurationViews(g_instance, g_system,
@@ -2874,6 +2914,7 @@ bool CreateSwapchain() {
             g_readback[eye] = nullptr;
         }
     }
+    CreateHudLayer();  // the HUD in VR
     return true;
 }
 
@@ -3205,6 +3246,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         }
     }
 
+    RecordHud(haveGame);  // the HUD in VR
+
     const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
     if (capture) {
         CapturePreview(targets);
@@ -3245,6 +3288,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(g_eyeSwapchain[eye], &release);
     }
+    hudlayer::Release();  // the HUD in VR
     return true;
 }
 
@@ -3686,13 +3730,19 @@ void ThreadMain() {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLeft),
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadRight)};
         const bool firstPerson = showVr || diagnosticView;
-        const XrCompositionLayerBaseHeader* firstPersonLayer =
-            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+        // The HUD in VR: its quad over the projection, in gameplay only.
+        XrCompositionLayerQuad hudQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const bool hud =
+            rendered && showVr && !diagnosticView && HudQuad(views, viewCount, &hudQuad);
+        const XrCompositionLayerBaseHeader* firstPersonLayers[2] = {
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection),
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuad)};
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        endInfo.layerCount = rendered ? (firstPerson ? 1u : (stereo ? 2u : 1u)) : 0u;
-        endInfo.layers = rendered ? (firstPerson ? &firstPersonLayer : layers) : nullptr;
+        endInfo.layerCount =
+            rendered ? (firstPerson ? (hud ? 2u : 1u) : (stereo ? 2u : 1u)) : 0u;
+        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : layers) : nullptr;
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         static bool firstFrame = false;
         if (!firstFrame && rendered && XR_SUCCEEDED(endResult)) {
