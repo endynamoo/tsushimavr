@@ -62,6 +62,9 @@ struct Progress {
     bool safeMode = false;   // that start was in safe mode
     std::string crash;       // one line: what the crash handler saw
     std::string started;     // local time of the start, as text
+    // The pipeline the mod was making (xr_blit, highlight, sparks, ...), or had made less
+    // than 2 s before: a driver may compile on a thread of its own. Empty: none.
+    std::string pipeline;
 };
 
 // One "key=value" per line.
@@ -78,6 +81,9 @@ inline std::string Text(const Progress& p) {
             if (c == '\r' || c == '\n') c = ' ';
         }
         text += "crash=" + line + "\n";
+    }
+    if (!p.pipeline.empty()) {
+        text += "pipeline=" + p.pipeline + "\n";
     }
     return text;
 }
@@ -111,6 +117,8 @@ inline Progress Parse(const std::string& text, bool* found = nullptr) {
             p.crash = value;
         } else if (key == "started") {
             p.started = value;
+        } else if (key == "pipeline") {
+            p.pipeline = value;
         }
     }
     if (found) *found = any;
@@ -131,9 +139,76 @@ inline bool StartFailed(const Progress& p, bool gameRunning) {
     return p.stage >= Stage::Headset && !p.exited;
 }
 
-// Whether the launcher should offer safe mode on the next Play.
+// --- A crash in the driver's shader compiler -------------------------------------------
+//
+// A tester's NVIDIA driver (617.42, RTX 5070 Ti, 2026-12-03) overflowed the stack of its
+// shader compiler's thread (nvgpucomp64.dll) while the mod made its pipelines. The mod now
+// makes them one at a time after the headset shows the game, and names the one it is making
+// in the progress file (pipeline=). After such a crash, the next start leaves that one out.
+
+// The mod's pipelines that it can do without, and the file in the game folder that keeps
+// each from being made. The mod writes it after a crash in the driver's compiler while it
+// made that pipeline; a player (or a tester who looks for the one) can write it too. The
+// blit, which shows the game in the headset, is not one of them.
+struct OverlayPipeline {
+    const char* name;         // as in the log and in pipeline=
+    const wchar_t* offFile;
+};
+inline constexpr OverlayPipeline kOverlayPipelines[] = {
+    {"highlight", L"no_highlight_pipeline.txt"},  // the scabbard's highlight
+    {"sparks", L"no_sparks_pipeline.txt"},        // the sparks of a block
+    {"panel", L"no_panel_pipeline.txt"},          // the old world-space menu (not drawn now)
+    {"gadget_meshes", L"no_gadget_meshes_pipeline.txt"},  // the torso gadgets' meshes
+    {"hud", L"no_hud_pipeline.txt"},              // the HUD's panel (hud.txt)
+};
+
+// The overlay pipeline with this name, or nullptr. The window's copy of one for recordings
+// ("window_sparks", "window_gadget_meshes"; render/FrameCapture.cpp) has the same shaders,
+// so a crash while it was made turns off the same one.
+inline const OverlayPipeline* FindOverlayPipeline(const std::string& name) {
+    constexpr const char kWindow[] = "window_";
+    const std::string own =
+        name.rfind(kWindow, 0) == 0 ? name.substr(sizeof(kWindow) - 1) : name;
+    for (const OverlayPipeline& pipeline : kOverlayPipelines) {
+        if (own == pipeline.name) return &pipeline;
+    }
+    return nullptr;
+}
+
+// Whether the crash was in NVIDIA's shader compiler, as in
+// "0xC00000FD (stack overflow) at nvgpucomp64.dll+0x41F4E36".
+inline bool DriverCompilerCrash(const Progress& p) {
+    if (!p.crashed) return false;
+    std::string lower = p.crash;
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return lower.find("nvgpucomp") != std::string::npos;
+}
+
+// What the mod does at the start after one that crashed in the driver's compiler.
+struct CompilerCrashPlan {
+    bool crashed = false;                         // the last start crashed there
+    const OverlayPipeline* switchOff = nullptr;   // it was making this one: off from now on
+    bool overlaysOffOnce = false;                 // it was not: no overlays for this start
+};
+
+inline CompilerCrashPlan PlanAfterCompilerCrash(const Progress& previous) {
+    CompilerCrashPlan plan;
+    plan.crashed = DriverCompilerCrash(previous);
+    if (plan.crashed) {
+        plan.switchOff = FindOverlayPipeline(previous.pipeline);
+        plan.overlaysOffOnce = plan.switchOff == nullptr;
+    }
+    return plan;
+}
+
+// Whether the launcher should offer safe mode on the next Play: the last start failed before
+// the headset showed anything, or it crashed in the driver's compiler while the mod was not
+// making one of the pipelines that it leaves out by itself after that (see above).
 inline bool OfferSafeMode(const Progress& p, bool gameRunning) {
-    return StartFailed(p, gameRunning);
+    if (StartFailed(p, gameRunning)) return true;
+    return !gameRunning && DriverCompilerCrash(p) && !FindOverlayPipeline(p.pipeline);
 }
 
 // Whether the mod turns D3D12's breadcrumbs on by itself for this start: the last one

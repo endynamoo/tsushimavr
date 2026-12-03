@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 
+#include "core/LaunchProgress.h"
 #include "core/ModSwitches.h"
 #include "launcher/LauncherCore.h"
 
@@ -438,6 +439,11 @@ void TestSource(const char* root) {
                                    "safe_mode.txt", "tsushimavr_progress.txt"};
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
+    // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader
+    // compiler (core/LaunchProgress.h), and a player may write one by hand.
+    for (const tsv::progress::OverlayPipeline& p : tsv::progress::kOverlayPipelines) {
+        known.insert(Narrow(p.offFile));
+    }
     std::set<std::string> found;
     for (size_t at = source.find('"'); at != std::string::npos; at = source.find('"', at + 1)) {
         size_t end = at + 1;

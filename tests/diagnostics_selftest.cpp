@@ -93,6 +93,85 @@ void TestSafeModeDecision() {
     Check("dred: not after a good one", !progress::WantDred(make(Stage::FirstGameFrame, true, false)));
 }
 
+// A tester's NVIDIA driver (617.42, RTX 5070 Ti, 2026-12-03) overflowed the stack of its shader
+// compiler's thread while the mod made its pipelines. The mod now makes them after the
+// headset shows the game, names the one it makes in the progress file, and the next start
+// leaves that one out.
+void TestCompilerCrash() {
+    using progress::Stage;
+    const auto make = [](Stage stage, const char* crash, const char* pipeline) {
+        progress::Progress p;
+        p.stage = stage;
+        p.crashed = crash != nullptr;
+        p.crash = crash ? crash : "";
+        p.pipeline = pipeline ? pipeline : "";
+        return p;
+    };
+    const char* const kTester = "0xC00000FD (stack overflow) at nvgpucomp64.dll+0x41F4E36";
+
+    progress::Progress p = make(Stage::FirstGameFrame, kTester, "sparks");
+    bool found = false;
+    const progress::Progress back = progress::Parse(progress::Text(p), &found);
+    Check("compiler: the pipeline is kept in the file", found && back.pipeline == "sparks");
+    Check("compiler: none is no line", progress::Text(make(Stage::Session, nullptr, nullptr))
+                                           .find("pipeline=") == std::string::npos);
+
+    Check("compiler: the tester's crash is one", progress::DriverCompilerCrash(back));
+    Check("compiler: in any case",
+          progress::DriverCompilerCrash(make(Stage::Session, "0xC0000005 (access violation) at NVGPUCOMP64.DLL+0x10", nullptr)));
+    Check("compiler: not another module",
+          !progress::DriverCompilerCrash(make(Stage::Session, "0xC0000005 (access violation) at nvwgf2umx.dll+0x1234", nullptr)));
+    Check("compiler: not without a crash", !progress::DriverCompilerCrash(make(Stage::Session, nullptr, "sparks")));
+
+    for (const char* name : {"highlight", "sparks", "panel", "gadget_meshes", "hud"}) {
+        const progress::CompilerCrashPlan plan =
+            progress::PlanAfterCompilerCrash(make(Stage::FirstGameFrame, kTester, name));
+        char label[96];
+        std::snprintf(label, sizeof(label), "compiler: %s is left out from now on", name);
+        Check(label, plan.crashed && plan.switchOff && std::string(plan.switchOff->name) == name &&
+                         !plan.overlaysOffOnce);
+        std::snprintf(label, sizeof(label), "compiler: %s has its no_..._pipeline.txt", name);
+        Check(label, std::wstring(plan.switchOff->offFile) ==
+                         L"no_" + std::wstring(name, name + std::strlen(name)) + L"_pipeline.txt");
+    }
+    // The window's copies for recordings have the headset's shaders: the same switch.
+    for (const char* name : {"sparks", "gadget_meshes"}) {
+        const std::string window = std::string("window_") + name;
+        const progress::CompilerCrashPlan plan =
+            progress::PlanAfterCompilerCrash(make(Stage::FirstGameFrame, kTester, window.c_str()));
+        char label[96];
+        std::snprintf(label, sizeof(label), "compiler: %s turns off %s", window.c_str(), name);
+        Check(label, plan.crashed && plan.switchOff && std::string(plan.switchOff->name) == name &&
+                         !plan.overlaysOffOnce);
+    }
+    Check("compiler: only a whole window_ prefix", !progress::FindOverlayPipeline("windowsparks") &&
+                                                       !progress::FindOverlayPipeline("window_"));
+    for (const char* name : {"xr_blit", "xr_blit_debug", ""}) {
+        const progress::CompilerCrashPlan plan =
+            progress::PlanAfterCompilerCrash(make(Stage::FirstXrFrame, kTester, name));
+        char label[96];
+        std::snprintf(label, sizeof(label), "compiler: making \"%s\", no overlays for one start", name);
+        Check(label, plan.crashed && !plan.switchOff && plan.overlaysOffOnce);
+    }
+    const progress::CompilerCrashPlan none =
+        progress::PlanAfterCompilerCrash(make(Stage::FirstGameFrame, "0xC0000005 (access violation) at game.exe+0x10", "sparks"));
+    Check("compiler: another crash changes nothing", !none.crashed && !none.switchOff && !none.overlaysOffOnce);
+    Check("compiler: the blit is not an overlay", !progress::FindOverlayPipeline("xr_blit"));
+
+    // Safe mode: the mod leaves an overlay out by itself; for the rest the launcher offers it,
+    // also after the headset showed the game (the pipelines are made then now).
+    Check("compiler: no safe mode when an overlay is left out",
+          !progress::OfferSafeMode(make(Stage::FirstGameFrame, kTester, "highlight"), false));
+    Check("compiler: safe mode when it was the blit",
+          progress::OfferSafeMode(make(Stage::FirstXrFrame, kTester, "xr_blit"), false));
+    Check("compiler: safe mode when no pipeline was being made",
+          progress::OfferSafeMode(make(Stage::FirstGameFrame, kTester, nullptr), false));
+    Check("compiler: before the first frame, as before",
+          progress::OfferSafeMode(make(Stage::Session, kTester, "sparks"), false));
+    Check("compiler: not while the game runs",
+          !progress::OfferSafeMode(make(Stage::FirstGameFrame, kTester, nullptr), true));
+}
+
 void TestCrashFormat() {
     Check("crash: access violation is fatal", crash::IsFatalCode(0xC0000005u));
     Check("crash: stack overflow is fatal", crash::IsFatalCode(0xC00000FDu));
@@ -328,6 +407,7 @@ int main() {
     TestPreflight();
     TestProgress();
     TestSafeModeDecision();
+    TestCompilerCrash();
     TestCrashFormat();
     TestSystemInfo();
     TestNvidiaProfile();

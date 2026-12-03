@@ -5,9 +5,10 @@ development release: expect problems, and keep your saves backed up.
 
 ## What you need
 
-- **The Steam version of the game, version v1053.9.0623.1807.** Other versions are not
-  supported: the launcher says so on its Play page, and the mod stays off there, so the
-  game is played flat.
+- **The Steam version of the game, version v1053.9.1110.1020** (Steam's update of
+  2026-12-03: update the game in Steam first). Other versions are not supported: the
+  launcher says so on its Play page, and the mod stays off there, so the game is played
+  flat.
 - **A PC VR headset with Meta Quest Touch controllers** (Quest 2, 3, 3S or Pro), and the
   PC software it connects through: Virtual Desktop, Meta Quest Link or SteamVR. It was
   tested with Virtual Desktop.
@@ -49,6 +50,41 @@ back, and so does uninstalling.
 ## Play flat
 
 Choose **Flat** on the launcher's Play page. The mod then does nothing at all.
+
+## Troubleshooting
+
+### The game closes by itself a few seconds after it starts (NVIDIA)
+
+On some NVIDIA cards and drivers (seen with an RTX 5070 Ti and driver 617.42) the driver's
+shader compiler can crash while the mod gets its own drawing ready. The mod's log,
+`tsushimavr.log` in the game folder, then has a line with `CRASH` and `nvgpucomp64.dll`.
+
+The mod makes its drawing pipelines one at a time, a few seconds after the headset shows
+the game, and the log says which one it is making (`pipeline: making ...`). After a crash
+like this, the next start leaves that one out by itself, and writes a file for it in the
+game folder: `no_highlight_pipeline.txt` (the scabbard's highlight),
+`no_sparks_pipeline.txt` (the sparks of a block), `no_gadget_meshes_pipeline.txt` (the
+gourd, kunai and bombs worn on Jin) or `no_hud_pipeline.txt` (the HUD's panel in front of
+you). The game plays the same without them,
+without that effect. Delete the file to try again, for example after a driver update. You
+can also make these files yourself (empty text files) to leave an effect out.
+
+If the game still closes, try these in order, and start the game after each one:
+
+1. **Safe mode.** Open `TsushimaVR.exe` and press **Play**: after a crash like this it
+   offers safe mode. Choose **Yes**. The headset shows the game, and the mod's extras are off
+   for that one start; your settings come back the next time you open the launcher.
+2. **Close the programs that draw over games**: RivaTuner Statistics Server (it comes with
+   MSI Afterburner: right-click its icon by the clock and exit it), the Steam overlay (Steam,
+   **Settings**, **In Game**, turn off the Steam Overlay while in-game), and other overlays
+   (the NVIDIA app's overlay, Discord's). The launcher's **System** tab lists the ones it
+   finds running.
+3. **A different NVIDIA driver.** Install the newest one from NVIDIA, or, if the crashes
+   began with a driver update, the one before it. Choose a clean installation when the
+   installer offers one.
+
+Then send `tsushimavr.log`, `tsushimavr_crash.dmp` and `tsushimavr_progress.txt` from the
+game folder, and the launcher's report (**System** tab, **Copy report**).
 
 ## Uninstall
 

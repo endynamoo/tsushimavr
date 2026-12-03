@@ -51,6 +51,11 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
 // copy, so that recordings of the window have them, and the headset has them only once.
 void SetWindowSparks(bool on);
 
+// Any thread (the XR thread's MakePipelines, after the headset's own overlays). Until then
+// the window's sparks and meshes are not made: their pipelines would otherwise be compiled on
+// the game's thread before the headset's, or while one of those is made.
+void AllowWindowPainters();
+
 // XR thread. Returns the newest finished image for each eye (0 left, 1 right) and
 // holds those slots until the next call. A mono image fills both entries. A stereo
 // image is returned only with its partner from the same pair, so the eyes never

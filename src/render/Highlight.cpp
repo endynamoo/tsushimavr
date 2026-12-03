@@ -107,6 +107,8 @@ void Draw(ID3D12GraphicsCommandList* list, const glow::Glow& glow) {
     list->DrawInstanced(3, 1, 0, 0);
 }
 
+bool Ready() { return g_pso != nullptr; }
+
 void Stop() {
     if (g_pso) {
         g_pso->Release();

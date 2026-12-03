@@ -53,6 +53,7 @@ struct State {
 };
 
 std::atomic<bool> g_windowSparks{false};
+std::atomic<bool> g_windowPaintersAllowed{false};  // AllowWindowPainters
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
 State& GetState() {
@@ -234,15 +235,26 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
 // For this device and format. A new format is never used: the old pipeline could still be
 // in use, and recordings are the only reason for this.
 bool PreparePainter(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines (HeadTracking.cpp, MakePipelines)
+    }
     if (s.painterFormat == DXGI_FORMAT_UNKNOWN) {
         s.painterDevice = device;
         s.painterFormat = format;
+        // The same shaders as the headset's sparks, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("sparks")) {
+            s.painterReady = false;
+            return false;
+        }
         sparks::Error error;
         D3D12_DESCRIPTOR_HEAP_DESC heap{};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         heap.NumDescriptors = 1;
         const HRESULT hr = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
+        Log("pipeline: making window_sparks");
+        crash::BeginPipeline("window_sparks");
         s.painterReady = SUCCEEDED(hr) && s.painter.Initialize(device, format, &error);
+        crash::EndPipeline("window_sparks");
         if (s.painterReady) {
             Log("sparks: also in the window (format %d)", static_cast<int>(format));
         } else {
@@ -282,12 +294,23 @@ std::wstring ExeDirectory() {
 
 // The gadgets' meshes, for this format (once, as the sparks' painter).
 bool PrepareMeshes(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
     if (s.meshesFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
         s.meshesFormat = format;
+        // The same shaders as the headset's meshes, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("gadget_meshes")) {
+            s.meshesReady = false;
+            return false;
+        }
         gadgetmesh::Error error;
         int fromGame = 0;
+        Log("pipeline: making window_gadget_meshes");
+        crash::BeginPipeline("window_gadget_meshes");
         s.meshesReady = s.meshes.Initialize(device, format, &error, ExeDirectory().c_str(),
                                             &fromGame);
+        crash::EndPipeline("window_gadget_meshes");
         if (s.meshesReady) {
             Log("gadget meshes: also in the window (format %d; %d of the game's own)",
                 static_cast<int>(format), fromGame);
@@ -320,6 +343,12 @@ bool WindowSparks(State& s, ID3D12Device* device, const D3D12_RESOURCE_DESC& sou
 void SetWindowSparks(bool on) {
     if (g_windowSparks.exchange(on) != on) {
         Log("sparks: in the window, for recordings: %s", on ? "ON" : "off");
+    }
+}
+
+void AllowWindowPainters() {
+    if (!g_windowPaintersAllowed.exchange(true, std::memory_order_acq_rel)) {
+        Log("pipeline: the window's sparks and meshes may be made now (window_sparks.txt)");
     }
 }
 

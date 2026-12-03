@@ -672,9 +672,16 @@ void ShowStatus() {
     }
     bool found = false;
     const progress::Progress last = LastStart(game, &found);
-    if (found && progress::OfferSafeMode(last, running)) {
-        line(L"!", L"The last start stopped before the headset showed anything. Play offers safe mode; "
-                   L"the System tab can copy a report.");
+    const progress::OverlayPipeline* left = progress::FindOverlayPipeline(last.pipeline);
+    if (found && !running && progress::DriverCompilerCrash(last) && left) {
+        line(L"!", L"The last start crashed in the NVIDIA driver's shader compiler while the mod made its " +
+                       Wide(left->name) + L" pipeline. The mod leaves it out from now on (" + left->offFile +
+                       L" in the game folder; delete it to try again). See TsushimaVR-INSTALL.md, Troubleshooting.");
+    } else if (found && progress::OfferSafeMode(last, running)) {
+        line(L"!", std::wstring(progress::DriverCompilerCrash(last)
+                                    ? L"The last start crashed in the NVIDIA driver's shader compiler. "
+                                    : L"The last start stopped before the headset showed anything. ") +
+                       L"Play offers safe mode; the System tab can copy a report.");
     }
     SetWindowTextW(g_status, text.c_str());
 }
@@ -743,6 +750,7 @@ std::wstring SystemSummary() {
              L"\"" + (last.exited ? L", closed normally" : L", did not close normally") +
              (last.safeMode ? L", in safe mode" : L""));
         if (!last.crash.empty()) line(L"Last crash: " + Wide(last.crash));
+        if (!last.pipeline.empty()) line(L"The mod was making its pipeline: " + Wide(last.pipeline));
     } else {
         line(L"Last start: no record");
     }
@@ -1385,8 +1393,9 @@ void Play() {
     bool found = false;
     const progress::Progress last = LastStart(g_state.game, &found);
     if (found && !Checked(g_modeFlat) && progress::OfferSafeMode(last, false)) {
-        std::wstring text =
-            L"The last start stopped before the headset showed anything";
+        std::wstring text = progress::StartFailed(last, false)
+                                ? L"The last start stopped before the headset showed anything"
+                                : L"The last start crashed in the NVIDIA driver's shader compiler";
         text += last.crash.empty() ? L"." : L":\n" + Wide(last.crash);
         text += L"\n\nStart in safe mode? The mod's extras (combat, hands, bow, gadgets, room scale, "
                 L"stereo, sparks) are off for this start; the view in the headset stays. Your settings "

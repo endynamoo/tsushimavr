@@ -9,7 +9,8 @@
 //   heap corruption); the rest of the first-chance exceptions are left alone, as the game
 //   and the mod read memory under __try.
 // - tsushimavr_progress.txt says how far this start got (core/LaunchProgress.h), for the
-//   launcher's safe mode.
+//   launcher's safe mode, and which of the mod's pipelines was being made. After a crash in
+//   the driver's shader compiler (nvgpucomp64.dll), the next start leaves that pipeline out.
 // - A lost D3D12 device is logged with its reason, and D3D12's breadcrumbs (DRED) when they
 //   were turned on before the device was made.
 
@@ -41,6 +42,21 @@ void MarkExited();
 
 // safe_mode.txt was there when the game started.
 bool SafeMode();
+
+// The mod's pipelines (render/ShaderSet.h), for a crash in the driver's shader compiler:
+// BeginPipeline names the one being made in the progress file (pipeline=), and EndPipeline
+// takes the name out again if it is still that one (and nothing crashed). The caller keeps
+// the name there for 2 s after the pipeline is made, as a driver may compile on a thread of
+// its own (HeadTracking.cpp).
+void BeginPipeline(const char* name);
+void EndPipeline(const char* name);
+
+// Whether the mod may make the pipeline `name`. The blit ("xr_blit") always; an overlay
+// (progress::kOverlayPipelines: highlight, sparks, panel, gadget_meshes, hud, and the window's
+// copies as window_<name>) not in safe mode, not while its
+// no_<name>_pipeline.txt is in the game folder, and not at the start after one that crashed
+// in the driver's compiler while the mod made none of them. Logs why not.
+bool PipelineAllowed(const char* name);
 
 // Whether D3D12's breadcrumbs should be on for this start (dred.txt, safe mode, or the
 // last start failed before the first frame).

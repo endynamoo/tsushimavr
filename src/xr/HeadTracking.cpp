@@ -316,7 +316,8 @@ void RotateVector(const float q[4], const float v[3], float out[3]) {
 }
 
 ID3D12RootSignature* g_rootSignature = nullptr;
-ID3D12PipelineState* g_blitPso = nullptr;
+ID3D12PipelineState* g_blitPso = nullptr;       // shaders/xr_blit.hlsl
+ID3D12PipelineState* g_blitDebugPso = nullptr;  // xr_blit_debug.hlsl, with debug_overlay.txt
 ID3D12DescriptorHeap* g_srvHeap = nullptr;
 UINT g_srvSize = 0;
 
@@ -1796,8 +1797,10 @@ void PollActions(XrTime time) {
     }
 }
 
-bool CreateBlitPipeline() {
-    // The shaders: shaders/xr_blit.hlsl (render/ShaderSet.h).
+// The blit's root signature and SRV heap, while the session is set up. No shaders: the
+// pipeline is made later (CreateBlitPso, MakePipelines).
+bool CreateBlitRoot() {
+    // The shaders: shaders/xr_blit.hlsl and xr_blit_debug.hlsl (render/ShaderSet.h).
 
     HRESULT hr = S_OK;
 
@@ -1858,6 +1861,29 @@ bool CreateBlitPipeline() {
     }
     signature->Release();
 
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    heapDesc.NumDescriptors = capture::kSlots;
+    heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_srvHeap)))) {
+        Log("xr: SRV heap creation failed");
+        return false;
+    }
+    g_srvSize = g_device->GetDescriptorHandleIncrementSize(
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    Log("xr: blit root signature and SRV heap ready (RTV format=%d); its pipeline is made "
+        "after the headset's first frames",
+        static_cast<int>(g_swapchainFormat));
+    return true;
+}
+
+// The blit's pipeline with the shaders `name`: xr_blit (the game's image, for play) or
+// xr_blit_debug (with the debug lines, debug_overlay.txt). Both use g_rootSignature. Made by
+// MakePipelines, after the headset's first frames.
+bool CreateBlitPso(const char* name, ID3D12PipelineState** out) {
+    if (!g_rootSignature) {
+        return false;
+    }
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = g_rootSignature;
     pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
@@ -1871,24 +1897,14 @@ bool CreateBlitPipeline() {
     pso.SampleDesc = {1, 0};
     pso.NodeMask = 0;
     shaders::Kind kind = shaders::Kind::Dxil;
-    hr = shaders::CreatePipeline(g_device, pso, "xr_blit", &g_blitPso, &kind);
+    const HRESULT hr = shaders::CreatePipeline(g_device, pso, name, out, &kind);
     if (FAILED(hr)) {
-        Log("xr: blit PSO creation failed (0x%08X)", static_cast<unsigned>(hr));
+        Log("xr: %s PSO creation failed (0x%08X)", name, static_cast<unsigned>(hr));
         return false;
     }
-
-    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
-    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heapDesc.NumDescriptors = capture::kSlots;
-    heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-    if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_srvHeap)))) {
-        Log("xr: SRV heap creation failed");
-        return false;
-    }
-    g_srvSize = g_device->GetDescriptorHandleIncrementSize(
-        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    Log("xr: blit pipeline ready (RTV format=%d, shaders %s%s)", static_cast<int>(g_swapchainFormat),
-        shaders::KindName(kind), shaders::PreferDxbc() ? ", dxbc_shaders.txt" : "");
+    Log("xr: %s pipeline ready (RTV format=%d, shaders %s%s)", name,
+        static_cast<int>(g_swapchainFormat), shaders::KindName(kind),
+        shaders::PreferDxbc() ? ", dxbc_shaders.txt" : "");
     return true;
 }
 
@@ -2111,8 +2127,233 @@ bool TrainingMode() {
     return mode;
 }
 
+// --- The mod's pipelines, one at a time ----------------------------------------------------
+//
+// None is made while the OpenXR session is set up: that is where a tester's NVIDIA driver
+// (617.42, RTX 5070 Ti) crashed in its shader compiler three times (2026-12-03), and where
+// the driver, the runtime and overlay programs make theirs. On the XR thread instead:
+// - the blit, the only one that is needed, after the headset's first 3 frames;
+// - then the overlays, one by one: the scabbard's highlight 3 s after the game's image first
+//   reached the headset, the sparks 3 s later, the torso gadgets' meshes 3 s after that, and
+//   the HUD's panel (hud.txt) last. Each can be left out (crash::PipelineAllowed: safe mode,
+//   no_highlight_pipeline.txt, no_sparks_pipeline.txt, no_gadget_meshes_pipeline.txt,
+//   no_hud_pipeline.txt);
+// - the debug blit when debug_overlay.txt is first there, and the panel when it is first
+//   drawn (it is not, now);
+// - the window's copies of the sparks and the meshes (window_sparks.txt, for recordings)
+//   only after all of the headset's, on the game's thread (render/FrameCapture.cpp).
+// Each is logged as it starts and ends, and named in tsushimavr_progress.txt while it is made
+// and for 2 s after (a driver may compile on a thread of its own), so that a crash in the
+// driver's compiler says which it was; the next start leaves that one out.
+constexpr int kBlitAfterFrames = 3;
+constexpr uint64_t kOverlaysAfterMs = 3000;  // after the game's image first reached the headset
+constexpr uint64_t kOverlaysApartMs = 3000;
+constexpr uint64_t kNamedForMs = 2000;
+
+struct PipelineMaker {
+    int frames = 0;
+    bool blitTried = false;
+    bool debugTried = false;
+    int nextOverlay = 0;  // into kOverlays; its size when all were tried
+    uint64_t gameShownAt = 0;
+    uint64_t lastMadeAt = 0;
+    const char* named = nullptr;  // in the progress file until namedUntil
+    uint64_t namedUntil = 0;
+};
+PipelineMaker g_maker;  // XR thread only
+
+template <typename Make>
+bool MakeNamed(const char* name, Make&& make) {
+    if (g_maker.named) {
+        crash::EndPipeline(g_maker.named);
+    }
+    const uint64_t start = GetTickCount64();
+    Log("pipeline: making %s", name);
+    crash::BeginPipeline(name);
+    const bool made = make();
+    const uint64_t end = GetTickCount64();
+    Log("pipeline: %s %s (%llu ms)", name, made ? "made" : "NOT made",
+        static_cast<unsigned long long>(end - start));
+    g_maker.named = name;
+    g_maker.namedUntil = end + kNamedForMs;
+    g_maker.lastMadeAt = end;
+    return made;
+}
+
+bool MakeHighlight() {
+    highlight::Error error;  // the scabbard's: without it, nothing else changes
+    if (highlight::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("highlight: ready (format %d)", static_cast<int>(g_swapchainFormat));
+        return true;
+    }
+    Log("highlight: NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
+bool MakeSparks() {
+    sparks::Error error;  // the same: only the sparks of a block need it
+    if (sparks::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("sparks: ready");
+        return true;
+    }
+    Log("sparks: NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
+bool MakeGadgetMeshes() {
+    gadgetmesh::Error error;  // the torso gadgets' meshes (torso_gadgets.txt)
+    int fromGame = 0;
+    if (gadgetmesh::Initialize(g_device, g_swapchainFormat, &error, g_exeDir.c_str(),
+                               &fromGame)) {
+        Log("gadget meshes: ready (a gourd, a kunai, a sticky and a smoke bomb); %d of them the "
+            "game's own models (assets/gadget_models.bin, tools/gadget_models.py)",
+            fromGame);
+        return true;
+    }
+    Log("gadget meshes: NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
+bool CreateHudLayer();  // the HUD in VR, below
+
+// The HUD's panel has a swapchain of its own besides its pipeline (xr/HudLayer.cpp). OpenXR
+// lets a session make a swapchain at any time, so it waits here with the other overlays
+// instead of being made while the session is set up. It is drawn only while hud.txt is there.
+bool MakeHud() { return CreateHudLayer(); }
+
+// The overlays in the order they are made, with the names that crash::PipelineAllowed and
+// the progress file use (core/LaunchProgress.h, kOverlayPipelines).
+struct Overlay {
+    const char* name;
+    bool (*make)();
+};
+constexpr Overlay kOverlays[] = {
+    {"highlight", MakeHighlight},
+    {"sparks", MakeSparks},
+    {"gadget_meshes", MakeGadgetMeshes},
+    {"hud", MakeHud},
+};
+constexpr int kOverlayCount = static_cast<int>(sizeof(kOverlays) / sizeof(kOverlays[0]));
+
+// Once a frame, on the XR thread, before anything is drawn. Makes one pipeline at most.
+void MakePipelines() {
+    if (!g_device || g_swapchainFormat == DXGI_FORMAT_UNKNOWN) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (g_maker.named && now >= g_maker.namedUntil) {
+        crash::EndPipeline(g_maker.named);
+        g_maker.named = nullptr;
+    }
+    if (!g_maker.blitTried) {
+        if (++g_maker.frames > kBlitAfterFrames) {
+            g_maker.blitTried = true;
+            MakeNamed("xr_blit", [] { return CreateBlitPso("xr_blit", &g_blitPso); });
+        }
+        return;
+    }
+    if (!g_blitPso) {
+        return;
+    }
+    if (!g_maker.debugTried && DebugOverlay()) {
+        g_maker.debugTried = true;
+        MakeNamed("xr_blit_debug", [] { return CreateBlitPso("xr_blit_debug", &g_blitDebugPso); });
+        return;
+    }
+    if (g_maker.gameShownAt == 0 && g_frames[1].slot >= 0) {
+        g_maker.gameShownAt = now;
+    }
+    if (g_maker.nextOverlay >= kOverlayCount) {
+        // The window's copies (window_sparks.txt) wait for all of the headset's, and for the
+        // last one's 2 s in the progress file, so that two are never made at once.
+        if (!g_maker.named) {
+            capture::AllowWindowPainters();
+        }
+        return;
+    }
+    if (g_maker.gameShownAt == 0 || now - g_maker.gameShownAt < kOverlaysAfterMs ||
+        now - g_maker.lastMadeAt < kOverlaysApartMs) {
+        return;
+    }
+    while (g_maker.nextOverlay < kOverlayCount) {
+        const Overlay& overlay = kOverlays[g_maker.nextOverlay++];
+        if (crash::PipelineAllowed(overlay.name)) {  // or it says why not, and the next is tried
+            MakeNamed(overlay.name, overlay.make);
+            return;
+        }
+    }
+}
+
+// The scabbard's highlight as the headset was given it, for one log line a second while it
+// is there. On the 2026-12-03 NVIDIA build the owner saw no highlight while the log said
+// "highlight: ON", and its shaders draw the same as before on WARP and on his GPU
+// (tests/highlight_selftest.cpp): this line says whether the line reached the headset at
+// all, how strong, and where in the image.
+struct HighlightSeen {
+    int images = 0;          // headset images that had it
+    float strongest = 0.0f;  // its strength there (the fade, 0..1)
+    float mouth[2] = {};     // the first shown point, in the image (x: -aspect..aspect, y: -1..1)
+    int points = 0;          // of its 9, shown
+    bool pipeline = false;   // the pipeline was there to draw it
+    uint64_t since = 0;
+};
+HighlightSeen g_highlightSeen;  // XR thread only
+
+void NoteHighlight(const glow::Glow& glow) {
+    if (!(glow.strength > 0.0f)) {
+        return;
+    }
+    HighlightSeen& seen = g_highlightSeen;
+    ++seen.images;
+    seen.pipeline = highlight::Ready();
+    if (glow.strength >= seen.strongest) {
+        seen.strongest = glow.strength;
+        seen.points = 0;
+        for (int i = glow::kPoints - 1; i >= 0; --i) {
+            if (glow.point[i][3] > 0.0f) {
+                ++seen.points;
+                seen.mouth[0] = glow.point[i][0];
+                seen.mouth[1] = glow.point[i][1];
+            }
+        }
+    }
+}
+
+void LogHighlight() {
+    HighlightSeen& seen = g_highlightSeen;
+    const uint64_t now = GetTickCount64();
+    if (seen.since == 0) {
+        seen.since = now;
+    }
+    if (now - seen.since < 1000) {
+        return;
+    }
+    if (seen.images > 0) {
+        Log("highlight: in %d headset images in the last second%s, up to strength %.2f, %d of "
+            "9 points shown, the mouth at (%.2f, %.2f) of the image",
+            seen.images, seen.pipeline ? "" : " (NO pipeline to draw it)", seen.strongest,
+            seen.points, seen.mouth[0], seen.mouth[1]);
+    }
+    seen = HighlightSeen();
+    seen.since = now;
+}
+
 void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
                  D3D12_GPU_DESCRIPTOR_HANDLE srv) {
+    // Made the first time it is drawn (MakePipelines).
+    static bool tried = false;
+    if (!g_panelPso && !tried) {
+        tried = true;
+        if (crash::PipelineAllowed("panel")) {
+            MakeNamed("panel", [] { return CreatePanelPipeline(); });
+        }
+    }
+    if (!g_panelPso) {
+        return;
+    }
     constexpr float kNear = 0.05f;
     constexpr float kFar = 100.0f;
     using namespace DirectX;
@@ -2558,47 +2799,16 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     capture::Submit(backbuffer, probe::PresentQueue(), view, probe::FrameIndex());
 }
 
-// What the mod draws over the game in the headset, besides the game itself. Left out in
-// safe mode.
-void CreateOverlayPipelines() {
-    CreatePanelPipeline();
-    highlight::Error highlightError;  // the scabbard's: without it, nothing else changes
-    if (highlight::Initialize(g_device, g_swapchainFormat, &highlightError)) {
-        Log("highlight: ready (format %d)", static_cast<int>(g_swapchainFormat));
-    } else {
-        Log("highlight: NOT available, %s failed (0x%08X)", highlightError.step,
-            static_cast<unsigned>(highlightError.result));
-    }
-    sparks::Error sparksError;  // the same: only the sparks of a block need it
-    if (sparks::Initialize(g_device, g_swapchainFormat, &sparksError)) {
-        Log("sparks: ready");
-    } else {
-        Log("sparks: NOT available, %s failed (0x%08X)", sparksError.step,
-            static_cast<unsigned>(sparksError.result));
-    }
-    gadgetmesh::Error meshError;  // the torso gadgets' meshes (torso_gadgets.txt)
-    int fromGame = 0;
-    if (gadgetmesh::Initialize(g_device, g_swapchainFormat, &meshError, g_exeDir.c_str(),
-                               &fromGame)) {
-        Log("gadget meshes: ready (a gourd, a kunai, a sticky and a smoke bomb); %d of them the "
-            "game's own models (assets/gadget_models.bin, tools/gadget_models.py)",
-            fromGame);
-    } else {
-        Log("gadget meshes: NOT available, %s failed (0x%08X)", meshError.step,
-            static_cast<unsigned>(meshError.result));
-    }
-}
-
 // --- The HUD in VR (hud.txt; src/xr/HudLayer.cpp, HudLayout.h) ---------------------------
 // The edges of the game's image, where its HUD is, on a quad of their own in front of the
 // player, which lazily follows the head. The game image itself is shown as before.
 
-void CreateHudLayer() {
+bool CreateHudLayer() {
     if (crash::SafeMode()) {
-        return;
+        return false;
     }
-    hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
-                     g_swapchainHeight, g_exeDir);
+    return hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
+                            g_swapchainHeight, g_exeDir);
 }
 
 // While the headset's frame is recorded: the right (or only) image's edges.
@@ -2671,12 +2881,10 @@ bool CreateSwapchain() {
         }
     }
     g_swapchainFormat = static_cast<DXGI_FORMAT>(chosen);
-    CreateBlitPipeline();
-    if (crash::SafeMode()) {
-        Log("xr: safe mode: no panel, highlight or sparks pipelines");
-    } else {
-        CreateOverlayPipelines();
-    }
+    // No pipelines here: they are made one at a time after the headset's first frames
+    // (MakePipelines). In safe mode only the blit.
+    CreateBlitRoot();
+    Log("xr: creating the swapchains (%ux%u)", g_swapchainWidth, g_swapchainHeight);
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     createInfo.usageFlags =
@@ -2779,7 +2987,7 @@ bool CreateSwapchain() {
             g_readback[eye] = nullptr;
         }
     }
-    CreateHudLayer();  // the HUD in VR
+    // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
     return true;
 }
 
@@ -2942,6 +3150,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         !g_list) {
         return false;
     }
+    MakePipelines();  // before the images are taken: it may take a while
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -2998,6 +3207,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_list->RSSetScissorRects(1, &scissor);
 
     const bool haveGame = g_frames[1].slot >= 0 && g_blitPso && g_srvHeap;
+    // The debug lines have a blit of their own (debug_overlay.txt, made when first asked for).
+    ID3D12PipelineState* const blit = DebugOverlay() && g_blitDebugPso ? g_blitDebugPso : g_blitPso;
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
     for (uint32_t eye = 0; eye < 2; ++eye) {
@@ -3035,7 +3246,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
-            g_list->SetPipelineState(g_blitPso);
+            g_list->SetPipelineState(blit);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(views[stereo ? eye : 1], false);
             g_list->DrawInstanced(3, 1, 0, 0);
@@ -3051,11 +3262,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
-            g_list->SetPipelineState(g_blitPso);
+            g_list->SetPipelineState(blit);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(overlayView, false);
             g_list->DrawInstanced(3, 1, 0, 0);
-            if (DebugOverlay()) {
+            if (blit == g_blitDebugPso) {
             float lowerBody[16]{};
             FillBody(overlayView, lowerBody, 1);
             g_list->SetGraphicsRoot32BitConstants(2, 16, lowerBody, 0);
@@ -3100,6 +3311,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // Last, over everything. It belongs to the image that is shown in this eye.
             const capture::RenderedView& shown = g_frames[stereo ? eye : 1].view;
             if (shown.vr) {
+                NoteHighlight(shown.scabbard);
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
                 highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
@@ -3115,6 +3327,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     }
 
     RecordHud(haveGame);  // the HUD in VR
+    LogHighlight();
 
     const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
     if (capture) {

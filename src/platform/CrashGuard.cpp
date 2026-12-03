@@ -28,6 +28,7 @@ progress::Progress g_previous;
 progress::Progress g_progress;
 std::mutex g_progressMutex;
 bool g_safeMode = false;
+bool g_overlaysOffOnce = false;  // after a crash in the driver's compiler (Install)
 bool g_wantDred = false;
 bool g_dredOn = false;
 MiniDumpWriteDumpFn g_writeDump = nullptr;
@@ -260,6 +261,60 @@ void Owner(void* address, char* out, size_t size) {
     Locate(reinterpret_cast<uint64_t>(address), out, size);
 }
 
+std::string Narrow(const wchar_t* text) {
+    std::string out;  // the mod's file names are ASCII
+    for (; text && *text; ++text) out += static_cast<char>(*text);
+    return out;
+}
+
+// A new file with this text; an existing one is kept as it is. True if it is there.
+bool WriteNew(const std::wstring& path, const std::string& text) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return GetLastError() == ERROR_FILE_EXISTS;
+    }
+    DWORD written = 0;
+    const BOOL ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    CloseHandle(file);
+    return ok && written == text.size();
+}
+
+// The last start crashed in the driver's shader compiler: leave out the overlay pipeline it
+// was making, from now on, or else all of them for this start (core/LaunchProgress.h).
+void PlanAfterCompilerCrash(const std::wstring& dir, const char* now) {
+    const progress::CompilerCrashPlan plan = progress::PlanAfterCompilerCrash(g_previous);
+    if (!plan.crashed) {
+        return;
+    }
+    if (plan.switchOff) {
+        const std::string file = Narrow(plan.switchOff->offFile);
+        const std::string note =
+            std::string("# Written by TsushimaVR on ") + now +
+            ": the last start crashed in the NVIDIA driver's shader compiler\n# (" +
+            g_previous.crash + ")\n# while the mod made its " + plan.switchOff->name +
+            " pipeline. While this file is here, the mod does not make it.\n"
+            "# Delete this file to try it again, for example after a driver update.\n";
+        if (WriteNew(dir + plan.switchOff->offFile, note)) {
+            Log("launch: the last start crashed in the NVIDIA driver's shader compiler "
+                "(nvgpucomp64.dll) while the mod made its %s pipeline. The mod leaves it out "
+                "from now on: %s is in the game folder (delete it to try again)",
+                plan.switchOff->name, file.c_str());
+            return;
+        }
+        Log("launch: %s could not be written (error %lu)", file.c_str(), GetLastError());
+    }
+    g_overlaysOffOnce = true;
+    Log("launch: the last start crashed in the NVIDIA driver's shader compiler (nvgpucomp64.dll) "
+        "while the mod made %s%s%s. This start makes none of the mod's overlay pipelines "
+        "(highlight, sparks, gadget meshes, HUD, panel), only the blit that shows the game. If "
+        "it crashes the "
+        "same way again, the shaders were not the mod's overlays: see TsushimaVR-INSTALL.md, "
+        "Troubleshooting",
+        g_previous.pipeline.empty() ? "none of its pipelines" : "its ",
+        g_previous.pipeline.c_str(), g_previous.pipeline.empty() ? "" : " pipeline");
+}
+
 }  // namespace
 
 void Install(const std::wstring& dir) {
@@ -267,10 +322,12 @@ void Install(const std::wstring& dir) {
     bool found = false;
     g_previous = progress::Parse(ReadText(dir + progress::kProgressFile), &found);
     if (found) {
-        Log("launch: the last start reached \"%s\"%s%s%s%s", progress::StageName(g_previous.stage),
+        Log("launch: the last start reached \"%s\"%s%s%s%s%s%s", progress::StageName(g_previous.stage),
             g_previous.exited ? ", closed normally" : ", did NOT close normally",
             g_previous.crashed ? ", crashed: " : "", g_previous.crash.c_str(),
-            g_previous.safeMode ? " (safe mode)" : "");
+            g_previous.safeMode ? " (safe mode)" : "",
+            g_previous.pipeline.empty() ? "" : ", making the pipeline ",
+            g_previous.pipeline.c_str());
     }
     g_safeMode = Exists(dir + progress::kSafeModeFile);
     g_wantDred = g_safeMode || Exists(dir + progress::kDredFile) || progress::WantDred(g_previous);
@@ -281,6 +338,7 @@ void Install(const std::wstring& dir) {
 
     char now[32];
     LocalTime(now, sizeof(now));
+    PlanAfterCompilerCrash(dir, now);
     {
         std::lock_guard lock(g_progressMutex);
         g_progress = progress::Progress{};
@@ -338,6 +396,43 @@ void MarkExited() {
 
 bool SafeMode() {
     return g_safeMode;
+}
+
+void BeginPipeline(const char* name) {
+    std::lock_guard lock(g_progressMutex);
+    if (g_progress.crashed) {
+        return;  // the crash's record stays as it is
+    }
+    g_progress.pipeline = name ? name : "";
+    WriteProgressUnlocked();
+}
+
+void EndPipeline(const char* name) {
+    std::lock_guard lock(g_progressMutex);
+    if (g_progress.crashed || !name || g_progress.pipeline != name) {
+        return;
+    }
+    g_progress.pipeline.clear();
+    WriteProgressUnlocked();
+}
+
+bool PipelineAllowed(const char* name) {
+    const progress::OverlayPipeline* overlay = progress::FindOverlayPipeline(name ? name : "");
+    if (!overlay) {
+        return true;  // the blit, and the debug ones
+    }
+    std::string why;
+    if (g_safeMode) {
+        why = "safe mode";
+    } else if (g_overlaysOffOnce) {
+        why = "for this start, after a crash in the driver's shader compiler";
+    } else if (Exists(g_dir + overlay->offFile)) {
+        why = Narrow(overlay->offFile) + " is in the game folder";
+    } else {
+        return true;
+    }
+    Log("pipeline: %s is not made (%s)", overlay->name, why.c_str());
+    return false;
 }
 
 bool WantDred() {

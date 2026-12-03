@@ -70,8 +70,10 @@ target_include_directories(tsushimavr PRIVATE
 # --- The mod's shaders --------------------------------------------------------------------
 # shaders/*.hlsl are built here to DXIL (shader model 6.0) with the Windows SDK's dxc, the way
 # the game's own shaders reach the drivers, and kept as HLSL for a DXBC compile at run time
-# (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC.
-set(TSV_SHADERS xr_blit xr_panel highlight sparks gadget_mesh)
+# (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
+# and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
+# discard), and the debug lines have a blit of their own (xr_blit_debug).
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -642,6 +644,35 @@ set_target_properties(infinite_arrows_selftest PROPERTIES
 add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp src/render/ShaderSet.cpp)
 target_include_directories(highlight_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(highlight_selftest tsv_shaders)
+# The highlight's earlier form (tests/shaders/highlight_loop.hlsl), only for this test: the
+# straight form the mod draws with has to draw the same pixels, as DXIL and as DXBC.
+set(TSV_LOOP_SOURCE "${CMAKE_SOURCE_DIR}/tests/shaders/highlight_loop.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TSV_LOOP_SOURCE}")
+file(READ "${TSV_LOOP_SOURCE}" TSV_LOOP_TEXT)
+file(WRITE "${TSV_SHADER_GEN}/highlight_loop_hlsl.h"
+     "static const char kHlsl_highlight_loop[] = R\"tsvhlsl(${TSV_LOOP_TEXT})tsvhlsl\";\n")
+if(TSV_DXC)
+    set(TSV_LOOP_OUTPUTS "")
+    foreach(stage vs ps)
+        if(stage STREQUAL "vs")
+            set(entry VSMain)
+        else()
+            set(entry PSMain)
+        endif()
+        set(out "${TSV_SHADER_GEN}/highlight_loop_${stage}.h")
+        add_custom_command(OUTPUT "${out}"
+            COMMAND "${TSV_DXC}" -nologo -T ${stage}_6_0 -E ${entry} -O3
+                    -Vn kDxil_highlight_loop_${stage} -Fh "${out}" "${TSV_LOOP_SOURCE}"
+            DEPENDS "${TSV_LOOP_SOURCE}"
+            COMMENT "dxc highlight_loop ${stage}_6_0 (highlight_selftest)"
+            VERBATIM)
+        list(APPEND TSV_LOOP_OUTPUTS "${out}")
+    endforeach()
+    add_custom_target(tsv_test_shaders DEPENDS ${TSV_LOOP_OUTPUTS})
+    add_dependencies(highlight_selftest tsv_test_shaders)
+    set_source_files_properties(tests/highlight_selftest.cpp PROPERTIES OBJECT_DEPENDS "${TSV_LOOP_OUTPUTS}")
+    target_compile_definitions(highlight_selftest PRIVATE TSV_LOOP_DXIL=1)
+endif()
 target_compile_definitions(highlight_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
 target_compile_options(highlight_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(highlight_selftest PRIVATE d3d12 d3dcompiler dxgi)
