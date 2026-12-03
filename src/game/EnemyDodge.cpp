@@ -188,6 +188,11 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind) {
     }
     int reaction = TestDodge(holder, jin, kind);
     const bool game = reaction >= 0;
+    // Bout 77: the reaction player fails for an idle enemy (state -1, waiting); it plays
+    // from his combat states (0, 1, 5 seen). So only those are forced.
+    if (!game && state < 0) {
+        return false;
+    }
     if (!game) {
         if (Roll() >= g_chance.load()) {
             return false;
