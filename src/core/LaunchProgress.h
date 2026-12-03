@@ -29,9 +29,10 @@ enum class Stage : int {
     Started,         // the mod is loaded
     Flat,            // the mod is off (flat_mode.txt, or not the supported build)
     Device,          // the game made its D3D12 device
+    Headset,         // OpenXR found the headset (it may come before Device)
     Session,         // the OpenXR session runs
     FirstXrFrame,    // the first frame was given to the headset
-    FirstGameFrame,  // the game's own picture reached the headset
+    FirstGameFrame,  // a frame of the game went to the headset's copy
 };
 
 inline const char* StageName(Stage stage) {
@@ -39,6 +40,7 @@ inline const char* StageName(Stage stage) {
         case Stage::Started: return "started";
         case Stage::Flat: return "flat";
         case Stage::Device: return "device";
+        case Stage::Headset: return "headset";
         case Stage::Session: return "session";
         case Stage::FirstXrFrame: return "first_xr_frame";
         case Stage::FirstGameFrame: return "first_game_frame";
@@ -115,15 +117,18 @@ inline Progress Parse(const std::string& text, bool* found = nullptr) {
     return p;
 }
 
-// Whether the last start failed before the headset showed anything: it crashed, or it ended
-// without closing normally, before the first frame. A start that is still running (the game
-// is open), a flat start, and one that only waited for a headset and was closed normally
-// did not fail.
+// Whether the last start failed before the headset showed anything:
+// - the crash handler ran (or the GPU device was lost) before the first frame, or
+// - OpenXR had found the headset, and the game ended without a first frame.
+// "Closed normally" is rarely known: the game ends its process without unloading the mod
+// (no log has "probe: shutdown"). So a start that only waited for a headset that was not
+// there does not count, nor one still running, a flat one, or one that reached the headset.
 inline bool StartFailed(const Progress& p, bool gameRunning) {
     if (gameRunning) return false;
     if (p.stage == Stage::None || p.stage == Stage::Flat) return false;
     if (p.stage >= Stage::FirstXrFrame) return false;
-    return p.crashed || !p.exited;
+    if (p.crashed) return true;
+    return p.stage >= Stage::Headset && !p.exited;
 }
 
 // Whether the launcher should offer safe mode on the next Play.

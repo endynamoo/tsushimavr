@@ -3081,6 +3081,7 @@ bool TryCreateSession() {
     if (!Check(xrGetSystem(g_instance, &systemInfo, &g_system), "xrGetSystem")) {
         return false;
     }
+    crash::Mark(progress::Stage::Headset);
 
     ID3D12Device* device = nullptr;
     ID3D12CommandQueue* queue = nullptr;

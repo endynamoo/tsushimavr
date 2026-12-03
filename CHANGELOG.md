@@ -6,6 +6,28 @@ has releases.
 
 ## [Unreleased]
 
+### NVIDIA crash at launch (first alpha report)
+
+- **OpenXR and the mod's draws get a DIRECT queue.** The mod took the first queue the game
+  made, of any type, and gave it to OpenXR and its own DIRECT command lists. On AMD that
+  queue is DIRECT; with NVIDIA Streamline (DLSS, Reflex) or async compute, a COMPUTE or COPY
+  queue can come first, which crashes or loses the device. Now the swapchain's present
+  queue (or the first DIRECT one) and that queue's own device are used; a Streamline proxy
+  queue is swapped for the native one.
+- The headset preview copy uses a 256-byte aligned row pitch; the world-space panel's PSO no
+  longer fails (`0x80070057`: its pixel shader read a register the root signature gave only
+  to the vertex shader).
+- **Crash handler**: a crash is logged with its code, module+offset, registers and stack,
+  and `tsushimavr_crash.dmp` (a small minidump) is written; a lost GPU device is logged with
+  its reason and, after a failed start, D3D12's breadcrumbs (DRED; `dred.txt` forces them).
+- **Launch progress and safe mode**: `tsushimavr_progress.txt` says how far a start got. If
+  the last one never showed the headset a frame, Play offers safe mode: the extras are set
+  aside for one start (`safe_mode.txt`), and come back when the launcher opens again.
+- **Launcher System tab**: GPU, driver (NVIDIA's own number too), VRAM, Windows, the OpenXR
+  runtime, programs that clash (RivaTuner, MSI Afterburner and other overlays; Play warns),
+  other D3D hooks in the game folder, and **Copy report** (a zip on the desktop for Discord).
+- On NVIDIA, the VR graphics settings also turn Reflex off (frame generation was already).
+
 ### After bout 32
 
 - **The horse call only at the mouth, and never with a grip held**: the hand must be within
