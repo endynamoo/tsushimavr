@@ -918,8 +918,9 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
 }
 
 // Gadgets taken from places on Jin's body with the grips (TorsoGadgets.h,
-// torso_gadgets.txt): the gourd drunk at the mouth presses the game's heal, a kunai thrown
-// presses RB. After the sword and the bow, which come first. `grips` are the player's own.
+// torso_gadgets.txt): the gourd held in LG at the mouth makes RT the game's heal, a kunai
+// thrown presses RB. After the sword and the bow, which come first (the bow keeps RT when it
+// has it). `grips` are the player's own.
 std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword leaves it
 
 // The thumb on that hand's thumb rest (the action is bound on both hands).
@@ -997,7 +998,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     static tg::Gadgets machine;
     static bool wasOn = false;
     static bool wasRB = false;
-    static uint64_t gulp[2] = {};
+    static uint64_t heldBack = 0;  // when the RT press held back from the game began, or 0
     const uint64_t now = GetTickCount64();
     tg::Config config;
     tg::Input in;
@@ -1012,6 +1013,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         if (wasOn) {
             machine = tg::Gadgets();
             wasRB = false;
+            heldBack = 0;
         }
         g_gadgetGrip[0].store(false, std::memory_order_relaxed);
         g_gadgetGrip[1].store(false, std::memory_order_relaxed);
@@ -1028,7 +1030,12 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             in.bowPlace[0] = g_bowReach.bow.in;
             in.bowPlace[1] = g_bowReach.quiver.in;
         }
+        // The bow has RT (PlayBow already set it on the pad): held or drawn with the grips,
+        // up with LT with the triggers. Otherwise the pad's RT is still the player's own.
+        in.bowRT = g_vrBowDrawTick != 0 && now - g_vrBowDrawTick <= 200 &&
+                   (g_vrBowDraw.bow || g_vrBowDraw.holdRT);
     }
+    in.rt = pad->rightTrigger;
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     in.bowHeld = bowTick != 0 && now - bowTick <= 200;
     for (int side = 0; side < 2; ++side) {
@@ -1118,6 +1125,10 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::HealButton::Right: pad->dpadRight = true; break;
         }
     }
+    // RT is the gourd's at the mouth: the game gets none (no attack, aim or draw).
+    if (out.keepRT) {
+        pad->rightTrigger = 0.0f;
+    }
     if (out.rb != wasRB) {
         Log("gadgets: RB %s", out.rb ? "down for the throw" : "up");
         wasRB = out.rb;
@@ -1135,6 +1146,15 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 PulseHand(side, 0.35f, 25000000);  // 0.15 for 12 ms was not felt (bout 66)
                 break;
             case tg::Event::Missed:
+                if (hand.miss == tg::Miss::OtherHand) {
+                    Log("gadgets: %s pressed %.0f cm from the %s (%s): it is taken with %s, so "
+                        "%s takes nothing, and the grip does not reach the game until it is "
+                        "let go",
+                        grip, hand.distance, tg::Noun(hand.item), where, side == 0 ? "RG" : "LG",
+                        grip);
+                    PulseHand(side, 0.3f, 40000000);
+                    break;
+                }
                 Log("gadgets: %s pressed %.0f cm from the %s (%s) and took nothing: %s "
                     "(within %.0f takes)",
                     grip, hand.distance, tg::Noun(hand.item), where, tg::MissName(hand.miss),
@@ -1151,29 +1171,31 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 PulseHand(side, 0.25f, 150000000);
                 break;
             case tg::Event::AtMouth:
-                Log("gadgets: %s brought the gourd to the mouth (%.0f cm): drinking for %.1f s",
-                    grip, hand.mouth, config.drinkSeconds);
-                gulp[side] = now;
+                Log("gadgets: the gourd at the mouth (%.0f cm, in %s; within %.0f): RT there "
+                    "is the heal (%s), and RT does not reach the game while it is there",
+                    hand.mouth, grip, config.mouthRadius, tg::HealButtonName(config.heal));
+                PulseHand(side, 0.3f, 25000000);
                 break;
             case tg::Event::LeftMouth:
-                Log("gadgets: %s took the gourd from the mouth %.0f%% through the drink: no "
-                    "heal",
-                    grip, hand.drink * 100.0f);
+                Log("gadgets: the gourd away from the mouth (%.0f cm; -1 not tracked)%s",
+                    hand.mouth,
+                    out.keepRT ? ": RT stays held back from the game until it is let go"
+                               : ": RT reaches the game again");
                 break;
             case tg::Event::Drank:
                 if (hand.pressed) {
-                    Log("gadgets: drank: heal pressed (%s for %llu ms)",
+                    Log("gadgets: RT at the mouth: the game's heal (%s for %llu ms)",
                         tg::HealButtonName(config.heal),
                         static_cast<unsigned long long>(config.healMs));
                     g_gadgetPressItem.store(index, std::memory_order_relaxed);
                     g_gadgetPressTick.store(now, std::memory_order_release);
-                    PulseHand(side, 0.8f, 60000000);
+                    PulseHand(side, 0.9f, 80000000);
                 } else {
-                    Log("gadgets: drank, but %llu ms after the last heal (at least %llu): not "
-                        "pressed",
+                    Log("gadgets: RT at the mouth %llu ms after the last heal (at least %llu "
+                        "between two): no heal",
                         static_cast<unsigned long long>(hand.sinceHeal),
                         static_cast<unsigned long long>(config.healGapMs));
-                    PulseHand(side, 0.25f, 30000000);
+                    PulseHand(side, 0.2f, 20000000);
                 }
                 break;
             case tg::Event::Thrown:
@@ -1195,12 +1217,15 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::Event::None:
                 break;
         }
-        // Gulps while it is drunk.
-        if (hand.held == tg::Item::Gourd && hand.drink > 0.0f && hand.drink < 1.0f &&
-            now - gulp[side] >= 160) {
-            gulp[side] = now;
-            PulseHand(side, 0.2f, 15000000);
-        }
+    }
+    // Each RT press the gourd keeps from the game, after the heal it made (if any).
+    if (out.rtHeldBack && heldBack == 0) {
+        heldBack = now;
+        Log("gadgets: RT held back from the game while the gourd is at the mouth");
+    } else if (!out.rtHeldBack && heldBack != 0) {
+        Log("gadgets: RT let go (held back from the game for %llu ms)",
+            static_cast<unsigned long long>(now - heldBack));
+        heldBack = 0;
     }
 }
 

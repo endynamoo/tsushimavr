@@ -9312,9 +9312,9 @@ void ControlThread() {
             xr::SetBowGrips(grips);
         }
         // torso_gadgets.txt: gadgets taken from places on Jin's body with the grips
-        // (TorsoGadgets.h). "<reach cm> <throw m/s> <drink s> <heal 0 D-pad up / 1 down /
-        // 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
-        // degrees>", all optional; off without the file.
+        // (TorsoGadgets.h). "<reach cm> <throw m/s> <unused, was the drink's s> <heal 0 D-pad
+        // up / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand>
+        // <keep degrees>", all optional; off without the file.
         {
             const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
@@ -9329,24 +9329,26 @@ void ControlThread() {
             const torsogadgets::Config gadgets = torsogadgets::Parse(exists, numbers, count);
             const torsogadgets::Config was = xr::GadgetConfig();
             if (gadgets.on != was.on || gadgets.reach != was.reach ||
-                gadgets.throwSpeed != was.throwSpeed ||
-                gadgets.drinkSeconds != was.drinkSeconds || gadgets.heal != was.heal ||
+                gadgets.throwSpeed != was.throwSpeed || gadgets.heal != was.heal ||
                 gadgets.mouthRadius != was.mouthRadius || gadgets.aim != was.aim ||
                 gadgets.keepDegrees != was.keepDegrees ||
                 gadgets.leastSpeed != was.leastSpeed || gadgets.settleMs != was.settleMs) {
                 if (gadgets.on) {
-                    Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of the gourd (on "
-                        "the belt, right of the buckle), a kunai (on the chest strap, left of "
-                        "the breastbone), a sticky bomb (chest pouch, right, high) or a smoke "
-                        "bomb (chest pouch, right, low) takes it; the gourd held within %.0f "
-                        "cm of the mouth for %.1f s presses %s (the heal); a tool let go at "
+                    Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of a kunai (on "
+                        "the chest strap, left of the breastbone), a sticky bomb (chest pouch, "
+                        "right, high) or a smoke bomb (chest pouch, right, low) takes it, and "
+                        "LG (only) the gourd (on the belt, right of the buckle); the gourd held "
+                        "in LG within %.0f cm of the mouth: RT presses %s (the heal, one per "
+                        "press, %.1f s apart at least) and RT does not reach the game while it "
+                        "is there; a tool let go at "
                         "%.1f m/s or more is made the game's selected tool, then RB throws "
                         "it, launched %s (the game's own line kept within %.0f deg of the "
                         "hand's) at %.0f m/s or the game's speed when more, with its gravity; a "
                         "hand takes after %llu ms in reach, and never when the sword's hilt or "
                         "scabbard is in its reach or nearer",
-                        gadgets.reach, gadgets.mouthRadius, gadgets.drinkSeconds,
-                        torsogadgets::HealButtonName(gadgets.heal), gadgets.throwSpeed,
+                        gadgets.reach, gadgets.mouthRadius,
+                        torsogadgets::HealButtonName(gadgets.heal),
+                        static_cast<float>(gadgets.healGapMs) / 1000.0f, gadgets.throwSpeed,
                         gadgets.aim ? "along the hand" : "where the game aims (6th number 0)",
                         gadgets.keepDegrees, gadgets.leastSpeed / 100.0f,
                         static_cast<unsigned long long>(gadgets.settleMs));

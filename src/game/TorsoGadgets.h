@@ -6,8 +6,10 @@
 //
 //   near       a hand comes within reach of a place, its grip not held: a light tick
 //   take       the grip pressed there takes the thing into that hand (a firmer pulse); the
-//              grip then does not reach the game (LB, RB) until it is let go
-//   drink      the gourd held at the mouth for 0.5 s presses the game's heal (D-pad up)
+//              grip then does not reach the game (LB, RB) until it is let go. The gourd is
+//              the left hand's only (HandTakes): RG there takes nothing
+//   drink      the gourd held in LG at the mouth: RT presses the game's heal (D-pad up),
+//              once per press, and RT does not reach the game while it is there
 //   throw      a kunai, a sticky bomb or a smoke bomb let go while the hand moves fast
 //              (1.2 m/s) first makes it the game's selected tool (its quick-fire ammo, the
 //              tool on its wheel) and then presses RB, the game's throw; let go slower, it is
@@ -92,6 +94,18 @@ inline constexpr Place kPlaces[kItems] = {
 
 inline bool Throwable(Item item) {
     return item != Item::Gourd && item != Item::None;
+}
+
+// Which hand takes a thing (0 left, 1 right). The gourd only the left: it is held to the mouth
+// with LG while RT heals (the owner, 2026-12-03). The darts on the left forearm only the
+// right. The rest either.
+inline bool HandTakes(Item item, int side) {
+    switch (item) {
+        case Item::Gourd: return side == 0;
+        case Item::Darts: return side == 1;
+        case Item::None: return false;
+        default: return true;
+    }
 }
 
 // The game's quick-fire ammo (the tool RB throws, on its wheel): an enum of 31 kinds whose
@@ -266,12 +280,12 @@ struct Config {
                                 // the bombs from a hand on its way to the hilt)
     float throwSpeed = 1.2f;    // m/s the hand must move at to throw (at 1.8 nothing was
                                 // thrown on 2026-12-02: the fastest let-go was 1.8)
-    float drinkSeconds = 0.5f;  // at the mouth
     HealButton heal = HealButton::Up;
     float mouthRadius = 14.0f;  // cm from the mouth
     uint64_t pressMs = 90;      // how long RB is pressed for a throw
     uint64_t healMs = 150;      // how long the heal button is pressed
-    uint64_t healGapMs = 2000;  // at least this between two heals
+    uint64_t healGapMs = 1000;  // at least this between two heals (an RT press sooner heals
+                                // nothing), so one press is one heal
     bool aim = true;            // the throw's launch along the hand (false: the game's aim)
     float keepDegrees = 12.0f;  // the game's own line is kept when the hand's is this close
     uint64_t selectMs = 150;    // RB waits at most this for the game to take the tool
@@ -280,10 +294,12 @@ struct Config {
     uint64_t settleMs = 120;    // ms a hand stays within reach before its grip takes one
 };
 
-// torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <drink s> <heal 0 up
+// torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <unused> <heal 0 up
 // / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
 // degrees> <least throw m/s> <settle ms>", all optional. Out-of-range numbers keep the
-// default.
+// default. The 3rd number was the drink's seconds at the mouth (the heal by holding the
+// gourd there, replaced by RT on 2026-12-03): it is read and ignored, so the numbers after
+// it keep their places.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
@@ -292,9 +308,6 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     }
     if (count > 1 && numbers[1] >= 0.5f && numbers[1] <= 8.0f) {
         config.throwSpeed = numbers[1];
-    }
-    if (count > 2 && numbers[2] >= 0.0f && numbers[2] <= 3.0f) {
-        config.drinkSeconds = numbers[2];
     }
     if (count > 3 && numbers[3] >= 0.0f && numbers[3] <= 3.0f) {
         config.heal = static_cast<HealButton>(static_cast<int>(numbers[3]));
@@ -341,6 +354,18 @@ inline void MouthPoint(const float head[3], const float q[4], float out[3]) {
         out[i] = head[i] + turned[i];
     }
 }
+
+// The gourd stays at the mouth until this much past the mouth's radius (cm), so a hand
+// held at its edge does not come and go.
+inline constexpr float kMouthLeave = 3.0f;
+
+// The player's RT (0 to 1) for the heal: a press from kRtPress, let go below kRtLetGo, so a
+// trigger wavering at one point is one press. RT that was held back from the game at the
+// mouth stays held back until it is below kRtFree (fully let go), so taking the gourd away
+// with the trigger still down sends the game no press.
+inline constexpr float kRtPress = 0.6f;
+inline constexpr float kRtLetGo = 0.3f;
+inline constexpr float kRtFree = 0.05f;
 
 // How a throw's line lies against where the head looks: degrees to the right of it
 // (level), and up.
@@ -515,8 +540,8 @@ enum class Event {
     Took,       // the grip took the thing
     Dry,        // the grip at a place with none left: taken, but empty
     AtMouth,    // the gourd came to the mouth
-    LeftMouth,  // and went away before it was drunk
-    Drank,      // held there long enough: the heal is pressed (or too soon after the last)
+    LeftMouth,  // and went away
+    Drank,      // RT pressed with the gourd at the mouth: the heal (or too soon after the last)
     Thrown,     // let go fast: its tool selected, then RB pressed for the game's throw
     PutBack,    // let go slowly, or a gourd already drunk
     Missed,     // the grip pressed near a place (within twice the reach) took nothing
@@ -532,6 +557,8 @@ enum class Miss {
     Holding,    // the hand already holds something, or its grip took one
     SwordFirst, // the hilt (right) or the scabbard (left) is within reach or nearer
     Passing,    // the hand was not within reach long enough (Config::settleMs)
+    OtherHand,  // the place in reach is the other hand's (HandTakes: the gourd is LG's); the
+                // grip is held back from the game until let go, as for a take
 };
 
 inline const char* MissName(Miss miss) {
@@ -544,6 +571,7 @@ inline const char* MissName(Miss miss) {
         case Miss::Holding: return "the hand already holds one";
         case Miss::SwordFirst: return "the sword goes first (the hilt or the scabbard is in reach or nearer)";
         case Miss::Passing: return "the hand only passed by (not long enough in reach)";
+        case Miss::OtherHand: return "it is taken with the other hand";
     }
     return "?";
 }
@@ -577,6 +605,9 @@ struct Input {
     bool bowPlace[2] = {};    // the hand is in reach of the bow (left) or the quiver (right)
     bool mouthKnown = false;
     float mouth[3] = {};      // metres, the room
+    float rt = 0.0f;          // the player's own RT, 0 to 1
+    bool bowRT = false;       // the bow has RT now (held, drawn, or up with LT): it comes
+                              // first, and the gourd neither heals with RT nor holds it back
     float viewForward[3] = {0.0f, 0.0f, -1.0f};
     int count[kItems] = {-1, -1, -1, -1, -1, -1, -1};  // how many he has, -1 not known
     int quickFire = -2;       // the game's selected tool now (QuickFireAmmo), -2 not known
@@ -594,7 +625,6 @@ struct HandOutput {
     float up = 0.0f;
     float dir[3] = {};        // with Thrown: the hand's line in the room (a unit vector)
     float mouth = -1.0f;      // cm from the mouth, while the gourd is held
-    float drink = 0.0f;       // 0 to 1, how far through the drink
     bool pressed = false;     // with Drank: the heal was pressed (false: too soon)
     uint64_t sinceHeal = 0;   // with Drank: ms since the last heal press
     Miss miss = Miss::None;   // with Missed: why
@@ -632,7 +662,8 @@ inline Marker MarkerFor(const Reaches& reach, const Item held[2], float reachCm,
         }
         for (int i = 0; i < kItems; ++i) {
             const float d = reach.distance[side][i];
-            if (kPlaces[i].built && d >= 0.0f && d <= show && (best < 0.0f || d < best)) {
+            if (kPlaces[i].built && HandTakes(kPlaces[i].item, side) && d >= 0.0f &&
+                d <= show && (best < 0.0f || d < best)) {
                 best = d;
                 marker.item = kPlaces[i].item;
                 marker.side = side;
@@ -667,6 +698,9 @@ struct Output {
     HandOutput hand[2];
     bool rb = false;          // the game's RB, for a throw
     bool heal = false;        // the heal button (Config::heal)
+    bool keepRT = false;      // RT does not reach the game: the gourd is at the mouth, or RT
+                              // was held back there and is not let go yet
+    bool rtHeldBack = false;  // with keepRT: the player's RT is down, and kept from the game
     int select = -1;          // the tool the game should take now (QuickFireAmmo), -1 none
     Press press = Press::None;  // RB went down in this update
     int pressAmmo = -1;       // with `press`: its tool
@@ -684,9 +718,24 @@ public:
                 motion_[side].Reset();
             }
         }
+        // The player's RT: one press, one edge.
+        const bool rtWas = rtDown_;
+        rtDown_ = in.rt >= (rtWas ? kRtLetGo : kRtPress);
+        rtPressed_ = rtDown_ && !rtWas;
         for (int side = 0; side < 2; ++side) {
             UpdateHand(config, in, side, &out.hand[side]);
         }
+        // RT is the gourd's while it is at the mouth: kept from the game there (no attack, no
+        // aim, no draw), and once kept while touched it stays kept until fully let go. The
+        // bow, when it has RT, comes first.
+        const bool mouth = atMouth_[0] || atMouth_[1];
+        if (in.bowRT || !(in.rt > kRtFree)) {
+            keptRT_ = false;
+        } else if (mouth) {
+            keptRT_ = true;
+        }
+        out.keepRT = !in.bowRT && (mouth || keptRT_);
+        out.rtHeldBack = out.keepRT && rtDown_;
         // RB for the throws: one at a time, the next after a gap. Each first waits for the
         // game to take its tool (in.quickFire), when that is known.
         if (!waiting_ && in.now >= rbUntil_ + kGap && queued_ > 0) {
@@ -728,8 +777,10 @@ public:
 private:
     static constexpr uint64_t kGap = 60;  // ms between two presses of RB
 
-    // The nearest built place in reach of a hand, or None.
-    static Item Nearest(const Config& config, const Reaches& reach, int side, float* cm) {
+    // The nearest built place in reach of a hand that it takes (HandTakes; with `anyHand`,
+    // also the other hand's), or None.
+    static Item Nearest(const Config& config, const Reaches& reach, int side, float* cm,
+                        bool anyHand = false) {
         Item best = Item::None;
         *cm = -1.0f;
         if (!reach.known) {
@@ -737,7 +788,8 @@ private:
         }
         for (int i = 0; i < kItems; ++i) {
             const float d = reach.distance[side][i];
-            if (kPlaces[i].built && d >= 0.0f && d <= config.reach && (*cm < 0.0f || d < *cm)) {
+            if (kPlaces[i].built && (anyHand || HandTakes(kPlaces[i].item, side)) &&
+                d >= 0.0f && d <= config.reach && (*cm < 0.0f || d < *cm)) {
                 best = kPlaces[i].item;
                 *cm = d;
             }
@@ -765,9 +817,14 @@ private:
             float nearCm = -1.0f;
             Config wide = config;
             wide.reach = 2.0f * config.reach;
-            const Item nearItem = Nearest(wide, in.reach, side, &nearCm);
+            Item nearItem = Nearest(wide, in.reach, side, &nearCm);
             float cm = -1.0f;
             const Item inReach = Nearest(config, in.reach, side, &cm);
+            // Nothing of this hand's in reach, but the other hand's is (RG at the gourd).
+            float otherCm = -1.0f;
+            const Item other = inReach == Item::None
+                                   ? Nearest(config, in.reach, side, &otherCm, true)
+                                   : Item::None;
             Miss miss = Miss::None;
             if (held_[side] != Item::None || taken_[side]) {
                 miss = Miss::Holding;
@@ -779,10 +836,16 @@ private:
                 miss = Miss::SwordFirst;
             } else if (in.bowPlace[side]) {
                 miss = Miss::BowPlace;
-            } else if (inReach == Item::None) {
+            } else if (inReach == Item::None && other == Item::None) {
                 miss = Miss::Far;
             } else if (!in.reach.settled[side]) {
                 miss = Miss::Passing;
+            } else if (inReach == Item::None) {
+                miss = Miss::OtherHand;
+            }
+            if (other != Item::None && (nearItem == Item::None || miss == Miss::OtherHand)) {
+                nearItem = other;
+                nearCm = otherCm;
             }
             if (nearItem != Item::None && miss != Miss::None) {
                 out->event = Event::Missed;
@@ -802,11 +865,14 @@ private:
                     out->event = Event::Dry;
                 } else {
                     held_[side] = item;
-                    drunk_[side] = false;
-                    mouthSince_[side] = 0;
                     atMouth_[side] = false;
                     out->event = Event::Took;
                 }
+            } else if (Nearest(config, in.reach, side, &cm, true) != Item::None) {
+                // The other hand's place (RG at the gourd): nothing is taken, but the press is
+                // held back from the game until let go, as a take's would be (Miss::OtherHand
+                // above), so reaching for the gourd with the wrong hand sends no RB.
+                taken_[side] = true;
             }
         }
 
@@ -814,6 +880,7 @@ private:
             taken_[side] = false;
             const Item item = held_[side];
             held_[side] = Item::None;
+            atMouth_[side] = false;
             near_[side] = Item::None;  // a new tick when it comes back
             if (item != Item::None) {
                 float dir[3];
@@ -833,39 +900,30 @@ private:
             }
         }
 
-        // The gourd at the mouth.
+        // The gourd at the mouth: RT there is the heal (Update keeps RT from the game). Held
+        // there alone, it heals nothing.
         if (held_[side] == Item::Gourd && out->event == Event::None) {
             if (in.mouthKnown && in.hand[side].tracked) {
                 out->mouth = 100.0f * Distance(in.hand[side].position, in.mouth);
             }
-            const bool at = out->mouth >= 0.0f &&
-                            out->mouth <= config.mouthRadius + (atMouth_[side] ? 3.0f : 0.0f);
-            if (at && !atMouth_[side] && !drunk_[side]) {
-                atMouth_[side] = true;
-                mouthSince_[side] = in.now;
-                out->event = Event::AtMouth;
+            const bool at =
+                out->mouth >= 0.0f &&
+                out->mouth <= config.mouthRadius + (atMouth_[side] ? kMouthLeave : 0.0f);
+            if (at != atMouth_[side]) {
+                atMouth_[side] = at;
+                out->event = at ? Event::AtMouth : Event::LeftMouth;
                 out->item = Item::Gourd;
-            } else if (!at && atMouth_[side]) {
-                atMouth_[side] = false;
-                if (!drunk_[side]) {
-                    out->event = Event::LeftMouth;
-                    out->item = Item::Gourd;
-                }
             }
-            if (atMouth_[side] && !drunk_[side]) {
-                const float need = config.drinkSeconds * 1000.0f;
-                const float heldMs = static_cast<float>(in.now - mouthSince_[side]);
-                out->drink = need > 0.0f ? std::fmin(1.0f, heldMs / need) : 1.0f;
-                if (heldMs >= need && out->event == Event::None) {
-                    drunk_[side] = true;
-                    out->event = Event::Drank;
-                    out->item = Item::Gourd;
-                    out->sinceHeal = lastHeal_ ? in.now - lastHeal_ : 0;
-                    out->pressed = !lastHeal_ || in.now - lastHeal_ >= config.healGapMs;
-                    if (out->pressed) {
-                        lastHeal_ = in.now;
-                        healUntil_ = in.now + config.healMs;
-                    }
+            // RT pressed there: the game's heal, once per press and at most one per
+            // healGapMs; not while the bow has RT. Over AtMouth in the rare update both come.
+            if (atMouth_[side] && rtPressed_ && !in.bowRT) {
+                out->event = Event::Drank;
+                out->item = Item::Gourd;
+                out->sinceHeal = lastHeal_ ? in.now - lastHeal_ : 0;
+                out->pressed = !lastHeal_ || in.now - lastHeal_ >= config.healGapMs;
+                if (out->pressed) {
+                    lastHeal_ = in.now;
+                    healUntil_ = in.now + config.healMs;
                 }
             }
         }
@@ -895,9 +953,10 @@ private:
     bool taken_[2] = {};
     Item held_[2] = {Item::None, Item::None};
     Item near_[2] = {Item::None, Item::None};
-    bool drunk_[2] = {};
     bool atMouth_[2] = {};
-    uint64_t mouthSince_[2] = {};
+    bool rtDown_ = false;     // the player's RT is pressed (kRtPress, kRtLetGo)
+    bool rtPressed_ = false;  // it went down in this update
+    bool keptRT_ = false;     // RT was held back at the mouth and is not let go yet
     uint64_t lastHeal_ = 0;
     uint64_t healUntil_ = 0;
     uint64_t rbUntil_ = 0;

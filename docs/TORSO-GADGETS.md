@@ -101,11 +101,16 @@ Seen from the front, the player looking down:
 
 ## 4. Using them
 
-- **Healing gourd.** Take it, bring it to the mouth (14 cm from a point 9 cm below and 7 cm
-  in front of the eyes) and hold it there for 0.5 s; small gulps are felt every 0.16 s. Then
-  the mod presses the heal (D-pad up, 150 ms) and the gourd is empty until it is let go and
-  taken again. At least 2 s between two heals, for the game's own animation. Taken away
-  sooner, nothing happens. The game refuses a heal without Resolve, as with the pad.
+- **Healing gourd** (2026-12-03, the owner: "pick it up and use a resolve to heal yourself
+  by placing it by your mouth and pressing the R Trigger while you are holding it with the
+  LG"). Take it with the **left grip** (the right hand at the gourd takes nothing, and its
+  press does not reach the game until let go). Bring it to the mouth (14 cm from a point 9 cm
+  below and 7 cm in front of the eyes; a light pulse says it is there) and **press RT**: the
+  mod presses the heal (D-pad up, 150 ms), one heal per press, at least 1 s apart, with a
+  firm pulse. Holding it there alone heals nothing. While the gourd is at the mouth, RT does
+  not reach the game (no attack, aim or draw), and an RT press that began there stays held
+  back until it is let go. The bow, when it has RT, comes first. The game refuses a heal
+  without Resolve, as with the pad.
 - **Kunai.** Take one and throw it: let go of the grip while the hand moves at 1.8 m/s or
   more (the fastest in the last 0.12 s counts, as a throw slows at the release). Then the
   mod presses RB for 90 ms, the game's throw of the tool it has selected. Let go slower and
