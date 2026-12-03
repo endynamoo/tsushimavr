@@ -693,6 +693,29 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
             }
         }
     }
+    // Bouts 67-70: no plan object held the foe's row. The row CommitPlan turns into his pair is
+    // small (as bout 70's enemy attacks give Jin: attacker, f78 one tick, no tags), so with a
+    // Blocked/Reversed outcome and his half of the move found, build it ourselves.
+    alignas(16) static uint8_t synthetic[kRowSize];
+    if (ok && !found && g_partnerFound && (g_final == kBlocked || g_final == kReversed) &&
+        g_guardOn.load(std::memory_order_relaxed)) {
+        std::memset(synthetic, 0, sizeof(synthetic));
+        const int32_t one = 1, none = -1, flags8 = 8;
+        const float tick = 1.0f / kTicksPerSecond;
+        std::memcpy(synthetic, &one, 4);             // type 1: a pair
+        std::memcpy(synthetic + 8, &foeComp, 8);     // on his comp
+        std::memcpy(synthetic + 0x18, &flags8, 4);   // starts it (subtype 0)
+        std::memcpy(synthetic + 0x30, &none, 4);     // no row id
+        std::memcpy(synthetic + 0x70, &jin, 8);      // the attacker
+        std::memcpy(synthetic + 0x78, &tick, 4);
+        found = synthetic;
+        static int built = 0;
+        if (built++ < 30) {
+            Log("fake attack: pair:   no row for %llX in the plan: built his pair row ourselves "
+                "(outcome %d %s, his half of the move found)",
+                static_cast<unsigned long long>(foe), g_final, OutcomeName(g_final));
+        }
+    }
     bool ready = false;
     if (ok && found && g_partnerFound) {
         // The sync, as +0xA28A70 finds it: {index of the step whose first int is the key's, key+4}.

@@ -85,8 +85,12 @@ safetyhook::MidHook g_moveHook, g_pairHook, g_ringHook;
 constexpr Probe kCommit{0xB20E00, {0x4C, 0x8B, 0xDC, 0x55, 0x57, 0x41, 0x54, 0x49, 0x8D, 0xAB, 0x88, 0xFC}};
 safetyhook::MidHook g_commitHook;
 std::atomic<bool> g_traceOn{false};
-std::atomic<int> g_traceLines{0};
-constexpr int kMostTraceLines = 90;
+std::atomic<int> g_traceLines{0};  // CommitPlan lines
+std::atomic<int> g_traceMoves{0};
+std::atomic<int> g_tracePairs{0};
+constexpr int kMostTraceLines = 70;
+constexpr int kMostTraceMoves = 40;
+constexpr int kMostTracePairs = 70;
 // +0xB12140(comp, gadget, reason, {keys, n}*, 1, target spec*, -1): an ability request.
 constexpr Probe kAbility{0xB12140, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41}};
 safetyhook::MidHook g_abilityHook;
@@ -754,9 +758,27 @@ uintptr_t SpecTarget(uintptr_t spec) {
 }
 
 // --- pair_trace.txt --------------------------------------------------------------------------
-bool TraceLine() {
+bool TraceLine(std::atomic<int>& counter = g_traceLines, int most = kMostTraceLines) {
     return g_traceOn.load(std::memory_order_relaxed) &&
-           g_traceLines.fetch_add(1, std::memory_order_relaxed) < kMostTraceLines;
+           counter.fetch_add(1, std::memory_order_relaxed) < most;
+}
+
+// Does the plan start a pair (a type-1 row, subtype 0, flag 8)? Then it is worth a trace.
+bool StartsPair(uintptr_t plan) {
+    int32_t count = -1;
+    if (!plan || !Read(plan + 0x1D18, &count, 4) || count <= 0 || count > 32) {
+        return false;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        const uintptr_t r = plan + 0x18 + static_cast<uintptr_t>(i) * 0xE8;
+        int32_t type = -1, subtype = -1;
+        uint32_t flags = 0;
+        if (Read(r, &type, 4) && type == 1 && Read(r + 0x10, &subtype, 4) && subtype == 0 &&
+            Read(r + 0x18, &flags, 4) && (flags & 8)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The first return addresses on the stack (at a function's first instruction, [rsp] is its
@@ -775,7 +797,8 @@ void Callers(uintptr_t rsp, unsigned long long out[5]) {
 }
 
 // A plan's rows (0xE8 each from +0x18, count at +0x1D18), marking the rows on `defenderComp`.
-void TraceRows(uintptr_t plan, uintptr_t defenderComp) {
+void TraceRows(uintptr_t plan, uintptr_t defenderComp, std::atomic<int>& counter = g_traceLines,
+               int most = kMostTraceLines) {
     int32_t count = -1;
     if (!plan || !Read(plan + 0x1D18, &count, 4) || count <= 0 || count > 32) {
         return;
@@ -791,7 +814,7 @@ void TraceRows(uintptr_t plan, uintptr_t defenderComp) {
         Read(r + 0x18, &flags, 4);
         Read(r + 0x30, &id, 4);
         Read(r + 0x70, &attacker, 8);
-        if (!TraceLine()) {
+        if (!TraceLine(counter, most)) {
             return;
         }
         Log("pairtrace:   row %d: type %d on %llX%s, subtype %d, flags %X, id %d, attacker %llX", i, type,
@@ -802,14 +825,15 @@ void TraceRows(uintptr_t plan, uintptr_t defenderComp) {
 
 void OnCommit(safetyhook::Context& ctx) {
     uintptr_t owner = 0;
-    if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
-        VtableOf(owner) == kHeroVtable) {
+    if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8)) {
         return;
     }
     int32_t count = -1;
     Read(ctx.rdx + 0x1D18, &count, 4);
-    if (count <= 0 || !TraceLine()) {
-        return;  // empty plans are common; only plans that start something
+    // Bout 70: plans that only end pairs (type 1, subtype 3) came in dozens at spawn; only
+    // plans that start a pair are traced, Jin's (an enemy's attack he blocks) included.
+    if (count <= 0 || !StartsPair(ctx.rdx) || !TraceLine()) {
+        return;
     }
     unsigned long long from[5];
     Callers(ctx.rsp, from);
@@ -841,7 +865,8 @@ void TraceMove(safetyhook::Context& ctx, uintptr_t owner, int state) {
         Read(spec + 0x38, &target, 8);
     }
     // Moves at Jin are many; those at other people (infighting) are what we trace.
-    if (VtableOf(target) == kHeroVtable || (state == 0 && rows <= 0) || !TraceLine()) {
+    // Bout 70: an enemy's move at JIN is the same structure (Jin's block is that move's row).
+    if ((state == 0 && rows <= 0) || !TraceLine(g_traceMoves, kMostTraceMoves)) {
         return;
     }
     unsigned long long from[5];
@@ -854,7 +879,7 @@ void TraceMove(safetyhook::Context& ctx, uintptr_t owner, int state) {
     if (state == 0) {
         uintptr_t targetComp = 0;
         Read(target + 0x9C8, &targetComp, 8);
-        TraceRows(plan, targetComp);
+        TraceRows(plan, targetComp, g_traceMoves, kMostTraceMoves);
     }
 }
 
@@ -862,7 +887,7 @@ void TraceMove(safetyhook::Context& ctx, uintptr_t owner, int state) {
 void TracePair(safetyhook::Context& ctx) {
     uintptr_t info[15] = {};
     if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.r8, info, sizeof(info)) ||
-        VtableOf(info[0]) == kHeroVtable || !info[0] || !TraceLine()) {
+        VtableOf(info[0]) == kHeroVtable || !info[0] || !TraceLine(g_tracePairs, kMostTracePairs)) {
         return;
     }
     uintptr_t defender = 0, attackerComp = 0, weapon = 0, outcome = 0, plan1 = 0, plan2 = 0;
@@ -883,7 +908,7 @@ void TracePair(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(info[0]), state, static_cast<unsigned long long>(weapon), result,
         static_cast<unsigned long long>(plan1), static_cast<unsigned long long>(plan2), from[0], from[1],
         from[2], from[3], from[4]);
-    if (TraceLine()) {
+    if (TraceLine(g_tracePairs, kMostTracePairs)) {
         Log("pairtrace:   info %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX",
             static_cast<unsigned long long>(info[0]), static_cast<unsigned long long>(info[1]),
             static_cast<unsigned long long>(info[2]), static_cast<unsigned long long>(info[3]),
@@ -894,7 +919,7 @@ void TracePair(safetyhook::Context& ctx) {
             static_cast<unsigned long long>(info[12]), static_cast<unsigned long long>(info[13]),
             static_cast<unsigned long long>(info[14]));
     }
-    TraceRows(plan2 ? plan2 : plan1, ctx.rcx);
+    TraceRows(plan2 ? plan2 : plan1, ctx.rcx, g_tracePairs, kMostTracePairs);
 }
 
 void OnMoveState(safetyhook::Context& ctx) {
@@ -1327,6 +1352,8 @@ void SetStateLog(bool on) {
 void SetPairTrace(bool on) {
     if (g_traceOn.exchange(on) != on) {
         g_traceLines.store(0);
+        g_traceMoves.store(0);
+        g_tracePairs.store(0);
         Log("pairtrace: pair_trace.txt: trace pairs, plans and moves of other attackers: %s",
             on ? "ON" : "off");
     }
