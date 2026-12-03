@@ -3684,7 +3684,9 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
     using nativedraw::State;
     const bool stored = draw.state == State::Stored || draw.state == State::Sheathed;
     const float toHilt = draw.reach[1];
-    const bool hilt = !sheathe && g_highlight.load(std::memory_order_relaxed) && stored &&
+    // Bout 73 (owner): the hilt on his body is NOT lit; only a dropped sword is.
+    constexpr bool kLightHiltOnBody = false;
+    const bool hilt = kLightHiltOnBody && !sheathe && g_highlight.load(std::memory_order_relaxed) && stored &&
                       !draw.hold[1] && !draw.scabbardDropped && toHilt >= 0.0f &&
                       toHilt <= 35.0f && xr::GadgetHeld(1) == torsogadgets::Item::None;
     static bool hiltWas = false;
@@ -5654,8 +5656,10 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     if (line.strength > 0.0f) {
         // Along it, as the scabbard's highlight (its joint's Z, the blade's length).
         for (int i = 0; i < glow::kPoints; ++i) {
-            const float z = nativedraw::kClear * static_cast<float>(i) /
-                            static_cast<float>(glow::kPoints - 1);
+            // Bout 73: the sword's glow only around its grip and guard (its joint is at the
+            // grip), not down the blade; the scabbard keeps its length.
+            const float t = static_cast<float>(i) / static_cast<float>(glow::kPoints - 1);
+            const float z = shown == 0 ? -15.0f + 27.0f * t : nativedraw::kClear * t;
             const float at[3] = {0.0f, 0.0f, z};
             nativedraw::ToModel(at, keep, line.point[i]);
         }
