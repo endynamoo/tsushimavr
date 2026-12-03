@@ -46,4 +46,12 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
 // Each frame on the game thread: ends the fake attack once `swinging` is false or it ran long.
 void Update(bool swinging);
 
+// Ending a downed enemy's suffering (bout 79): X is the game's end-suffering only while the
+// game offers it (its prompt: X goes to the context gadget, ability 7C81438F87D68CB5);
+// otherwise X is a plain attack on the katana, a whiff that took Jin's body three times.
+// Until `untilTick`, Jin's plans for X (reasons 0 and 117) that are not the end-suffering
+// are refused. EndSufferingResult: 0 nothing yet, 1 the game started it, -1 refused.
+void ExpectEndSuffering(uint64_t untilTick);
+int EndSufferingResult();
+
 }  // namespace tsv::fakeattack

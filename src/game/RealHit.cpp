@@ -1025,6 +1025,10 @@ constexpr unsigned kFinisherPressMs = 150;
 std::mutex g_moveLock;
 gamemove::GameMove g_move;
 std::atomic<bool> g_moving{false};
+// An end-suffering's X takes Jin's body only once the game starts it (bout 79: three X
+// presses with no prompt were whiffs that took his body).
+std::atomic<bool> g_moveActed{false};
+std::atomic<bool> g_moveIsEndSuffering{false};
 std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
@@ -1822,6 +1826,12 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
     g_moveLanded.store(false, std::memory_order_relaxed);
     g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+    g_moveActed.store(false, std::memory_order_relaxed);
+    g_moveIsEndSuffering.store(kind == gamemove::Kind::EndSuffering, std::memory_order_relaxed);
+    if (kind == gamemove::Kind::EndSuffering) {
+        fakeattack::ExpectEndSuffering(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0) +
+                                       pressMs + 300);
+    }
     g_moving.store(true, std::memory_order_relaxed);
     return true;
 }
@@ -2051,7 +2061,11 @@ uintptr_t FinishTarget() {
                : 0;
 }
 
-bool Finishing() { return g_moving.load(std::memory_order_relaxed); }
+bool Finishing() {
+    return g_moving.load(std::memory_order_relaxed) &&
+           (!g_moveIsEndSuffering.load(std::memory_order_relaxed) ||
+            g_moveActed.load(std::memory_order_relaxed));
+}
 
 const char* MoveName() {
     std::lock_guard guard(g_moveLock);
@@ -2144,8 +2158,27 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 gameTarget = inSlot;
             }
             const int64_t action = JinAction(jin);
+            // The end-suffering the game did not offer (FakeAttack refused X's plain attack):
+            // let go of X and hand back at once, before his body was ever the game's.
+            if (g_move.kind() == gamemove::Kind::EndSuffering &&
+                g_move.phase() == gamemove::Phase::Waiting &&
+                fakeattack::EndSufferingResult() < 0) {
+                input::ReleaseAttack();
+                fakeattack::ExpectEndSuffering(0);  // no more refusals: a later X is the player's
+                g_move.Cancel();
+                g_moving.store(false, std::memory_order_relaxed);
+                g_moveLanded.store(false, std::memory_order_relaxed);
+                g_missedTarget.store(target, std::memory_order_relaxed);
+                g_missedAt.store(now, std::memory_order_relaxed);
+                Log("finisher: the game's end-suffering was not offered: X let go, handed back at "
+                    "once (step closer to him and swing again)");
+                return;
+            }
             const gamemove::Event event =
                 g_move.Update(now, MoveValue(g_move.kind(), target), action);
+            if (g_move.actionAfter() >= 0 || fakeattack::EndSufferingResult() > 0) {
+                g_moveActed.store(true, std::memory_order_relaxed);
+            }
             const char* name = g_move.profile().name;
             // Every change of Jin's action in the move, to see where the game's move ends.
             static int64_t seenAction = gamemove::kUnknown;

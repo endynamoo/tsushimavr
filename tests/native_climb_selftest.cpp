@@ -247,6 +247,11 @@ void TestGameMove() {
         far.Start(Kind::EndSuffering, 1000, 1.0f);
         Check("suffering: X too far from him misses",
               far.Update(1000 + end.landMs + 1, 1.0f) == Event::Missed);
+        GameMove refused;
+        refused.Start(Kind::EndSuffering, 1000, 1.0f);
+        refused.Cancel();
+        Check("suffering: a refused X ends it at once, with no event",
+              !refused.running() && refused.Update(1100, 1.0f) == Event::Nothing);
     }
 }
 

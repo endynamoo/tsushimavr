@@ -871,8 +871,82 @@ const char* Kind(uintptr_t object, uintptr_t comp, uintptr_t gadget) {
     return "other";
 }
 
+std::atomic<uint64_t> g_endSufferingUntil{0};
+std::atomic<int> g_endSufferingResult{0};
+constexpr uint64_t kEndSufferingKey = 0x7C81438F87D68CB5ull;
+
+// The ability Jin's own row of a plan starts on `gadget`, or 0.
+uint64_t OwnAbility(const uint8_t* plan, uintptr_t gadget) {
+    int32_t rows = 0;
+    if (!plan || !ReadValue(reinterpret_cast<uintptr_t>(plan) + 0x1D18, &rows) || rows <= 0 ||
+        rows > kMostRows) {
+        return 0;
+    }
+    for (int32_t j = 0; j < rows; ++j) {
+        const uintptr_t o = reinterpret_cast<uintptr_t>(plan) + 0x18 + static_cast<uintptr_t>(j) * kRowSize;
+        int32_t t = -1;
+        uintptr_t mine = 0, ability = 0;
+        uint64_t key = 0;
+        ReadValue(o, &t);
+        ReadValue(o + 8, &mine);
+        if (t == 0 && mine == gadget) {
+            ReadValue(o + 0x40, &ability);
+            ReadValue(ability, &key);
+            return key;
+        }
+    }
+    return 0;
+}
+
+bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
+                uint8_t* spec, int64_t extra, uint8_t* plan);
+
+// While an end-suffering press is pending: Jin's X plans that are not the end-suffering are
+// refused, so X is never a whiff. False: not Jin's X in that window (the caller goes on).
+bool EndSufferingGate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
+                      uint8_t* spec, int64_t extra, uint8_t* plan, bool* result) {
+    const uint64_t until = g_endSufferingUntil.load(std::memory_order_relaxed);
+    if (!until || (reason != 0 && reason != 117) || t_ours) {
+        return false;
+    }
+    if (GetTickCount64() > until) {
+        g_endSufferingUntil.store(0, std::memory_order_relaxed);
+        return false;
+    }
+    uintptr_t person = 0, vt = 0;
+    if (!ReadValue(comp + 0x28, &person) || !ReadValue(person, &vt) || vt != g_base + kHeroVtable) {
+        return false;
+    }
+    const bool ok = g_evaluateHook.call<bool>(comp, gadget, reason, keys, flag, spec, extra, plan);
+    const uint64_t ability = ok ? OwnAbility(plan, gadget) : 0;
+    if (!ok) {
+        *result = false;
+        return true;
+    }
+    if (ability == kEndSufferingKey) {
+        g_endSufferingResult.store(1, std::memory_order_relaxed);
+        g_endSufferingUntil.store(0, std::memory_order_relaxed);
+        Log("finisher: end-suffering: the game offers it (reason %d, gadget %llX): X goes in", reason,
+            static_cast<unsigned long long>(gadget));
+        *result = true;
+        return true;
+    }
+    g_endSufferingResult.store(-1, std::memory_order_relaxed);
+    Log("finisher: end-suffering: the game does not offer it (no prompt; X would start %016llX on "
+        "gadget %llX, reason %d): refused, no whiff",
+        static_cast<unsigned long long>(ability), static_cast<unsigned long long>(gadget), reason);
+    *result = false;
+    return true;
+}
+
 bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
                 uint8_t* spec, int64_t extra, uint8_t* plan) {
+    {
+        bool result = false;
+        if (EndSufferingGate(comp, gadget, reason, keys, flag, spec, extra, plan, &result)) {
+            return result;
+        }
+    }
     uintptr_t person = 0, vt = 0;
     if (!g_probeOn.load(std::memory_order_relaxed) || t_ours || !ReadValue(comp + 0x28, &person) ||
         !ReadValue(person, &vt)) {
@@ -1325,6 +1399,13 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     }
     return true;
 }
+
+void ExpectEndSuffering(uint64_t untilTick) {
+    g_endSufferingResult.store(0, std::memory_order_relaxed);
+    g_endSufferingUntil.store(untilTick, std::memory_order_relaxed);
+}
+
+int EndSufferingResult() { return g_endSufferingResult.load(std::memory_order_relaxed); }
 
 void Update(bool swinging) {
     EndOldPairs(!g_on.load(std::memory_order_relaxed));

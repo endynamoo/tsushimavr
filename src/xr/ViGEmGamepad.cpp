@@ -201,6 +201,11 @@ void PressAttack(unsigned ms) {
     g_pressXUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
+void ReleaseAttack() {
+    g_pressXFrom.store(0, std::memory_order_relaxed);
+    g_pressXUntil.store(0, std::memory_order_relaxed);
+}
+
 void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs) {
     const uint64_t now = GetTickCount64();
     g_holdLbUntil.store(0, std::memory_order_relaxed);

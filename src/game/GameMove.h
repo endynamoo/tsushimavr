@@ -247,6 +247,8 @@ public:
 
     void Stop() { phase_ = Phase::None; }
     bool running() const { return phase_ != Phase::None; }
+    // Ends it now, with no event (the mod refused the game's move: bout 79's end-suffering).
+    void Cancel() { phase_ = Phase::None; }
     Phase phase() const { return phase_; }
     Kind kind() const { return kind_; }
     const Profile& profile() const { return profile_; }
