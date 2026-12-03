@@ -71,7 +71,15 @@ using EvaluateFn = bool (*)(uintptr_t comp, uintptr_t gadget, int reason, const 
 using DescribeFn = uint64_t (*)(uintptr_t comp, void* desc, void* out12, void* out32, uint8_t* params);
 using FreePlanFn = void (*)(void* rows);
 using PairStateFn = void (*)(uintptr_t comp, int state, const void* info);
-constexpr int kReason = 118;           // as Jin's own heavy attack asks (bout 55)
+// The reasons tried, in order. Bouts 60-61 (live read): the katana's current ability takes the
+// input reasons 88, 60, 0 and 1, and reason 0 leads to entry 18 (reasons 0, 1 and 117), which
+// holds the light opener; 118 is no transition of it, so every plan was refused. X itself
+// evaluates with its input reason and no keys (+0xB2238E).
+struct Try {
+    int reason;
+    bool withKey;  // only plans that hold the opener's key, or any the reason allows
+};
+constexpr Try kTries[] = {{0, true}, {0, false}, {117, true}};
 constexpr size_t kPlanSize = 0x1D20;   // rows of 0xE8 from +0x18, count at +0x1D18
 constexpr size_t kRowSize = 0xE8;
 constexpr int kMostRows = 32;
@@ -341,7 +349,7 @@ struct Planned {
 };
 
 bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64_t key,
-          uintptr_t foe, Planned* out, bool* evaluated) {
+          uintptr_t foe, const Try& attempt, Planned* out, bool* evaluated) {
     *evaluated = false;
     static int logged = 0;
     const bool log = logged < 60;
@@ -361,7 +369,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
         const uint64_t* keys;
         int32_t count;
         int32_t pad;
-    } list{&key, 1, 0};
+    } list{&key, attempt.withKey ? 1 : 0, 0};
     int32_t* due = reinterpret_cast<int32_t*>(g_spec + 0x150);
     const int32_t wasDue = *due;
     *due = Now() + 1;  // so it describes the move (and the impact always comes after)
@@ -371,7 +379,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     t_describing = true;
     t_ours = true;
     __try {
-        ok = reinterpret_cast<EvaluateFn>(g_base + kEvaluate.offset)(comp, katana, kReason, &list, 1,
+        ok = reinterpret_cast<EvaluateFn>(g_base + kEvaluate.offset)(comp, katana, attempt.reason, &list, 1,
                                                                      g_spec, int64_t{-1}, g_plan);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_pairBroken = true;
@@ -392,9 +400,10 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
         ReadValue(katana + 0xE2, &flags);
         ReadValue(comp + 0x1CB8, &busy1);
         ReadValue(comp + 0x1CC0, &busy2);
-        Log("fake attack: pair: plan of %016llX at %llX: %s, %d rows, %d describe(s), partner half "
-            "%s (katana flags %02X, Jin busy %llX %llX)",
-            static_cast<unsigned long long>(key), static_cast<unsigned long long>(foe),
+        Log("fake attack: pair: plan of %016llX (reason %d, %s) at %llX: %s, %d rows, %d describe(s), "
+            "partner half %s (katana flags %02X, Jin busy %llX %llX)",
+            static_cast<unsigned long long>(key), attempt.reason, attempt.withKey ? "with the key" : "any",
+            static_cast<unsigned long long>(foe),
             ok ? "YES" : "refused", rows, g_described, g_partnerFound ? "found" : "none", flags,
             static_cast<unsigned long long>(busy1), static_cast<unsigned long long>(busy2));
     }
@@ -915,23 +924,15 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     if (!ReadValue(comp + kTarget, &lent) || !lent) {
         return false;  // never push an entry of Jin's while his target is empty
     }
-    // Plan before the hooks answer for Jin: the game evaluates an opener from an idle Jin.
-    // The light opener never goes through the evaluator (bout 55/60: refused, no rows); then
-    // plan Jin's heavy attack, which does (bout 55: +0xB12140, reason 118).
-    constexpr uint64_t kPlannable = 0x522BABA1B8C7943Cull;
+    // Plan before the hooks answer for Jin: the game evaluates an opener from an idle Jin, as X
+    // does. The first reason that gives a plan is used.
     static Planned planned;
     bool evaluated = false;
-    bool pair = Plan(jin, comp, katana, row, key, foes[0], &planned, &evaluated);
-    if (!evaluated && key != kPlannable) {
-        uintptr_t heavyRow = 0;
-        for (int32_t i = 0; i < rows && !heavyRow; ++i) {
-            uint64_t k = 0;
-            if (ReadValue(table + static_cast<uintptr_t>(i) * 0xE0, &k) && k == kPlannable) {
-                heavyRow = table + static_cast<uintptr_t>(i) * 0xE0;
-            }
-        }
-        if (heavyRow) {
-            pair = Plan(jin, comp, katana, heavyRow, kPlannable, foes[0], &planned, &evaluated);
+    bool pair = false;
+    for (const Try& attempt : kTries) {
+        pair = Plan(jin, comp, katana, row, key, foes[0], attempt, &planned, &evaluated);
+        if (evaluated) {
+            break;
         }
     }
     g_active.store(true);
