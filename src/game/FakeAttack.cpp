@@ -223,7 +223,9 @@ void OnOutcome(uintptr_t weapon, void* desc, void* partner, const uint64_t* row,
     }
     const bool soft = outcome == 0 || outcome == 3 || outcome == 7;
     bool supported = false;
-    if (g_guardOn.load(std::memory_order_relaxed) && object && soft && key) {
+    // Bout 67: forced with his window closed, the game planned no reaction for him. Only an
+    // open guard window is a block (as the game itself decides a real X).
+    if (g_guardOn.load(std::memory_order_relaxed) && object && soft && key && window == 1) {
         __try {
             supported = reinterpret_cast<SupportsFn>(g_base + kSupports.offset)(weapon, key, kBlocked);
             if (supported) {
@@ -247,6 +249,7 @@ void OnOutcome(uintptr_t weapon, void* desc, void* partner, const uint64_t* row,
             g_forced ? "; made it 9 Blocked"
             : !g_guardOn.load(std::memory_order_relaxed) ? "; left (fake_guard.txt off)"
             : !soft ? "; kept"
+            : window != 1 ? "; kept (his guard window is not open)"
             : "; NOT blockable (no Blocked animation for this ability)");
     }
 }
@@ -514,11 +517,55 @@ struct Planned {
     alignas(16) uint8_t info[kInfoSize] = {};
 };
 
+// The katana's row with `key` (def +0x350, 0xE0 each, count +0x358), or 0.
+uintptr_t RowOf(uintptr_t katana, uint64_t key) {
+    uintptr_t def = 0, table = 0;
+    int32_t rows = 0;
+    if (!ReadValue(katana + 0x28, &def) || !ReadValue(def + 0x350, &table) ||
+        !ReadValue(def + 0x358, &rows) || rows <= 0 || rows > 4096) {
+        return 0;
+    }
+    for (int32_t i = 0; i < rows; ++i) {
+        uint64_t k = 0;
+        if (ReadValue(table + static_cast<uintptr_t>(i) * 0xE0, &k) && k == key) {
+            return table + static_cast<uintptr_t>(i) * 0xE0;
+        }
+    }
+    return 0;
+}
+
+// Bout 67: the evaluator refuses the opener unless the katana's current ability (+0x5E8, a row)
+// is the drawn combat stance B268C4A0500EBF05 (or an attack). With the VR sword it is mostly
+// 4F37F6D4C369785B or 002BCE9A6151379D (or 002869B366F7F9B3), and 59 of 60 plans were refused.
+constexpr uint64_t kCombatStance = 0xB268C4A0500EBF05ull;
+constexpr uint64_t kNotStances[] = {0x4F37F6D4C369785Bull, 0x002BCE9A6151379Dull,
+                                    0x002869B366F7F9B3ull};
+
+// A plan's rows (the struct CommitPlan takes: rows of 0xE8 from +0x18, count at +0x1D18): the
+// foe's paired reaction row (type 1 on his comp, subtype 0, flag 8), or 0.
+uintptr_t FoeRowIn(uintptr_t plan, uintptr_t foeComp, int32_t* count) {
+    *count = -1;
+    if (!ReadValue(plan + 0x1D18, count) || *count <= 0 || *count > kMostRows) {
+        return 0;
+    }
+    for (int32_t i = 0; i < *count; ++i) {
+        const uintptr_t r = plan + 0x18 + static_cast<uintptr_t>(i) * kRowSize;
+        int32_t type = -1, subtype = -1;
+        uint32_t flags = 0;
+        uintptr_t object = 0;
+        if (ReadValue(r, &type) && type == 1 && ReadValue(r + 8, &object) && object == foeComp &&
+            ReadValue(r + 0x10, &subtype) && subtype == 0 && ReadValue(r + 0x18, &flags) && (flags & 8)) {
+            return r;
+        }
+    }
+    return 0;
+}
+
 bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64_t key,
           uintptr_t foe, const Try& attempt, Planned* out, bool* evaluated) {
     *evaluated = false;
-    static int logged = 0;
-    const bool log = logged < 60;
+    static int logged = 0, refusedLogged = 0;
+    bool log = logged < 40;
     uintptr_t foeComp = 0;
     int pair = 0, dead = 1;
     uintptr_t partner = 0;
@@ -544,14 +591,34 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     g_natural = g_final = -99;
     g_forced = false;
     bool ok = false;
+    // From the combat stance (see kCombatStance), put back right after.
+    uintptr_t current = 0, stance = 0;
+    uint64_t currentKey = 0;
+    ReadValue(katana + 0x5E8, &current);
+    ReadValue(current, &currentKey);
+    bool swapped = false;
+    for (uint64_t k : kNotStances) {
+        if (currentKey == k && (stance = RowOf(katana, kCombatStance)) != 0) {
+            swapped = true;
+        }
+    }
     t_describing = true;
     t_ours = true;
     __try {
+        if (swapped) {
+            *reinterpret_cast<uintptr_t*>(katana + 0x5E8) = stance;
+        }
         ok = reinterpret_cast<EvaluateFn>(g_base + kEvaluate.offset)(comp, katana, attempt.reason, &list, 1,
                                                                      g_spec, int64_t{-1}, g_plan);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_pairBroken = true;
         Log("fake attack: pair: the evaluator FAILED; pairs are off until the game restarts");
+    }
+    if (swapped) {
+        uintptr_t now = 0;
+        if (ReadValue(katana + 0x5E8, &now) && now == stance) {
+            *reinterpret_cast<uintptr_t*>(katana + 0x5E8) = current;
+        }
     }
     t_describing = false;
     t_ours = false;
@@ -561,8 +628,14 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     if (rows < 0 || rows > kMostRows) {
         rows = 0;
     }
+    if (!ok) {
+        log = refusedLogged < 15;
+    }
     if (log) {
-        ++logged;
+        ++(ok ? logged : refusedLogged);
+        Log("fake attack: pair: evaluated with the katana's current ability %016llX%s",
+            static_cast<unsigned long long>(currentKey),
+            swapped ? ", shown to the game as the combat stance B268C4A0500EBF05" : "");
         uint8_t flags = 0;
         uintptr_t busy1 = 0, busy2 = 0;
         ReadValue(katana + 0xE2, &flags);
@@ -603,6 +676,21 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
         }
         if (type == 1 && object == foeComp && subtype == 0 && (flags & 8) && !found) {
             found = r;
+        }
+        // Bout 67: Jin's own plan never holds the foe's row. The game commits a second plan to
+        // the target at Jin's move state 2 (+0xB1F130: CommitPlan(target's comp, params
+        // +0x988)); the move's params come from Jin's row's objects, so look in them.
+        const uintptr_t objects[] = {o58, o60, o68};
+        for (int j = 0; j < 3 && !found && type == 0; ++j) {
+            int32_t count = -1;
+            const uintptr_t inner = objects[j] ? FoeRowIn(objects[j], foeComp, &count) : 0;
+            if (log && count > 0) {
+                Log("fake attack: pair:     row %d's object %d is a plan of %d rows%s", i, j, count,
+                    inner ? ": it holds the foe's reaction row" : "");
+            }
+            if (inner) {
+                found = reinterpret_cast<uint8_t*>(inner);
+            }
         }
     }
     bool ready = false;
@@ -1064,6 +1152,17 @@ void SetGuard(bool on) {
 
 bool On() {
     return g_ready && g_on.load(std::memory_order_relaxed);
+}
+
+int GuardWindow(uintptr_t person) {
+    if (!person || !g_hasTagOk || !g_guardOn.load(std::memory_order_relaxed)) {
+        return -1;
+    }
+    __try {
+        return reinterpret_cast<HasTagFn>(g_base + kHasTag.offset)(person, 0x10, kGuardWindowTag) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
 }
 
 bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, uint64_t key,

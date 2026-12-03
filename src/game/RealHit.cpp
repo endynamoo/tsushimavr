@@ -1451,19 +1451,33 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In the game's slow motion the enemy is open: no guard of his stops the swing. Nor
     // when the game has broken his guard (Broken.h).
     const bool guardBroken = Broken(target);
-    if (!isAnimal && !suffering && g_guards.load(std::memory_order_relaxed) &&
-        !blockhit::SlowMotion() && !guardBroken &&
-        (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
-         WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
-        Facing(guard.owner ? guard.owner : target, hilt, guard.type)) {
+    const bool mayGuard = !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken;
+    bool guarded = mayGuard && g_guards.load(std::memory_order_relaxed) &&
+                   (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
+                    WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
+                   Facing(guard.owner ? guard.owner : target, hilt, guard.type);
+    // fake_guard.txt: a foe whose guard window is open (the game's own test for blocking a
+    // real X, +0x86EC80) blocks a VR hit that comes from in front of him: no damage, sparks
+    // and recoil as for a guard of his weapon.
+    bool byWindow = false;
+    if (!guarded && mayGuard && fakeattack::GuardWindow(target) == 1 && FacesFrom(target, hilt)) {
+        guarded = byWindow = true;
+        guard = {};
+        guard.type = 7;  // his katana
+        guard.owner = target;
+        for (int k = 0; k < 3; ++k) {
+            guard.at[k] = ray.at[k];
+        }
+    }
+    if (guarded) {
         if (!g_swing.Guarded(target, point)) {
             return false;
         }
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
-        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d",
+        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s",
             g_swing.number(), static_cast<unsigned long long>(target), Health(target),
-            guard.type);
+            guard.type, byWindow ? " (his guard window is open: the game's block)" : "");
         blockhit::Met met;
         met.guard = blade::Guard::Block;
         met.twoHands = g_twoHands;
