@@ -1431,6 +1431,22 @@ All [static], from the pinned exe; not seen in the game yet. Used by `infinite_a
   written. The refill's reason is let through on the horse's side. Each hook checks the
   bytes from the `lea` before it through the `cmp`.
 
+## A thrown ammo's velocity and gravity (2026-12-03, bout 68)
+
+- **`+0x370` is not the velocity.** In the tick (`+0xBAC4C0`) it is the pull added each
+  frame (`+0xBAC7F1`: it, less `+0x740` times the velocity, goes to `+0x93CE60` with the
+  turn), and the bomb's launch (`+0xBB0240`, `CBomb` and `CGrenade`) hands its Z
+  (`+0x378`) to the flight solver `+0x8726F0` as gravity. Bout 68 and 69 read it as
+  (0, 0, -980) at the launch of every sticky bomb. The section above, which reads it as the
+  velocity, is wrong there.
+- **The velocity** is set through vtable `+0x178` (`+0x591DF0`, all five classes), which
+  stores it at `+0x1E0` (`+0x93F3C0`, which also wakes the body). The bomb's launch calls it
+  with the solved velocity (with a target: speed `+0x780`, then `+0xBAC130` stores the
+  arrival) or with `+0x770` (none).
+- In bout 68 the mod wrote the hand's line into `+0x370` at 980 cm/s: the bomb's gravity
+  pointed along the hand and it floated. `torso_gadgets.txt` now calls the setter and leaves
+  the gravity.
+
 ## The ghost tools: the quick-fire tool and its throw (2026-12-03)
 
 All [static], from the pinned exe; not seen in the game yet. Used by `torso_gadgets.txt`

@@ -5012,10 +5012,22 @@ bool ThingInModel(uintptr_t item, const float root[16], float out[3]) {
 // Where the hands are from the bow on Jin's back and from his quiver, in his model space,
 // for the grips (read by PlayBowGrips). `wrists` are the player's, `eye` the view, both in
 // his model space; `draw` is the sword's.
+// The bow on his back (0) and the quiver (1), in his model space, for the marker
+// (MeasureGadgets): where the grips take them.
+struct BowMarks {
+    bool known[2] = {};
+    bool in[2] = {};
+    float point[2][3] = {};
+};
+std::mutex g_bowMarksMutex;
+BowMarks g_bowMarks;
+
 void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
                      const float eye[3], const nativedraw::SwordDraw::Output& draw) {
     const vrbow::Config config = xr::BowConfig();
     if (!config.on || !config.grips) {
+        std::lock_guard lock(g_bowMarksMutex);
+        g_bowMarks = BowMarks();
         return;
     }
     const bowgrips::Config grips = xr::BowGripConfig();
@@ -5042,6 +5054,27 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
             bowgrips::Measure(wrists[1], quiverKnown, quiver, true, spot, grips.quiverReach);
     }
     xr::SetBowReach(reach);
+    {
+        BowMarks marks;
+        // The game's thing where it can be read, its spot on the body otherwise.
+        marks.known[0] = valid[0];
+        marks.in[0] = reach.bow.in;
+        if (bowKnown) {
+            std::memcpy(marks.point[0], bow, sizeof(bow));
+        } else {
+            bowgrips::FromEye(eye, bowgrips::kBowSpot, marks.point[0]);
+        }
+        marks.known[1] = valid[1] && grips.quiver != bowgrips::Quiver::None;
+        marks.in[1] = reach.quiver.in;
+        if (quiverKnown) {
+            std::memcpy(marks.point[1], quiver, sizeof(quiver));
+        } else {
+            bowgrips::FromEye(eye, hip ? bowgrips::kHipQuiver : bowgrips::kShoulderQuiver,
+                              marks.point[1]);
+        }
+        std::lock_guard lock(g_bowMarksMutex);
+        g_bowMarks = marks;
+    }
 
     // Once a second while a grip is near: what is where, to place them.
     static std::mutex mutex;
@@ -5201,12 +5234,38 @@ uintptr_t QuickFireChoiceAt() {
 }
 
 // Every ammo launched (+0xBA9780, the launch all of them end in: vtable +0x228, rcx the
-// ammo). Its launch velocity (+0x370, cm/s), its target (+0x670) and arrival (+0x730, the
-// game clock) are set by then and only read after (RE-NOTES.md "Arrows in flight"). A thrown
-// gadget's is turned along the hand there; with gadget_probe.txt every one near Jin is logged.
+// ammo). Its velocity (+0x1E0, cm/s, set through vtable +0x178), its target (+0x670) and
+// arrival (+0x730, the game clock) are set by then (RE-NOTES.md "Arrows in flight"). +0x370
+// is NOT its velocity but the pull on it each frame, its gravity (0, 0, -980): bout 68 turned
+// that along the hand, and the sticky bomb floated. A thrown gadget's velocity is turned
+// along the hand there; with gadget_probe.txt every one near Jin is logged.
 constexpr uint32_t kAmmoLaunch = 0xBA9780;
 constexpr uint8_t kAmmoLaunchBytes[] = {0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x5B,
                                         0x18, 0x49, 0x89, 0x7B, 0x20, 0x55};
+// The ammo's velocity setter (vtable +0x178 of all five classes): stores it at +0x1E0 and
+// wakes the body (+0x93F3C0). Called only when the vtable holds this one.
+constexpr uint32_t kAmmoSetVelocity = 0x591DF0;
+constexpr uint32_t kAmmoVelocity = 0x1E0;
+constexpr uint32_t kAmmoGravity = 0x370;
+constexpr uint32_t kAmmoThrowSpeed = 0x780;  // the speed a bomb's throw is solved with
+
+using AmmoSetVelocityFn = void(__fastcall*)(uintptr_t ammo, const float* velocity);
+
+bool SetAmmoVelocity(uintptr_t ammo, uintptr_t vtable, const float velocity[3]) {
+    uintptr_t setter = 0;
+    if (!ReadPointer(vtable + 0x178, &setter) || setter != g_mainImageBase + kAmmoSetVelocity) {
+        return false;
+    }
+    alignas(16) float v[4] = {velocity[0], velocity[1], velocity[2], 0.0f};
+    __try {
+        reinterpret_cast<AmmoSetVelocityFn>(setter)(ammo, v);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    float check[3]{};
+    return ReadFloats(ammo + kAmmoVelocity, check, 3) && std::fabs(check[0] - v[0]) < 1.0f &&
+           std::fabs(check[1] - v[1]) < 1.0f && std::fabs(check[2] - v[2]) < 1.0f;
+}
 struct AmmoClass {
     const char* name;
     uint32_t vtable;
@@ -5254,12 +5313,15 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
     }
     const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
     uintptr_t vtable = 0, from = 0, target = 0;
-    float start[3]{}, game[3]{}, jin[3]{};
+    float start[3]{}, game[3]{}, jin[3]{}, gravity[3]{}, throwSpeed = 0.0f;
     int32_t arrival = 0;
     if (!pawn || !ReadPointer(ammo, &vtable) || !ReadFloats(ammo + 0x640, start, 3) ||
-        !ReadFloats(ammo + 0x370, game, 3) || !ReadFloats(pawn + kPawnPosition, jin, 3)) {
+        !ReadFloats(ammo + kAmmoVelocity, game, 3) ||
+        !ReadFloats(pawn + kPawnPosition, jin, 3)) {
         return;
     }
+    ReadFloats(ammo + kAmmoGravity, gravity, 3);
+    ReadFloats(ammo + kAmmoThrowSpeed, &throwSpeed, 1);
     ReadPointer(static_cast<uintptr_t>(ctx.rsp), &from);  // who launched it
     ReadPointer(ammo + 0x670, &target);
     ReadBytes(ammo + 0x730, &arrival, 4);
@@ -5282,14 +5344,15 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
         }
         if (++inWindow <= 8) {
             Log("gadget probe: an ammo launched %.0f cm from Jin: %s (vtable +0x%llX), "
-                "launched from +0x%llX; from (%.0f, %.0f, %.0f) at %.0f cm/s, heading %.1f "
-                "pitch %.1f; target %llX, arrival %d; %llu ms after the mod's last RB for a "
+                "launched from +0x%llX; from (%.0f, %.0f, %.0f) at %.0f cm/s (+0x1E0), heading "
+                "%.1f pitch %.1f; its gravity (+0x370) (%.0f, %.0f, %.0f), its throw's speed "
+                "(+0x780) %.0f; target %llX, arrival %d; %llu ms after the mod's last RB for a "
                 "throw",
                 fromJin, kind ? kind : "not a known ammo class",
                 static_cast<unsigned long long>(vtable - g_mainImageBase),
                 static_cast<unsigned long long>(fromOffset), start[0], start[1], start[2], speed,
-                gh / vrbow::kDegree, gp / vrbow::kDegree, static_cast<unsigned long long>(target),
-                arrival,
+                gh / vrbow::kDegree, gp / vrbow::kDegree, gravity[0], gravity[1], gravity[2],
+                throwSpeed, static_cast<unsigned long long>(target), arrival,
                 static_cast<unsigned long long>(thrown.tick ? now - thrown.tick : 0));
         }
     }
@@ -5310,33 +5373,37 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
     }
     float hand[3]{}, sent[3]{}, apart = 0.0f;
     tg::Aim aim = tg::Aim::Unusable;
+    // At least the game's own speed (its target's, or its throw's), and never the floating
+    // 980 cm/s of bout 68.
+    const float least = tg::ThrowSpeed(speed, throwSpeed, config.leastSpeed);
     if (turnKnown) {
         tg::RoomToGame(thrown.dir, turn, hand);
-        aim = tg::AimThrow(game, hand, config.keepDegrees, sent, &apart);
+        aim = tg::AimThrow(game, hand, config.keepDegrees, least, sent, &apart);
     }
     bool wrote = false;
-    if (config.aim && aim == tg::Aim::Hand) {
-        // Along the hand, at the game's speed; arrived at once, so it is not steered back to
-        // the game's target on the way (as the bow's arrows, OnArrowLaunch).
-        wrote = WriteFloat(ammo + 0x370, sent[0]) && WriteFloat(ammo + 0x374, sent[1]) &&
-                WriteFloat(ammo + 0x378, sent[2]) && WriteInt32(ammo + 0x730, 0);
+    if (config.aim && aim != tg::Aim::Unusable) {
+        // Through the game's own setter; arrived at once, so it is not steered back to the
+        // game's target on the way (as the bow's arrows, OnArrowLaunch). Its gravity is left.
+        wrote = SetAmmoVelocity(ammo, vtable, sent) && WriteInt32(ammo + 0x730, 0);
     } else {
         std::memcpy(sent, game, sizeof(sent));
     }
     float hh = 0.0f, hp = 0.0f;
     vrbow::Angles(hand, &hh, &hp);
     Log("gadgets: the %s's launch found (%s %llX, launched from +0x%llX, %llu ms after RB): "
-        "the game's line heading %.1f pitch %.1f at %.0f cm/s (target %llX), the hand's "
-        "heading %.1f pitch %.1f, %.0f deg apart: %s%s",
+        "the game's line heading %.1f pitch %.1f at %.0f cm/s (target %llX, its throw's "
+        "speed %.0f, its gravity %.0f), the hand's heading %.1f pitch %.1f, %.0f deg apart: "
+        "%s, at %.0f cm/s%s",
         tg::Noun(thrown.item), kind, static_cast<unsigned long long>(ammo),
         static_cast<unsigned long long>(fromOffset),
         static_cast<unsigned long long>(now - thrown.tick), gh / vrbow::kDegree,
-        gp / vrbow::kDegree, speed, static_cast<unsigned long long>(target),
-        hh / vrbow::kDegree, hp / vrbow::kDegree, apart,
+        gp / vrbow::kDegree, speed, static_cast<unsigned long long>(target), throwSpeed,
+        gravity[2], hh / vrbow::kDegree, hp / vrbow::kDegree, apart,
         !turnKnown ? "the room's heading not known, left alone"
-        : !config.aim && aim == tg::Aim::Hand ? "left to the game's aim (6th number 0)"
-                                              : tg::AimName(aim),
-        config.aim && aim == tg::Aim::Hand && !wrote ? " (NOT WRITTEN)" : "");
+        : !config.aim && aim != tg::Aim::Unusable ? "left to the game's aim (6th number 0)"
+                                                  : tg::AimName(aim),
+        tg::Length(sent),
+        config.aim && aim != tg::Aim::Unusable && !wrote ? " (NOT WRITTEN)" : "");
     std::lock_guard lock(g_gadgetFlightMutex);
     g_gadgetFlight.ammo = ammo;
     g_gadgetFlight.vtable = vtable;
@@ -5361,18 +5428,22 @@ void FollowGadgetFlight(uint64_t now) {
     uintptr_t vtable = 0;
     float at[3]{}, velocity[3]{};
     if (!ReadPointer(flight.ammo, &vtable) || vtable != flight.vtable ||
-        !ReadFloats(flight.ammo + 0x120, at, 3) || !ReadFloats(flight.ammo + 0x370, velocity, 3)) {
+        !ReadFloats(flight.ammo + 0x120, at, 3) ||
+        !ReadFloats(flight.ammo + kAmmoVelocity, velocity, 3)) {
         Log("gadgets: the %s 150 ms after its launch: gone (or not readable)",
             torsogadgets::Noun(flight.item));
         return;
     }
     const float travel[3] = {at[0] - flight.start[0], at[1] - flight.start[1],
                              at[2] - flight.start[2]};
+    float vh = 0.0f, vp = 0.0f;
+    vrbow::Angles(velocity, &vh, &vp);
     Log("gadgets: the %s %llu ms after its launch: %.0f cm on, %.0f deg from the line it was "
-        "sent along (more than a few: the game steered it), now at %.0f cm/s",
+        "sent along (more than a few: the game steered it), now at %.0f cm/s heading %.1f "
+        "pitch %.1f (falling: its gravity works)",
         torsogadgets::Noun(flight.item), static_cast<unsigned long long>(now - flight.tick),
         torsogadgets::Length(travel), torsogadgets::DegreesBetween(travel, flight.sent),
-        torsogadgets::Length(velocity));
+        torsogadgets::Length(velocity), vh / vrbow::kDegree, vp / vrbow::kDegree);
 }
 
 // gadget_probe.txt: Jin's quick-fire tool and saved choice, and his ammo counts (craft items
@@ -5469,11 +5540,84 @@ void ShowGadgetMarker(bool on, const float point[3], const float world[16], floa
     g_gadgetGlowTick = now;
 }
 
+// The dropped sword or scabbard on the ground, lit as the scabbard is to sheathe: faint
+// within 6 m of a hand, bright within the force pull's reach (2 m), so it can be found and
+// pulled. Only the one nearer a hand. `grips` are in his model space, `world` his root.
+std::mutex g_droppedGlowMutex;
+glow::Line g_droppedGlow;
+uint64_t g_droppedGlowTick = 0;
+
+void LightDropped(const float grips[2][3], const bool valid[2], const float world[16]) {
+    static glow::Fade fade;
+    static uint64_t last = 0;
+    static int shown = -1;
+    const uint64_t now = GetTickCount64();
+    const float dt = last ? static_cast<float>(now - last) / 1000.0f : 0.0f;
+    last = now;
+    bool fallen[2] = {};
+    float place[2][16]{};
+    {
+        std::lock_guard blade(g_bladeMutex);
+        fallen[0] = g_fallen && !g_forcePull.active();
+        fallen[1] = g_fallenScabbard && !g_scabbardPull.active();
+        std::memcpy(place[0], g_fallenPlace, sizeof(place[0]));
+        std::memcpy(place[1], g_fallenScabbardPlace, sizeof(place[1]));
+    }
+    int which = -1;
+    float best = -1.0f;
+    const bool allowed = g_highlight.load(std::memory_order_relaxed);
+    for (int item = 0; item < 2 && allowed; ++item) {
+        float at[3]{};
+        if (!fallen[item] || !nativedraw::ToLocal(place[item] + 12, world, at)) {
+            continue;
+        }
+        for (int side = 0; side < 2; ++side) {
+            if (!valid[side]) {
+                continue;
+            }
+            const float d = torsogadgets::Distance(grips[side], at);
+            if (d <= 600.0f && (best < 0.0f || d < best)) {
+                best = d;
+                which = item;
+            }
+        }
+    }
+    if (which != shown) {
+        if (which >= 0) {
+            Log("highlight: the dropped %s lit (%.0f cm from a hand; bright within %.0f, the "
+                "force pull's reach)",
+                which == 0 ? "sword" : "scabbard", best, nativedrop::kPullReach);
+        }
+        shown = which;
+    }
+    static float keep[16] = {};
+    static float strength = 0.0f;
+    if (which >= 0) {
+        std::memcpy(keep, place[which], sizeof(keep));
+        strength = best <= nativedrop::kPullReach ? 1.0f : 0.35f;
+    }
+    glow::Line line;
+    line.strength = fade.Update(which >= 0, dt) * strength;
+    if (line.strength > 0.0f) {
+        // Along it, as the scabbard's highlight (its joint's Z, the blade's length).
+        for (int i = 0; i < glow::kPoints; ++i) {
+            const float z = nativedraw::kClear * static_cast<float>(i) /
+                            static_cast<float>(glow::kPoints - 1);
+            const float at[3] = {0.0f, 0.0f, z};
+            nativedraw::ToModel(at, keep, line.point[i]);
+        }
+    }
+    std::lock_guard lock(g_droppedGlowMutex);
+    g_droppedGlow = line;
+    g_droppedGlowTick = now;
+}
+
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16]) {
     namespace tg = torsogadgets;
+    LightDropped(grips, valid, world);
     const tg::Config config = xr::GadgetConfig();
     static std::mutex mutex;
     std::lock_guard lock(mutex);
@@ -5545,7 +5689,43 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
             shown = now;
         }
-        ShowGadgetMarker(on, point, world, marker.strength);
+        float strength = marker.strength;
+        // No gadget near: the bow on his back (the left hand) or the quiver (the right),
+        // in the same style, within 30 cm of a free hand.
+        static int bowShown = -1;
+        int bowNow = -1;
+        if (!on) {
+            BowMarks marks;
+            {
+                std::lock_guard bowLock(g_bowMarksMutex);
+                marks = g_bowMarks;
+            }
+            float best = -1.0f;
+            for (int side = 0; side < 2; ++side) {
+                if (!marks.known[side] || !valid[side] || draw.hold[side] ||
+                    xr::GadgetHeld(side) != tg::Item::None) {
+                    continue;
+                }
+                const float d = tg::Distance(grips[side], marks.point[side]);
+                if (d <= 30.0f && (best < 0.0f || d < best)) {
+                    best = d;
+                    bowNow = side;
+                }
+            }
+            if (bowNow >= 0) {
+                on = true;
+                std::memcpy(point, marks.point[bowNow], sizeof(point));
+                strength = marks.in[bowNow] ? 1.0f : 0.35f;
+            }
+        }
+        if (bowNow != bowShown) {
+            if (bowNow >= 0) {
+                Log("gadgets: marker shown on %s", bowNow == 0 ? "the bow on his back"
+                                                                : "the quiver");
+            }
+            bowShown = bowNow;
+        }
+        ShowGadgetMarker(on, point, world, strength);
     }
 
     const uint64_t now = GetTickCount64();
@@ -6775,6 +6955,14 @@ void OnSetPose(SafetyHookContext& ctx) {
                 }
             }
             glow::Project(gadget, t_pose, tangents[0], tangents[1], &rendered.gadget);
+            glow::Line dropped;
+            {
+                std::lock_guard lock(g_droppedGlowMutex);
+                if (g_droppedGlowTick != 0 && now - g_droppedGlowTick <= 100) {
+                    dropped = g_droppedGlow;
+                }
+            }
+            glow::Project(dropped, t_pose, tangents[0], tangents[1], &rendered.dropped);
 
             blockhit::Met met;
             float age = 0.0f;
@@ -8998,11 +9186,11 @@ void ControlThread() {
         {
             const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-            float numbers[7] = {};
+            float numbers[8] = {};
             int count = 0;
             if (exists) {
                 std::ifstream file(g_dir + L"torso_gadgets.txt");
-                while (count < 7 && file >> numbers[count]) {
+                while (count < 8 && file >> numbers[count]) {
                     ++count;
                 }
             }
@@ -9012,7 +9200,8 @@ void ControlThread() {
                 gadgets.throwSpeed != was.throwSpeed ||
                 gadgets.drinkSeconds != was.drinkSeconds || gadgets.heal != was.heal ||
                 gadgets.mouthRadius != was.mouthRadius || gadgets.aim != was.aim ||
-                gadgets.keepDegrees != was.keepDegrees) {
+                gadgets.keepDegrees != was.keepDegrees ||
+                gadgets.leastSpeed != was.leastSpeed) {
                 if (gadgets.on) {
                     Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of the gourd (on "
                         "the belt, right of the buckle), a kunai (on the chest strap, left of "
@@ -9021,11 +9210,11 @@ void ControlThread() {
                         "cm of the mouth for %.1f s presses %s (the heal); a tool let go at "
                         "%.1f m/s or more is made the game's selected tool, then RB throws "
                         "it, launched %s (the game's own line kept within %.0f deg of the "
-                        "hand's)",
+                        "hand's) at %.0f m/s or the game's speed when more, with its gravity",
                         gadgets.reach, gadgets.mouthRadius, gadgets.drinkSeconds,
                         torsogadgets::HealButtonName(gadgets.heal), gadgets.throwSpeed,
                         gadgets.aim ? "along the hand" : "where the game aims (6th number 0)",
-                        gadgets.keepDegrees);
+                        gadgets.keepDegrees, gadgets.leastSpeed / 100.0f);
                 } else {
                     Log("gadgets: torso_gadgets.txt off");
                 }

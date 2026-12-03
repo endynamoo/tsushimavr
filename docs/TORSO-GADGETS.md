@@ -315,3 +315,19 @@ from the sticky bomb and the kunai) and not one take, and nothing says why. Now:
   reach / the sword has that hand / the bow is held / the hand is at the bow or the quiver,
   which come first>`.
 - The tool selection needs no HUD: the log says which tool the game had and took.
+
+### After bout 68 (2026-12-03)
+
+The markers showed and a sticky bomb was thrown, but untargeted it floated.
+
+- **The throw's physics.** The mod had written the hand's line into the ammo's `+0x370`,
+  which is its gravity, not its velocity (RE-NOTES.md "A thrown ammo's velocity and
+  gravity"). Now the velocity goes through the game's own setter (`+0x1E0`). The gravity is
+  left alone. The speed is the game's own, its throw's (`+0x780`), or the 8th number
+  (m/s, default 14), whichever is most.
+- **On the armour.** The places moved forward, to 21 cm from the chest joint (20 for the
+  smoke bomb) and 22 from the hips: at 14 and 16 the markers were inside him.
+- **The same highlight elsewhere.** With no gadget near a free hand, the bow on his back
+  (left hand) or the quiver (right) is marked, from within 30 cm. It is bright when the
+  grips take it. A dropped sword or scabbard is lit along its length: faint within 6 m of
+  a hand, bright within the force pull's 2 m. `no_highlight.txt` turns that off.

@@ -3237,6 +3237,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             if (shown.vr) {
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
+                highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
                 sparks::Draw(g_list, shown.sparks);
             }
         } else {

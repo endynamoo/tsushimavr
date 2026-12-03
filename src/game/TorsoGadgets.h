@@ -75,16 +75,17 @@ struct Place {
 
 // Starting points, to be moved in the headset with the "gadgets: reach" lines. Kept off the
 // left hip (the scabbard and the hilt, both grips), the right hip a little back (the
-// quiver), and behind the shoulders (the bow, the other quiver).
+// quiver), and behind the shoulders (the bow, the other quiver). On the armour's outside:
+// in bout 68 the markers at 14 cm (chest) and 16 (belt) forward were inside his body.
 inline constexpr Place kPlaces[kItems] = {
-    {Item::Gourd, Anchor::Belt, {16.0f, -9.0f, 2.0f}, true, "on the belt, right of the buckle"},
-    {Item::Kunai, Anchor::Chest, {14.0f, 9.0f, -6.0f}, true,
+    {Item::Gourd, Anchor::Belt, {22.0f, -9.0f, 2.0f}, true, "on the belt, right of the buckle"},
+    {Item::Kunai, Anchor::Chest, {21.0f, 9.0f, -6.0f}, true,
      "on the chest strap, left of the breastbone"},
-    {Item::Sticky, Anchor::Chest, {14.0f, -9.0f, -4.0f}, true, "in the chest pouch, right, high"},
+    {Item::Sticky, Anchor::Chest, {21.0f, -9.0f, -4.0f}, true, "in the chest pouch, right, high"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
     {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
-    {Item::Smoke, Anchor::Chest, {14.0f, -9.0f, -20.0f}, true, "in the chest pouch, right, low"},
+    {Item::Smoke, Anchor::Chest, {20.0f, -9.0f, -20.0f}, true, "in the chest pouch, right, low"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };
@@ -238,11 +239,13 @@ struct Config {
     bool aim = true;            // the throw's launch along the hand (false: the game's aim)
     float keepDegrees = 12.0f;  // the game's own line is kept when the hand's is this close
     uint64_t selectMs = 150;    // RB waits at most this for the game to take the tool
+    float leastSpeed = 1400.0f; // cm/s a thrown tool leaves at, at least (the game's own, or
+                                // its throw's, when that is more)
 };
 
 // torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <drink s> <heal 0 up
 // / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
-// degrees>", all optional. Out-of-range numbers keep the default.
+// degrees> <least throw m/s>", all optional. Out-of-range numbers keep the default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
@@ -266,6 +269,9 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     }
     if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 45.0f) {
         config.keepDegrees = numbers[6];
+    }
+    if (count > 7 && numbers[7] >= 3.0f && numbers[7] <= 40.0f) {
+        config.leastSpeed = numbers[7] * 100.0f;
     }
     return config;
 }
@@ -379,7 +385,7 @@ private:
 // The aim: the launch of the thrown thing, in game space (cm/s, Z up).
 
 enum class Aim {
-    Hand,      // turned along the hand, at the game's speed
+    Hand,      // turned along the hand, at the throw's speed (ThrowSpeed)
     Kept,      // the hand's line is within `keepDegrees` of the game's (its target): kept
     Unusable,  // no game speed, or no hand line: left alone
 };
@@ -406,20 +412,41 @@ inline float DegreesBetween(const float a[3], const float b[3]) {
 
 // `game` is the launch velocity the game chose, `hand` the hand's line (game space, any
 // length). `out` is what to launch with: the game's speed along the hand, or the game's own.
-inline Aim AimThrow(const float game[3], const float hand[3], float keepDegrees, float out[3],
-                    float* apart = nullptr) {
+// The speed (cm/s) a thrown tool leaves at: the game's own launch, its throw's speed (the
+// ammo's +0x780) or `least`, whichever is most. Bout 68: the sticky bomb went off at the
+// game's 980 cm/s untargeted and was seen to float.
+inline float ThrowSpeed(float game, float throwSpeed, float least) {
+    float speed = std::isfinite(least) && least > 0.0f ? least : 1400.0f;
+    if (std::isfinite(game) && game > speed && game < 1.0e5f) {
+        speed = game;
+    }
+    if (std::isfinite(throwSpeed) && throwSpeed > speed && throwSpeed < 1.0e5f) {
+        speed = throwSpeed;
+    }
+    return speed;
+}
+
+// The launch velocity of a thrown tool: along the hand's line at `speed`, or along the
+// game's own (its target) when the hand's is within `keepDegrees` of it. Without a line from
+// the game (none, or straight down: untargeted), the hand's. Nothing usable: the game's.
+inline Aim AimThrow(const float game[3], const float hand[3], float keepDegrees, float speed,
+                    float out[3], float* apart = nullptr) {
     for (int i = 0; i < 3; ++i) {
         out[i] = game[i];
     }
-    const float speed = Length(game);
+    const float gameSpeed = Length(game);
     const float size = Length(hand);
     if (apart) {
         *apart = DegreesBetween(game, hand);
     }
-    if (!(speed > 1.0f) || !(speed < 1.0e6f) || !(size > 1e-6f) || !std::isfinite(size)) {
+    if (!(size > 1e-6f) || !std::isfinite(size) || !(speed > 1.0f) || !(speed < 1.0e5f)) {
         return Aim::Unusable;
     }
-    if (DegreesBetween(game, hand) <= keepDegrees) {
+    const bool gameLine = gameSpeed > 1.0f && gameSpeed < 1.0e6f;
+    if (gameLine && DegreesBetween(game, hand) <= keepDegrees) {
+        for (int i = 0; i < 3; ++i) {
+            out[i] = game[i] / gameSpeed * speed;
+        }
         return Aim::Kept;
     }
     for (int i = 0; i < 3; ++i) {

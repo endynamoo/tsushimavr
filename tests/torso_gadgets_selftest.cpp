@@ -5,6 +5,7 @@
 //
 //   build\bin\torso_gadgets_selftest.exe
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -159,7 +160,7 @@ void TestPlaces() {
     body.left[0] = -1.0f;
     body.left[1] = 0.0f;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
-    Check("place: turned gourd ahead along +Y", Near(at[1], 16.0f, 0.01f));
+    Check("place: turned gourd ahead along +Y", Near(at[1], 22.0f, 0.01f));
     Check("place: turned gourd right along +X", Near(at[0], 9.0f, 0.01f));
 
     // Leaning forward 30 degrees: the chest places lean, the belt's stay level.
@@ -175,7 +176,7 @@ void TestPlaces() {
     body.up[2] = c;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
     Check("place: leaning, the gourd stays level", Near(at[2], 99.0f, 0.01f));
-    Check("place: leaning, the gourd 16 cm ahead", Near(at[0], 16.0f, 0.01f));
+    Check("place: leaning, the gourd 22 cm ahead", Near(at[0], 22.0f, 0.01f));
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at);
     Check("place: leaning, the kunai lower", at[2] < 128.0f);
 
@@ -185,7 +186,7 @@ void TestPlaces() {
     body.up[0] = 1.0f;
     body.up[2] = 0.0f;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
-    Check("place: bent over, the gourd ahead", Near(at[0], 16.0f, 0.01f) && std::isfinite(at[1]));
+    Check("place: bent over, the gourd ahead", Near(at[0], 22.0f, 0.01f) && std::isfinite(at[1]));
 
     // The forearm: only with the wrist.
     Check("place: no wrist, no darts",
@@ -230,6 +231,14 @@ void TestPlaces() {
         }
     }
     Check("place: the built ones in front", front);
+    Check("place: on the armour (20 cm or more ahead, bout 68)", [&] {
+        for (int i = 0; i < tg::kItems; ++i) {
+            if (tg::kPlaces[i].built && !(tg::kPlaces[i].offset[0] >= 20.0f)) {
+                return false;
+            }
+        }
+        return true;
+    }());
     Check("place: the built ones apart", apart);
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Sticky)], at);
     Check("place: the sticky bomb to the right, high", at[1] < -5.0f && at[2] > 125.0f);
@@ -697,21 +706,42 @@ void TestAim() {
     float out[3], apart = 0.0f;
     // The hand threw 40 degrees to the left: turned, at the game's speed.
     const float left[3] = {0.766f, 0.643f, 0.0f};
-    Check("aim: along the hand", tg::AimThrow(game, left, 12.0f, out, &apart) == tg::Aim::Hand);
+    const float speed = tg::ThrowSpeed(tg::Length(game), 0.0f, 1400.0f);
+    Check("aim: along the hand",
+          tg::AimThrow(game, left, 12.0f, speed, out, &apart) == tg::Aim::Hand);
     Check("aim: the game's speed", Near(tg::Length(out), tg::Length(game), 0.5f));
     Check("aim: the hand's line", Near(out[1] / tg::Length(out), 0.643f, 0.001f) &&
                                       Near(out[2], 0.0f, 0.001f));
     Check("aim: how far apart", apart > 40.0f && apart < 45.0f);
     // Close to the game's line (its target): kept.
     const float close[3] = {0.97f, 0.05f, 0.24f};
-    Check("aim: close is kept", tg::AimThrow(game, close, 12.0f, out) == tg::Aim::Kept &&
-                                    out[0] == game[0] && out[2] == game[2]);
-    Check("aim: nothing kept with 0", tg::AimThrow(game, close, 0.0f, out) == tg::Aim::Hand);
-    // No speed, or no line: left alone.
+    Check("aim: close is kept",
+          tg::AimThrow(game, close, 12.0f, speed, out) == tg::Aim::Kept &&
+              Near(out[0], game[0], 0.5f) && Near(out[2], game[2], 0.5f));
+    Check("aim: nothing kept with 0",
+          tg::AimThrow(game, close, 0.0f, speed, out) == tg::Aim::Hand);
+    // No game line: the hand's, at the least speed. No hand line: left alone.
     const float none[3] = {0.0f, 0.0f, 0.0f};
-    Check("aim: no game speed", tg::AimThrow(none, left, 12.0f, out) == tg::Aim::Unusable);
-    Check("aim: no hand line", tg::AimThrow(game, none, 12.0f, out) == tg::Aim::Unusable &&
+    Check("aim: no game speed: the hand's",
+          tg::AimThrow(none, left, 12.0f, 1400.0f, out) == tg::Aim::Hand &&
+              Near(tg::Length(out), 1400.0f, 0.5f));
+    Check("aim: no hand line", tg::AimThrow(game, none, 12.0f, speed, out) == tg::Aim::Unusable &&
                                    out[0] == game[0]);
+    // Bout 68: untargeted, the game's line was straight down at 980 cm/s (its gravity, read
+    // as the velocity). The throw goes along the hand, at least at the least speed.
+    const float down[3] = {0.0f, 0.0f, -980.0f};
+    const float ahead[3] = {0.9f, -0.4f, 0.13f};
+    const float least = tg::ThrowSpeed(980.0f, 0.0f, 1400.0f);
+    Check("aim: untargeted: the least speed", Near(least, 1400.0f, 0.01f));
+    Check("aim: untargeted: along the hand",
+          tg::AimThrow(down, ahead, 12.0f, least, out) == tg::Aim::Hand &&
+              Near(tg::Length(out), 1400.0f, 0.5f) && out[2] > 0.0f);
+    Check("aim: a faster game kept", Near(tg::ThrowSpeed(2100.0f, 1800.0f, 1400.0f), 2100.0f, 0.01f));
+    Check("aim: the throw's speed", Near(tg::ThrowSpeed(900.0f, 1800.0f, 1400.0f), 1800.0f, 0.01f));
+    Check("aim: junk ignored",
+          Near(tg::ThrowSpeed(NAN, 1.0e9f, 1400.0f), 1400.0f, 0.01f));
+    tg::Config eight = tg::Parse(true, std::array<float, 8>{15, 1.2f, 0.5f, 0, 14, 1, 12, 20}.data(), 8);
+    Check("config: 8th number, the least throw", Near(eight.leastSpeed, 2000.0f, 0.01f));
 
     // The room to the game: forward (-Z) is +X with no turn; up is +Z; right (+X) is -Y.
     float g[3];
