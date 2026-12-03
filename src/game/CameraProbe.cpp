@@ -1263,6 +1263,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         static nativeclimb::RollGate roll;
         static nativefinisher::FinisherGate finisher;
         static float heldControl = 1.0f;
+        static float heldOwn = 1.0f;  // the player's share of his turn and posture
         static nativeclimb::HideGate hide;
         static bool heldHidden = false;
         static float heldUpright = 0.0f;
@@ -1369,7 +1370,13 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                     walk.speed());
             }
             const bool wasFinishing = finisher.finishing();
+            const bool movesFree = realhit::MovesFree();
+            finisher.SetSmooth(movesFree);
             finisher.Update(HeroInFinisher(), riding != 0, dt);
+            // The game's moves play freely (finisher_old_feel.txt off): no turn of his body
+            // toward the view, no straightening or squaring, and no centring under the view
+            // over its animation either (bout 65: the finisher was turned 41 deg off).
+            heldOwn = movesFree ? finisher.control() : 1.0f;
             if (finisher.finishing() != wasFinishing) {
                 Log("finisher: %s", finisher.finishing() ? "START, the game has his body" : "END");
             }
@@ -1402,9 +1409,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             last = time;
         }
         weight = held;
-        stance.turn = heldTurn;
-        stance.stride = heldStride;
-        stance.upright = heldUpright;
+        stance.turn = heldTurn * heldOwn;
+        stance.stride = heldStride * heldOwn;
+        stance.upright = heldUpright * heldOwn;
         stance.control = heldControl;
         stance.hidden = heldHidden;
         speed = heldSpeed;
@@ -3396,8 +3403,10 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     }
     // Not on its way to or from the scabbard, or to the hand, or near the scabbard. Not
     // while it is held out of something (physical_sword.txt): it would trail into it.
+    // Nor in the game's moves when they play freely: the blade trailed its fast swing.
     const bool on = !(draw.place > 0.0f) && !draw.nearMouth && !pulled &&
-                    !g_swordTouching.load(std::memory_order_relaxed);
+                    !g_swordTouching.load(std::memory_order_relaxed) &&
+                    !(realhit::MovesFree() && realhit::Finishing());
     nativedraw::Compose(joint, root, world);
     const float weight =
         nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed),
@@ -8675,6 +8684,10 @@ void ControlThread() {
                            INVALID_FILE_ATTRIBUTES);
         realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
+        // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
+        // moves, with the old blend and timing (RealHit.h SetMoveFeel).
+        realhit::SetMoveFeel(GetFileAttributesW((g_dir + L"finisher_old_feel.txt").c_str()) ==
+                             INVALID_FILE_ATTRIBUTES);
         // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
         realhit::SetGuardBreak(GetFileAttributesW((g_dir + L"guard_break.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES);

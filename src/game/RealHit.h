@@ -23,6 +23,12 @@ void SetGuards(bool on);
 void SetGuardBreak(bool on);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
+// The game's moves play freely (the default; finisher_old_feel.txt turns it off): the
+// mod leaves all of Jin's body to the game's animation, eases in and out of it, pulls the
+// two together only until it lands, and hands back when Jin's action changes after it
+// (GameMove.h SetEndByAction), not at a fixed time.
+void SetMoveFeel(bool free);
+bool MovesFree();
 // damage_by_hit.txt: a real hit's damage by how hard and where it lands (Damage.h).
 void SetDamageByHit(bool on);
 // animal_hits.txt: real swings hit animals too (deer, boars, bears, wolves, dogs, foxes,

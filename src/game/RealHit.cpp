@@ -927,6 +927,7 @@ uint32_t g_swingNumber = 0;
 uint32_t g_attackId = 0;
 bool g_twoHands = false;
 std::atomic<bool> g_finishers{false};
+std::atomic<bool> g_movesFree{true};  // finisher_old_feel.txt turns it off
 // How fast each point of the blade goes through the world, with Jin's own run (cm/s): a
 // cut while sprinting meets the enemy that much harder, but the swing alone measures it
 // against Jin (2026-12-02: cuts while sprinting were not hits). The camera update only.
@@ -981,6 +982,7 @@ std::mutex g_moveLock;
 gamemove::GameMove g_move;
 std::atomic<bool> g_moving{false};
 std::atomic<bool> g_movePulls{false};
+std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
 uintptr_t g_followed = 0;  // its health is logged a little later
@@ -1697,6 +1699,8 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
                  MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
                  letGoOfLb);
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+    g_moveLanded.store(false, std::memory_order_relaxed);
+    g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
     g_moving.store(true, std::memory_order_relaxed);
     return true;
 }
@@ -1903,10 +1907,24 @@ void SetFinishers(bool on) {
     }
 }
 
+void SetMoveFeel(bool free) {
+    if (g_movesFree.exchange(free) != free) {
+        Log("finisher: the game's moves play %s", free ? "freely (its whole body, eased, ended by "
+                                                         "Jin's action)"
+                                                       : "as before (finisher_old_feel.txt)");
+    }
+}
+
+bool MovesFree() { return g_movesFree.load(std::memory_order_relaxed); }
+
 uintptr_t FinishTarget() {
-    // Not before X (LB is let go first, kLetGoForXMs): the pull waits for the move.
+    // Not before X (LB is let go first, kLetGoForXMs): the pull waits for the move. With
+    // MovesFree, not after it lands either: the game's paired move places the two then, and
+    // pulling them to kContact fought it (bout 65).
     return g_moving.load(std::memory_order_relaxed) &&
                    g_movePulls.load(std::memory_order_relaxed) &&
+                   !(g_movesFree.load(std::memory_order_relaxed) &&
+                     g_moveLanded.load(std::memory_order_relaxed)) &&
                    GetTickCount64() >= g_moveXAt.load(std::memory_order_relaxed)
                ? g_finishTarget.load(std::memory_order_relaxed)
                : 0;
@@ -1985,10 +2003,25 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::lock_guard guard(g_moveLock);
         if (g_move.running()) {
             const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
+            const int64_t action = JinAction(jin);
             const gamemove::Event event =
-                g_move.Update(now, MoveValue(g_move.kind(), target), JinAction(jin));
+                g_move.Update(now, MoveValue(g_move.kind(), target), action);
             const char* name = g_move.profile().name;
+            // Every change of Jin's action in the move, to see where the game's move ends.
+            static int64_t seenAction = gamemove::kUnknown;
+            static uintptr_t seenTarget = 0;
+            if (seenTarget != target) {
+                seenTarget = target;
+                seenAction = action;
+            } else if (action != seenAction && action != gamemove::kUnknown) {
+                Log("finisher: Jin's action %lld in the game's %s (%s)",
+                    static_cast<long long>(action), name,
+                    g_move.phase() == gamemove::Phase::Landed ? "after it landed"
+                                                              : "before it landed");
+                seenAction = action;
+            }
             if (event == gamemove::Event::Landed) {
+                g_moveLanded.store(true, std::memory_order_relaxed);
                 Log("finisher: the game's %s landed %llu ms after X (%.2f health left, life "
                     "state %d; Jin's action changed %lld ms after X)",
                     name, static_cast<unsigned long long>(g_move.landedAfter()), Health(target),
@@ -2022,8 +2055,18 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     Log("finisher: the game's %s: %s: handed back", name, why);
                 }
             }
+            if (event == gamemove::Event::Done) {
+                Log("finisher: the game's %s ended %s",
+                    name, g_move.endedByAction() ? "by Jin's action (the game started something "
+                                                   "else)"
+                                                 : "by its time");
+                seenTarget = 0;
+            } else if (event != gamemove::Event::Nothing && event != gamemove::Event::Landed) {
+                seenTarget = 0;
+            }
             if (!g_move.running()) {
                 g_moving.store(false, std::memory_order_relaxed);
+                g_moveLanded.store(false, std::memory_order_relaxed);
             }
         }
     }

@@ -80,6 +80,11 @@ struct Profile {
     uint32_t afterMs;  // after it lands, the rest of the move
     bool pulls;        // the two float together (the dash moves Jin by itself)
     uint32_t startMs;  // Jin's action has changed by then, or X did nothing; 0: not checked
+    // With SetEndByAction: after it lands, the move is the game's for at least endMinMs;
+    // then it ends as soon as Jin's action changes (the game starts something else: his
+    // stance again, or the player's stick or button), and at endMaxMs at the latest.
+    uint32_t endMinMs;
+    uint32_t endMaxMs;
 };
 
 inline Profile ProfileOf(Kind kind) {
@@ -88,17 +93,19 @@ inline Profile ProfileOf(Kind kind) {
         // every finisher and counter short (2026-12-02, bout 15).
         // Its X changed Jin's action within 68 ms in all 14 landings, and in none of the 15
         // misses within 119 ms: by 150 ms it has, or X did nothing.
-        case Kind::Finisher: return {"finisher", 450, 1600, true, 150};
-        case Kind::Counter: return {"counter", 800, 1200, true, 0};
-        case Kind::DodgeDash: return {"dash strike", 1300, 1000, false, 0};
-        case Kind::Standoff: return {"standoff strike", 1500, 1600, false, 0};
+        // Ended by Jin's action (bout 65, 2026-12-03: more of the game's animation), a
+        // little less than the fixed time at the earliest and 0.4 s more at the latest.
+        case Kind::Finisher: return {"finisher", 450, 1600, true, 150, 900, 2000};
+        case Kind::Counter: return {"counter", 800, 1200, true, 0, 700, 1600};
+        case Kind::DodgeDash: return {"dash strike", 1300, 1000, false, 0, 600, 1400};
+        case Kind::Standoff: return {"standoff strike", 1500, 1600, false, 0, 900, 2000};
         // Not checked early: no execution is in the state records yet.
-        case Kind::Execution: return {"execution", 550, 1600, true, 0};
+        case Kind::Execution: return {"execution", 550, 1600, true, 0, 900, 2000};
         // He lies on the ground: Jin goes to him by himself, and lifting a lying body
         // toward him would look wrong.
-        case Kind::EndSuffering: return {"end-suffering", 1000, 1600, false, 0};
+        case Kind::EndSuffering: return {"end-suffering", 1000, 1600, false, 0, 900, 2000};
     }
-    return {"move", 450, 700, true, 0};
+    return {"move", 450, 700, true, 0, 0, 0};
 }
 
 // Which of the game's moves a real hit becomes (finishers.txt), or false for its own hit.
@@ -160,7 +167,13 @@ public:
         health_ = health;
         action_ = action;
         actionAt_ = 0;
+        landedAction_ = kUnknown;
+        byAction_ = false;
     }
+
+    // finishers.txt without finisher_old_feel.txt: after it lands the move ends by Jin's
+    // action (Profile endMinMs, endMaxMs), not at a fixed afterMs. Kept across moves.
+    void SetEndByAction(bool on) { endByAction_ = on; }
 
     // `health`: the target's now; `action`: Jin's now, or kUnknown. Missed or NotStarted:
     // the caller makes the player's own hit.
@@ -206,6 +219,24 @@ public:
         if (!(health > 0.0f) && !dead_) {
             dead_ = now;
         }
+        if (endByAction_ && profile_.endMaxMs) {
+            const uint64_t in = now - landed_;
+            if (action != kUnknown) {
+                // Until endMinMs, every action it plays is still the move's own.
+                if (in < profile_.endMinMs || landedAction_ == kUnknown) {
+                    landedAction_ = action;
+                } else if (action != landedAction_) {
+                    phase_ = Phase::None;
+                    byAction_ = true;
+                    return Event::Done;
+                }
+            }
+            if (in > profile_.endMaxMs) {
+                phase_ = Phase::None;
+                return Event::Done;
+            }
+            return Event::Nothing;
+        }
         if (now - landed_ > profile_.afterMs) {
             phase_ = Phase::None;
             return Event::Done;
@@ -219,6 +250,8 @@ public:
     Kind kind() const { return kind_; }
     const Profile& profile() const { return profile_; }
     uint64_t landedAfter() const { return landed_ ? landed_ - started_ : 0; }
+    // Whether the last move ended because Jin's action changed (SetEndByAction).
+    bool endedByAction() const { return byAction_; }
     // How long after X Jin's action changed (ms), or -1: not seen, or not readable.
     int64_t actionAfter() const {
         return actionAt_ ? static_cast<int64_t>(actionAt_ - started_) : -1;
@@ -235,6 +268,9 @@ private:
     float health_ = 0.0f;
     int64_t action_ = kUnknown;
     uint64_t actionAt_ = 0;
+    int64_t landedAction_ = kUnknown;
+    bool endByAction_ = false;
+    bool byAction_ = false;
 };
 
 }  // namespace tsv::gamemove

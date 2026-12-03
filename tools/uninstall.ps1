@@ -90,7 +90,7 @@ $names = @(
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'more_attackers.txt',
     'more_enemies.txt', 'recoil.txt', 'vr_bow.txt', 'bow_grips.txt', 'game_parry.txt',
-    'damage_by_hit.txt', 'finishers.txt', 'combat_pace.txt', 'animal_hits.txt',
+    'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
     'horse_sword.txt',
     # for tests and development
