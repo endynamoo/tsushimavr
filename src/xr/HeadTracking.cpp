@@ -43,6 +43,7 @@
 #include "game/Clash.h"
 #include "game/HorseCall.h"
 #include "render/Highlight.h"
+#include "render/ShaderSet.h"
 #include "render/Sparks.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
@@ -1494,147 +1495,9 @@ void PollActions(XrTime time) {
 }
 
 bool CreateBlitPipeline() {
-    static const char* kShader = R"(
-cbuffer Overlay : register(b1) {
-    float4 hand;
-    float4 sword;
-    float4 arms[4];
-    float4 target;
-    float4 training;
-    float4 cameraPosition;
-    float4 cameraOrientation;
-    float4 tanFov;
-    float panelMode;
-};
-cbuffer Body : register(b2) {
-    float4 body[4];
-};
-Texture2D<float4> source : register(t0);
-SamplerState linearSampler : register(s0);
+    // The shaders: shaders/xr_blit.hlsl (render/ShaderSet.h).
 
-struct VSOut {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
-
-VSOut VSMain(uint id : SV_VertexID) {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    VSOut output;
-    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    output.uv = uv;
-    return output;
-}
-
-float3 RotateByQuat(float3 v, float4 q) {
-    float3 t = 2.0 * cross(q.xyz, v);
-    return v + q.w * t + cross(q.xyz, t);
-}
-
-float4 PSMain(VSOut input) : SV_Target {
-    if (panelMode > 0.5) {
-        const float4 background = float4(0.02, 0.02, 0.03, 1.0);
-        float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-        float tanX = lerp(tanFov.x, tanFov.y, (ndc.x + 1.0) * 0.5);
-        float tanY = lerp(tanFov.z, tanFov.w, (ndc.y + 1.0) * 0.5);
-        float3 direction = RotateByQuat(normalize(float3(tanX, tanY, -1.0)),
-                                        cameraOrientation);
-        if (abs(direction.z) < 1e-5) return background;
-        float t = (-2.0 - cameraPosition.z) / direction.z;
-        if (t <= 0.0) return background;
-        float3 hit = cameraPosition.xyz + direction * t;
-        float2 panelUv = float2(hit.x / 1.6 + 0.5, 0.5 - hit.y / 0.9);
-        if (panelUv.x < 0.0 || panelUv.x > 1.0 || panelUv.y < 0.0 || panelUv.y > 1.0) {
-            return background;
-        }
-        return source.Sample(linearSampler, panelUv);
-    }
-
-    float4 color = source.Sample(linearSampler, input.uv);
-    float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-    for (int arm = 0; arm < 4; ++arm) {
-        if (arms[arm].x > -1.5) {
-            float2 ab = arms[arm].zw - arms[arm].xy;
-            float len2 = max(dot(ab, ab), 1e-6);
-            float t = saturate(dot(ndc - arms[arm].xy, ab) / len2);
-            float d = length(ndc - (arms[arm].xy + ab * t));
-            if (d < 0.009) {
-                color = float4(0.2, 0.8, 1.0, 1.0);
-            }
-        }
-    }
-    if (training.x > 0.5) {
-        for (int i = 0; i < 3; ++i) {
-            float2 origin = float2(0.02 + i * 0.035, 0.02);
-            if (input.uv.x > origin.x && input.uv.x < origin.x + 0.03 &&
-                input.uv.y > origin.y && input.uv.y < origin.y + 0.03) {
-                float value = i == 0 ? training.y : (i == 1 ? training.z : training.w);
-                color = value > 0.5 ? float4(0.2, 1.0, 0.3, 1.0)
-                                    : float4(0.15, 0.15, 0.18, 1.0);
-            }
-        }
-    }
-    for (int limb = 0; limb < 4; ++limb) {
-        if (body[limb].x > -1.5) {
-            float2 ab = body[limb].zw - body[limb].xy;
-            float len2 = max(dot(ab, ab), 1e-6);
-            float t = saturate(dot(ndc - body[limb].xy, ab) / len2);
-            float d = length(ndc - (body[limb].xy + ab * t));
-            if (d < 0.009) {
-                color = float4(0.4, 1.0, 0.5, 1.0);
-            }
-        }
-    }
-    if (target.x > -1.5) {
-        float2 ab = target.zw - target.xy;
-        float len2 = max(dot(ab, ab), 1e-6);
-        float t = saturate(dot(ndc - target.xy, ab) / len2);
-        float d = length(ndc - (target.xy + ab * t));
-        if (d < 0.012) {
-            color = float4(1.0, 0.2, 0.6, 1.0);
-        }
-    }
-    if (hand.z > 0.5) {
-        if (distance(ndc, hand.xy) < 0.035) {
-            color = float4(0.15, 1.0, 0.35, 1.0);
-        }
-    }
-    if (sword.x > -1.5) {
-        float2 ab = sword.zw - sword.xy;
-        float len2 = max(dot(ab, ab), 1e-6);
-        float t = saturate(dot(ndc - sword.xy, ab) / len2);
-        float d = length(ndc - (sword.xy + ab * t));
-        if (d < 0.012) {
-            color = float4(0.75, 0.9, 1.0, 1.0);
-        }
-    }
-    return color;
-}
-)";
-
-    ID3DBlob* vs = nullptr;
-    ID3DBlob* ps = nullptr;
-    ID3DBlob* error = nullptr;
-    HRESULT hr = D3DCompile(kShader, std::strlen(kShader), "xr_blit", nullptr, nullptr,
-                            "VSMain", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &error);
-    if (FAILED(hr)) {
-        Log("xr: VS compile failed: %s", error ? static_cast<const char*>(error->GetBufferPointer())
-                                               : "?");
-        if (error) error->Release();
-        return false;
-    }
-    hr = D3DCompile(kShader, std::strlen(kShader), "xr_blit", nullptr, nullptr, "PSMain",
-                    "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &error);
-    if (FAILED(hr)) {
-        Log("xr: PS compile failed: %s", error ? static_cast<const char*>(error->GetBufferPointer())
-                                               : "?");
-        if (error) error->Release();
-        vs->Release();
-        return false;
-    }
-    if (error) {
-        error->Release();
-        error = nullptr;
-    }
+    HRESULT hr = S_OK;
 
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -1682,8 +1545,6 @@ float4 PSMain(VSOut input) : SV_Target {
         Log("xr: root signature serialize failed: %s",
             rootError ? static_cast<const char*>(rootError->GetBufferPointer()) : "?");
         if (rootError) rootError->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     if (FAILED(g_device->CreateRootSignature(0, signature->GetBufferPointer(),
@@ -1691,16 +1552,12 @@ float4 PSMain(VSOut input) : SV_Target {
                                              IID_PPV_ARGS(&g_rootSignature)))) {
         Log("xr: root signature creation failed");
         signature->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     signature->Release();
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = g_rootSignature;
-    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pso.SampleMask = UINT_MAX;
     pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -1711,9 +1568,8 @@ float4 PSMain(VSOut input) : SV_Target {
     pso.RTVFormats[0] = g_swapchainFormat;
     pso.SampleDesc = {1, 0};
     pso.NodeMask = 0;
-    hr = g_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_blitPso));
-    vs->Release();
-    ps->Release();
+    shaders::Kind kind = shaders::Kind::Dxil;
+    hr = shaders::CreatePipeline(g_device, pso, "xr_blit", &g_blitPso, &kind);
     if (FAILED(hr)) {
         Log("xr: blit PSO creation failed (0x%08X)", static_cast<unsigned>(hr));
         return false;
@@ -1729,74 +1585,15 @@ float4 PSMain(VSOut input) : SV_Target {
     }
     g_srvSize = g_device->GetDescriptorHandleIncrementSize(
         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    Log("xr: blit pipeline ready (RTV format=%d)", static_cast<int>(g_swapchainFormat));
+    Log("xr: blit pipeline ready (RTV format=%d, shaders %s%s)", static_cast<int>(g_swapchainFormat),
+        shaders::KindName(kind), shaders::PreferDxbc() ? ", dxbc_shaders.txt" : "");
     return true;
 }
 
 bool CreatePanelPipeline() {
-    static const char* kShader = R"(
-cbuffer PanelRay : register(b0) { float4x4 invViewProj; };
-Texture2D<float4> source : register(t0);
-SamplerState linearSampler : register(s0);
+    // The shaders: shaders/xr_panel.hlsl (render/ShaderSet.h).
 
-struct VSOut {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
-
-VSOut VSMain(uint id : SV_VertexID) {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    VSOut output;
-    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    output.uv = uv;
-    return output;
-}
-
-float4 PSMain(VSOut input) : SV_Target {
-    const float4 background = float4(0.02, 0.02, 0.03, 1.0);
-    float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-    float4 nearPoint = mul(float4(ndc, 0.0, 1.0), invViewProj);
-    float4 farPoint = mul(float4(ndc, 1.0, 1.0), invViewProj);
-    if (abs(nearPoint.w) < 1e-6 || abs(farPoint.w) < 1e-6) return background;
-    nearPoint /= nearPoint.w;
-    farPoint /= farPoint.w;
-    float3 direction = normalize(farPoint.xyz - nearPoint.xyz);
-    if (abs(direction.z) < 1e-5) return background;
-    float t = (-2.0 - nearPoint.z) / direction.z;
-    if (t <= 0.0) return background;
-    float3 hit = nearPoint.xyz + direction * t;
-    float2 panelUv = float2(hit.x / 1.6 + 0.5, 0.5 - hit.y / 0.9);
-    if (panelUv.x < 0.0 || panelUv.x > 1.0 || panelUv.y < 0.0 || panelUv.y > 1.0) {
-        return background;
-    }
-    return source.Sample(linearSampler, panelUv);
-}
-)";
-
-    ID3DBlob* vs = nullptr;
-    ID3DBlob* ps = nullptr;
-    ID3DBlob* error = nullptr;
-    HRESULT hr = D3DCompile(kShader, std::strlen(kShader), "panel", nullptr, nullptr,
-                            "VSMain", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &error);
-    if (FAILED(hr)) {
-        Log("xr: panel VS compile failed: %s",
-            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
-        if (error) error->Release();
-        return false;
-    }
-    hr = D3DCompile(kShader, std::strlen(kShader), "panel", nullptr, nullptr, "PSMain",
-                    "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &error);
-    if (FAILED(hr)) {
-        Log("xr: panel PS compile failed: %s",
-            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
-        if (error) error->Release();
-        vs->Release();
-        return false;
-    }
-    if (error) {
-        error->Release();
-        error = nullptr;
-    }
+    HRESULT hr = S_OK;
 
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -1842,16 +1639,12 @@ float4 PSMain(VSOut input) : SV_Target {
         Log("xr: panel root signature failed: %s",
             rootError ? static_cast<const char*>(rootError->GetBufferPointer()) : "?");
         if (rootError) rootError->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     if (FAILED(g_device->CreateRootSignature(0, signature->GetBufferPointer(),
                                              signature->GetBufferSize(),
                                              IID_PPV_ARGS(&g_panelRoot)))) {
         signature->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     signature->Release();
@@ -1864,8 +1657,6 @@ float4 PSMain(VSOut input) : SV_Target {
     };
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = g_panelRoot;
-    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     pso.InputLayout = {nullptr, 0};
     pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pso.SampleMask = UINT_MAX;
@@ -1876,9 +1667,8 @@ float4 PSMain(VSOut input) : SV_Target {
     pso.NumRenderTargets = 1;
     pso.RTVFormats[0] = g_swapchainFormat;
     pso.SampleDesc = {1, 0};
-    hr = g_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_panelPso));
-    vs->Release();
-    ps->Release();
+    shaders::Kind kind = shaders::Kind::Dxil;
+    hr = shaders::CreatePipeline(g_device, pso, "xr_panel", &g_panelPso, &kind);
     if (FAILED(hr)) {
         Log("xr: panel PSO failed (0x%08X)", static_cast<unsigned>(hr));
         return false;
@@ -1940,7 +1730,7 @@ float4 PSMain(VSOut input) : SV_Target {
     g_panelIndexView.BufferLocation = g_panelIndexBuffer->GetGPUVirtualAddress();
     g_panelIndexView.SizeInBytes = sizeof(indices);
     g_panelIndexView.Format = DXGI_FORMAT_R16_UINT;
-    Log("xr: panel pipeline ready (world-space menu)");
+    Log("xr: panel pipeline ready (world-space menu, shaders %s)", shaders::KindName(kind));
     return true;
 }
 
