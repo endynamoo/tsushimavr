@@ -2577,8 +2577,12 @@ void CreateOverlayPipelines() {
             static_cast<unsigned>(sparksError.result));
     }
     gadgetmesh::Error meshError;  // the torso gadgets' meshes (torso_gadgets.txt)
-    if (gadgetmesh::Initialize(g_device, g_swapchainFormat, &meshError)) {
-        Log("gadget meshes: ready (a gourd, a kunai, a sticky and a smoke bomb)");
+    int fromGame = 0;
+    if (gadgetmesh::Initialize(g_device, g_swapchainFormat, &meshError, g_exeDir.c_str(),
+                               &fromGame)) {
+        Log("gadget meshes: ready (a gourd, a kunai, a sticky and a smoke bomb); %d of them the "
+            "game's own models (assets/gadget_models.bin, tools/gadget_models.py)",
+            fromGame);
     } else {
         Log("gadget meshes: NOT available, %s failed (0x%08X)", meshError.step,
             static_cast<unsigned>(meshError.result));

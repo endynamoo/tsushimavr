@@ -88,6 +88,57 @@ void TestShapes() {
     Check("gourd: normals outward", outward);
 }
 
+void TestModels() {
+    std::vector<gadgetmesh::Vertex> built;
+    gadgetmesh::Range r[gadgetmesh::kShapes];
+    gadgetmesh::Build(&built, r);
+    Check("models: the worn kunai is the kunai until loaded",
+          r[gadgetmesh::kKunaiWorn].count == r[gadgetmesh::kKunai].count);
+    // A file with a gourd of one triangle and an unknown shape 9.
+    std::vector<uint8_t> file;
+    const auto put32 = [&](uint32_t v) {
+        for (int k = 0; k < 4; ++k) file.push_back(static_cast<uint8_t>(v >> (8 * k)));
+    };
+    const auto putf = [&](float f) {
+        uint32_t v;
+        std::memcpy(&v, &f, 4);
+        put32(v);
+    };
+    file.insert(file.end(), {'T', 'G', 'M', 'S'});
+    put32(1);
+    put32(2);
+    put32(gadgetmesh::kGourd);
+    put32(3);
+    for (int v = 0; v < 3; ++v) {
+        const float row[9] = {float(v), 0, 0, 0, 0, 1, 2.0f, 0.5f, 0.5f};
+        for (float f : row) putf(f);
+    }
+    put32(9);
+    put32(3);
+    for (int v = 0; v < 27; ++v) putf(0.0f);
+    std::vector<gadgetmesh::Vertex> models[gadgetmesh::kShapes];
+    bool got[gadgetmesh::kShapes];
+    Check("models: parsed", gadgetmesh::ParseModels(file.data(), file.size(), models, got));
+    Check("models: the gourd only", got[gadgetmesh::kGourd] && !got[gadgetmesh::kKunai] &&
+                                        models[gadgetmesh::kGourd].size() == 3);
+    Check("models: colours kept within 0..1", models[gadgetmesh::kGourd][0].c[0] == 1.0f);
+    std::vector<gadgetmesh::Vertex> all;
+    gadgetmesh::Range rr[gadgetmesh::kShapes];
+    gadgetmesh::Compose(built, r, models, got, &all, rr);
+    Check("models: the gourd replaced", rr[gadgetmesh::kGourd].count == 3);
+    Check("models: the rest kept", rr[gadgetmesh::kKunai].count == r[gadgetmesh::kKunai].count &&
+                                       rr[gadgetmesh::kSmoke].count == r[gadgetmesh::kSmoke].count);
+    Check("models: one after another", rr[gadgetmesh::kKunai].first == 3);
+    // Not one: wrong magic, short, a count of vertices not a multiple of 3.
+    std::vector<uint8_t> bad = file;
+    bad[0] = 'X';
+    Check("models: wrong magic", !gadgetmesh::ParseModels(bad.data(), bad.size(), models, got));
+    Check("models: short", !gadgetmesh::ParseModels(file.data(), 40, models, got));
+    bad = file;
+    bad[16] = 4;  // the gourd's count: 4
+    Check("models: not triangles", !gadgetmesh::ParseModels(bad.data(), bad.size(), models, got));
+}
+
 void TestProject() {
     gadgetmesh::Placed placed;
     placed.shape = gadgetmesh::kGourd;
@@ -266,6 +317,7 @@ void TestDraw() {
 
 int main() {
     TestShapes();
+    TestModels();
     TestProject();
     TestDraw();
     std::printf("gadget_mesh_selftest: %d checks, %d failed\n", g_checks, g_failures);

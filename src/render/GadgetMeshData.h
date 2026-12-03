@@ -12,11 +12,14 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace tsv::gadgetmesh {
 
-enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kShapes };
+// kKunaiWorn: the kunai on his chest strap (the game's bound pair when it is loaded; else the
+// one kunai, as kKunai).
+enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kShapes };
 
 struct Vertex {
     float p[3];  // cm
@@ -246,6 +249,90 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         Sphere(3.3f, 0.0f, 16, 10, clay, out);
         Cylinder(1.0f, 2.9f, 4.1f, 10, cork, out);
         ranges[kSmoke].count = static_cast<uint32_t>(out->size()) - ranges[kSmoke].first;
+    }
+    // Worn, the kunai is the same one until the game's pair is loaded.
+    {
+        ranges[kKunaiWorn].first = static_cast<uint32_t>(out->size());
+        const Range kunai = ranges[kKunai];
+        for (uint32_t i = 0; i < kunai.count; ++i) {
+            out->push_back((*out)[kunai.first + i]);
+        }
+        ranges[kKunaiWorn].count = kunai.count;
+    }
+}
+
+// The game's own models (assets/gadget_models.bin, made by tools/gadget_models.py from the
+// game's meshes): b"TGMS", version 1, a count, then per shape its id, its vertex count and
+// that many vertices of 9 floats, three a triangle. False, and nothing taken, when the file is
+// not that. A shape may be missing; an unknown id is skipped.
+inline bool ParseModels(const uint8_t* data, size_t size, std::vector<Vertex> models[kShapes],
+                        bool got[kShapes]) {
+    for (int s = 0; s < kShapes; ++s) {
+        models[s].clear();
+        got[s] = false;
+    }
+    const auto u32 = [&](size_t at, uint32_t* v) {
+        if (at + 4 > size) {
+            return false;
+        }
+        std::memcpy(v, data + at, 4);
+        return true;
+    };
+    uint32_t version = 0, count = 0;
+    if (!data || size < 12 || std::memcmp(data, "TGMS", 4) != 0 || !u32(4, &version) ||
+        version != 1 || !u32(8, &count) || count > 64) {
+        return false;
+    }
+    size_t at = 12;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t id = 0, vertices = 0;
+        if (!u32(at, &id) || !u32(at + 4, &vertices) || vertices % 3 != 0 ||
+            vertices > 200000) {
+            return false;
+        }
+        at += 8;
+        const size_t bytes = static_cast<size_t>(vertices) * 9 * sizeof(float);
+        if (at + bytes > size) {
+            return false;
+        }
+        if (id < static_cast<uint32_t>(kShapes)) {
+            std::vector<Vertex>& out = models[id];
+            out.resize(vertices);
+            for (uint32_t v = 0; v < vertices; ++v) {
+                float f[9];
+                std::memcpy(f, data + at + static_cast<size_t>(v) * 36, 36);
+                for (int k = 0; k < 3; ++k) {
+                    out[v].p[k] = f[k];
+                    out[v].n[k] = f[3 + k];
+                    out[v].c[k] = f[6 + k] < 0.0f ? 0.0f : (f[6 + k] > 1.0f ? 1.0f : f[6 + k]);
+                }
+                for (float x : f) {
+                    if (!std::isfinite(x)) {
+                        return false;
+                    }
+                }
+            }
+            got[id] = vertices > 0;
+        }
+        at += bytes;
+    }
+    return true;
+}
+
+// Our shapes, with each one the game's file has in its place.
+inline void Compose(const std::vector<Vertex>& built, const Range builtRanges[kShapes],
+                    const std::vector<Vertex> models[kShapes], const bool got[kShapes],
+                    std::vector<Vertex>* out, Range ranges[kShapes]) {
+    out->clear();
+    for (int s = 0; s < kShapes; ++s) {
+        ranges[s].first = static_cast<uint32_t>(out->size());
+        if (got[s]) {
+            out->insert(out->end(), models[s].begin(), models[s].end());
+        } else {
+            const Range r = builtRanges[s];
+            out->insert(out->end(), built.begin() + r.first, built.begin() + r.first + r.count);
+        }
+        ranges[s].count = static_cast<uint32_t>(out->size()) - ranges[s].first;
     }
 }
 

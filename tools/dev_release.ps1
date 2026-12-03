@@ -235,7 +235,7 @@ if (Test-Path -LiteralPath $extract) { Remove-Item -Recurse -Force $extract }
 Expand-Archive -LiteralPath $zip -DestinationPath $extract
 $mod = Get-ModFiles (Join-Path $extract 'TsushimaVR-uninstall.ps1')
 $aside = @()
-foreach ($name in $mod.Names + @('d3d12.dll', 'dinput8.dll', 'assets\proxy_body.bin', 'assets\proxy_body.json', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat', 'TsushimaVR-INSTALL.md')) {
+foreach ($name in $mod.Names + @('d3d12.dll', 'dinput8.dll', 'assets\proxy_body.bin', 'assets\proxy_body.json', 'assets\gadget_models.bin', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat', 'TsushimaVR-INSTALL.md')) {
     foreach ($candidate in (Join-Path $GameDir $name), (Join-Path $GameDir "$name.off")) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { $aside += Get-Item -LiteralPath $candidate }
     }

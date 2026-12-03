@@ -6090,6 +6090,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             if (inHand >= 0) {
                 ok = handsTracked[inHand] && HeldPlace(hands[inHand], inHand, &mesh);
             } else if (placed[i]) {
+                if (shape == gadgetmesh::kKunai) {
+                    mesh.shape = gadgetmesh::kKunaiWorn;  // the pair in its strap
+                }
                 ok = WornPlace(places[i], torso.forward, torso.left, torso.up, shape, &mesh);
             }
             if (ok) {

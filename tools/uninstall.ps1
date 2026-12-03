@@ -129,7 +129,7 @@ foreach ($pattern in $patterns) {
     }
 }
 $assets = Join-Path $GameDir 'assets'
-foreach ($name in 'proxy_body.bin', 'proxy_body.json') {
+foreach ($name in 'proxy_body.bin', 'proxy_body.json', 'gadget_models.bin') {
     $path = Join-Path $assets $name
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
 }

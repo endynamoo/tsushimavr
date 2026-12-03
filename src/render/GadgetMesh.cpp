@@ -2,6 +2,8 @@
 #include "render/ShaderSet.h"
 
 #include <cstring>
+#include <fstream>
+#include <string>
 #include <vector>
 
 namespace tsv::gadgetmesh {
@@ -34,14 +36,37 @@ bool Fail(Error* error, const char* step, HRESULT result) {
 
 }  // namespace
 
-bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
+bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
+                const wchar_t* directory, int* fromGame) {
     Stop();
+    if (fromGame) {
+        *fromGame = 0;
+    }
     if (!device || format == DXGI_FORMAT_UNKNOWN) {
         return Fail(error, "device or format", E_INVALIDARG);
     }
-    // The meshes, once, in memory the CPU writes and the GPU reads (small, and never changed).
+    // The meshes, once, in memory the CPU writes and the GPU reads (small, and never changed):
+    // ours, and the game's own where assets\gadget_models.bin has them.
+    std::vector<Vertex> built;
+    Range builtRanges[kShapes];
+    Build(&built, builtRanges);
+    std::vector<Vertex> models[kShapes];
+    bool got[kShapes] = {};
+    if (directory && *directory) {
+        std::ifstream file(std::wstring(directory) + L"assets\\gadget_models.bin",
+                           std::ios::binary);
+        if (file) {
+            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),
+                                             std::istreambuf_iterator<char>());
+            if (ParseModels(bytes.data(), bytes.size(), models, got) && fromGame) {
+                for (bool g : got) {
+                    *fromGame += g ? 1 : 0;
+                }
+            }
+        }
+    }
     std::vector<Vertex> vertices;
-    Build(&vertices, g_ranges);
+    Compose(built, builtRanges, models, got, &vertices, g_ranges);
     const UINT64 bytes = vertices.size() * sizeof(Vertex);
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_UPLOAD;

@@ -15,8 +15,10 @@ struct Error {
 };
 
 // Creates the pipeline and the meshes' vertex buffer for render targets of `format`. Call it
-// and Draw on one thread.
-bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error);
+// and Draw on one thread. `directory` (the game's, may be empty): its assets\gadget_models.bin
+// replaces the shapes it has with the game's own models. `fromGame`: how many it replaced.
+bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
+                const wchar_t* directory = nullptr, int* fromGame = nullptr);
 bool Ready();
 
 // The render target, viewport and scissor have to be set already. Changes the root signature,
