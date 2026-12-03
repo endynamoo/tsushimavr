@@ -57,10 +57,6 @@ to the headset's shape.
 *A finisher on an enemy by a stone lantern, with the next one already running in
 (2026-12-03).*
 
-![An archer shoots from across a field, and a swat of the katana sends the arrow back](assets/perfect-arrow-deflect.gif)
-
-*A perfect deflect: an arrow shot from 17.8 m, swatted back with the blade (2026-12-03).*
-
 ![A spearman on a forest path hops back out of reach of the katana's cut, then comes in again with a thrust](assets/spearman-hops-back.gif)
 
 *A spearman hops back from a cut, then thrusts (2026-12-03).*
