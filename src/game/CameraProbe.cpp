@@ -2594,7 +2594,8 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
-                    const nativedraw::SwordDraw::Output& draw, const float world[16]);
+                    const nativedraw::SwordDraw::Output& draw, const float world[16],
+                    const nativearms::HandTarget hands[2], const bool handsTracked[2]);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -2722,7 +2723,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         toModel(frame.eyeFromRoot, eye);
         MeasureBowReach(world, wrists, frame.valid, eye, draw);  // vr_bow.txt, the grips
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
-                       world);  // torso_gadgets.txt
+                       world, targets, tracked);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
     }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
@@ -5715,28 +5716,27 @@ bool Unit3(float v[3]) {
     return true;
 }
 
-// A gadget held in Jin's hand (`hand`: the joint's matrix; rows are its axes and its place)
-// the way that hand holds the katana's hilt (game/HiltAnchor.h): the gadget's +Z where the
-// hilt goes, and its 0 in the middle of the fingers.
-bool HeldPlace(const float hand[16], int side, gadgetmesh::Placed* out) {
+// A gadget held in Jin's hand (`hand`: where the arms put his wrist, and his fingers and
+// thumb; his model space) the way that hand holds the katana's hilt (game/HiltAnchor.h): the
+// gadget's +Z where the hilt goes, and its 0 in the middle of the fingers.
+bool HeldPlace(const nativearms::HandTarget& hand, int side, gadgetmesh::Placed* out) {
     const float* kF = side == 1 ? hilt::kFingers : hilt::kLeftFingers;
     const float* kT = side == 1 ? hilt::kThumb : hilt::kLeftThumb;
     const float* kW = side == 1 ? hilt::kWrist : hilt::kLeftWrist;
     // The middle of the fingers along the hilt: right -1.8 to +5.3, left -15.1 to -9.2.
     const float grip = side == 1 ? 1.75f : -12.15f;
-    const float sign = side == 1 ? -1.0f : 1.0f;  // the right hand's fingers are its -X
-    float f[3], t[3];
-    for (int k = 0; k < 3; ++k) {
-        f[k] = sign * hand[k];
-        t[k] = -sign * hand[8 + k];  // the right hand's thumb is its +Z, the left's -Z
-    }
+    float f[3] = {hand.fingers[0], hand.fingers[1], hand.fingers[2]};
+    float t[3] = {hand.thumb[0], hand.thumb[1], hand.thumb[2]};
     float ns[3], nw[3];
     Cross3(kF, kT, ns);
-    Cross3(f, t, nw);
-    if (!Unit3(f) || !Unit3(t) || !Unit3(ns) || !Unit3(nw)) {
+    if (!Unit3(f) || !Unit3(t) || !Unit3(ns)) {
         return false;
     }
-    float axis[3][3];  // the sword's X, Y and Z in the world
+    Cross3(f, t, nw);
+    if (!Unit3(nw)) {
+        return false;
+    }
+    float axis[3][3];  // the sword's X, Y and Z
     for (int e = 0; e < 3; ++e) {
         for (int k = 0; k < 3; ++k) {
             axis[e][k] = f[k] * kF[e] + t[k] * kT[e] + nw[k] * ns[e];
@@ -5746,8 +5746,8 @@ bool HeldPlace(const float hand[16], int side, gadgetmesh::Placed* out) {
         }
     }
     for (int k = 0; k < 3; ++k) {
-        const float origin = hand[12 + k] - (axis[0][k] * kW[0] + axis[1][k] * kW[1] +
-                                             axis[2][k] * kW[2]);
+        const float origin = hand.wrist[k] - (axis[0][k] * kW[0] + axis[1][k] * kW[1] +
+                                              axis[2][k] * kW[2]);
         out->origin[k] = origin + axis[2][k] * grip;
         out->x[k] = axis[0][k];
         out->y[k] = axis[1][k];
@@ -5757,6 +5757,24 @@ bool HeldPlace(const float hand[16], int side, gadgetmesh::Placed* out) {
         }
     }
     return true;
+}
+
+// From his model space to the world (`world`: his root, rows forward, left, up, place).
+void PlacedToWorld(const float world[16], gadgetmesh::Placed* p) {
+    float o[3], x[3], y[3], z[3];
+    for (int k = 0; k < 3; ++k) {
+        o[k] = world[12 + k] + p->origin[0] * world[k] + p->origin[1] * world[4 + k] +
+               p->origin[2] * world[8 + k];
+        x[k] = p->x[0] * world[k] + p->x[1] * world[4 + k] + p->x[2] * world[8 + k];
+        y[k] = p->y[0] * world[k] + p->y[1] * world[4 + k] + p->y[2] * world[8 + k];
+        z[k] = p->z[0] * world[k] + p->z[1] * world[4 + k] + p->z[2] * world[8 + k];
+    }
+    for (int k = 0; k < 3; ++k) {
+        p->origin[k] = o[k];
+        p->x[k] = x[k];
+        p->y[k] = y[k];
+        p->z[k] = z[k];
+    }
 }
 
 // A gadget worn at its place: upright, facing his front; the kunai point down in its strap.
@@ -5895,7 +5913,8 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
-                    const nativedraw::SwordDraw::Output& draw, const float world[16]) {
+                    const nativedraw::SwordDraw::Output& draw, const float world[16],
+                    const nativearms::HandTarget hands[2], const bool handsTracked[2]) {
     namespace tg = torsogadgets;
     LightDropped(grips, valid, world);
     const tg::Config config = xr::GadgetConfig();
@@ -6067,13 +6086,14 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     inHand = side;
                 }
             }
+            // All in his model space, then to the world.
             if (inHand >= 0) {
-                const float* hand = joints + nativearms::kArms[inHand].hand * 16;
-                ok = HeldPlace(hand, inHand, &mesh);
+                ok = handsTracked[inHand] && HeldPlace(hands[inHand], inHand, &mesh);
             } else if (placed[i]) {
                 ok = WornPlace(places[i], torso.forward, torso.left, torso.up, shape, &mesh);
             }
             if (ok) {
+                PlacedToWorld(world, &mesh);
                 shown[count++] = mesh;
             }
         }
