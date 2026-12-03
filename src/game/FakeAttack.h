@@ -62,6 +62,12 @@ void NoteContact(uintptr_t foe, int outcome);
 // Until `untilTick`, Jin's plans for X (reasons 0 and 117) that are not the end-suffering
 // are refused. EndSufferingResult: 0 nothing yet, 1 the game started it, -1 refused.
 void ExpectEndSuffering(uint64_t untilTick);
+
+// Any thread: a paired reaction the mod started (fake_guard.txt) holds Jin now: the foe's pair
+// state (+0x10B0) is not -1 and his partner (+0x10B8) is Jin. The game then moves Jin's body in
+// the pair (bout 91: a shield block pulled him in, and the player's arms fought it), so his
+// body is the game's, as in a finisher (CameraProbe.cpp HeroInFinisher).
+bool PairHoldsJin();
 int EndSufferingResult();
 
 }  // namespace tsv::fakeattack

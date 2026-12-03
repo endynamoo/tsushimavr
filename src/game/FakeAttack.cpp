@@ -1786,6 +1786,24 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     return true;
 }
 
+bool PairHoldsJin() {
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    if (!jin) {
+        return false;
+    }
+    for (const Paired& q : g_paired) {
+        const uintptr_t foe = q.foe;
+        uintptr_t foeComp = 0, partner = 0;
+        int state = -1;
+        if (foe && ReadValue(foe + kComp, &foeComp) && foeComp >= 0x10000 &&
+            ReadValue(foeComp + 0x10B0, &state) && state != -1 &&
+            ReadValue(foeComp + 0x10B8, &partner) && partner == jin) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void ExpectEndSuffering(uint64_t untilTick) {
     g_endSufferingResult.store(0, std::memory_order_relaxed);
     g_endSufferingUntil.store(untilTick, std::memory_order_relaxed);

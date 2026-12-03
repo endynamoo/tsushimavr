@@ -4417,7 +4417,10 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
 
 // Whether the game runs a finisher with Jin: one that a killing swing started (RealHit.h).
 // The game's own sign of one is not known yet; record_states.txt records what to look for.
-bool HeroInFinisher() { return realhit::Finishing(); }
+// The game's own moves of Jin's: its finishers, and a paired reaction of an enemy's to a VR
+// swing (his block or parry pulls Jin in, bout 91: 'the animation fights too much, relinquish
+// control to it at least at the same rate as finishers').
+bool HeroInFinisher() { return realhit::Finishing() || fakeattack::PairHoldsJin(); }
 
 // Logs each (view, caller) pair once, and every change of the active main camera.
 void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
