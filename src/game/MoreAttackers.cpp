@@ -145,12 +145,55 @@ constexpr uint8_t kGapUse1[] = {0xF3, 0x41, 0x0F, 0x10, 0xB4, 0x94, 0xA0, 0xD2, 
 constexpr uint8_t kGapUse2[] = {0x41, 0x0F, 0x2F, 0x94, 0x94, 0xA0, 0xD2, 0x22, 0x01};        // +0xA79C16
 constexpr uint8_t kGapUse3[] = {0xF3, 0x44, 0x0F, 0x10, 0x84, 0x90, 0xA0, 0xD2, 0x22, 0x01};  // +0xA85EA0
 constexpr uint8_t kGapUse4[] = {0xF3, 0x0F, 0x10, 0x8C, 0x90, 0xA0, 0xD2, 0x22, 0x01};        // +0xA85F6C
+// Archers one after another (MoreAttackers.h). The slot's game function, `mov [rdx],-14400;
+// mov rax,rdx; ret` (+0x999890); its one caller, `mov rax,[rdi]; call [rax+0x60]; mov eax,
+// [rax]; cmp eax,ebx; cmovg ebx,eax` (+0xAF40C5); the arrow wave's order, `mov rcx,[r15+0x28];
+// lea rdx,[rbp+0x67]; mov ebx,[clock]; mov r8,r9; call +0xAF4050; cmp ebx,[rax]; jl; mov
+// edx,3` (+0xCCE8D2); the instruction it reads and the shooting role, `mov r10d,[r14+0x50];
+// ...; mov eax,[r15+0x6D4]; cmp [rsi],eax` (+0xCCE868); the members, `mov rax,[r15+0x28];
+// mov rdi,[rax+0x430]; movsxd rax,[rax+0x438]; lea rsi,[rax+rax*8]; shl rsi,4` (+0xCCE645);
+// SetInstruction writing +0x50 and the clock at +0x54 (+0xA84280), and the brain's own 4
+// (+0xA873E8); the constructor's vtable (+0xCC380E) and the update in it (+0xCD0BF0).
+constexpr uint8_t kNoWaveLimitCode[] = {0xC7, 0x02, 0xC0, 0xC7, 0xFF, 0xFF, 0x48, 0x8B, 0xC2, 0xC3};
+constexpr uint8_t kNotBeforeCall[] = {0x48, 0x8B, 0x07, 0xFF, 0x50, 0x60, 0x8B,
+                                      0x00, 0x3B, 0xC3, 0x0F, 0x4F, 0xD8};  // +0xAF40C5
+// +0xCCE8D2
+constexpr uint8_t kArrowOrder[] = {0x49, 0x8B, 0x4F, 0x28, 0x48, 0x8D, 0x55, 0x67, 0x8B, 0x1D, 0x14,
+                                   0x05, 0x7D, 0x00, 0x4D, 0x8B, 0xC1, 0xE8, 0x68, 0x57, 0xE2, 0xFF,
+                                   0x3B, 0x18, 0x7C, 0x0D, 0xBA, 0x03, 0x00, 0x00, 0x00};
+constexpr uint8_t kArrowRole[] = {0x45, 0x8B, 0x56, 0x50, 0x41, 0x8D, 0x42, 0xFC, 0xA9, 0xFD, 0xFF,
+                                  0xFF, 0xFF, 0x0F, 0x84, 0x88, 0x00, 0x00, 0x00, 0x41, 0x8B, 0x87,
+                                  0xD4, 0x06, 0x00, 0x00, 0x39, 0x06};  // +0xCCE868
+constexpr uint8_t kArrowMembers[] = {0x49, 0x8B, 0x47, 0x28, 0x48, 0x8B, 0xB8, 0x30, 0x04,
+                                     0x00, 0x00, 0x48, 0x63, 0x80, 0x38, 0x04, 0x00, 0x00,
+                                     0x48, 0x8D, 0x34, 0xC0, 0x48, 0xC1, 0xE6, 0x04};  // +0xCCE645
+// +0xA84280
+constexpr uint8_t kSetInstruction[] = {0x83, 0xFA, 0xFF, 0x74, 0x4A, 0x3B, 0x51, 0x50, 0x74,
+                                       0x45, 0x4C, 0x8B, 0x41, 0x28, 0x89, 0x51, 0x50, 0x8B,
+                                       0x05, 0x5D, 0xAB, 0xA1, 0x00, 0x89, 0x41, 0x54};
+constexpr uint8_t kBrainDraws[] = {0x83, 0x79, 0x50, 0x04, 0x74, 0x47, 0x4C, 0x8B, 0x41,
+                                   0x28, 0xC7, 0x41, 0x50, 0x04, 0x00, 0x00, 0x00, 0x8B,
+                                   0x05, 0xF5, 0x79, 0xA1, 0x00, 0x89, 0x41, 0x54};  // +0xA873E8
+constexpr uint8_t kArrowVtableUse[] = {0x48, 0x8D, 0x05, 0xBB, 0x40, 0x5E, 0x00};  // +0xCC380E
+// The arrow wave's end (vtable +0x50): `cmp [rcx+0x740],0; mov rsi,rcx; je; movss xmm1,
+// [rcx+0x6E8]; movd xmm0,[rcx+0x30]`, its longest time and its start.
+constexpr uint8_t kArrowEnd[] = {0x40, 0x56, 0x83, 0xB9, 0x40, 0x07, 0x00, 0x00, 0x00, 0x48, 0x8B,
+                                 0xF1, 0x0F, 0x84, 0x52, 0x01, 0x00, 0x00, 0xF3, 0x0F, 0x10, 0x89,
+                                 0xE8, 0x06, 0x00, 0x00, 0x66, 0x0F, 0x6E, 0x41, 0x30};  // +0xCC78C0
+constexpr uintptr_t kArrowUpdate = 0xCD0BF0, kArrowShot = 0xCC96C0;  // vtable +0x48, +0x88
+constexpr uintptr_t kArrowDone = 0xCC78C0;                           // vtable +0x50
 
 // The local hero (Jin), as +0xAE9EBE compares it.
 constexpr uintptr_t kLocalHero = 0x34DBC30;
 // In the director: the one it fights, its members (stride 0x90) and how many, a pending
 // request's kind (-1 for none) and a trainer's (-1 for none).
 constexpr uintptr_t kTarget = 0x38, kMemberCount = 0x438, kRequest = 0xAB0, kTrainer = 0xD08;
+constexpr uintptr_t kMembers = 0x430, kMemberStride = 0x90;
+// A member: the actor, his instruction holder (+0x50 instruction, +0x54 since), his role.
+constexpr uintptr_t kMemberHolder = 8, kMemberRole = 0x10, kInstruction = 0x50, kSince = 0x54;
+// A wave: its director, and an arrow wave's shooting role.
+constexpr uintptr_t kWaveDirector = 0x28, kShootingRole = 0x6D4;
+constexpr uintptr_t kClock = 0x149EDF4;  // int, 1/1440 s
 constexpr int kMostMembers = 64;  // the mod's list holds this many
 constexpr int kMostMelee = 4;     // the game's groups hold 4
 
@@ -211,6 +254,11 @@ bool g_gapsReady = false;     // each enemy's waits and their four readers
 std::atomic<int> g_crowd{-1};
 std::atomic<uint64_t> g_waves{0};    // melee waves against Jin
 std::atomic<uint64_t> g_crowded{0};  // and given more attackers
+bool g_staggerReady = false;  // the arrow wave's slot, its caller and what the mod reads
+std::atomic<int32_t> g_archerGap{0};    // clock ticks between archers; 0: the game's volleys
+std::atomic<uint64_t> g_archerTurns{0};  // archers the slot let be told to shoot
+std::atomic<uint64_t> g_archerHeld{0};   // updates in which it held one back
+std::atomic<int32_t> g_archerLogged{INT32_MIN};  // the clock at the last line (a few a second)
 
 bool Matches(const Code& code) {
     return std::memcmp(reinterpret_cast<const void*>(g_base + code.offset), code.bytes,
@@ -327,6 +375,108 @@ bool WriteGaps(float often) {
         gaps[i] = Gap(kGameAttackGaps[i], often);
     }
     return Write(g_base + kAttackGaps, gaps, sizeof(gaps), false);
+}
+
+// The archers of `wave` (an arrow wave: the members of its director in the shooting role)
+// other than `actor` into `others` (room for kMostMembers), his own instruction and when the
+// wave ends at the latest. False when he is not one of them or anything cannot be read. No
+// C++ objects here (__try).
+bool ReadArchers(uintptr_t wave, uintptr_t actor, Archer* others, int* count, int32_t* mine,
+                 int32_t* ends) {
+    __try {
+        const uintptr_t director = *reinterpret_cast<const uintptr_t*>(wave + kWaveDirector);
+        if (director < 0x10000) {
+            return false;
+        }
+        *ends = WaveEnds(*reinterpret_cast<const int32_t*>(wave + kWaveStart),
+                         *reinterpret_cast<const float*>(wave + kWaveLongest));
+        const int32_t role = *reinterpret_cast<const int32_t*>(wave + kShootingRole);
+        const uintptr_t members = *reinterpret_cast<const uintptr_t*>(director + kMembers);
+        const int32_t n = *reinterpret_cast<const int32_t*>(director + kMemberCount);
+        if (members < 0x10000 || n < 1 || n > kMostMembers) {
+            return false;
+        }
+        bool found = false;
+        int kept = 0;
+        for (int32_t i = 0; i < n; ++i) {
+            const uintptr_t m = members + static_cast<uintptr_t>(i) * kMemberStride;
+            const uintptr_t holder = *reinterpret_cast<const uintptr_t*>(m + kMemberHolder);
+            if (holder < 0x10000 || *reinterpret_cast<const int32_t*>(m + kMemberRole) != role) {
+                continue;
+            }
+            const Archer archer{*reinterpret_cast<const int32_t*>(holder + kInstruction),
+                                *reinterpret_cast<const int32_t*>(holder + kSince)};
+            if (*reinterpret_cast<const uintptr_t*>(m) == actor) {
+                *mine = archer.instruction;
+                found = true;
+            } else {
+                others[kept++] = archer;
+            }
+        }
+        *count = kept;
+        return found;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The arrow wave's "not before" slot (vtable +0x60), in place of +0x999890. +0xAF4050 calls
+// it as (wave, out, actor) on the game's thread: every update for each archer of the wave not
+// yet told to shoot, and from his brain before he draws. It writes the clock before which
+// he may not be told; the game keeps the later of that and his brain's own cooldown.
+int32_t* ArcherSlot(uintptr_t wave, int32_t* out, uintptr_t actor) {
+    int32_t when = kNoLimit;
+    const int32_t gap = g_archerGap.load(std::memory_order_relaxed);
+    Archer others[kMostMembers];
+    int count = 0;
+    int32_t mine = -1, now = 0, ends = INT32_MAX;
+    if (gap > 0 && ReadArchers(wave, actor, others, &count, &mine, &ends) &&
+        ReadValue(g_base + kClock, &now)) {
+        const Turn turn = ArcherTurn(mine, others, count, now, gap, ends);
+        when = turn.notBefore;
+        const bool decided = mine != kTold && mine != kDrawing && mine != kShot && mine != kOther;
+        if (decided && now < when) {
+            g_archerHeld.fetch_add(1, std::memory_order_relaxed);
+        } else if (decided) {
+            const uint64_t turns = g_archerTurns.fetch_add(1, std::memory_order_relaxed) + 1;
+            int32_t logged = g_archerLogged.load(std::memory_order_relaxed);
+            if (static_cast<int64_t>(now) - logged >= kTicks / 5 &&
+                g_archerLogged.compare_exchange_strong(logged, now)) {
+                const double ago = turn.drawing > 0
+                                       ? (static_cast<double>(now) - turn.last) / kTicks
+                                       : -1.0;
+                Log("attackers: archer %llX may shoot (turn %llu, clock %.2f s): %d other(s) "
+                    "told or drawing, the last %.2f s ago (gap %.2f s; -1: none)",
+                    static_cast<unsigned long long>(actor & 0xFFFFFF),
+                    static_cast<unsigned long long>(turns), static_cast<double>(now) / kTicks,
+                    turn.drawing, ago, static_cast<double>(gap) / kTicks);
+            }
+        }
+    }
+    *out = when;
+    return out;
+}
+
+// Puts the mod's function in the arrow wave's slot, or the game's back, only over the one it
+// expects there. Under g_lock.
+bool WriteArcherSlot(bool mod) {
+    if (!g_staggerReady) {
+        return false;
+    }
+    const uintptr_t slot = g_base + kArrowWaveVtable + kNotBeforeSlot;
+    const auto game = static_cast<LONG64>(g_base + kNoWaveLimit);
+    const auto ours = static_cast<LONG64>(reinterpret_cast<uintptr_t>(&ArcherSlot));
+    const LONG64 want = mod ? ours : game;
+    const LONG64 expect = mod ? game : ours;
+    DWORD old = 0;
+    if (!VirtualProtect(reinterpret_cast<void*>(slot), sizeof(LONG64), PAGE_READWRITE, &old)) {
+        return false;
+    }
+    const LONG64 was =
+        InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(slot), want, expect);
+    DWORD ignored = 0;
+    VirtualProtect(reinterpret_cast<void*>(slot), sizeof(LONG64), old, &ignored);
+    return was == expect || was == want;
 }
 
 // The director fights Jin with no request of its own and no trainer.
@@ -639,6 +789,26 @@ void Install(uintptr_t base) {
                   Matches(Bytes(0xA85EA0, kGapUse3)) && Matches(Bytes(0xA85F6C, kGapUse4)) &&
                   std::memcmp(reinterpret_cast<const void*>(base + kAttackGaps), kGameAttackGaps,
                               sizeof(kGameAttackGaps)) == 0;
+    // Archers one after another: the arrow wave's vtable (its update, slot and shot report),
+    // the slot's game function and its caller, the order to shoot and what the mod reads.
+    {
+        const uintptr_t vtable = base + kArrowWaveVtable;
+        uintptr_t update = 0, slot = 0, shot = 0, done = 0;
+        g_staggerReady = Matches(Bytes(kNoWaveLimit, kNoWaveLimitCode)) &&
+                         Matches(Bytes(kArrowDone, kArrowEnd)) &&
+                         ReadValue(vtable + 0x50, &done) && done == base + kArrowDone &&
+                         Matches(Bytes(0xAF40C5, kNotBeforeCall)) &&
+                         Matches(Bytes(0xCCE8D2, kArrowOrder)) &&
+                         Matches(Bytes(0xCCE868, kArrowRole)) &&
+                         Matches(Bytes(0xCCE645, kArrowMembers)) &&
+                         Matches(Bytes(0xA84280, kSetInstruction)) &&
+                         Matches(Bytes(0xA873E8, kBrainDraws)) &&
+                         Matches(Bytes(0xCC380E, kArrowVtableUse)) &&
+                         ReadValue(vtable + 0x48, &update) && update == base + kArrowUpdate &&
+                         ReadValue(vtable + kNotBeforeSlot, &slot) &&
+                         slot == base + kNoWaveLimit && ReadValue(vtable + 0x88, &shot) &&
+                         shot == base + kArrowShot;
+    }
     if (arrows) {
         g_arrowHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSetArrowWave),
                                                 reinterpret_cast<void*>(&OnSetArrowWave));
@@ -652,11 +822,13 @@ void Install(uintptr_t base) {
         tables ? "ready" : "NOT ready (not as expected)", g_jumpReady ? "ready" : "NOT ready",
         g_hook ? "ready" : "NOT ready", g_ruleReady ? "ready" : "NOT ready",
         g_arrowHook ? "ready" : "NOT ready");
-    Log("attackers: crowds %s, most attacks a wave %s, at once %s, each enemy's waits %s",
+    Log("attackers: crowds %s, most attacks a wave %s, at once %s, each enemy's waits %s, "
+        "archers one after another %s",
         g_gatherReady && g_hook ? "ready" : "NOT ready",
         g_attacksReady ? "ready" : "NOT ready (not as expected)",
         g_atOnceReady ? "ready" : "NOT ready (not as expected)",
-        g_gapsReady ? "ready" : "NOT ready (not as expected)");
+        g_gapsReady ? "ready" : "NOT ready (not as expected)",
+        g_staggerReady ? "ready" : "NOT ready (not as expected)");
 }
 
 void Remove() {
@@ -678,6 +850,8 @@ void Remove() {
     }
     WriteAtOnce(kGameAtOnce, 1.0f);
     WriteGaps(1.0f);
+    WriteArcherSlot(false);
+    g_archerGap.store(0);
 }
 
 void Set(bool on, const Settings& settings) {
@@ -692,9 +866,22 @@ void Set(bool on, const Settings& settings) {
                                  settings.crowd != g_now.crowd ||
                                  settings.attacks != g_now.attacks ||
                                  settings.atOnce != g_now.atOnce ||
-                                 settings.often != g_now.often));
+                                 settings.often != g_now.often ||
+                                 settings.archerGap != g_now.archerGap));
     if (!changed) {
         return;
+    }
+    // Archers one after another: the gap first, then the slot (the slot reads the gap).
+    const int32_t archerGap = on ? GapTicks(settings.archerGap) : 0;
+    if (archerGap > 0) {
+        g_archerGap.store(archerGap);
+    }
+    const bool slotWritten = WriteArcherSlot(archerGap > 0);
+    if (archerGap <= 0) {
+        g_archerGap.store(0);
+    }
+    if (g_staggerReady && !slotWritten) {
+        Log("attackers: writing the arrow wave's slot FAILED (it holds something else)");
     }
     const bool attacksWritten = WriteAttacks(on ? settings.attacks : 1.0f);
     if (g_attacksReady && !attacksWritten) {
@@ -725,13 +912,22 @@ void Set(bool on, const Settings& settings) {
     g_now = settings;
     if (!on) {
         Log("attackers: off, the game's own tables are back (%llu mixed waves, %llu archer "
-            "waves with melee, %llu of %llu melee waves crowded)",
+            "waves with melee, %llu of %llu melee waves crowded, %llu archer turns, held back "
+            "in %llu updates)",
             static_cast<unsigned long long>(g_mixed.load()),
             static_cast<unsigned long long>(g_filled.load()),
             static_cast<unsigned long long>(g_crowded.load()),
-            static_cast<unsigned long long>(g_waves.load()));
+            static_cast<unsigned long long>(g_waves.load()),
+            static_cast<unsigned long long>(g_archerTurns.load()),
+            static_cast<unsigned long long>(g_archerHeld.load()));
         return;
     }
+    Log("attackers: archers one after another %s: an arrow wave's archer is told to shoot only "
+        "%.2f s after the last one was told or began to draw, not while one told has not "
+        "begun, and none new in the wave's last 2 s (the game: all at once, a volley)%s",
+        !g_staggerReady ? "NOT ready" : (archerGap > 0 ? "ON" : "off"),
+        static_cast<double>(archerGap) / kTicks,
+        g_staggerReady && archerGap > 0 && !slotWritten ? " NOT written" : "");
     const char* crowd = !(g_gatherReady && g_hook) ? "NOT ready"
                         : settings.crowd >= 2      ? "ON"
                                                    : "off (melee waves only logged)";

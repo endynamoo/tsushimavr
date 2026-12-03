@@ -6,6 +6,19 @@ has releases.
 
 ## [Unreleased]
 
+### Archers one after another
+
+- **An arrow wave's archers loosed a volley** (bout 90: "they attack at the same time"):
+  the wave's update tells every archer who has not shot to shoot in the same update, with
+  no cap and no gap (the melee wave has both). `more_attackers.txt`'s ninth number (default
+  0.75 s, 0 is the game's volley, up to 5) puts the mod's function in the arrow wave's "not
+  before" slot (vtable `+0x12A78D0` `+0x60`, the game's is `+0x999890`): an archer is told
+  only when no other told archer is still to begin drawing, that many seconds after the
+  last one was told or began, and, while others draw, not in the wave's last 2 s (its end
+  would drop his draw). Checked byte for byte before it is written; the game's pointer is
+  put back when the number is 0 or the file goes. Not yet tried in the headset.
+- `more_attackers_selftest` 155 checks (was 118). RE-NOTES "Archers one after another".
+
 ### Several melee enemies attack at once
 
 - **The game let one melee attacker swing at a time**, on every difficulty: the melee

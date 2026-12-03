@@ -1365,6 +1365,70 @@ back when the file goes. `together` (third number) is now off unless the file sa
 `wave_trace.txt` also shows each member's instruction (`i3` attack, `i4` attacking) and a
 melee wave's `at once` and `closing`.
 
+### Archers one after another (2026-12-03, after bout 90)
+
+[static] on build v1053.9.1110.1020; the old build v1053.9.0623.1807 in brackets (same
+code). Bout 90: "with the archers it's the opposite, they attack at the same time". A wave
+trace of the same day (`tsushimavr.3.log`, 12:38) shows an archer of an arrow wave `r3 i4`
+for about 2.5 s (drawing), then `i5` until the wave ends.
+
+- **The arrow wave.** `SetArrowWave` `+0xAF1FC0` [`+0xAF1AD0`] makes it with `+0xCC3800`
+  [`+0xCC3310`] (vtable `+0x12A78D0` [`+0x12952B0`]; also made by the game's own wave after
+  a retreat, `+0xAF630E`) and sets it up with `+0xCC8DF0` [`+0xCC8900`]: `+0x6D0..+0x6FF`
+  from `.data +0x181DDD0` [`+0x1808D60`] (kind 2, the shooting role 3 at `+0x6D4`, the
+  attack kind 5 at `+0x6D8`, then 5.0 the longest time `+0x6E8`, 0.5 the time after the last
+  shot `+0x6EC`, 2, 5, 0.2, 0.4), `+0x700..+0x71F` a curve by distance from `.rdata
+  +0x12343D0` [`+0x1222280`] by difficulty (750 cm 2.25 ... 6000 cm 4 on the easiest; no
+  reader found), and the lists: archers `+0x738`/`+0x740`, melee `+0x720`/`+0x728`.
+- **Who shoots when.** Its update (slot `+0x48`, `+0xCD0BF0` -> `+0xCCE540` [`+0xCD0700`
+  -> `+0xCCE050`], shared by the three other ranged waves) sorts the members as the melee
+  wave does (`+0xCC9C10`) and, for each one of the shooting role whose instruction is not
+  4, 5 or 6 and who is not in the wave's shot list `+0x750` (`{actor, clock}` 0x10 apart,
+  `+0x758` count), asks `+0xAF4050(dir, out, actor)` [`+0xAF3B60`] and gives instruction 3
+  when the clock (`[+0x149EDF4]`, 1440 a second) is not less (`+0xCCE8D2..+0xCCE8FE`
+  [`+0xCCE3E2..+0xCCE40E`]), else 0. There is **no cap and no gap**: every ready archer is
+  told in the same update. `+0xAF4050` is the later of the brain's cooldown (`+0xA85A90`,
+  brain `+0x88`: 1 s after an attack on the easiest, none on the others, set by
+  `+0xA7F380`) and the wave's slot `+0x60` for him (`call [rax+0x60]` `+0xAF40C8`
+  [`+0xAF3BD8`]). The arrow wave's slot `+0x60` (and `+0x58`) is `+0x999890` [`+0x9993B0`],
+  `*out = -14400`: no limit. The melee wave's `+0x60` is `+0xCCFE30` (its record's delay).
+- **Drawing and the shot.** Instruction 3 sets the brain's state (`+0xA842D0`, brain
+  `+0x20C`); the brain's attack update (`+0xA86FA0` [`+0xA86AB0`]) runs only in states
+  3, 4 and 5, asks `+0xA79A30` [`+0xA79540`] (which calls `+0xAF4050` again, `+0xA79A89`,
+  and checks his own wait by kind, `+0x122D2A0`) and then sets 4 itself with the clock at
+  holder `+0x54` (`+0xA873E8` [`+0xA86EF8`]). The brain reports an attack through
+  `+0xA7E5B0` to the director's `+0xAED040` [`+0xAECB50`] (a ring of 16 at `+0x548`, then
+  wave slot `+0x88`, for the arrow wave `+0xCC96C0` [`+0xCC91D0`], which adds him to
+  `+0x750`); its callers include `+0xA7FA70` [`+0xA7F580`] (his combat state becomes 4) and
+  `+0xA8AB20` (kind 5, ranged). Which one an archer's shot takes is not known. At the
+  attack's end the brain sets 5 (`+0xA7F754` [`+0xA7F264`]). So each archer shoots once a
+  wave.
+- **The end.** Slot `+0x50` `+0xCC78C0` [`+0xCC73D0`]: done when there are no archers, or
+  5 s (`+0x6E8`) after the start (`+0x30`), or when every archer is in `+0x750` and 0.5 s
+  (`+0x6EC`) passed after the last and the moves `+0x790` are over. Ending a wave
+  (`+0xCD0490` -> `+0xAE9FF0` [`+0xAE9B00`], mask 0x38) sets members with instruction 3, 4
+  or 5 to 0, so no order carries over to the next wave.
+- `SetInstruction(holder, n)` `+0xA84280` [`+0xA83D90`] writes holder `+0x50` and the clock
+  at `+0x54` only when `n` changes; the brain's own 4 and 5 do the same.
+
+What the ninth number of `more_attackers.txt` does (MoreAttackers.h "Archers one after
+another"; default 0.75 s, 0 is the game's, up to 5): after checking the vtable (update,
+end, slot, shot report), `+0x999890`, the call at `+0xAF40C5`, the order at `+0xCCE8D2`,
+the reads at `+0xCCE868` and `+0xCCE645`, the end's reads at `+0xCC78C0`, `+0xA84280`,
+`+0xA873E8` and the constructor's `lea` at `+0xCC380E`, the slot `+0x12A7930` gets the
+mod's function (an interlocked swap of the pointer over the game's, and back when it is 0
+or the file goes). For an archer not yet told it gives "not now" while another archer of
+the wave (same director, the shooting role `[m+0x10]`) has instruction 3 from less than
+3 s ago, else the last `+0x54` of the others with 3, 4 or 6 plus the gap; and while others
+draw, the wave's end when fewer than 2 s are left before it (`+0x30` + `+0x6E8`): ending a
+wave sets 4 to 0, and `+0xA842D0` case 0 clears the brain's attack (`+0xA84A90(brain, 0,
+-1, ...)`), so a late draw would be lost. The first archer of a wave, and one who was told,
+draws or has shot, get the game's -14400, so an order is never taken back and his own draw
+is not held. Untested. With many archers an arrow wave now runs its full 5 s (it ends early
+only when every archer has shot), so the melee, held back by every arrow wave, wait up to
+about 2 s longer; the last archers shoot in the next arrow wave. Several directors' arrow
+waves are not staggered against each other.
+
 ## Arrows in flight (2026-12-02)
 
 All [static], from the pinned exe; nothing here has been seen in the game yet. Used by

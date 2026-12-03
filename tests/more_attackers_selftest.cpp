@@ -217,6 +217,148 @@ int main() {
                                              kGameWaveGap[1][1] == 0.15f &&
                                              kGameWaveGap[1][2] == 0.0f);
     }
+    // Archers one after another: the ninth number, and when an archer of an arrow wave may
+    // be told to shoot.
+    {
+        const Settings eight = Parse("8 6 0 1 8 3 4 2");
+        Check("archers: eight numbers give the default gap", eight.archerGap == kDefaultArcherGap &&
+                                                                 kDefaultArcherGap == 0.75f);
+        const Settings nine = Parse("8 6 0 1 8 3 4 2 1.5");
+        Check("archers: a ninth number", nine.archerGap == 1.5f, nine.archerGap);
+        Check("archers: the first eight stay", nine.melee == 8.0f && nine.archers == 6.0f &&
+                                                   !nine.together && nine.free &&
+                                                   nine.crowd == 8 && nine.attacks == 3.0f &&
+                                                   nine.atOnce == 4 && nine.often == 2.0f);
+        Check("archers: 0 is the game's volleys", Parse("8 6 0 1 8 3 4 2 0").archerGap == 0.0f &&
+                                                      GapTicks(0.0f) == 0);
+        Check("archers: less than 0 is 0", Parse("8 6 0 1 8 3 4 2 -1").archerGap == 0.0f);
+        Check("archers: held to 5 s", Parse("8 6 0 1 8 3 4 2 60").archerGap == kMostArcherGap);
+        Check("archers: not a number is the default",
+              Parse("8 6 0 1 8 3 4 2 nan").archerGap == kDefaultArcherGap);
+        Check("archers: a tenth number is not read",
+              Parse("8 6 0 1 8 3 4 2 1 7").archerGap == 1.0f);
+        Check("archers: ticks", GapTicks(1.0f) == 1440 && GapTicks(0.75f) == 1080 &&
+                                    GapTicks(9.0f) == 5 * 1440 && GapTicks(NAN) == 0,
+              GapTicks(0.75f));
+        Check("archers: the slot and its function",
+              kArrowWaveVtable + kNotBeforeSlot == 0x12A7930 && kNoWaveLimit == 0x999890 &&
+                  kNoLimit == static_cast<int32_t>(0xFFFFC7C0));
+
+        const int32_t now = 200000, gap = 1440;
+        const Archer none[1] = {{0, 0}};
+        Turn t = ArcherTurn(0, none, 0, now, gap);
+        Check("turn: the first archer may shoot at once", t.notBefore == kNoLimit && !t.waiting &&
+                                                              t.drawing == 0);
+        const Archer idle[3] = {{0, now - 50}, {2, now - 10}, {1, now - 5}};
+        t = ArcherTurn(0, idle, 3, now, gap);
+        Check("turn: others not told do not hold him", t.notBefore == kNoLimit && t.drawing == 0);
+        const Archer told[2] = {{kTold, now}, {0, now}};
+        t = ArcherTurn(0, told, 2, now, gap);
+        Check("turn: one told this update holds the next (the same update)",
+              t.waiting && t.notBefore == now + 1 && t.notBefore > now);
+        const Archer waits[1] = {{kTold, now - 2 * 1440}};
+        t = ArcherTurn(0, waits, 1, now, gap);
+        Check("turn: one told 2 s ago and not drawing still holds him", t.waiting &&
+                                                                         t.notBefore > now);
+        const Archer stuck[1] = {{kTold, now - kWaitingMost}};
+        t = ArcherTurn(0, stuck, 1, now, gap);
+        Check("turn: one told 3 s ago and never drawing is stuck: no longer holds",
+              !t.waiting && t.notBefore == now - kWaitingMost + gap && t.notBefore <= now);
+        const Archer drawing[1] = {{kDrawing, now - 300}};
+        t = ArcherTurn(0, drawing, 1, now, gap);
+        Check("turn: one began to draw 0.2 s ago: wait the rest of the gap",
+              !t.waiting && t.notBefore == now - 300 + gap && t.notBefore > now);
+        const Archer drew[1] = {{kDrawing, now - 1500}};
+        t = ArcherTurn(0, drew, 1, now, gap);
+        Check("turn: one began 1.04 s ago with a 1 s gap: now", t.notBefore <= now);
+        const Archer mixed[3] = {{kDrawing, now - 2000}, {kOther, now - 400}, {kShot, now - 10}};
+        t = ArcherTurn(0, mixed, 3, now, gap);
+        Check("turn: the last to begin counts, one who has shot does not",
+              t.drawing == 2 && t.last == now - 400 && t.notBefore == now - 400 + gap);
+        Check("turn: one told keeps it",
+              ArcherTurn(kTold, told, 2, now, gap).notBefore == kNoLimit);
+        Check("turn: one drawing keeps it",
+              ArcherTurn(kDrawing, drawing, 1, now, gap).notBefore == kNoLimit &&
+                  ArcherTurn(kShot, drawing, 1, now, gap).notBefore == kNoLimit &&
+                  ArcherTurn(kOther, drawing, 1, now, gap).notBefore == kNoLimit);
+        Check("turn: no gap is the game's",
+              ArcherTurn(0, drawing, 1, now, 0).notBefore == kNoLimit &&
+                  ArcherTurn(0, told, 2, now, 0).notBefore == kNoLimit);
+        const Archer start[1] = {{kDrawing, kNoLimit - 300}};
+        Check("turn: the clock's start", ArcherTurn(0, start, 1, kNoLimit, gap).notBefore ==
+                                             kNoLimit - 300 + gap);
+        const Archer far[1] = {{kDrawing, INT32_MAX - 10}};
+        Check("turn: no overflow",
+              ArcherTurn(0, far, 1, INT32_MAX - 5, gap).notBefore == INT32_MAX);
+        const Archer early[1] = {{kDrawing, INT32_MIN}};
+        Check("turn: never before the game's own", ArcherTurn(0, early, 1, 0, gap).notBefore ==
+                                                       kNoLimit);
+        // The wave's end: none new in its last 2 s while others draw.
+        Check("ends: 5 s after the start", WaveEnds(1000, 5.0f) == 1000 + 5 * 1440 &&
+                                               WaveEnds(1000, 0.5f) == 1000 + 720);
+        Check("ends: not a sensible time is never", WaveEnds(1000, NAN) == INT32_MAX &&
+                                                        WaveEnds(1000, 0.0f) == INT32_MAX &&
+                                                        WaveEnds(1000, -1.0f) == INT32_MAX &&
+                                                        WaveEnds(1000, 1e9f) == INT32_MAX);
+        Check("ends: no overflow", WaveEnds(INT32_MAX - 10, 5.0f) == INT32_MAX);
+        const int32_t ends = now + 1440;  // 1 s left
+        t = ArcherTurn(0, drew, 1, now, gap, ends);
+        Check("late: 1 s left while one draws: not in this wave",
+              t.late && t.notBefore == ends && t.notBefore > now);
+        t = ArcherTurn(0, drew, 1, now, gap, now - 10);
+        Check("late: past the end: not now", t.late && t.notBefore == now + 1);
+        t = ArcherTurn(0, drew, 1, now, gap, now + kLastTold);
+        Check("late: exactly 2 s left is in time", !t.late && t.notBefore <= now);
+        t = ArcherTurn(0, none, 0, now, gap, ends);
+        Check("late: the first of a wave is left to the game", !t.late && t.notBefore == kNoLimit);
+        t = ArcherTurn(0, told, 2, now, gap, ends);
+        Check("late: one told still holds him", t.waiting && t.notBefore == now + 1);
+
+        // Five archers that the game would tell in one update: with the slot, one after another.
+        // Each begins to draw 0.25 s after he is told; 60 updates a second.
+        auto Wave = [](int32_t gapTicks, int32_t endsAfter, int32_t* first, int32_t* second) {
+            Archer wave[5] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
+            const int32_t begin = 100000;
+            const int32_t waveEnds = endsAfter == INT32_MAX ? INT32_MAX : begin + endsAfter;
+            int turns = 0;
+            for (int32_t clock = begin; clock < begin + 8 * 1440 && turns < 5; clock += 24) {
+                for (int i = 0; i < 5; ++i) {  // the game's order: each in turn
+                    if (wave[i].instruction == kTold && clock - wave[i].since >= 360) {
+                        wave[i] = {kDrawing, clock};
+                        continue;
+                    }
+                    if (wave[i].instruction != 0) {
+                        continue;
+                    }
+                    Archer others[4];
+                    int n = 0;
+                    for (int j = 0; j < 5; ++j) {
+                        if (j != i) others[n++] = wave[j];
+                    }
+                    if (clock >= ArcherTurn(0, others, n, clock, gapTicks, waveEnds).notBefore) {
+                        wave[i] = {kTold, clock};
+                        ++turns;
+                        if (turns == 1) *first = clock;
+                        if (turns == 2) *second = clock;
+                    }
+                }
+            }
+            return turns;
+        };
+        int32_t told1 = -1, told2 = -1;
+        int turns = Wave(gap, INT32_MAX, &told1, &told2);
+        Check("volley: five archers, all told within 6 s", turns == 5, turns);
+        Check("volley: the second is told a gap after the first began to draw",
+              told2 - told1 >= 360 + gap && told2 - told1 < 360 + gap + 48, told2 - told1);
+        turns = Wave(GapTicks(kDefaultArcherGap), 5 * 1440, &told1, &told2);
+        Check("volley: the default gap in a 5 s wave: four, the fifth in the next wave",
+              turns == 4, turns);
+        Check("volley: the default gap: 1 s from one order to the next",
+              told2 - told1 >= 1440 && told2 - told1 < 1440 + 48, told2 - told1);
+        turns = Wave(0, 5 * 1440, &told1, &told2);
+        Check("volley: no gap is the game's: all five in the first update",
+              turns == 5 && told2 == told1, turns);
+    }
     // more_enemies.txt (MoreEnemies.h)
     {
         namespace en = tsv::enemies;

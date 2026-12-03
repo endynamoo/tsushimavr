@@ -134,8 +134,118 @@ inline float Gap(float game, float often) {
 // the melee list of a mixed wave never attacks. Bouts 79 and 81: no melee attack at all
 // while the mixed waves ran. So <together> is off unless the file asks for it.
 
+// Archers one after another (2026-12-03, static on build v1053.9.1110.1020; old build in
+// brackets). Bout 90: "the archers attack at the same time". An arrow wave has no cap and
+// no gap: every update its update (+0xCCE540 [+0xCCE050]) tells each archer of the shooting
+// role ([wave+0x6D4], 3) who has not shot in this wave (the list +0x750, filled by the
+// wave's slot +0x88 +0xCC96C0 [+0xCC91D0] when he reports his shot) to shoot, with
+// SetInstruction(holder, 3) (+0xCCE8EC), as soon as +0xAF4050 [+0xAF3B60] allows him: the
+// later of his brain's cooldown and the wave's "not before" slot +0x60 for him
+// (`call [rax+0x60]` +0xAF40C8). The arrow wave's vtable (+0x12A78D0 [+0x12952B0]) has the
+// game's "no limit" there (+0x999890 [+0x9993B0]: -14400). So all of them are told in the
+// same update, draw together (instruction 4, about 2.5 s in a wave trace of 2026-12-03,
+// then 5 until the wave ends) and loose a volley; each shoots once, and the wave ends 0.5 s
+// after the last shot or 5 s after it began (+0xCC78C0, wave +0x6EC/+0x6E8 from .data
+// +0x181DDD0 [+0x1808D60]). The melee wave has the same slot (+0xCCFE30, its delay), and
+// a wave's end sets instructions 3 to 5 back to 0 (+0xAE9FF0 [+0xAE9B00]). The mod puts its
+// own function in the arrow wave's slot: an archer not yet told waits while another archer
+// of the wave was told and has not begun to draw (instruction 3, for at most kWaitingMost),
+// and until `gap` seconds after the last one was told or began to draw (holder +0x54, the
+// clock when its instruction changed: +0xA84297, and +0xA873FF [+0xA86F0F] for 4). An archer
+// who was told keeps it: his brain asks the same slot before it draws (+0xA79A89
+// [+0xA79599]). While others draw, no new one is told in the wave's last kLastTold (its
+// start +0x30 and longest time +0x6E8, 5 s): the end's 0 would drop his draw (+0xA842D0
+// case 0 clears the brain's attack), and the next arrow wave has him first.
+inline constexpr uintptr_t kArrowWaveVtable = 0x12A78D0;
+inline constexpr uintptr_t kNotBeforeSlot = 0x60;
+inline constexpr uintptr_t kNoWaveLimit = 0x999890;  // the function the slot holds
+inline constexpr int32_t kTicks = 1440;              // the game's clock counts 1440 a second
+inline constexpr int32_t kNoLimit = -14400;          // what +0x999890 gives (0xFFFFC7C0)
+inline constexpr int32_t kWaitingMost = 3 * kTicks;  // told and not drawing: stuck after this
+inline constexpr int32_t kLastTold = 2 * kTicks;     // none told this close to the wave's end
+inline constexpr int32_t kTold = 3, kDrawing = 4, kShot = 5, kOther = 6;  // instructions
+inline constexpr float kDefaultArcherGap = 0.75f;   // seconds between archers
+inline constexpr float kMostArcherGap = 5.0f;       // the wave ends after 5 s anyway
+inline constexpr uintptr_t kWaveStart = 0x30, kWaveLongest = 0x6E8;  // int clock, float s
+
+// Another archer of the same arrow wave: his instruction (holder +0x50) and the clock when
+// it changed (holder +0x54).
+struct Archer {
+    int32_t instruction;
+    int32_t since;
+};
+
+// When the mod's slot lets an archer be told to shoot.
+struct Turn {
+    int32_t notBefore;  // the clock; the game tells him only when the clock is not less
+    bool waiting;       // another one was told and has not begun to draw
+    int drawing;        // others told or drawing
+    int32_t last;       // the last of them told or begun (INT32_MIN for none)
+    bool late;          // too near the wave's end for a new one
+};
+
+inline int32_t Clamp32(int64_t value) {
+    return value > INT32_MAX ? INT32_MAX
+                             : (value < INT32_MIN ? INT32_MIN : static_cast<int32_t>(value));
+}
+
+// `mine` is the archer's own instruction, `others` the other archers of his wave, `now` the
+// clock, `gap` the seconds between archers in ticks (0 or less: the game's volleys) and
+// `ends` the clock when the wave ends at the latest. One who was told, draws or has shot is
+// left to the game, so an order is never taken back; so is the first of a wave.
+inline Turn ArcherTurn(int32_t mine, const Archer* others, int count, int32_t now, int32_t gap,
+                       int32_t ends = INT32_MAX) {
+    Turn turn{kNoLimit, false, 0, INT32_MIN, false};
+    if (gap <= 0 || mine == kTold || mine == kDrawing || mine == kShot || mine == kOther) {
+        return turn;
+    }
+    for (int i = 0; i < count; ++i) {
+        const int32_t in = others[i].instruction;
+        if (in != kTold && in != kDrawing && in != kOther) {
+            continue;
+        }
+        ++turn.drawing;
+        turn.last = others[i].since > turn.last ? others[i].since : turn.last;
+        const int64_t waited = static_cast<int64_t>(now) - others[i].since;
+        if (in == kTold && waited < kWaitingMost) {
+            turn.waiting = true;
+        }
+    }
+    if (turn.waiting) {
+        turn.notBefore = Clamp32(static_cast<int64_t>(now) + 1);
+    } else if (turn.drawing > 0) {
+        const int32_t after = Clamp32(static_cast<int64_t>(turn.last) + gap);
+        turn.notBefore = after > kNoLimit ? after : kNoLimit;
+        if (static_cast<int64_t>(now) > static_cast<int64_t>(ends) - kLastTold) {
+            turn.late = true;
+            const int64_t later = static_cast<int64_t>(now) + 1;
+            turn.notBefore = Clamp32(later > ends ? later : static_cast<int64_t>(ends));
+        }
+    }
+    return turn;
+}
+
+// The clock when an arrow wave ends at the latest: its start and longest time (+0xCC78C0).
+// INT32_MAX when the time is not a sensible number.
+inline int32_t WaveEnds(int32_t start, float longest) {
+    if (!std::isfinite(longest) || longest <= 0.0f || longest > 600.0f) {
+        return INT32_MAX;
+    }
+    return Clamp32(static_cast<int64_t>(start) +
+                   static_cast<int64_t>(longest * static_cast<float>(kTicks) + 0.5f));
+}
+
+// The gap in clock ticks, as the slot uses it (0: the game's volleys).
+inline int32_t GapTicks(float seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0.0f) {
+        return 0;
+    }
+    const float most = seconds > kMostArcherGap ? kMostArcherGap : seconds;
+    return static_cast<int32_t>(most * static_cast<float>(kTicks) + 0.5f);
+}
+
 // What more_attackers.txt asks for: "<melee> <archers> <together> <free archers> <crowd>
-// <attacks> <at once> <often>", all optional.
+// <attacks> <at once> <often> <archer gap>", all optional.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -152,6 +262,7 @@ struct Settings {
     float attacks = kDefaultAttacks;  // times as many attacks before a melee wave ends
     int atOnce = kDefaultAtOnce;      // melee attackers that swing at once (1: the game's)
     float often = kDefaultOften;      // each enemy waits 1/often as long between attacks
+    float archerGap = kDefaultArcherGap;  // seconds between archers of an arrow wave (0: volleys)
 };
 
 // A number from the file, or the default when there is none or it is not a number. Out of
@@ -170,9 +281,9 @@ inline Settings Parse(const char* text) {
         return s;
     }
     const char* at = text;
-    float read[8] = {};
+    float read[9] = {};
     int n = 0;
-    while (n < 8 && *at) {
+    while (n < 9 && *at) {
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -192,6 +303,7 @@ inline Settings Parse(const char* text) {
         s.atOnce = static_cast<int>(std::fmax(Valid(read[6], kDefaultAtOnce, kMostAtOnce), 1.0f));
     }
     if (n > 7) s.often = std::fmax(Valid(read[7], kDefaultOften, kMostOften), 1.0f);
+    if (n > 8) s.archerGap = Valid(read[8], kDefaultArcherGap, kMostArcherGap);
     return s;
 }
 
