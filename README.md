@@ -57,13 +57,11 @@ to the headset's shape.
 *A finisher on an enemy by a stone lantern, with the next one already running in
 (2026-12-03).*
 
-![A spearman on a forest path hops back out of reach of the katana's cut, then comes in again with a thrust](assets/spearman-hops-back.gif)
+![Under a tree, a spearman steps sideways out of the katana's path, and his thrust flashes the screen red](assets/spearman-sidestep.gif)
 
-*A spearman hops back from a cut, then thrusts (2026-12-03).*
+![A spearman sidesteps the katana again and comes back at Jin](assets/spearman-sidestep-2.gif)
 
-![On a sunlit road, the katana cuts an enemy, the screen flashes red from a hit, and he lifts a bloodied polearm as a second enemy comes up behind](assets/fight-on-a-road.gif)
-
-*Two enemies at once on a road: cuts, a hit taken, and blood (2026-12-03).*
+*Spearmen step sideways out of the cut, then strike back (2026-12-03).*
 
 ![Riding a black horse down a road, a hand reaches across to the hilt at the hip, draws the katana and holds it out to the side](assets/horse-sword-draw.gif)
 
