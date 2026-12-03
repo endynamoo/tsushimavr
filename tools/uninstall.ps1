@@ -110,9 +110,10 @@ $names = @(
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
     'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt',
-    'ride_steer.txt', 'draw_trace.txt', 'standoff_probe.txt', 'reins.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'combat_trace.txt', 's Debug tab (docs/DEBUG-TOOLS.md), and what they record
-    ', ', ', ', ', ', ', ', ', ',
-    ', ', '
+    'ride_steer.txt', 'draw_trace.txt', 'standoff_probe.txt', 'reins.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt',
+    # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
+    'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
+    'hit_snaps.bin', 'state_snaps.bin', 'recording.txt'
 )
 $patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log')
 $removed = 0

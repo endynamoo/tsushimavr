@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
 #include "game/BladeReach.h"
@@ -367,6 +368,7 @@ bool MakeHit(const Hit& hit) {
 }
 
 void Why(const char* why, uintptr_t target, uintptr_t vtable) {
+    debugtools::SwingRefused(why, target);  // miss_mark.txt
     static ULONGLONG logged = 0;
     const ULONGLONG now = GetTickCount64();
     if (now - logged >= 500) {
@@ -1546,6 +1548,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
                 g_swing.travel(), deep, swing::CutNeeded(run), run);
         }
+        debugtools::SwingRefused(g_swing.thrust() ? "only a poke" : "only a flick", target);
         return false;
     }
     if (blockhit::Clashes(target)) {
@@ -2488,6 +2491,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_lastKnown && most < 0.001f) {
         return;  // the other image of a stereo pair
     }
+    debugtools::SwingImage(world[0], world[swing::kPoints - 1], g_swing.speed(swing::kPoints - 1),
+                           g_swing.active(), g_swing.spent(), g_swing.number(), g_run);
     if (g_lastKnown && g_swing.active() && !g_swing.spent() && most <= swing::kFarthest) {
         // Where the blade went, and where it is now: more than the drawn one (BladeReach.h).
         swing::Ray rays[swing::kMostRays];
@@ -2503,6 +2508,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                            world[swing::kPoints - 1]);
             }
         }
+        debugtools::SwingRays(count, hit);  // miss_mark.txt
         LARGE_INTEGER done{};
         QueryPerformanceCounter(&done);
         g_slowest = std::fmax(g_slowest,
