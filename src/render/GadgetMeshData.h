@@ -11,8 +11,10 @@
 // sword does.
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace tsv::gadgetmesh {
@@ -22,15 +24,62 @@ namespace tsv::gadgetmesh {
 enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kShapes };
 
 struct Vertex {
-    float p[3];  // cm
-    float n[3];  // unit, out of the surface
-    float c[3];  // colour, 0 to 1
+    float p[3];   // cm
+    float n[3];   // unit, out of the surface
+    float uv[2];  // where its part's texture is sampled (wrapping); 0 on a part with none
+    float c[3];   // colour, 0 to 1: its part's colour where the texture is not drawn
 };
 
 struct Range {
     uint32_t first = 0;
     uint32_t count = 0;  // vertices, three a triangle
 };
+
+// A texture of the game's (assets/gadget_models.bin version 2): RGBA, 8 bits a channel, the
+// colour sRGB-encoded as the game's image is (the shader draws it into that image with no
+// conversion, as it does the vertices' colours), and its mip levels made offline from linear
+// light (tools/gadget_models.py).
+struct Texture {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t levels = 0;
+    std::vector<uint8_t> texels;  // every level, largest first, rows top (V 0) to bottom
+};
+
+inline uint32_t LevelSize(uint32_t size, uint32_t level) {
+    const uint32_t s = level < 32 ? size >> level : 0;
+    return s > 0 ? s : 1;
+}
+
+// Where a texture's level starts in Texture::texels, in bytes.
+inline size_t LevelOffset(const Texture& texture, uint32_t level) {
+    size_t at = 0;
+    for (uint32_t l = 0; l < level; ++l) {
+        at += static_cast<size_t>(LevelSize(texture.width, l)) * LevelSize(texture.height, l) * 4;
+    }
+    return at;
+}
+
+// The number of levels down to 1 x 1.
+inline uint32_t FullChain(uint32_t width, uint32_t height) {
+    uint32_t levels = 1;
+    for (uint32_t s = width > height ? width : height; s > 1; s >>= 1) {
+        ++levels;
+    }
+    return levels;
+}
+
+// One draw of a shape: its vertices, and the texture they are painted with.
+inline constexpr int kNoTexture = -1;
+struct Part {
+    uint32_t first = 0;
+    uint32_t count = 0;         // vertices, three a triangle
+    int texture = kNoTexture;   // in Models::textures; kNoTexture: the vertices' colours
+};
+
+inline constexpr int kMostTextures = 16;  // in a file
+inline constexpr int kMostParts = 16;     // of a shape
+inline constexpr uint32_t kLargestTexture = 4096;
 
 namespace detail {
 
@@ -262,77 +311,197 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
 }
 
 // The game's own models (assets/gadget_models.bin, made by tools/gadget_models.py from the
-// game's meshes): b"TGMS", version 1, a count, then per shape its id, its vertex count and
-// that many vertices of 9 floats, three a triangle. False, and nothing taken, when the file is
-// not that. A shape may be missing; an unknown id is skipped.
-inline bool ParseModels(const uint8_t* data, size_t size, std::vector<Vertex> models[kShapes],
-                        bool got[kShapes]) {
-    for (int s = 0; s < kShapes; ++s) {
-        models[s].clear();
-        got[s] = false;
-    }
-    const auto u32 = [&](size_t at, uint32_t* v) {
-        if (at + 4 > size) {
+// game's meshes and textures). Little-endian: b"TGMS", the version (1 or 2), then
+//
+// - version 1: the number of shapes; per shape its id (Shape), its vertex count and that many
+//   vertices of 9 floats (position in cm, normal, colour), three a triangle. Each shape is one
+//   part with no texture.
+// - version 2: the number of textures, the number of shapes; per texture its width, height and
+//   number of mip levels (1 to the full chain; sides of 1 to kLargestTexture), then its levels,
+//   largest first, each LevelSize(width) x LevelSize(height) texels of 4 bytes (RGBA, the
+//   colour sRGB-encoded; rows from the top, where V is 0); per shape its id and its number of
+//   parts (1 to kMostParts), and per part its texture (an index into the textures, or
+//   0xFFFFFFFF for none), its vertex count and that many vertices of 11 floats (position in
+//   cm, normal, UV, colour), three a triangle. A textured part's colour is what it shows when
+//   its texture cannot be drawn. The file ends there.
+//
+// False, and nothing taken, when the file is not that. A shape may be missing; an unknown id
+// is skipped.
+struct Models {
+    uint32_t version = 0;
+    std::vector<Vertex> vertices[kShapes];
+    std::vector<Part> parts[kShapes];  // Part::first counts in vertices[shape]
+    bool got[kShapes] = {};
+    std::vector<Texture> textures;
+};
+
+namespace detail {
+
+struct Reader {
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    size_t at = 0;
+
+    size_t Left() const { return at <= size ? size - at : 0; }
+
+    bool U32(uint32_t* v) {
+        if (Left() < 4) {
             return false;
         }
         std::memcpy(v, data + at, 4);
+        at += 4;
         return true;
-    };
-    uint32_t version = 0, count = 0;
-    if (!data || size < 12 || std::memcmp(data, "TGMS", 4) != 0 || !u32(4, &version) ||
-        version != 1 || !u32(8, &count) || count > 64) {
+    }
+};
+
+// `count` vertices of `floats` floats each (9 without a UV, 11 with one) into `out`, or past
+// them when `out` is null.
+inline bool ReadVertices(Reader* r, uint32_t count, int floats, std::vector<Vertex>* out) {
+    const size_t stride = static_cast<size_t>(floats) * sizeof(float);
+    const size_t bytes = static_cast<size_t>(count) * stride;
+    if (r->Left() < bytes) {
         return false;
     }
-    size_t at = 12;
-    for (uint32_t i = 0; i < count; ++i) {
-        uint32_t id = 0, vertices = 0;
-        if (!u32(at, &id) || !u32(at + 4, &vertices) || vertices % 3 != 0 ||
-            vertices > 200000) {
-            return false;
-        }
-        at += 8;
-        const size_t bytes = static_cast<size_t>(vertices) * 9 * sizeof(float);
-        if (at + bytes > size) {
-            return false;
-        }
-        if (id < static_cast<uint32_t>(kShapes)) {
-            std::vector<Vertex>& out = models[id];
-            out.resize(vertices);
-            for (uint32_t v = 0; v < vertices; ++v) {
-                float f[9];
-                std::memcpy(f, data + at + static_cast<size_t>(v) * 36, 36);
-                for (int k = 0; k < 3; ++k) {
-                    out[v].p[k] = f[k];
-                    out[v].n[k] = f[3 + k];
-                    out[v].c[k] = f[6 + k] < 0.0f ? 0.0f : (f[6 + k] > 1.0f ? 1.0f : f[6 + k]);
-                }
-                for (float x : f) {
-                    if (!std::isfinite(x)) {
-                        return false;
-                    }
+    if (out) {
+        const size_t base = out->size();
+        out->resize(base + count);
+        for (uint32_t v = 0; v < count; ++v) {
+            float f[11] = {};
+            std::memcpy(f, r->data + r->at + v * stride, stride);
+            for (int k = 0; k < floats; ++k) {
+                if (!std::isfinite(f[k])) {
+                    return false;
                 }
             }
-            got[id] = vertices > 0;
+            Vertex& x = (*out)[base + v];
+            const float* c = f + floats - 3;
+            for (int k = 0; k < 3; ++k) {
+                x.p[k] = f[k];
+                x.n[k] = f[3 + k];
+                x.c[k] = c[k] < 0.0f ? 0.0f : (c[k] > 1.0f ? 1.0f : c[k]);
+            }
+            x.uv[0] = floats == 11 ? f[6] : 0.0f;
+            x.uv[1] = floats == 11 ? f[7] : 0.0f;
         }
-        at += bytes;
     }
+    r->at += bytes;
     return true;
 }
 
-// Our shapes, with each one the game's file has in its place.
+}  // namespace detail
+
+inline bool ParseModels(const uint8_t* data, size_t size, Models* out) {
+    if (!data || !out || size < 12 || std::memcmp(data, "TGMS", 4) != 0) {
+        return false;
+    }
+    detail::Reader r{data, size, 4};
+    uint32_t version = 0, textures = 0, shapes = 0;
+    if (!r.U32(&version) || (version != 1 && version != 2) ||
+        (version == 2 && (!r.U32(&textures) || textures > kMostTextures)) ||
+        !r.U32(&shapes) || shapes > 64) {
+        return false;
+    }
+    Models m;
+    m.version = version;
+    for (uint32_t t = 0; t < textures; ++t) {
+        Texture texture;
+        if (!r.U32(&texture.width) || !r.U32(&texture.height) || !r.U32(&texture.levels) ||
+            texture.width == 0 || texture.height == 0 || texture.width > kLargestTexture ||
+            texture.height > kLargestTexture || texture.levels == 0 ||
+            texture.levels > FullChain(texture.width, texture.height)) {
+            return false;
+        }
+        const size_t bytes = LevelOffset(texture, texture.levels);
+        if (r.Left() < bytes) {
+            return false;
+        }
+        texture.texels.assign(data + r.at, data + r.at + bytes);
+        r.at += bytes;
+        m.textures.push_back(std::move(texture));
+    }
+    for (uint32_t s = 0; s < shapes; ++s) {
+        uint32_t id = 0, parts = 1;
+        if (!r.U32(&id) || (version == 2 && (!r.U32(&parts) || parts == 0 ||
+                                             parts > static_cast<uint32_t>(kMostParts)))) {
+            return false;
+        }
+        const bool known = id < static_cast<uint32_t>(kShapes);
+        std::vector<Vertex> vertices;
+        std::vector<Part> list;
+        uint32_t total = 0;
+        for (uint32_t p = 0; p < parts; ++p) {
+            uint32_t texture = 0xFFFFFFFFu, count = 0;
+            if ((version == 2 && !r.U32(&texture)) || !r.U32(&count) || count % 3 != 0 ||
+                count > 200000 - total || (texture != 0xFFFFFFFFu && texture >= textures)) {
+                return false;
+            }
+            Part part;
+            part.first = total;
+            part.count = count;
+            part.texture = texture == 0xFFFFFFFFu ? kNoTexture : static_cast<int>(texture);
+            if (!detail::ReadVertices(&r, count, version == 2 ? 11 : 9,
+                                      known ? &vertices : nullptr)) {
+                return false;
+            }
+            total += count;
+            if (count > 0) {
+                list.push_back(part);
+            }
+        }
+        if (known) {
+            m.vertices[id] = std::move(vertices);
+            m.parts[id] = std::move(list);
+            m.got[id] = total > 0;
+        }
+    }
+    // Version 2 says how long each piece is, so anything after the last one means a length
+    // was wrong.
+    if (version == 2 && r.at != size) {
+        return false;
+    }
+    *out = std::move(m);
+    return true;
+}
+
+// The shapes as drawn: ours, with each one the game's file has in its place. Each shape's
+// vertices are one after another (ranges), and so are its draws (partRanges, in parts; a
+// Part's first counts in vertices). One of our shapes is one part with no texture.
+struct Composed {
+    std::vector<Vertex> vertices;
+    Range ranges[kShapes];
+    std::vector<Part> parts;
+    Range partRanges[kShapes];  // first and count in parts
+};
+
 inline void Compose(const std::vector<Vertex>& built, const Range builtRanges[kShapes],
-                    const std::vector<Vertex> models[kShapes], const bool got[kShapes],
-                    std::vector<Vertex>* out, Range ranges[kShapes]) {
-    out->clear();
+                    const Models& models, Composed* out) {
+    out->vertices.clear();
+    out->parts.clear();
     for (int s = 0; s < kShapes; ++s) {
-        ranges[s].first = static_cast<uint32_t>(out->size());
-        if (got[s]) {
-            out->insert(out->end(), models[s].begin(), models[s].end());
+        const uint32_t base = static_cast<uint32_t>(out->vertices.size());
+        out->ranges[s].first = base;
+        out->partRanges[s].first = static_cast<uint32_t>(out->parts.size());
+        if (models.got[s]) {
+            out->vertices.insert(out->vertices.end(), models.vertices[s].begin(),
+                                 models.vertices[s].end());
+            for (Part part : models.parts[s]) {
+                part.first += base;
+                out->parts.push_back(part);
+            }
         } else {
             const Range r = builtRanges[s];
-            out->insert(out->end(), built.begin() + r.first, built.begin() + r.first + r.count);
+            out->vertices.insert(out->vertices.end(), built.begin() + r.first,
+                                 built.begin() + r.first + r.count);
+            if (r.count > 0) {
+                Part part;
+                part.first = base;
+                part.count = r.count;
+                out->parts.push_back(part);
+            }
         }
-        ranges[s].count = static_cast<uint32_t>(out->size()) - ranges[s].first;
+        out->ranges[s].count = static_cast<uint32_t>(out->vertices.size()) - base;
+        out->partRanges[s].count =
+            static_cast<uint32_t>(out->parts.size()) - out->partRanges[s].first;
     }
 }
 

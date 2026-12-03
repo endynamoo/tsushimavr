@@ -1,17 +1,29 @@
 // Offline checks for the torso gadgets' meshes (render/GadgetMeshData.h, render/GadgetMesh.h):
-// the shapes, where they land in an image, and a draw on the software device.
+// the shapes, the models file (versions 1 and 2), where they land in an image, and draws on the
+// software device, with textures, from both kinds of shader.
 //   build\bin\gadget_mesh_selftest.exe
+// And to look at a models file without the game (six views, to a PNG):
+//   build\bin\gadget_mesh_selftest.exe --render <gadget_models.bin> <out.png>
 
 #include <d3d12.h>
+#include <d3d12sdklayers.h>
 #include <dxgi1_4.h>
+#include <objbase.h>
+#include <wincodec.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <utility>
 #include <vector>
 
 #include "render/GadgetMesh.h"
 #include "render/GadgetMeshData.h"
+#include "render/ShaderSet.h"
 
 using namespace tsv;
 
@@ -30,6 +42,19 @@ void Check(const char* name, bool ok) {
 
 // Looking along +X, left +Y, up +Z, from the origin (rows forward, left, up, position).
 constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+bool g_debugLayer = false;  // TSV_D3D12_DEBUG: Bench::DebugLayerClean
+
+void EnableDebugLayer() {
+    ID3D12Debug* debug = nullptr;
+    if (GetEnvironmentVariableA("TSV_D3D12_DEBUG", nullptr, 0) > 0 &&
+        SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
+        debug->EnableDebugLayer();
+        debug->Release();
+        g_debugLayer = true;
+        std::printf("d3d12 debug layer on\n");
+    }
+}
 
 void TestShapes() {
     std::vector<gadgetmesh::Vertex> v;
@@ -88,55 +113,236 @@ void TestShapes() {
     Check("gourd: normals outward", outward);
 }
 
+// The bytes of a models file, little-endian, as tools/gadget_models.py writes them.
+struct FileBytes {
+    std::vector<uint8_t> bytes;
+    void U32(uint32_t v) {
+        for (int k = 0; k < 4; ++k) bytes.push_back(static_cast<uint8_t>(v >> (8 * k)));
+    }
+    void F(float f) {
+        uint32_t v;
+        std::memcpy(&v, &f, 4);
+        U32(v);
+    }
+    void Raw(const std::vector<uint8_t>& more) {
+        bytes.insert(bytes.end(), more.begin(), more.end());
+    }
+};
+
 void TestModels() {
     std::vector<gadgetmesh::Vertex> built;
     gadgetmesh::Range r[gadgetmesh::kShapes];
     gadgetmesh::Build(&built, r);
     Check("models: the worn kunai is the kunai until loaded",
           r[gadgetmesh::kKunaiWorn].count == r[gadgetmesh::kKunai].count);
-    // A file with a gourd of one triangle and an unknown shape 9.
-    std::vector<uint8_t> file;
-    const auto put32 = [&](uint32_t v) {
-        for (int k = 0; k < 4; ++k) file.push_back(static_cast<uint8_t>(v >> (8 * k)));
-    };
-    const auto putf = [&](float f) {
-        uint32_t v;
-        std::memcpy(&v, &f, 4);
-        put32(v);
-    };
-    file.insert(file.end(), {'T', 'G', 'M', 'S'});
-    put32(1);
-    put32(2);
-    put32(gadgetmesh::kGourd);
-    put32(3);
+    // A version 1 file with a gourd of one triangle and an unknown shape 9.
+    FileBytes file;
+    file.bytes = {'T', 'G', 'M', 'S'};
+    file.U32(1);
+    file.U32(2);
+    file.U32(gadgetmesh::kGourd);
+    file.U32(3);
     for (int v = 0; v < 3; ++v) {
         const float row[9] = {float(v), 0, 0, 0, 0, 1, 2.0f, 0.5f, 0.5f};
-        for (float f : row) putf(f);
+        for (float f : row) file.F(f);
     }
-    put32(9);
-    put32(3);
-    for (int v = 0; v < 27; ++v) putf(0.0f);
-    std::vector<gadgetmesh::Vertex> models[gadgetmesh::kShapes];
-    bool got[gadgetmesh::kShapes];
-    Check("models: parsed", gadgetmesh::ParseModels(file.data(), file.size(), models, got));
-    Check("models: the gourd only", got[gadgetmesh::kGourd] && !got[gadgetmesh::kKunai] &&
-                                        models[gadgetmesh::kGourd].size() == 3);
-    Check("models: colours kept within 0..1", models[gadgetmesh::kGourd][0].c[0] == 1.0f);
-    std::vector<gadgetmesh::Vertex> all;
-    gadgetmesh::Range rr[gadgetmesh::kShapes];
-    gadgetmesh::Compose(built, r, models, got, &all, rr);
-    Check("models: the gourd replaced", rr[gadgetmesh::kGourd].count == 3);
-    Check("models: the rest kept", rr[gadgetmesh::kKunai].count == r[gadgetmesh::kKunai].count &&
-                                       rr[gadgetmesh::kSmoke].count == r[gadgetmesh::kSmoke].count);
-    Check("models: one after another", rr[gadgetmesh::kKunai].first == 3);
-    // Not one: wrong magic, short, a count of vertices not a multiple of 3.
-    std::vector<uint8_t> bad = file;
+    file.U32(9);
+    file.U32(3);
+    for (int v = 0; v < 27; ++v) file.F(0.0f);
+    gadgetmesh::Models models;
+    Check("models: parsed", gadgetmesh::ParseModels(file.bytes.data(), file.bytes.size(), &models));
+    Check("models: version 1", models.version == 1 && models.textures.empty());
+    Check("models: the gourd only", models.got[gadgetmesh::kGourd] &&
+                                        !models.got[gadgetmesh::kKunai] &&
+                                        models.vertices[gadgetmesh::kGourd].size() == 3);
+    Check("models: version 1 is one part with no texture",
+          models.parts[gadgetmesh::kGourd].size() == 1 &&
+              models.parts[gadgetmesh::kGourd][0].count == 3 &&
+              models.parts[gadgetmesh::kGourd][0].texture == gadgetmesh::kNoTexture);
+    Check("models: colours kept within 0..1",
+          models.vertices[gadgetmesh::kGourd][0].c[0] == 1.0f &&
+              models.vertices[gadgetmesh::kGourd][0].c[1] == 0.5f);
+    Check("models: version 1 has no UVs", models.vertices[gadgetmesh::kGourd][2].uv[0] == 0.0f &&
+                                              models.vertices[gadgetmesh::kGourd][2].p[0] == 2.0f);
+    gadgetmesh::Composed all;
+    gadgetmesh::Compose(built, r, models, &all);
+    Check("models: the gourd replaced", all.ranges[gadgetmesh::kGourd].count == 3);
+    Check("models: the rest kept",
+          all.ranges[gadgetmesh::kKunai].count == r[gadgetmesh::kKunai].count &&
+              all.ranges[gadgetmesh::kSmoke].count == r[gadgetmesh::kSmoke].count);
+    Check("models: one after another", all.ranges[gadgetmesh::kKunai].first == 3);
+    Check("models: a part each", all.parts.size() == gadgetmesh::kShapes &&
+                                     all.partRanges[gadgetmesh::kSmoke].first == 3 &&
+                                     all.partRanges[gadgetmesh::kSmoke].count == 1 &&
+                                     all.parts[3].first == all.ranges[gadgetmesh::kSmoke].first &&
+                                     all.parts[3].texture == gadgetmesh::kNoTexture);
+    // Not one: wrong magic, short, a count of vertices not a multiple of 3, version 3; and
+    // nothing taken then.
+    std::vector<uint8_t> bad = file.bytes;
     bad[0] = 'X';
-    Check("models: wrong magic", !gadgetmesh::ParseModels(bad.data(), bad.size(), models, got));
-    Check("models: short", !gadgetmesh::ParseModels(file.data(), 40, models, got));
-    bad = file;
+    gadgetmesh::Models kept = models;
+    Check("models: wrong magic", !gadgetmesh::ParseModels(bad.data(), bad.size(), &kept));
+    Check("models: short", !gadgetmesh::ParseModels(file.bytes.data(), 40, &kept));
+    bad = file.bytes;
     bad[16] = 4;  // the gourd's count: 4
-    Check("models: not triangles", !gadgetmesh::ParseModels(bad.data(), bad.size(), models, got));
+    Check("models: not triangles", !gadgetmesh::ParseModels(bad.data(), bad.size(), &kept));
+    bad = file.bytes;
+    bad[4] = 3;
+    Check("models: version 3", !gadgetmesh::ParseModels(bad.data(), bad.size(), &kept));
+    Check("models: nothing taken on a failure", kept.version == 1 && kept.got[gadgetmesh::kGourd]);
+}
+
+// A version 2 file: two textures (4 x 2 with its 3 levels, and 1 x 1), a gourd of a textured
+// part and an untextured one, a kunai on the second texture, and an unknown shape 9.
+FileBytes V2File() {
+    FileBytes f;
+    f.bytes = {'T', 'G', 'M', 'S'};
+    f.U32(2);
+    f.U32(2);  // textures
+    f.U32(3);  // shapes
+    f.U32(4);
+    f.U32(2);
+    f.U32(3);
+    for (int i = 0; i < (8 + 2 + 1) * 4; ++i) f.bytes.push_back(static_cast<uint8_t>(i));
+    f.U32(1);
+    f.U32(1);
+    f.U32(1);
+    f.Raw({200, 100, 50, 255});
+    const auto vertices = [&f](int count, float u) {
+        for (int v = 0; v < count; ++v) {
+            const float row[11] = {float(v), 1, 2, 0, 0, 1, u, 0.25f * v, 0.5f, 0.5f, 0.5f};
+            for (float x : row) f.F(x);
+        }
+    };
+    f.U32(gadgetmesh::kGourd);
+    f.U32(2);  // parts
+    f.U32(0);  // texture 0
+    f.U32(6);
+    vertices(6, 3.5f);  // a UV past 1: it wraps
+    f.U32(0xFFFFFFFFu);  // no texture
+    f.U32(3);
+    vertices(3, 0.0f);
+    f.U32(gadgetmesh::kKunai);
+    f.U32(1);
+    f.U32(1);
+    f.U32(3);
+    vertices(3, 0.5f);
+    f.U32(9);
+    f.U32(1);
+    f.U32(0);
+    f.U32(3);
+    vertices(3, 0.0f);
+    return f;
+}
+
+void TestModelsV2() {
+    const FileBytes file = V2File();
+    gadgetmesh::Models m;
+    Check("v2: parsed", gadgetmesh::ParseModels(file.bytes.data(), file.bytes.size(), &m));
+    Check("v2: version and textures", m.version == 2 && m.textures.size() == 2);
+    Check("v2: a texture's size and levels", m.textures[0].width == 4 && m.textures[0].height == 2 &&
+                                                 m.textures[0].levels == 3 &&
+                                                 m.textures[0].texels.size() == 44);
+    Check("v2: a texture's texels", m.textures[0].texels[0] == 0 &&
+                                        m.textures[0].texels[43] == 43 &&
+                                        m.textures[1].texels.size() == 4 &&
+                                        m.textures[1].texels[0] == 200);
+    Check("v2: levels start where they should", gadgetmesh::LevelOffset(m.textures[0], 1) == 32 &&
+                                                    gadgetmesh::LevelOffset(m.textures[0], 2) == 40);
+    Check("v2: the gourd and the kunai", m.got[gadgetmesh::kGourd] && m.got[gadgetmesh::kKunai] &&
+                                             !m.got[gadgetmesh::kSticky]);
+    const std::vector<gadgetmesh::Part>& gourd = m.parts[gadgetmesh::kGourd];
+    Check("v2: the gourd's parts", gourd.size() == 2 && gourd[0].first == 0 && gourd[0].count == 6 &&
+                                       gourd[0].texture == 0 && gourd[1].first == 6 &&
+                                       gourd[1].count == 3 &&
+                                       gourd[1].texture == gadgetmesh::kNoTexture);
+    Check("v2: the gourd's vertices", m.vertices[gadgetmesh::kGourd].size() == 9);
+    const gadgetmesh::Vertex& v = m.vertices[gadgetmesh::kGourd][2];
+    Check("v2: a vertex's fields", v.p[0] == 2.0f && v.p[2] == 2.0f && v.n[2] == 1.0f &&
+                                       v.uv[0] == 3.5f && v.uv[1] == 0.5f && v.c[0] == 0.5f);
+    Check("v2: the kunai on the second texture", m.parts[gadgetmesh::kKunai].size() == 1 &&
+                                                     m.parts[gadgetmesh::kKunai][0].texture == 1);
+
+    // Composed with our shapes: the parts' first counts in the whole buffer.
+    std::vector<gadgetmesh::Vertex> built;
+    gadgetmesh::Range r[gadgetmesh::kShapes];
+    gadgetmesh::Build(&built, r);
+    gadgetmesh::Composed all;
+    gadgetmesh::Compose(built, r, m, &all);
+    const gadgetmesh::Range kunai = all.ranges[gadgetmesh::kKunai];
+    const gadgetmesh::Range gourdParts = all.partRanges[gadgetmesh::kGourd];
+    Check("compose: the gourd's two parts first",
+          gourdParts.first == 0 && gourdParts.count == 2 && all.parts[1].first == 6);
+    Check("compose: the kunai's part where its vertices are",
+          kunai.first == 9 && kunai.count == 3 && all.partRanges[gadgetmesh::kKunai].count == 1 &&
+              all.parts[all.partRanges[gadgetmesh::kKunai].first].first == 9 &&
+              all.parts[all.partRanges[gadgetmesh::kKunai].first].texture == 1);
+    Check("compose: ours after", all.ranges[gadgetmesh::kSticky].first == 12 &&
+                                     all.ranges[gadgetmesh::kSticky].count ==
+                                         r[gadgetmesh::kSticky].count &&
+                                     all.parts.size() == 2 + 1 + 3);
+    bool covered = true;
+    for (int s = 0; s < gadgetmesh::kShapes; ++s) {
+        uint32_t sum = 0;
+        const gadgetmesh::Range pr = all.partRanges[s];
+        for (uint32_t p = pr.first; p < pr.first + pr.count; ++p) {
+            covered = covered && all.parts[p].first == all.ranges[s].first + sum;
+            sum += all.parts[p].count;
+        }
+        covered = covered && sum == all.ranges[s].count;
+    }
+    Check("compose: each shape's parts cover its vertices", covered);
+
+    // Not one, and nothing taken: every shorter file; a byte more; textures of the wrong size.
+    gadgetmesh::Models kept = m;
+    int truncated = 0;
+    for (size_t size = 0; size < file.bytes.size(); ++size) {
+        truncated += gadgetmesh::ParseModels(file.bytes.data(), size, &kept) ? 0 : 1;
+    }
+    Check("v2: every truncated file refused", truncated == static_cast<int>(file.bytes.size()));
+    std::vector<uint8_t> bad = file.bytes;
+    bad.push_back(0);
+    Check("v2: a byte too many", !gadgetmesh::ParseModels(bad.data(), bad.size(), &kept));
+    const auto with = [&file](size_t at, uint32_t value) {
+        std::vector<uint8_t> b = file.bytes;
+        std::memcpy(&b[at], &value, 4);
+        return b;
+    };
+    // Where things are: the first texture's width, height and levels at 16, 20 and 24, its
+    // 44 bytes of texels from 28; the second texture's 16 bytes; then the gourd: its id at 88,
+    // its part count at 92, its first part's texture at 96, vertex count at 100, and its
+    // first vertex from 104.
+    const struct {
+        const char* name;
+        size_t at;
+        uint32_t value;
+    } wrong[] = {
+        {"v2: a texture 0 wide", 16, 0},
+        {"v2: a texture too wide", 16, 8192},
+        {"v2: a texture wider than its texels", 16, 8},
+        {"v2: more levels than the chain has", 24, 4},
+        {"v2: no levels", 24, 0},
+        {"v2: too many textures", 8, 17},
+        {"v2: no parts", 92, 0},
+        {"v2: too many parts", 92, 17},
+        {"v2: a part's texture past the textures", 96, 2},
+        {"v2: a vertex count not a multiple of 3", 100, 7},
+        {"v2: a vertex count too big", 100, 9},
+    };
+    for (const auto& w : wrong) {
+        const std::vector<uint8_t> b = with(w.at, w.value);
+        Check(w.name, !gadgetmesh::ParseModels(b.data(), b.size(), &kept));
+    }
+    const std::vector<uint8_t> none = with(96, 0xFFFFFFFFu);
+    gadgetmesh::Models untextured;
+    Check("v2: a part may have no texture",
+          gadgetmesh::ParseModels(none.data(), none.size(), &untextured) &&
+              untextured.parts[gadgetmesh::kGourd][0].texture == gadgetmesh::kNoTexture);
+    std::vector<uint8_t> b = file.bytes;
+    const float nan = std::nanf("");
+    std::memcpy(&b[104], &nan, 4);
+    Check("v2: a vertex not a number", !gadgetmesh::ParseModels(b.data(), b.size(), &kept));
+    Check("v2: nothing taken on a failure", kept.version == 2 && kept.textures.size() == 2);
 }
 
 void TestProject() {
@@ -166,25 +372,10 @@ void TestProject() {
     Check("project: unreadable", !gadgetmesh::Project(placed, kCamera, 1.0f, 1.0f, 1.0f, &in));
 }
 
-constexpr UINT kWidth = 256, kHeight = 256;
-
-bool Render(const gadgetmesh::Shown& shown, std::vector<uint8_t>* out) {
-    IDXGIFactory4* factory = nullptr;
-    IDXGIAdapter* adapter = nullptr;
+// A software device and a render target to draw into and read back.
+struct Bench {
+    UINT width = 0, height = 0;
     ID3D12Device* device = nullptr;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
-        FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) ||
-        FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
-        std::printf("FAIL draw: no software device\n");
-        return false;
-    }
-    const DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    gadgetmesh::Error error;
-    if (!gadgetmesh::Initialize(device, format, &error)) {
-        std::printf("FAIL draw: %s failed (0x%08X)\n", error.step,
-                    static_cast<unsigned>(error.result));
-        return false;
-    }
     ID3D12CommandQueue* queue = nullptr;
     ID3D12CommandAllocator* allocator = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
@@ -192,81 +383,159 @@ bool Render(const gadgetmesh::Shown& shown, std::vector<uint8_t>* out) {
     ID3D12Resource* target = nullptr;
     ID3D12Resource* readback = nullptr;
     ID3D12Fence* fence = nullptr;
-    D3D12_COMMAND_QUEUE_DESC queueDesc{};
-    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1};
-    D3D12_HEAP_PROPERTIES own{D3D12_HEAP_TYPE_DEFAULT}, back{D3D12_HEAP_TYPE_READBACK};
-    D3D12_RESOURCE_DESC image{};
-    image.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    image.Width = kWidth;
-    image.Height = kHeight;
-    image.DepthOrArraySize = 1;
-    image.MipLevels = 1;
-    image.Format = format;
-    image.SampleDesc = {1, 0};
-    image.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    const float blue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-    D3D12_CLEAR_VALUE clear{format, {0.0f, 0.0f, 1.0f, 1.0f}};
-    D3D12_RESOURCE_DESC buffer{};
-    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    buffer.Width = static_cast<UINT64>(kWidth) * 4 * kHeight;
-    buffer.Height = 1;
-    buffer.DepthOrArraySize = 1;
-    buffer.MipLevels = 1;
-    buffer.SampleDesc = {1, 0};
-    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    if (FAILED(device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue))) ||
-        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                              IID_PPV_ARGS(&allocator))) ||
-        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr,
-                                         IID_PPV_ARGS(&list))) ||
-        FAILED(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap))) ||
-        FAILED(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &image,
-                                               D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
-                                               IID_PPV_ARGS(&target))) ||
-        FAILED(device->CreateCommittedResource(&back, D3D12_HEAP_FLAG_NONE, &buffer,
-                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                               IID_PPV_ARGS(&readback))) ||
-        FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) {
-        std::printf("FAIL draw: could not set up the test\n");
+    UINT64 fenceValue = 0;
+    static constexpr DXGI_FORMAT kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    // `background`: the colour Run clears to, which the target is made for.
+    bool Setup(UINT w, UINT h, const float background[4]) {
+        width = w;
+        height = h;
+        IDXGIFactory4* factory = nullptr;
+        IDXGIAdapter* adapter = nullptr;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) ||
+            FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+            std::printf("FAIL draw: no software device\n");
+            return false;
+        }
+        D3D12_COMMAND_QUEUE_DESC queueDesc{};
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1};
+        D3D12_HEAP_PROPERTIES own{D3D12_HEAP_TYPE_DEFAULT}, back{D3D12_HEAP_TYPE_READBACK};
+        D3D12_RESOURCE_DESC image{};
+        image.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        image.Width = width;
+        image.Height = height;
+        image.DepthOrArraySize = 1;
+        image.MipLevels = 1;
+        image.Format = kFormat;
+        image.SampleDesc = {1, 0};
+        image.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE clear{kFormat, {background[0], background[1], background[2],
+                                          background[3]}};
+        D3D12_RESOURCE_DESC buffer{};
+        buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer.Width = static_cast<UINT64>(width) * 4 * height;
+        buffer.Height = 1;
+        buffer.DepthOrArraySize = 1;
+        buffer.MipLevels = 1;
+        buffer.SampleDesc = {1, 0};
+        buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue))) ||
+            FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                  IID_PPV_ARGS(&allocator))) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                             nullptr, IID_PPV_ARGS(&list))) ||
+            FAILED(list->Close()) ||
+            FAILED(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap))) ||
+            FAILED(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &image,
+                                                   D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
+                                                   IID_PPV_ARGS(&target))) ||
+            FAILED(device->CreateCommittedResource(&back, D3D12_HEAP_FLAG_NONE, &buffer,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(&readback))) ||
+            FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) {
+            std::printf("FAIL draw: could not set up the test\n");
+            return false;
+        }
+        device->CreateRenderTargetView(target, nullptr, heap->GetCPUDescriptorHandleForHeapStart());
+        return true;
+    }
+
+    // Clears to `background`, lets `draw` draw, and reads the image back (RGBA, rows packed).
+    template <class Draw>
+    bool Run(const float background[4], Draw draw, std::vector<uint8_t>* out) {
+        if (FAILED(allocator->Reset()) || FAILED(list->Reset(allocator, nullptr))) {
+            return false;
+        }
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
+        const D3D12_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
+        const D3D12_RECT scissor{0, 0, LONG(width), LONG(height)};
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        list->ClearRenderTargetView(rtv, background, 0, nullptr);
+        draw(list, rtv);
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = target;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(1, &barrier);
+        D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+        to.pResource = readback;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint.Footprint = {kFormat, width, height, 1, width * 4};
+        from.pResource = target;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        list->ResourceBarrier(1, &barrier);
+        bool ok = SUCCEEDED(list->Close());
+        ID3D12CommandList* lists[] = {list};
+        queue->ExecuteCommandLists(1, lists);
+        ok = ok && SUCCEEDED(queue->Signal(fence, ++fenceValue));
+        ok = ok && SUCCEEDED(fence->SetEventOnCompletion(fenceValue, nullptr));
+        ok = ok && SUCCEEDED(device->GetDeviceRemovedReason());
+        void* data = nullptr;
+        ok = ok && SUCCEEDED(readback->Map(0, nullptr, &data));
+        if (ok) {
+            out->resize(static_cast<size_t>(width) * 4 * height);
+            std::memcpy(out->data(), data, out->size());
+            readback->Unmap(0, nullptr);
+        } else {
+            std::printf("FAIL draw: the device did not finish\n");
+        }
+        if (g_debugLayer) {
+            Check("d3d12 debug layer: no warning or error", DebugLayerClean());
+        }
+        return ok;
+    }
+
+    // With TSV_D3D12_DEBUG set (and the Graphics Tools installed): what the debug layer said
+    // since the last call, printed; true when it was neither a warning nor an error. Resource
+    // states and descriptors are checked there, which the software device itself does not.
+    bool DebugLayerClean() {
+        ID3D12InfoQueue* info = nullptr;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&info)))) {
+            return true;
+        }
+        int bad = 0;
+        for (UINT64 i = 0; i < info->GetNumStoredMessages(); ++i) {
+            SIZE_T size = 0;
+            info->GetMessage(i, nullptr, &size);
+            std::vector<uint8_t> bytes(size);
+            D3D12_MESSAGE* message = reinterpret_cast<D3D12_MESSAGE*>(bytes.data());
+            if (SUCCEEDED(info->GetMessage(i, message, &size)) &&
+                message->Severity <= D3D12_MESSAGE_SEVERITY_WARNING) {
+                ++bad;
+                std::printf("  d3d12: %s\n", message->pDescription);
+            }
+        }
+        info->ClearStoredMessages();
+        info->Release();
+        return bad == 0;
+    }
+};
+
+constexpr UINT kWidth = 256, kHeight = 256;
+constexpr float kBlue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+
+// The headset's painter (the free functions), with our own shapes only.
+bool Render(const gadgetmesh::Shown& shown, std::vector<uint8_t>* out) {
+    Bench bench;
+    if (!bench.Setup(kWidth, kHeight, kBlue)) {
         return false;
     }
-    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
-    device->CreateRenderTargetView(target, nullptr, rtv);
-    const D3D12_VIEWPORT viewport{0, 0, kWidth, kHeight, 0, 1};
-    const D3D12_RECT scissor{0, 0, kWidth, kHeight};
-    list->RSSetViewports(1, &viewport);
-    list->RSSetScissorRects(1, &scissor);
-    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-    list->ClearRenderTargetView(rtv, blue, 0, nullptr);
-    gadgetmesh::Draw(list, shown, rtv, kWidth, kHeight);
-    D3D12_RESOURCE_BARRIER barrier{};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.pResource = target;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    list->ResourceBarrier(1, &barrier);
-    D3D12_TEXTURE_COPY_LOCATION to{}, from{};
-    to.pResource = readback;
-    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    to.PlacedFootprint.Footprint = {format, kWidth, kHeight, 1, kWidth * 4};
-    from.pResource = target;
-    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
-    bool ok = SUCCEEDED(list->Close());
-    ID3D12CommandList* lists[] = {list};
-    queue->ExecuteCommandLists(1, lists);
-    ok = ok && SUCCEEDED(queue->Signal(fence, 1));
-    ok = ok && SUCCEEDED(fence->SetEventOnCompletion(1, nullptr));
-    ok = ok && SUCCEEDED(device->GetDeviceRemovedReason());
-    void* data = nullptr;
-    ok = ok && SUCCEEDED(readback->Map(0, nullptr, &data));
-    if (ok) {
-        out->resize(kWidth * 4 * kHeight);
-        std::memcpy(out->data(), data, out->size());
-        readback->Unmap(0, nullptr);
-    } else {
-        std::printf("FAIL draw: the device did not finish\n");
+    gadgetmesh::Error error;
+    if (!gadgetmesh::Initialize(bench.device, Bench::kFormat, &error)) {
+        std::printf("FAIL draw: %s failed (0x%08X)\n", error.step,
+                    static_cast<unsigned>(error.result));
+        return false;
     }
+    const bool ok = bench.Run(kBlue, [&](ID3D12GraphicsCommandList* list,
+                                          D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+        gadgetmesh::Draw(list, shown, rtv, kWidth, kHeight);
+    }, out);
     gadgetmesh::Stop();
     return ok;
 }
@@ -337,14 +606,364 @@ void TestDepth() {
     Check("depth: the gourd in front of the bomb behind it", p[0] > p[2] + 20);
 }
 
+// A square in a shape's YZ plane facing -X (the eye, in these tests): `half` cm each way from
+// (0, y, z), with UVs from 0 at its top left (as the eye sees it) to `repeat` at its bottom
+// right, in colour `c`. Left is +Y.
+void Square(float y, float z, float half, float repeat, const float c[3],
+            std::vector<gadgetmesh::Vertex>* out) {
+    const float corner[4][4] = {
+        {y + half, z + half, 0.0f, 0.0f},
+        {y - half, z + half, repeat, 0.0f},
+        {y - half, z - half, repeat, repeat},
+        {y + half, z - half, 0.0f, repeat},
+    };
+    for (int i : {0, 1, 2, 0, 2, 3}) {
+        gadgetmesh::Vertex v{};
+        v.p[1] = corner[i][0];
+        v.p[2] = corner[i][1];
+        v.n[0] = -1.0f;
+        v.uv[0] = corner[i][2];
+        v.uv[1] = corner[i][3];
+        for (int k = 0; k < 3; ++k) v.c[k] = c[k];
+        out->push_back(v);
+    }
+}
+
+void AddPart(gadgetmesh::Models* m, int shape, int texture,
+             const std::vector<gadgetmesh::Vertex>& v) {
+    gadgetmesh::Part part;
+    part.first = static_cast<uint32_t>(m->vertices[shape].size());
+    part.count = static_cast<uint32_t>(v.size());
+    part.texture = texture;
+    m->vertices[shape].insert(m->vertices[shape].end(), v.begin(), v.end());
+    m->parts[shape].push_back(part);
+    m->got[shape] = true;
+}
+
+// A 16 x 16 checker of red and green in cells of 4 texels, whose smaller levels are all
+// yellow: a draw that shows yellow sampled a smaller level.
+gadgetmesh::Texture Checker() {
+    gadgetmesh::Texture t;
+    t.width = t.height = 16;
+    t.levels = gadgetmesh::FullChain(16, 16);
+    t.texels.resize(gadgetmesh::LevelOffset(t, t.levels));
+    for (uint32_t y = 0; y < 16; ++y) {
+        for (uint32_t x = 0; x < 16; ++x) {
+            uint8_t* p = &t.texels[(y * 16 + x) * 4];
+            const bool red = ((x / 4) + (y / 4)) % 2 == 0;
+            p[0] = red ? 255 : 0;
+            p[1] = red ? 0 : 255;
+            p[2] = 0;
+            p[3] = 255;
+        }
+    }
+    for (size_t i = gadgetmesh::LevelOffset(t, 1); i < t.texels.size(); i += 4) {
+        t.texels[i] = 255;
+        t.texels[i + 1] = 255;
+        t.texels[i + 2] = 0;
+        t.texels[i + 3] = 255;
+    }
+    return t;
+}
+
+// Where things are drawn (kCamera, tangents 1, 256 x 256): a shape space point (40, y, z) lands
+// on pixel (128 - 3.2 y, 128 - 3.2 z).
+//  - the sticky bomb's place: a textured square (16 texels on about 32 pixels: the largest
+//    level) left of the middle, and an untextured white one right of it;
+//  - the gourd's: a textured square of two repeats below the middle (it has to wrap);
+//  - the smoke bomb's: a textured square 400 cm away, a few pixels across (a smaller level).
+gadgetmesh::Models TexturedScene() {
+    gadgetmesh::Models m;
+    m.version = 2;
+    m.textures.push_back(Checker());
+    const float white[3] = {1.0f, 1.0f, 1.0f};
+    std::vector<gadgetmesh::Vertex> v;
+    Square(6.0f, 8.0f, 5.0f, 1.0f, white, &v);
+    AddPart(&m, gadgetmesh::kSticky, 0, v);
+    v.clear();
+    Square(-6.0f, 8.0f, 3.0f, 1.0f, white, &v);
+    AddPart(&m, gadgetmesh::kSticky, gadgetmesh::kNoTexture, v);
+    v.clear();
+    Square(0.0f, -10.0f, 10.0f, 2.0f, white, &v);
+    AddPart(&m, gadgetmesh::kGourd, 0, v);
+    v.clear();
+    Square(0.0f, 0.0f, 8.0f, 1.0f, white, &v);
+    AddPart(&m, gadgetmesh::kSmoke, 0, v);
+    return m;
+}
+
+gadgetmesh::Shown TexturedShown() {
+    gadgetmesh::Shown shown;
+    const struct {
+        int shape;
+        float x, y, z;
+    } placed[] = {{gadgetmesh::kSticky, 40.0f, 0.0f, 0.0f},
+                  {gadgetmesh::kGourd, 40.0f, 0.0f, 0.0f},
+                  {gadgetmesh::kSmoke, 400.0f, 160.0f, -160.0f}};
+    for (const auto& p : placed) {
+        gadgetmesh::Placed where;
+        where.shape = p.shape;
+        where.origin[0] = p.x;
+        where.origin[1] = p.y;
+        where.origin[2] = p.z;
+        gadgetmesh::Project(where, kCamera, 1.0f, 1.0f, 1.0f, &shown.item[shown.count++]);
+    }
+    return shown;
+}
+
+bool Red(const uint8_t* p) { return p[0] > 120 && p[1] < 60 && p[2] < 60; }
+bool Green(const uint8_t* p) { return p[1] > 120 && p[0] < 60 && p[2] < 60; }
+bool Yellow(const uint8_t* p) { return p[0] > 120 && p[1] > 120 && p[2] < 60; }
+bool White(const uint8_t* p) { return p[0] > 120 && p[1] > 120 && p[2] > 120; }
+
+bool TexturedRender(Bench& bench, gadgetmesh::Painter& painter, const gadgetmesh::Models& models,
+                    const char* label, std::vector<uint8_t>* image) {
+    gadgetmesh::Error error;
+    if (!painter.InitializeWith(bench.device, Bench::kFormat, &models, &error)) {
+        std::printf("FAIL %s: %s failed (0x%08X)\n", label, error.step,
+                    static_cast<unsigned>(error.result));
+        return false;
+    }
+    painter.TexturesReady(5000);
+    const gadgetmesh::Shown shown = TexturedShown();
+    return bench.Run(kBlue, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+        painter.Draw(list, shown, rtv, kWidth, kHeight);
+    }, image);
+}
+
+void TestTexturedDraw() {
+    Bench bench;
+    if (!bench.Setup(kWidth, kHeight, kBlue)) {
+        Check("textured: a software device", false);
+        return;
+    }
+    const gadgetmesh::Models scene = TexturedScene();
+    std::vector<uint8_t> images[2];
+    const shaders::Kind kinds[2] = {shaders::Kind::Dxil, shaders::Kind::Dxbc};
+    for (int k = 0; k < 2; ++k) {
+        char label[128];
+        const auto name = [&](const char* what) {
+            std::snprintf(label, sizeof(label), "textured (%s): %s", shaders::KindName(kinds[k]),
+                          what);
+            return label;
+        };
+        gadgetmesh::Painter painter;
+        painter.OnlyShaders(kinds[k]);
+        std::vector<uint8_t>& image = images[k];
+        if (!TexturedRender(bench, painter, scene, name("drawn"), &image)) {
+            Check(name("drawn"), false);
+            continue;
+        }
+        Check(name("the texture is on the GPU"), painter.Textures() == 1 && painter.TexturesReady());
+        const auto at = [&](int x, int y) { return &image[(y * kWidth + x) * 4]; };
+        // The near square: both colours of the checker, in cells of about 8 pixels.
+        int red = 0, green = 0, yellow = 0;
+        for (int y = 90; y < 115; ++y) {
+            for (int x = 96; x < 122; ++x) {
+                red += Red(at(x, y));
+                green += Green(at(x, y));
+                yellow += Yellow(at(x, y));
+            }
+        }
+        std::printf("  %s: near square %d red, %d green, %d yellow of 650 pixels\n",
+                    shaders::KindName(kinds[k]), red, green, yellow);
+        Check(name("the checker's red and green both show"), red > 150 && green > 150);
+        Check(name("near, the largest level only"), yellow == 0);
+        // Its untextured neighbour has its vertices' white.
+        Check(name("a part with no texture has its own colour"), White(at(147, 103)));
+        // The square of two repeats, along a row inside one row of cells: 8 cells, 7 changes
+        // from red to green or back (pixels between two cells count for neither).
+        int changes = 0, last = -1;
+        for (int x = 98; x < 158; ++x) {
+            const int now = Red(at(x, 156)) ? 0 : (Green(at(x, 156)) ? 1 : -1);
+            if (now >= 0) {
+                changes += last >= 0 && now != last;
+                last = now;
+            }
+        }
+        std::printf("  %s: %d colour changes along the repeated square\n",
+                    shaders::KindName(kinds[k]), changes);
+        Check(name("the texture wraps"), changes >= 6 && changes <= 8);
+        // The far square: the smaller levels' yellow.
+        const uint8_t* distant = at(77, 179);
+        std::printf("  %s: far square %d %d %d\n", shaders::KindName(kinds[k]), distant[0],
+                    distant[1], distant[2]);
+        Check(name("far away, a smaller level"), Yellow(distant));
+        painter.Stop();
+    }
+    if (!images[0].empty() && images[0].size() == images[1].size()) {
+        int apart = 0;
+        for (size_t i = 0; i < images[0].size(); ++i) {
+            apart = std::max(apart, std::abs(int(images[0][i]) - int(images[1][i])));
+        }
+        std::printf("  textured: DXIL and DXBC differ by %d at most\n", apart);
+        Check("textured: DXIL and DXBC draw the same", apart <= 3);
+    }
+
+    // Textures that could not be made: the textured parts in their vertices' colours.
+    gadgetmesh::Models bare = scene;
+    bare.textures.clear();
+    gadgetmesh::Painter painter;
+    std::vector<uint8_t> image;
+    if (!TexturedRender(bench, painter, bare, "textured: none", &image)) {
+        Check("textured: drawn without textures", false);
+        return;
+    }
+    int coloured = 0, white = 0;
+    for (int y = 90; y < 115; ++y) {
+        for (int x = 96; x < 122; ++x) {
+            const uint8_t* p = &image[(y * kWidth + x) * 4];
+            coloured += Red(p) || Green(p) || Yellow(p);
+            white += White(p);
+        }
+    }
+    Check("textured: without its texture a part has its vertices' colour",
+          coloured == 0 && white > 500 && !painter.TexturesReady() && painter.Textures() == 0);
+    painter.Stop();
+}
+
+// --render: the models file drawn from a few sides to a PNG, to look at without the game.
+bool WritePng(const char* path, UINT width, UINT height, const std::vector<uint8_t>& rgba) {
+    wchar_t wide[MAX_PATH] = {};
+    if (!MultiByteToWideChar(CP_ACP, 0, path, -1, wide, MAX_PATH)) {
+        return false;
+    }
+    std::vector<uint8_t> bgr(static_cast<size_t>(width) * height * 3);
+    for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
+        bgr[i * 3] = rgba[i * 4 + 2];
+        bgr[i * 3 + 1] = rgba[i * 4 + 1];
+        bgr[i * 3 + 2] = rgba[i * 4];
+    }
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* factory = nullptr;
+    IWICStream* stream = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                         IID_PPV_ARGS(&factory))) &&
+              SUCCEEDED(factory->CreateStream(&stream)) &&
+              SUCCEEDED(stream->InitializeFromFilename(wide, GENERIC_WRITE)) &&
+              SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+              SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
+              SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
+              SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(width, height)) &&
+              SUCCEEDED(frame->SetPixelFormat(&format)) &&
+              format == GUID_WICPixelFormat24bppBGR &&
+              SUCCEEDED(frame->WritePixels(height, width * 3, static_cast<UINT>(bgr.size()),
+                                           bgr.data())) &&
+              SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+    if (frame) frame->Release();
+    if (encoder) encoder->Release();
+    if (stream) stream->Release();
+    if (factory) factory->Release();
+    return ok;
+}
+
+// Turned `turn` degrees about the up axis after leaning `lean` degrees back (about Y).
+void Turn(float turn, float lean, gadgetmesh::Placed* p) {
+    const float a = turn * 3.14159265f / 180.0f, b = lean * 3.14159265f / 180.0f;
+    const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+    // Columns of Rz(a) Ry(b): where the shape's X, Y and Z go.
+    const float x[3] = {ca * cb, sa * cb, -sb};
+    const float y[3] = {-sa, ca, 0.0f};
+    const float z[3] = {ca * sb, sa * sb, cb};
+    for (int k = 0; k < 3; ++k) {
+        p->x[k] = x[k];
+        p->y[k] = y[k];
+        p->z[k] = z[k];
+    }
+}
+
+int RenderFile(const char* bin, const char* png) {
+    std::ifstream file(bin, std::ios::binary);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),
+                                     std::istreambuf_iterator<char>());
+    gadgetmesh::Models models;
+    if (!gadgetmesh::ParseModels(bytes.data(), bytes.size(), &models)) {
+        std::printf("%s: not a models file\n", bin);
+        return 1;
+    }
+    constexpr UINT kCell = 512, kColumns = 3, kRows = 2;
+    const float grey[4] = {0.62f, 0.62f, 0.62f, 1.0f};
+    Bench bench;
+    if (!bench.Setup(kCell * kColumns, kCell * kRows, grey)) {
+        return 1;
+    }
+    gadgetmesh::Painter painter;
+    gadgetmesh::Error error;
+    if (!painter.InitializeWith(bench.device, Bench::kFormat, &models, &error)) {
+        std::printf("painter: %s failed (0x%08X)\n", error.step,
+                    static_cast<unsigned>(error.result));
+        return 1;
+    }
+    const bool textured = painter.TexturesReady(10000);
+    std::printf("%s: version %u, %zu textures (%s)\n", bin, models.version, models.textures.size(),
+                textured ? "drawn" : "not drawn");
+    for (const gadgetmesh::Texture& t : models.textures) {
+        std::printf("  texture %u x %u, %u levels\n", t.width, t.height, t.levels);
+    }
+    // Each cell: a shape, how far (cm), how it is turned and leant (degrees), how far up its
+    // Z axis the middle of the cell is, and the cell's half-angle tangent. Top: the gourd from
+    // two sides and its big bulb close up (about as a hand holds it to the eye); bottom: the
+    // kunai, the pair as worn, and the pair's strap and handles close up.
+    const struct {
+        int shape;
+        float distance, turn, lean, middle, tangent;
+    } cells[kColumns * kRows] = {
+        {gadgetmesh::kGourd, 40.0f, 30.0f, 0.0f, 1.0f, 0.42f},
+        {gadgetmesh::kGourd, 40.0f, 210.0f, 15.0f, 1.0f, 0.42f},
+        {gadgetmesh::kGourd, 20.0f, 60.0f, 0.0f, -5.0f, 0.33f},
+        {gadgetmesh::kKunai, 40.0f, 60.0f, 0.0f, 5.5f, 0.36f},
+        {gadgetmesh::kKunaiWorn, 40.0f, 20.0f, 0.0f, 6.5f, 0.36f},
+        {gadgetmesh::kKunaiWorn, 18.0f, 40.0f, 0.0f, 9.0f, 0.36f},
+    };
+    std::vector<uint8_t> image;
+    const bool ok = bench.Run(grey, [&](ID3D12GraphicsCommandList* list,
+                                        D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+        for (UINT i = 0; i < kColumns * kRows; ++i) {
+            const float left = float((i % kColumns) * kCell), top = float((i / kColumns) * kCell);
+            const D3D12_VIEWPORT viewport{left, top, float(kCell), float(kCell), 0.0f, 1.0f};
+            const D3D12_RECT scissor{LONG(left), LONG(top), LONG(left + kCell), LONG(top + kCell)};
+            list->RSSetViewports(1, &viewport);
+            list->RSSetScissorRects(1, &scissor);
+            gadgetmesh::Placed placed;
+            placed.shape = cells[i].shape;
+            Turn(cells[i].turn, cells[i].lean, &placed);
+            placed.origin[0] = cells[i].distance - placed.z[0] * cells[i].middle;
+            placed.origin[1] = -placed.z[1] * cells[i].middle;
+            placed.origin[2] = -placed.z[2] * cells[i].middle;
+            gadgetmesh::Shown shown;
+            if (gadgetmesh::Project(placed, kCamera, cells[i].tangent, cells[i].tangent, 1.0f,
+                                    &shown.item[0])) {
+                shown.count = 1;
+                painter.Draw(list, shown, rtv, bench.width, bench.height);
+            }
+        }
+    }, &image);
+    painter.Stop();
+    if (!ok || !WritePng(png, bench.width, bench.height, image)) {
+        std::printf("could not write %s\n", png);
+        return 1;
+    }
+    std::printf("wrote %s\n", png);
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    EnableDebugLayer();  // before any device: they are made with it or without it
+    if (argc == 4 && std::strcmp(argv[1], "--render") == 0) {
+        return RenderFile(argv[2], argv[3]);
+    }
     TestShapes();
     TestModels();
+    TestModelsV2();
     TestProject();
     TestDraw();
     TestDepth();
+    TestTexturedDraw();
     std::printf("gadget_mesh_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

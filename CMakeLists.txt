@@ -684,12 +684,13 @@ set_target_properties(highlight_selftest PROPERTIES
 
 # Offline checks for the torso gadgets' meshes, drawn on the software device. Run:
 #   build\bin\gadget_mesh_selftest.exe
+# With --render <gadget_models.bin> <out.png> it draws a models file to a PNG (WIC).
 add_executable(gadget_mesh_selftest tests/gadget_mesh_selftest.cpp src/render/GadgetMesh.cpp src/render/ShaderSet.cpp)
 target_include_directories(gadget_mesh_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(gadget_mesh_selftest tsv_shaders)
 target_compile_definitions(gadget_mesh_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
 target_compile_options(gadget_mesh_selftest PRIVATE /permissive- /utf-8 /W3)
-target_link_libraries(gadget_mesh_selftest PRIVATE d3d12 d3dcompiler dxgi)
+target_link_libraries(gadget_mesh_selftest PRIVATE d3d12 d3dcompiler dxgi ole32 windowscodecs)
 set_target_properties(gadget_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"

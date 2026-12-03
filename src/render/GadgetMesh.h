@@ -2,7 +2,10 @@
 
 #include <d3d12.h>
 
+#include <vector>
+
 #include "render/GadgetMeshData.h"
+#include "render/ShaderSet.h"
 
 // Draws the torso gadgets' meshes (render/GadgetMeshData.h) over an image, like the scabbard's
 // highlight: its own pipeline, no depth (a face turned away is see-through), on top of the
@@ -28,12 +31,31 @@ public:
     // `fromGame`: how many it replaced.
     bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
                     const wchar_t* directory = nullptr, int* fromGame = nullptr);
+    // The same with the models already read (null: our own shapes only). The self-test's way.
+    bool InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Models* models,
+                        Error* error);
     bool Ready() const { return pso_ != nullptr; }
+
+    // The file's textures are copied to the GPU after Initialize, on a queue of the painter's
+    // own, without waiting: until the copy is done (a frame or two), a textured part is drawn
+    // in its vertices' colours. Whether it is done, waiting up to `waitMs` for it. False when
+    // there are none, or they could not be made (the vertices' colours, then, for good).
+    bool TexturesReady(uint32_t waitMs = 0);
+    int Textures() const { return static_cast<int>(textures_.size()); }
+
+    // For the self-test: the pipeline from this kind of shader only (render/ShaderSet.h).
+    // Before Initialize.
+    void OnlyShaders(shaders::Kind kind) {
+        onlyKind_ = kind;
+        onlyOne_ = true;
+    }
 
     // The viewport and scissor have to be set already; `target` (width x height) is the
     // render target, set again afterwards without depth. The meshes have a depth buffer of
     // their own (cleared here), so a part behind another is hidden; the image is under them
-    // all. Changes the root signature, the pipeline, the topology and the vertex buffer.
+    // all. Changes the root signature, the pipeline, the topology, the vertex buffer and the
+    // descriptor heaps (its own textures'): a draw after it that samples from a heap of its
+    // own has to set that heap again.
     void Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
               D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height);
 
@@ -43,16 +65,39 @@ public:
 private:
     bool Fail(Error* error, const char* step, HRESULT result);
     bool Depth(uint32_t width, uint32_t height);
+    HRESULT MakeTextures(const std::vector<Texture>& textures, const char** step);
+    void EndUpload(bool done);
 
     ID3D12RootSignature* root_ = nullptr;
     ID3D12PipelineState* pso_ = nullptr;
     ID3D12Resource* vertices_ = nullptr;
     D3D12_VERTEX_BUFFER_VIEW view_{};
     Range ranges_[kShapes];
+    std::vector<Part> parts_;
+    Range partRanges_[kShapes];
     ID3D12Device* device_ = nullptr;
     ID3D12Resource* depth_ = nullptr;
     ID3D12DescriptorHeap* dsvHeap_ = nullptr;
     uint32_t depthWidth_ = 0, depthHeight_ = 0;
+
+    // The textures: a shader-visible heap whose first view is a null one (for a part with no
+    // texture, whose colour does not use it), then one view per texture.
+    ID3D12DescriptorHeap* srvHeap_ = nullptr;
+    UINT srvSize_ = 0;
+    std::vector<ID3D12Resource*> textures_;
+    bool texturesReady_ = false;
+    // The copy to them, until it is done.
+    struct Upload {
+        ID3D12CommandQueue* queue = nullptr;
+        ID3D12CommandAllocator* allocator = nullptr;
+        ID3D12GraphicsCommandList* list = nullptr;
+        ID3D12Fence* fence = nullptr;
+        HANDLE event = nullptr;
+        ID3D12Resource* buffer = nullptr;
+    } upload_;
+
+    shaders::Kind onlyKind_ = shaders::Kind::Dxil;
+    bool onlyOne_ = false;
 };
 
 // The headset's painter.

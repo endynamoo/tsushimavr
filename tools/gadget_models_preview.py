@@ -8,6 +8,11 @@ shaders/gadget_mesh.hlsl lights it: 0.45 ambient and the rest from a light above
 the eye, faces turned away from the eye left out. The colours are drawn as they are stored
 (sRGB-encoded, as the game's image they are drawn over). Matplotlib fills a triangle with one
 colour: the mean of its corners'. Needs numpy and matplotlib.
+
+A version 2 file's parts are drawn in their vertices' colours here (what the mod shows until
+its textures are on the GPU). To see the textures as the mod draws them:
+
+    build\\bin\\gadget_mesh_selftest.exe --render <gadget_models.bin> <out .png>
 """
 
 import struct
@@ -23,16 +28,38 @@ BACKGROUND = (0.62, 0.62, 0.62)
 
 
 def read(path):
+    """Shape id -> vertices of 9 floats (position, normal, colour). Version 2's textures are
+    skipped and its UVs dropped: its parts are drawn in their vertices' colours."""
     data = Path(path).read_bytes()
-    version, count = struct.unpack_from("<II", data, 4)
-    if data[:4] != b"TGMS" or version != 1:
-        raise SystemExit(f"{path}: not a TGMS version 1 file")
-    shapes, at = {}, 12
+    version, = struct.unpack_from("<I", data, 4)
+    if data[:4] != b"TGMS" or version not in (1, 2):
+        raise SystemExit(f"{path}: not a TGMS version 1 or 2 file")
+    if version == 1:
+        count, = struct.unpack_from("<I", data, 8)
+        at = 12
+    else:
+        textures, count = struct.unpack_from("<II", data, 8)
+        at = 16
+        for _ in range(textures):
+            width, height, levels = struct.unpack_from("<III", data, at)
+            at += 12 + sum(max(1, width >> k) * max(1, height >> k) * 4 for k in range(levels))
+    shapes = {}
     for _ in range(count):
-        shape_id, n = struct.unpack_from("<II", data, at)
+        shape_id, parts = struct.unpack_from("<II", data, at)
         at += 8
-        shapes[shape_id] = np.frombuffer(data, "<f4", n * 9, at).reshape(n, 9).astype(np.float64)
-        at += n * 36
+        if version == 1:
+            parts, at = 1, at - 4  # the count just read was the vertex count
+        verts = []
+        for _ in range(parts):
+            if version == 2:
+                at += 4  # the part's texture
+            n, = struct.unpack_from("<I", data, at)
+            at += 4
+            floats = 9 if version == 1 else 11
+            v = np.frombuffer(data, "<f4", n * floats, at).reshape(n, floats)
+            verts.append(v if version == 1 else np.delete(v, [6, 7], axis=1))
+            at += n * floats * 4
+        shapes[shape_id] = np.concatenate(verts).astype(np.float64)
     return shapes
 
 
