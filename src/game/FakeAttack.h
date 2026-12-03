@@ -4,13 +4,13 @@
 
 // fake_attack.txt: a VR swing looks to enemies like a real attack of Jin's, without Jin
 // running a game move (the owner, 2026-12-02: "use what we have, we just need all the
-// hooks"). A real entry goes into each foe's own ring of incoming attacks (+0xB15FB0, closed
-// by +0xB0BCC0), and five game functions are hooked for Jin only, while a fake attack lasts:
-//   +0xB20810 PredictImpactTime(Jin's comp)   -> the predicted contact tick
-//   +0xB11AB0 FindSoonestIncomingAttack(foe)  -> our ring entry, if sooner
-//   +0x8733A0 attack id of Jin's katana        -> a fresh id per swing
-//   +0x871E00 ability match of Jin's katana    -> as if the chosen ability row were current
-//   +0x871EE0 target check of Jin's katana     -> true
+// hooks"). A real entry goes into each foe's own ring of incoming attacks (+0xB164A0, closed
+// by +0xB0C1B0), and five game functions are hooked for Jin only, while a fake attack lasts:
+//   +0xB20D00 PredictImpactTime(Jin's comp)   -> the predicted contact tick
+//   +0xB11FA0 FindSoonestIncomingAttack(foe)  -> our ring entry, if sooner
+//   +0x873810 attack id of Jin's katana        -> a fresh id per swing
+//   +0x872270 ability match of Jin's katana    -> as if the chosen ability row were current
+//   +0x872350 target check of Jin's katana     -> true
 // Jin's comp and katana are never written. RE-NOTES.md "Faking Jin's attack".
 namespace tsv::fakeattack {
 
@@ -20,11 +20,11 @@ void Install(uintptr_t base, bool wanted);
 void Remove();
 void SetOn(bool on);
 bool On();
-// plan_probe.txt: log only. Every plan the game evaluates for Jin (+0xB0E8E0: his X, his Y,
+// plan_probe.txt: log only. Every plan the game evaluates for Jin (+0xB0EDD0: his X, his Y,
 // any ability), with its arguments and the rows it plans, to copy them in a fake attack.
 void SetProbe(bool on);
 // fake_guard.txt (with fake_attack.txt): phase 2, the foe's paired reaction. The game decides
-// how a foe meets Jin's attack when it describes the move (+0xB18120 -> +0x87AAF0, the outcome
+// how a foe meets Jin's attack when it describes the move (+0xB18610 -> +0x87AF60, the outcome
 // object: 0 Damage, 9 Blocked, 10 Reversed ...), and only a Blocked/Reversed outcome gives the
 // move a partner half (the foe's guard or parry) and a row for the foe that SetPairState
 // starts. Bout 64: our evaluations got 0 (Damage), so no partner and no row. With this on, a
@@ -32,7 +32,7 @@ void SetProbe(bool on);
 // animation), and a Blocked/Reversed outcome is put on the katana (+0x678) as SetMoveState does.
 void SetGuard(bool on);
 // With fake_guard.txt: 1 if `person`'s animation has the game's guard window open now (the tag
-// 0x25BD552CE3D14B that +0x86EC80 blocks a real X with), 0 if not, -1 if not known or off.
+// 0x25BD552CE3D14B that +0x86F0F0 blocks a real X with), 0 if not, -1 if not known or off.
 // 2 if it is closed now but was seen open within kGuardMemoryMs (looked at each frame of a
 // fake attack); `sinceMs` gets how long ago it was last seen open (~0 if never).
 inline constexpr uint64_t kGuardMemoryMs = 300;

@@ -45,7 +45,7 @@ if (tsv::proxy::Snapshot(&snapshot)) { /* anchor + HMD usable */ }
 - `BodyOriginMetres(float[3])` — the body's ground origin in metres, ready for
   `ProxyRenderer::Draw`'s `worldAnchor`.
 - `CaptureFromPosePath()` — called at the end of `CameraProbe`'s pose-copy hook
-  (module+0x806E50), which already holds the final eye pose. This is the
+  (module+0x8072C0), which already holds the final eye pose. This is the
   once-per-game-frame wiring point.
 - `SelfTest()` / `LogSnapshot()` — see validation below.
 

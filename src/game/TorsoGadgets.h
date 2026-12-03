@@ -96,9 +96,9 @@ inline bool Throwable(Item item) {
 
 // The game's quick-fire ammo (the tool RB throws, on its wheel): an enum of 31 kinds whose
 // names are at .data +0x17A77C0 ("Arrow", ... "ThrowingDagger" 18, "SmokeBomb" 19,
-// "StickyBomb" 20, "FireBlade" 21, ...). The wheel holds 18 to 21 (+0x112EBE8) and the
-// game's own keys select them (+0x901216). -1: not a quick-fire tool. The black powder bomb
-// (FireBombHero, 17) has no ability to unlock it as quick fire (+0x17F6620), so the game
+// "StickyBomb" 20, "FireBlade" 21, ...). The wheel holds 18 to 21 (+0x1140B98) and the
+// game's own keys select them (+0x901686). -1: not a quick-fire tool. The black powder bomb
+// (FireBombHero, 17) has no ability to unlock it as quick fire (+0x180B690), so the game
 // never takes it there.
 inline constexpr int kAmmoKunai = 18;
 inline constexpr int kAmmoSmoke = 19;

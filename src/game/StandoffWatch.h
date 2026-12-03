@@ -7,16 +7,16 @@
 // Y before and after SwordButtons. No game code; tested in tests/standoff_probe_selftest.cpp.
 namespace tsv::standoff {
 
-// The one static CStandoffHelper (the lea rcx at +0x728AF9) and its fields [static].
-inline constexpr uintptr_t kHelper = 0x34836C0;
+// The one static CStandoffHelper (the lea rcx at +0x728BF9) and its fields [static].
+inline constexpr uintptr_t kHelper = 0x34983C0;
 inline constexpr uintptr_t kPhase = 0x98;       // -1, or 0 to 5
 inline constexpr uintptr_t kPhaseStart = 0x9C;  // game clock when the phase started
-inline constexpr uintptr_t kState = 0xA0;       // set by +0x735B70 SetState(helper, state)
+inline constexpr uintptr_t kState = 0xA0;       // set by +0x735C70 SetState(helper, state)
 inline constexpr uintptr_t kNextA8 = 0xA8;      // beside the state, meaning unknown
 inline constexpr uintptr_t kNextAC = 0xAC;
-inline constexpr uintptr_t kGameClock = 0x1489DF4;  // int, 1/1440 s
+inline constexpr uintptr_t kGameClock = 0x149EDF4;  // int, 1/1440 s
 inline constexpr int kTicksPerSecond = 1440;
-inline constexpr uintptr_t kLocalHero = 0x34C6F20;  // Jin (MoreAttackers.cpp)
+inline constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (MoreAttackers.cpp)
 
 struct Helper {
     int32_t phase = -1;

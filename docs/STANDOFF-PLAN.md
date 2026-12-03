@@ -40,17 +40,17 @@ time kills the enemy, and later skills chain more kills.
   (`STANDOFF_BEHAVIOR`, `CStandoffBehaviorNode`). The hero's release ability is then
   judged against his windup **[guess]**. The mod does not need to know the window: the
   game still judges it, and the real swing only decides *when* Y goes up.
-- **CStandoffHelper** [static]. There is one static object at `+0x34836C0`:
+- **CStandoffHelper** [static]. There is one static object at `+0x34983C0`:
   - `+0x98` is its phase, -1 or 0 to 5, with a jump table at `+0x73A1C8`.
     `+0x7396E0` is its update, called from `+0x73B4F4`.
-  - `+0x9C` is the game-clock tick when the phase started (`+0x1489DF4`, 1440 a second).
-  - `+0xA0` is its state, set by `+0x735B70` (`SetState(helper, state)`), with
+  - `+0x9C` is the game-clock tick when the phase started (`+0x149EDF4`, 1440 a second).
+  - `+0xA0` is its state, set by `+0x735C70` (`SetState(helper, state)`), with
     `+0xA8` and `+0xAC` beside it.
   - Phase 2 waits for a hero component (type 0x21E of `[LocalHero]+0x9C0`, field
     `+0x658` == 0x15) and for 1.5 s. Phase 3 acts after 3 s. Going between states ≤1
     and >1 pushes or pops a 0.5 s screen effect named "CStandoffHelper" (`+0x8B4D60`,
     `+0x8B4770`). That is likely the letterbox or fade **[guess]**.
-  - In one branch it calls `+0x872EB0` (play an ability of a gadget) with key
+  - In one branch it calls `+0x873320` (play an ability of a gadget) with key
     `0xD7D440FC6D06B4B3` and reason 117 (AI) on `[r13+0x9C8]`. That is likely the
     stance or enemy step of the face-off **[guess]**.
   - So "a standoff runs" = `phase != -1` **[guess, to check live]**.
@@ -97,9 +97,9 @@ time kills the enemy, and later skills chain more kills.
 ## Implementation steps
 
 1. **Probe bout (one headset bout, `standoff_probe.txt`).** Logging only:
-   - Read the helper `+0x34836C0`, fields `+0x98/+0x9C/+0xA0/+0xA8/+0xAC`, at 20 Hz.
+   - Read the helper `+0x34983C0`, fields `+0x98/+0x9C/+0xA0/+0xA8/+0xAC`, at 20 Hz.
      Log each change with the game clock, as `standoff: phase a->b state c`.
-   - A mid-hook on `+0x735B70` (bytes `40 57 48 83 EC 30 8B 81 A0 00 00 00`) logs
+   - A mid-hook on `+0x735C70` (bytes `40 57 48 83 EC 30 8B 81 A0 00 00 00`) logs
      `edx` and the caller.
    - Turn on `plan_probe.txt` and `melee_tags.txt`. Jin's evaluated reasons and the
      ability keys show which reason (30 or 46) and which key is the strike.
@@ -119,7 +119,7 @@ time kills the enemy, and later skills chain more kills.
      on any change, with the game clock, the ms since the phase started, the main camera's
      owner (SetPose RVA, player or scripted) and Jin's action;
    - every change of Jin's action, and every change of the camera owner while phase != -1;
-   - `SetState(helper, state)`: a mid-hook at `+0x735B70`, only if its first 12 bytes are
+   - `SetState(helper, state)`: a mid-hook at `+0x735C70`, only if its first 12 bytes are
      `40 57 48 83 EC 30 8B 81 A0 00 00 00` (read from the exe). It logs each new caller once,
      and every call that changes the state: the state before and after, caller RVA, phase,
      clock and thread;
@@ -163,8 +163,8 @@ time kills the enemy, and later skills chain more kills.
    Test it.
 4. **Start from the pose.** Add the hilt-and-scabbard pose that presses D-pad up, only
    when an enemy who allows standoffs is within about 10 m.
-5. **Signatures.** Add signatures for `+0x34836C0` (from the `lea rcx` at `+0x728AF9`),
-   `+0x735B70` and `+0x17A20F0` in `Signatures.h`, as for the other offsets.
+5. **Signatures.** Add signatures for `+0x34983C0` (from the `lea rcx` at `+0x728BF9`),
+   `+0x735C70` and `+0x17A20F0` in `Signatures.h`, as for the other offsets.
    Add pure-logic self-tests for the hold and release logic (a `StandoffInput.h` with no
    game code).
 

@@ -6,7 +6,7 @@ Nothing was run. Tags follow RE-NOTES: **[static]** read in code or the exe,
 
 ## 1. How the head is hidden today
 
-- `src/game/CameraProbe.cpp:3943` `OnModelPoseDone` is a mid-hook at exe `+0xB2E1BC`
+- `src/game/CameraProbe.cpp:3943` `OnModelPoseDone` is a mid-hook at exe `+0xB2E6AC`
   (`kModelPoseDone`, line 439; signature `ModelPoseDone`, `src/core/Signatures.h:57`).
   `rbx` is the skeleton job and `rsi` its **model-space** joint buffer [static].
 - `CameraProbe.cpp:695` `PrepareHeadJoints` picks joint 17 (`kSkullJoint`, line 428) and
@@ -24,7 +24,7 @@ Nothing was run. Tags follow RE-NOTES: **[static]** read in code or the exe,
   `[job+0xA8]` (`+0xB2E178`) and, right after the hook point, sets a dirty byte
   `[[job+0x80]+0x70] = 1` (`+0xB2E1E1` -> `+0x579F40`) [static]. So a render-side
   consumer reads this one buffer later [guess about who reads it]. Editing the world
-  copy at `+0xB2E309` changes nothing on screen; editing this buffer does [screen].
+  copy at `+0xB2E7F9` changes nothing on screen; editing this buffer does [screen].
 - One pose per game frame feeds every pass of that frame: main view, sun cascades
   (CSM0-3), and the close-up character shadow (`ESM Closeup`, `ESM Mask Closeup`,
   `CHighresShadowSphere`, `USE_CLOSEUP_SHADOWS` strings) [static strings; pass use guess].
@@ -111,7 +111,7 @@ A is blocked.
 The projection is per view, so shadows are untouched by construction. A near plane of
 ~12-15 cm would clip the inside of the head. But it also clips the hands, the bow
 string at the cheek and the blade on guard, and long hair or a helmet brim beyond that
-distance stays visible. The near-plane field is not known: `SetFov` (`+0x806F50`) writes
+distance stays visible. The near-plane field is not known: `SetFov` (`+0x8073C0`) writes
 FOV `+0x670`, aspect `+0x67C`, tangents `+0x680/+0x684` and `+0x678`, then calls vtable
 `+0x150` [static]; the near value is not among them [guess: inside that call].
 

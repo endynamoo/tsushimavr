@@ -159,16 +159,16 @@ also where the game puts the scabbard during a draw.
 sword's code leaves 639 (the bow) and 637 (the arrow in the right hand) alone, and
 `HoldProps` keeps both in the hands as the game holds them. The arrow is aimed where the
 game launches it, as the Cyberpunk 2077 VR port aims its bullets at the one place the shot's
-ray is made: the launch `+0x873070` reads the main view's final pose (`+0x140` forward,
-`+0x170` place) to turn the new arrow, then asks the aim (`+0x8726F0`) for its velocity.
-The mod gives the turn the bow's line from the arrow itself (`+0x873209`), and the velocity
-the bow's line at the game's speed (`+0x873335`). Only Jin's arrows, within 0.4 s of a
+ray is made: the launch `+0x8734E0` reads the main view's final pose (`+0x140` forward,
+`+0x170` place) to turn the new arrow, then asks the aim (`+0x872B60`) for its velocity.
+The mod gives the turn the bow's line from the arrow itself (`+0x873679`), and the velocity
+the bow's line at the game's speed (`+0x8737A5`). Only Jin's arrows, within 0.4 s of a
 drawn image. The stick is off unless the mode is 2 or 3.
 
 Steps for the next test:
 
 1. `vr_bow.txt` empty (mode 1), or tick "VR archery" on the launcher's Combat tab. Expect
-   `bow: the arrow's launch hooked (+0x873209, +0x873335)` once, and
+   `bow: the arrow's launch hooked (+0x873679, +0x8737A5)` once, and
    `bow: vr_bow.txt ON: mode 1 (arrows launched along the hands yes, stick on the game
    camera no), ... bow in the left hand yes; launch hooks in`.
 2. **The bow in the hand.** Raise the bow (LT) and move the left hand around: the bow should
@@ -319,8 +319,8 @@ Steps for the next test (expected lines):
    arrow's line from the index knuckles, starting at the left one, the game's reticle hidden
    (the bow's and the general one); launch hooks in`, `bow: grips: ..., the player's LT kept
    from the game, with the sword out the grips still take (the game puts it away) ...`, and
-   `bow: the game's HUD maps found: the aiming reticle can be hidden (+0x347AAF8, hide
-   +0x6F9120)`. If it says `NOT found`, the reticle stays.
+   `bow: the game's HUD maps found: the aiming reticle can be hidden (+0x348F7F8, hide
+   +0x6F9220)`. If it says `NOT found`, the reticle stays.
 2. **LT alone.** Press LT on foot: `bow: LT pressed: kept from the game ...`, and the bow
    does not come out.
 3. **The bow with the sword drawn.** Draw the sword, then reach over the left shoulder and

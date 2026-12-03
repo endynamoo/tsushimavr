@@ -64,12 +64,12 @@ inline constexpr float kSlideOut = 0.58f;   // of that, for the rest of the blad
 inline constexpr float kDeep = 0.4f * kClear;  // at most this much out: let go to sheathe
 
 // The game puts a drawn sword away by itself when it was not used for 15 s (measured: it
-// starts 15.33 s after a draw, and takes 1.75 s). The check at +0x8E7630 is given a pair of
+// starts 15.33 s after a draw, and takes 1.75 s). The check at +0x8E7AA0 is given a pair of
 // times, the clock, and that limit in xmm2. This place is after the limit is loaded and
 // before the call, so only this check changes. The limit that other code may share (at
-// +0x1122150) is not written. A write watch on a real put-away led here. The checks
+// +0x11340F0) is not written. A write watch on a real put-away led here. The checks
 // before this one can still put it away at once, and are left alone.
-inline constexpr uintptr_t kTimerOffset = 0x900F4F;  // mov edx, ebx; call +0x8E7630
+inline constexpr uintptr_t kTimerOffset = 0x9013BF;  // mov edx, ebx; call +0x8E7AA0
 inline constexpr uint8_t kTimerBytes[7] = {0x8B, 0xD3, 0xE8, 0xDA, 0x66, 0xFE, 0xFF};
 inline constexpr float kTimer = 15.0f;          // s
 inline constexpr float kNoTimer = 86400.0f;     // a day. The check works in 1/1440 s

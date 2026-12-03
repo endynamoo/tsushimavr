@@ -14,7 +14,7 @@ namespace tsv::shadows {
 // the game sets it too. The other two distances are left alone: CSM1 (3000) is probably
 // where the detailed near range ends, and CSM3 (10000) is used to build a box for some
 // shadow passes.
-inline constexpr uintptr_t kDistanceOffset = 0x1498844;
+inline constexpr uintptr_t kDistanceOffset = 0x14AD844;
 
 inline constexpr float kDefaultScale = 2.0f;  // without shadow_distance.txt
 inline constexpr float kLeastScale = 0.5f;

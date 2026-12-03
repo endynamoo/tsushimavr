@@ -7,8 +7,8 @@
 // The game keeps Jin's arrows, darts, kunai and bombs with his other "craft items" (CIK):
 // 48 counts, one per kind, in the save's inventory (RE-NOTES.md "Arrows, darts and bombs
 // in the inventory"). The first 19 kinds are ammo, and only they spill over to the horse
-// on Iki. Every change of a count goes through one of two setters (+0x52CAF0 for the count
-// Jin carries, +0x52CC80 for what spilled over), whatever asked for it: a pickup, a
+// on Iki. Every change of a count goes through one of two setters (+0x52C970 for the count
+// Jin carries, +0x52CB00 for what spilled over), whatever asked for it: a pickup, a
 // purchase or a script. No other code in the exe lowers the counts, so the shot must go
 // through them too (its spend was not found in the exe; most likely the game's scripts).
 //
@@ -29,7 +29,7 @@ inline constexpr int kArrowKinds = 6;   // ArrowNormal, Fire, Heavy, Piercing, E
 inline constexpr int kAmmoKinds = 19;   // and the darts, then the bombs and kunai
 inline constexpr int kKinds = 48;       // then the ingredients
 
-// What +0x8E9120 says when it moves arrows from the horse back to Jin (up to his most):
+// What +0x8E9590 says when it moves arrows from the horse back to Jin (up to his most):
 // the spilled-over count goes down and his goes up by as many. Not a spend.
 inline constexpr uint64_t kRefillReason = 0x5A68BD323ED7BB27ull;
 
@@ -37,12 +37,12 @@ inline constexpr uint64_t kRefillReason = 0x5A68BD323ED7BB27ull;
 // `cmp esi, ecx` (equal: nothing is written). There: rbp = the kind, ecx = the old count,
 // esi = the new one, the reason (a hash, the 4th argument) at [rsp+0x98]. The bytes are
 // checked from the instruction before (`lea rax, [rbx+rbp*4]`, the read) through the cmp.
-inline constexpr uint32_t kCountCheck = 0x52CB49;  // Jin's count: [bank + 8 + kind*4]
-inline constexpr uint32_t kCountHook = 0x52CB51;
+inline constexpr uint32_t kCountCheck = 0x52C9C9;  // Jin's count: [bank + 8 + kind*4]
+inline constexpr uint32_t kCountHook = 0x52C9D1;
 inline constexpr uint8_t kCountBytes[] = {0x48, 0x8D, 0x04, 0xAB, 0x8B, 0x4C, 0x08, 0x08, 0x89,
                                           0x8C, 0x24, 0x80, 0x00, 0x00, 0x00, 0x3B, 0xF1};
-inline constexpr uint32_t kSpilledCheck = 0x52CCD9;  // the horse's: [bank + 0x114 + kind*4]
-inline constexpr uint32_t kSpilledHook = 0x52CCE4;
+inline constexpr uint32_t kSpilledCheck = 0x52CB59;  // the horse's: [bank + 0x114 + kind*4]
+inline constexpr uint32_t kSpilledHook = 0x52CB64;
 inline constexpr uint8_t kSpilledBytes[] = {0x48, 0x8D, 0x04, 0xAB, 0x8B, 0x8C, 0x08,
                                             0x14, 0x01, 0x00, 0x00, 0x89, 0x8C, 0x24,
                                             0x80, 0x00, 0x00, 0x00, 0x3B, 0xF1};
@@ -83,7 +83,7 @@ inline bool Covers(Mode mode, int kind) {
 }
 
 // The count to write, for a setter about to change `kind` from `was` to `wanted`.
-// `spilled`: the horse's count (+0x52CC80), whose refill to Jin is not a spend.
+// `spilled`: the horse's count (+0x52CB00), whose refill to Jin is not a spend.
 inline int Keep(Mode mode, int kind, int was, int wanted, bool spilled, uint64_t reason) {
     if (!Covers(mode, kind) || wanted >= was) {
         return wanted;

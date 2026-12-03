@@ -26,112 +26,112 @@ constexpr Code Bytes(uintptr_t offset, const uint8_t (&bytes)[N]) {
     return {offset, bytes, N};
 }
 
-// lea rdx,[kMeleeBudget] in the melee chooser (+0xAE8AC0), and lea rcx,[kMeleeBudget] in
-// the cost of a group (+0xAEB890).
-constexpr uint8_t kBudgetUse[] = {0x48, 0x8D, 0x15, 0x37, 0x9A, 0x73, 0x00};
-constexpr uint8_t kCostUse[] = {0x48, 0x8D, 0x0D, 0xDF, 0x6B, 0x73, 0x00};
+// lea rdx,[kMeleeBudget] in the melee chooser (+0xAE8FB0), and lea rcx,[kMeleeBudget] in
+// the cost of a group (+0xAEBD80).
+constexpr uint8_t kBudgetUse[] = {0x48, 0x8D, 0x15, 0x97, 0xB6, 0x74, 0x00};
+constexpr uint8_t kCostUse[] = {0x48, 0x8D, 0x0D, 0x3F, 0x88, 0x74, 0x00};
 // lea rax,[image]; movss xmm6,[rax+rcx*4+kArchers(+0x10)] in the archer chooser.
-constexpr uint8_t kArcherUse[] = {0x48, 0x8D, 0x05, 0xCE, 0x66, 0x51, 0xFF, 0xF3,
-                                  0x0F, 0x10, 0xB4, 0x88, 0xD0, 0x28, 0x22, 0x01};
-constexpr uint8_t kArcherUse2[] = {0x48, 0x8D, 0x05, 0xB4, 0x66, 0x51, 0xFF, 0xF3,
-                                   0x0F, 0x10, 0xB4, 0x88, 0xC0, 0x28, 0x22, 0x01};
+constexpr uint8_t kArcherUse[] = {0x48, 0x8D, 0x05, 0xDE, 0x61, 0x51, 0xFF, 0xF3,
+                                  0x0F, 0x10, 0xB4, 0x88, 0x20, 0x4A, 0x23, 0x01};
+constexpr uint8_t kArcherUse2[] = {0x48, 0x8D, 0x05, 0xC4, 0x61, 0x51, 0xFF, 0xF3,
+                                   0x0F, 0x10, 0xB4, 0x88, 0x10, 0x4A, 0x23, 0x01};
 // test al,al; je; mov rax,[rbp-0x48]; cmp rax,[local hero]; mov eax,1; cmove ebx,eax
 constexpr uint8_t kOneArcherCode[] = {0x84, 0xC0, 0x74, 0x13, 0x48, 0x8B, 0x45, 0xB8,
-                                      0x48, 0x3B, 0x05, 0x4B, 0xD5, 0x9D, 0x02, 0xB8,
+                                      0x48, 0x3B, 0x05, 0x6B, 0x1D, 0x9F, 0x02, 0xB8,
                                       0x01, 0x00, 0x00, 0x00, 0x0F, 0x44, 0xD8};
-constexpr uintptr_t kOneArcherCodeAt = 0xAE99C6;
+constexpr uintptr_t kOneArcherCodeAt = 0xAE9EB6;
 
 // SetMeleeWave(director, list), the native side of the script's SET_MELEE_ATTACK_WAVE.
-constexpr uintptr_t kSetMeleeWave = 0xAF2B00;
+constexpr uintptr_t kSetMeleeWave = 0xAF2FF0;
 constexpr uint8_t kSetMeleeWaveCode[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74,
                                          0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48,
                                          0x83, 0xEC, 0x20, 0x4C, 0x8B, 0xFA, 0x48, 0x8B,
                                          0xF1, 0x8B, 0x91, 0x08, 0x0D, 0x00, 0x00};
 // SetArrowWave(director, archers, melee): SET_ARROW_ATTACK_WAVE. Archers shoot (role 3)
 // and the melee list attacks (role 0) in the same wave.
-constexpr uintptr_t kSetArrowWave = 0xAF1AD0;
+constexpr uintptr_t kSetArrowWave = 0xAF1FC0;
 constexpr uint8_t kSetArrowWaveCode[] = {0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x7C, 0x24,
                                          0x20, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x30, 0x49, 0x8B,
                                          0xE8, 0x4C, 0x8B, 0xF2, 0x48, 0x8B, 0xF9};
 // ChooseArchers(director, out): CHOOSE_RANGED_ATTACKERS, with the counts above.
-constexpr uintptr_t kChooseArchers = 0xAE92E0;
+constexpr uintptr_t kChooseArchers = 0xAE97D0;
 constexpr uint8_t kChooseArchersCode[] = {0x4C, 0x8B, 0xDC, 0x55, 0x57, 0x41, 0x57,
                                           0x49, 0x8D, 0xAB, 0x38, 0xFF, 0xFF, 0xFF,
                                           0x48, 0x81, 0xEC, 0xB0, 0x01, 0x00, 0x00};
 // The only places that could make the out list bigger, which the mod's own list must never
 // need: they grow it only past its capacity (+0x14).
-constexpr uint8_t kGrowForMembers[] = {0x8B, 0x91, 0x38, 0x04, 0x00, 0x00};  // +0xAE9326
-constexpr uint8_t kGrowCheck[] = {0x3B, 0x50, 0x14, 0x7E, 0x08};             // +0xAE9336
-constexpr uint8_t kPickGrow[] = {0x45, 0x3B, 0x68, 0x14, 0x7E, 0x0B};        // +0xAE78E8
-constexpr uint8_t kPickPush[] = {0x41, 0x3B, 0x4C, 0x24, 0x14, 0x7E, 0x64};  // +0xAE7C34
+constexpr uint8_t kGrowForMembers[] = {0x8B, 0x91, 0x38, 0x04, 0x00, 0x00};  // +0xAE9816
+constexpr uint8_t kGrowCheck[] = {0x3B, 0x50, 0x14, 0x7E, 0x08};             // +0xAE9826
+constexpr uint8_t kPickGrow[] = {0x45, 0x3B, 0x68, 0x14, 0x7E, 0x0B};        // +0xAE7DD8
+constexpr uint8_t kPickPush[] = {0x41, 0x3B, 0x4C, 0x24, 0x14, 0x7E, 0x64};  // +0xAE8124
 // The script's SET_MELEE_ATTACK_WAVE calls SetMeleeWave from here (two calls). Only those
 // waves are changed: the game's own melee waves (attack requests) are left alone.
 constexpr uint8_t kScriptCall1[] = {0xE8, 0xEA, 0xD3, 0xDF, 0xFF, 0x48, 0x83, 0xC4, 0x48, 0xC3};
 constexpr uint8_t kScriptCall2[] = {0xE8, 0xD2, 0xD3, 0xDF, 0xFF, 0x48, 0x83, 0xC4, 0x48, 0xC3};
-constexpr uintptr_t kScriptReturn1 = 0xCF5716, kScriptReturn2 = 0xCF572E;
+constexpr uintptr_t kScriptReturn1 = 0xCF5C06, kScriptReturn2 = 0xCF5C1E;
 
 // Archers not counted. The melee chooser reads the current wave's kind and jumps by the
-// byte table (+0xAE8B20..+0xAE8B7F); the three targets set the rule (1, 0, -1) in r12d.
+// byte table (+0xAE9010..+0xAE906F); the three targets set the rule (1, 0, -1) in r12d.
 constexpr uint8_t kRuleCode[] = {
     0x45, 0x39, 0xB7, 0x54, 0x04, 0x00, 0x00, 0x74, 0x51, 0x41, 0x8B, 0x87, 0x50, 0x04, 0x00,
     0x00, 0x25, 0x0F, 0x00, 0x00, 0x80, 0x7D, 0x07, 0xFF, 0xC8, 0x83, 0xC8, 0xF0, 0xFF, 0xC0,
     0x48, 0x98, 0x49, 0x8B, 0x8C, 0xC7, 0x58, 0x04, 0x00, 0x00, 0x48, 0x8B, 0x01, 0xFF, 0x50,
-    0x30, 0x83, 0xF8, 0x11, 0x77, 0x27, 0x48, 0x8D, 0x15, 0xA6, 0x74, 0x51, 0xFF, 0x48, 0x98,
-    0x0F, 0xB6, 0x84, 0x02, 0x78, 0x90, 0xAE, 0x00, 0x8B, 0x8C, 0x82, 0x6C, 0x90, 0xAE, 0x00,
+    0x30, 0x83, 0xF8, 0x11, 0x77, 0x27, 0x48, 0x8D, 0x15, 0xB6, 0x6F, 0x51, 0xFF, 0x48, 0x98,
+    0x0F, 0xB6, 0x84, 0x02, 0x68, 0x95, 0xAE, 0x00, 0x8B, 0x8C, 0x82, 0x5C, 0x95, 0xAE, 0x00,
     0x48, 0x03, 0xCA, 0xFF, 0xE1, 0x44, 0x8B, 0xE3, 0xEB, 0x0B, 0x45, 0x8B, 0xE6, 0xEB, 0x06,
     0x41, 0xBC, 0xFF, 0xFF, 0xFF, 0xFF};
-constexpr uintptr_t kRuleCodeAt = 0xAE8B20;
-// The three jump targets (+0xAE8B70 r12d = 1, +0xAE8B75 0, +0xAE8B7A -1).
-constexpr uint8_t kRuleTargets[] = {0x70, 0x8B, 0xAE, 0x00, 0x75, 0x8B, 0xAE, 0x00,
-                                    0x7A, 0x8B, 0xAE, 0x00};
-constexpr uintptr_t kRuleTargetsAt = 0xAE906C;
-// The rule only changes how groups are scored (+0xAEB7C7) and whether the last attackers
-// are kept (+0xAE8EA6).
+constexpr uintptr_t kRuleCodeAt = 0xAE9010;
+// The three jump targets (+0xAE9060 r12d = 1, +0xAE9065 0, +0xAE906A -1).
+constexpr uint8_t kRuleTargets[] = {0x60, 0x90, 0xAE, 0x00, 0x65, 0x90, 0xAE, 0x00,
+                                    0x6A, 0x90, 0xAE, 0x00};
+constexpr uintptr_t kRuleTargetsAt = 0xAE955C;
+// The rule only changes how groups are scored (+0xAEBCB7) and whether the last attackers
+// are kept (+0xAE9396).
 constexpr uint8_t kRuleScore[] = {0x45, 0x85, 0xE4, 0x74, 0x42, 0x41, 0x83, 0xFC, 0x01, 0x75, 0x67};
 constexpr uint8_t kRuleKeep[] = {0x45, 0x85, 0xE4, 0x0F, 0x85, 0xED, 0x00, 0x00, 0x00};
 
 // ChooseMelee(director, withOthers, trainer, rule, out): CHOOSE_MELEE_ATTACKERS, as the
 // game's CHOOSE_ATTACKERS_FROM_WAVEK calls it for a melee wave (1, -1, -1). It makes the
-// out list at least 4 long (+0xAE8AFF) and adds to it only past its capacity (+0xA3FADF).
-constexpr uintptr_t kChooseMelee = 0xAE8AC0;
+// out list at least 4 long (+0xAE8FEF) and adds to it only past its capacity (+0xA3FFCF).
+constexpr uintptr_t kChooseMelee = 0xAE8FB0;
 constexpr uint8_t kChooseMeleeCode[] = {
     0x48, 0x8B, 0xC4, 0x88, 0x50, 0x10, 0x55, 0x57, 0x41, 0x55, 0x48, 0x8D, 0x6C, 0x24, 0x80,
     0x48, 0x81, 0xEC, 0x80, 0x01, 0x00, 0x00, 0x48, 0x89, 0x58, 0x08, 0x41, 0x8B, 0xF8, 0x48,
     0x89, 0x70, 0xE0, 0xBE, 0x04, 0x00, 0x00, 0x00, 0x4C, 0x89, 0x60, 0xD8, 0x45, 0x8B, 0xE1,
     0x4C, 0x89, 0x70, 0xD0, 0x4C, 0x89, 0x78, 0xC8, 0x4C, 0x8B, 0xF9, 0x48, 0x8B, 0x85, 0xC0,
     0x00, 0x00, 0x00, 0x39, 0x70, 0x14, 0x7D, 0x0A};
-constexpr uint8_t kMeleeAppend[] = {0xE8, 0xFD, 0x6A, 0xF5, 0xFF};  // +0xAE8FBE
-constexpr uint8_t kAppendGrow[] = {0x3B, 0x4B, 0x14, 0x7E, 0x69};   // +0xA3FADF
+constexpr uint8_t kMeleeAppend[] = {0xE8, 0xFD, 0x6A, 0xF5, 0xFF};  // +0xAE94AE
+constexpr uint8_t kAppendGrow[] = {0x3B, 0x4B, 0x14, 0x7E, 0x69};   // +0xA3FFCF
 // The script's SET_ARROW_ATTACK_WAVE calls SetArrowWave from here (two calls).
 constexpr uint8_t kArrowCall1[] = {0xE8, 0x22, 0x9F, 0xE0, 0xFF, 0x48, 0x83, 0xC4, 0x68, 0xC3};
 constexpr uint8_t kArrowCall2[] = {0xE8, 0x07, 0x9F, 0xE0, 0xFF, 0x48, 0x83, 0xC4, 0x68, 0xC3};
-constexpr uintptr_t kArrowReturn1 = 0xCE7BAE, kArrowReturn2 = 0xCE7BC9;
+constexpr uintptr_t kArrowReturn1 = 0xCE809E, kArrowReturn2 = 0xCE80B9;
 
 // Crowds. Gather(director, most, withOthers, trainer, out): the melee chooser's candidate
-// search (called from +0xAE8C15 with 8): up to `most` members of melee kinds (+0xAEBE10,
+// search (called from +0xAE9105 with 8): up to `most` members of melee kinds (+0xAEC300,
 // flags 0x20, and 0x100 with the bool), nearest first, cut where they are much farther than
-// the nearest two (curves .data +0x18090D8: within 10 m of a nearest at 5 m or less).
-// It makes the out list longer only past its capacity (+0xAEBE71, +0xAEC366, +0xAE9EF4).
-constexpr uintptr_t kGather = 0xAE9DB0;
+// the nearest two (curves .data +0x181E148: within 10 m of a nearest at 5 m or less).
+// It makes the out list longer only past its capacity (+0xAEC361, +0xAEC856, +0xAEA3E4).
+constexpr uintptr_t kGather = 0xAEA2A0;
 constexpr uint8_t kGatherCode[] = {0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x81, 0xEC, 0xA0, 0x00,
                                    0x00, 0x00, 0x0F, 0x29, 0xB4, 0x24, 0x90, 0x00, 0x00, 0x00,
-                                   0x48, 0x8B, 0x05, 0xC5, 0xE3, 0xE9, 0x00, 0x48, 0x33, 0xC4,
+                                   0x48, 0x8B, 0x05, 0x65, 0x30, 0xEB, 0x00, 0x48, 0x33, 0xC4,
                                    0x48, 0x89, 0x44, 0x24, 0x50, 0x4C, 0x8B, 0xB4, 0x24, 0xE0,
                                    0x00, 0x00, 0x00, 0x48, 0x8B, 0xD9, 0x45, 0x0F};
-constexpr uint8_t kGatherCall[] = {0xE8, 0x14, 0x20, 0x00, 0x00};    // +0xAE9DF7
-constexpr uint8_t kGatherGrow1[] = {0x3B, 0x51, 0x14, 0x7E, 0x05};   // +0xAEBE71
-constexpr uint8_t kGatherGrow2[] = {0x3B, 0x4B, 0x14, 0x7E, 0x5C};   // +0xAEC366
-constexpr uint8_t kGatherGrow3[] = {0x41, 0x3B, 0x7E, 0x14, 0x7E, 0x0A};  // +0xAE9EF4
-// The attackers are copied into lists that grow (+0xCD0DB2, +0xAF2CAB) and read with a
-// count; the chooser takes at most 4 of the last ones (+0xAE8EBE).
-constexpr uint8_t kKeepFour[] = {0x3B, 0xC6, 0x0F, 0x4C, 0xF0};  // +0xAE8EBE
+constexpr uint8_t kGatherCall[] = {0xE8, 0x14, 0x20, 0x00, 0x00};    // +0xAEA2E7
+constexpr uint8_t kGatherGrow1[] = {0x3B, 0x51, 0x14, 0x7E, 0x05};   // +0xAEC361
+constexpr uint8_t kGatherGrow2[] = {0x3B, 0x4B, 0x14, 0x7E, 0x5C};   // +0xAEC856
+constexpr uint8_t kGatherGrow3[] = {0x41, 0x3B, 0x7E, 0x14, 0x7E, 0x0A};  // +0xAEA3E4
+// The attackers are copied into lists that grow (+0xCD12A2, +0xAF319B) and read with a
+// count; the chooser takes at most 4 of the last ones (+0xAE93AE).
+constexpr uint8_t kKeepFour[] = {0x3B, 0xC6, 0x0F, 0x4C, 0xF0};  // +0xAE93AE
 // The most attacks: the wave's check, and the table's only reader.
 constexpr uint8_t kMostAttacksCheck[] = {0x8B, 0x86, 0xF8, 0x06, 0x00, 0x00, 0x39,
-                                         0x86, 0x30, 0x07, 0x00, 0x00, 0x7D, 0x9A};  // +0xCC70D6
-constexpr uint8_t kMostAttacksUse[] = {0x48, 0x8D, 0x3D, 0x95, 0x60, 0xD1, 0x00};    // +0xAF2BC4
+                                         0x86, 0x30, 0x07, 0x00, 0x00, 0x7D, 0x9A};  // +0xCC75C6
+constexpr uint8_t kMostAttacksUse[] = {0x48, 0x8D, 0x3D, 0x15, 0xAC, 0xD2, 0x00};    // +0xAF30B4
 
-// The local hero (Jin), as +0xAE99CE compares it.
-constexpr uintptr_t kLocalHero = 0x34C6F20;
+// The local hero (Jin), as +0xAE9EBE compares it.
+constexpr uintptr_t kLocalHero = 0x34DBC30;
 // In the director: the one it fights, its members (stride 0x90) and how many, a pending
 // request's kind (-1 for none) and a trainer's (-1 for none).
 constexpr uintptr_t kTarget = 0x38, kMemberCount = 0x438, kRequest = 0xAB0, kTrainer = 0xD08;
@@ -144,7 +144,7 @@ struct ListView {
     int32_t count;
     int32_t unused;
 };
-// The game's growable list, as +0xAF5B5A builds one. Its capacity is never passed, so it
+// The game's growable list, as +0xAF604A builds one. Its capacity is never passed, so it
 // never grows, and its allocator is never used.
 struct GameList {
     uintptr_t* data;
@@ -515,8 +515,8 @@ void Install(uintptr_t base) {
     wavetrace::Install(base);
     // The tables are only written if they and every place that reads them are as expected.
     const bool tables =
-        Matches(Bytes(0xAE8D22, kBudgetUse)) && Matches(Bytes(0xAEBB7A, kCostUse)) &&
-        Matches(Bytes(0xAE992B, kArcherUse)) && Matches(Bytes(0xAE9945, kArcherUse2)) &&
+        Matches(Bytes(0xAE9212, kBudgetUse)) && Matches(Bytes(0xAEC06A, kCostUse)) &&
+        Matches(Bytes(0xAE9E1B, kArcherUse)) && Matches(Bytes(0xAE9E35, kArcherUse2)) &&
         std::memcmp(reinterpret_cast<const void*>(base + kMeleeBudget), kGameBudget,
                     sizeof(kGameBudget)) == 0 &&
         std::memcmp(reinterpret_cast<const void*>(base + kArchers), kGameArchers,
@@ -526,35 +526,35 @@ void Install(uintptr_t base) {
     const bool hook = Matches(Bytes(kSetMeleeWave, kSetMeleeWaveCode)) &&
                       Matches(Bytes(kSetArrowWave, kSetArrowWaveCode)) &&
                       Matches(Bytes(kChooseArchers, kChooseArchersCode)) &&
-                      Matches(Bytes(0xAE9326, kGrowForMembers)) &&
-                      Matches(Bytes(0xAE9336, kGrowCheck)) &&
-                      Matches(Bytes(0xAE78E8, kPickGrow)) &&
-                      Matches(Bytes(0xAE7C34, kPickPush)) &&
-                      Matches(Bytes(0xCF5711, kScriptCall1)) &&
-                      Matches(Bytes(0xCF5729, kScriptCall2)) && g_jumpReady;
+                      Matches(Bytes(0xAE9816, kGrowForMembers)) &&
+                      Matches(Bytes(0xAE9826, kGrowCheck)) &&
+                      Matches(Bytes(0xAE7DD8, kPickGrow)) &&
+                      Matches(Bytes(0xAE8124, kPickPush)) &&
+                      Matches(Bytes(0xCF5C01, kScriptCall1)) &&
+                      Matches(Bytes(0xCF5C19, kScriptCall2)) && g_jumpReady;
     // Archers not counted: the rule table, the code that reads it and what the rule changes.
     g_ruleReady = Matches(Bytes(kRuleCodeAt, kRuleCode)) &&
                   Matches(Bytes(kRuleTargetsAt, kRuleTargets)) &&
                   std::memcmp(reinterpret_cast<const void*>(base + kWaveRules), kGameWaveRules,
                               sizeof(kGameWaveRules)) == 0 &&
-                  Matches(Bytes(0xAEB7C7, kRuleScore)) && Matches(Bytes(0xAE8EA6, kRuleKeep));
+                  Matches(Bytes(0xAEBCB7, kRuleScore)) && Matches(Bytes(0xAE9396, kRuleKeep));
     // The script's arrow waves: the melee chooser and the places that could grow its list.
     const bool arrows = Matches(Bytes(kSetArrowWave, kSetArrowWaveCode)) &&
                         Matches(Bytes(kChooseMelee, kChooseMeleeCode)) &&
-                        Matches(Bytes(0xAE8FBE, kMeleeAppend)) &&
-                        Matches(Bytes(0xA3FADF, kAppendGrow)) &&
-                        Matches(Bytes(0xCE7BA9, kArrowCall1)) &&
-                        Matches(Bytes(0xCE7BC4, kArrowCall2));
+                        Matches(Bytes(0xAE94AE, kMeleeAppend)) &&
+                        Matches(Bytes(0xA3FFCF, kAppendGrow)) &&
+                        Matches(Bytes(0xCE8099, kArrowCall1)) &&
+                        Matches(Bytes(0xCE80B4, kArrowCall2));
     // Crowds: the candidate search and the places that could grow its list.
     g_gatherReady = Matches(Bytes(kGather, kGatherCode)) &&
-                    Matches(Bytes(0xAE9DF7, kGatherCall)) &&
-                    Matches(Bytes(0xAEBE71, kGatherGrow1)) &&
-                    Matches(Bytes(0xAEC366, kGatherGrow2)) &&
-                    Matches(Bytes(0xAE9EF4, kGatherGrow3)) &&
-                    Matches(Bytes(0xAE8EBE, kKeepFour));
+                    Matches(Bytes(0xAEA2E7, kGatherCall)) &&
+                    Matches(Bytes(0xAEC361, kGatherGrow1)) &&
+                    Matches(Bytes(0xAEC856, kGatherGrow2)) &&
+                    Matches(Bytes(0xAEA3E4, kGatherGrow3)) &&
+                    Matches(Bytes(0xAE93AE, kKeepFour));
     // The most attacks: every record, the pointers to them (3 records each) and the users.
-    bool attacks = Matches(Bytes(0xCC70D6, kMostAttacksCheck)) &&
-                   Matches(Bytes(0xAF2BC4, kMostAttacksUse));
+    bool attacks = Matches(Bytes(0xCC75C6, kMostAttacksCheck)) &&
+                   Matches(Bytes(0xAF30B4, kMostAttacksUse));
     for (int d = 0; d < kDifficulties && attacks; ++d) {
         uintptr_t records = 0;
         int32_t count = 0;

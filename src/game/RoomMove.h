@@ -4,7 +4,7 @@
 
 // Room scale: moves Jin's real position. The logic is in RoomFollow.h.
 //
-// The game works out his next position (+0x220), and +0x93F600 copies it over his current
+// The game works out his next position (+0x220), and +0x93FA80 copies it over his current
 // one (+0x120). The move is added to the next position just before that copy. It never
 // changes his height: the game keeps him on the ground, and pushes him out of walls.
 namespace tsv::roommove {

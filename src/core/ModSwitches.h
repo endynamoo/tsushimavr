@@ -9,10 +9,12 @@
 namespace tsv::modswitch {
 
 // The game build that the mod was checked against (see docs/BUILDS.md).
-inline constexpr const char* kPinnedLabel = "v1053.9.0623.1807";
+// Steam build 26564530 (2026-12-03). Ported from v1053.9.0623.1807 with
+// docs/port/offsets-0623.1807-to-1110.1020.tsv (tools/port_offsets.py, port_bytes.py).
+inline constexpr const char* kPinnedLabel = "v1053.9.1110.1020";
 inline constexpr const char* kPinnedSha256 =
-    "ed0931b6f6d3ca3874baf39ebc16d95ff0e93296891182f96c3a790da7109f63";
-inline constexpr uint64_t kPinnedSize = 29324752;
+    "4181189da80a4761c1c07614f3f0a3b5b2545f93e9557fec6bb086e6465b9680";
+inline constexpr uint64_t kPinnedSize = 29413840;
 
 // In the game folder. While it is there, the mod does nothing at all, and the game is
 // played flat, as if the mod were not installed. Read when the game starts.

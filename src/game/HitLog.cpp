@@ -20,69 +20,69 @@ namespace tsv::hitlog {
 namespace {
 
 // (target, hit): the damage function of people and Jin. See "Real hits" in RE-NOTES.md.
-constexpr uintptr_t kDamage = 0x694080;
+constexpr uintptr_t kDamage = 0x694180;
 constexpr uint8_t kDamageBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
                                       0x55, 0x41, 0x56, 0x48, 0x8D, 0x6C};
-constexpr uintptr_t kHeroVtable = 0x1202ED0;
+constexpr uintptr_t kHeroVtable = 0x1214EF0;
 // Where the game's own melee hit adds its move's reaction tag (RE-NOTES.md "Tag ..."):
-// at +0x870FC8 rdx is the tag (-1 none), rdi the hit (+0x48 attacker, +0x58 target, +0x80
+// at +0x871438 rdx is the tag (-1 none), rdi the hit (+0x48 attacker, +0x58 target, +0x80
 // the key of the attacker's move-table row). melee_tags.txt logs each new one, to learn
 // which tags the game's attacks carry and try them on the player's hits.
-constexpr uintptr_t kMeleeTag = 0x870FC8;
+constexpr uintptr_t kMeleeTag = 0x871438;
 constexpr uint8_t kMeleeTagBytes[12] = {0x48, 0x83, 0xFA, 0xFF, 0x74, 0x09,
                                         0x48, 0x8D, 0x4F, 0x30, 0xE8, 0x59};
-constexpr uint32_t kEnemyVtable = 0x112DBC0;
-// +0x6A36A0(source, at): the game's only maker of blocked hits (a pooled hit, `Blocked` set
+constexpr uint32_t kEnemyVtable = 0x113FB70;
+// +0x6A37A0(source, at): the game's only maker of blocked hits (a pooled hit, `Blocked` set
 // with the point, submitted). Bout 35: a gamepad attack an enemy blocked made no hit at the
 // damage step, so the block is decided before it; melee_tags.txt logs each call and caller.
-constexpr uintptr_t kBlockedMaker = 0x6A36A0;
+constexpr uintptr_t kBlockedMaker = 0x6A37A0;
 constexpr uint8_t kBlockedMakerBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x57,
                                             0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B};
 safetyhook::MidHook g_blockedHook;
-// +0x8504D0(request, seen): where every queued melee request, the game's and the mod's
-// (+0x85A5D0 queues them), becomes a hit record and goes to the script (event 0x15), which
+// +0x850940(request, seen): where every queued melee request, the game's and the mod's
+// (+0x85AA40 queues them), becomes a hit record and goes to the script (event 0x15), which
 // decides hit or block (bouts 39-40). melee_tags.txt dumps Jin's first requests in full,
 // to compare the game's attacks with the mod's.
-constexpr uintptr_t kContact = 0x8504D0;
+constexpr uintptr_t kContact = 0x850940;
 constexpr uint8_t kContactBytes[12] = {0x48, 0x89, 0x7C, 0x24, 0x18, 0x41,
                                        0x56, 0x48, 0x83, 0xEC, 0x20, 0x48};
 safetyhook::MidHook g_contactHook;
-// +0x846700(component, a, b): fires event 0x15 (the script's hit event) with a and b.
-constexpr uintptr_t kHitEvent = 0x846700;
+// +0x846B70(component, a, b): fires event 0x15 (the script's hit event) with a and b.
+constexpr uintptr_t kHitEvent = 0x846B70;
 constexpr uint8_t kHitEventBytes[12] = {0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43,
                                         0x18, 0x49, 0x89, 0x53, 0x10, 0x48};
-constexpr uint32_t kRecordVtable = 0x11F3B70;
+constexpr uint32_t kRecordVtable = 0x1205B90;
 safetyhook::MidHook g_eventHook;
-// +0x84CC90(pooled request): `mov byte [rcx+0x110], 1; ret`, cancels a request before it
-// becomes a hit (static: how the game's blocks happen, +0x870CE0). The request body is at
+// +0x84D100(pooled request): `mov byte [rcx+0x110], 1; ret`, cancels a request before it
+// becomes a hit (static: how the game's blocks happen, +0x871150). The request body is at
 // +0x30: target +0x48, attacker +0x58.
-constexpr uintptr_t kCancel = 0x84CC90;
+constexpr uintptr_t kCancel = 0x84D100;
 constexpr uint8_t kCancelBytes[8] = {0xC6, 0x81, 0x10, 0x01, 0x00, 0x00, 0x01, 0xC3};
 safetyhook::MidHook g_cancelHook;
-// The incoming-attack path (static, bout 46): +0xB14AA0(holder, kind) announces an attack,
-// +0xB20A40(defender's holder, attacker, descriptor) asks whether he reacts, +0xB0BEF0(holder,
+// The incoming-attack path (static, bout 46): +0xB14F90(holder, kind) announces an attack,
+// +0xB20F30(defender's holder, attacker, descriptor) asks whether he reacts, +0xB0C3E0(holder,
 // reaction) starts the reaction.
 struct Probe {
     uintptr_t offset;
     uint8_t bytes[12];
 };
-constexpr Probe kAnnounce{0xB14AA0, {0x4C, 0x8B, 0xDC, 0x55, 0x41, 0x54, 0x41, 0x57, 0x49, 0x8D, 0x6B, 0xA1}};
-constexpr Probe kAsk{0xB20A40, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x6C, 0x24, 0xC9}};
-constexpr Probe kReactStart{0xB0BEF0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
+constexpr Probe kAnnounce{0xB14F90, {0x4C, 0x8B, 0xDC, 0x55, 0x41, 0x54, 0x41, 0x57, 0x49, 0x8D, 0x6B, 0xA1}};
+constexpr Probe kAsk{0xB20F30, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x6C, 0x24, 0xC9}};
+constexpr Probe kReactStart{0xB0C3E0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
 safetyhook::MidHook g_announceHook, g_askHook, g_reactHook;
-// Moves (static, bout 49): +0xB1F130 SetMoveState(comp, state, params): state 0 starts a move,
-// params +0 target spec, +8 weapon gadget, +0x10 key pointer, +0x20 clip. +0xB1E980
-// SetPairState(comp, state, pair) links two movers. +0xB15FB0 RingPush(attacker, target,
+// Moves (static, bout 49): +0xB1F620 SetMoveState(comp, state, params): state 0 starts a move,
+// params +0 target spec, +8 weapon gadget, +0x10 key pointer, +0x20 clip. +0xB1EE70
+// SetPairState(comp, state, pair) links two movers. +0xB164A0 RingPush(attacker, target,
 // {weapon, key*}*, ring) adds an incoming attack to a defender's ring (comp+0x18B0).
-constexpr Probe kMoveState{0xB1F130, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x49, 0x8D, 0xAB}};
-constexpr Probe kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
-constexpr Probe kRingPush{0xB15FB0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+constexpr Probe kMoveState{0xB1F620, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x49, 0x8D, 0xAB}};
+constexpr Probe kPairState{0xB1EE70, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
+constexpr Probe kRingPush{0xB164A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
 safetyhook::MidHook g_moveHook, g_pairHook, g_ringHook;
 // pair_trace.txt: how one enemy's attack makes another enemy guard (infighting, bout 69).
-// +0xB20E00 CommitPlan(comp, plan): a plan's rows started on `comp`'s owner; SetMoveState
+// +0xB212F0 CommitPlan(comp, plan): a plan's rows started on `comp`'s owner; SetMoveState
 // state 2 calls it on the TARGET's comp with params +0x988 (and sets the attacker's comp
 // +0x1CC0 to it meanwhile); during it the comp's +0x1CB8 is the plan.
-constexpr Probe kCommit{0xB20E00, {0x4C, 0x8B, 0xDC, 0x55, 0x57, 0x41, 0x54, 0x49, 0x8D, 0xAB, 0x88, 0xFC}};
+constexpr Probe kCommit{0xB212F0, {0x4C, 0x8B, 0xDC, 0x55, 0x57, 0x41, 0x54, 0x49, 0x8D, 0xAB, 0x88, 0xFC}};
 safetyhook::MidHook g_commitHook;
 std::atomic<bool> g_traceOn{false};
 std::atomic<int> g_traceLines{0};  // CommitPlan lines
@@ -91,15 +91,15 @@ std::atomic<int> g_tracePairs{0};
 constexpr int kMostTraceLines = 70;
 constexpr int kMostTraceMoves = 40;
 constexpr int kMostTracePairs = 70;
-// +0xB12140(comp, gadget, reason, {keys, n}*, 1, target spec*, -1): an ability request.
-constexpr Probe kAbility{0xB12140, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41}};
+// +0xB12630(comp, gadget, reason, {keys, n}*, 1, target spec*, -1): an ability request.
+constexpr Probe kAbility{0xB12630, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41}};
 safetyhook::MidHook g_abilityHook;
 std::atomic<int> g_moveLines{0};
 std::atomic<int> g_incomingLines{0};
 
-// +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
+// +0x8E87A0(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
 // enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
-constexpr uintptr_t kHasTag = 0x8E8330;
+constexpr uintptr_t kHasTag = 0x8E87A0;
 constexpr uint8_t kHasTagBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57,
                                       0x48, 0x83, 0xEC, 0x20, 0x8B, 0xFA};
 constexpr int kTags = 0x117;
@@ -746,7 +746,7 @@ void OnReactStart(safetyhook::Context& ctx) {
         static_cast<int>(ctx.rdx));
 }
 
-// The person a target spec points at (+0x8846B0: +0x38 when the kind at +0x30 is 0, 1 or 7).
+// The person a target spec points at (+0x884B20: +0x38 when the kind at +0x30 is 0, 1 or 7).
 uintptr_t SpecTarget(uintptr_t spec) {
     int kind = -1;
     uintptr_t person = 0;
@@ -787,7 +787,7 @@ void Callers(uintptr_t rsp, unsigned long long out[5]) {
     int n = 0;
     for (uintptr_t off = 0; off < 0x800 && n < 5; off += 8) {
         uintptr_t v = 0;
-        if (Read(rsp + off, &v, 8) && v > g_base + 0x1000 && v < g_base + 0x10EA000) {
+        if (Read(rsp + off, &v, 8) && v > g_base + 0x1000 && v < g_base + 0x10FC000) {
             out[n++] = static_cast<unsigned long long>(v - g_base);
         }
     }
@@ -1277,7 +1277,7 @@ void Sample(uintptr_t jin) {
         static int lastAttack = -2;
         const int attack = Attacking(foe);
         // His holder's active weapon and its move, and the pair move he is in (the game's
-        // melee hit +0x870CE0 reads these; a block may be one of them), as they change.
+        // melee hit +0x871150 reads these; a block may be one of them), as they change.
         static uintptr_t moveFoe = 0;
         static uint64_t lastMove = ~0ULL;
         uintptr_t holder = 0, active = 0, move = 0, with = 0;

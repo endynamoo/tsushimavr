@@ -16,7 +16,7 @@ struct Snapshot {
     bool valid;
 };
 
-// Eye pose for the body anchor, taken at View::SetPose (module+0x806E50). The
+// Eye pose for the body anchor, taken at View::SetPose (module+0x8072C0). The
 // basis is level and follows the game camera's heading; the position includes the
 // first-person offset and, in VR, the head offset. This is the pose path the body anchor uses,
 // not the palette render camera. Translation is row 3 of a row-vector matrix in
@@ -35,7 +35,7 @@ struct EyePose {
 };
 
 // Hooks the transform-batch builder that writes the camera palette
-// (module+0xEDEEF0 entry, module+0xB2E1BC return on build v1053.9.0623.1807).
+// (module+0xEF1D90 entry, module+0xB2E6AC return on build v1053.9.0623.1807).
 // Logs candidate palette bases and applies a live yaw offset to a chosen base.
 void Start(const std::wstring& moduleDir);
 void Stop();

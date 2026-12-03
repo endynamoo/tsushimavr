@@ -1,12 +1,12 @@
 ﻿// Camera probe: intercept the transform-batch builder that writes the camera
-// palette. The builder entry is module+0xEDEEF0 and its destination base is
+// palette. The builder entry is module+0xEF1D90 and its destination base is
 // rcx+0x80; the camera entry is at base+0x240. A return hook at
-// module+0xB2E1BC applies a live yaw offset to a chosen base.
+// module+0xB2E6AC applies a live yaw offset to a chosen base.
 //
 // The same post-process hook also runs a read-only skeleton probe once a second:
 // it scans the transform job's TRS source array ([rbx+0x168], stride 0x30,
 // count at [rbx+0xF8]) and logs the records whose position is within 250 cm of
-// the last camera pose position (module+0x806E50), i.e. the bones around the
+// the last camera pose position (module+0x8072C0), i.e. the bones around the
 // first-person head. Nothing is written.
 //
 // Live controls (polled every 500 ms, next to the DLL):
@@ -91,8 +91,8 @@
 namespace tsv::camera {
 namespace {
 
-constexpr uintptr_t kBuilderEntry = 0xEDEEF0;   // rcx = destination - 0x80
-constexpr uintptr_t kBuilderReturn = 0xB2E1BC;  // after the builder call
+constexpr uintptr_t kBuilderEntry = 0xEF1D90;   // rcx = destination - 0x80
+constexpr uintptr_t kBuilderReturn = 0xB2E6AC;  // after the builder call
 constexpr uintptr_t kCameraOffset = 0x240;
 
 SafetyHookMid g_entryHook;
@@ -152,7 +152,7 @@ Snapshot g_snapshot{};
 std::atomic<uint32_t> g_eyeSeq{0};
 EyePose g_eyePose{};
 
-// Last camera pose position seen at the pose-copy hook (module+0x806E50).
+// Last camera pose position seen at the pose-copy hook (module+0x8072C0).
 // In first person this is Jin's head, which is the anchor for the skeleton
 // bone probe below.
 std::atomic<float> g_poseX{0.0f};
@@ -390,21 +390,21 @@ std::atomic<bool> g_rigDiagnostics{false};
 //
 // View object (build v1053.9.0623.1807): +0x100 pose, +0x670 vertical FOV (rad),
 // +0x67C aspect, +0x680 tanH, +0x684 tanV. View::SetPose(view, matrix) is
-// module+0x806E50 and View::SetFov(view, radians) is module+0x806F50.
+// module+0x8072C0 and View::SetFov(view, radians) is module+0x8073C0.
 //
-// The main view is the object at module+0x1EDBCC0 (read by the spawn/warp code at
-// +0x916C2F). Whoever sets its pose owns the camera, and the return address names
+// The main view is the object at module+0x1EF09D0 (read by the spawn/warp code at
+// +0x9170AF). Whoever sets its pose owns the camera, and the return address names
 // the owner: the gameplay camera, a spawn/warp, or a scripted camera (the
 // +0xA3xxxx family: main menu, cutscenes, staged screens). This is the
 // menu/cutscene/gameplay signal; no map coordinates are involved.
-constexpr uint32_t kSetPose = 0x806E50;
-constexpr uint32_t kSetFov = 0x806F50;
-constexpr uint32_t kRebuildProjection = 0x807F30;  // builds +0x200 from tanH/tanV
-constexpr uint32_t kMainView = 0x1EDBCC0;
-// view+0x808 is Jin's pawn. Verified live 2026-11-29: vtable +0x1202ED0 (type 15),
+constexpr uint32_t kSetPose = 0x8072C0;
+constexpr uint32_t kSetFov = 0x8073C0;
+constexpr uint32_t kRebuildProjection = 0x8083A0;  // builds +0x200 from tanH/tanV
+constexpr uint32_t kMainView = 0x1EF09D0;
+// view+0x808 is Jin's pawn. Verified live 2026-11-29: vtable +0x1214EF0 (type 15),
 // 200/200 health, and skeleton bone lengths within 0.05 cm of the GLB.
 constexpr uint32_t kViewPawn = 0x808;
-constexpr uint32_t kHeroVtable = 0x1202ED0;
+constexpr uint32_t kHeroVtable = 0x1214EF0;
 // Row 0 of the root matrix is forward. Read live on 2026-11-29: it equalled palette
 // entry 0, at 175.4 degrees, and the last logged pose gave 175.3.
 constexpr uint32_t kPawnRoot = 0x150;
@@ -420,7 +420,7 @@ constexpr uint32_t kPawnAirborne = 0xA80;
 constexpr uint32_t kPawnThatch = 0x6C0;
 // The horse is laid out like Jin: root at +0x150, palette at +0x278 (recorded live on
 // 2026-11-29, one horse, 123 matrices near him). Any other mount is left alone.
-constexpr uint32_t kHorseVtable = 0x125E700;
+constexpr uint32_t kHorseVtable = 0x1270860;
 constexpr uint32_t kPawnPalette = 0x278;   // world matrices; joint i is entry i + 1
 constexpr uint32_t kHeadJoint = 18;
 // The skull and hair follow joint 17, not joint 18. Checked on screen on 2026-11-29
@@ -433,19 +433,19 @@ constexpr uint32_t kHeadJoint = 18;
 constexpr uint32_t kSkullJoint = 17;
 constexpr uint32_t kNeckBaseJoint = 12;
 // Skeleton job (rbx): local TRS at +0x168 -> model-space matrices in a temporary
-// buffer (rsi), complete at +0xB2E1BC -> world matrices in [rbx+0x98] (count at
-// +0xF8), complete at +0xB2E309. Model space is Jin's root frame; the job's world
+// buffer (rsi), complete at +0xB2E6AC -> world matrices in [rbx+0x98] (count at
+// +0xF8), complete at +0xB2E7F9. Model space is Jin's root frame; the job's world
 // matrix is [rbx]..[rbx+0x30].
 //
 // Edit the MODEL-SPACE buffer. Checked on screen on 2026-11-29 in third person, by
-// raising every joint 1 m: at +0xB2E1BC Jin floats (466 edits), while at +0xB2E309
+// raising every joint 1 m: at +0xB2E6AC Jin floats (466 edits), while at +0xB2E7F9
 // nothing changes on screen (427 edits). The world matrices are a gameplay copy
 // made from the edited ones. Edits last one pose; pose_test.txt repeats the check.
-constexpr uint32_t kModelPoseDone = 0xB2E1BC;
+constexpr uint32_t kModelPoseDone = 0xB2E6AC;
 constexpr uint32_t kJobOutput = 0x98;
 constexpr uint32_t kJobCount = 0xF8;
-constexpr uint32_t kGameplayReturn = 0x673FC1;
-constexpr uint32_t kWarpReturn = 0x916C4C;
+constexpr uint32_t kGameplayReturn = 0x6740C1;
+constexpr uint32_t kWarpReturn = 0x9170CC;
 
 enum class CameraKind { Other, Player, Scripted };
 
@@ -1608,7 +1608,7 @@ bool BlendHandSafely(const float* joints, uint32_t count, int side, float amount
 // and be attached to joint 637: that joint being near his hand does not mean drawn.
 int SwordDrawn() {
     constexpr uint32_t kCarried = 0x9C8, kDrawnSword = 0x2B8, kAttachedTo = 0xF0;
-    constexpr uint32_t kCarriedVtable = 0x11F6C90;
+    constexpr uint32_t kCarriedVtable = 0x1208CB0;
     const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
     uintptr_t vtable = 0, block = 0, sword = 0, joint = 0;
     if (!pawn || !ReadPointer(pawn, &vtable) || vtable != g_mainImageBase + kHeroVtable ||
@@ -5228,7 +5228,7 @@ int CraftKind(torsogadgets::Item item) {
 // which bank is Jin's is decided by flags not read here (RE-NOTES.md "Arrows, darts and
 // bombs in the inventory"). -1 for one that cannot be read. Only read.
 void CraftCounts(int kind, int out[3]) {
-    constexpr uintptr_t kInventory = 0x1CE05A0;
+    constexpr uintptr_t kInventory = 0x1CF52B0;
     constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
     for (int i = 0; i < 3; ++i) {
         out[i] = -1;
@@ -5242,22 +5242,22 @@ bool WriteInt32(uintptr_t address, int32_t value);
 
 // The game's quick-fire tool, the one RB throws (TorsoGadgets.h QuickFireAmmo; RE-NOTES.md
 // "The ghost tools"). Jin's tool now is CHero +0x6D4 (CURRENT_QUICK_FIRE_AMMO's getter
-// +0xBF6540). His saved choice is a dword of the inventory: +0x1CE2D44, or +0x1CE5034 when
-// the byte +0x1D718E8 is 1 (PREFERRED_QUICK_FIRE_AMMO's getter +0x8E27A0, with +0x59A800).
-// Every frame the hero's update (+0x8FC4E5, +0x8FCD60) makes the saved choice his tool when
-// he has it, and tells the HUD; the game's own select keys (+0x901216) only write the choice
-// (+0x52B950) and call the same. So the mod writes the choice and reads the tool back.
-constexpr uint32_t kQuickFireGetter = 0x8E27A0;
+// +0xBF6A30). His saved choice is a dword of the inventory: +0x1CF7A54, or +0x1CF9D44 when
+// the byte +0x1D865F8 is 1 (PREFERRED_QUICK_FIRE_AMMO's getter +0x8E2C10, with +0x59A960).
+// Every frame the hero's update (+0x8FC955, +0x8FD1D0) makes the saved choice his tool when
+// he has it, and tells the HUD; the game's own select keys (+0x901686) only write the choice
+// (+0x52B7D0) and call the same. So the mod writes the choice and reads the tool back.
+constexpr uint32_t kQuickFireGetter = 0x8E2C10;
 constexpr uint8_t kQuickFireGetterBytes[] = {
     0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x49, 0x38, 0x80, 0xB9, 0x70, 0x40, 0x00, 0x00, 0x00,
     0x75, 0x2B, 0xE8, 0xBA, 0x40, 0xF6, 0xFF, 0x84, 0xC0, 0x74, 0x22, 0x48, 0x8D, 0x0D, 0xFF,
     0xAA, 0x5D, 0x01, 0xE8, 0x3A, 0x80, 0xCB, 0xFF, 0x8B, 0x0D, 0x78, 0x05, 0x40, 0x01, 0x84,
     0xC0, 0x0F, 0x45, 0x0D, 0x5F, 0x28, 0x40, 0x01, 0x8B, 0xC1, 0x48, 0x83, 0xC4, 0x28, 0xC3};
-constexpr uint32_t kSaveSlotTest = 0x59A800;  // cmp byte [+0x1D718E8], 1; sete al; ret
+constexpr uint32_t kSaveSlotTest = 0x59A960;  // cmp byte [+0x1D865F8], 1; sete al; ret
 constexpr uint8_t kSaveSlotTestBytes[] = {0x80, 0x3D, 0xE1, 0x70, 0x7D, 0x01,
                                           0x01, 0x0F, 0x94, 0xC0, 0xC3};
-constexpr uint32_t kSaveSlotByte = 0x1D718E8;
-constexpr uint32_t kQuickFireChoice[2] = {0x1CE2D44, 0x1CE5034};
+constexpr uint32_t kSaveSlotByte = 0x1D865F8;
+constexpr uint32_t kQuickFireChoice[2] = {0x1CF7A54, 0x1CF9D44};
 constexpr uint32_t kHeroQuickFire = 0x6D4;
 
 bool QuickFireFound() {
@@ -5289,18 +5289,18 @@ uintptr_t QuickFireChoiceAt() {
     return g_mainImageBase + kQuickFireChoice[slot == 1 ? 1 : 0];
 }
 
-// Every ammo launched (+0xBA9780, the launch all of them end in: vtable +0x228, rcx the
+// Every ammo launched (+0xBA9C70, the launch all of them end in: vtable +0x228, rcx the
 // ammo). Its velocity (+0x1E0, cm/s, set through vtable +0x178), its target (+0x670) and
 // arrival (+0x730, the game clock) are set by then (RE-NOTES.md "Arrows in flight"). +0x370
 // is NOT its velocity but the pull on it each frame, its gravity (0, 0, -980): bout 68 turned
 // that along the hand, and the sticky bomb floated. A thrown gadget's velocity is turned
 // along the hand there; with gadget_probe.txt every one near Jin is logged.
-constexpr uint32_t kAmmoLaunch = 0xBA9780;
+constexpr uint32_t kAmmoLaunch = 0xBA9C70;
 constexpr uint8_t kAmmoLaunchBytes[] = {0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x5B,
                                         0x18, 0x49, 0x89, 0x7B, 0x20, 0x55};
 // The ammo's velocity setter (vtable +0x178 of all five classes): stores it at +0x1E0 and
-// wakes the body (+0x93F3C0). Called only when the vtable holds this one.
-constexpr uint32_t kAmmoSetVelocity = 0x591DF0;
+// wakes the body (+0x93F840). Called only when the vtable holds this one.
+constexpr uint32_t kAmmoSetVelocity = 0x591F50;
 constexpr uint32_t kAmmoVelocity = 0x1E0;
 constexpr uint32_t kAmmoGravity = 0x370;
 constexpr uint32_t kAmmoThrowSpeed = 0x780;  // the speed a bomb's throw is solved with
@@ -5327,8 +5327,8 @@ struct AmmoClass {
     uint32_t vtable;
 };
 constexpr AmmoClass kAmmoClasses[] = {
-    {"CAmmo", 0x12624B8}, {"CBullet", 0x1262760}, {"CBomb", 0x1262DF8},
-    {"CGrenade", 0x12630B0}, {"CMissile", 0x128C3C8},
+    {"CAmmo", 0x1274618}, {"CBullet", 0x12748C0}, {"CBomb", 0x1274F98},
+    {"CGrenade", 0x1275250}, {"CMissile", 0x129E6A8},
 };
 
 const char* AmmoClassName(uintptr_t vtable) {
@@ -5528,7 +5528,7 @@ void ProbeGadgets() {
         Log("gadget probe: Jin's quick-fire tool is %s (%d), his saved choice %s (%d)",
             torsogadgets::AmmoName(tool), tool, torsogadgets::AmmoName(choice), choice);
     }
-    constexpr uintptr_t kInventory = 0x1CE05A0;
+    constexpr uintptr_t kInventory = 0x1CF52B0;
     constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
     int counts[3][19];
     for (int b = 0; b < 3; ++b) {
@@ -6199,14 +6199,14 @@ std::mutex g_arrowWatchMutex;
 ArrowWatch g_arrowWatch;
 
 // The game's HUD maps (its "UI maps"): an array of 0x58 pointers, one for each map in the
-// list that +0x8320C0 names (from "OverlayTitleE3" at .data +0x17A6640). 16 is "Reticle"
-// and 17 "ReticleBow". A map is shown by +0x6F7C80 (and two others), which set its byte
-// +0x75E, and hidden by +0x6F9120(map), which clears it and fades it out [static].
-constexpr uint32_t kUiMapGetter = 0x99A110;  // cmp edx, 57h; ...; lea rcx, [maps]
+// list that +0x832530 names (from "OverlayTitleE3" at .data +0x17A6640). 16 is "Reticle"
+// and 17 "ReticleBow". A map is shown by +0x6F7D80 (and two others), which set its byte
+// +0x75E, and hidden by +0x6F9220(map), which clears it and fades it out [static].
+constexpr uint32_t kUiMapGetter = 0x99A600;  // cmp edx, 57h; ...; lea rcx, [maps]
 constexpr uint8_t kUiMapGetterBytes[] = {0x83, 0xFA, 0x57, 0x77, 0x0F, 0x48,
                                          0x63, 0xC2, 0x48, 0x8D, 0x0D};
-constexpr uint32_t kUiMaps = 0x347AAF8;
-constexpr uint32_t kUiMapHide = 0x6F9120;
+constexpr uint32_t kUiMaps = 0x348F7F8;
+constexpr uint32_t kUiMapHide = 0x6F9220;
 constexpr uint8_t kUiMapHideBytes[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x80,
                                        0xB9, 0x5E, 0x07, 0x00, 0x00, 0x00};
 constexpr uint32_t kUiMapOpen = 0x75E;
@@ -6544,18 +6544,18 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
     lastStage = stage;
 }
 
-// The arrow's launch (+0x873070, `this` the launcher, rdi the new arrow). For the player it
+// The arrow's launch (+0x8734E0, `this` the launcher, rdi the new arrow). For the player it
 // turns the arrow toward a point on the main view's middle line: from the view's place
 // (+0x170, xmm3) along its forward (+0x140, xmm2), 10 cm past the arrow (xmm1). At
-// +0x873209 the mod gives it the bow's line from the arrow itself instead, so the arrow
+// +0x873679 the mod gives it the bow's line from the arrow itself instead, so the arrow
 // points along the hands. Only Jin's arrows (rbx is the shooter here), and only within
 // kLaunchWindowMs of a drawn image.
 bool WriteFloat(uintptr_t address, float value);
-constexpr uint32_t kArrowTurn = 0x873209;
+constexpr uint32_t kArrowTurn = 0x873679;
 constexpr uint8_t kArrowTurnBytes[] = {0x0F, 0x5C, 0xCB, 0x0F, 0x59, 0xCA};
-// After the aim gave the arrow its velocity (+0x8726F0 into [rsp+0x70]: the velocity at +0,
+// After the aim gave the arrow its velocity (+0x872B60 into [rsp+0x70]: the velocity at +0,
 // a target id at +0x10, a point at +0x20), before the arrow takes it (vtable +0x178).
-constexpr uint32_t kArrowLaunch = 0x873335;
+constexpr uint32_t kArrowLaunch = 0x8737A5;
 constexpr uint8_t kArrowLaunchBytes[] = {0x48, 0x8B, 0x07, 0x48, 0x8D, 0x54, 0x24, 0x70};
 
 bool TakeBowShot(BowShot* shot) {
@@ -6635,7 +6635,7 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     ReadBytes(out + 0x10, &target, 4);
     ReadFloats(out + 0x20, point, 3);
     // The game steers an aimed arrow each frame to its target until its arrival (+0x10, the
-    // game clock in 1/1440 s, given to the arrow at +0x730 by +0xBAC130), so in bout 20 the
+    // game clock in 1/1440 s, given to the arrow at +0x730 by +0xBAC620), so in bout 20 the
     // arrows launched along the hands curved back to the cursor. Arrived at once, it flies
     // by its velocity (RE-NOTES.md "In flight"); its aim point goes onto the hands' line.
     bool freed = false;
@@ -6693,8 +6693,8 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     g_arrowWatch.shot = shot;
 }
 
-// infinite_arrows.txt (InfiniteArrows.h): the inventory's two count setters, +0x52CAF0
-// (Jin's) and +0x52CC80 (the horse's, on Iki), right after the old count is read. A lower
+// infinite_arrows.txt (InfiniteArrows.h): the inventory's two count setters, +0x52C970
+// (Jin's) and +0x52CB00 (the horse's, on Iki), right after the old count is read. A lower
 // count for a covered kind becomes the old one again, so the setter writes nothing.
 std::atomic<uint64_t> g_keptLogged{0};
 std::atomic<uint32_t> g_keptSince{0};  // kept since the last log line
@@ -7455,12 +7455,12 @@ void ProbeSkeletonBones(uintptr_t object, uint64_t now) {
 // ---------------------------------------------------------------------------
 // Bone hierarchy probe (read-only, opt-in with bone_parent_probe.txt).
 //
-// The palette build job (0xB2E090, called from the transform dispatcher) only
+// The palette build job (0xB2E580, called from the transform dispatcher) only
 // converts 0x30-stride TRS records to 0x40 matrices and applies the model
 // matrix, so it never touches a parent index. The two places a parent table
 // could still be reached from that job are:
 //   [job+0xB0]  an int32 array of [job+0xF4] entries copied in from the job's
-//               buffer object ([buffer+0x10]) at the top of 0xB2E090;
+//               buffer object ([buffer+0x10]) at the top of 0xB2E580;
 //   [job+0x100] the skeleton instance, whose +0x10 is the 0x30-stride TRS
 //               array, +0x18 an int32 count and +0x28 an int16 count.
 // This probe tests both (plus every pointer in the skeleton's first 0x80
@@ -8262,7 +8262,7 @@ void ScanRigChunk(uintptr_t base, const uint8_t* data, size_t size, float headX,
         }
         const uintptr_t object = base + offset;
 
-        // Bone nodes store the palette directly at +0x278 (Ghidra 0x93AE40:
+        // Bone nodes store the palette directly at +0x278 (Ghidra 0x93B2C0:
         // entry = (bone + 1) * 0x40 + *(node + 0x278)).
         uint64_t field = 0;
         if (ReadQword(object + kRigPaletteOffset, &field) && PlausiblePointer(field)) {
@@ -8275,7 +8275,7 @@ void ScanRigChunk(uintptr_t base, const uint8_t* data, size_t size, float headX,
         }
 
         // Attached nodes point at a shared rig at +0x38 whose +0x278 is the
-        // palette (Ghidra 0x93AEF0). This is the camera/bone-attachment route.
+        // palette (Ghidra 0x93B370). This is the camera/bone-attachment route.
         if (!ReadQword(object + 0x38, &field) || !PlausiblePointer(field)) {
             continue;
         }
@@ -9957,7 +9957,7 @@ void Start(const std::wstring& moduleDir) {
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
-    // Before the hit log: its probes patch the start of +0xB15FB0, which this checks.
+    // Before the hit log: its probes patch the start of +0xB164A0, which this checks.
     fakeattack::Install(reinterpret_cast<uintptr_t>(base),
                         GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
                             GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
@@ -9977,7 +9977,7 @@ void Start(const std::wstring& moduleDir) {
         INVALID_FILE_ATTRIBUTES) {
         g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
         g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
-        g_renderHook = safetyhook::create_mid(base + 0xAB3C3E, &OnRenderCamera);
+        g_renderHook = safetyhook::create_mid(base + 0xAB412E, &OnRenderCamera);
         Log("camera: legacy palette hooks INSTALLED (they write instance data)");
     }
 

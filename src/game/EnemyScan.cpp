@@ -1,8 +1,8 @@
 // Enemy/actor hunt by bounded heap scan (opt-in via enemy_scan.txt).
 //
 // Ghost of Tsushima keeps combatant health on the actor object itself:
-//   actor+0x1970  max health (float)     — written by module+0x69F600
-//   actor+0x1974  current health (float) — written by module+0x69F3D0
+//   actor+0x1970  max health (float)     — written by module+0x69F700
+//   actor+0x1974  current health (float) — written by module+0x69F4D0
 //   actor+0x1980  current guard/block points (float, debug "dmgstepcurblkp")
 //   actor vtable+0x20 returns the actor type; combatants are types 14..17
 // (see docs/RE-NOTES.md "Enemy targeting"). Scene nodes are polymorphic, so an
@@ -43,10 +43,10 @@ constexpr uintptr_t kPaletteStride = 0x40;
 
 // Pawn vtables whose type getter (vtable+0x20) returns 14..17. The first three
 // have confirmed constructor xrefs. The 0x1295xxx cluster was a static guess 0x10 too
-// far: its constructors (+0xCC3850, +0xCC3620, +0xCC3520) store these three (2026-12-01,
+// far: its constructors (+0xCC3D40, +0xCC3B10, +0xCC3A10) store these three (2026-12-01,
 // tools/make_signatures.py). Not yet seen on a live actor.
 constexpr uintptr_t kPawnVtableRvas[] = {
-    0x112DBC0, 0x11728D0, 0x1202ED0, 0x1295C88, 0x1295D48, 0x1295E08,
+    0x113FB70, 0x11849C0, 0x1214EF0, 0x12A82A8, 0x12A8368, 0x12A8428,
 };
 
 constexpr float kRadiusCm = 3000.0f;      // 30 m around the player

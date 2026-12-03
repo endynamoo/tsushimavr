@@ -16,14 +16,14 @@ struct Code {
     uintptr_t offset;
     uint8_t bytes[12];
 };
-constexpr Code kImpact{0xB20810, {0x40, 0x53, 0x57, 0x48, 0x81, 0xEC, 0xA8, 0x00, 0x00, 0x00, 0x48, 0x8B}};
-constexpr Code kSoonest{0xB11AB0, {0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x55, 0x57, 0x41, 0x54, 0x41, 0x55}};
-constexpr Code kAttackId{0x8733A0, {0x48, 0x83, 0xB9, 0xE8, 0x05, 0x00, 0x00, 0x00, 0x74, 0x07, 0x8B, 0x81}};
-constexpr Code kMatch{0x871E00, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
-constexpr Code kTargetOk{0x871EE0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xB9, 0xE8, 0x05, 0x00}};
-constexpr Code kPush{0xB15FB0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
-constexpr Code kClose{0xB0BCC0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x41, 0x0F}};
-constexpr uintptr_t kGameClock = 0x1489DF4;  // int, 1/1440 s
+constexpr Code kImpact{0xB20D00, {0x40, 0x53, 0x57, 0x48, 0x81, 0xEC, 0xA8, 0x00, 0x00, 0x00, 0x48, 0x8B}};
+constexpr Code kSoonest{0xB11FA0, {0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x55, 0x57, 0x41, 0x54, 0x41, 0x55}};
+constexpr Code kAttackId{0x873810, {0x48, 0x83, 0xB9, 0xE8, 0x05, 0x00, 0x00, 0x00, 0x74, 0x07, 0x8B, 0x81}};
+constexpr Code kMatch{0x872270, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+constexpr Code kTargetOk{0x872350, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xB9, 0xE8, 0x05, 0x00}};
+constexpr Code kPush{0xB164A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+constexpr Code kClose{0xB0C1B0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x41, 0x0F}};
+constexpr uintptr_t kGameClock = 0x149EDF4;  // int, 1/1440 s
 constexpr int kTicksPerSecond = 1440;
 constexpr uintptr_t kComp = 0x9C8;           // a person's melee component
 constexpr uintptr_t kRing = 0x18B0;          // in the comp: head, count, then 12 entries
@@ -35,12 +35,12 @@ using PushFn = void (*)(uintptr_t attacker, uintptr_t defender, const void* pair
 using CloseFn = void (*)(uintptr_t attacker, uintptr_t defender, bool drop, uintptr_t ring);
 
 // Jin's target (comp +0x510): the game reads it with no null check behind every ring entry
-// of Jin's (+0xB11B54, bout 57 crash), so a fake attack lends him one of ours. Built by the
-// game's kind-0 person constructor +0x87E020; its +0x38 is a weak link registered in the
-// person's list at +0x10 (+0x842330 adds, +0x842420 removes the entry (spec+0x28)|1).
-constexpr Code kSpecCtor{0x87E020, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}};
-constexpr Code kWeakAdd{0x842330, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83}};
-constexpr Code kWeakDrop{0x842420, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
+// of Jin's (+0xB12044, bout 57 crash), so a fake attack lends him one of ours. Built by the
+// game's kind-0 person constructor +0x87E490; its +0x38 is a weak link registered in the
+// person's list at +0x10 (+0x8427A0 adds, +0x842890 removes the entry (spec+0x28)|1).
+constexpr Code kSpecCtor{0x87E490, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}};
+constexpr Code kWeakAdd{0x8427A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83}};
+constexpr Code kWeakDrop{0x842890, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
 constexpr uintptr_t kTarget = 0x510;
 constexpr size_t kSpecSize = 0x160;
 using SpecCtorFn = void (*)(void* spec, uintptr_t person);
@@ -51,34 +51,34 @@ bool g_specLent = false;   // Jin's +0x510 is our spec, put there by us
 uintptr_t g_specTarget = 0;
 
 // Phase 2, the enemy's paired reaction (block, parry, stagger, hit), as the game plans it.
-// The evaluator +0xB0E8E0(comp, gadget, reason, {keys, n}*, u8, spec, int, plan*) builds a plan
-// and starts nothing (its caller +0xB12140 commits it with +0xB20E00). It describes the move
-// with +0xB18120(comp, desc, 0, 0, params*), whose partner half (params +0x4B0 animation set,
+// The evaluator +0xB0EDD0(comp, gadget, reason, {keys, n}*, u8, spec, int, plan*) builds a plan
+// and starts nothing (its caller +0xB12630 commits it with +0xB212F0). It describes the move
+// with +0xB18610(comp, desc, 0, 0, params*), whose partner half (params +0x4B0 animation set,
 // +0x4C0 sequence of 0x480, +0x958 sync key) is what Jin's SetMoveState copies to comp
 // +0xA10/+0xA20/+0xF00 and CommitPlan hands to the enemy. It only describes when the target
 // spec's +0x150 tick is after now. Then, for the enemy's row (type 1 on his comp, subtype 0,
-// flag 8), as +0xB20FE9 does: [comp+0x1660] = row+0x30, SetPairState(-1), SetPairState(0, info)
+// flag 8), as +0xB214D9 does: [comp+0x1660] = row+0x30, SetPairState(-1), SetPairState(0, info)
 // with info {row+0x70, katana, ability row, &partner, sync, row+0x78, tags row+0x80 (row+0xC0)}.
-constexpr Code kEvaluate{0xB0E8E0, {0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D}};
-constexpr Code kDescribe{0xB18120, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41}};
-constexpr Code kFreePlan{0xB09ED0, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63, 0xB9, 0x00, 0x1D, 0x00}};
-constexpr Code kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
+constexpr Code kEvaluate{0xB0EDD0, {0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D}};
+constexpr Code kDescribe{0xB18610, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41}};
+constexpr Code kFreePlan{0xB0A3C0, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63, 0xB9, 0x00, 0x1D, 0x00}};
+constexpr Code kPairState{0xB1EE70, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
 // The 7th argument is 64 bits: an ability key the plan must hold, or -1 for none. The game
-// writes it as a qword and compares all 64 bits with -1 (+0xB0EC93); passed as an int, its top
+// writes it as a qword and compares all 64 bits with -1 (+0xB0F183); passed as an int, its top
 // half is stack garbage and every plan is refused (bout 62: nobody could attack).
-// The outcome of an attack at a target (only from describe, +0xB18489): +0x87AAF0(weapon, desc,
+// The outcome of an attack at a target (only from describe, +0xB18979): +0x87AF60(weapon, desc,
 // partner info, row*, spec, x, outcome**) makes the pooled outcome object (+0x28 the outcome,
 // +0x60 "soft" byte = outcome is 3, 4, 7 or 8, +0x258 its build state) by the weapon's mode
-// (+0x6E8: -1 the script's event 100, 0 native +0x870570 whose candidates come from +0x86EC80,
-// 1 a special). +0x86EC80 gives Blocked (9, then 1 Break) when the defender's animation has the
-// tag (type 0x10) 0x25BD552CE3D14B now (+0x589170) and +0x87A600(weapon, key, defender) == 0;
-// +0x872120(weapon, key, outcome) says whether the ability has an animation for an outcome.
-// Describe then asks the target's table (+0x1720, +0xB4E880) for his half of that outcome.
-constexpr Code kOutcome{0x87AAF0, {0x40, 0x55, 0x56, 0x57, 0x41, 0x55, 0x41, 0x57, 0x48, 0x8B, 0xEC, 0x48}};
-constexpr Code kSupports{0x872120, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
-// +0x87C610(weapon, outcome): weapon +0x678 = outcome (ref counted), as SetMoveState state 0
-// does with the move's params +0x980; the incoming ring entries copy it (+0xB15FB0).
-constexpr Code kWeaponOutcome{0x87C610, {0x48, 0x8B, 0xC4, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00}};
+// (+0x6E8: -1 the script's event 100, 0 native +0x8709E0 whose candidates come from +0x86F0F0,
+// 1 a special). +0x86F0F0 gives Blocked (9, then 1 Break) when the defender's animation has the
+// tag (type 0x10) 0x25BD552CE3D14B now (+0x5892D0) and +0x87AA70(weapon, key, defender) == 0;
+// +0x872590(weapon, key, outcome) says whether the ability has an animation for an outcome.
+// Describe then asks the target's table (+0x1720, +0xB4ED70) for his half of that outcome.
+constexpr Code kOutcome{0x87AF60, {0x40, 0x55, 0x56, 0x57, 0x41, 0x55, 0x41, 0x57, 0x48, 0x8B, 0xEC, 0x48}};
+constexpr Code kSupports{0x872590, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+// +0x87CA80(weapon, outcome): weapon +0x678 = outcome (ref counted), as SetMoveState state 0
+// does with the move's params +0x980; the incoming ring entries copy it (+0xB164A0).
+constexpr Code kWeaponOutcome{0x87CA80, {0x48, 0x8B, 0xC4, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00}};
 using OutcomeFn = void (*)(uintptr_t weapon, void* desc, void* partner, const uint64_t* row,
                            uintptr_t spec, uintptr_t x, uintptr_t* out);
 using SupportsFn = bool (*)(uintptr_t weapon, uint64_t key, int outcome);
@@ -92,12 +92,12 @@ int g_final = -99;        // and what it was after us
 bool g_forced = false;
 uintptr_t g_lentOutcome = 0;  // an outcome object we put on the katana
 uintptr_t g_heldOutcome = 0;  // a Blocked/Reversed outcome of our evaluation, one reference ours
-// +0x7E00F0(object): frees a ref-counted object whose count (+8) reached 0 (its vtable +0x10).
-constexpr Code kRelease{0x7E00F0, {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x01, 0xBA, 0x01, 0x00, 0x00}};
+// +0x7E0560(object): frees a ref-counted object whose count (+8) reached 0 (its vtable +0x10).
+constexpr Code kRelease{0x7E0560, {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x01, 0xBA, 0x01, 0x00, 0x00}};
 using ReleaseFn = void (*)(uintptr_t object);
-// +0x589170(person, 0x10, key): his animation has this tag now. +0x86EC80 blocks only with
+// +0x5892D0(person, 0x10, key): his animation has this tag now. +0x86F0F0 blocks only with
 // 0x25BD552CE3D14B (logged only: is the foe in a guard window, as the game sees it).
-constexpr Code kHasTag{0x589170, {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48}};
+constexpr Code kHasTag{0x5892D0, {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48}};
 constexpr uint64_t kGuardWindowTag = 0x25BD552CE3D14Bull;
 using HasTagFn = bool (*)(uintptr_t person, int type, uint64_t key);
 bool g_hasTagOk = false;
@@ -108,7 +108,7 @@ using PairStateFn = void (*)(uintptr_t comp, int state, const void* info);
 // The reasons tried, in order. Bouts 60-61 (live read): the katana's current ability takes the
 // input reasons 88, 60, 0 and 1, and reason 0 leads to entry 18 (reasons 0, 1 and 117), which
 // holds the light opener; 118 is no transition of it, so every plan was refused. X itself
-// evaluates with its input reason and no keys (+0xB2238E).
+// evaluates with its input reason and no keys (+0xB2287E).
 struct Try {
     int reason;
     bool withKey;  // only plans that hold the opener's key, or any the reason allows
@@ -127,8 +127,8 @@ thread_local bool t_describing = false;
 thread_local bool t_ours = false;  // our own evaluation (the probe leaves it alone)
 std::atomic<bool> g_probeOn{false};
 safetyhook::InlineHook g_evaluateHook;
-constexpr uintptr_t kHeroVtable = 0x1202ED0;
-constexpr uintptr_t kEnemyVtable = 0x112DBC0;
+constexpr uintptr_t kHeroVtable = 0x1214EF0;
+constexpr uintptr_t kEnemyVtable = 0x113FB70;
 int g_described = 0;          // describes in our evaluation
 bool g_partnerFound = false;  // the last one had a partner half
 bool g_pairReady = false;
@@ -282,7 +282,7 @@ void Hold(uintptr_t object) {
     }
 }
 
-// Puts `outcome` (or none) on the katana as the game's own move start does (+0x87C610).
+// Puts `outcome` (or none) on the katana as the game's own move start does (+0x87CA80).
 void LendOutcome(uintptr_t katana, uintptr_t outcome) {
     __try {
         reinterpret_cast<WeaponOutcomeFn>(g_base + kWeaponOutcome.offset)(katana, outcome);
@@ -399,7 +399,7 @@ struct KeyList {
     int32_t count;
 };
 
-// +0x871E00 for our row: a key of the list is the row's key, or names a group of the
+// +0x872270 for our row: a key of the list is the row's key, or names a group of the
 // katana's (def +0x360: 0x18 each {key, row** rows, int count}, count at def +0x368) with it.
 bool MatchRow(uintptr_t weapon, const KeyList* list) {
     const uintptr_t row = g_row.load(std::memory_order_relaxed);
@@ -678,7 +678,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
             found = r;
         }
         // Bout 67: Jin's own plan never holds the foe's row. The game commits a second plan to
-        // the target at Jin's move state 2 (+0xB1F130: CommitPlan(target's comp, params
+        // the target at Jin's move state 2 (+0xB1F620: CommitPlan(target's comp, params
         // +0x988)); the move's params come from Jin's row's objects, so look in them.
         const uintptr_t objects[] = {o58, o60, o68};
         for (int j = 0; j < 3 && !found && type == 0; ++j) {
@@ -720,7 +720,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     }
     bool ready = false;
     if (ok && found && g_partnerFound) {
-        // The sync, as +0xA28A70 finds it: {index of the step whose first int is the key's, key+4}.
+        // The sync, as +0xA28F60 finds it: {index of the step whose first int is the key's, key+4}.
         int32_t wanted = 0, phase = 0, steps = 0, index = -1;
         std::memcpy(&wanted, g_syncKey, 4);
         std::memcpy(&phase, g_syncKey + 4, 4);
@@ -781,11 +781,11 @@ void CallPairState(uintptr_t comp, int state, const void* info) {
 
 alignas(16) const uint8_t kNoPair[kInfoSize] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0xFF, 0xFF, 0xFF, 0xFF};  // +0x20 = -1, the rest 0 (as +0xB2108E builds it)
+    0xFF, 0xFF, 0xFF, 0xFF};  // +0x20 = -1, the rest 0 (as +0xB2157E builds it)
 
 // Starts the planned reaction, as CommitPlan does for the enemy's row.
 void StartPair(uintptr_t jin, uintptr_t comp, uintptr_t katana, const Planned& p) {
-    // SetPairState reads Jin's current weapon (comp+0x570, +0xB1EBD8) unchecked.
+    // SetPairState reads Jin's current weapon (comp+0x570, +0xB1F0C8) unchecked.
     uintptr_t* weapon = reinterpret_cast<uintptr_t*>(comp + 0x570);
     uintptr_t had = 0;
     if (!ReadValue(comp + 0x570, &had)) {

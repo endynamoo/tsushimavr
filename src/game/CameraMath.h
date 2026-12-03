@@ -5,7 +5,7 @@
 // Pure camera math: no game, D3D or OpenXR dependency, so it runs in
 // tests/camera_math_selftest.cpp.
 //
-// Game camera pose (View::SetPose, module+0x806E50): a row-vector 4x4 in game
+// Game camera pose (View::SetPose, module+0x8072C0): a row-vector 4x4 in game
 // centimetres. row0 = forward, row1 = LEFT, row2 = up, row3 = position, Z up.
 // Read live on build v1053.9.0623.1807: forward x left = up.
 //

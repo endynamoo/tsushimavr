@@ -4,10 +4,10 @@
 
 // standoff_probe.txt: logging only (docs/STANDOFF-PLAN.md, implementation step 1). It never
 // writes game memory and never changes an input.
-//   - CStandoffHelper (+0x34836C0) phase, phase start, state and the fields beside them,
+//   - CStandoffHelper (+0x34983C0) phase, phase start, state and the fields beside them,
 //     read at 20 Hz and logged when they change, with the game clock and the camera owner
 //   - Jin's action (GameMove.h kJinAction) when it changes
-//   - SetState (+0x735B70): its state and its caller, from a mid-hook at its first byte,
+//   - SetState (+0x735C70): its state and its caller, from a mid-hook at its first byte,
 //     installed only if standoff_probe.txt is there at start and the bytes match
 //   - Y and D-pad up going down and up as the game gets them, and when SwordButtons keeps
 //     the player's Y from the game

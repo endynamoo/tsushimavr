@@ -17,12 +17,12 @@ struct Code {
     uint8_t bytes[12];
 };
 // TestDodge(holder, attacker, kind): the game's question, as RealHit asks it.
-constexpr Code kTestDodge{0xB20CB0, {0x40, 0x53, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x48}};
+constexpr Code kTestDodge{0xB211A0, {0x40, 0x53, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x48}};
 // React(holder, reaction): plays a stored reaction.
-constexpr Code kReact{0xB0BEF0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
-// Position(entity, out): the entity's place (16 bytes), as +0xB14A21 stores it.
-constexpr Code kPosition{0x93BBF0, {}};
-constexpr uintptr_t kGameClock = 0x1489DF4;  // ms, int
+constexpr Code kReact{0xB0C3E0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
+// Position(entity, out): the entity's place (16 bytes), as +0xB14F11 stores it.
+constexpr Code kPosition{0x93C070, {}};
+constexpr uintptr_t kGameClock = 0x149EDF4;  // ms, int
 constexpr int kNoTime = -14400;              // 0xFFFFC7C0, the game's "none"
 constexpr uintptr_t kWhen = 0x564, kWhich = 0x56C, kPlace = 0x550, kHeading = 0x568;
 constexpr uintptr_t kState = 0x500;
@@ -31,9 +31,9 @@ constexpr int kMostFoes = 64;
 using TestDodgeFn = int (*)(uintptr_t holder, uintptr_t attacker, int kind);
 using ReactFn = void (*)(uintptr_t holder, int reaction);
 using PositionFn = const float* (*)(uintptr_t entity, float* out);
-// Opponent(exchange): the person at the other end of his exchange (+0x510), as +0xB20A96 asks.
+// Opponent(exchange): the person at the other end of his exchange (+0x510), as +0xB20F86 asks.
 using OpponentFn = uintptr_t (*)(uintptr_t exchange);
-constexpr uintptr_t kOpponent = 0x8846B0;
+constexpr uintptr_t kOpponent = 0x884B20;
 constexpr uintptr_t kExchange = 0x510;
 
 uintptr_t g_base = 0;
@@ -56,7 +56,7 @@ float Roll() {
     g_seed ^= g_seed << 13;
     g_seed ^= g_seed >> 17;
     g_seed ^= g_seed << 5;
-    return static_cast<float>(g_seed & 0xFFFFFF) / static_cast<float>(0x1000000);
+    return static_cast<float>(g_seed & 0x1012E9F) / static_cast<float>(0x1012EA0);
 }
 
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -87,9 +87,9 @@ int TestDodge(uintptr_t holder, uintptr_t jin, int kind) {
         return -2;
     }
 }
-// Whether he is in an exchange with Jin, as the game requires before any reaction (+0xB20A83:
+// Whether he is in an exchange with Jin, as the game requires before any reaction (+0xB20F73:
 // +0x510 set, its +0x30 0, its opponent the attacker). Bout 80 crashed in his update
-// (+0xB1DCB0 from +0xB24351, an exchange whose person was gone) after forced reactions that
+// (+0xB1E1A0 from +0xB24841, an exchange whose person was gone) after forced reactions that
 // skipped this.
 bool InExchangeWith(uintptr_t holder, uintptr_t jin) {
     __try {
@@ -111,7 +111,7 @@ bool React(uintptr_t holder, int reaction) {
         return false;
     }
 }
-// Stores the reaction as +0xB14A03..+0xB14A4A does: the time, which, Jin's place and heading.
+// Stores the reaction as +0xB14EF3..+0xB14F3A does: the time, which, Jin's place and heading.
 bool Store(uintptr_t holder, uintptr_t jin, int reaction, int now) {
     __try {
         alignas(16) float place[4] = {};
@@ -226,8 +226,8 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind) {
     if (!Store(holder, jin, reaction, now)) {
         return false;
     }
-    // As +0xB14A52: played at once only in state 2; otherwise his own update plays the stored
-    // reaction (+0xB2659F).
+    // As +0xB14F42: played at once only in state 2; otherwise his own update plays the stored
+    // reaction (+0xB26A8F).
     const bool played = state == 2 ? React(holder, reaction) : true;
     int after = -1, afterState = -1;
     ReadValue(holder + kWhich, &after);

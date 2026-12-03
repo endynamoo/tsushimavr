@@ -8,7 +8,7 @@
 namespace tsv::sites {
 
 // The transform object seen in RBX at the camera post-process hook
-// (module+0xB2E309). The camera probe publishes it every call so hw.trigger can
+// (module+0xB2E7F9). The camera probe publishes it every call so hw.trigger can
 // ask for it as "rbx=caller" instead of copying a session-specific heap address
 // by hand.
 //

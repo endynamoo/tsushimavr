@@ -16,9 +16,9 @@
 namespace tsv::roommove {
 namespace {
 
-// In +0x93F600, after it has checked the next position and before it copies it. rbx is
+// In +0x93FA80, after it has checked the next position and before it copies it. rbx is
 // the object.
-constexpr uintptr_t kOffset = 0x93F765;
+constexpr uintptr_t kOffset = 0x93FBE5;
 constexpr uint8_t kBytes[7] = {0x0F, 0x10, 0x83, 0x20, 0x02, 0x00, 0x00};  // movups xmm0, [rbx+220h]
 constexpr uintptr_t kCurrent = 0x120;
 constexpr uintptr_t kNext = 0x220;

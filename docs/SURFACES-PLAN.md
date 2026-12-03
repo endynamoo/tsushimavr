@@ -21,7 +21,7 @@ code or the exe, **[log]** in a bout log, **[guess]** inferred and not yet seen.
   clear [static].
 - **Planes have no end.** The pose thread (`TouchHand`) applies the last planes to the newer
   pose (`Apply`). If they are older than 100 ms, it makes no correction at all [static].
-- **What a ray meets:** the game's `Ray` (`+0x594F80`) through `groundray::CastTouch`. The
+- **What a ray meets:** the game's `Ray` (`+0x5950E0`) through `groundray::CastTouch`. The
   mod's filter keeps entries whose flags (`[entry]+0x68`) have **0x2**, and leaves out Jin and
   what he carries. A second ray (`CastHard`, through `NearerHard`) keeps entries **without**
   0x2, 0x200 (grass) or 0x4 (water) that are not people, horses or carried. It stops only at
@@ -32,7 +32,7 @@ code or the exe, **[log]** in a bout log, **[guess]** inferred and not yet seen.
 ## What the flags are (filter census of the exe) [static]
 
 - Flag **0x1** is what the game's ground and most of its ray filters test: `+0x594D50`
-  (18 uses), `+0x594DC0` (0x1 or 0x4, Jin's ground and the dropped katana), `+0x594F20`,
+  (18 uses), `+0x594F20` (0x1 or 0x4, Jin's ground and the dropped katana), `+0x594F20`,
   `+0x594E90`, `+0xA6A000`.
 - Flag **0x2** is tested by only 4 filters: `+0xA8AED0` (used at `+0xA8B170`, `+0xC0EA00`),
   `+0x690EC0`, `+0xC9E8B0`, and `+0x87F790` with 0x100. What it is for is not known.

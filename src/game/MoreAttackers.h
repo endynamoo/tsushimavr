@@ -14,29 +14,29 @@ namespace tsv::attackers {
 
 // .rdata, floats. Each has only the users named, so a change affects nothing else.
 // The melee budget against the player, by how many are in the fight (0 to 10). Used at
-// +0xAE8D22 and +0xAEBB7A (the cost of a group of attackers is compared with it).
-inline constexpr uintptr_t kMeleeBudget = 0x1222760;
+// +0xAE9212 and +0xAEC06A (the cost of a group of attackers is compared with it).
+inline constexpr uintptr_t kMeleeBudget = 0x12348B0;
 inline constexpr int kBudgets = 11;
 inline constexpr float kGameBudget[kBudgets] = {5, 5, 5, 5, 6, 6, 7, 7, 8, 8, 9};
 // The most archers that shoot at once, by difficulty (0 to 3); the second table when
-// +0x51F320 is true. Read at +0xAE9932 and +0xAE994C only. The count is the smaller of
+// +0x51F120 is true. Read at +0xAE9E22 and +0xAE9E3C only. The count is the smaller of
 // this and the archers' distance weights (1 near, 0 at 60 m), rounded at random.
-inline constexpr uintptr_t kArchers = 0x12228C0;  // and +0x10 for the second table
+inline constexpr uintptr_t kArchers = 0x1234A10;  // and +0x10 for the second table
 inline constexpr int kArcherCounts = 8;
 inline constexpr float kGameArchers[kArcherCounts] = {1.5f, 1.75f, 2.5f, 4.0f,
                                                        2.5f, 2.75f, 3.5f, 5.0f};
-// `test al,al; je +0x13` at +0xAE99C6: with a settings byte (+0xA0) on, only one archer
+// `test al,al; je +0x13` at +0xAE9EB6: with a settings byte (+0xA0) on, only one archer
 // may shoot at the player. The je becomes a jmp, so that rule is skipped.
-inline constexpr uintptr_t kOneArcher = 0xAE99C8;
+inline constexpr uintptr_t kOneArcher = 0xAE9EB8;
 inline constexpr uint8_t kJe = 0x74, kJmp = 0xEB;
 
-// Archers not counted. The melee chooser (+0xAE8AC0) scores each group by a rule that
-// depends on the kind of wave now running: a byte per kind at +0xAE9078 (0 to 17), read
-// at +0xAE8B5C, picks it. 0 (a melee wave runs) prefers groups of 4 and new faces; 1 (an arrow wave and most
-// others) prefers one attacker, and may give the last wave's attackers again (+0xAE8EA6).
+// Archers not counted. The melee chooser (+0xAE8FB0) scores each group by a rule that
+// depends on the kind of wave now running: a byte per kind at +0xAE9568 (0 to 17), read
+// at +0xAE904C, picks it. 0 (a melee wave runs) prefers groups of 4 and new faces; 1 (an arrow wave and most
+// others) prefers one attacker, and may give the last wave's attackers again (+0xAE9396).
 // So while archers shoot, the next melee wave is one enemy: an archer takes the slots.
 // The byte of the arrow wave (kind 2) becomes 0, the melee wave's rule.
-inline constexpr uintptr_t kWaveRules = 0xAE9078;
+inline constexpr uintptr_t kWaveRules = 0xAE9568;
 inline constexpr int kWaveKinds = 18;
 inline constexpr uint8_t kGameWaveRules[kWaveKinds] = {0, 2, 1, 2, 1, 1, 2, 1, 1,
                                                        1, 2, 1, 2, 1, 2, 2, 2, 0};
@@ -45,24 +45,24 @@ inline constexpr uintptr_t kArrowRule = kWaveRules + kArrowWave;
 inline constexpr uint8_t kMeleeRule = 0, kOtherRule = 1;
 
 // Crowds. A melee wave's attackers are a list that the script (SET_MELEE_ATTACK_WAVE) or
-// the game gives SetMeleeWave (+0xAF2B00): the list gets role 0 (attack), every other
-// member role 2 (wait, circling). The game's chooser makes groups of 1 to 4 (+0xAEC53D),
+// the game gives SetMeleeWave (+0xAF2FF0): the list gets role 0 (attack), every other
+// member role 2 (wait, circling). The game's chooser makes groups of 1 to 4 (+0xAECA2D),
 // and the script's waves in bouts 17 to 19 had one attacker. The mod adds the nearest
-// melee members that the game's own candidate search (+0xAE9DB0 MeleeCandidates, the chooser's first
+// melee members that the game's own candidate search (+0xAEA2A0 MeleeCandidates, the chooser's first
 // step: melee kinds only, within about 10 m of the nearest) gives, up to this many.
 inline constexpr int kDefaultCrowd = 6;
 inline constexpr int kMostCrowd = 16;
 
-// A melee wave ends when its attackers have made this many attacks (+0xCC70D6, wave
+// A melee wave ends when its attackers have made this many attacks (+0xCC75C6, wave
 // +0x6F8 against +0x730), or 10 s after the first, 5 s after the last, 4 s with none
-// (+0x1222208). The most is a table by difficulty (8 of 3 records, +0x1808140, 0x70
-// apart; each 0x24 bytes, the int at +4), through the pointers at +0x1808C60 (read only at
-// +0xAF2BC4), and the wave reads it again every update (+0xCD3120), between the records
-// by a number from +0xAE7230 (their keys are 2, 3 and 5; what it counts is not known). With one attacker the
+// (+0x1234358). The most is a table by difficulty (8 of 3 records, +0x181D1B0, 0x70
+// apart; each 0x24 bytes, the int at +4), through the pointers at +0x181DCD0 (read only at
+// +0xAF30B4), and the wave reads it again every update (+0xCD3610), between the records
+// by a number from +0xAE7720 (their keys are 2, 3 and 5; what it counts is not known). With one attacker the
 // wave ended after 3 to 6 attacks, about every 3 s, and every enemy waited while the
 // script chose the next. More attackers would end it sooner: the most is multiplied.
-inline constexpr uintptr_t kMostAttacks = 0x1808140;
-inline constexpr uintptr_t kMostAttacksPointers = 0x1808C60;
+inline constexpr uintptr_t kMostAttacks = 0x181D1B0;
+inline constexpr uintptr_t kMostAttacksPointers = 0x181DCD0;
 inline constexpr int kDifficulties = 8, kAttackRecords = 3;
 inline constexpr uintptr_t kDifficultyStride = 0x70, kRecordStride = 0x24, kRecordMost = 4;
 inline constexpr int32_t kGameMostAttacks[kDifficulties][kAttackRecords] = {
@@ -130,10 +130,10 @@ inline Settings Parse(const char* text) {
     return s;
 }
 
-// The melee chooser's score of a group, lower is better [static, +0xAEB5A0], without the
+// The melee chooser's score of a group, lower is better [static, +0xAEBA90], without the
 // distance and the two smaller terms: how far its cost is from the budget (0 within 2,
-// up to 3 at 5 or more away, curve .data +0x18090C8) and its size (+0x1222710 under the
-// "other" rule, +0x1222740 under the melee rule). Only for the tests: it shows why a big
+// up to 3 at 5 or more away, curve .data +0x181E138) and its size (+0x1234860 under the
+// "other" rule, +0x1234890 under the melee rule). Only for the tests: it shows why a big
 // budget alone gives one attacker while an arrow wave runs, and groups of 4 after the fix.
 inline float GroupScore(float budget, float cost, int size, uint8_t rule) {
     const float gap = std::fabs(budget - cost);

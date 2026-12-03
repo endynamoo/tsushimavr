@@ -1,0 +1,321 @@
+# old	new	how	where (old build v1053.9.0623.1807 -> new v1053.9.1110.1020, Steam build 26564530)
+462260	462060	.text same function 462260->462060 size 1C1	core\Signatures.h:170
+4BE470	4BE270	.text same function 4BE470->4BE270 size 1E	core\Signatures.h:105; game\RealHit.cpp:56
+51F320	51F120	.text same function 51F320->51F120 size 29	game\MoreAttackers.h:22
+52B950	52B7D0	.text AMBIGUOUS window x2 (2 identical functions) -> resolved by callers/shift (twins.py), = 52B7D0 nearest of 52B7D0,52DB80	game\CameraProbe.cpp:5249
+52CAF0	52C970	.text same function 52CAF0->52C970 size 183	game\CameraProbe.cpp:6696; game\InfiniteArrows.h:10
+52CB49	52C9C9	.text same function 52CAF0->52C970 size 183	game\InfiniteArrows.h:40
+52CB51	52C9D1	.text same function 52CAF0->52C970 size 183	core\Signatures.h:153; game\InfiniteArrows.h:41
+52CC80	52CB00	.text same function 52CC80->52CB00 size 189	game\CameraProbe.cpp:6697; game\InfiniteArrows.h:11; game\InfiniteArrows.h:86
+52CCD9	52CB59	.text same function 52CC80->52CB00 size 189	game\InfiniteArrows.h:44
+52CCE4	52CB64	.text same function 52CC80->52CB00 size 189	core\Signatures.h:154; game\InfiniteArrows.h:45
+589170	5892D0	.text same function 589170->5892D0 size 23	game\FakeAttack.cpp:74; game\FakeAttack.cpp:98; game\FakeAttack.cpp:100
+58D380	58D4E0	.text same function 58D380->58D4E0 size A0	core\Signatures.h:109; game\RealHit.cpp:60
+591DF0	591F50	.text manual: vtable slot +0x178 of CAmmo/CBullet/CBomb/CGrenade/CMissile nearest of 591F50,591F80	game\CameraProbe.cpp:5303
+594DC0	594F20	.text same function 594DC0->594F20 size 50	core\Signatures.h:88; game\GroundRay.cpp:24
+594F80	5950E0	.text same function 594F80->5950E0 size 31	core\Signatures.h:87; game\GroundRay.cpp:20
+5953A5	595505	.text same function 5953A5->595505 size 13	core\Signatures.h:89; game\GroundRay.cpp:37
+59A800	59A960	.text local window no pdata	core\Signatures.h:156; game\CameraProbe.cpp:5246; game\CameraProbe.cpp:5256
+5A0515	5A0675	.text same function 5A0470->5A05D0 size CA	core\Signatures.h:41
+5B929E	5B93FE	.text same function 5B91A0->5B9300 size 228	core\Signatures.h:173; game\AudioProbe.cpp:25
+62FCF0	62FDF0	.text same function 62FCF0->62FDF0 size 1F	core\Signatures.h:92; game\GroundRay.cpp:33
+642BF0	642CF0	.text same function 642A26->642B26 size 2C1	core\Signatures.h:42
+673FC1	6740C1	.text same function 673E08->673F08 size 230	core\Signatures.h:35; game\CameraProbe.cpp:447
+673FE2	6740E2	.text same function 673E08->673F08 size 230	core\Signatures.h:48
+689840	689940	.text same function 689840->689940 size B47	core\Signatures.h:75; game\AnimalKind.h:28
+694080	694180	.text same function 694080->694180 size 4A	game\Broken.h:88; game\HitLog.cpp:23; game\HitLog.h:4
+69DD50	69DE50	.text same function 69DD50->69DE50 size 1D	core\Signatures.h:72
+69DF00	69E000	.text same function 69DF00->69E000 size 166	core\Signatures.h:100; game\Broken.h:58; game\RealHit.cpp:47
+69F3D0	69F4D0	.text same function 69F3D0->69F4D0 size 16D	core\Signatures.h:69; game\EnemyScan.cpp:5; game\EnemyScan.h:12
+69F600	69F700	.text same function 69F600->69F700 size 180	core\Signatures.h:68; game\EnemyScan.cpp:4; game\EnemyScan.h:11
+6A36A0	6A37A0	.text same function 6A36A0->6A37A0 size DE	game\HitLog.cpp:35; game\HitLog.cpp:38
+6F7C80	6F7D80	.text same function 6F7C80->6F7D80 size 1D	core\Signatures.h:166; game\CameraProbe.cpp:6203
+6F9120	6F9220	.text same function 6F9120->6F9220 size 19	core\Signatures.h:165; game\CameraProbe.cpp:6204; game\CameraProbe.cpp:6209
+728AF9	728BF9	.text same function 728A40->728B40 size F7	game\StandoffWatch.h:10
+735B70	735C70	.text same function 735B70->735C70 size B5	game\StandoffProbe.cpp:24; game\StandoffProbe.h:10; game\StandoffWatch.h:14
+79882E	7988CE	.text same function 79882E->7988CE size 3C4	core\Signatures.h:169
+798863	798903	.text same function 79882E->7988CE size 3C4	core\Signatures.h:146; game\GrassDetail.h:19
+79A0C2	79A162	.text same function 79A02B->79A0CB size B96	core\Signatures.h:147; game\GrassDetail.h:21
+7E00F0	7E0560	.text local window no pdata	game\FakeAttack.cpp:95; game\FakeAttack.cpp:96
+806E50	8072C0	.text local window no pdata	core\Signatures.h:30; game\CameraMath.h:8; game\CameraProbe.cpp:9; game\CameraProbe.cpp:155; game\CameraProbe.cpp:393; game\CameraProbe.cpp:400
+806F50	8073C0	.text same function 806F50->8073C0 size CC	core\Signatures.h:31; game\CameraProbe.cpp:393; game\CameraProbe.cpp:401
+807F30	8083A0	.text same function 807F30->8083A0 size 2BE	core\Signatures.h:32; game\CameraProbe.cpp:402
+817A80	817EF0	.text AMBIGUOUS window x75 -> resolved by callers/shift (twins.py), = 817EF0 nearest of 817EF0,817E90,817F50,817FB0	game\AnimalKind.h:47
+831C30	8320A0	.text local window no pdata	core\Signatures.h:84; game\NativeDrop.h:595
+8320C0	832530	.text AMBIGUOUS window x55 -> resolved by callers/shift (twins.py), = 832530 nearest of 832530,832510,832550,8324F0	game\CameraProbe.cpp:6202
+842330	8427A0	.text same function 842330->8427A0 size AC	game\FakeAttack.cpp:40; game\FakeAttack.cpp:42
+842420	842890	.text local window no pdata	core\Signatures.h:104; game\FakeAttack.cpp:40; game\FakeAttack.cpp:43; game\RealHit.cpp:51
+846700	846B70	.text same function 846700->846B70 size 47	game\HitLog.cpp:50; game\HitLog.cpp:51
+846990	846E00	.text local window no pdata	core\Signatures.h:108; game\RealHit.cpp:59
+847910	847D80	.text same function 847910->847D80 size 68	core\Signatures.h:106; game\RealHit.cpp:57
+847980	847DF0	.text same function 847980->847DF0 size 78	core\Signatures.h:107; game\RealHit.cpp:58
+84B600	84BA70	.text local window no pdata	core\Signatures.h:94; game\RealHit.cpp:37
+84CC90	84D100	.text local window no pdata	game\HitLog.cpp:56; game\HitLog.cpp:59
+84DA50	84DEC0	.text local window no pdata	core\Signatures.h:110; game\RealHit.cpp:61
+8504D0	850940	.text same function 8504D0->850940 size 54	game\HitLog.cpp:42; game\HitLog.cpp:46
+850880	850CF0	.text same function 850880->850CF0 size 3FF	game\Broken.h:21
+8549C7	854E37	.text local window in CHANGED function fn 852079-856D43	game\Broken.h:21; game\Broken.h:104
+858F70	8593E0	.text local window no pdata	core\Signatures.h:99; game\RealHit.cpp:44
+858FB0	859420	.text local window no pdata	core\Signatures.h:98; game\RealHit.cpp:41
+859030	8594A0	.text same function 859030->8594A0 size 20	game\RealHit.cpp:55; game\RealHit.cpp:225; game\RealHit.cpp:2007
+859540	8599B0	.text same function 859540->8599B0 size 2A	core\Signatures.h:101; game\RealHit.cpp:48
+859730	859BA0	.text local window no pdata	core\Signatures.h:97; game\RealHit.cpp:40
+8597C0	859C30	.text local window no pdata	core\Signatures.h:102; game\RealHit.cpp:49
+859830	859CA0	.text same function 859830->859CA0 size 26	game\RealHit.cpp:311
+859AA0	859F10	.text same function 859AA0->859F10 size 58	core\Signatures.h:96; game\RealHit.cpp:39
+859C60	85A0D0	.text same function 859C60->85A0D0 size 2E	core\Signatures.h:95; game\RealHit.cpp:38
+85A5D0	85AA40	.text same function 85A5D0->85AA40 size 59	core\Signatures.h:103; game\BlockHit.cpp:28; game\HitLog.cpp:43; game\RealHit.cpp:50
+85AB00	85AF70	.text same function 85AB00->85AF70 size 5A	game\Broken.h:23
+86EC80	86F0F0	.text same function 86EC80->86F0F0 size A3	game\FakeAttack.cpp:72; game\FakeAttack.cpp:73; game\FakeAttack.cpp:98; game\FakeAttack.h:35; game\RealHit.cpp:1508
+870570	8709E0	.text same function 870570->8709E0 size 18	game\FakeAttack.cpp:72
+870CE0	871150	.text same function 870CE0->871150 size D0	game\HitLog.cpp:57; game\HitLog.cpp:1280
+870FC8	871438	.text same function 870E8D->8712FD size 15F	game\HitLog.cpp:28; game\HitLog.cpp:31
+870FD2	871442	.text same function 870E8D->8712FD size 15F	game\RealHit.cpp:53
+871E00	872270	.text same function 871E00->872270 size D9	game\FakeAttack.cpp:22; game\FakeAttack.cpp:402; game\FakeAttack.h:12
+871EE0	872350	.text same function 871EE0->872350 size 51	game\FakeAttack.cpp:23; game\FakeAttack.h:13
+872120	872590	.text same function 872120->872590 size 108	game\FakeAttack.cpp:75; game\FakeAttack.cpp:78
+8726F0	872B60	.text local window in CHANGED function fn 8726F0-872988	game\CameraProbe.cpp:6556
+872EB0	873320	.text same function 872EB0->873320 size 49	game\RealHit.cpp:598; game\RealHit.cpp:604; game\RealHit.h:60
+873070	8734E0	.text same function 873070->8734E0 size 59	game\CameraProbe.cpp:6547; game\VrBow.h:24
+873209	873679	.text same function 8730C9->873539 size 2B3	core\Signatures.h:148; game\CameraProbe.cpp:6550; game\CameraProbe.cpp:6554
+873335	8737A5	.text same function 8730C9->873539 size 2B3	core\Signatures.h:149; game\CameraProbe.cpp:6558
+8733A0	873810	.text local window no pdata	game\FakeAttack.cpp:21; game\FakeAttack.h:11
+8750A0	875510	.text same function 8750A0->875510 size AB	core\Signatures.h:93; game\RealHit.cpp:32; game\RealHit.cpp:231
+87A600	87AA70	.text same function 87A600->87AA70 size 22F	game\FakeAttack.cpp:74
+87AAF0	87AF60	.text same function 87AAF0->87AF60 size F1	game\FakeAttack.cpp:69; game\FakeAttack.cpp:77; game\FakeAttack.h:27
+87C000	87C470	.text same function 87C000->87C470 size 2B	core\Signatures.h:111; game\BlockHit.h:91; game\RealHit.cpp:63
+87C610	87CA80	.text same function 87C610->87CA80 size C	game\FakeAttack.cpp:79; game\FakeAttack.cpp:81; game\FakeAttack.cpp:285
+87E020	87E490	.text same function 87E020->87E490 size 98	game\FakeAttack.cpp:39; game\FakeAttack.cpp:41
+8846B0	884B20	.text local window no pdata	game\EnemyDodge.cpp:36; game\HitLog.cpp:749
+8E2250	8E26C0	.text same function 8E2250->8E26C0 size 164	core\Signatures.h:150
+8E27A0	8E2C10	.text AMBIGUOUS window x2 (2 identical functions) -> resolved by callers/shift (twins.py), = 8E2C10 nearest of 8E2C10,8EDC90	core\Signatures.h:155; game\CameraProbe.cpp:5246; game\CameraProbe.cpp:5250
+8E7500	8E7970	.text same function 8E7500->8E7970 size 87	core\Signatures.h:86
+8E7630	8E7AA0	.text local window no pdata	core\Signatures.h:80; game\NativeDraw.h:67; game\NativeDraw.h:72
+8E8330	8E87A0	.text same function 8E8330->8E87A0 size BE	game\HitLog.cpp:100; game\HitLog.cpp:102
+8E9120	8E9590	.text same function 8E9120->8E9590 size 10D	core\Signatures.h:151; game\InfiniteArrows.h:32
+8FC4E5	8FC955	.text local window in CHANGED function fn 8FBBF0-8FCB89	game\CameraProbe.cpp:5247
+8FCD60	8FD1D0	.text same function 8FCD60->8FD1D0 size 81	core\Signatures.h:160; game\CameraProbe.cpp:5247
+900F4F	9013BF	.text same function 900E4B->9012BB size 1EA	core\Signatures.h:81; game\NativeDraw.h:72
+9011A0	901610	.text same function 9011A0->901610 size 76	core\Signatures.h:161
+901216	901686	.text same function 901216->901686 size 1B4	game\CameraProbe.cpp:5248; game\TorsoGadgets.h:100
+916C2F	9170AF	.text same function 916B8C->91700C size B7	core\Signatures.h:38; game\CameraProbe.cpp:396
+916C4C	9170CC	.text same function 916C43->9170C3 size 26	core\Signatures.h:37; game\CameraProbe.cpp:448
+93AE40	93B2C0	.text same function 93AE40->93B2C0 size AC	core\Signatures.h:59; game\CameraProbe.cpp:8265
+93AEF0	93B370	.text same function 93AEF0->93B370 size 5A	core\Signatures.h:60; game\CameraProbe.cpp:8278
+93BBF0	93C070	.text local window no pdata	core\Signatures.h:120; game\ArrowDeflect.cpp:57; game\ArrowDeflect.cpp:69; game\EnemyDodge.cpp:24
+93BBFC	93C07C	.text local window no pdata	game\ArrowDeflect.cpp:70
+93BC5B	93C0DB	.text local window no pdata	game\ArrowDeflect.cpp:71
+93F3C0	93F840	.text manual: comment only; nearest of 2 identical, at the region shift nearest of 93F840,93F940	game\CameraProbe.cpp:5302
+93F600	93FA80	.text same function 93F600->93FA80 size 23A	core\Signatures.h:77; game\RoomMove.cpp:19; game\RoomMove.h:7
+93F765	93FBE5	.text same function 93F600->93FA80 size 23A	core\Signatures.h:78; game\RoomMove.cpp:21
+99A110	99A600	.text local window no pdata	core\Signatures.h:163; game\CameraProbe.cpp:6205
+99AC6D	99B15D	.text same function 99ABF0->99B0E0 size 106	core\Signatures.h:49
+9E4510	9E4A00	.text local window no pdata	core\Signatures.h:91; game\GroundRay.cpp:30
+9F1B80	9F2070	.text AMBIGUOUS window x3 (2 identical functions) -> resolved by callers/shift (twins.py), = 9F2070 nearest of 9F2070,A453F0,A4C210	game\MoreEnemies.cpp:34; game\MoreEnemies.cpp:40; game\MoreEnemies.h:30
+9F1B96	9F2086	.text same function 9F1B86->9F2076 size 10A	core\Signatures.h:142; game\MoreEnemies.cpp:34; game\MoreEnemies.h:31; game\MoreEnemies.h:34
+9F1C14	9F2104	.text same function 9F1B86->9F2076 size 10A	game\MoreEnemies.cpp:43; game\MoreEnemies.cpp:195
+9F1C84	9F2174	.text same function 9F1B86->9F2076 size 10A	game\MoreEnemies.cpp:44; game\MoreEnemies.cpp:196
+9F1CB0	9F21A0	.text same function 9F1C90->9F2180 size 23	game\MoreEnemies.cpp:45; game\MoreEnemies.cpp:197
+9F1D4C	9F223C	.text same function 9F1CB3->9F21A3 size 9F	game\MoreEnemies.cpp:47; game\MoreEnemies.cpp:198
+9F3E47	9F4337	.text same function 9F3DAF->9F429F size D3	game\MoreEnemies.cpp:48; game\MoreEnemies.cpp:199
+9F3E78	9F4368	.text same function 9F3DAF->9F429F size D3	game\MoreEnemies.cpp:48; game\MoreEnemies.cpp:200; game\MoreEnemies.h:30
+9FA149	9FA639	.text same function 9F9EF3->9FA3E3 size 497	game\MoreEnemies.cpp:28
+9FA14F	9FA63F	.text same function 9F9EF3->9FA3E3 size 497	core\Signatures.h:139; game\MoreEnemies.h:25; game\MoreEnemies.h:26
+9FCFCC	9FD4BC	.text same function 9FCC9A->9FD18A size 585	game\MoreEnemies.cpp:19; game\MoreEnemies.h:22
+9FD017	9FD507	.text same function 9FCC9A->9FD18A size 585	game\MoreEnemies.cpp:24
+9FD021	9FD511	.text same function 9FCC9A->9FD18A size 585	core\Signatures.h:138; game\MoreEnemies.h:21; game\MoreEnemies.h:23
+9FE576	9FEA66	.text same function 9FE4A0->9FE990 size 20A	core\Signatures.h:143; game\MoreEnemies.cpp:49; game\MoreEnemies.cpp:201
+9FEEDA	9FF3CA	.text same function 9FEC30->9FF120 size 3F8	game\MoreEnemies.cpp:32
+9FEEE1	9FF3D1	.text same function 9FEC30->9FF120 size 3F8	core\Signatures.h:140; game\MoreEnemies.h:25; game\MoreEnemies.h:27
+A28A70	A28F60	.text local window no pdata	game\FakeAttack.cpp:723
+A32564	A32A54	.text same function A324D9->A329C9 size DE	core\Signatures.h:50
+A33174	A33664	.text same function A32F6B->A3345B size 23E	core\Signatures.h:39
+A33219	A33709	.text same function A331A9->A33699 size 89	core\Signatures.h:51
+A3332D	A3381D	.text same function A332D0->A337C0 size 85	core\Signatures.h:43
+A3333A	A3382A	.text same function A332D0->A337C0 size 85	core\Signatures.h:52
+A333A9	A33899	.text same function A33360->A33850 size 154	core\Signatures.h:44
+A3477F	A34C6F	.text same function A34707->A34BF7 size 188	core\Signatures.h:45
+A3478C	A34C7C	.text same function A34707->A34BF7 size 188	core\Signatures.h:53
+A34C8A	A3517A	.text same function A34B2F->A3501F size 174	core\Signatures.h:46
+A358FF	A35DEF	.text local window in CHANGED function fn A34CD7-A359E7	core\Signatures.h:47
+A38841	A38D31	.text same function A386B0->A38BA0 size 1DC	core\Signatures.h:36
+A38850	A38D40	.text same function A386B0->A38BA0 size 1DC	core\Signatures.h:54
+A3FADF	A3FFCF	.text same function A3FAC0->A3FFB0 size EF	game\MoreAttackers.cpp:95; game\MoreAttackers.cpp:104; game\MoreAttackers.cpp:545
+A7ABE0	A7B0D0	.text same function A7ABE0->A7B0D0 size 120	game\RealHit.cpp:597; game\RealHit.cpp:603; game\RealHit.h:59
+AB3C3E	AB412E	.text same function AB38A0->AB3D90 size 59C	core\Signatures.h:40; game\CameraProbe.cpp:9980
+AE7230	AE7720	.text local window in CHANGED function fn AE7230-AE73E7	game\MoreAttackers.h:61
+AE78E8	AE7DD8	.text same function AE78B8->AE7DA8 size 2E6	game\MoreAttackers.cpp:65; game\MoreAttackers.cpp:531
+AE7C34	AE8124	.text same function AE7B9E->AE808E size 16D	game\MoreAttackers.cpp:66; game\MoreAttackers.cpp:532
+AE8AC0	AE8FB0	.text same function AE8AC0->AE8FB0 size 16	core\Signatures.h:132; game\MoreAttackers.cpp:29; game\MoreAttackers.cpp:96; game\MoreAttackers.h:33
+AE8AFF	AE8FEF	.text same function AE8ADD->AE8FCD size 14E	game\MoreAttackers.cpp:95
+AE8B20	AE9010	.text same function AE8ADD->AE8FCD size 14E	game\MoreAttackers.cpp:74; game\MoreAttackers.cpp:83
+AE8B5C	AE904C	.text same function AE8ADD->AE8FCD size 14E	core\Signatures.h:133; game\MoreAttackers.h:35
+AE8B70	AE9060	.text same function AE8ADD->AE8FCD size 14E	game\MoreAttackers.cpp:84
+AE8B75	AE9065	.text same function AE8ADD->AE8FCD size 14E	game\MoreAttackers.cpp:84
+AE8B7A	AE906A	.text same function AE8ADD->AE8FCD size 14E	game\MoreAttackers.cpp:84
+AE8B7F	AE906F	.text same function AE8ADD->AE8FCD size 14E	game\MoreAttackers.cpp:74
+AE8C15	AE9105	.text same function AE8ADD->AE8FCD size 14E	game\MoreAttackers.cpp:111
+AE8D22	AE9212	.text same function AE8C2B->AE911B size 148	game\MoreAttackers.cpp:518; game\MoreAttackers.h:17
+AE8EA6	AE9396	.text same function AE8EA2->AE9392 size 13F	game\MoreAttackers.cpp:89; game\MoreAttackers.cpp:540; game\MoreAttackers.h:36
+AE8EBE	AE93AE	.text same function AE8EA2->AE9392 size 13F	game\MoreAttackers.cpp:126; game\MoreAttackers.cpp:127; game\MoreAttackers.cpp:554
+AE8FBE	AE94AE	.text same function AE8EA2->AE9392 size 13F	game\MoreAttackers.cpp:103; game\MoreAttackers.cpp:544
+AE906C	AE955C	.text manual: jump table 0xC before the byte table, as in the old build guess AE955C	game\MoreAttackers.cpp:87
+AE9078	AE9568	.text manual: byte table found by its 18 bytes, unique guess AE9568	game\MoreAttackers.h:34; game\MoreAttackers.h:39
+AE92E0	AE97D0	.text same function AE92E0->AE97D0 size 23	core\Signatures.h:127; game\MoreAttackers.cpp:57
+AE9326	AE9816	.text same function AE930A->AE97FA size 2E0	game\MoreAttackers.cpp:63; game\MoreAttackers.cpp:529
+AE9336	AE9826	.text same function AE930A->AE97FA size 2E0	game\MoreAttackers.cpp:64; game\MoreAttackers.cpp:530
+AE992B	AE9E1B	.text same function AE9923->AE9E13 size 67	game\MoreAttackers.cpp:519
+AE9932	AE9E22	.text same function AE9923->AE9E13 size 67	game\MoreAttackers.h:22
+AE9945	AE9E35	.text same function AE9923->AE9E13 size 67	game\MoreAttackers.cpp:519
+AE994C	AE9E3C	.text same function AE9923->AE9E13 size 67	core\Signatures.h:129; game\MoreAttackers.h:22
+AE99C6	AE9EB6	.text same function AE998A->AE9E7A size 40	game\MoreAttackers.cpp:42; game\MoreAttackers.h:28
+AE99C8	AE9EB8	.text same function AE998A->AE9E7A size 40	core\Signatures.h:130; game\MoreAttackers.h:30
+AE99CE	AE9EBE	.text same function AE99CA->AE9EBA size 55	game\MoreAttackers.cpp:133
+AE9DB0	AEA2A0	.text same function AE9DB0->AEA2A0 size 70	core\Signatures.h:134; game\MoreAttackers.cpp:115; game\MoreAttackers.h:51
+AE9DF7	AEA2E7	.text same function AE9DB0->AEA2A0 size 70	game\MoreAttackers.cpp:121; game\MoreAttackers.cpp:550
+AE9EF4	AEA3E4	.text same function AE9E20->AEA310 size 10C	game\MoreAttackers.cpp:114; game\MoreAttackers.cpp:124; game\MoreAttackers.cpp:553
+AEB5A0	AEBA90	.text same function AEB5A0->AEBA90 size 2B	game\MoreAttackers.h:133
+AEB7C7	AEBCB7	.text same function AEB6F0->AEBBE0 size DC	game\MoreAttackers.cpp:88; game\MoreAttackers.cpp:540
+AEB890	AEBD80	.text local window in CHANGED function fn AEB890-AEBD0C	game\MoreAttackers.cpp:30
+AEBB7A	AEC06A	.text local window in CHANGED function fn AEB890-AEBD0C	game\MoreAttackers.cpp:518; game\MoreAttackers.h:17
+AEBE10	AEC300	.text same function AEBE10->AEC300 size 20	game\MoreAttackers.cpp:111
+AEBE71	AEC361	.text same function AEBE5C->AEC34C size 198	game\MoreAttackers.cpp:114; game\MoreAttackers.cpp:122; game\MoreAttackers.cpp:551
+AEC366	AEC856	.text same function AEC34A->AEC83A size B9	game\MoreAttackers.cpp:114; game\MoreAttackers.cpp:123; game\MoreAttackers.cpp:552
+AEC53D	AECA2D	.text local window in CHANGED function fn AEC510-AECA57	game\MoreAttackers.h:49
+AF1AD0	AF1FC0	.text AMBIGUOUS window x3 (3 identical functions) -> resolved by callers/shift (twins.py), = AF1FC0 nearest of AF1FC0,AF2640,AF2EA0	game\MoreAttackers.cpp:52
+AF2B00	AF2FF0	.text same function AF2B00->AF2FF0 size 186	core\Signatures.h:126; game\MoreAttackers.cpp:45; game\MoreAttackers.h:48
+AF2BC4	AF30B4	.text same function AF2B00->AF2FF0 size 186	core\Signatures.h:136; game\MoreAttackers.cpp:131; game\MoreAttackers.cpp:557; game\MoreAttackers.h:60
+AF2CAB	AF319B	.text same function AF2C90->AF3180 size AA	game\MoreAttackers.cpp:125
+AF5B5A	AF604A	.text same function AF5876->AF5D66 size 7FC	game\MoreAttackers.cpp:147
+B09ED0	B0A3C0	.text same function B09ED0->B0A3C0 size 12	game\FakeAttack.cpp:64
+B0BCC0	B0C1B0	.text same function B0BCC0->B0C1B0 size 53	game\FakeAttack.cpp:25; game\FakeAttack.h:8
+B0BEF0	B0C3E0	.text same function B0BEF0->B0C3E0 size A9	game\EnemyDodge.cpp:22; game\EnemyDodge.h:8; game\HitLog.cpp:63; game\HitLog.cpp:71; game\RealHit.cpp:454; game\RealHit.cpp:458
+B0E8E0	B0EDD0	.text same function B0E8E0->B0EDD0 size D4	game\FakeAttack.cpp:54; game\FakeAttack.cpp:62; game\FakeAttack.h:23; game\RealHit.cpp:600
+B0EC93	B0F183	.text same function B0E9C4->B0EEB4 size 344	game\FakeAttack.cpp:67
+B114F0	B119E0	.text same function B114F0->B119E0 size 63	game\EnemyDodge.h:6
+B11AB0	B11FA0	.text same function B11AB0->B11FA0 size 3A	game\FakeAttack.cpp:20; game\FakeAttack.h:10
+B11B54	B12044	.text same function B11AEA->B11FDA size C5	game\FakeAttack.cpp:38
+B12140	B12630	.text same function B12140->B12630 size 68	game\FakeAttack.cpp:55; game\HitLog.cpp:94; game\HitLog.cpp:95; game\RealHit.cpp:598
+B148B0	B14DA0	.text same function B148B0->B14DA0 size BF	game\RealHit.cpp:452
+B14980	B14E70	.text same function B1496F->B14E5F size 109	game\WaveTrace.cpp:114
+B149BB	B14EAB	.text same function B1496F->B14E5F size 109	game\WaveTrace.cpp:123
+B14A03	B14EF3	.text same function B1496F->B14E5F size 109	game\EnemyDodge.cpp:114
+B14A21	B14F11	.text same function B1496F->B14E5F size 109	game\EnemyDodge.cpp:23
+B14A4A	B14F3A	.text same function B1496F->B14E5F size 109	game\EnemyDodge.cpp:114
+B14A52	B14F42	.text same function B1496F->B14E5F size 109	game\EnemyDodge.cpp:229
+B14AA0	B14F90	.text same function B14AA0->B14F90 size 42	game\HitLog.cpp:62; game\HitLog.cpp:69
+B15FB0	B164A0	.text same function B15FB0->B164A0 size 19D	game\CameraProbe.cpp:9960; game\FakeAttack.cpp:24; game\FakeAttack.cpp:80; game\FakeAttack.h:7; game\HitLog.cpp:75; game\HitLog.cpp:79
+B18120	B18610	.text same function B18120->B18610 size C12	game\FakeAttack.cpp:56; game\FakeAttack.cpp:63; game\FakeAttack.h:27
+B18489	B18979	.text same function B18120->B18610 size C12	game\FakeAttack.cpp:69
+B1DCB0	B1E1A0	.text same function B1DCB0->B1E1A0 size 67	game\EnemyDodge.cpp:92
+B1E980	B1EE70	.text same function B1E980->B1EE70 size 2C	game\FakeAttack.cpp:65; game\HitLog.cpp:74; game\HitLog.cpp:78; game\RealHit.cpp:484; game\RealHit.cpp:490; game\RealHit.h:56
+B1EBD8	B1F0C8	.text same function B1E9AC->B1EE9C size 5B2	game\FakeAttack.cpp:788; game\RealHit.cpp:565
+B1F130	B1F620	.text same function B1F130->B1F620 size 43	game\FakeAttack.cpp:681; game\HitLog.cpp:73; game\HitLog.cpp:77
+B20810	B20D00	.text same function B20810->B20D00 size 46	game\FakeAttack.cpp:19; game\FakeAttack.h:9
+B20A40	B20F30	.text same function B20A40->B20F30 size 265	game\EnemyDodge.h:5; game\HitLog.cpp:63; game\HitLog.cpp:70; game\RealHit.cpp:451
+B20A83	B20F73	.text same function B20A40->B20F30 size 265	game\EnemyDodge.cpp:90
+B20A96	B20F86	.text same function B20A40->B20F30 size 265	game\EnemyDodge.cpp:34
+B20CB0	B211A0	.text same function B20CB0->B211A0 size E7	game\EnemyDodge.cpp:20; game\RealHit.cpp:450; game\RealHit.cpp:457
+B20E00	B212F0	.text same function B20E00->B212F0 size 26	game\FakeAttack.cpp:55; game\HitLog.cpp:82; game\HitLog.cpp:85
+B20FE9	B214D9	.text same function B20F8B->B2147B size 3B8	game\FakeAttack.cpp:60
+B2108E	B2157E	.text same function B20F8B->B2147B size 3B8	game\FakeAttack.cpp:784
+B2238E	B2287E	.text local window in CHANGED function fn B220F6-B224E7	game\FakeAttack.cpp:111
+B24351	B24841	.text same function B242FE->B247EE size 1AB	game\EnemyDodge.cpp:92
+B24C90	B25180	.text same function B24C90->B25180 size 15	game\RealHit.cpp:487
+B2659F	B26A8F	.text local window in CHANGED function fn B25E03-B26C0E	game\EnemyDodge.cpp:230
+B2E090	B2E580	.text same function B2E090->B2E580 size D	core\Signatures.h:55; game\CameraProbe.cpp:7458; game\CameraProbe.cpp:7463
+B2E1BC	B2E6AC	.text same function B2E09D->B2E58D size 13B	core\Signatures.h:57; game\CameraProbe.cpp:4; game\CameraProbe.cpp:95; game\CameraProbe.cpp:436; game\CameraProbe.cpp:441; game\CameraProbe.cpp:444
+B2E309	B2E7F9	.text same function B2E1F3->B2E6E3 size 12F	core\Signatures.h:58; game\CameraProbe.cpp:437; game\CameraProbe.cpp:441; platform\CallSiteState.h:11
+B3DFC0	B3E4B0	.text local window no pdata	core\Signatures.h:71; game\AnimalKind.h:48
+B4E880	B4ED70	.text same function B4E880->B4ED70 size 408	game\FakeAttack.cpp:76
+B60AE0	B60FD0	.text local window no pdata	core\Signatures.h:73
+B7DFA0	B7E490	.text same function B7DFA0->B7E490 size 15	core\Signatures.h:74; game\AnimalKind.h:24
+BA9640	BA9B30	.text same function BA9640->BA9B30 size 3E	core\Signatures.h:124
+BA9780	BA9C70	.text same function BA9780->BA9C70 size 34	core\Signatures.h:123; game\CameraProbe.cpp:5292; game\CameraProbe.cpp:5298
+BAAC80	BAB170	.text manual: vtable slot +0x120 of CAmmo/CBullet nearest of BAB170,BB09E0	game\ArrowDeflect.cpp:58
+BAAC90	BAB180	.text manual: in BAAC80 -> BAB170 (vtable slot +0x120) nearest of BAB180,BB09F0	core\Signatures.h:121; game\ArrowDeflect.cpp:72
+BAACAF	BAB19F	.text manual: in BAAC80 -> BAB170 (vtable slot +0x120) nearest of BAB19F,BB0A0F,C0F12F	game\ArrowDeflect.cpp:83
+BAB410	BAB900	.text same function BAB410->BAB900 size 60	game\ArrowDeflect.cpp:48; game\ArrowDeflect.cpp:49
+BAC130	BAC620	.text local window no pdata	game\CameraProbe.cpp:6638
+BAC4C0	BAC9B0	.text same function BAC4C0->BAC9B0 size 40	core\Signatures.h:122; game\ArrowDeflect.cpp:56
+BAC4E3	BAC9D3	.text same function BAC4C0->BAC9B0 size 40	game\ArrowDeflect.cpp:65
+BAC4F9	BAC9E9	.text same function BAC4C0->BAC9B0 size 40	core\Signatures.h:116; game\ArrowDeflect.cpp:66
+BAC508	BAC9F8	.text same function BAC500->BAC9F0 size A3	core\Signatures.h:117; game\ArrowDeflect.cpp:82
+BAC534	BACA24	.text same function BAC500->BAC9F0 size A3	core\Signatures.h:118; game\ArrowDeflect.cpp:67
+BAC7F1	BACCE1	.text same function BAC7F1->BACCE1 size F0	core\Signatures.h:119; game\ArrowDeflect.cpp:68
+BAD010	BAD500	.text same function BAD010->BAD500 size 3F	core\Signatures.h:125
+BB0870	BB0D60	.text same function BB0870->BB0D60 size 183	game\ArrowDeflect.cpp:50; game\ArrowDeflect.cpp:52
+BB0BE0	BB10D0	.text same function BB0BE0->BB10D0 size 53	game\ArrowDeflect.cpp:51
+BF6540	BF6A30	.text local window no pdata	game\CameraProbe.cpp:5245
+CC3520	CC3A10	.text same function CC3520->CC3A10 size 28	game\EnemyScan.cpp:46
+CC3620	CC3B10	.text same function CC3620->CC3B10 size 43	game\EnemyScan.cpp:46
+CC3850	CC3D40	.text same function CC3850->CC3D40 size 52	game\EnemyScan.cpp:46
+CC70D6	CC75C6	.text local window in CHANGED function fn CC6ED0-CC715E	core\Signatures.h:135; game\MoreAttackers.cpp:130; game\MoreAttackers.cpp:556; game\MoreAttackers.h:56
+CD0DB2	CD12A2	.text same function CD0DA0->CD1290 size 3D	game\MoreAttackers.cpp:125
+CD3120	CD3610	.text same function CD3120->CD3610 size 124	game\MoreAttackers.h:60
+CE7BA9	CE8099	.text AMBIGUOUS window x11 (11 identical functions) -> resolved by callers/shift (twins.py), = CE8099 nearest of CE8099,CE8129,CE5BF9,CEC3D9	game\MoreAttackers.cpp:546
+CE7BAE	CE809E	.text AMBIGUOUS window x11 (11 identical functions) -> resolved by callers/shift (twins.py), = CE809E nearest of CE809E,CE812E,CE5BFE,CEC3DE	core\Signatures.h:137; game\MoreAttackers.cpp:108
+CE7BC4	CE80B4	.text AMBIGUOUS window x11 (11 identical functions) -> resolved by callers/shift (twins.py), = CE80B4 nearest of CE80B4,CE8144,CE5C14,CEC3F4	game\MoreAttackers.cpp:547
+CE7BC9	CE80B9	.text AMBIGUOUS window x11 (11 identical functions) -> resolved by callers/shift (twins.py), = CE80B9 nearest of CE80B9,CE8149,CE5C19,CEC3F9	game\MoreAttackers.cpp:108
+CEA770	CEAC60	.text AMBIGUOUS window x43 (43 identical functions) -> resolved by callers/shift (twins.py), = CEAC60 nearest of CEAC60,CE9700,CE9110,CE8EF0	core\Signatures.h:85
+CF5711	CF5C01	.text AMBIGUOUS window x26 (26 identical functions) -> resolved by callers/shift (twins.py), = CF5C01 nearest of CF5C01,CF5C51,CF5CB1,CF5B21	game\MoreAttackers.cpp:533
+CF5716	CF5C06	.text AMBIGUOUS window x26 (26 identical functions) -> resolved by callers/shift (twins.py), = CF5C06 nearest of CF5C06,CF5C56,CF5CB6,CF5B26	game\MoreAttackers.cpp:71
+CF5729	CF5C19	.text AMBIGUOUS window x26 (26 identical functions) -> resolved by callers/shift (twins.py), = CF5C19 nearest of CF5C19,CF5C69,CF5CC9,CF5B39	game\MoreAttackers.cpp:534
+CF572E	CF5C1E	.text AMBIGUOUS window x26 (26 identical functions) -> resolved by callers/shift (twins.py), = CF5C1E nearest of CF5C1E,CF5C6E,CF5CCE,CF5B3E	game\MoreAttackers.cpp:71
+EDEEF0	EF1D90	.text same function EDEEF0->EF1D90 size 22	core\Signatures.h:56; game\CameraProbe.cpp:2; game\CameraProbe.cpp:94; game\CameraProbe.h:38
+F12BF0	F25A90	.text local window no pdata	core\Signatures.h:171; game\AudioProbe.cpp:21
+F12C10	F25AB0	.text same function F12C10->F25AB0 size 173	core\Signatures.h:172; game\AudioProbe.cpp:24
+FFFFFF	1012E9F	.text same function FFFC50->1012AF0 size 5B8	game\EnemyDodge.cpp:59; game\WaveTrace.cpp:124; game\WaveTrace.cpp:145
+1000000	1012EA0	.text same function FFFC50->1012AF0 size 5B8	game\EnemyDodge.cpp:59
+10EA000	10FC000	.rdata data ref 1 of 1 references agree	game\HitLog.cpp:790
+1122150	11340F0	.rdata data ref 24 of 24 references agree	core\Signatures.h:82; game\NativeDraw.h:70
+112DBC0	113FB70	.rdata data ref 2 of 2 references agree	core\Signatures.h:63; game\AnimalKind.h:8; game\AnimalKind.h:29; game\EnemyScan.cpp:49; game\FakeAttack.cpp:131; game\GroundRay.cpp:117
+112EBE8	1140B98	.rdata data ref 2 of 2 references agree	core\Signatures.h:162; game\TorsoGadgets.h:99
+1143850	1155820	.rdata data ref 1 of 1 references agree	core\Signatures.h:34
+11728D0	11849C0	.rdata data ref 1 of 1 references agree	core\Signatures.h:64; game\AnimalKind.h:30; game\EnemyScan.cpp:49; game\GroundRay.cpp:119
+11F3B70	1205B90	.rdata data ref 4 of 4 references agree	game\HitLog.cpp:54
+11F6C90	1208CB0	.rdata data ref 2 of 2 references agree	core\Signatures.h:79; game\BlockHit.cpp:35; game\CameraProbe.cpp:1611; game\GroundRay.cpp:104; game\RealHit.cpp:99
+1202ED0	1214EF0	.rdata data ref 1 of 1 references agree	core\Signatures.h:61; game\AnimalKind.h:32; game\CameraProbe.cpp:404; game\CameraProbe.cpp:407; game\EnemyScan.cpp:49; game\FakeAttack.cpp:130
+12132F8	12255A8	.rdata data ref 1 of 1 references agree	core\Signatures.h:145
+1222208	1234358	.rdata data ref 1 of 1 references agree	game\MoreAttackers.h:58
+1222710	1234860	.rdata data ref 1 of 1 references agree	game\MoreAttackers.h:135
+1222740	1234890	.rdata data ref 1 of 1 references agree	game\MoreAttackers.h:136
+1222760	12348B0	.rdata data ref 1 of 1 references agree	core\Signatures.h:128; game\MoreAttackers.h:18
+12228C0	1234A10	.rdata data ref 1 of 1 references agree	game\MoreAttackers.h:24
+125E700	1270860	.rdata data ref 4 of 4 references agree	core\Signatures.h:62; game\AnimalKind.h:11; game\AnimalKind.h:31; game\CameraProbe.cpp:423; game\GroundRay.cpp:118; game\GroundRay.cpp:120
+12624B8	1274618	.rdata data ref 2 of 2 references agree	core\Signatures.h:113; game\ArrowDeflect.cpp:48; game\CameraProbe.cpp:5330
+1262748	12748A8	.rdata data ref 2 of 2 references agree	game\ArrowDeflect.cpp:48
+1262760	12748C0	.rdata data ref 1 of 1 references agree	core\Signatures.h:114; game\ArrowDeflect.cpp:49; game\CameraProbe.cpp:5330
+1262A10	1274B70	.rdata data ref 1 of 1 references agree	game\ArrowDeflect.cpp:49
+1262DF8	1274F98	.rdata data ref 2 of 2 references agree	game\ArrowDeflect.cpp:50; game\CameraProbe.cpp:5330
+1263098	1275238	.rdata data ref 2 of 2 references agree	game\ArrowDeflect.cpp:50
+12630B0	1275250	.rdata data ref 1 of 1 references agree	core\Signatures.h:115; game\ArrowDeflect.cpp:51; game\CameraProbe.cpp:5331
+1263350	12754F0	.rdata data ref 1 of 1 references agree	game\ArrowDeflect.cpp:51
+128A348	129C5E8	.rdata data ref 2 of 2 references agree	core\Signatures.h:76
+128C3C8	129E6A8	.rdata data ref 1 of 1 references agree	game\ArrowDeflect.cpp:52; game\CameraProbe.cpp:5331
+128C668	129E948	.rdata data ref 1 of 1 references agree	game\ArrowDeflect.cpp:52
+1295C88	12A82A8	.rdata data ref 2 of 2 references agree	core\Signatures.h:65; game\EnemyScan.cpp:49; game\GroundRay.cpp:119
+1295D48	12A8368	.rdata data ref 1 of 1 references agree	core\Signatures.h:66; game\EnemyScan.cpp:49; game\GroundRay.cpp:120
+1295E08	12A8428	.rdata data ref 1 of 1 references agree	core\Signatures.h:67; game\EnemyScan.cpp:49; game\GroundRay.cpp:120
+1489DF4	149EDF4	.data data ref 29 of 29 references agree	core\Signatures.h:83; game\ArrowDeflect.cpp:24; game\EnemyDodge.cpp:25; game\FakeAttack.cpp:26; game\MoreEnemies.h:18; game\MoreEnemies.h:29
+1489E00	149EE00	.data manual: time scale: +0xC from the clock 1489DF4 -> 149EDF4 (29 of 29 refs) guess 149EE00	game\SlowMotion.h:9; game\SlowMotion.h:19
+1498844	14AD844	.data data ref 11 of 11 references agree	core\Signatures.h:167; game\ShadowDistance.h:17
+1498848	14AD848	.data manual: +4 from ShadowDistance 1498844 -> 14AD844 (11 of 11 refs); signature agrees 1 of 1 references agree	core\Signatures.h:168
+17F6620	180B690	.data data ref 1 of 1 references agree	game\TorsoGadgets.h:101
+1808140	181D1B0	.data manual: most-attacks records found by their 24 values, unique guess 181D1B0	game\MoreAttackers.h:58; game\MoreAttackers.h:64
+1808C60	181DCD0	.data data ref 1 of 1 references agree	game\MoreAttackers.h:59; game\MoreAttackers.h:65
+18090C8	181E138	.data data ref 1 of 1 references agree	game\MoreAttackers.h:135
+18090D8	181E148	.data data ref 1 of 1 references agree	game\MoreAttackers.cpp:113
+180CE10	1821E80	.data data ref 1 of 1 references agree	core\Signatures.h:70; game\AnimalKind.h:10; game\AnimalKind.h:23; game\AnimalKind.h:48; game\RealHit.cpp:1889
+1CE05A0	1CF52B0	.data data ref 38 of 38 references agree	core\Signatures.h:152; game\CameraProbe.cpp:5231; game\CameraProbe.cpp:5531
+1CE2D44	1CF7A54	.data data ref 3 of 3 references agree	core\Signatures.h:158; game\CameraProbe.cpp:5245; game\CameraProbe.cpp:5260
+1CE5034	1CF9D44	.data data ref 3 of 3 references agree	core\Signatures.h:159; game\CameraProbe.cpp:5245; game\CameraProbe.cpp:5260
+1D718E8	1D865F8	.data data ref 11 of 11 references agree	core\Signatures.h:157; game\CameraProbe.cpp:5246; game\CameraProbe.cpp:5256; game\CameraProbe.cpp:5259
+1EDBCC0	1EF09D0	.data data ref 59 of 59 references agree	core\Signatures.h:33; game\CameraProbe.cpp:395; game\CameraProbe.cpp:403
+1EDDAB8	1EF27C8	.data data ref 51 of 51 references agree	core\Signatures.h:112; game\ArrowDeflect.cpp:23
+1EDDCC0	1EF29D0	.data data ref 58 of 58 references agree	core\Signatures.h:90; game\GroundRay.cpp:27
+33B4948	33C9648	.data data ref 4 of 4 references agree	core\Signatures.h:141; game\MoreEnemies.h:28
+347AAF8	348F7F8	.data data ref 6 of 6 references agree	core\Signatures.h:164; game\CameraProbe.cpp:6208
+34836C0	34983C0	.data data ref 50 of 50 references agree	game\StandoffProbe.h:7; game\StandoffWatch.h:11
+34C6F20	34DBC30	.data data ref 66 of 66 references agree	core\Signatures.h:131; game\MoreAttackers.cpp:134; game\StandoffWatch.h:19
+34DA090	34EEDA0	.data data ref 11 of 11 references agree	core\Signatures.h:144

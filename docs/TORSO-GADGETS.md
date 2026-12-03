@@ -32,7 +32,7 @@ yet. Numbers are starting points for the headset.
   grip away from the sword is plain RB, so the player can already open it. The game's
   selected-tool slot is not found in memory.
 - **The counts** are craft items (RE-NOTES.md "Arrows, darts and bombs in the inventory"):
-  Jin's count of kind *k* is at bank `+8 + k*4` of the inventory at `+0x1CE05A0`, in one of
+  Jin's count of kind *k* is at bank `+8 + k*4` of the inventory at `+0x1CF52B0`, in one of
   three banks (`+0xC50`, `+0x2F40`, `+0x4AE0`); which one is Jin's depends on flags that are
   not read yet. `infinite_arrows.txt` with "all" keeps them from going down.
 - **What Jin carries** is the list of things at `[Jin + 0x9C8] + 0x40` (`FindThing`): the
@@ -137,7 +137,7 @@ order:
 **The aim.** The game aims its throw itself, at the view's middle or a nearby enemy. In VR
 the view is the head, so a throw toward where the player looks goes the right way. The log
 gives the hand's line against the view to see how far apart they are. Later, as for the
-arrows, the launch (`+0xBA9640` and the ammo's launch, RE-NOTES.md "Arrows in flight") can be
+arrows, the launch (`+0xBA9B30` and the ammo's launch, RE-NOTES.md "Arrows in flight") can be
 given the hand's line and speed.
 
 **Cooldowns and counts.** The game's own: a throw it refuses does nothing, and the press is
@@ -258,7 +258,7 @@ Found statically (RE-NOTES.md "The ghost tools"); not seen in the game yet.
   throw the mod writes the choice, waits until `+0x6D4` reads the same (a frame or two),
   then presses RB; after 150 ms it presses anyway and says so. The game's HUD shows the
   change, as with its own keys. The choice stays after the throw, as if picked on the wheel.
-- **The aim.** Every ammo's launch ends in `+0xBA9780`, where its velocity is already set.
+- **The aim.** Every ammo's launch ends in `+0xBA9C70`, where its velocity is already set.
   Within 1.5 s of a throw's RB, the first ammo launched within 4 m of Jin is turned along the
   hand's line at the let-go (the room's heading as the arms use it), at the game's own
   speed, and its arrival is set to 0 so the game does not steer it back to its target (as
