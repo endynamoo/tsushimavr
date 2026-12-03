@@ -2461,6 +2461,32 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw);
 
+// Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
+// horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
+// with his hips (joint 3). `world` is his root, `joints` joints 0 to 10 as posed.
+void MeasureReins(const float world[16], const float* joints, const float grips[2][3],
+                  const bool valid[2]) {
+    reins::Pose pose;
+    pose.known = true;
+    pose.riding = HeroRiding() == 1;
+    const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
+    const float jin = std::atan2(world[1], world[0]);
+    const float horse = horseTick != 0 && GetTickCount64() - horseTick <= 200
+                            ? g_horseHeading.load(std::memory_order_relaxed)
+                            : jin;
+    const float turn = std::isfinite(horse) && std::isfinite(jin)
+                           ? cameramath::WrapRadians(jin - horse)
+                           : 0.0f;
+    reins::ToHorse(joints + 3 * 16 + 12, turn, pose.hips);
+    for (int side = 0; side < 2; ++side) {
+        pose.valid[side] = valid[side];
+        if (valid[side]) {
+            reins::ToHorse(grips[side], turn, pose.hand[side]);
+        }
+    }
+    xr::SetReinPose(pose);
+}
+
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame, float scabbard[16],
@@ -2561,6 +2587,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         MeasureBowReach(world, wrists, frame.valid, eye, draw);  // vr_bow.txt, the grips
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye,
                        draw);  // torso_gadgets.txt
+        MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
     }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] &&

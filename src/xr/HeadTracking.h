@@ -4,6 +4,7 @@
 
 #include "game/BowGrips.h"
 #include "game/CameraMath.h"
+#include "game/Reins.h"
 #include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
 #include "xr/RideSteer.h"
@@ -115,6 +116,10 @@ void SetRide(bool riding, float speed);
 // stick alone (RideSteer.h); NAN when not riding. It counts for 0.2 s. `byStick` false
 // steers by the view, as the game does (horse_gaze_steer.txt).
 void SetRideSteer(float horse, float view, bool byStick);
+
+// Where the hands are on the horse, from the pose, for the reins (reins.txt, Reins.h). It
+// counts for 0.3 s.
+void SetReinPose(const reins::Pose& pose);
 
 // How the left stick holds and turns the horse's heading (ride_steer.txt, RideSteer.h).
 void SetSteerTuning(const SteerTuning& tuning);
