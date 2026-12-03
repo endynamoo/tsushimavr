@@ -66,9 +66,43 @@ constexpr Code kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0
 // The 7th argument is 64 bits: an ability key the plan must hold, or -1 for none. The game
 // writes it as a qword and compares all 64 bits with -1 (+0xB0EC93); passed as an int, its top
 // half is stack garbage and every plan is refused (bout 62: nobody could attack).
+// The outcome of an attack at a target (only from describe, +0xB18489): +0x87AAF0(weapon, desc,
+// partner info, row*, spec, x, outcome**) makes the pooled outcome object (+0x28 the outcome,
+// +0x60 "soft" byte = outcome is 3, 4, 7 or 8, +0x258 its build state) by the weapon's mode
+// (+0x6E8: -1 the script's event 100, 0 native +0x870570 whose candidates come from +0x86EC80,
+// 1 a special). +0x86EC80 gives Blocked (9, then 1 Break) when the defender's animation has the
+// tag (type 0x10) 0x25BD552CE3D14B now (+0x589170) and +0x87A600(weapon, key, defender) == 0;
+// +0x872120(weapon, key, outcome) says whether the ability has an animation for an outcome.
+// Describe then asks the target's table (+0x1720, +0xB4E880) for his half of that outcome.
+constexpr Code kOutcome{0x87AAF0, {0x40, 0x55, 0x56, 0x57, 0x41, 0x55, 0x41, 0x57, 0x48, 0x8B, 0xEC, 0x48}};
+constexpr Code kSupports{0x872120, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+// +0x87C610(weapon, outcome): weapon +0x678 = outcome (ref counted), as SetMoveState state 0
+// does with the move's params +0x980; the incoming ring entries copy it (+0xB15FB0).
+constexpr Code kWeaponOutcome{0x87C610, {0x48, 0x8B, 0xC4, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00}};
+using OutcomeFn = void (*)(uintptr_t weapon, void* desc, void* partner, const uint64_t* row,
+                           uintptr_t spec, uintptr_t x, uintptr_t* out);
+using SupportsFn = bool (*)(uintptr_t weapon, uint64_t key, int outcome);
+using WeaponOutcomeFn = void (*)(uintptr_t weapon, uintptr_t outcome);
+constexpr int kBlocked = 9;
+constexpr int kReversed = 10;
+std::atomic<bool> g_guardOn{false};
+safetyhook::InlineHook g_outcomeHook;
+int g_natural = -99;      // the last outcome the game chose in our evaluation
+int g_final = -99;        // and what it was after us
+bool g_forced = false;
+uintptr_t g_lentOutcome = 0;  // an outcome object we put on the katana
+uintptr_t g_heldOutcome = 0;  // a Blocked/Reversed outcome of our evaluation, one reference ours
+// +0x7E00F0(object): frees a ref-counted object whose count (+8) reached 0 (its vtable +0x10).
+constexpr Code kRelease{0x7E00F0, {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x01, 0xBA, 0x01, 0x00, 0x00}};
+using ReleaseFn = void (*)(uintptr_t object);
+// +0x589170(person, 0x10, key): his animation has this tag now. +0x86EC80 blocks only with
+// 0x25BD552CE3D14B (logged only: is the foe in a guard window, as the game sees it).
+constexpr Code kHasTag{0x589170, {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48}};
+constexpr uint64_t kGuardWindowTag = 0x25BD552CE3D14Bull;
+using HasTagFn = bool (*)(uintptr_t person, int type, uint64_t key);
+bool g_hasTagOk = false;
 using EvaluateFn = bool (*)(uintptr_t comp, uintptr_t gadget, int reason, const void* keys,
                             uint8_t flag, void* spec, int64_t mustHold, void* plan);
-using DescribeFn = uint64_t (*)(uintptr_t comp, void* desc, void* out12, void* out32, uint8_t* params);
 using FreePlanFn = void (*)(void* rows);
 using PairStateFn = void (*)(uintptr_t comp, int state, const void* info);
 // The reasons tried, in order. Bouts 60-61 (live read): the katana's current ability takes the
@@ -135,8 +169,140 @@ bool ReadValue(uintptr_t address, T* out) {
     }
 }
 
-uint64_t OnDescribe(uintptr_t comp, void* desc, void* out12, void* out32, uint8_t* params) {
-    const uint64_t result = g_describeHook.call<uint64_t>(comp, desc, out12, out32, params);
+const char* OutcomeName(int outcome) {
+    static const char* const kNames[] = {"Damage", "Break", "Kill", "Stun", "NoReaction",
+                                         "Deflected", "Bound", "Miss", "PerfectMiss", "Blocked",
+                                         "Reversed", "PerfectReversed", "Punished"};
+    return outcome >= 0 && outcome <= 12 ? kNames[outcome] : "none";
+}
+
+// The game's choice of how the target meets the attack (see kOutcome). In our own evaluation
+// with fake_guard.txt, a Damage, Stun or Miss becomes Blocked when the ability can be blocked.
+void OnOutcome(uintptr_t weapon, void* desc, void* partner, const uint64_t* row, uintptr_t spec,
+               uintptr_t x, uintptr_t* out) {
+    g_outcomeHook.call<void>(weapon, desc, partner, row, spec, x, out);
+    if (!t_describing || !out) {
+        return;
+    }
+    uintptr_t object = 0, target = 0;
+    int outcome = -99, mode = -99, specKind = -9;
+    uint64_t key = 0;
+    ReadValue(reinterpret_cast<uintptr_t>(out), &object);
+    ReadValue(object + 0x28, &outcome);
+    ReadValue(weapon + 0x6E8, &mode);
+    ReadValue(reinterpret_cast<uintptr_t>(row), &key);
+    ReadValue(spec + 0x30, &specKind);
+    if (specKind == 0 || specKind == 1 || specKind == 7) {
+        ReadValue(spec + 0x38, &target);
+    }
+    if (!t_ours) {
+        // Jin's real evaluations (plan_probe.txt): what a real X gets.
+        static int logged = 0;
+        if (g_probeOn.load(std::memory_order_relaxed) && logged < 40) {
+            ++logged;
+            Log("outcome: JIN's real move %016llX (weapon mode %d) at %llX: the game chose %d %s",
+                static_cast<unsigned long long>(key), mode, static_cast<unsigned long long>(target),
+                outcome, OutcomeName(outcome));
+        }
+        return;
+    }
+    g_natural = outcome;
+    g_final = outcome;
+    g_forced = false;
+    int window = -1, moveState = -99;  // -1 unknown
+    uintptr_t targetComp = 0;
+    if (target && g_hasTagOk) {
+        __try {
+            window = reinterpret_cast<HasTagFn>(g_base + kHasTag.offset)(target, 0x10, kGuardWindowTag) ? 1 : 0;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            window = -1;
+        }
+    }
+    if (ReadValue(target + kComp, &targetComp)) {
+        ReadValue(targetComp + 0x500, &moveState);
+    }
+    const bool soft = outcome == 0 || outcome == 3 || outcome == 7;
+    bool supported = false;
+    if (g_guardOn.load(std::memory_order_relaxed) && object && soft && key) {
+        __try {
+            supported = reinterpret_cast<SupportsFn>(g_base + kSupports.offset)(weapon, key, kBlocked);
+            if (supported) {
+                *reinterpret_cast<int32_t*>(object + 0x28) = kBlocked;
+                *reinterpret_cast<uint8_t*>(object + 0x60) = 0;  // 9 is not a "soft" outcome
+                g_final = kBlocked;
+                g_forced = true;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            Log("fake attack: guard: making the outcome Blocked FAILED");
+        }
+    }
+    static int logged = 0;
+    if (logged < 80) {
+        ++logged;
+        Log("fake attack: guard: the game chose %d %s for %016llX at %llX (weapon mode %d, his guard "
+            "window %s, his move state %d)%s",
+            outcome, OutcomeName(outcome), static_cast<unsigned long long>(key),
+            static_cast<unsigned long long>(target), mode,
+            window == 1 ? "OPEN" : window == 0 ? "closed" : "unknown", moveState,
+            g_forced ? "; made it 9 Blocked"
+            : !g_guardOn.load(std::memory_order_relaxed) ? "; left (fake_guard.txt off)"
+            : !soft ? "; kept"
+            : "; NOT blockable (no Blocked animation for this ability)");
+    }
+}
+
+// One reference of ours to an outcome object: taken, or given back (freed at 0 as the game does).
+void Release(uintptr_t object) {
+    if (!object) {
+        return;
+    }
+    __try {
+        int32_t* count = reinterpret_cast<int32_t*>(object + 8);
+        if (--*count == 0) {
+            reinterpret_cast<ReleaseFn>(g_base + kRelease.offset)(object);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log("fake attack: guard: releasing an outcome FAILED");
+    }
+}
+
+void Hold(uintptr_t object) {
+    if (object == g_heldOutcome) {
+        return;
+    }
+    Release(g_heldOutcome);
+    g_heldOutcome = 0;
+    __try {
+        ++*reinterpret_cast<int32_t*>(object + 8);
+        g_heldOutcome = object;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+// Puts `outcome` (or none) on the katana as the game's own move start does (+0x87C610).
+void LendOutcome(uintptr_t katana, uintptr_t outcome) {
+    __try {
+        reinterpret_cast<WeaponOutcomeFn>(g_base + kWeaponOutcome.offset)(katana, outcome);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log("fake attack: guard: putting the outcome on the katana FAILED");
+    }
+}
+
+uint64_t OnDescribe(uintptr_t comp, void* desc, void* out12, void* out32, uint8_t* params,
+                    uint64_t sixth, uint64_t seventh) {
+    const uint64_t result =
+        g_describeHook.call<uint64_t>(comp, desc, out12, out32, params, sixth, seventh);
+    if (t_describing && t_ours && params && g_guardOn.load(std::memory_order_relaxed)) {
+        // The move's outcome (params +0x980): a Blocked or Reversed one is kept (a reference of
+        // ours) while the plan still holds it; Begin puts it on the katana after the evaluation,
+        // so the foes' ring entries carry it as a real X's do.
+        uintptr_t object = 0;
+        int outcome = -99;
+        if (ReadValue(reinterpret_cast<uintptr_t>(params) + 0x980, &object) && object &&
+            ReadValue(object + 0x28, &outcome) && (outcome == kBlocked || outcome == kReversed)) {
+            Hold(object);
+        }
+    }
     if (t_describing && params) {
         ++g_described;
         uintptr_t set = 0;
@@ -375,6 +541,8 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     *due = Now() + 1;  // so it describes the move (and the impact always comes after)
     g_described = 0;
     g_partnerFound = false;
+    g_natural = g_final = -99;
+    g_forced = false;
     bool ok = false;
     t_describing = true;
     t_ours = true;
@@ -401,10 +569,11 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
         ReadValue(comp + 0x1CB8, &busy1);
         ReadValue(comp + 0x1CC0, &busy2);
         Log("fake attack: pair: plan of %016llX (reason %d, %s) at %llX: %s, %d rows, %d describe(s), "
-            "partner half %s (katana flags %02X, Jin busy %llX %llX)",
+            "outcome %d %s (the game's %d%s), partner half %s (katana flags %02X, Jin busy %llX %llX)",
             static_cast<unsigned long long>(key), attempt.reason, attempt.withKey ? "with the key" : "any",
             static_cast<unsigned long long>(foe),
-            ok ? "YES" : "refused", rows, g_described, g_partnerFound ? "found" : "none", flags,
+            ok ? "YES" : "refused", rows, g_described, g_final, OutcomeName(g_final), g_natural,
+            g_forced ? ", forced" : "", g_partnerFound ? "found" : "none", flags,
             static_cast<unsigned long long>(busy1), static_cast<unsigned long long>(busy2));
     }
     uint8_t* found = nullptr;
@@ -798,6 +967,13 @@ void End() {
     }
     g_foeCount = 0;
     ReturnSpec();
+    // The outcome we put on the katana: taken off again, unless a real move replaced it.
+    const uintptr_t katana = g_katana.load();
+    uintptr_t now = 0;
+    if (g_lentOutcome && katana && ReadValue(katana + 0x678, &now) && now == g_lentOutcome) {
+        LendOutcome(katana, 0);
+    }
+    g_lentOutcome = 0;
 }
 
 }  // namespace
@@ -827,7 +1003,8 @@ void Install(uintptr_t base, bool wanted) {
                                                 reinterpret_cast<void*>(&OnMatch));
         g_targetHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kTargetOk.offset),
                                                  reinterpret_cast<void*>(&OnTargetOk));
-        const Code* pairCodes[] = {&kEvaluate, &kDescribe, &kFreePlan, &kPairState};
+        const Code* pairCodes[] = {&kEvaluate, &kDescribe, &kFreePlan, &kPairState, &kOutcome,
+                                   &kSupports, &kWeaponOutcome, &kRelease};
         bool pairs = true;
         for (const Code* c : pairCodes) {
             if (!Matches(*c)) {
@@ -841,8 +1018,11 @@ void Install(uintptr_t base, bool wanted) {
                                                        reinterpret_cast<void*>(&OnDescribe));
             g_evaluateHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kEvaluate.offset),
                                                        reinterpret_cast<void*>(&OnEvaluate));
+            g_outcomeHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kOutcome.offset),
+                                                      reinterpret_cast<void*>(&OnOutcome));
         }
-        g_pairReady = pairs && g_describeHook;
+        g_pairReady = pairs && g_describeHook && g_outcomeHook;
+        g_hasTagOk = Matches(kHasTag);
     }
     g_ready = all && g_impactHook && g_soonestHook && g_idHook && g_matchHook && g_targetHook;
     Log("fake attack: %s; paired reactions %s", g_ready ? "ready (fake_attack.txt turns it on)" : "NOT ready",
@@ -858,6 +1038,7 @@ void Remove() {
     g_targetHook = {};
     g_describeHook = {};
     g_evaluateHook = {};
+    g_outcomeHook = {};
 }
 
 void SetOn(bool on) {
@@ -871,6 +1052,13 @@ void SetProbe(bool on) {
     if (g_probeOn.exchange(on) != on) {
         Log("plan probe: plan_probe.txt: log the plans the game evaluates for Jin: %s (hook %s)",
             on ? "ON" : "off", g_evaluateHook ? "ready" : "NOT ready");
+    }
+}
+
+void SetGuard(bool on) {
+    if (g_guardOn.exchange(on) != on) {
+        Log("fake attack: fake_guard.txt: the foe's paired reaction (Blocked outcome, SetPairState): %s "
+            "(%s)", on ? "ON" : "off", g_pairReady ? "ready" : "NOT ready");
     }
 }
 
@@ -926,14 +1114,27 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     }
     // Plan before the hooks answer for Jin: the game evaluates an opener from an idle Jin, as X
     // does. The first reason that gives a plan is used.
+    // Phase 2 only with fake_guard.txt (bout 64: without the Blocked outcome it never paired).
     static Planned planned;
     bool evaluated = false;
     bool pair = false;
     for (const Try& attempt : kTries) {
+        if (!g_guardOn.load(std::memory_order_relaxed)) {
+            break;
+        }
         pair = Plan(jin, comp, katana, row, key, foes[0], attempt, &planned, &evaluated);
         if (evaluated) {
             break;
         }
+    }
+    if (g_heldOutcome) {
+        LendOutcome(katana, g_heldOutcome);  // the katana takes its own reference
+        uintptr_t now = 0;
+        if (ReadValue(katana + 0x678, &now) && now == g_heldOutcome) {
+            g_lentOutcome = g_heldOutcome;
+        }
+        Release(g_heldOutcome);
+        g_heldOutcome = 0;
     }
     g_active.store(true);
     for (int i = 0; i < g_foeCount; ++i) {
@@ -943,8 +1144,15 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
         StartPair(jin, comp, katana, planned);
     }
     if (logged++ < 80) {
-        Log("fake attack: Jin attacks %d foe(s) with %016llX, impact in %.2f s (id %X)", g_foeCount,
-            static_cast<unsigned long long>(key), seconds, g_id.load());
+        uintptr_t onKatana = 0;
+        int carried = -99;
+        ReadValue(katana + 0x678, &onKatana);
+        ReadValue(onKatana + 0x28, &carried);
+        Log("fake attack: Jin attacks %d foe(s) with %016llX, impact in %.2f s (id %X); the ring "
+            "entries carry outcome %d %s; paired reaction %s",
+            g_foeCount, static_cast<unsigned long long>(key), static_cast<double>(seconds), g_id.load(),
+            carried, OutcomeName(carried),
+            !g_guardOn.load(std::memory_order_relaxed) ? "off (fake_guard.txt)" : pair ? "STARTED" : "none");
     }
     return true;
 }

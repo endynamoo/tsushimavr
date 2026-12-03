@@ -23,6 +23,14 @@ bool On();
 // plan_probe.txt: log only. Every plan the game evaluates for Jin (+0xB0E8E0: his X, his Y,
 // any ability), with its arguments and the rows it plans, to copy them in a fake attack.
 void SetProbe(bool on);
+// fake_guard.txt (with fake_attack.txt): phase 2, the foe's paired reaction. The game decides
+// how a foe meets Jin's attack when it describes the move (+0xB18120 -> +0x87AAF0, the outcome
+// object: 0 Damage, 9 Blocked, 10 Reversed ...), and only a Blocked/Reversed outcome gives the
+// move a partner half (the foe's guard or parry) and a row for the foe that SetPairState
+// starts. Bout 64: our evaluations got 0 (Damage), so no partner and no row. With this on, a
+// Damage/Stun/Miss outcome of our own evaluation becomes Blocked (if Jin's ability has a Blocked
+// animation), and a Blocked/Reversed outcome is put on the katana (+0x678) as SetMoveState does.
+void SetGuard(bool on);
 
 // On the game thread, when a VR swing starts: Jin attacks `foes` (up to kMostFoes) with his
 // ability `key` (a row of his katana's ability table), meeting them in `seconds`.

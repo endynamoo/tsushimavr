@@ -1640,3 +1640,22 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
 - **Without the mod's own guard** [rec bout 54, `enemy_guards.txt` and `guard_break.txt`
   off]: every VR hit lands; the game never blocks a hit by itself, since the block is planned
   from Jin's game move, which VR swings do not run.
+- **The outcome decides the block** [static, 2026-12-03]: the attacker's plan describes its move
+  (`+0xB18120`), which makes one pooled outcome object per target with `+0x87AAF0(weapon, desc,
+  partner, row*, spec, x, out**)` (its only caller is `+0xB18489`). By the weapon's mode `+0x6E8`:
+  -1 the script (event 100), 0 native `+0x870570`, 1 a special. Native: `+0x86EC80` lists the
+  candidates; a defender gets Blocked (9, then 1 Break) when his animation has the tag (type 0x10)
+  `0x25BD552CE3D14B` now (`+0x589170`) and `+0x87A600(weapon, key, defender)` is 0 (checks the
+  ability's unblockable tags); `+0x872120(weapon, key, outcome)` keeps the first candidate the
+  ability has an animation for, else 0 Damage. Outcome object: `+0x28` outcome, `+0x60` "soft"
+  (3, 4, 7, 8), `+0x258` build state, `+8` ref count (`+0x7E00F0` frees). Describe then looks up
+  the TARGET's half for that outcome (`target+0x1720`, `+0xB4E880`) into the move's params
+  (`+0x4B0` set, `+0x4C0` sequence, `+0x958` sync) and puts the outcome at params `+0x980`.
+  SetMoveState state 0 copies `+0x980` to the weapon (`+0x87C610`, weapon `+0x678`) and the
+  ring entries copy it (entry `+0x20`); state 2 stops the target's move and commits the plan
+  (`+0x988`) to the target's comp (`+0xB20E00`), whose type-1 rows start SetPairState. So the
+  block is decided by the attacker's describe, from the defender's current animation, not by
+  the defender's AI later. Bout 64: every fake-attack evaluation got 0 Damage, so no partner
+  half, no foe row, no pair. `fake_guard.txt` turns a Damage/Stun/Miss of the fake attack's own
+  evaluation into Blocked when the ability has a Blocked animation, and puts the outcome on the
+  katana, as SetMoveState does.

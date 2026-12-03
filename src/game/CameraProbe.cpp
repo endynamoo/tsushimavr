@@ -8725,6 +8725,8 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         fakeattack::SetProbe(GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) !=
                              INVALID_FILE_ATTRIBUTES);
+        fakeattack::SetGuard(GetFileAttributesW((g_dir + L"fake_guard.txt").c_str()) !=
+                             INVALID_FILE_ATTRIBUTES);
         standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
@@ -9566,7 +9568,8 @@ void Start(const std::wstring& moduleDir) {
     // Before the hit log: its probes patch the start of +0xB15FB0, which this checks.
     fakeattack::Install(reinterpret_cast<uintptr_t>(base),
                         GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+                            GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
+                            GetFileAttributesW((g_dir + L"fake_guard.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
     // Logging only: the standoff probe (docs/STANDOFF-PLAN.md step 1).
     standoff::Install(reinterpret_cast<uintptr_t>(base),
