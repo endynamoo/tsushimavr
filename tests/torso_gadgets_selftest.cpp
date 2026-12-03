@@ -200,6 +200,34 @@ void TestPlaces() {
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
     Check("place: bent over, the gourd ahead", Near(at[0], gourdAhead, 0.01f) && std::isfinite(at[1]));
 
+    // A place is its offset in its anchor's frame (AnchorPoint, which the bow's and the
+    // quivers' spots use too).
+    for (int i = 0; i < tg::kItems; ++i) {
+        float viaPlace[3], viaAnchor[3];
+        const bool a = tg::PlacePoint(body, tg::kPlaces[i], viaPlace);
+        const bool b =
+            tg::AnchorPoint(body, tg::kPlaces[i].anchor, tg::kPlaces[i].offset, viaAnchor);
+        Check("place: the same as its anchor's point",
+              a == b && (!a || tg::Distance(viaPlace, viaAnchor) < 1e-4f));
+    }
+
+    // At rest (RestBody, as logged in bouts 98 to 100): the gourd 26 cm in front of the hips,
+    // 9 to their right, at the belt; the kunai in front of the chest, left, a little lower.
+    {
+        const tg::Body rest = tg::RestBody();
+        float gourd[3], kunai[3];
+        tg::PlacePoint(rest, tg::kPlaces[Index(Item::Gourd)], gourd);
+        tg::PlacePoint(rest, tg::kPlaces[Index(Item::Kunai)], kunai);
+        Check("place: at rest, the gourd at (33, -9, 100)", Near(gourd[0], 33.0f, 1e-3f) &&
+                                                               Near(gourd[1], -9.0f, 1e-3f) &&
+                                                               Near(gourd[2], 100.0f, 1e-3f));
+        Check("place: at rest, the kunai at (29, 9, 123)", Near(kunai[0], 29.0f, 1e-3f) &&
+                                                              Near(kunai[1], 9.0f, 1e-3f) &&
+                                                              Near(kunai[2], 123.0f, 1e-3f));
+        Check("place: at rest, the eye above the chest and in front of it",
+              tg::kRestEye[2] > rest.chest[2] + 30.0f && tg::kRestEye[0] > rest.chest[0]);
+    }
+
     // The forearm: only with the wrist.
     Check("place: no wrist, no darts",
           !tg::PlacePoint(body, tg::kPlaces[Index(Item::Darts)], at));

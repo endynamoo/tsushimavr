@@ -74,8 +74,10 @@ Seen from the front, the player looking down:
 
 - **Kept clear:** the left hip and the front of the belt to its left (the scabbard and the
   hilt: the sword's reach is about 20 cm for the right wrist and 24 for the left), the right
-  hip a little back (the quiver, 25 cm), and behind both shoulders (the bow, 30 cm, and the
-  other quiver).
+  hip a little back (the quiver, 25 cm), and behind both shoulders (the bow, 45 cm, and the
+  other quiver). Their spots hang on the same anchors as the gadgets (`kBowSpot`,
+  `kHipQuiver` and `kShoulderQuiver` in `BowGrips.h`): the bow's and the shoulder quiver's on
+  the chest, the hip quiver's on the belt.
 - **Seated:** the built places are all in front, at the chest and the belt, where a seated
   player reaches without the chair in the way. The ones at the back are for standing play and
   can wait.
@@ -203,8 +205,11 @@ lost. The mod adds only the 2 s between heals.
   fights the mod's arms.
 - **The counts and Resolve:** not read yet, so no dry buzz for now; the game's refusal is
   silent.
-- **The quiver** at the right hip is 30 cm from the gourd: the quiver's reach (25 cm) wins
-  over the gourd's side nearest to it while the bow's grips are on.
+- **The quiver** at the right hip is 31 cm from the gourd with Jin at rest (and 28 from the
+  smoke bomb), the bow's spot 36 from the kunai. The quiver's reach (25 cm, from the wrist)
+  and the gourd's overlap; the nearer one goes first (`GourdFirst`). The kunai's place is
+  inside the bow's reach (45 cm), so a left hand at the kunai is at the bow while the bow's
+  grips are on, and the bow goes first.
 
 ## 8. Steps for the next test
 

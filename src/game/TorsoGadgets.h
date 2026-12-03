@@ -77,7 +77,8 @@ struct Place {
 
 // Starting points, to be moved in the headset with the "gadgets: reach" lines. Kept off the
 // left hip (the scabbard and the hilt, both grips), the right hip a little back (the
-// quiver), and behind the shoulders (the bow, the other quiver). On the armour's outside:
+// quiver), and behind the shoulders (the bow, the other quiver); those spots hang on the same
+// anchors (BowGrips.h's kBowSpot, kHipQuiver). On the armour's outside:
 // in bout 68 the markers at 14 cm (chest) and 16 (belt) forward were inside his body. Bout
 // 101, with meshes on them: pushed off the armour another 2 to 4 cm (the owner: "push off the
 // torso armor").
@@ -170,6 +171,24 @@ struct Body {
     float wristForward[3] = {1.0f, 0.0f, 0.0f};  // along the left hand's fingers
 };
 
+// Jin standing at rest, the player upright, as the pose thread logged it in bouts 98 to 100
+// ("gadgets: places in Jin's model space", the same in each): the chest (joint 10) 6 cm
+// forward of his root and 129 up, the hips (joint 3) 7 forward and 98 up, and the eye (the
+// view's anchor) 15 forward and 169 up. The log had them 3 to 5 cm to his right, his idle
+// sway; here they are centred so that left and right mirror, and the axes are his own.
+// The game never uses it: the bow's and the quivers' spots (BowGrips.h) were moved from the
+// eye onto the anchors with it, and the selftests measure the places on it.
+inline constexpr float kRestEye[3] = {15.0f, 0.0f, 169.0f};
+
+inline Body RestBody() {
+    Body body;
+    body.chest[0] = 6.0f;
+    body.chest[2] = 129.0f;
+    body.hips[0] = 7.0f;
+    body.hips[2] = 98.0f;
+    return body;
+}
+
 inline float Length(const float v[3]) {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
@@ -179,7 +198,6 @@ inline float Distance(const float a[3], const float b[3]) {
     return Length(d);
 }
 
-// A place in Jin's model space. False if its anchor is not known.
 // An anchor's frame in his model space: its point and its axes. A thing worn there is its
 // child: it keeps its place and turn in this frame (the owner, 2026-12-03: "a child to an
 // anchor that drives its movement").
@@ -266,17 +284,24 @@ inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
     return false;
 }
 
-inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
+// A point that is a child of an anchor: `offset` cm forward, left and up in its frame, in
+// his model space. False if the anchor is not known. Everything the grips take from his body
+// is placed this way: the gadgets here, and the bow and the quivers (BowGrips.h).
+inline bool AnchorPoint(const Body& body, Anchor anchor, const float offset[3], float out[3]) {
     Frame frame;
-    if (!AnchorFrame(body, place.anchor, &frame)) {
+    if (!AnchorFrame(body, anchor, &frame)) {
         return false;
     }
-    const float* o = place.offset;
     for (int i = 0; i < 3; ++i) {
-        out[i] = frame.at[i] + o[0] * frame.forward[i] + o[1] * frame.left[i] +
-                 o[2] * frame.up[i];
+        out[i] = frame.at[i] + offset[0] * frame.forward[i] + offset[1] * frame.left[i] +
+                 offset[2] * frame.up[i];
     }
     return true;
+}
+
+// A place in Jin's model space. False if its anchor is not known.
+inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
+    return AnchorPoint(body, place.anchor, place.offset, out);
 }
 
 // A worn thing's own place and turn (its +Z, X and Y; his model space), as a child of its

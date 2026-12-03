@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
 
 namespace tsv::bowgrips {
@@ -101,18 +102,52 @@ inline Config Parse(const float* numbers, int count) {
 // ---------------------------------------------------------------------------------------
 // The places, in Jin's model space.
 
-// Spots on the body, from the eye (the player's head in Jin's model space). Jin's eye is
-// about 165 cm up and his hips about 95.
-inline constexpr float kBowSpot[3] = {-12.0f, 16.0f, -22.0f};       // behind the left shoulder
+// Spots on the body, each a child of one of the gadgets' anchors (torsogadgets::AnchorFrame):
+// cm forward, left and up in that anchor's frame. So each follows his body as the gourd and
+// the kunai do, and is grabbed from one place on him (the owner, 2026-12-03: "a child to an
+// anchor that drives its movement"). The bow and the shoulder quiver hang on the chest
+// (joint 10, leaning and twisting with it); the hip quiver on the belt (the hips, joint 3,
+// along the chest's heading made level), as the gourd does.
+//
+// Until 2026-12-03 they were offsets from the eye (the view's anchor) along his root's axes:
+// the bow's {-12, 16, -22}, the shoulder quiver's {-12, -16, -22} and the hip quiver's
+// {-10, -22, -68}. Those moved with the camera's boom to his head, but not with his lean or
+// the chest's twist. The offsets below put the spots where those were with Jin at rest
+// (torsogadgets::RestBody; tests/bow_grips_selftest.cpp checks it to 0.5 cm).
+//
+// At rest, beside the gadgets (torsogadgets::kPlaces; the gourd on the belt is 26 cm forward
+// of the hips and 9 to their right, the kunai on the chest strap 23 forward of the chest
+// joint and 9 to its left):
+//   the bow             3 cm behind the chest joint (near his back), 16 to its left and 18
+//                       above it: behind the left shoulder. 36 cm from the kunai, 26 behind
+//                       it, 24 higher and 7 further left
+//   the shoulder quiver the bow's spot on his right: 35 cm from the sticky bomb
+//   the hip quiver      2 cm behind the hips, 22 to their right and 3 above: on the right hip,
+//                       a little back. 31 cm from the gourd, 28 behind it, 13 further right,
+//                       about as high (1 cm); 28 from the smoke bomb
+// The reaches overlap there: the quiver's 25 cm (from the wrist) and the gourd's 17 (from the
+// grip), settled by torsogadgets::GourdFirst; and the kunai's place is inside the bow's 45 cm,
+// so with the bow's grips on a left hand at the kunai is at the bow first.
+struct Spot {
+    torsogadgets::Anchor anchor;
+    float offset[3];  // cm: forward, left, up from the anchor
+};
+
+inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-3.0f, 16.0f, 18.0f}};
+inline constexpr Spot kShoulderQuiver = {torsogadgets::Anchor::Chest, {-3.0f, -16.0f, 18.0f}};
+inline constexpr Spot kHipQuiver = {torsogadgets::Anchor::Belt, {-2.0f, -22.0f, 3.0f}};
+
 // With the sword out, the bow only from a left hand this close (cm): LG is also the guard.
 inline constexpr float kSwordOutReach = 15.0f;
-inline constexpr float kShoulderQuiver[3] = {-12.0f, -16.0f, -22.0f};
-inline constexpr float kHipQuiver[3] = {-10.0f, -22.0f, -68.0f};    // right hip, a bit back
 
-inline void FromEye(const float eye[3], const float offset[3], float out[3]) {
-    for (int i = 0; i < 3; ++i) {
-        out[i] = eye[i] + offset[i];
-    }
+// The quiver's spot for bow_grips.txt's choice (Hip or Shoulder).
+inline const Spot& QuiverSpot(Quiver quiver) {
+    return quiver == Quiver::Shoulder ? kShoulderQuiver : kHipQuiver;
+}
+
+// A spot in Jin's model space. False if its anchor is not known.
+inline bool SpotPoint(const torsogadgets::Body& body, const Spot& spot, float out[3]) {
+    return torsogadgets::AnchorPoint(body, spot.anchor, spot.offset, out);
 }
 
 inline float Distance(const float a[3], const float b[3]) {
@@ -145,7 +180,7 @@ inline Reach Measure(const float wrist[3], bool objectKnown, const float object[
 // What the pose thread measured for the grips, read by the input thread.
 struct Reaches {
     bool known = false;
-    Reach bow;       // the left wrist to the bow on his back, and to kBowSpot
+    Reach bow;       // the left wrist to the bow on his back, and to its spot (kBowSpot)
     Reach quiver;    // the right wrist to the game's quiver, and to the quiver's spot
     bool swordOut = false;  // the sword is in his hand (drawn, held or on its way out)
     bool scabbardFirst = false;  // the left hand is in reach of the scabbard: that goes first

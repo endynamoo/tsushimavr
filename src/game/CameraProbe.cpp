@@ -2589,8 +2589,11 @@ struct LateArm {
     float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
 };
 
+torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
+                               const float* leftHand, bool leftTracked);
 void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
-                     const float eye[3], const nativedraw::SwordDraw::Output& draw);
+                     const torsogadgets::Body& body, const float eye[3],
+                     const nativedraw::SwordDraw::Output& draw);
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
@@ -2721,7 +2724,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     {
         float eye[3];  // the view, in his model space
         toModel(frame.eyeFromRoot, eye);
-        MeasureBowReach(world, wrists, frame.valid, eye, draw);  // vr_bow.txt, the grips
+        // The bow's and the quivers' spots hang on the same anchors as the gadgets.
+        const torsogadgets::Body body = BodyAnchors(chest, torso, leftHand, tracked[0]);
+        MeasureBowReach(world, wrists, frame.valid, body, eye, draw);  // vr_bow.txt, the grips
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
                        world, targets, tracked);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
@@ -5162,9 +5167,28 @@ bool ThingInModel(uintptr_t item, const float root[16], float out[3]) {
            nativedraw::ToLocal(world, root, out);
 }
 
-// Where the hands are from the bow on Jin's back and from his quiver, in his model space,
-// for the grips (read by PlayBowGrips). `wrists` are the player's, `eye` the view, both in
-// his model space; `draw` is the sword's.
+// The anchors that what the grips take from his body hangs on (torsogadgets::AnchorFrame):
+// from `joints` 0 to 10 as posed (model space), the chest's axes, and the left hand as drawn
+// (`leftHand` like joint 513, or null: no wrist anchor). The gadgets, the bow's spot and the
+// quivers' spots all use it, so they follow his body together.
+torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
+                               const float* leftHand, bool leftTracked) {
+    torsogadgets::Body body;
+    for (int i = 0; i < 3; ++i) {
+        body.chest[i] = joints[nativespine::kChest * 16 + 12 + i];
+        body.hips[i] = joints[3 * 16 + 12 + i];
+        body.forward[i] = torso.forward[i];
+        body.left[i] = torso.left[i];
+        body.up[i] = torso.up[i];
+        if (leftHand) {
+            body.wrist[i] = leftHand[12 + i];
+            body.wristForward[i] = leftHand[i];
+        }
+    }
+    body.wristKnown = leftHand && leftTracked;
+    return body;
+}
+
 // The bow on his back (0) and the quiver (1), in his model space, for the marker
 // (MeasureGadgets): where the grips take them.
 struct BowMarks {
@@ -5177,10 +5201,17 @@ struct BowMarks {
 std::mutex g_bowMarksMutex;
 BowMarks g_bowMarks;
 
+// Where the hands are from the bow on Jin's back and from his quiver, in his model space,
+// for the grips (read by PlayBowGrips). `wrists` are the player's, in his model space;
+// `body` the anchors the spots hang on (BodyAnchors); `eye` the view, only for the log;
+// `draw` is the sword's.
 void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
-                     const float eye[3], const nativedraw::SwordDraw::Output& draw) {
+                     const torsogadgets::Body& body, const float eye[3],
+                     const nativedraw::SwordDraw::Output& draw) {
     const vrbow::Config config = xr::BowConfig();
+    static std::atomic<bool> spotsLogged{false};
     if (!config.on || !config.grips) {
+        spotsLogged.store(false, std::memory_order_relaxed);
         std::lock_guard lock(g_bowMarksMutex);
         g_bowMarks = BowMarks();
         return;
@@ -5192,12 +5223,26 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
                      draw.state == nativedraw::State::Drawing ||
                      draw.state == nativedraw::State::Sliding;
     uint32_t bowJoint = 0, quiverJoint = 0;
-    float bow[3]{}, quiver[3]{}, spot[3]{};
+    float bow[3]{}, quiver[3]{};
+    // The spots, children of the chest and the belt (BowGrips.h).
+    float bowSpot[3]{}, quiverSpot[3]{};
+    const bool hasQuiver = grips.quiver != bowgrips::Quiver::None;
+    const bool bowSpotKnown = bowgrips::SpotPoint(body, bowgrips::kBowSpot, bowSpot);
+    const bool quiverSpotKnown =
+        hasQuiver && bowgrips::SpotPoint(body, bowgrips::QuiverSpot(grips.quiver), quiverSpot);
+    if (!spotsLogged.exchange(true, std::memory_order_relaxed)) {
+        Log("bow: spots in Jin's model space: the bow's at (%.0f, %.0f, %.0f) on the chest, the "
+            "quiver's at (%.0f, %.0f, %.0f) %s; the chest (joint 10) at (%.0f, %.0f, %.0f), the "
+            "hips (joint 3) at (%.0f, %.0f, %.0f)",
+            bowSpot[0], bowSpot[1], bowSpot[2], quiverSpot[0], quiverSpot[1], quiverSpot[2],
+            bowgrips::QuiverName(grips.quiver), body.chest[0], body.chest[1], body.chest[2],
+            body.hips[0], body.hips[1], body.hips[2]);
+    }
     const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
     const bool bowKnown = bowJoint == kBack && ThingInModel(bowItem, root, bow);
     if (valid[0]) {
-        bowgrips::FromEye(eye, bowgrips::kBowSpot, spot);
-        reach.bow = bowgrips::Measure(wrists[0], bowKnown, bow, true, spot, grips.bowReach);
+        reach.bow =
+            bowgrips::Measure(wrists[0], bowKnown, bow, bowSpotKnown, bowSpot, grips.bowReach);
     }
     {
         // Bout 71: "the scabbard goes first" refused the bow to a hand 33 to 48 cm from it.
@@ -5212,10 +5257,9 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
     const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
     const bool hip = grips.quiver == bowgrips::Quiver::Hip;
     const bool quiverKnown = hip && ThingInModel(quiverItem, root, quiver);
-    if (valid[1] && grips.quiver != bowgrips::Quiver::None) {
-        bowgrips::FromEye(eye, hip ? bowgrips::kHipQuiver : bowgrips::kShoulderQuiver, spot);
-        reach.quiver =
-            bowgrips::Measure(wrists[1], quiverKnown, quiver, true, spot, grips.quiverReach);
+    if (valid[1] && hasQuiver) {
+        reach.quiver = bowgrips::Measure(wrists[1], quiverKnown, quiver, quiverSpotKnown,
+                                         quiverSpot, grips.quiverReach);
     }
     xr::SetBowReach(reach);
     {
@@ -5231,19 +5275,10 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
                                     ? r.object
                                     : r.spot;
         }
-        if (bowKnown) {
-            std::memcpy(marks.point[0], bow, sizeof(bow));
-        } else {
-            bowgrips::FromEye(eye, bowgrips::kBowSpot, marks.point[0]);
-        }
-        marks.known[1] = valid[1] && grips.quiver != bowgrips::Quiver::None;
+        std::memcpy(marks.point[0], bowKnown ? bow : bowSpot, sizeof(bow));
+        marks.known[1] = valid[1] && hasQuiver;
         marks.in[1] = reach.quiver.in;
-        if (quiverKnown) {
-            std::memcpy(marks.point[1], quiver, sizeof(quiver));
-        } else {
-            bowgrips::FromEye(eye, hip ? bowgrips::kHipQuiver : bowgrips::kShoulderQuiver,
-                              marks.point[1]);
-        }
+        std::memcpy(marks.point[1], quiverKnown ? quiver : quiverSpot, sizeof(quiver));
         std::lock_guard lock(g_bowMarksMutex);
         g_bowMarks = marks;
     }
@@ -5265,14 +5300,14 @@ void MeasureBowReach(const float root[16], const float wrists[2][3], const bool 
         const vrbow::DrawOutput bowDraw = xr::BowDraw(&drawTick);
         const bool fresh = drawTick != 0 && now - drawTick <= 200;
         Log("bow: reach: left wrist %.0f cm from the bow on his back (joint %u, at %.0f %.0f "
-            "%.0f) and %.0f from the shoulder spot%s%s; right wrist %.0f cm from the quiver "
-            "(type 13, joint %u, at %.0f %.0f %.0f) and %.0f from its spot%s; eye at %.0f %.0f "
-            "%.0f; the sword %s (%s)%s; the bow %s, %s",
-            reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot,
-            reach.bow.in ? " IN REACH" : "",
+            "%.0f) and %.0f from the shoulder spot (at %.0f %.0f %.0f)%s%s; right wrist %.0f "
+            "cm from the quiver (type 13, joint %u, at %.0f %.0f %.0f) and %.0f from its spot "
+            "(at %.0f %.0f %.0f)%s; eye at %.0f %.0f %.0f; the sword %s (%s)%s; the bow %s, %s",
+            reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot, bowSpot[0],
+            bowSpot[1], bowSpot[2], reach.bow.in ? " IN REACH" : "",
             reach.scabbardFirst ? " (the scabbard goes first: it is nearer)" : "",
-            reach.quiver.object,
-            quiverJoint, quiver[0], quiver[1], quiver[2], reach.quiver.spot,
+            reach.quiver.object, quiverJoint, quiver[0], quiver[1], quiver[2],
+            reach.quiver.spot, quiverSpot[0], quiverSpot[1], quiverSpot[2],
             reach.quiver.in ? " IN REACH" : "", eye[0], eye[1], eye[2],
             reach.swordOut ? "OUT" : "away", state >= 0 && state < 7 ? kStates[state] : "?",
             reach.swordOut && !grips.withSword ? ", the grips take nothing" : "",
@@ -5903,17 +5938,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         g_gadgetPlacedCount = 0;
         return;
     }
-    tg::Body body;
-    for (int i = 0; i < 3; ++i) {
-        body.chest[i] = joints[nativespine::kChest * 16 + 12 + i];
-        body.hips[i] = joints[3 * 16 + 12 + i];
-        body.forward[i] = torso.forward[i];
-        body.left[i] = torso.left[i];
-        body.up[i] = torso.up[i];
-        body.wrist[i] = leftHand[12 + i];
-        body.wristForward[i] = leftHand[i];
-    }
-    body.wristKnown = leftTracked;
+    const tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked);
     tg::Reaches reach;
     reach.known = true;
     tg::Unknown(&reach);
@@ -6244,14 +6269,14 @@ void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
             if (grips.quiver == bowgrips::Quiver::Hip && ThingInModel(quiverItem, root, quiver)) {
                 wait = true;
             } else if (grips.quiver != bowgrips::Quiver::None) {
-                // The spot, from his head joint as the game posed it.
-                float head[16]{};
-                if (ReadFloats(joints + kHeadJoint * 0x40, head, 16)) {
-                    bowgrips::FromEye(head + 12,
-                                      grips.quiver == bowgrips::Quiver::Hip
-                                          ? bowgrips::kHipQuiver
-                                          : bowgrips::kShoulderQuiver,
-                                      quiver);
+                // The spot, a child of his chest or belt as posed: where the grips take it
+                // (MeasureBowReach), not from his head as before.
+                float body[(nativespine::kChest + 1) * 16]{};
+                nativespine::Torso torso;
+                if (ReadFloats(joints, body, (nativespine::kChest + 1) * 16) &&
+                    nativespine::ReadTorso(body, nativespine::kChest + 1, &torso) &&
+                    bowgrips::SpotPoint(BodyAnchors(body, torso, nullptr, false),
+                                        bowgrips::QuiverSpot(grips.quiver), quiver)) {
                     wait = true;
                 }
             }

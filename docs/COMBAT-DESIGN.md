@@ -307,15 +307,16 @@ default; `vr_bow.txt`'s 6th number at 0 brings back the triggers above.
 
 - **Take the bow:** the left grip where Jin carries it takes it into the left hand. Two
   places count, whichever is nearer the left wrist: the game's bow on his back (type 10 on
-  joint 5, read live) and a spot behind the left shoulder (`kBowSpot`, from the eye), within
-  30 cm. The mod then holds LT for as long as the grip is held, the game's way to bring the
+  joint 5, read live) and a spot behind the left shoulder (`kBowSpot`, a child of the chest,
+  joint 10, as the gadgets are), within 45 cm. The mod then holds LT for as long as the grip is held, the game's way to bring the
   bow out. Letting go of the left grip anywhere puts it away (LT up), as letting go of the
   right grip lets go of the sword; the bow is not dropped. The left grip near the scabbard
   is still the sword's. With the sword in the right hand the bow is taken all the same,
   and the game puts the sword away for it (after bout 22).
 - **An arrow:** the right grip at the quiver takes one: the game's quiver (type 13 in Jin's
   things, on joint 5, at his hips; taken to be the quiver) or a spot at the right hip
-  (`kHipQuiver`), within 25 cm; or a spot behind the right shoulder (`bow_grips.txt` 1). With
+  (`kHipQuiver`, a child of the belt), within 25 cm; or a spot behind the right shoulder
+  (`bow_grips.txt` 1, a child of the chest). With
   no quiver (2), the right grip at the string takes and nocks an arrow at once. Until it is
   taken, the arrow that the game puts in the right hand (joint 637) is shown at the quiver.
 - **Nock, draw, loose:** the arrow within 20 cm of the bow hand is nocked (a tick in the
