@@ -39,6 +39,7 @@ add_library(tsushimavr SHARED
     src/xr/HeadTracking.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
+    src/platform/DrawTrace.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
     src/render/Sparks.cpp
@@ -269,6 +270,17 @@ add_executable(native_posture_selftest tests/native_posture_selftest.cpp)
 target_include_directories(native_posture_selftest PRIVATE src)
 target_compile_options(native_posture_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_posture_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the D3D12 draw trace's records and summary (header only). Run:
+#   build\bin\draw_trace_selftest.exe
+add_executable(draw_trace_selftest tests/draw_trace_selftest.cpp)
+target_include_directories(draw_trace_selftest PRIVATE src)
+target_compile_options(draw_trace_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(draw_trace_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -42,6 +42,7 @@
 #include "game/BowPhysics.h"
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
+#include "platform/DrawTrace.h"
 #include "platform/FocusGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
@@ -1107,6 +1108,7 @@ void STDMETHODCALLTYPE HookExecuteCommandLists(ID3D12CommandQueue* self, UINT co
     }
     SweepUploadsForCamera();
     ApplyViewPatch();
+    drawtrace::OnExecute(self, count, lists);
     g_executeCommandLists(self, count, lists);
 }
 
@@ -1507,6 +1509,7 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandList(ID3D12Device* self, UINT nodeMas
         g_createCommandList(self, nodeMask, type, allocator, initialState, riid, out);
     if (SUCCEEDED(hr) && out && *out) {
         InstallCommandListVtable(static_cast<IUnknown*>(*out));
+        drawtrace::HookList(static_cast<IUnknown*>(*out));
     }
     return hr;
 }
@@ -1589,6 +1592,7 @@ void InstallDeviceVtable(ID3D12Device* device) {
             reinterpret_cast<PFN_CreatePlacedResource>(g_devicePlacedPatch.original());
         Log("device: CreatePlacedResource hooked (slot 29)");
     }
+    drawtrace::HookDevice(device);
 
     patched = true;
 }
@@ -1656,6 +1660,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) {
         return;
     }
+    drawtrace::OnPresent();
     ++g_presents;
     ++g_frame;
     if (g_cfg.statsEveryPresents > 0 &&
@@ -1966,6 +1971,7 @@ bool Start() {
         return true;
     }
     OpenCbvFile();
+    drawtrace::Init(g_dir);
 
     HMODULE systemD3D12 = LoadLibraryExW(L"C:\\Windows\\System32\\d3d12.dll", nullptr,
                                         LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -2022,6 +2028,7 @@ void Shutdown() {
     camera::Stop();
     guard::Stop();
     scan::Stop();
+    drawtrace::Stop();
     if (g_deviceExportHooked) {
         g_createDeviceHook = {};
         g_deviceExportHooked = false;

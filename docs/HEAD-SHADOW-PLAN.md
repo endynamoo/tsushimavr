@@ -45,7 +45,7 @@ Shadow passes (shadow-map DSVs, the close-up ESM target) still draw them.
 
 - Hooks needed (command-list vtable slots): `DrawIndexedInstanced` 13, `DrawInstanced` 12,
   `ExecuteIndirect` 59, `OMSetRenderTargets` 46, `IASetIndexBuffer` 43,
-  `IASetVertexBuffers` 44, `SetPipelineState` 25; device `CreateDepthStencilView` 20 to
+  `IASetVertexBuffers` 44, `SetPipelineState` 25; device `CreateDepthStencilView` 21 (`CreateRenderTargetView` is 20) to
   map DSV handles to resources. The per-vtable patch code exists already in
   `src/platform/Probe.cpp:1043-1160` (`ListOriginals`, one entry per list vtable;
   `OMSetRenderTargets` is hooked at line 1354). It is off by default (`hookList`,
@@ -135,6 +135,14 @@ probably shadows too [guess].
 7. Enemies and NPCs keep their heads (keys must be Jin's only).
 
 ## 5. First step (a few hours, read-only)
+
+**Built 2026-12-02** (not run yet): `src/platform/DrawTrace.cpp`, logic in
+`DrawTraceFormat.h`, checked by `draw_trace_selftest`. It differs from the plan below:
+one switch, `draw_trace.txt`, which must be there at start (hooks are installed only
+then); saving it again in game records 4 frames to a text file `draw_trace_<n>.log` with
+its own summary (passes by depth target, head-count draws, ExecuteIndirect per
+signature, threads), so no reader script is needed. It also records Reset/Close,
+viewports, ClearDepthStencilView, ExecuteBundle and PIX events/markers.
 
 Implement the `DrawTrace.h` plan (main checkout, untracked `src/platform/DrawTrace.h`;
 no .cpp exists yet) with no skipping:
