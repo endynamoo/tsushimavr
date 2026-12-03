@@ -77,6 +77,10 @@ from pathlib import Path
 import numpy as np
 
 GOURD, KUNAI, KUNAI_WORN = 0, 1, 4
+# A piece of cord or wood more than this past the gourd's widest is not on it (cm).
+LOOSE_CM = 1.0
+# And past its ends along it (the stopper stands above the neck).
+ALONG_LOOSE_CM = 4.0
 
 # The flat colours, for a part with no texture. Colours here and in the file are as a texture
 # stores them (sRGB-encoded, as the game's image is): render/GadgetMesh draws them over the
@@ -419,11 +423,36 @@ def gourd(path, materials):
                               "gourd body and wood")
     net, rope = paint_of(materials, net_name, positions, uvs, objects[net_name], ROPE,
                          "gourd net")
+    # Only what lies on the gourd: its net and stopper. The long loop of cord and the wooden
+    # toggle that hang off to the side (how it ties to the armour's belt) are left out: worn
+    # here and held in the hand, they stuck out and looked mangled (the owner, bout 107).
+    reach = prof[:, 1].max() + LOOSE_CM
+
+    def on_gourd(tris):
+        p = used_points(positions, tris) - (centre + axis * waist_t)
+        along = p @ axis
+        off = np.linalg.norm(p - np.outer(along, axis), axis=1)
+        return float(np.median(off)) <= reach and along.min() >= lo - waist_t - ALONG_LOOSE_CM             and along.max() <= hi - waist_t + ALONG_LOOSE_CM
+
+    def tri_on_gourd(tri):
+        p = positions[[c[0] for c in tri]].mean(axis=0) - (centre + axis * waist_t)
+        along = float(p @ axis)
+        return float(np.linalg.norm(p - along * axis)) <= reach
+
+    kept_wood = [i for i in body_islands[1:] if on_gourd(i)]
+    # The cord triangle by triangle: the net's loop to the belt is one piece with its wrap
+    # round the waist, so only its part away from the gourd goes.
+    rope_tris = [t for t in objects[net_name] if tri_on_gourd(t)]
+    kept_rope = [rope_tris] if rope_tris else []
+    dropped = (len(body_islands) - 1 - len(kept_wood), len(objects[net_name]) - len(rope_tris))
     parts = [(atlas, emit(positions, normals, uvs, body, origin, rows, painted or GOURD_BODY))]
-    for other in body_islands[1:]:
+    for other in kept_wood:
         parts.append((atlas, emit(positions, normals, uvs, other, origin, rows,
                                   painted or WOOD)))
-    parts.append((rope, emit(positions, normals, uvs, objects[net_name], origin, rows, net)))
+    for strand in kept_rope:
+        parts.append((rope, emit(positions, normals, uvs, strand, origin, rows, net)))
+    print(f"gourd: left out {dropped[0]} wood pieces and {dropped[1]} cord triangles off the gourd "
+          f"(more than {reach:.1f} cm from its axis)")
     size = (hi - lo)
     print(f"gourd: {len(body)} body, {sum(len(i) for i in body_islands[1:])} wood and "
           f"{len(objects[net_name])} rope triangles; {size:.1f} cm long, waist "
