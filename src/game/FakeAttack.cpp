@@ -700,7 +700,9 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     if (ok && !found && g_partnerFound && (g_final == kBlocked || g_final == kReversed) &&
         g_guardOn.load(std::memory_order_relaxed)) {
         std::memset(synthetic, 0, sizeof(synthetic));
-        const int32_t one = 1, none = -1, flags8 = 8;
+        // Flags 0xB as the game's own defender row (bout 72 infighting: type 1, subtype 0,
+        // flags B, a real id, the attacker); the id is not known yet, so -1.
+        const int32_t one = 1, none = -1, flags8 = 0xB;
         const float tick = 1.0f / kTicksPerSecond;
         std::memcpy(synthetic, &one, 4);             // type 1: a pair
         std::memcpy(synthetic + 8, &foeComp, 8);     // on his comp
