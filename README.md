@@ -23,7 +23,7 @@ Fights are now played with the real katana, through the game's own moves:
   view stays on Jin's head through them.
 - **Recoil** of the blade and hand by the enemy's weapon, and **sparks** where the blade
   meets trees, walls and rock. The drawn katana stops at solid things.
-- **Bigger fights:** up to 8 swordsmen and 8 archers attack at once, and more groups spawn
+- **Bigger fights:** many more swordsmen and up to 6 archers attack at once, and more groups spawn
   in the open world. Jin keeps his own pace in a fight.
 - **Animals** can be fought with real cuts and stabs. Fighting other people (NPCs) is
   planned.
@@ -118,6 +118,7 @@ The settings files, and what each one does, are in the
   layout
 - [Signatures](docs/SIGNATURES.md) and [pointer chains](docs/POINTER-CHAINS.md): finding the
   game's code and data again after an update
+- [The invasion](docs/INVASION.md): the lore, bigger fights, planned events, and the road to a stable VR release and a total conversion
 - [Changelog](CHANGELOG.md) and the [documentation](docs/STATUS.md#documentation)
 
 ## Non-goals

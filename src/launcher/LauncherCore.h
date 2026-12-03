@@ -88,7 +88,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"no_block_effects.txt", Kind::Off, L"Sparks and a push when the blade blocks", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Combat, L"sparks.txt", Kind::On, L"Sparks where the blade meets something solid", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"recoil.txt", Kind::On, L"Blocks push the blade and hand back by the enemy's weapon", 0, {}, {}, {}, Rule::None, true, true},
-        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (8 melee, 8 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 1 1 8 3\n"},
+        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 1 1 8 3\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world", 0, {}, {}, {}, Rule::None, false, true, "16 8 4\n"},
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, true, "all\n"},

@@ -97,8 +97,8 @@ runtimes are untested):
   the enemy's weapon. Small sparks, one per swing or thrust, where the blade meets a tree,
   wall or rock. The drawn katana stops at solid things (`physical_sword.txt`), and hands
   stop at metal.
-- **Bigger fights** (`more_attackers.txt`, `more_enemies.txt`): in the tested settings up to
-  8 swordsmen and 8 archers attack at once, and more groups spawn in the open world. Good
+- **Bigger fights** (`more_attackers.txt`, `more_enemies.txt`): in the tested settings
+  a melee budget of 8 and up to 6 archers attack at once, and more groups spawn in the open world. Good
   on Hard in the headset. Jin keeps his own pace near enemies (`combat_pace.txt`).
 - **Animals** (`animal_hits.txt`): real cuts and stabs hit deer, boars, bears, wolves, dogs,
   foxes and other horses, never Jin's own.
