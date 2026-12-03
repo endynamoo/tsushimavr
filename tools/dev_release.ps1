@@ -28,6 +28,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# MSBuild's helper processes outlive the build for minutes, and Start-Process -Wait waits
+# for them too: without this, each build sat idle for about 15 minutes after it finished.
+$env:MSBUILDDISABLENODEREUSE = '1'
 $repo = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $repo 'build\release'
 $devstate = Join-Path $out 'devstate'
