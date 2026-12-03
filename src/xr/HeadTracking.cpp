@@ -1199,6 +1199,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                     "reach the game while it is held",
                     grip, tg::Noun(hand.item), hand.distance, where);
                 PulseHand(side, 0.55f, 35000000);
+                if (tg::Throwable(hand.item)) {
+                    camera::TopUpGadget(static_cast<int>(hand.item));
+                }
                 break;
             case tg::Event::Dry:
                 Log("gadgets: %s at the %s: none left (dry)", grip, tg::Noun(hand.item));

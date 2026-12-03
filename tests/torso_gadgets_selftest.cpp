@@ -1039,6 +1039,26 @@ void TestWorn() {
     tg::WornPose(Item::Gourd, belt, place, &turned);
     tg::PivotPose(belt, Item::Gourd, axis, angle, &turned);
     Check("pivot: never in toward him", turned.at[0] >= place[0] - 0.01f);
+    // The kunai is taken anywhere along it: a hand on its blades, 12 cm below the place,
+    // is near it.
+    {
+        tg::Frame c2;
+        tg::AnchorFrame(body, tg::Anchor::Chest, &c2);
+        float kp[3];
+        tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], kp);
+        tg::Pose kpose;
+        tg::WornPose(Item::Kunai, c2, kp, &kpose);
+        float from[3], to[3];
+        Check("grab: the kunai is long", tg::GrabStretch(Item::Kunai, kpose, from, to));
+        Check("grab: the gourd is not", !tg::GrabStretch(Item::Gourd, kpose, from, to));
+        const float onBlades[3] = {kp[0] + 12.0f * kpose.z[0], kp[1] + 12.0f * kpose.z[1],
+                                   kp[2] + 12.0f * kpose.z[2]};
+        Check("grab: a hand on the blades is near the kunai",
+              tg::DistanceToSegment(onBlades, from, to) < 0.1f &&
+                  tg::Distance(onBlades, kp) > 11.0f);
+        const float away[3] = {kp[0] + 30.0f, kp[1], kp[2]};
+        Check("grab: a hand 30 cm out is not", tg::DistanceToSegment(away, from, to) > 25.0f);
+    }
     // Gone again when the hand leaves.
     for (int i = 0; i < 100; ++i) {
         angle = pivot.Update(belt, place, far, both, 0.02f, axis);

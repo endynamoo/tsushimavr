@@ -373,6 +373,31 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
     return std::isfinite(place[0]) && std::isfinite(place[1]) && std::isfinite(place[2]);
 }
 
+// A long thing is taken anywhere along it (bout 104: the hand closed on the kunai pair 13 to
+// 15 cm from its place, on the blades hanging below the handles, and took nothing): the
+// stretch of it a hand may close on, from `pose`, or false for a small thing (its place).
+inline bool GrabStretch(Item item, const Pose& pose, float from[3], float to[3]) {
+    if (item != Item::Kunai) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        from[i] = pose.at[i] - 4.0f * pose.z[i];  // the top of the handles
+        to[i] = pose.at[i] + 15.0f * pose.z[i];   // near the points
+    }
+    return true;
+}
+
+// How far `p` is from the segment `a` to `b`.
+inline float DistanceToSegment(const float p[3], const float a[3], const float b[3]) {
+    const float ab[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float ap[3] = {p[0] - a[0], p[1] - a[1], p[2] - a[2]};
+    const float len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    float t = len2 > 1.0e-6f ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2 : 0.0f;
+    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    const float d[3] = {ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t};
+    return Length(d);
+}
+
 // Where a worn thing hangs from, above its place (cm along its anchor's up): it pivots there.
 inline float HangAbove(Item item) {
     switch (item) {

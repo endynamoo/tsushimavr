@@ -5984,6 +5984,15 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             // The forearm's darts are for the other hand only.
             if (placed[i] && !(side == 0 && tg::kPlaces[i].anchor == tg::Anchor::Wrist)) {
                 reach.distance[side][i] = tg::Distance(grips[side], places[i]);
+                // A long one anywhere along it (the kunai pair, as worn).
+                tg::Frame frame;
+                tg::Pose pose;
+                float from[3], to[3];
+                if (tg::AnchorFrame(body, tg::kPlaces[i].anchor, &frame) &&
+                    tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose) &&
+                    tg::GrabStretch(tg::kPlaces[i].item, pose, from, to)) {
+                    reach.distance[side][i] = tg::DistanceToSegment(grips[side], from, to);
+                }
             }
         }
     }
@@ -10416,6 +10425,26 @@ void Stop() {
     standoff::Remove();
     attackers::Remove();
     enemies::Remove();
+}
+
+bool TopUpGadget(int item) {
+    const auto mode =
+        static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
+    const int kind = CraftKind(static_cast<torsogadgets::Item>(item));
+    if (mode != infinitearrows::Mode::AllAmmo || kind < 0 || !g_mainImageBase) {
+        return false;
+    }
+    int counts[3];
+    CraftCounts(kind, counts);
+    if (counts[0] != 0 || counts[1] > 0 || counts[2] > 0) {
+        return false;
+    }
+    constexpr uintptr_t kInventory = 0x1CF52B0;
+    const bool ok = WriteInt32(g_mainImageBase + kInventory + 0xC50 + 8 + kind * 4, 1);
+    Log("gadgets: the %s count was 0 in every bank: %s (infinite_arrows.txt says all ammo)",
+        torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
+        ok ? "set to 1, so RB can throw it" : "could NOT be set");
+    return ok;
 }
 
 int QuickFireTool(int want) {

@@ -60,4 +60,10 @@ bool GetEyePose(EyePose* out);
 // now, or -2 if it cannot be read (not in the game, or another build).
 int QuickFireTool(int want);
 
+// infinite_arrows.txt "all": a gadget taken from Jin's body with none left gets one, so RB can
+// throw it (bout 104: the kunai count was 0, and the game never took the tool). Only when
+// Jin's count reads 0 in every bank (RE-NOTES.md "Arrows, darts and bombs in the inventory"),
+// so a bank the game might be using instead is never written. `item`: TorsoGadgets.h Item.
+bool TopUpGadget(int item);
+
 }  // namespace tsv::camera
