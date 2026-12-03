@@ -1550,24 +1550,6 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             guard.at[k] = ray.at[k];
         }
     }
-    // The orchestrator's first rule (owner, bout 81: "spearmen could block my hit but still
-    // received chip damage"): an enemy in his reaction sequence (move states 3, 4, 5, entered
-    // only through the game's reaction +0xB0BEF0: 1 -> 3 -> 4 -> 5, 0.8 to 1.7 s) is evading
-    // Jin. Bout 82's footage: reaction 4 is a leap back, not a block. So the blade misses him:
-    // no damage, no sparks.
-    {
-        uintptr_t th = 0;
-        int reactState = -1;
-        if (!guarded && mayGuard && ReadValue(target + kHolder, &th) && th >= 0x10000 &&
-            ReadValue(th + 0x500, &reactState) && reactState >= 3 && reactState <= 5) {
-            static int logged = 0;
-            if (logged++ < 60) {
-                Log("guard: swing %u at %llX misses: he is evading (his move state %d), no damage",
-                    g_swing.number(), static_cast<unsigned long long>(target), reactState);
-            }
-            return false;
-        }
-    }
     if (guarded) {
         if (!g_swing.Guarded(target, point)) {
             return false;
