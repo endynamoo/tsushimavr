@@ -46,6 +46,8 @@
 #include "game/StandoffProbe.h"
 #include "render/Highlight.h"
 #include "render/Sparks.h"
+#include "platform/CrashFormat.h"
+#include "platform/CrashGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
@@ -162,6 +164,7 @@ float g_headCenter[3] = {0.0f, 0.0f, 0.0f};
 bool g_headCentered = false;
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
+uint32_t g_readbackPitch = 0;  // bytes per row in the readback buffers (256-byte lines)
 uint32_t g_frameCounter = 0;
 
 bool g_bowHeld = false;
@@ -382,11 +385,25 @@ bool HasExtension(const char* name) {
     return found;
 }
 
+// The queue for OpenXR and the mod's draws, and its own device. The queue that the game's
+// swapchain presents on is best (always DIRECT, and the game's own); the game's first
+// DIRECT queue is taken if no swapchain is made within 5 s. The device is asked from the
+// queue, so the two always belong together.
 bool WaitForDevice(ID3D12Device** device, ID3D12CommandQueue** queue) {
     for (int i = 0; i < 200; ++i) {
-        *device = probe::Device();
-        *queue = probe::Queue();
-        if (*device && *queue) {
+        ID3D12CommandQueue* chosen = probe::PresentQueue();
+        const char* which = "the game's present queue";
+        if (!chosen && i >= 50) {
+            chosen = probe::Queue();
+            which = "the game's first DIRECT queue (no swapchain yet)";
+        }
+        ID3D12Device* owner = nullptr;
+        if (chosen && SUCCEEDED(chosen->GetDevice(IID_PPV_ARGS(&owner))) && owner) {
+            owner->Release();  // the game keeps it
+            *device = owner;
+            *queue = chosen;
+            Log("xr: D3D12 queue %p type=%d, device %p: %s", static_cast<void*>(chosen),
+                static_cast<int>(chosen->GetDesc().Type), static_cast<void*>(owner), which);
             return true;
         }
         Sleep(100);
@@ -1886,7 +1903,7 @@ float4 PSMain(VSOut input) : SV_Target {
 
 bool CreatePanelPipeline() {
     static const char* kShader = R"(
-cbuffer PanelRay : register(b1) { float4x4 invViewProj; };
+cbuffer PanelRay : register(b0) { float4x4 invViewProj; };
 Texture2D<float4> source : register(t0);
 SamplerState linearSampler : register(s0);
 
@@ -1955,10 +1972,13 @@ float4 PSMain(VSOut input) : SV_Target {
     range.BaseShaderRegister = 0;
     range.OffsetInDescriptorsFromTableStart = 0;
 
+    // The pixel shader reads the ray matrix (b0). It used to read b1, which the root
+    // signature gave only to the vertex shader, as one constant: CreateGraphicsPipelineState
+    // refused that with E_INVALIDARG ("xr: panel PSO failed (0x80070057)" in every log).
     D3D12_ROOT_PARAMETER parameters[3]{};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     parameters[0].Descriptor.ShaderRegister = 0;
-    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[1].DescriptorTable.NumDescriptorRanges = 1;
     parameters[1].DescriptorTable.pDescriptorRanges = &range;
@@ -2174,8 +2194,6 @@ void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
     using namespace DirectX;
     const XrPosef& pose = view.pose;
     const XrFovf& fov = view.fov;
-    const XMMATRIX world = XMMatrixScaling(1.6f, 0.9f, 1.0f) *
-                           XMMatrixTranslation(0.0f, 0.0f, -2.0f);
     const XMMATRIX camera =
         XMMatrixRotationQuaternion(
             XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
@@ -2185,9 +2203,11 @@ void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
     const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
         kNear * std::tan(fov.angleLeft), kNear * std::tan(fov.angleRight),
         kNear * std::tan(fov.angleDown), kNear * std::tan(fov.angleUp), kNear, kFar);
-    const XMMATRIX mvp = world * viewMatrix * projection;
+    // The shader casts a ray per pixel to the 1.6 x 0.9 m panel 2 m ahead (z = -2), so it
+    // needs the way back from the screen to the room.
+    const XMMATRIX inverseViewProjection = XMMatrixInverse(nullptr, viewMatrix * projection);
     XMStoreFloat4x4(static_cast<XMFLOAT4X4*>(g_panelConstantMapped),
-                    XMMatrixTranspose(mvp));
+                    XMMatrixTranspose(inverseViewProjection));
 
     g_list->SetGraphicsRootSignature(g_panelRoot);
     g_list->SetPipelineState(g_panelPso);
@@ -2585,17 +2605,24 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
         last = now;
     }
 
-    g_device = probe::Device();
-    g_queue = probe::Queue();
-    if (!g_device || !g_queue) {
+    // g_device and g_queue belong to the XR session (WaitForDevice), and are only read here:
+    // this used to set them to the first queue the game made, every frame, which on NVIDIA
+    // could be a COMPUTE or COPY queue.
+    ID3D12Device* device = g_device;
+    if (!device || !g_queue) {
         return;
     }
     static bool meshInitialized = false;
-    if (!meshInitialized && g_swapchainFormat != DXGI_FORMAT_UNKNOWN) {
-        meshInitialized = mesh::Initialize(g_device, g_swapchainFormat, g_exeDir);
+    if (!meshInitialized && !crash::SafeMode() && g_swapchainFormat != DXGI_FORMAT_UNKNOWN) {
+        meshInitialized = mesh::Initialize(device, g_swapchainFormat, g_exeDir);
     }
     if (!g_active.load(std::memory_order_relaxed)) {
         return;
+    }
+    static bool firstGameFrame = false;
+    if (!firstGameFrame) {
+        firstGameFrame = true;
+        crash::Mark(progress::Stage::FirstGameFrame);
     }
 
     capture::RenderedView view = camera::RenderedViewFor(probe::FrameIndex());
@@ -2605,6 +2632,26 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(width),
                               static_cast<float>(height), &view.tanH, &view.tanV);
     capture::Submit(backbuffer, probe::PresentQueue(), view, probe::FrameIndex());
+}
+
+// What the mod draws over the game in the headset, besides the game itself. Left out in
+// safe mode.
+void CreateOverlayPipelines() {
+    CreatePanelPipeline();
+    highlight::Error highlightError;  // the scabbard's: without it, nothing else changes
+    if (highlight::Initialize(g_device, g_swapchainFormat, &highlightError)) {
+        Log("highlight: ready (format %d)", static_cast<int>(g_swapchainFormat));
+    } else {
+        Log("highlight: NOT available, %s failed (0x%08X)", highlightError.step,
+            static_cast<unsigned>(highlightError.result));
+    }
+    sparks::Error sparksError;  // the same: only the sparks of a block need it
+    if (sparks::Initialize(g_device, g_swapchainFormat, &sparksError)) {
+        Log("sparks: ready");
+    } else {
+        Log("sparks: NOT available, %s failed (0x%08X)", sparksError.step,
+            static_cast<unsigned>(sparksError.result));
+    }
 }
 
 bool CreateSwapchain() {
@@ -2651,20 +2698,10 @@ bool CreateSwapchain() {
     }
     g_swapchainFormat = static_cast<DXGI_FORMAT>(chosen);
     CreateBlitPipeline();
-    CreatePanelPipeline();
-    highlight::Error highlightError;  // the scabbard's: without it, nothing else changes
-    if (highlight::Initialize(g_device, g_swapchainFormat, &highlightError)) {
-        Log("highlight: ready (format %d)", static_cast<int>(g_swapchainFormat));
+    if (crash::SafeMode()) {
+        Log("xr: safe mode: no panel, highlight or sparks pipelines");
     } else {
-        Log("highlight: NOT available, %s failed (0x%08X)", highlightError.step,
-            static_cast<unsigned>(highlightError.result));
-    }
-    sparks::Error sparksError;  // the same: only the sparks of a block need it
-    if (sparks::Initialize(g_device, g_swapchainFormat, &sparksError)) {
-        Log("sparks: ready");
-    } else {
-        Log("sparks: NOT available, %s failed (0x%08X)", sparksError.step,
-            static_cast<unsigned>(sparksError.result));
+        CreateOverlayPipelines();
     }
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -2739,7 +2776,11 @@ bool CreateSwapchain() {
         g_swapchainHeight, static_cast<int>(g_swapchainFormat), g_eyeImages[0].size(),
         g_eyeImages[1].size());
 
-    g_readbackSize = static_cast<uint64_t>(g_swapchainWidth) * g_swapchainHeight * 4;
+    // Each row of a texture copied into a buffer starts on a 256-byte line. The width times
+    // 4 is not always one (it was for 2688, not for every headset), and a copy with a
+    // wrong pitch is undefined: it can lose the device on the first frame.
+    g_readbackPitch = crash::AlignedPitch(g_swapchainWidth, 4);
+    g_readbackSize = static_cast<uint64_t>(g_readbackPitch) * g_swapchainHeight;
     D3D12_RESOURCE_DESC bufferDesc{};
     bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     bufferDesc.Width = g_readbackSize;
@@ -2753,7 +2794,10 @@ bool CreateSwapchain() {
     readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
     readbackHeap.CreationNodeMask = 1;
     readbackHeap.VisibleNodeMask = 1;
-    for (int eye = 0; eye < 2; ++eye) {
+    const bool fourBytes = g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                           g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM ||
+                           g_swapchainFormat == DXGI_FORMAT_B8G8R8A8_UNORM;
+    for (int eye = 0; eye < 2 && fourBytes; ++eye) {
         if (FAILED(g_device->CreateCommittedResource(
                 &readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_readback[eye])))) {
@@ -2765,7 +2809,7 @@ bool CreateSwapchain() {
 }
 
 void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
-                     uint32_t height) {
+                     uint32_t height, uint32_t pitch) {
     // Letterbox detection: a cinematic has near-black bands across the top and
     // bottom of the game image. Check the full-resolution source before scaling.
     if (left) {
@@ -2773,7 +2817,7 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
         const uint32_t bottomStart = height - height / 12;
         auto darkRow = [&](uint32_t y) {
             uint32_t dark = 0;
-            const uint8_t* row = left + static_cast<size_t>(y) * width * 4;
+            const uint8_t* row = left + static_cast<size_t>(y) * pitch;
             for (uint32_t x = 0; x < width; x += 4) {
                 if (row[x * 4] < 12 && row[x * 4 + 1] < 12 && row[x * 4 + 2] < 12) {
                     ++dark;
@@ -2799,8 +2843,8 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     if (left && right) {
         uint32_t maxDiff = 0;
         for (uint32_t y = 0; y < height; y += 32) {
-            const uint8_t* l = left + static_cast<size_t>(y) * width * 4;
-            const uint8_t* r = right + static_cast<size_t>(y) * width * 4;
+            const uint8_t* l = left + static_cast<size_t>(y) * pitch;
+            const uint8_t* r = right + static_cast<size_t>(y) * pitch;
             for (uint32_t x = 0; x < width; x += 32) {
                 const uint32_t d = std::abs(l[x * 4] - r[x * 4]) +
                                    std::abs(l[x * 4 + 1] - r[x * 4 + 1]) +
@@ -2864,7 +2908,7 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     for (int y = static_cast<int>(outHeight) - 1; y >= 0; --y) {
         const size_t sourceRow = static_cast<size_t>(y * kScale);
         for (uint32_t x = 0; x < outWidth; ++x) {
-            const size_t index = (sourceRow * width + static_cast<size_t>(x * kScale)) * 4;
+            const size_t index = sourceRow * pitch + static_cast<size_t>(x * kScale) * 4;
             const uint8_t* l = left + index;
             row[x * 3 + 0] = l[2];
             row[x * 3 + 1] = l[1];
@@ -2910,7 +2954,7 @@ void CapturePreview(ID3D12Resource* const textures[2]) {
         destination.PlacedFootprint.Footprint.Width = g_swapchainWidth;
         destination.PlacedFootprint.Footprint.Height = g_swapchainHeight;
         destination.PlacedFootprint.Footprint.Depth = 1;
-        destination.PlacedFootprint.Footprint.RowPitch = g_swapchainWidth * 4;
+        destination.PlacedFootprint.Footprint.RowPitch = g_readbackPitch;
         g_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -2959,7 +3003,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     // share one thread; the game present thread only feeds the swapchain copies.
     static bool proxyInitialized = false;
     static uint64_t proxyLastAttempt = 0;
-    if (!proxyInitialized && g_swapchainFormat != DXGI_FORMAT_UNKNOWN &&
+    if (!proxyInitialized && !crash::SafeMode() && g_swapchainFormat != DXGI_FORMAT_UNKNOWN &&
         proxyrender::Enabled(g_exeDir)) {
         const uint64_t now = GetTickCount64();
         if (now - proxyLastAttempt >= 5000) {
@@ -3060,7 +3104,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // game image is submitted through the projection layer. Inside the
             // world-pinned quad it would be projected with the headset frustum
             // onto a narrow virtual screen (the "pancake" look), so skip it there.
-            if (proxyrender::Enabled(g_exeDir) && g_frames[1].view.vr) {
+            if (proxyInitialized && proxyrender::Enabled(g_exeDir) && g_frames[1].view.vr) {
                 const XrPosef& proxyPose = overlayView.pose;
                 const float proxyPosition[3] = {proxyPose.position.x, proxyPose.position.y,
                                                 proxyPose.position.z};
@@ -3102,7 +3146,13 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     ++g_fenceValue;
     g_queue->Signal(g_fence, g_fenceValue);
     g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
-    WaitForSingleObject(g_fenceEvent, 1000);
+    if (WaitForSingleObject(g_fenceEvent, 1000) != WAIT_OBJECT_0) {
+        static uint32_t slow = 0;
+        if (++slow <= 3) {
+            Log("xr: the GPU did not finish the headset's frame within 1 s (%u)", slow);
+        }
+        crash::CheckDevice(g_device, S_OK, "the headset's frame");
+    }
 
     if (capture) {
         void* left = nullptr;
@@ -3111,11 +3161,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             if (g_readback[1] && SUCCEEDED(g_readback[1]->Map(0, nullptr, &right)) && right) {
                 WritePreviewBmp(static_cast<const uint8_t*>(left),
                                 static_cast<const uint8_t*>(right), g_swapchainWidth,
-                                g_swapchainHeight);
+                                g_swapchainHeight, g_readbackPitch);
                 g_readback[1]->Unmap(0, nullptr);
             } else {
                 WritePreviewBmp(static_cast<const uint8_t*>(left), nullptr,
-                                g_swapchainWidth, g_swapchainHeight);
+                                g_swapchainWidth, g_swapchainHeight, g_readbackPitch);
             }
             g_readback[0]->Unmap(0, nullptr);
         }
@@ -3338,6 +3388,8 @@ void ThreadMain() {
                 sessionActive = true;
                 g_active.store(true, std::memory_order_relaxed);
                 Log("xr: session running, sampling HMD orientation");
+                crash::Mark(progress::Stage::Session);
+                crash::Reassert();
             }
         }
 
@@ -3571,6 +3623,12 @@ void ThreadMain() {
         endInfo.layerCount = rendered ? (firstPerson ? 1u : (stereo ? 2u : 1u)) : 0u;
         endInfo.layers = rendered ? (firstPerson ? &firstPersonLayer : layers) : nullptr;
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
+        static bool firstFrame = false;
+        if (!firstFrame && rendered && XR_SUCCEEDED(endResult)) {
+            firstFrame = true;
+            crash::Mark(progress::Stage::FirstXrFrame);
+            crash::Reassert();
+        }
         static XrResult lastEndResult = XR_SUCCESS;
         static uint32_t lastEndLayerCount = 0xFFFFFFFFu;
         static bool lastEndProjection = false;

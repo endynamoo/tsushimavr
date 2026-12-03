@@ -96,6 +96,33 @@ void Log(const char* fmt, ...) {
     OutputDebugStringA("\n");
 }
 
+void LogRaw(const char* text, size_t length) {
+    if (g_path.empty() || !text || !length) {
+        return;
+    }
+    HANDLE file = CreateFileW(g_path.c_str(), FILE_APPEND_DATA,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    // The log is a text-mode file: its lines end in \r\n.
+    char line[1024];
+    size_t used = 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (text[i] == '\n') {
+            line[used++] = '\r';
+        }
+        line[used++] = text[i];
+        if (used + 2 >= sizeof(line) || i + 1 == length) {
+            DWORD written = 0;
+            WriteFile(file, line, static_cast<DWORD>(used), &written, nullptr);
+            used = 0;
+        }
+    }
+    CloseHandle(file);
+}
+
 void LogFlush() {
     std::lock_guard lock(g_mutex);
     if (g_file) {

@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "game/CameraMath.h"
+#include "platform/CrashGuard.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
 
@@ -75,6 +76,7 @@ bool UseQueue(State& s, ID3D12Device* device, ID3D12CommandQueue* queue) {
             CloseHandle(event);
         }
         if (s.fence->GetCompletedValue() < s.lastValue) {
+            crash::CheckDevice(device, S_OK, "the capture copy");
             return false;  // still busy: try again on the next frame
         }
     }

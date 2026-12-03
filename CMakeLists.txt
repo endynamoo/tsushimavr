@@ -40,6 +40,7 @@ add_library(tsushimavr SHARED
     src/xr/HeadTracking.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
+    src/platform/CrashGuard.cpp
     src/platform/DrawTrace.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
@@ -681,7 +682,7 @@ target_compile_definitions(tsushimavr_launcher PRIVATE
     _UNICODE
 )
 target_compile_options(tsushimavr_launcher PRIVATE /permissive- /utf-8 /W3)
-target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version)
+target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi)
 # The static runtime: the launcher has to start even when the Visual C++ runtime is
 # missing, so that it can say so.
 set_property(TARGET tsushimavr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -708,6 +709,18 @@ target_include_directories(signatures_selftest PRIVATE src)
 target_compile_definitions(signatures_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_options(signatures_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(signatures_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the crash handler's formatting, the launch progress and safe mode, and
+# the launcher's system check (GPU, driver, clashing programs, the NVIDIA profile). Run:
+#   build\bin\diagnostics_selftest.exe
+add_executable(diagnostics_selftest tests/diagnostics_selftest.cpp)
+target_include_directories(diagnostics_selftest PRIVATE src)
+target_compile_options(diagnostics_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(diagnostics_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
