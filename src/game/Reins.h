@@ -39,7 +39,17 @@
 //
 // reins.txt (all numbers optional, each out of range keeps its default):
 //   <forward cm> <up cm> <half width cm> <reach cm> <pull cm> <side cm> <brake start cm>
-//   <brake full cm> <go 0-1>
+//   <brake full cm> <go 0-1> <dead cm> <smooth s>
+//
+// Tuned after bout 65 (2026-12-03). The hands held the reins 29 to 37 cm ahead of the hips
+// and 20 to 25 above them, while the bar was 10 up; and the hilt, in the saddle, was taken
+// with the right hand 13 cm ahead and 38 up, only about 23 cm from a hand on the reins. So
+// the bar is now where the hands were (36 ahead, 24 up), about 27 cm from the hilt, and a
+// press that is nearer to the hilt or the scabbard than to the reins is the sword's
+// (Pose::other). The steering was twitchy: 9 cm of one hand sideways gave 41 degrees, and
+// 2 to 3 cm of drift flipped it between left, right and straight. Now `dead` cm of drift
+// steers nothing, a full turn needs more (25 cm of pull, 30 sideways), the steer is
+// smoothed over `smooth` seconds, and a turn ends only below half of what started it.
 
 #include <cmath>
 
@@ -47,22 +57,24 @@ namespace tsv::reins {
 
 struct Config {
     bool on = false;
-    float forward = 30.0f;    // the reins ahead of Jin's hips, cm
-    float up = 10.0f;         // above them
-    float halfWidth = 10.0f;  // each hand's point to the side of the middle
-    float reach = 18.0f;      // a press this close to the bar takes them
-    float pull = 15.0f;       // one hand this much further back than the other: a full turn
-    float side = 20.0f;       // the hands this far to a side: a full turn
-    float brakeStart = 8.0f;  // both hands back this far: it starts to slow
-    float brakeFull = 20.0f;  // and here it stops
+    float forward = 36.0f;    // the reins ahead of Jin's hips, cm (bout 65: 30)
+    float up = 24.0f;         // above them (10)
+    float halfWidth = 12.0f;  // each hand's point to the side of the middle (10)
+    float reach = 16.0f;      // a press this close to the bar takes them (18)
+    float pull = 25.0f;       // one hand this much further back than the other: a full turn (15)
+    float side = 30.0f;       // the hands this far to a side: a full turn (20)
+    float brakeStart = 10.0f;  // both hands back this far: it starts to slow (8)
+    float brakeFull = 22.0f;  // and here it stops (20)
     float go = 1.0f;          // the stick sent forward while held (0: the stick gives speed)
+    float dead = 3.0f;        // cm of a hand's drift (sideways, or one pulled) that steers nothing
+    float smooth = 0.2f;      // s over which the steer follows the hands (0: at once)
 };
 
 inline bool Same(const Config& a, const Config& b) {
     return a.on == b.on && a.forward == b.forward && a.up == b.up &&
            a.halfWidth == b.halfWidth && a.reach == b.reach && a.pull == b.pull &&
            a.side == b.side && a.brakeStart == b.brakeStart && a.brakeFull == b.brakeFull &&
-           a.go == b.go;
+           a.go == b.go && a.dead == b.dead && a.smooth == b.smooth;
 }
 
 inline bool In(float v, float low, float high) {
@@ -86,6 +98,8 @@ inline Config Parse(bool exists, const float* n, int count) {
     take(6, 0.0f, 40.0f, &c.brakeStart);
     take(7, 2.0f, 60.0f, &c.brakeFull);
     take(8, 0.0f, 1.0f, &c.go);
+    take(9, 0.0f, 15.0f, &c.dead);
+    take(10, 0.0f, 1.0f, &c.smooth);
     if (c.brakeFull < c.brakeStart + 2.0f) {
         c.brakeFull = c.brakeStart + 2.0f;
     }
@@ -99,6 +113,10 @@ struct Pose {
     float hips[3] = {};
     bool valid[2] = {};
     float hand[2][3] = {};  // the controllers' grips, as Jin's hands
+    // cm from each hand to where its grip would take something else (the hilt for the
+    // right, the scabbard for the left), -1 when nothing is near or known. A press nearer
+    // to that than to the reins is not theirs.
+    float other[2] = {-1.0f, -1.0f};
 };
 
 // Turns `in` (Jin's model space: x forward, y left, z up) by `angle` radians counter-clockwise
@@ -140,7 +158,7 @@ inline float Distance(const Config& c, const float hips[3], const float p[3]) {
     return std::sqrt(sum);
 }
 
-enum class Event { None, Near, Took, Busy, LetGo, Dismounted };
+enum class Event { None, Near, Took, Busy, Nearer, LetGo, Dismounted };
 enum class Mode { Free, Go, Left, Right, Slow, Stop };
 
 inline const char* ModeName(Mode m) {
@@ -159,6 +177,7 @@ struct Input {
     Pose pose;
     bool grip[2] = {};  // the player's grips
     bool busy[2] = {};  // the hand already holds something (see the priority above)
+    float dt = 0.0f;    // s since the last update, for the smoothing (0: none)
 };
 
 struct Output {
@@ -175,6 +194,7 @@ struct Output {
 };
 
 inline constexpr float kTurned = 0.15f;  // a steer past this is a turn, for the log
+inline constexpr float kStraight = 0.08f;  // and a turn ends below this
 inline constexpr float kFullTurn = 1.57079633f;  // a full steer: the stick fully to the side
 
 class Reins {
@@ -203,8 +223,11 @@ public:
                     }
                 }
             } else if (riding && press && within) {
+                const float other = in.pose.other[side];
                 if (in.busy[side]) {
                     out.event[side] = Event::Busy;
+                } else if (other >= 0.0f && other < out.distance[side]) {
+                    out.event[side] = Event::Nearer;  // the hilt or the scabbard takes it
                 } else {
                     held_[side] = true;
                     for (int i = 0; i < 3; ++i) {
@@ -220,7 +243,7 @@ public:
             gripWas_[side] = in.grip[side];
             out.held[side] = held_[side];
         }
-        Steer(c, &out);
+        Steer(c, in.dt, &out);
         out_ = out;
         return out;
     }
@@ -250,8 +273,15 @@ private:
         return std::isfinite(v) ? std::fmax(-1.0f, std::fmin(1.0f, v)) : 0.0f;
     }
 
-    void Steer(const Config& c, Output* out) const {
+    // `v` with `dead` taken off toward 0.
+    static float Dead(float v, float dead) {
+        return v > dead ? v - dead : v < -dead ? v + dead : 0.0f;
+    }
+
+    void Steer(const Config& c, float dt, Output* out) {
         if (!out->any()) {
+            steer_ = 0.0f;
+            mode_ = Mode::Free;
             return;
         }
         float pulled = 0.0f;  // how far back both hands are (the lesser)
@@ -267,20 +297,29 @@ private:
         }
         sideways /= static_cast<float>(hands);
         out->sideways = sideways;
-        float steer = sideways / c.side;
+        float steer = Dead(sideways, c.dead) / c.side;
         if (hands == 2) {
-            steer += (out->back[0] - out->back[1]) / c.pull;  // the left pulled more: left
+            // The left pulled more: left.
+            steer += Dead(out->back[0] - out->back[1], c.dead) / c.pull;
         }
-        out->steer = Clamp(steer);
+        const float target = Clamp(steer);
+        const bool smooth = c.smooth > 0.0f && dt > 0.0f && dt <= 0.5f && mode_ != Mode::Free;
+        steer_ = smooth ? steer_ + (target - steer_) * (1.0f - std::exp(-dt / c.smooth)) : target;
+        out->steer = Clamp(steer_);
         const float span = c.brakeFull - c.brakeStart;
         out->brake = span > 0.0f
                          ? std::fmax(0.0f, std::fmin(1.0f, (pulled - c.brakeStart) / span))
                          : (pulled >= c.brakeFull ? 1.0f : 0.0f);
+        // A turn goes on until the steer is nearly straight, so that a little drift
+        // does not flip it.
+        const float left = mode_ == Mode::Left ? kStraight : kTurned;
+        const float right = mode_ == Mode::Right ? kStraight : kTurned;
         out->mode = out->brake >= 1.0f       ? Mode::Stop
                     : out->brake > 0.0f      ? Mode::Slow
-                    : out->steer > kTurned   ? Mode::Left
-                    : out->steer < -kTurned  ? Mode::Right
+                    : out->steer > left      ? Mode::Left
+                    : out->steer < -right    ? Mode::Right
                                              : Mode::Go;
+        mode_ = out->mode;
     }
 
     bool held_[2] = {};
@@ -288,6 +327,8 @@ private:
     bool near_[2] = {};
     float grab_[2][3] = {};
     float offset_[2][3] = {};
+    float steer_ = 0.0f;  // smoothed
+    Mode mode_ = Mode::Free;
     Output out_;
 };
 

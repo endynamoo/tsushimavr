@@ -1212,11 +1212,11 @@ void ReadReins() {
     read = now;
     const std::wstring path = g_exeDir + L"reins.txt";
     const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    float numbers[9] = {};
+    float numbers[11] = {};
     int count = 0;
     if (exists) {
         std::ifstream file(path);
-        while (file && count < 9 && file >> numbers[count]) {
+        while (file && count < 11 && file >> numbers[count]) {
             ++count;
         }
     }
@@ -1228,9 +1228,10 @@ void ReadReins() {
             Log("reins: reins.txt ON: the reins %.0f cm ahead of Jin's hips, %.0f up, %.0f to "
                 "each side; a grip pressed within %.0f cm takes them. Pull one side %.0f cm "
                 "back (or both hands %.0f cm to a side) for a full turn; both back %.0f cm "
-                "slows, %.0f stops; held, it goes at %.2f",
+                "slows, %.0f stops; held, it goes at %.2f; %.0f cm of drift steers nothing, "
+                "and the steer follows over %.2f s",
                 next.forward, next.up, next.halfWidth, next.reach, next.pull, next.side,
-                next.brakeStart, next.brakeFull, next.go);
+                next.brakeStart, next.brakeFull, next.go, next.dead, next.smooth);
         } else {
             Log("reins: off (no reins.txt)");
         }
@@ -1254,6 +1255,9 @@ void TakeReins(input::GamepadState* pad) {
             in.pose = g_reinPose;
         }
     }
+    static uint64_t lastUpdate = 0;
+    in.dt = lastUpdate != 0 ? static_cast<float>(now - lastUpdate) / 1000.0f : 0.0f;
+    lastUpdate = now;
     in.grip[0] = pad->leftShoulder;
     in.grip[1] = pad->rightShoulder;
     // What the hands already hold keeps them (the priority in Reins.h).
@@ -1291,6 +1295,12 @@ void TakeReins(input::GamepadState* pad) {
                               : (sword.known && (sword.handle || !sword.stored) ? "the sword"
                                  : bow                                         ? "the bow"
                                                                                : "a gadget"));
+                break;
+            case reins::Event::Nearer:
+                Log("reins: %s pressed %.0f cm from the reins, but %.0f cm from the %s: that "
+                    "takes it",
+                    ReinGrip(side), out.distance[side], in.pose.other[side],
+                    side == 0 ? "scabbard" : "hilt");
                 break;
             case reins::Event::LetGo:
                 Log("reins: %s let go of the reins", ReinGrip(side));

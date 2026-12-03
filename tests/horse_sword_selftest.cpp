@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <string_view>
 
 #include "game/HorseSword.h"
@@ -43,12 +44,25 @@ void TestParse() {
     Check("parse: unknown refused", !Parse("LB Z", &plan) && plan.count == before.count);
     Check("parse: longer names refused", !Parse("LBX", &plan) && !Parse("XX", &plan));
     Check("parse: empty refused", !Parse("", &plan) && !Parse(" ,\n", &plan));
-    Check("parse: too many refused", !Parse("X X X X X X X X X", &plan));
-    Check("parse: as many as allowed", Parse("X X X X X X X X", &plan) && plan.count == kMostTries);
+    std::string most;
+    for (int i = 0; i < kMostTries; ++i) {
+        most += "X ";
+    }
+    Check("parse: as many as allowed", Parse(most.c_str(), &plan) && plan.count == kMostTries);
+    most += "X";
+    Check("parse: too many refused", !Parse(most.c_str(), &plan));
     Check("parse: one", Parse("Y", &plan) && plan.count == 1 && plan.button[0] == Button::Y);
     const Plan horse = DefaultHorse();
-    Check("default: LB then X", horse.count == 2 && horse.button[0] == Button::LB &&
-                                    horse.button[1] == Button::X);
+    Check("default in the saddle: X (bout 65: LB did nothing there)",
+          horse.count == 1 && horse.button[0] == Button::X);
+    const Plan air = DefaultAir();
+    Check("default in the air: X, then LB", air.count == 2 && air.button[0] == Button::X &&
+                                                air.button[1] == Button::LB);
+    const Plan repeated = Repeat(air, 5, true);
+    Check("repeat: the last one again", repeated.count == 5 && repeated.early &&
+                                            repeated.button[0] == Button::X &&
+                                            repeated.button[1] == Button::LB &&
+                                            repeated.button[4] == Button::LB);
     Check("names", std::string_view(Name(Button::LB)) == "LB" &&
                        std::string_view(Name(Button::RB)) == "RB");
 }
@@ -69,12 +83,15 @@ void TestDrawPlan() {
         Check("dismount: in the saddle without horse_sword, once",
               plans.Update(1, false, 2000, true, false, horse).count == 1);
         const Plan off = plans.Update(0, true, 2100, true, false, horse);  // jumped off
-        Check("dismount: in the air, LB again and again",
-              off.count == kSettleTries && off.button[0] == Button::LB &&
-                  off.button[kSettleTries - 1] == Button::LB && plans.settling());
+        Check("dismount: in the air, X then LB again and again, from the take",
+              off.count == kSettleTries && off.button[0] == Button::X &&
+                  off.button[1] == Button::LB && off.button[kSettleTries - 1] == Button::LB &&
+                  off.early && plans.settling() && plans.inAir());
         plans.Update(0, true, 2900, true, false, horse);  // still in the air
-        Check("dismount: landed, still settling",
-              plans.Update(0, false, 3000, true, false, horse).count == kSettleTries);
+        const Plan landed = plans.Update(0, false, 3000, true, false, horse);
+        Check("dismount: landed, LB again and again, after a pull as on foot",
+              landed.count == kSettleTries && landed.button[0] == Button::LB && !landed.early &&
+                  !plans.inAir());
         Check("dismount: until 3 s after the air",
               plans.Update(0, false, 2900 + kSettleMs - 1, true, false, horse).count ==
                   kSettleTries);
@@ -87,8 +104,11 @@ void TestDrawPlan() {
     {
         DrawPlan plans;  // horse_sword.txt
         const Plan saddle = plans.Update(1, false, 1000, false, true, horse);
-        Check("horse: its buttons in the saddle",
-              saddle.count == 2 && saddle.button[1] == Button::X);
+        Check("horse: X again and again in the saddle, from the take",
+              saddle.count == kSettleTries && saddle.button[0] == Button::X &&
+                  saddle.button[kSettleTries - 1] == Button::X && saddle.early);
+        Check("horse: the air without dismount_draw: once",
+              plans.Update(0, true, 1050, false, true, horse).count == 1);
         Check("horse: once on foot without dismount_draw",
               plans.Update(0, false, 1100, false, true, horse).count == 1);
     }
@@ -248,6 +268,25 @@ void TestTries() {
     }
 }
 
+// In the saddle and the air the draw starts as the handle is taken, with no pull.
+void TestEarly() {
+    Player p;
+    p.in.early = true;
+    p.in.tries = kSettleTries;
+    p.drawsOn = 0;
+    p.in.grip[1] = true;
+    p.Run(28);
+    Check("early: pressed at the take", p.presses == 1 && p.out.state != State::Stored);
+    p.Run(100);
+    Check("early: the game drew it, and it waits for the pull", p.out.state == State::Sliding &&
+                                                                 p.out.hold[1]);
+    Player q;  // without: nothing until the pull
+    q.in.tries = kSettleTries;
+    q.in.grip[1] = true;
+    q.Run(200);
+    Check("not early: nothing until the pull", q.presses == 0 && q.out.state == State::Stored);
+}
+
 void TestButtons() {
     SwordButtons buttons;
     SwordState sword;
@@ -277,6 +316,7 @@ int main() {
     TestDrawPlan();
     TestHolsters();
     TestTries();
+    TestEarly();
     TestButtons();
     std::printf("horse_sword_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

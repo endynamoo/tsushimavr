@@ -388,10 +388,14 @@ public:
         // How many times the draw button is pressed, kRetryMs apart, before the game has
         // refused (HorseSword.h: after a dismount, or in the saddle). 1 is once.
         int tries = 1;
+        // Start the draw as soon as the handle is taken, not after a pull: in the saddle and
+        // in the air, where the game is slower to draw (HorseSword.h).
+        bool early = false;
     };
     struct Output {
         State state = State::Unknown;
         bool inReach[2] = {};     // a grip pressed now takes hold
+        float reach[2] = {-1.0f, -1.0f};  // cm from the hand to where it takes hold, -1 none
         bool hold[2] = {};        // left: the scabbard, right: the handle
         // How much of `anchor` his right wrist uses. The left one is free: the scabbard
         // goes with it.
@@ -570,6 +574,7 @@ public:
             out.hold[side] = hold_[side];
             // The left grip is the game's guard except at the scabbard.
             out.inReach[side] = inReach_[side] && CanTake(side);
+            out.reach[side] = CanTake(side) ? reach_[side] : -1.0f;
         }
         out.scabbardDropped = scabDropped_;
         out.inReach[0] = out.inReach[0] || (scabDropped_ && in.canPickScabbard && known_[0]);
@@ -591,8 +596,11 @@ private:
     static constexpr uint64_t kDrawMs = 120;  // LB: it drew within 1/60 s
     static constexpr uint64_t kDrawWaitMs = 800;
     static constexpr uint64_t kRedrawMs = 3000;  // twice within this: the game wins
-    static constexpr uint64_t kRetryMs = 250;    // from one press to the next (`tries`)
-    static constexpr int kMostTries = 8;
+    // From one press to the next (`tries`), each down for kRetryDownMs: the game takes a
+    // press within 1/60 s, so a shorter gap only finds the moment it will draw sooner.
+    static constexpr uint64_t kRetryMs = 150;
+    static constexpr uint64_t kRetryDownMs = 90;
+    static constexpr int kMostTries = 16;
 
     static int Tries(int tries) { return tries < 1 ? 1 : tries > kMostTries ? kMostTries : tries; }
     // How long the game has to draw it: after the last press, as long as after one.
@@ -606,7 +614,7 @@ private:
             return false;
         }
         *which = static_cast<int>(press);
-        return elapsed - press * kRetryMs < kDrawMs;
+        return elapsed - press * kRetryMs < (Tries(tries) > 1 ? kRetryDownMs : kDrawMs);
     }
     static constexpr float kLostSeconds = 0.3f;
     static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -1030,6 +1038,7 @@ private:
                                               at_[side][1] - target[1],
                                               at_[side][2] - target[2]);
             inReach_[side] = known_[side] && distance <= kReach[side];
+            reach_[side] = known_[side] ? distance : -1.0f;
             if (side == 0 && state_ == State::Held &&
                 (in.leftOnHilt || in.leftToHilt < distance)) {
                 inReach_[0] = false;  // the grip is for the hilt
@@ -1101,7 +1110,7 @@ private:
             redrawing_ = false;
         }
         const bool starts =
-            thumbed || (hold_[1] && pull >= (hold_[0] ? kStartHeld : kStartAlone));
+            thumbed || (hold_[1] && (in.early || pull >= (hold_[0] ? kStartHeld : kStartAlone)));
         switch (state_) {
         case State::Stored:
             if (in.drawn == 1) {
@@ -1210,6 +1219,7 @@ private:
     bool thumbWas_ = false;
     bool known_[2] = {};
     bool inReach_[2] = {};
+    float reach_[2] = {-1.0f, -1.0f};
     bool hold_[2] = {};
     bool thumb_ = false;      // the thumb has pushed the hilt up
     bool loose_ = false;      // it has been pushed up in this draw
