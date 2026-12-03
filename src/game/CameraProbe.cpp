@@ -5098,7 +5098,9 @@ void FollowSteps(bool onHero, const float lean[3], const float centre[16],
             "camera %lu, Jin %u",
             !follow.following() ? "STOPPED" : was ? "following" : "STARTED",
             std::hypot(lean[0], lean[1]), lean[2], state.added - loggedAdded,
-            state.pushed - loggedPushed, state.blocked ? ", BLOCKED" : "", worst, images,
+            state.pushed - loggedPushed,
+            state.blocked ? ", BLOCKED" : state.game ? ", WAITING (a pair moves him)" : "", worst,
+            images,
             GetCurrentThreadId(), state.thread);
         loggedAdded = state.added;
         loggedPushed = state.pushed;

@@ -21,6 +21,15 @@
 // speed is only left as it is, and a second update in the same frame counts toward the
 // speed by its move.
 //
+// The game's own moves are never stretched (bouts 95 and 96, 2026-12-03: "I can feel the
+// magnetism fighting with my movement, we should surrender it to the animation more"). When
+// the game took Jin's body (a block, a parry, a deflect, a finisher, a roll), `free` went
+// false but the stretch only eased out over kEase, so it stayed above 1.05 for about half a
+// second: in all 9 seconds with a hand-over, 281 more steps were stretched than the player
+// walked him in, by up to 3 times, with the stick held at 0.9 to 1.0. The game's paired
+// alignment and its bounce were made up to three times as long. Now a step that is not free
+// is the game's at once, and the stretch eases in again from 1 when he is free.
+//
 // Pull (finishers.txt): in a finisher the two float toward each other until they meet.
 namespace tsv::combatpace {
 
@@ -28,7 +37,7 @@ inline constexpr float kPace = 450.0f;      // cm/s, with the stick all the way
 inline constexpr float kSlowest = 20.0f;    // cm/s: slower is standing, not a direction
 inline constexpr float kFastest = 300.0f;   // cm/s: faster is the game's own move
 inline constexpr float kMostScale = 3.0f;
-inline constexpr float kEase = 0.15f;       // s, both ways
+inline constexpr float kEase = 0.15f;       // s, in only: out is at once when not free
 inline constexpr float kLeastStick = 0.2f;
 inline constexpr float kWindow = 0.1f;      // s, over which the game's speed is judged
 inline constexpr float kShortest = 0.004f;  // s: a shorter gap is a second update in a frame
@@ -38,8 +47,9 @@ inline constexpr float kJump = 2.5f;        // a step this much faster than his 
 class Pace {
 public:
     // `step`: the game's own move this update, cm (X and Y); changed in place. `dt`: the
-    // time since the last update. `combat`: in a fight. `free`: on foot, not in a finisher
-    // or another scripted move. Returns the scale it used for this step.
+    // time since the last update. `combat`: in a fight. `free`: on foot, and his body is
+    // his: not in a finisher, a pair (a block, a parry, a hit on him) or another scripted
+    // move. Returns the scale it used for this step.
     float Update(float step[2], float dt, float stick, bool combat, bool free) {
         if (!(dt > 0.0f) || dt > 0.25f) {  // a new Jin, a pause or a load
             Reset();
@@ -55,9 +65,16 @@ public:
         moved_ = moved_ * keep + length;
         time_ = time_ * keep + dt;
         speed_ = time_ > 1e-4f ? moved_ / time_ : 0.0f;
+        gap_ = gap_ > 0.0f ? gap_ + (dt - gap_) * 0.1f : dt;
+        if (!free) {
+            // The game has his body: its step as it is, from this update on. The speed and
+            // the gap above go on, so the stretch eases in again from 1 once he is free.
+            scale_ = want_ = 1.0f;
+            return 1.0f;
+        }
         const bool slow = speed_ >= kSlowest && speed_ < kFastest;
         want_ = 1.0f;
-        if (combat && free && slow && std::isfinite(stick) && stick >= kLeastStick) {
+        if (combat && slow && std::isfinite(stick) && stick >= kLeastStick) {
             want_ = std::clamp(kPace * std::min(stick, 1.0f) / speed_, 1.0f, kMostScale);
         }
         if (speed_ >= kFastest) {
@@ -69,8 +86,7 @@ public:
         // dodge or a lunge, before the speed above has caught up) is the game's own too.
         // It is measured against the usual time between updates, so a short gap with an
         // ordinary step is not one, and neither are steps that only take turns with
-        // smaller ones (0 and 300 cm/s at 150).
-        gap_ = gap_ > 0.0f ? gap_ + (dt - gap_) * 0.1f : dt;
+        // smaller ones (0 and 300 cm/s at 150). The usual gap is kept above.
         const float own = length / std::max(gap_, kShortest);
         if (own >= kFastest && own > kJump * before) {
             return 1.0f;
@@ -96,6 +112,47 @@ private:
     float time_ = 0.0f;   // s, the same
     float speed_ = 0.0f;
     float gap_ = 0.0f;    // s, the usual time between updates
+};
+
+// Who moves Jin's root in the hook (RoomMove.cpp): the game, while a pair holds him. That is a
+// pair of ours or the game's own block or parry that the combat arbiter follows (`held`), or
+// any pair of the game's he is in himself (`paired`: his melee component's pair state is not
+// -1: his block or parry, a hit that staggers him, a paired move). Bout 96 had six such holds
+// of 0.28 to 0.81 s, and his own pair state stayed set up to about 1 s after a hit. Then
+// neither the pace nor room scale adds to the game's steps: its alignment and its bounce play
+// as the animation has them, and room scale catches up after (RoomFollow.h). A pair state
+// that stays set longer than kMostPairPause is taken as stale, so the mod's own moves never
+// stop for good if the game leaves it set.
+inline constexpr float kMostPairPause = 3.0f;  // s
+
+class PairPause {
+public:
+    // `held`, `paired` as above, now; `dt` the time since the last update. Whether the game
+    // moves him now.
+    bool Update(bool held, bool paired, float dt) {
+        if (!paired) {
+            pairedTime_ = 0.0f;
+        } else if (dt > 0.0f && dt <= 0.25f) {
+            pairedTime_ += dt;
+        }
+        stale_ = paired && pairedTime_ > kMostPairPause;
+        const bool game = held || (paired && !stale_);
+        if (game) {
+            gameTime_ = game_ && dt > 0.0f && dt <= 0.25f ? gameTime_ + dt : 0.0f;
+        }
+        game_ = game;
+        return game;
+    }
+
+    bool game() const { return game_; }
+    bool stale() const { return stale_; }
+    float gameTime() const { return gameTime_; }  // s the game has moved him so far, or last
+
+private:
+    bool game_ = false;
+    bool stale_ = false;
+    float pairedTime_ = 0.0f;
+    float gameTime_ = 0.0f;
 };
 
 // In a fight: the game's flag, or an enemy that attacked or was hit within kFightHold, no

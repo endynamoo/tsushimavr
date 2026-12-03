@@ -40,6 +40,12 @@ std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook to
 std::atomic<float> g_foeAdd[2] = {};      // his share of the pull, for his next turn
 std::atomic<uintptr_t> g_fighter{0};      // the last enemy who attacked or was hit
 std::atomic<ULONGLONG> g_fighterTick{0};
+// A pair holds Jin (CombatPace.h PairPause): the arbiter's word, and his own pair state.
+std::atomic<bool> g_held{false};
+std::atomic<ULONGLONG> g_heldTick{0};
+constexpr uintptr_t kComp = 0x9C8;        // in a person: his melee component
+constexpr uintptr_t kPairState = 0x10B0;  // in it: int, -1 when in no pair (FakeAttack.cpp)
+constexpr int kMostPauseLogs = 200;
 
 std::mutex g_lock;  // everything below
 roomfollow::Mover g_mover;
@@ -66,7 +72,22 @@ uint8_t ReadByte(uintptr_t address) {
     }
 }
 
+// Jin's own pair state, or -1 when it cannot be read (then he is taken as in no pair).
+int ReadPairState(uintptr_t jin) {
+    __try {
+        const uintptr_t comp = *reinterpret_cast<const uintptr_t*>(jin + kComp);
+        if (comp < 0x10000) {
+            return -1;
+        }
+        return *reinterpret_cast<const int*>(comp + kPairState);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 combatpace::Pace g_pace;  // under g_lock
+combatpace::PairPause g_pause;  // under g_lock
+int g_pauseLogs = 0;            // under g_lock
 
 // What the pace saw in the last second, for its log line (under g_lock).
 struct PaceSeen {
@@ -76,6 +97,7 @@ struct PaceSeen {
     int foe = 0;       // an enemy near who attacked or was hit
     int free = 0;
     int pushed = 0;    // the stick at least kLeastStick
+    int paired = 0;    // a pair moved him (PairPause): his steps left as the game's
     int stretched = 0;
     int fast = 0;      // the game's own speed at kFastest or more
     int still = 0;     // under kSlowest
@@ -104,10 +126,11 @@ void LogPace(ULONGLONG tick) {
     }
     Log("pace: %d updates (%d twice in a frame); fight flag in %d (byte %02X), enemy near "
         "in %d, on foot in %d, stick in %d (%.2f on average); the game %.0f cm/s (%d "
-        "standing, %d fast), stretched in %d, up to %.1f times; so %.0f cm/s",
+        "standing, %d fast), stretched in %d, up to %.1f times; so %.0f cm/s; a pair moved "
+        "him in %d (left as the game's)",
         s.updates, s.twice, s.flag, s.flags, s.foe, s.free, s.pushed,
         s.stick / static_cast<float>(s.updates), s.game / s.time, s.still, s.fast,
-        s.stretched, s.most, s.moved / s.time);
+        s.stretched, s.most, s.moved / s.time, s.paired);
 }
 
 void OnFoe(SafetyHookContext& ctx) {
@@ -152,6 +175,30 @@ void OnCopy(SafetyHookContext& ctx) {
     const ULONGLONG tick = GetTickCount64();
     const bool fresh = g_askTick != 0 && tick - g_askTick <= kFreshMs;
     const float none[2] = {0.0f, 0.0f};
+    // A pair moves him (CombatPace.h PairPause): the game's steps are left as they are.
+    const bool held = g_held.load(std::memory_order_relaxed) &&
+                      tick - g_heldTick.load(std::memory_order_relaxed) <= kFreshMs;
+    const int pairState = ReadPairState(ctx.rbx);
+    const bool wasGame = g_pause.game();
+    const float wasTime = g_pause.gameTime();
+    const bool wasStale = g_pause.stale();
+    const bool gameMoves = g_pause.Update(held, pairState != -1, dt);
+    if ((gameMoves != wasGame || (g_pause.stale() && !wasStale)) && g_pauseLogs < kMostPauseLogs) {
+        ++g_pauseLogs;
+        if (g_pause.stale() && !wasStale) {
+            Log("pace: Jin's pair state %d has stayed set for %.1f s: taken as stale, the pace "
+                "and room scale are his again",
+                pairState, combatpace::kMostPairPause);
+        } else if (gameMoves) {
+            Log("pace: a pair moves Jin (%s, his pair state %d): no pace and no room scale "
+                "until it lets go",
+                held ? "one the combat arbiter follows" : "his own", pairState);
+        } else {
+            Log("pace: the pair let go of Jin after %.0f ms: the pace eases in again, room scale "
+                "catches up",
+                wasTime * 1000.0f);
+        }
+    }
     // The game's own step this frame, before the room's: in a fight, at the player's pace.
     float step[2] = {next[0] - now[0], next[1] - now[1]};
     const float game[2] = {step[0], step[1]};
@@ -168,7 +215,7 @@ void OnCopy(SafetyHookContext& ctx) {
             foeNear = combatpace::FoeNear(static_cast<float>(tick - at) / 1000.0f, now,
                                           fighterPlace);
         }
-        const bool free = g_free.load(std::memory_order_relaxed);
+        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves;
         const float scale = g_pace.Update(step, dt, stick, flag || foeNear, free);
         const float gameLength = std::sqrt(game[0] * game[0] + game[1] * game[1]);
         PaceSeen& s = g_seen;
@@ -178,6 +225,7 @@ void OnCopy(SafetyHookContext& ctx) {
         s.foe += foeNear ? 1 : 0;
         s.free += free ? 1 : 0;
         s.pushed += stick >= combatpace::kLeastStick ? 1 : 0;
+        s.paired += gameMoves ? 1 : 0;
         s.stretched += scale > 1.05f ? 1 : 0;
         s.fast += g_pace.speed() >= combatpace::kFastest ? 1 : 0;
         s.still += g_pace.speed() < combatpace::kSlowest ? 1 : 0;
@@ -191,7 +239,9 @@ void OnCopy(SafetyHookContext& ctx) {
         s.flags = flags;
         LogPace(tick);
     }
-    g_mover.Update(now, next, fresh ? g_left : none, dt, add);
+    // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
+    // left to go).
+    g_mover.Update(now, next, fresh && !gameMoves ? g_left : none, dt, add);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
@@ -262,6 +312,11 @@ void SetScene(bool free, uintptr_t finishing) {
     }
 }
 
+void SetHeld(bool held) {
+    g_held.store(held, std::memory_order_relaxed);
+    g_heldTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
 void Ask(const float left[2]) {
     std::lock_guard guard(g_lock);
     g_left[0] = left[0];
@@ -275,7 +330,8 @@ State Read() {
             g_mover.added(),
             g_mover.pushed(),
             g_mover.blocked(),
-            g_thread};
+            g_thread,
+            g_pause.game()};
 }
 
 }  // namespace tsv::roommove

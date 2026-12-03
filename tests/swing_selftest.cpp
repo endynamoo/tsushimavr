@@ -869,6 +869,84 @@ void TestCombatPace() {
         Pull(jin, bad, dt, true, j, f);
         Check("pull: not a number, nothing", j[0] == 0.0f && f[0] == 0.0f);
     }
+    // Bouts 95 and 96: when the game took his body the stretch eased out over half a second,
+    // and the game's paired alignment was made up to three times as long.
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: stretched before the hand-over", pace.scale() > 2.9f);
+        step[0] = 150.0f * dt;
+        step[1] = 0.0f;
+        const float used = pace.Update(step, dt, 1.0f, true, false);
+        Check("pace: the game takes his body: its step as it is, at once",
+              used == 1.0f && pace.scale() == 1.0f && std::fabs(step[0] / dt - 150.0f) < 1e-3f);
+        bool kept = true;
+        for (int i = 0; i < 30; ++i) {  // half a second of a pair's alignment, the stick held
+            step[0] = 0.0f;
+            step[1] = 120.0f * dt;
+            pace.Update(step, dt, 1.0f, true, false);
+            kept = kept && std::fabs(step[1] / dt - 120.0f) < 1e-3f;
+        }
+        Check("pace: never stretched while the game has him", kept);
+        step[0] = 150.0f * dt;
+        step[1] = 0.0f;
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: free again, eased in from 1, not at once",
+              step[0] / dt > 150.0f && step[0] / dt < 300.0f);
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: and back to the player's pace", std::fabs(step[0] / dt - 450.0f) < 5.0f);
+    }
+    {
+        PairPause pause;
+        Check("pair pause: none at first", !pause.Update(false, false, dt) && !pause.game());
+        Check("pair pause: a pair the arbiter follows", pause.Update(true, false, dt));
+        Check("pair pause: his own pair state", pause.Update(false, true, dt));
+        Check("pair pause: both", pause.Update(true, true, dt));
+        for (int i = 0; i < 30; ++i) {
+            pause.Update(false, true, dt);
+        }
+        // From the update after the first: 32 updates of dt.
+        Check("pair pause: it counts how long the game moved him",
+              std::fabs(pause.gameTime() - 32.0f * dt) < 1e-3f);
+        Check("pair pause: let go, and the time is kept for the log",
+              !pause.Update(false, false, dt) && !pause.game() &&
+                  std::fabs(pause.gameTime() - 32.0f * dt) < 1e-3f);
+    }
+    {
+        PairPause pause;
+        bool held = true;
+        const int frames = static_cast<int>(kMostPairPause / dt) - 2;
+        for (int i = 0; i < frames; ++i) {
+            held = held && pause.Update(false, true, dt);
+        }
+        Check("pair pause: a long pair of the game's still pauses", held && !pause.stale());
+        for (int i = 0; i < 10; ++i) {
+            pause.Update(false, true, dt);
+        }
+        Check("pair pause: a pair state left set past the most is stale: his own moves again",
+              pause.stale() && !pause.game() && !pause.Update(false, true, dt));
+        Check("pair pause: a pair the arbiter follows still counts then",
+              pause.Update(true, true, dt) && pause.stale());
+        Check("pair pause: once it clears, a new pair pauses again",
+              !pause.Update(false, false, dt) && pause.Update(false, true, dt) && !pause.stale());
+    }
+    {
+        PairPause pause;
+        pause.Update(false, true, dt);
+        Check("pair pause: a gap or a load does not count toward stale",
+              pause.Update(false, true, 5.0f) && !pause.stale() && pause.gameTime() == 0.0f);
+        Check("pair pause: not a number is no time", pause.Update(false, true, kNan) &&
+                                                        !pause.stale());
+    }
 }
 
 // Which hits were meant (Swing.h Meant), from the log of 2026-12-02.

@@ -174,6 +174,26 @@ gap includes the eye's offset from his head joint: compare with the `owner playe
 a hold. On always for 150 lines a run; `combat_trace.txt` lifts the limit (a diagnostic, off
 in the launcher; the uninstall script removes it).
 
+**6. The game's steps in a hold are the game's** (bouts 95 and 96: "I can feel the magnetism
+fighting with my movement, we should surrender it to the animation more"). The hook that moves
+Jin (`RoomMove.cpp`) adds two moves of the mod's to the game's step: the combat pace
+(`combat_pace.txt`, up to 3 times the game's slow combat walk with the stick) and room scale.
+When the game took his body the pace's `free` went false, but its stretch only eased out over
+0.15 s, so it stayed above 1.05 for about half a second: in all 9 seconds of bouts 95 and 96
+with a hand-over, 281 more steps were stretched than the player walked him in, by up to 3
+times, with the stick held at 0.9 to 1.0, so the pair's alignment and bounce were made up to
+three times as long. Now (`CombatPace.h` `Pace`, `PairPause`):
+
+- not free, the step is the game's at once; the stretch eases in again from 1 once he is free;
+- a pair moves him while the arbiter follows one (a pair of ours, or the game's own block or
+  parry: `roommove::SetHeld`) or while he is in any pair of the game's himself (his melee
+  component's pair state `+0x10B0` is not -1: his block, a hit that staggers him, a paired
+  move); then neither the pace nor room scale adds to the game's step, and room scale catches
+  up after. A pair state still set after `kMostPairPause` = 3 s is taken as stale.
+- Logs: `pace: a pair moves Jin (...): no pace and no room scale until it lets go`, `pace: the
+  pair let go of Jin after N ms`, the per-second `pace:` line ends with `a pair moved him in N`,
+  and `room: ... WAITING (a pair moves him)`.
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with

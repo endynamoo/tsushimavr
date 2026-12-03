@@ -8,6 +8,7 @@
 #include "common/Log.h"
 #include "game/FakeAttack.h"
 #include "game/RealHit.h"
+#include "game/RoomMove.h"
 #include "game/TorsoGadgets.h"
 #include "xr/HeadTracking.h"
 
@@ -136,6 +137,9 @@ void Update() {
         pair.outcome = view.outcome;
         pair.startMs = view.startMs;
     }
+    // While a pair holds him, the hook that moves him leaves the game's steps alone: no pace
+    // and no room scale (CombatPace.h PairPause, "surrender it to the animation more").
+    roommove::SetHeld(pair.holds);
     const bool gameMove = realhit::Finishing();
     Body::Step step;
     char line[256];
