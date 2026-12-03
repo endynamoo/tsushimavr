@@ -29,7 +29,8 @@ constexpr uintptr_t kList = 0x59C;
 constexpr uintptr_t kParent = 0x38;      // attached to this, if [+0xF4] too
 constexpr uintptr_t kAttached = 0xF4;
 constexpr uintptr_t kPlace = 0x120;      // where it is, in the world when not attached
-constexpr uintptr_t kMove = 0x370;       // cm/s
+constexpr uintptr_t kMove = 0x1E0;       // cm/s: its velocity (vtable +0x178 sets it; +0x370
+                                         // is the pull on it, its gravity: RE-NOTES.md)
 constexpr uintptr_t kStuckIn = 0x5A0;    // what it hit and stuck in
 constexpr uintptr_t kLaunchedAt = 0x630;  // where it was when it was launched
 constexpr uintptr_t kTarget = 0x670;     // what it was aimed at, or 0

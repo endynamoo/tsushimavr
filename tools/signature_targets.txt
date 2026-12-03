@@ -107,7 +107,7 @@ MissileVtable         0x128C3C8 data  src/game/ArrowDeflect.cpp vtable of CMissi
 AmmoTickTarget        0xBAC4F9  code  src/game/ArrowDeflect.cpp the ammo's tick reads its target (+0x670)
 AmmoTickClock         0xBAC508  code  src/game/ArrowDeflect.cpp the ammo's tick reads the clock
 AmmoTickArrival       0xBAC534  code  src/game/ArrowDeflect.cpp the ammo's tick reads its arrival (+0x730)
-AmmoTickVelocity      0xBAC7F1  code  src/game/ArrowDeflect.cpp the ammo's tick reads its velocity (+0x370)
+AmmoTickVelocity      0xBAC7F1  code  src/game/ArrowDeflect.cpp the ammo's tick reads its gravity (+0x370, the pull each frame; not its velocity)
 GetPosition           0x93BBF0  code  src/game/ArrowDeflect.cpp an object's place (+0x120 when not attached)
 AmmoAddToList         0xBAAC90  code  src/game/ArrowDeflect.cpp the ammo's spawn takes its list entry (+0x590)
 AmmoTick              0xBAC4C0  code  docs/RE-NOTES.md          the ammo's tick: steered to its target, or by its velocity

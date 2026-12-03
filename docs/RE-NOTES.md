@@ -1330,8 +1330,9 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
 - **In flight.** The tick (vtable `+0x1B8`, `+0xBAC4C0`): while `+0x678` is set, an ammo
   with a target, before its arrival (`+0x730` > the clock), is steered each frame to where
   the target will be then (`+0x884FD0`), at most `+0x738` cm from the aim point (unless
-  `+0x73C`), so it lands on time. Otherwise it flies by its velocity `+0x370` (cm/s), slowed
-  by `+0x740` and `+0x744`. `CMissile`'s tick `+0xC4AB20` has three more ways (`+0xBB8`).
+  `+0x73C`), so it lands on time. Otherwise it flies by its velocity `+0x1E0` (cm/s, set
+  through vtable `+0x178`), pulled by `+0x370` (its gravity, (0, 0, -980) on the bombs; first
+  read here as the velocity, corrected 2026-12-03) and slowed by `+0x740` and `+0x744`. `CMissile`'s tick `+0xC4AB20` has three more ways (`+0xBB8`).
 - **The clock.** `[+0x1489DF4]` is an int of 1/1440 s (the tick multiplies by
   `+0x1114000` = 1/1440); `[+0x1489DF8]` is the frame's time, `[+0x1489E00]` the time
   scale (`SlowMotion.h`).
@@ -1354,7 +1355,8 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
   left controller. The mod's two hooks there (`ArrowTurn`, `ArrowLaunch`) give it the
   direction; `vr_bow.txt`'s 7th number at 2 then moves it, on the next image, onto the line
   through the left index knuckle (`+0x120`, and `+0x630`/`+0x640` by as much), and the log
-  reads `+0x120`, `+0x630`, `+0x640` and `+0x370` then and 120 ms later.
+  reads `+0x120`, `+0x630`, `+0x640`, the velocity `+0x1E0` and the gravity `+0x370` then
+  and 120 ms later.
 
 ## The HUD maps (2026-12-02, after bout 21)
 
@@ -1437,8 +1439,8 @@ All [static], from the pinned exe; not seen in the game yet. Used by `infinite_a
   frame (`+0xBAC7F1`: it, less `+0x740` times the velocity, goes to `+0x93CE60` with the
   turn), and the bomb's launch (`+0xBB0240`, `CBomb` and `CGrenade`) hands its Z
   (`+0x378`) to the flight solver `+0x8726F0` as gravity. Bout 68 and 69 read it as
-  (0, 0, -980) at the launch of every sticky bomb. The section above, which reads it as the
-  velocity, is wrong there.
+  (0, 0, -980) at the launch of every sticky bomb. The section above, which read it as the
+  velocity, is corrected.
 - **The velocity** is set through vtable `+0x178` (`+0x591DF0`, all five classes), which
   stores it at `+0x1E0` (`+0x93F3C0`, which also wakes the body). The bomb's launch calls it
   with the solved velocity (with a target: speed `+0x780`, then `+0xBAC130` stores the
@@ -1446,6 +1448,12 @@ All [static], from the pinned exe; not seen in the game yet. Used by `infinite_a
 - In bout 68 the mod wrote the hand's line into `+0x370` at 980 cm/s: the bomb's gravity
   pointed along the hand and it floated. `torso_gadgets.txt` now calls the setter and leaves
   the gravity.
+- **The VR bow never wrote `+0x370`.** Its hooks (`+0x873209`, `+0x873335`) change the
+  solver's output, which the launch then gives to the setter (`+0xBB02F6`, `+0xBA9E90`), so
+  its arrows already fly with their gravity. Only its log read `+0x370` as the speed.
+  `arrow_deflect.txt` uses the arrow's own movement between frames, and `+0x370` only for
+  the first frame: it now reads `+0x1E0` there. It writes nothing to the arrow (a deflect
+  is the game's own LB).
 
 ## The ghost tools: the quick-fire tool and its throw (2026-12-03)
 
@@ -1481,8 +1489,8 @@ All [static], from the pinned exe; not seen in the game yet. Used by `torso_gadg
   presses RB.
 - **Every ammo's launch** ends in `+0xBA9780` (vtable `+0x228`, from `+0xBA9750`, the class
   launches `+0xBA9EC0` and `+0xBB0321`, and the script's `FIRE_AMMO` `+0x873070`): rcx the
-  ammo, its velocity `+0x370` (cm/s), target `+0x670` and arrival `+0x730` already set; the
-  launch reads the velocity (`+0xBA9C4D`), it does not set it. The mod's hook there turns a
+  ammo, its velocity `+0x1E0` (cm/s), gravity `+0x370`, target `+0x670` and arrival
+  `+0x730` already set; the launch reads the gravity (`+0xBA9C4D`), it does not set it. The mod's hook there turns a
   thrown tool's velocity along the hand (at the game's speed) and sets the arrival to 0, as
   for the bow's arrows. Whether the quick fire's throw reaches it (and from where) is what
   `gadgets: the ... launch found (..., launched from +0x...)` and the probe will show.

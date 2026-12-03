@@ -342,7 +342,7 @@ Steps for the next test (expected lines):
    M from the left knuckle ...` and `bow: ARROW X lines: the controllers' ..., the knuckles'
    ..., D deg apart; its start N cm off the knuckles' line`. On the next image: `bow: ARROW X
    on the next image (T ms): at (...) (+0x120 ...), free; launched from +0x630 (...) and
-   +0x640 (...); flies H/P at V cm/s (+0x370): A deg from the knuckles' line and B from the
+   +0x640 (...); flies H/P at V cm/s (+0x1E0), its gravity (+0x370) X Y Z: A deg from the knuckles' line and B from the
    controllers'; C cm off the knuckles' line ...; MOVED onto it` and `bow: ARROW X moved N
    cm, to start on the line through the left knuckle`; 120 ms later `bow: ARROW X 120 ms
    later: flew N cm, H/P: A deg from the knuckles' line ...`. A near 0 both times means the

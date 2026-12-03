@@ -117,7 +117,7 @@ globals, tables and vtables).
 | AmmoTickTarget | `+0xBAC4F9` | Direct | `E9 ?? ?? ?? ?? 48 8B 89 70 06 00 00` | 5 | the ammo's tick reads its target (+0x670) | `src/game/ArrowDeflect.cpp` |
 | AmmoTickClock | `+0xBAC508` | Direct | `8B 1D ?? ?? ?? ?? 0F 29 B4 24 90 01 00 00` | 0 | the ammo's tick reads the clock | `src/game/ArrowDeflect.cpp` |
 | AmmoTickArrival | `+0xBAC534` | Direct | `8B 87 30 07 00 00 3B D8 0F 8D ?? ?? ?? ??` | 0 | the ammo's tick reads its arrival (+0x730) | `src/game/ArrowDeflect.cpp` |
-| AmmoTickVelocity | `+0xBAC7F1` | Direct | `0F 10 87 70 03 00 00 0F 57 C9 8B 87 30 07 00 00` | 0 | the ammo's tick reads its velocity (+0x370) | `src/game/ArrowDeflect.cpp` |
+| AmmoTickVelocity | `+0xBAC7F1` | Direct | `0F 10 87 70 03 00 00 0F 57 C9 8B 87 30 07 00 00` | 0 | the ammo's tick reads its gravity (+0x370, the pull each frame; not its velocity) | `src/game/ArrowDeflect.cpp` |
 | GetPosition | `+0x93BBF0` | Direct | `4C 8B 41 38 48 8B C2 4D 85 C0 74 ??` | 0 | an object's place (+0x120 when not attached) | `src/game/ArrowDeflect.cpp` |
 | AmmoAddToList | `+0xBAAC90` | Direct | `48 8D 93 90 05 00 00 48 85 DB 48 0F 44 D0 48 89 54 24 30 83 7A 08 00 48 63 42 0C 48 8D 0C 40 48 8D 05 ?? ?? ?? ?? 48 8D 0C C8 7D ?? 8B 41 08 89 42 08 48 8D 54 24 30 E8 ?? ?? ?? ?? 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 8B 49 48` | 0 | the ammo's spawn takes its list entry (+0x590) | `src/game/ArrowDeflect.cpp` |
 | AmmoTick | `+0xBAC4C0` | Direct | `48 89 7C 24 18 55 48 8D AC 24 60 FF FF FF` | 0 | the ammo's tick: steered to its target, or by its velocity | `docs/RE-NOTES.md` |

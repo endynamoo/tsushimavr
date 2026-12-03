@@ -6183,14 +6183,16 @@ void FollowArrow(uint64_t now) {
     }
     uintptr_t vtable = 0, parent = 0;
     uint8_t attached = 0;
-    float place[3]{}, placed[3]{}, launched[3]{}, velocity[3]{}, matrix[3]{};
+    float place[3]{}, placed[3]{}, launched[3]{}, velocity[3]{}, matrix[3]{}, pull[3]{};
     if (!ReadPointer(w.arrow, &vtable) || vtable != w.vtable ||
-        !ReadFloats(w.arrow + 0x120, place, 3) || !ReadFloats(w.arrow + 0x370, velocity, 3)) {
+        !ReadFloats(w.arrow + 0x120, place, 3) ||
+        !ReadFloats(w.arrow + kAmmoVelocity, velocity, 3)) {
         Log("bow: ARROW %llX is gone after %llu ms", static_cast<unsigned long long>(w.arrow),
             static_cast<unsigned long long>(now - w.tick));
         w.step = 2;
         return;
     }
+    ReadFloats(w.arrow + kAmmoGravity, pull, 3);  // its gravity, not its velocity
     ReadPointer(w.arrow + 0x38, &parent);
     ReadBytes(w.arrow + 0xF4, &attached, 1);
     ReadFloats(w.arrow + 0x630, placed, 3);
@@ -6231,14 +6233,14 @@ void FollowArrow(uint64_t now) {
         }
         Log("bow: ARROW %llX on the next image (%llu ms): at (%.0f, %.0f, %.0f) (+0x120; its "
             "matrix (%.0f, %.0f, %.0f)), %s; launched from +0x630 (%.0f, %.0f, %.0f) and +0x640 "
-            "(%.0f, %.0f, %.0f); flies %.1f/%.1f at %.0f cm/s (+0x370): %.1f deg from the "
-            "knuckles' line and %.1f from the controllers'; %.1f cm off the knuckles' line, %.0f "
-            "along it from the left knuckle%s",
+            "(%.0f, %.0f, %.0f); flies %.1f/%.1f at %.0f cm/s (+0x1E0), its gravity (+0x370) "
+            "%.0f %.0f %.0f: %.1f deg from the knuckles' line and %.1f from the controllers'; "
+            "%.1f cm off the knuckles' line, %.0f along it from the left knuckle%s",
             static_cast<unsigned long long>(w.arrow),
             static_cast<unsigned long long>(now - w.tick), place[0], place[1], place[2],
             matrix[0], matrix[1], matrix[2], free ? "free" : "STILL ATTACHED", placed[0],
             placed[1], placed[2], launched[0], launched[1], launched[2], h / vrbow::kDegree,
-            p / vrbow::kDegree, speed, toKnuckles / vrbow::kDegree,
+            p / vrbow::kDegree, speed, pull[0], pull[1], pull[2], toKnuckles / vrbow::kDegree,
             toControllers / vrbow::kDegree, off, along,
             moved ? "; MOVED onto it" : (shot.moveStart ? "; not moved" : ""));
         if (moved) {
