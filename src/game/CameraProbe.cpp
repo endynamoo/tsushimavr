@@ -1827,6 +1827,19 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             in.giveBack = true;  // for now. Later, harder difficulties may not (the player)
         }
     }
+    // Brought back to life where he fell (bout 88: dead, his sword dropped, revived without a
+    // reload, and the sword could not be taken again: the clock never restarted). As for a
+    // death that reloads, he has it back.
+    {
+        static bool wasDead = false;
+        const bool dead = realhit::JinIsDead();
+        if (wasDead && !dead) {
+            Log("drop: Jin is alive again%s: the sword is given back",
+                fallen.active() ? ", with the sword dropped" : "");
+            in.giveBack = true;
+        }
+        wasDead = dead;
+    }
     // The camera update casts the rays, so an answer comes about one image later.
     static uint32_t drops[2] = {};
     const auto fall = [&in](int item, nativedrop::Fallen& object, const char* name) {
