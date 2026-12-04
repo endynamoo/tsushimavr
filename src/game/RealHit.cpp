@@ -1347,8 +1347,12 @@ void Follow(ULONGLONG now) {
                 Log("hit: animal %s %llX went from %.2f to %.2f health", g_followedKind,
                     static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
             } else {
-                Log("real hit: %llX went from %.2f to %.2f health",
-                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+                // Handed to the game's move, it lands later (bout 133: 7 of the 18 'no change'
+                // lines were finishers that landed just after).
+                Log("real hit: %llX went from %.2f to %.2f health%s",
+                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed),
+                    g_moving.load(std::memory_order_relaxed) ? " (the game's move is still on)"
+                                                             : "");
             }
         }
         g_followed = 0;
@@ -2893,6 +2897,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                         "game's move had started)",
                         name, why);
                 } else if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
+                    g_followed = target;  // its health a moment after this hit, not the swing
+                    g_followedKind = nullptr;
+                    g_before = Health(target);
+                    g_followTick = now;
                     Log("finisher: the game's %s: %s: handed back, the player's hit is made",
                         name, why);
                 } else {

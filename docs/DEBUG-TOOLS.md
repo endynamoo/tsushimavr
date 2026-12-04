@@ -162,7 +162,7 @@ the tip to his feet. The verdicts:
 |---|---|
 | no swing images | `real_hits.txt` off, no katana in his hand, or `RealHit.cpp` does not feed the ring yet |
 | a hit WAS made | there was a hit in the window: look at it in the log (blocked, no damage?) |
-| a hit was REFUSED: *why* | the blade met him, and the rule named refused it (only a flick, Jin guarded just now, no health, ...) |
+| a hit was REFUSED: *why* | the blade met him, and the rule named refused it (only a flick, Jin guarded just now, no health, an ally (his side is Jin's), ...) |
 | no swing started | the tip never reached 300 cm/s |
 | cast no rays | the swing was spent, or the blade jumped |
 | no enemy was known near | none in the census's sources (no wave yet) |
