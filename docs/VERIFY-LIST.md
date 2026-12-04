@@ -23,15 +23,15 @@
 | 17 | Horse: Y or A gets you on | — | — | open |
 | 18 | Reins probe (ride, off, on, off) | — | — | open |
 | 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
+| 23 | Tanto physics: walls, trees, ground, body; blocks with its own blade; drops and sticks; hand nearer the guard | — | — | next restart |
+| 24 | Katana on an unaware enemy: a plain hit, never an assassination | — | — | live in bout 158 |
 | 22 | VR menu: point with either index finger (dot + ray), trigger clicks tabs and Close | — | — | next restart |
-| 21 | Glints and red-attack sound gone in VR | glints gone (you) | — | sound mute being built |
+| 21 | Glints and red-attack sound gone in VR | glints gone (you) | eyes get the world without UI 116/116 | glints **verified**; sound: needs a probe bout (sound_probe.txt, say "now" at a red attack) |
 | 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
 ## Being built
 - Ghost standoff: when the game refuses, the mod runs its own (slow-mo, dash through up to 5, archers too); the mod sees unaware enemies.
-- Glints kept out of VR on purpose; the red-attack warning sound muted.
 - True cutscene skip: record the game's own skip once, then call it (waiting for a free agent).
-- Tanto parity: collisions (body, trees, world), weight, blocking in reverse grip, the hand closer to the guard, reduced damage.
 
 ## Beta
 - Hand-to-hand combat.
