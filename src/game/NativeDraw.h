@@ -52,7 +52,9 @@ inline constexpr float kStartHeld = 2.7f;   // pull that starts a draw, scabbard
 inline constexpr float kStartAlone = 9.0f;
 inline constexpr float kThumb = 8.0f;       // how far the thumb pushes the hilt up
 inline constexpr float kPushFree = 2.0f;    // pushed down this far, the hilt goes back in
-inline constexpr float kHip = 25.0f;        // let go further away than this, it falls
+// Let go further away than this, the scabbard falls. 25 until the alpha (the owner,
+// 2026-12-03: "tweak scabbard back to holster a bit higher so new players don't drop it").
+inline constexpr float kHip = 35.0f;
 inline constexpr float kSwivel = 0.61f;     // rad (35 degrees) it may turn on the hip
 inline constexpr float kSwivelTime = 0.06f;  // s (0.12 was too slow)
 inline constexpr float kSwivelFollow = 0.04f;

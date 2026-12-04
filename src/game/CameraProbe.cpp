@@ -6697,7 +6697,11 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
             bowShown = bowNow;
         }
-        ShowGadgetMarker(on, point, world, strength);
+        // Not shown (the owner, 2026-12-03: "those orange colliders on the gadgets don't need
+        // to present themselves, the grab is pretty good"); the reach is still measured.
+        (void)on;
+        (void)strength;
+        ShowGadgetMarker(false, point, world, 0.0f);
     }
     {
         // Their meshes: in the hand that holds one, else at its place on him.
