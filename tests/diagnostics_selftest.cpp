@@ -124,7 +124,7 @@ void TestCompilerCrash() {
     Check("compiler: not without a crash", !progress::DriverCompilerCrash(make(Stage::Session, nullptr, "sparks")));
 
     for (const char* name : {"highlight", "sparks", "panel", "gadget_meshes", "hud", "calibration_panel", "vignette", "skip_ring",
-                             "controller_overlay"}) {
+                             "controller_overlay", "vr_menu"}) {
         const progress::CompilerCrashPlan plan =
             progress::PlanAfterCompilerCrash(make(Stage::FirstGameFrame, kTester, name));
         char label[96];

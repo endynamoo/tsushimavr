@@ -243,6 +243,8 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Chosen tool", L"Empty right grip", L"RB",
      Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
     // --- Menus -------------------------------------------------------------------------------
+    {Group::Menus, L"Motion guide", L"Prayer clap at your chest", L"None",
+     Hand::Both, Part::Trigger, Spot::None, Motion::None, L"no_vr_menu.txt", Status::New, Default::On},
     {Group::Menus, L"Pause, map", L"Left menu button", L"Start",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
     {Group::Menus, L"Choose", L"A button", L"A",

@@ -1,0 +1,319 @@
+"""Makes the in-headset VR menu's pages (docs/VR-MENU.md, src/game/VrMenu.h).
+
+    python tools/vr_menu_image.py [--preview]
+
+Reads src/launcher/ControlsTable.h (the launcher's Controls page: the same rows, the same
+tabs) and writes src/render/VrMenuImage.h: one coverage mask (0 to 255) per page, 1024 x 896,
+all pages one under the other, run-length coded. The headset's menu (render/VrMenuPanel.cpp,
+shaders/vr_menu.hlsl) draws it white on a dark panel and lights the chosen tab from
+kTabLeft/kTabRight. Pages: one per context of the table (On foot, Sword, Riding, Bow, gadgets,
+Menus), then "Settings (coming)". Each guide page: the name of a control in bold and how, dim,
+under it, in two columns, a thin heading per group; a dot marks "not tested in the headset
+yet", a ring "changing soon", "Off" an option that is off by default.
+
+Needs Pillow and Windows' Segoe UI (or Arial). The header is committed, so the mod's build does
+not need Python; run this again after ControlsTable.h changes (vr_menu_selftest checks that the
+header's row counts still match the table).
+"""
+
+import os
+import re
+import sys
+
+from PIL import Image, ImageDraw, ImageFont
+
+WIDTH, PAGE = 1024, 896
+MARGIN = 40
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TABLE = os.path.join(ROOT, 'src', 'launcher', 'ControlsTable.h')
+OUT = os.path.join(ROOT, 'src', 'render', 'VrMenuImage.h')
+
+BOLD = ['segoeuib.ttf', 'arialbd.ttf']
+SEMI = ['seguisb.ttf', 'segoeuib.ttf', 'arialbd.ttf']
+PLAIN = ['segoeui.ttf', 'arial.ttf']
+
+TITLE_Y = 26
+TAB_TOP, TAB_BOTTOM = 92, 140
+CONTENT_TOP, CONTENT_BOTTOM = 172, 836
+FOOTER_Y = 852
+COLUMN_GAP = 40
+HEADING = 34            # a group's heading, px
+MOST_ROW, LEAST_ROW = 58, 46
+
+WHITE, HOW, DIM, LINE = 255, 178, 140, 70
+
+
+def font(names, size):
+    for name in names:
+        path = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', name)
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    sys.exit('no font found: ' + ', '.join(names))
+
+
+def read_table():
+    text = open(TABLE, encoding='utf-8').read()
+    contexts = re.findall(r'case Context::(\w+): return L"([^"]*)";', text)
+    if len(contexts) != 5:
+        sys.exit('ControlsTable.h: expected 5 contexts, found %d' % len(contexts))
+    groups = {}
+    for group, context in re.findall(r'case Group::(\w+):\s*(?:case Group::\w+:\s*)*return Context::(\w+);', text):
+        groups[group] = context
+    # Cases that fall through: "case Group::Basics:\n case Group::Comfort: return Context::OnFoot;"
+    for block in re.findall(r'((?:case Group::\w+:\s*)+)return Context::(\w+);', text):
+        for group in re.findall(r'Group::(\w+)', block[0]):
+            groups[group] = block[1]
+    names = dict(re.findall(r'case Group::(\w+): return L"([^"]*)";', text))
+    rows = []
+    pattern = re.compile(r'\{Group::(\w+), L"([^"]*)", L"([^"]*)", L"([^"]*)",\s*Hand::\w+, Part::\w+, '
+                         r'Spot::\w+, Motion::\w+, (?:L"[^"]*"|nullptr), Status::(\w+), Default::(\w+)\}')
+    for m in pattern.finditer(text):
+        group, label, how, _replaces, status, default = m.groups()
+        rows.append({'group': group, 'context': groups[group], 'label': label, 'how': how,
+                     'status': status, 'option': default == 'Option'})
+    if len(rows) < 40:
+        sys.exit('ControlsTable.h: only %d rows parsed' % len(rows))
+    return contexts, names, rows
+
+
+def fit(draw, text, names, size, width):
+    """The font at `size` or smaller so that `text` is at most `width` wide."""
+    while size > 12:
+        f = font(names, size)
+        box = draw.textbbox((0, 0), text, font=f)
+        if box[2] - box[0] <= width:
+            return f
+        size -= 1
+    sys.exit('does not fit: %r in %d px' % (text, width))
+
+
+def text_at(draw, xy, text, f, fill, right=None):
+    box = draw.textbbox(xy, text, font=f)
+    limit = right if right is not None else WIDTH - MARGIN
+    if box[0] < 0 or box[2] > limit + 1 or box[1] < 0:
+        sys.exit('does not fit: %r %r' % (text, box))
+    draw.text(xy, text, font=f, fill=fill)
+    return box
+
+
+def header(draw, tabs, chosen):
+    title = font(BOLD, 40)
+    text_at(draw, (MARGIN, TITLE_Y), 'Motion controls guide', title, WHITE)
+    hint = font(PLAIN, 22)
+    words = 'Right stick: tabs    B or prayer clap: close'
+    box = draw.textbbox((0, 0), words, font=hint)
+    text_at(draw, (WIDTH - MARGIN - (box[2] - box[0]), TITLE_Y + 16), words, hint, DIM)
+    lefts, rights = [], []
+    gap = 8
+    width = (WIDTH - 2 * MARGIN - gap * (len(tabs) - 1)) / len(tabs)
+    for i, name in enumerate(tabs):
+        left = int(round(MARGIN + i * (width + gap)))
+        right = int(round(MARGIN + i * (width + gap) + width))
+        lefts.append(left)
+        rights.append(right)
+        f = fit(draw, name, BOLD if i == chosen else SEMI, 26, right - left - 12)
+        # Centred on the font's middle, not the word's: the tabs' words sit on one line.
+        draw.text(((left + right) / 2, (TAB_TOP + TAB_BOTTOM) / 2), name, font=f,
+                  fill=WHITE if i == chosen else DIM, anchor='mm')
+        if i != chosen:  # a thin frame round the others; the shader fills the chosen one
+            draw.rounded_rectangle((left, TAB_TOP, right, TAB_BOTTOM), radius=10, outline=LINE, width=2)
+    draw.line((MARGIN, TAB_BOTTOM + 16, WIDTH - MARGIN, TAB_BOTTOM + 16), fill=LINE, width=2)
+    return lefts, rights
+
+
+def columns(items):
+    """Splits a page's items (('h', name) or ('r', row)) into two columns of about the same
+    height. A group cut in two has its heading again at the top of the second column."""
+    def height(part, row):
+        return sum(HEADING if kind == 'h' else row for kind, _ in part)
+    space = CONTENT_BOTTOM - CONTENT_TOP
+    if height(items, MOST_ROW) <= space:
+        return items, []  # one column is enough
+    best = None
+    for cut in range(1, len(items)):
+        first, second = items[:cut], items[cut:]
+        if first[-1][0] == 'h':
+            continue  # a heading never ends a column
+        if second[0][0] == 'r':
+            heading = [it for it in first if it[0] == 'h'][-1]
+            second = [heading] + second
+        tall = max(height(first, MOST_ROW), height(second, MOST_ROW))
+        if best is None or tall < best[0]:
+            best = (tall, first, second)
+    if best is None:
+        return items, []
+    return best[1], best[2]
+
+
+def guide_page(draw, page_rows, names):
+    items = []
+    group = None
+    for row in page_rows:
+        if row['group'] != group:
+            group = row['group']
+            items.append(('h', names[group]))
+        items.append(('r', row))
+    left, right = columns(items)
+    space = CONTENT_BOTTOM - CONTENT_TOP
+    pitch = MOST_ROW
+    for part in (left, right):
+        heads = sum(1 for kind, _ in part if kind == 'h')
+        rows = len(part) - heads
+        if rows:
+            pitch = min(pitch, (space - heads * HEADING) // rows)
+    if pitch < LEAST_ROW:
+        sys.exit('a page is too full: %d px a row' % pitch)
+    column = (WIDTH - 2 * MARGIN - COLUMN_GAP) // 2
+    label_size = int(pitch * 0.46)
+    how_size = int(pitch * 0.38)
+    marks = set()
+    for c, part in enumerate((left, right)):
+        x = MARGIN + c * (column + COLUMN_GAP)
+        y = CONTENT_TOP
+        for kind, item in part:
+            if kind == 'h':
+                f = font(SEMI, 20)
+                text_at(draw, (x, y + 4), item.upper(), f, DIM)
+                box = draw.textbbox((x, y + 4), item.upper(), font=f)
+                draw.line((box[2] + 12, y + 16, x + column, y + 16), fill=LINE, width=1)
+                y += HEADING
+                continue
+            row = item
+            indent = 22
+            if row['status'] == 'New':
+                draw.ellipse((x + 2, y + 9, x + 14, y + 21), fill=WHITE)
+                marks.add('New')
+            elif row['status'] == 'Changing':
+                draw.ellipse((x + 2, y + 9, x + 14, y + 21), outline=WHITE, width=2)
+                marks.add('Changing')
+            off_w = 0
+            if row['option']:
+                f_off = font(SEMI, how_size)
+                box = draw.textbbox((0, 0), 'Off', font=f_off)
+                off_w = box[2] - box[0] + 12
+                text_at(draw, (x + column - (box[2] - box[0]), y + 2), 'Off', f_off, DIM)
+                marks.add('Off')
+            f_label = fit(draw, row['label'], BOLD, label_size, column - indent - off_w)
+            text_at(draw, (x + indent, y), row['label'], f_label, WHITE)
+            f_how = fit(draw, row['how'], PLAIN, how_size, column - indent)
+            text_at(draw, (x + indent, y + int(pitch * 0.50)), row['how'], f_how, HOW)
+            y += pitch
+        if y > CONTENT_BOTTOM + 1:
+            sys.exit('a column runs past the bottom: %d' % y)
+    # The marks this page uses, once at its bottom.
+    f = font(PLAIN, 20)
+    x = MARGIN
+    legend = [('New', 'not tested in the headset yet'), ('Changing', 'changing soon'),
+              ('Off', 'off until turned on in the launcher')]
+    for mark, words in legend:
+        if mark not in marks:
+            continue
+        if mark == 'New':
+            draw.ellipse((x, FOOTER_Y + 7, x + 12, FOOTER_Y + 19), fill=DIM)
+            x += 20
+        elif mark == 'Changing':
+            draw.ellipse((x, FOOTER_Y + 7, x + 12, FOOTER_Y + 19), outline=DIM, width=2)
+            x += 20
+        else:
+            fo = font(SEMI, 20)
+            box = text_at(draw, (x, FOOTER_Y), 'Off', fo, DIM)
+            x = box[2] + 8
+        box = text_at(draw, (x, FOOTER_Y), words, f, DIM)
+        x = box[2] + 32
+
+
+def settings_page(draw):
+    big = font(BOLD, 52)
+    text_at(draw, (MARGIN + 40, CONTENT_TOP + 60), 'Settings (coming)', big, WHITE)
+    f = font(PLAIN, 28)
+    lines = [
+        'The game\'s graphics, from the launcher\'s profiles.',
+        'The mod\'s settings: sword, combat, hands, body,',
+        'movement, comfort and picture, here in the headset.',
+        '',
+        'For now: TsushimaVR.exe, Settings.',
+    ]
+    y = CONTENT_TOP + 160
+    for line in lines:
+        if line:
+            text_at(draw, (MARGIN + 40, y), line, f, HOW)
+        y += 46
+
+
+def main():
+    contexts, names, rows = read_table()
+    order = [key for key, _ in contexts]
+    tabs = [name for _, name in contexts] + ['Settings']
+    image = Image.new('L', (WIDTH, PAGE * len(tabs)), 0)
+    per_page = []
+    lefts = rights = None
+    for p, tab in enumerate(tabs):
+        page = Image.new('L', (WIDTH, PAGE), 0)
+        draw = ImageDraw.Draw(page)
+        lefts, rights = header(draw, tabs, p)
+        if p < len(order):
+            page_rows = [r for r in rows if r['context'] == order[p]]
+            per_page.append(len(page_rows))
+            guide_page(draw, page_rows, names)
+        else:
+            per_page.append(0)
+            settings_page(draw)
+        image.paste(page, (0, p * PAGE))
+    # 16 levels: the edges stay smooth, and the runs get long.
+    image = image.point(lambda v: int(round(v / 17.0)) * 17)
+    pixels = image.tobytes()
+    runs = []
+    value, count = pixels[0], 0
+    for p in pixels:
+        if p == value and count < 255:
+            count += 1
+        else:
+            runs.append((count, value))
+            value, count = p, 1
+    runs.append((count, value))
+    data = [b for run in runs for b in run]
+    lines = []
+    for i in range(0, len(data), 32):
+        lines.append('    ' + ','.join(str(b) for b in data[i:i + 32]) + ',')
+    with open(OUT, 'w', newline='\r\n') as f:
+        f.write('#pragma once\n\n')
+        f.write('// Generated by tools/vr_menu_image.py from src/launcher/ControlsTable.h. Do not edit.\n')
+        f.write('// The VR menu\'s pages as one coverage mask, %d wide, %d pages of %d rows one under the\n' % (WIDTH, len(tabs), PAGE))
+        f.write('// other, run-length coded as (count, value) byte pairs.\n\n')
+        f.write('#include <cstddef>\n#include <cstdint>\n\n')
+        f.write('namespace tsv::vrmenuimage {\n\n')
+        f.write('inline constexpr int kWidth = %d;\n' % WIDTH)
+        f.write('inline constexpr int kPageHeight = %d;\n' % PAGE)
+        f.write('inline constexpr int kPages = %d;\n' % len(tabs))
+        f.write('inline constexpr int kHeight = kPageHeight * kPages;\n')
+        f.write('// The tabs\' boxes (px), the same on every page; the last tab is Settings.\n')
+        f.write('inline constexpr int kTabLeft[kPages] = {%s};\n' % ', '.join(str(v) for v in lefts))
+        f.write('inline constexpr int kTabRight[kPages] = {%s};\n' % ', '.join(str(v) for v in rights))
+        f.write('inline constexpr int kTabTop = %d;\n' % TAB_TOP)
+        f.write('inline constexpr int kTabBottom = %d;\n' % TAB_BOTTOM)
+        f.write('// The table\'s rows on each page, when this was made (vr_menu_selftest compares).\n')
+        f.write('inline constexpr int kRowsOnPage[kPages] = {%s};\n' % ', '.join(str(v) for v in per_page))
+        f.write('inline constexpr int kRows = %d;\n' % len(rows))
+        f.write('inline constexpr uint8_t kRuns[] = {\n')
+        f.write('\n'.join(lines))
+        f.write('\n};\n\n')
+        f.write('// Decodes into `out` (kWidth * kHeight bytes). False if the runs do not fill it exactly.\n')
+        f.write('inline bool Decode(uint8_t* out) {\n')
+        f.write('    size_t at = 0;\n')
+        f.write('    for (size_t i = 0; i + 1 < sizeof(kRuns); i += 2) {\n')
+        f.write('        for (int k = 0; k < kRuns[i]; ++k) {\n')
+        f.write('            if (at >= static_cast<size_t>(kWidth) * kHeight) return false;\n')
+        f.write('            out[at++] = kRuns[i + 1];\n')
+        f.write('        }\n')
+        f.write('    }\n')
+        f.write('    return at == static_cast<size_t>(kWidth) * kHeight;\n')
+        f.write('}\n\n')
+        f.write('}  // namespace tsv::vrmenuimage\n')
+    print('%s: %d pages, %d rows, %d runs, %d bytes' % (OUT, len(tabs), len(rows), len(runs), len(data)))
+    if '--preview' in sys.argv:
+        os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
+        image.save(os.path.join(ROOT, 'build', 'vr_menu_preview.png'))
+
+
+if __name__ == '__main__':
+    main()

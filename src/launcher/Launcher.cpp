@@ -1746,7 +1746,9 @@ void ShowContext(int context) {
 // Settings, Controls: the tabs and the rows under them.
 void BuildControlsPage(HWND page) {
     Text(page, L"Controls", 32, 24, 600, 36, g_title);
-    Text(page, L"Quest Touch controllers. Grip is the side button.", 32, 64, 720, 22, nullptr, color::kDim);
+    Text(page, L"Quest Touch controllers. Grip is the side button.", 32, 60, 720, 20, nullptr, color::kDim);
+    Text(page, L"In game: prayer clap (both grips and triggers, hands together at your chest) opens this guide.", 32,
+         78, 720, 20, nullptr, color::kDim);
     for (int i = 0; i < kContextCount; ++i) {
         g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 128,
                                        100, 120, 36, kIdContextBase + i));

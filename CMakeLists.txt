@@ -56,6 +56,7 @@ add_library(tsushimavr SHARED
     src/render/Highlight.cpp
     src/render/CalibrationPanel.cpp
     src/render/SkipRing.cpp
+    src/render/VrMenuPanel.cpp
     src/render/GadgetMesh.cpp
     src/render/GameDepthCopy.cpp
     src/render/Sparks.cpp
@@ -83,7 +84,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -1241,6 +1242,20 @@ target_include_directories(launcher_selftest PRIVATE src)
 target_compile_definitions(launcher_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_options(launcher_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(launcher_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the VR menu (src/game/VrMenu.h, docs/VR-MENU.md): the prayer clap's
+# thresholds, its hold, what keeps it from firing (a sword, a two-handed grip), the menu's
+# states and tabs, where the panel goes, and its pages (render/VrMenuImage.h, generated from
+# ControlsTable.h by tools/vr_menu_image.py). Run:
+#   build\bin\vr_menu_selftest.exe
+add_executable(vr_menu_selftest tests/vr_menu_selftest.cpp)
+target_include_directories(vr_menu_selftest PRIVATE src)
+target_compile_options(vr_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(vr_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

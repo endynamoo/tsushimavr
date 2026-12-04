@@ -167,6 +167,9 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"skip_ring", L"no_skip_ring_pipeline.txt"},
     // the controller overlay in the window, for recordings (controller_overlay.txt)
     {"controller_overlay", L"no_controller_overlay_pipeline.txt"},
+    // the VR menu's panel (game/VrMenu.h), made when the menu first opens; without it, the
+    // prayer clap still opens and closes the menu (buzzes), nothing is shown
+    {"vr_menu", L"no_vr_menu_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

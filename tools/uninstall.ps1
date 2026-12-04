@@ -77,7 +77,7 @@ $names = @(
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt',
-    'no_controller_overlay_pipeline.txt',
+    'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt',
     # the NVIDIA driver's threads keep their own stacks (platform/DriverStack.h)
     'no_driver_stack_fix.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
@@ -105,6 +105,8 @@ $names = @(
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
     'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt', 'rein_attach_probe.txt',
     'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt',
+    # the VR menu (docs/VR-MENU.md)
+    'no_vr_menu.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',
