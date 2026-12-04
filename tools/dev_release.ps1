@@ -215,6 +215,17 @@ if ($existing -and -not $Force) {
     New-Item -ItemType Directory -Force $docs | Out-Null
     Copy-Item -LiteralPath (Join-Path $src 'LICENSE'), (Join-Path $src 'THIRD_PARTY_NOTICES.md') -Destination $docs
     Copy-Item -LiteralPath (Join-Path $src 'docs\INSTALL.md') -Destination (Join-Path $package 'TsushimaVR-INSTALL.md')
+    # The Controls page's clips (docs/CONTROL-CLIPS.md), when there are any: game footage that
+    # the owner approved and that is never committed, so from this checkout's
+    # build\clips_controls. The launcher finds them in TsushimaVR\clips beside itself.
+    $clipSource = Join-Path $repo 'build\clips_controls'
+    $clipFiles = @(Get-ChildItem -LiteralPath $clipSource -Filter '*.gif' -File -ErrorAction SilentlyContinue)
+    if ($clipFiles.Count -gt 0) {
+        $clipDir = Join-Path $docs 'clips'
+        New-Item -ItemType Directory -Force $clipDir | Out-Null
+        $clipFiles | Copy-Item -Destination $clipDir
+        Write-Host "Clips: $($clipFiles.Count) from $clipSource"
+    }
 
     $manifest = @("TsushimaVR dev release", "commit: $sha") + $(if ($Tag) { @("tag: $Tag") } else { @() }) + @("subject: $subject",
                   "built: $(Get-Date -Format 'yyyy-MM-dd HH:mm')", '', 'self-tests:') + $results + @('', 'files (sha256):')
