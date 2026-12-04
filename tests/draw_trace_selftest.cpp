@@ -4,12 +4,17 @@
 //   build\bin\draw_trace_selftest.exe
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "platform/DrawTraceFormat.h"
 
 using namespace tsv::drawtrace;
+
+namespace tsv::drawtrace {
+int VtableChecks();  // tests/draw_trace_vtable.cpp: compile-time checks against the SDK
+}
 
 namespace {
 
@@ -218,9 +223,156 @@ void TestSummary() {
     Check("summary: empty", Has(Summarize({}), "frame 0: records=0"));
 }
 
+uint64_t FloatBitsOf(float f) {
+    uint32_t b = 0;
+    std::memcpy(&b, &f, 4);
+    return b;
+}
+
+void TestBarrierFormat() {
+    Record r;
+    r.seq = 3;
+    r.list = 0x100;
+    r.thread = 1;
+    r.kind = kBarrier;
+    r.a[0] = PackBarrier(0, 0, 1, 4);
+    r.a[1] = 0x9000;
+    r.a[2] = kAllSubresources;
+    r.a[3] = 0x10;
+    r.a[4] = 0x20 | 0x80;
+    const std::string t = FormatRecord(r);
+    Check("barrier: text", Has(t, "BARRIER[1/4] res=0x9000 sub=all DEPTH_WRITE -> DEPTH_READ|PIXEL_SHADER_RESOURCE"));
+    r.a[2] = 1;
+    r.a[0] = PackBarrier(0, 1, 0, 1);
+    Check("barrier: a subresource, split", Has(FormatRecord(r), "sub=1 ") && Has(FormatRecord(r), "BEGIN_ONLY"));
+    r.a[0] = PackBarrier(1, 0, 0, 1);
+    r.a[1] = 0x9000;
+    r.a[2] = 0x9100;
+    Check("barrier: aliasing", Has(FormatRecord(r), "ALIASING 0x9000 -> 0x9100"));
+    r.a[0] = PackBarrier(2, 0, 0, 1);
+    Check("barrier: uav", Has(FormatRecord(r), "UAV res=0x9000"));
+    Check("states: common", StateText(0) == "COMMON");
+    Check("states: generic read", StateText(0xAC3) == "GENERIC_READ");
+    Check("states: unknown bits kept", Has(StateText(0x10 | 0x80000000u), "DEPTH_WRITE|0x80000000"));
+    Check("layouts: names", LayoutText(4) == "DEPTH_STENCIL_WRITE" && LayoutText(0xFFFFFFFFu) == "UNDEFINED" &&
+                                LayoutText(99) == "layout99");
+    r.kind = kTextureBarrier;
+    r.a[0] = PackBarrier(1, 0, 0, 2);
+    r.a[1] = 0x9000;
+    r.a[2] = 4 | (static_cast<uint64_t>(5) << 32);
+    r.a[3] = 0x20 | (static_cast<uint64_t>(0x40) << 32);
+    r.a[4] = PackTextureRange(0xFFFFFFFFu, 0, 2, 0);
+    const std::string tex = FormatRecord(r);
+    Check("texture barrier: text", Has(tex, "TEXBARRIER[0/2] res=0x9000 sub=-1 planes=0+2 DEPTH_STENCIL_WRITE -> DEPTH_STENCIL_READ"));
+    r.kind = kDiscard;
+    r.a[0] = 0x9000;
+    r.a[1] = ~0ull;
+    Check("discard: all", Has(FormatRecord(r), "DISCARD res=0x9000 all"));
+    r.kind = kCopy;
+    r.a[0] = 0x7000;
+    r.a[1] = 0x9000;
+    r.a[2] = 0 | (static_cast<uint64_t>(0) << 32);
+    r.a[3] = 1;
+    Check("copy: text", Has(FormatRecord(r), "COPYREGION dst=0x7000/0 src=0x9000/0"));
+    r.kind = kClearDepth;
+    r.a[0] = 0x55;
+    r.a[1] = 0x9000;
+    r.a[2] = 0;
+    r.a[3] = 0;
+    r.a[4] = PackClear(3, 0, static_cast<uint32_t>(FloatBitsOf(0.0f)));
+    Check("clear: flags and depth", Has(FormatRecord(r), "flags=3 depth=0 stencil=0"));
+    r.a[4] = PackClear(1, 7, static_cast<uint32_t>(FloatBitsOf(1.0f)));
+    Check("clear: forward-Z value", Has(FormatRecord(r), "flags=1 depth=1 stencil=7"));
+}
+
+// Two frames of a main depth and a second one: the states its barriers leave at each present,
+// in the order the lists are executed (not recorded), and what is flagged.
+void TestDepthStates() {
+    Builder b;
+    View depth;
+    depth.width = 2560;
+    depth.height = 1440;
+    depth.arraySize = 1;
+    depth.format = 20;
+    depth.samples = 1;
+    const uint64_t kMain = 0x9000, kUi = 0x9500, kOther = 0x7777;
+    b.Add(kPresent, 0, 1, 0);
+    // List A: the main pass. Recorded first, executed second.
+    b.Add(kReset, 0xA, 2, 0);
+    b.Add(kBarrier, 0xA, 2, PackBarrier(0, 0, 0, 1), kMain, kAllSubresources, 0x20 | 0x80, 0x10);
+    b.Add(kTargets, 0xA, 2, 1, 0x55, kMain, PackView(depth), PackSlice(0, 1, 0));
+    b.Add(kClearDepth, 0xA, 2, 0x55, kMain, PackView(depth), PackSlice(0, 1, 0),
+          PackClear(3, 0, static_cast<uint32_t>(FloatBitsOf(0.0f))));
+    b.Add(kDraw, 0xA, 2, 3, 1, 0, 0);
+    b.Add(kDraw, 0xA, 2, 3, 1, 0, 0);
+    b.Add(kBarrier, 0xA, 2, PackBarrier(0, 0, 0, 2), kMain, kAllSubresources, 0x10, 0x20 | 0x80);
+    b.Add(kBarrier, 0xA, 2, PackBarrier(0, 0, 1, 2), kOther, 0, 0x4, 0x80);  // not a depth target
+    b.Add(kClose, 0xA, 2);
+    // List B: before it, a copy out of the main depth and the UI's own depth.
+    b.Add(kReset, 0xB, 3, 0);
+    b.Add(kCopy, 0xB, 3, 0x6000, kMain, 0, 1);
+    b.Add(kTargets, 0xB, 3, 1, 0x56, kUi, PackView(depth), PackSlice(0, 1, 0));
+    b.Add(kClearDepth, 0xB, 3, 0x56, kUi, PackView(depth), PackSlice(0, 1, 0),
+          PackClear(1, 0, static_cast<uint32_t>(FloatBitsOf(0.0f))));
+    b.Add(kDraw, 0xB, 3, 6, 1, 0, 0);
+    b.Add(kBarrier, 0xB, 3, PackBarrier(1, 0, 0, 1), kUi, kOther);
+    b.Add(kDiscard, 0xB, 3, kUi, ~0ull);
+    // An R32_FLOAT colour target (a linear depth of the game's?) with many draws.
+    View r32 = depth;
+    r32.format = 41;
+    b.Add(kTargets, 0xB, 3, 1, 0, 0, 0, 0);
+    b.Add(kRtv, 0xB, 3, 0, 0x57, 0x9600, PackView(r32), PackSlice(0, 1, 0));
+    for (int i = 0; i < 5; ++i) b.Add(kDraw, 0xB, 3, 3, 1, 0, 0);
+    b.Add(kBarrier, 0xB, 3, PackBarrier(0, 0, 0, 1), 0x9600, kAllSubresources, 0x4, 0x80);
+    b.Add(kClose, 0xB, 3);
+    b.Add(kExecute, 0xF0, 1, 2, 0);
+    b.Add(kExecuteList, 0xA, 1, 0xF0, 0);
+    b.Add(kExecuteList, 0xB, 1, 0xF0, 1);
+    b.Add(kPresent, 0, 1, 1);
+    // Frame 1: list A again, but its first barrier says the state was something else, and the
+    // depth plane alone goes to COPY_SOURCE.
+    b.Add(kReset, 0xA, 2, 0);
+    b.Add(kBarrier, 0xA, 2, PackBarrier(0, 0, 0, 1), kMain, kAllSubresources, 0x0, 0x10);
+    b.Add(kBarrier, 0xA, 2, PackBarrier(0, 0, 0, 1), kMain, 0, 0x10, 0x800);
+    b.Add(kClose, 0xA, 2);
+    b.Add(kExecuteList, 0xA, 1, 0xF0, 0);
+    b.Add(kPresent, 0, 1, 2);
+
+    const std::string s = DepthStates(b.records);
+    Check("depth states: the main depth", Has(s, "depth 0x9000 2560x1440 arr=1 fmt=20(D32_FLOAT_S8X24_UINT) ms=1 | binds=1 draws=2 clears=1 (last flags=3 depth=0)"));
+    Check("depth states: main is flagged", Has(s, "<MAIN VIEW? most draws>") &&
+                                               s.find("<MAIN VIEW?") < s.find("depth 0x9500"));
+    Check("depth states: transitions in order",
+          Has(s, "f0 L=0xA TRANSITION sub=all DEPTH_READ|PIXEL_SHADER_RESOURCE -> DEPTH_WRITE\n") &&
+              s.find("-> DEPTH_WRITE\n") < s.find("DEPTH_WRITE -> DEPTH_READ|PIXEL_SHADER_RESOURCE"));
+    Check("depth states: state at present 1",
+          Has(s, "----- present 1: all=DEPTH_READ|PIXEL_SHADER_RESOURCE"));
+    Check("depth states: the copy out of it", Has(s, "COPYREGION to 0x6000"));
+    Check("depth states: a mismatch is flagged", Has(s, "COMMON -> DEPTH_WRITE  (MISMATCH"));
+    Check("depth states: a plane apart",
+          Has(s, "----- present 2: sub0=COPY_SOURCE, all=DEPTH_WRITE"));
+    Check("depth states: aliasing flagged", Has(s, "aliased=1 discards=1") &&
+                                                Has(s, "ALIASING 0x9500 -> 0x7777"));
+    Check("depth states: no state before a barrier", Has(s, "----- present 0: not known yet"));
+    Check("depth states: other resources left out", !Has(s, "depth 0x7777"));
+    Check("depth states: the UI's depth", Has(s, "depth 0x9500") && Has(s, "(last flags=1 depth=0)"));
+    Check("depth states: in Summarize", Has(Summarize(b.records), "## depth targets: barriers"));
+    Check("depth states: none", Has(DepthStates({}), "none seen"));
+    Check("depth states: an R32_FLOAT colour target, not the main view",
+          Has(s, "r32-colour 0x9600 2560x1440 arr=1 fmt=41(R32_FLOAT)") &&
+              Has(s, "RENDER_TARGET -> PIXEL_SHADER_RESOURCE") &&
+              s.find("<MAIN VIEW?") < s.find("depth 0x9500"));
+    const std::string capped = DepthStates(b.records, 1);
+    Check("depth states: capped, presents kept",
+          Has(capped, " more\n") && Has(capped, "----- present 2"));
+}
+
 }  // namespace
 
 int main() {
+    Check("vtable: slots and numbers match the SDK", VtableChecks() == 1);
+    TestBarrierFormat();
+    TestDepthStates();
     TestHeadTier();
     TestPacking();
     TestFormat();

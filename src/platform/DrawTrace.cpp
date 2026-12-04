@@ -340,11 +340,24 @@ enum Slot : int {
     kSlotBeginEvent,
     kSlotEndEvent,
     kSlotIndirect,
+    kSlotBarrier,
+    kSlotDiscard,
+    kSlotCopyRegion,
+    kSlotCopyResource,
+    kSlotBarrier7,  // only on lists that are ID3D12GraphicsCommandList7
     kSlotCount
 };
 
-// ID3D12GraphicsCommandList vtable indices of the slots above.
-constexpr size_t kSlotIndex[kSlotCount] = {9, 10, 12, 13, 25, 27, 43, 46, 47, 21, 56, 57, 58, 59};
+// ID3D12GraphicsCommandList vtable indices of the slots above (DrawTraceFormat.h, checked
+// against the SDK by tests/draw_trace_vtable.cpp).
+constexpr size_t kSlotIndex[kSlotCount] = {
+    slot::kClose,           slot::kReset,           slot::kDrawInstanced,
+    slot::kDrawIndexedInstanced, slot::kSetPipelineState, slot::kExecuteBundle,
+    slot::kIASetIndexBuffer, slot::kOMSetRenderTargets, slot::kClearDepthStencilView,
+    slot::kRSSetViewports,  slot::kSetMarker,       slot::kBeginEvent,
+    slot::kEndEvent,        slot::kExecuteIndirect, slot::kResourceBarrier,
+    slot::kDiscardResource, slot::kCopyTextureRegion, slot::kCopyResource,
+    slot::kBarrier7};
 
 struct ListHooks {
     std::atomic<void**> vtable{nullptr};
@@ -455,23 +468,24 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
         self, count, rtvs, single, dsv);
 }
 
+uint64_t Bits(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
 void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE dsv,
                                       D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil,
                                       UINT rects, const D3D12_RECT* rectList) {
     if (Capturing()) {
         uint64_t resource = 0, view = 0, slice = 0;
         FindView(dsv.ptr, &resource, &view, &slice);
-        Put(kClearDepth, self, dsv.ptr, resource, view, slice, static_cast<uint32_t>(flags));
+        Put(kClearDepth, self, dsv.ptr, resource, view, slice,
+            PackClear(static_cast<uint32_t>(flags), stencil, static_cast<uint32_t>(Bits(depth))));
     }
     Original<void(STDMETHODCALLTYPE*)(List*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CLEAR_FLAGS, FLOAT,
                                       UINT8, UINT, const D3D12_RECT*)>(self, kSlotClearDepth)(
         self, dsv, flags, depth, stencil, rects, rectList);
-}
-
-uint64_t Bits(float value) {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    return bits;
 }
 
 void STDMETHODCALLTYPE HookViewports(List* self, UINT count, const D3D12_VIEWPORT* viewports) {
@@ -525,6 +539,94 @@ void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signatur
         self, signature, maxCount, arguments, argumentOffset, countBuffer, countOffset);
 }
 
+// The game's barriers, discards and copies: only for the depth targets' states
+// (docs/GAME-DEPTH-PLAN.md). One record per barrier.
+void STDMETHODCALLTYPE HookBarrier(List* self, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+    if (Capturing() && barriers) {
+        for (UINT i = 0; i < count; ++i) {
+            const D3D12_RESOURCE_BARRIER& b = barriers[i];
+            const uint64_t head = PackBarrier(static_cast<uint32_t>(b.Type),
+                                              static_cast<uint32_t>(b.Flags), i, count);
+            switch (b.Type) {
+            case D3D12_RESOURCE_BARRIER_TYPE_TRANSITION:
+                Put(kBarrier, self, head, Ptr(b.Transition.pResource), b.Transition.Subresource,
+                    static_cast<uint32_t>(b.Transition.StateBefore),
+                    static_cast<uint32_t>(b.Transition.StateAfter));
+                break;
+            case D3D12_RESOURCE_BARRIER_TYPE_ALIASING:
+                Put(kBarrier, self, head, Ptr(b.Aliasing.pResourceBefore),
+                    Ptr(b.Aliasing.pResourceAfter));
+                break;
+            default:
+                Put(kBarrier, self, head, Ptr(b.UAV.pResource));
+                break;
+            }
+        }
+    }
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_RESOURCE_BARRIER*)>(
+        self, kSlotBarrier)(self, count, barriers);
+}
+
+void STDMETHODCALLTYPE HookBarrier7(ID3D12GraphicsCommandList7* self, UINT32 count,
+                                    const D3D12_BARRIER_GROUP* groups) {
+    if (Capturing() && groups) {
+        for (UINT32 g = 0; g < count; ++g) {
+            if (groups[g].Type != D3D12_BARRIER_TYPE_TEXTURE || !groups[g].pTextureBarriers) {
+                continue;  // global and buffer barriers: never a depth target's layout
+            }
+            const UINT32 n = groups[g].NumBarriers;
+            for (UINT32 i = 0; i < n; ++i) {
+                const D3D12_TEXTURE_BARRIER& b = groups[g].pTextureBarriers[i];
+                Put(kTextureBarrier, self, PackBarrier(1, 0, i, n), Ptr(b.pResource),
+                    static_cast<uint32_t>(b.LayoutBefore) |
+                        (static_cast<uint64_t>(static_cast<uint32_t>(b.LayoutAfter)) << 32),
+                    static_cast<uint32_t>(b.AccessBefore) |
+                        (static_cast<uint64_t>(static_cast<uint32_t>(b.AccessAfter)) << 32),
+                    PackTextureRange(b.Subresources.IndexOrFirstMipLevel, b.Subresources.FirstPlane,
+                                     b.Subresources.NumPlanes, static_cast<uint32_t>(b.Flags)));
+            }
+        }
+    }
+    Original<void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList7*, UINT32,
+                                      const D3D12_BARRIER_GROUP*)>(self, kSlotBarrier7)(
+        self, count, groups);
+}
+
+void STDMETHODCALLTYPE HookDiscard(List* self, ID3D12Resource* resource,
+                                   const D3D12_DISCARD_REGION* region) {
+    if (Capturing()) {
+        Put(kDiscard, self, Ptr(resource),
+            region ? (region->FirstSubresource |
+                      (static_cast<uint64_t>(region->NumSubresources) << 32))
+                   : ~0ull);
+    }
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12Resource*, const D3D12_DISCARD_REGION*)>(
+        self, kSlotDiscard)(self, resource, region);
+}
+
+uint32_t CopySubresource(const D3D12_TEXTURE_COPY_LOCATION* at) {
+    return at && at->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ? at->SubresourceIndex
+                                                                        : kAllSubresources;
+}
+
+void STDMETHODCALLTYPE HookCopyRegion(List* self, const D3D12_TEXTURE_COPY_LOCATION* to, UINT x,
+                                      UINT y, UINT z, const D3D12_TEXTURE_COPY_LOCATION* from,
+                                      const D3D12_BOX* box) {
+    if (Capturing()) {
+        Put(kCopy, self, Ptr(to ? to->pResource : nullptr), Ptr(from ? from->pResource : nullptr),
+            CopySubresource(to) | (static_cast<uint64_t>(CopySubresource(from)) << 32), 1);
+    }
+    Original<void(STDMETHODCALLTYPE*)(List*, const D3D12_TEXTURE_COPY_LOCATION*, UINT, UINT, UINT,
+                                      const D3D12_TEXTURE_COPY_LOCATION*, const D3D12_BOX*)>(
+        self, kSlotCopyRegion)(self, to, x, y, z, from, box);
+}
+
+void STDMETHODCALLTYPE HookCopyResource(List* self, ID3D12Resource* to, ID3D12Resource* from) {
+    if (Capturing()) Put(kCopy, self, Ptr(to), Ptr(from), ~0ull, 0);
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12Resource*, ID3D12Resource*)>(
+        self, kSlotCopyResource)(self, to, from);
+}
+
 void* const kDetours[kSlotCount] = {
     reinterpret_cast<void*>(&HookClose),       reinterpret_cast<void*>(&HookReset),
     reinterpret_cast<void*>(&HookDraw),        reinterpret_cast<void*>(&HookDrawIndexed),
@@ -533,6 +635,9 @@ void* const kDetours[kSlotCount] = {
     reinterpret_cast<void*>(&HookClearDepth),  reinterpret_cast<void*>(&HookViewports),
     reinterpret_cast<void*>(&HookMarker),      reinterpret_cast<void*>(&HookBeginEvent),
     reinterpret_cast<void*>(&HookEndEvent),    reinterpret_cast<void*>(&HookIndirect),
+    reinterpret_cast<void*>(&HookBarrier),     reinterpret_cast<void*>(&HookDiscard),
+    reinterpret_cast<void*>(&HookCopyRegion),  reinterpret_cast<void*>(&HookCopyResource),
+    reinterpret_cast<void*>(&HookBarrier7),
 };
 
 bool Seen(void** vtable) {
@@ -815,23 +920,34 @@ void HookList(IUnknown* object) {
         list->Release();
         return;
     }
+    // Barrier (slot 80) only where the list is an ID3D12GraphicsCommandList7 of this same
+    // vtable: on an older runtime the slot is past the vtable's end.
+    bool list7 = false;
+    ID3D12GraphicsCommandList7* seven = nullptr;
+    if (SUCCEEDED(list->QueryInterface(IID_PPV_ARGS(&seven))) && seven) {
+        list7 = *reinterpret_cast<void***>(seven) == vtable;
+        seven->Release();
+    }
     // Originals first, published before any slot points at a hook, so a hook always
     // finds its own vtable's original.
     ListHooks& entry = g_lists[n];
     for (int s = 0; s < kSlotCount; ++s) {
+        if (s == kSlotBarrier7 && !list7) continue;
         entry.original[s].store(vtable[kSlotIndex[s]], std::memory_order_relaxed);
     }
     entry.vtable.store(vtable, std::memory_order_relaxed);
     g_listCount.store(n + 1, std::memory_order_release);
     int hooked = 0;
     for (int s = 0; s < kSlotCount; ++s) {
+        if (s == kSlotBarrier7 && !list7) continue;
         if (entry.patch[s].Install(vtable, kSlotIndex[s], kDetours[s])) {
             entry.original[s].store(entry.patch[s].original(), std::memory_order_relaxed);
             ++hooked;
         }
     }
-    Log("draw trace: command list vtable %p hooked (%d of %d slots, vtables=%u)",
-        static_cast<void*>(vtable), hooked, static_cast<int>(kSlotCount), n + 1);
+    Log("draw trace: command list vtable %p hooked (%d of %d slots, list7 barrier %s, vtables=%u)",
+        static_cast<void*>(vtable), hooked, static_cast<int>(kSlotCount), list7 ? "yes" : "no",
+        n + 1);
     list->Release();
 }
 

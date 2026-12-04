@@ -6,7 +6,10 @@
 
 // A read-only recording of the game's D3D12 command lists, to find out which draws are
 // Jin's head, and which passes are shadows (docs/HEAD-SHADOW-PLAN.md, step 1). It never
-// changes a call: every hook calls the original with the same arguments.
+// changes a call: every hook calls the original with the same arguments. Since 2026-12-03 it
+// also records resource barriers (legacy and ID3D12GraphicsCommandList7 texture barriers),
+// discards, copies and the depth clear values, so the trace shows the state each depth target
+// is in at present (docs/GAME-DEPTH-PLAN.md).
 //
 // Off unless draw_trace.txt is in the game folder when the game starts: only then are
 // the hooks installed. Each time the file is saved again (its write time changes), or
