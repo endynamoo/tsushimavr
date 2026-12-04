@@ -423,15 +423,12 @@ private:
 };
 
 // Runtimes that run one OpenXR app at a time, where the launcher has to let go before the
-// game makes its session: Virtual Desktop's VDXR (each app connects to the streamer on its
-// own). handover_early.txt makes any runtime one of them.
+// game makes its session. None known: Virtual Desktop's VDXR runs both (bout 137,
+// 2026-12-04: the black held into the game's first image, "really smooth"). handover_early.txt
+// makes any runtime one of them.
 inline bool OneAppRuntime(const std::wstring& runtimeJson, bool forced) {
-    if (forced) return true;
-    std::wstring lower = runtimeJson;
-    for (wchar_t& ch : lower) {
-        if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
-    }
-    return lower.find(L"virtualdesktop") != std::wstring::npos;
+    (void)runtimeJson;
+    return forced;
 }
 
 }  // namespace tsv::prompt

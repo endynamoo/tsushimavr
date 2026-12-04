@@ -491,7 +491,7 @@ int main() {
             for (int i = 0; i < 100; ++i) h.Update(in);
             Check("hand: a stall does not count", h.Time() == 0.0f);
         }
-        Check("one app: VDXR", OneAppRuntime(L"C:\\Program Files\\VirtualDesktop.Streamer\\OpenXR\\virtualdesktop-openxr.json", false));
+        Check("one app: not VDXR (bout 137: both run)", !OneAppRuntime(L"C:\\Program Files\\VirtualDesktop.Streamer\\OpenXR\\virtualdesktop-openxr.json", false));
         Check("one app: not SteamVR", !OneAppRuntime(L"C:\\Steam\\steamapps\\common\\SteamVR\\steamxr_win64.json", false));
         Check("one app: not Oculus", !OneAppRuntime(L"C:\\Program Files\\Oculus\\Support\\oculus-runtime\\oculus_openxr_64.json", false));
         Check("one app: forced", OneAppRuntime(L"", true));
