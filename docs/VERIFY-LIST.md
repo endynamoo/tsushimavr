@@ -23,6 +23,7 @@
 | 17 | Horse: Y or A gets you on | — | — | open |
 | 18 | Reins probe (ride, off, on, off) | — | — | open |
 | 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
+| 22 | VR menu: point with either index finger (dot + ray), trigger clicks tabs and Close | — | — | next restart |
 | 21 | Glints and red-attack sound gone in VR | glints gone (you) | — | sound mute being built |
 | 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
@@ -31,7 +32,6 @@
 - Glints kept out of VR on purpose; the red-attack warning sound muted.
 - True cutscene skip: record the game's own skip once, then call it (waiting for a free agent).
 - Tanto parity: collisions (body, trees, world), weight, blocking in reverse grip, the hand closer to the guard, reduced damage.
-- VR menu: point with the index finger, trigger clicks, a Close button.
 
 ## Beta
 - Hand-to-hand combat.
