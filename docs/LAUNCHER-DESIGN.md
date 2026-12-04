@@ -54,7 +54,7 @@ a fake game folder: `build\shots\*.png` (not committed; see "Testing").
 - **The banner** is there only when the launcher can install something: "Not installed",
   "Update available", or a build that is not a release (Install / Update / Install release),
   and while an install runs (its progress). Nothing else is ever shown in it.
-- **Play**: the big vermilion button. It saves everything (as before), warns about clashing
+- **Play**: the vermilion button in the middle, 232 x 64 at 100% with a large, normal-weight label (smaller since bout 132: the owner found the first one obnoxious); it and what is under it move up when there is no banner. The headset's software and Skip launcher sit in a quiet card at the bottom. It saves everything (as before), warns about clashing
   programs, offers safe mode after a failed start, and starts the game through Steam.
 - **The mode line**: VR and the card chosen in Settings, or Flat; in the safe mode launcher,
   or after Skip launcher stopped, the reason, in amber.

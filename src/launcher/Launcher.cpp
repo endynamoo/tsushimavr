@@ -631,7 +631,10 @@ constexpr int kHelpPage = static_cast<int>(Page::Help);
 constexpr int kSystemPage = static_cast<int>(Page::System);
 constexpr int kDebugPage = static_cast<int>(Page::Debug);
 constexpr int kComfortPage = static_cast<int>(Page::Comfort);
-constexpr int kBeforeRows = 6;  // the System page's "Before Play" card
+constexpr int kBeforeRows = 6;
+// Home: Play, and the row of buttons under its status line.
+constexpr int kHomeNoBannerLift = 56;
+constexpr int kHomePlayTop = 232, kHomePlayHeight = 64, kHomeButtonsTop = kHomePlayTop + kHomePlayHeight + 92;  // the System page's "Before Play" card
 
 // A setting's controls. A setting may have two rows (Comfort's are on the Comfort page and on
 // Mod settings): they show the same value (MirrorRow).
@@ -663,6 +666,8 @@ std::vector<Row> g_rows;
 HWND g_homeStatus = nullptr, g_homeFix = nullptr, g_homeRecheck = nullptr, g_modeLine = nullptr;
 HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_versionText = nullptr;
 Fix g_homeAction = Fix::None;
+HWND g_playButton = nullptr;
+int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
 int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
 int g_countdownWaits = 0; // seconds waited for the checks after the countdown
@@ -845,7 +850,7 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         COLORREF fill = accent ? (hot ? color::kAccentHot : color::kAccent) : (hot ? color::kFieldHot : color::kField);
         if (down) fill = accent ? color::kAccent : color::kLine;
         if (!enabled) fill = color::kField;
-        const int round = play ? 18 : 10;
+        const int round = play ? 14 : 10;
         Box(dc, r, fill, focus && !accent ? color::kDim : fill, 1, round);
         Write(dc, text, r, enabled ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER | DT_CENTER,
               play ? nullptr : accent ? g_bold : nullptr);
@@ -894,6 +899,8 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (note->code == NM_CUSTOMDRAW) return DrawButton(reinterpret_cast<NMCUSTOMDRAW*>(l));
             return 0;
         }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
             return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), Surface::Card);
@@ -998,7 +1005,7 @@ void ShowStatus() {
     ShowWindow(g_homeRecheck, home.level == Level::Problem ? SW_SHOW : SW_HIDE);
     if (home.fix != Fix::None) SetWindowTextW(g_homeFix, FixLabel(home.fix));
     // One button is centred; two sit side by side.
-    const int buttonsTop = 236 + 104 + 90;
+    const int buttonsTop = kHomeButtonsTop + g_homeShift;
     if (home.fix != Fix::None) {
         SetWindowPos(g_homeFix, nullptr, S(kWidth / 2 - 176), S(buttonsTop), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         SetWindowPos(g_homeRecheck, nullptr, S(kWidth / 2 + 36), S(buttonsTop), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
@@ -1032,6 +1039,19 @@ void ShowStatus() {
     const bool offer = f.updateFix == Fix::Install || f.updateFix == Fix::Update;
     const bool banner = f.gameFound && (offer || g_installing);
     ShowWindow(g_banner, banner ? SW_SHOW : SW_HIDE);
+    const int shift = banner ? 0 : -kHomeNoBannerLift;
+    if (shift != g_homeShift) {
+        for (HWND control : {g_playButton, g_modeLine, g_homeStatus, g_cancelSkip, g_safeStart, g_playFlat}) {
+            RECT r;
+            GetWindowRect(control, &r);
+            MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&r), 2);
+            SetWindowPos(control, nullptr, r.left, r.top + S(shift - g_homeShift), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        }
+        g_homeShift = shift;
+        InvalidateRect(GetParent(g_playButton), nullptr, TRUE);
+        ShowStatus();  // once more, with the fix buttons where the line now is
+        return;
+    }
     if (banner) {
         SetText(g_bannerText, f.updateText);
         ShowWindow(g_bannerButton, offer ? SW_SHOW : SW_HIDE);
@@ -1551,26 +1571,29 @@ void BuildHomePage(HWND page) {
     g_bannerText = Make(g_banner, L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, 24, 22, kWidth - 96 - 230, 22, 0);
     g_bannerButton = Button(g_banner, L"Update", kWidth - 96 - 24 - 170, 12, 170, 40, kIdBanner);
 
-    const int playWidth = 320, playHeight = 104, playTop = 236;
-    HWND play = Make(page, L"BUTTON", L"PLAY", BS_DEFPUSHBUTTON | WS_TABSTOP, (kWidth - playWidth) / 2, playTop,
-                     playWidth, playHeight, kIdPlay, g_huge);
-    (void)play;
-    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 80, playTop + playHeight + 16, kWidth - 160, 22, 0);
+    // Play: the primary button, but not a shout (the owner, bout 132: "a little smaller").
+    const int playTop = kHomePlayTop, playHeight = kHomePlayHeight, playWidth = 232;
+    g_playButton = Make(page, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, (kWidth - playWidth) / 2, playTop,
+                        playWidth, playHeight, kIdPlay, g_huge);
+    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 80, playTop + playHeight + 18, kWidth - 160, 22, 0);
     g_homeStatus = Make(page, L"STATIC", L"Checking...", SS_CENTER | SS_ENDELLIPSIS | SS_NOPREFIX, 60,
-                        playTop + playHeight + 50, kWidth - 120, 26, 0, g_bold);
-    g_homeFix = Button(page, L"", kWidth / 2 - 176, playTop + playHeight + 90, 200, 40, kIdHomeFix);
-    g_homeRecheck = Button(page, L"Check again", kWidth / 2 + 36, playTop + playHeight + 90, 140, 40, kIdRecheck);
+                        playTop + playHeight + 48, kWidth - 120, 26, 0, g_bold);
+    g_homeFix = Button(page, L"", kWidth / 2 - 176, kHomeButtonsTop, 200, 40, kIdHomeFix);
+    g_homeRecheck = Button(page, L"Check again", kWidth / 2 + 36, kHomeButtonsTop, 140, 40, kIdRecheck);
 
-    g_cancelSkip = Button(page, L"Open the launcher", kWidth / 2 - 100, playTop + playHeight + 90, 200, 40, kIdCancelSkip);
+    g_cancelSkip = Button(page, L"Open the launcher", kWidth / 2 - 100, kHomeButtonsTop, 200, 40, kIdCancelSkip);
     ShowWindow(g_cancelSkip, SW_HIDE);
     // The safe mode launcher (--safe, or Shift): the mod's safe mode start, and Flat.
-    g_safeStart = Button(page, L"Safe mode start", kWidth / 2 - 210, playTop + playHeight + 142, 200, 40, kIdSafeStart);
-    g_playFlat = Button(page, L"Play flat", kWidth / 2 + 10, playTop + playHeight + 142, 200, 40, kIdPlayFlat);
-    g_skipHome = Make(page, L"BUTTON", L"Skip launcher: next time, start the game right away (hold Shift to see this)",
-                      BS_AUTOCHECKBOX | WS_TABSTOP, 48, kHeight - 104, kWidth - 96, 26, kIdSkipHome);
-    Text(page, L"Headset software", 48, kHeight - 62, 150, 22, nullptr, color::kDim);
-    g_headset = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 200, kHeight - 66, 420,
-                     300, kIdHeadset);
+    g_safeStart = Button(page, L"Safe mode start", kWidth / 2 - 210, kHomeButtonsTop + 52, 200, 40, kIdSafeStart);
+    g_playFlat = Button(page, L"Play flat", kWidth / 2 + 10, kHomeButtonsTop + 52, 200, 40, kIdPlayFlat);
+    // The footer: a quiet card with the headset's software and Skip launcher.
+    HWND footer = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, S(48),
+                                  S(kHeight - 132), S(kWidth - 96), S(100), page, nullptr, g_instance, nullptr);
+    Text(footer, L"Headset software", 24, 20, 150, 22, nullptr, color::kDim);
+    g_headset = Make(footer, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 180, 16, 440, 300,
+                     kIdHeadset);
+    g_skipHome = Make(footer, L"BUTTON", L"Skip launcher: next time, start the game right away (hold Shift to see this)",
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 24, 60, kWidth - 96 - 48, 26, kIdSkipHome);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
 }
 
@@ -3084,8 +3107,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     little.lfHeight = base.lfHeight * 9 / 10;
     g_small = CreateFontIndirectW(&little);
     LOGFONTW huge = base;  // the home screen's Play
-    huge.lfWeight = FW_BOLD;
-    huge.lfHeight = base.lfHeight * 13 / 5;
+    huge.lfWeight = FW_NORMAL;
+    huge.lfHeight = base.lfHeight * 17 / 10;
     g_huge = CreateFontIndirectW(&huge);
     g_inkBrush = CreateSolidBrush(color::kInk);
     g_sideBrush = CreateSolidBrush(color::kSide);
