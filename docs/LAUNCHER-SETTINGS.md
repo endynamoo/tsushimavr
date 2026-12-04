@@ -221,7 +221,7 @@ were not checked in the game.**
 
 ## Debug
 
-The Debug tab lists the diagnostics (`DebugSwitches()` in `LauncherCore.h`): each only
+The Debug page (shown with `launcher_dev.txt`) lists the diagnostics (`DebugSwitches()` in `LauncherCore.h`): each only
 logs, all are off by default, none is tested. Its presets (Combat bout, AI bout, Body bout,
 All debug off) set the whole list. What each logs, and how to read it:
 [docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md). A new diagnostic goes in `DebugSwitches()` and

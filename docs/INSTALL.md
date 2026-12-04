@@ -14,18 +14,20 @@ development release: expect problems, and keep your saves backed up.
   tested with Virtual Desktop.
 - **ViGEmBus**, which lets the VR controllers act as a game controller. Install it from
   <https://github.com/nefarius/ViGEmBus/releases> (the `.exe` of the latest release). The
-  launcher's **System** tab checks it and has a **Get ViGEmBus...** button that opens that
-  page; it never installs a driver by itself.
+  launcher's **Play** page checks it and has a **Get ViGEmBus** button that opens that page,
+  and its **System** page also checks that it is running; it never installs a driver by
+  itself.
 - **An OpenXR runtime set as Windows' active one**: your headset's PC software does it
   (Virtual Desktop's Streamer, the Meta Quest Link app, SteamVR's settings, or Windows Mixed
-  Reality). The **System** tab's **Set up OpenXR...** says how for each.
+  Reality). The **System** page's **Set up OpenXR...** says how for each.
 
 The Visual C++ runtime is no longer needed: the mod and the launcher carry their own.
 
-The launcher checks all of this before **Play**. Without ViGEmBus or an OpenXR runtime, Play
-in VR says what is missing and offers to fix it first, or to play anyway. A game version
-that is not supported, a missing ASI loader, a game folder that cannot be written, and other
-D3D hooks in the game folder (ReShade and the like) are warnings.
+The launcher checks all of this before **Play**. When something VR needs is missing, Play
+in VR says what and asks whether to start the game anyway (No is the default). The
+**System** page shows the rest: your graphics card and driver, Windows' version, the OpenXR
+runtime, whether the game folder can be written, other D3D hooks in the game folder
+(ReShade and the like), programs that clash with the mod, and how the last start went.
 
 ## Install
 
@@ -40,8 +42,9 @@ D3D hooks in the game folder (ReShade and the like) are warnings.
 
 The first time the launcher opens in a game folder with no TsushimaVR settings, it puts in
 the tested ones: the setup the mod is developed and tested with. A folder that already has
-any of them keeps them all as they are. In the alpha the **Mod settings** page is not shown:
-the mod's own settings are not open to change yet.
+any of them keeps them all as they are. In the alpha the **Mod settings** and **Debug**
+pages are not shown: the mod's own settings are not open to change yet. The side bar has
+**Play**, **Graphics**, **System** and **Help and logs**.
 
 ## Graphics settings
 
@@ -57,8 +60,9 @@ Choose the **Flat** card on the launcher's Play page. The mod then does nothing 
 ## When something goes wrong
 
 On the launcher's **Help and logs** page, **Copy a report** copies what the launcher found
-and the end of the mod's log (`tsushimavr.log` in the game folder). Paste it into your bug
-report, with what you did and what went wrong.
+(the checks and everything on the **System** page) and the end of the mod's log
+(`tsushimavr.log` in the game folder). **Copy report** on the System page copies the same
+report. Paste it into your bug report, with what you did and what went wrong.
 
 ## Troubleshooting
 
@@ -86,14 +90,15 @@ If the game still closes, try these in order, and start the game after each one:
 2. **Close the programs that draw over games**: RivaTuner Statistics Server (it comes with
    MSI Afterburner: right-click its icon by the clock and exit it), the Steam overlay (Steam,
    **Settings**, **In Game**, turn off the Steam Overlay while in-game), and other overlays
-   (the NVIDIA app's overlay, Discord's). The launcher's **System** tab lists the ones it
+   (the NVIDIA app's overlay, Discord's). The launcher's **System** page lists the ones it
    finds running.
 3. **A different NVIDIA driver.** Install the newest one from NVIDIA, or, if the crashes
    began with a driver update, the one before it. Choose a clean installation when the
    installer offers one.
 
 Then send `tsushimavr.log`, `tsushimavr_crash.dmp` and `tsushimavr_progress.txt` from the
-game folder, and the launcher's report (**System** tab, **Copy report**).
+game folder (**Open game folder** on Help and logs), and the launcher's report (**Copy a
+report**).
 
 ## Uninstall
 
