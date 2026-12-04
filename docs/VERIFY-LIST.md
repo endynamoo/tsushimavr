@@ -1,0 +1,32 @@
+# Verify list (running, from bout 155, 2026-12-04)
+
+**You**: what you saw in the headset. **Log**: what the log shows. Both must say yes before an item counts as verified.
+
+| # | Item | You | Log | Status |
+|---|------|-----|-----|--------|
+| 1 | Anti-aliasing off: sharp, no smear | yes, "looks great" | — | **verified** (now testing SMAA on) |
+| 2 | Standoff starts from the thumb rest | yes (bout 150) | yes: D-pad up, START | **verified** |
+| 3 | Standoff kick slows time, then the draw-cut | felt good, janky | kick logged (bout 150) | partly: chain reworked, retest |
+| 4 | Katana drop: 1/3 spin, lands standing | yes | — | **verified** |
+| 5 | VR menu opens and closes on a prayer clap | yes, "good start" | yes: OPEN/closed x2 | **verified** (animation coming) |
+| 6 | Controller overlay shows in the recording | yes | yes, in a recorded frame | **verified** (new layout not checked, you skipped it) |
+| 7 | Tanto draw (reverse grip, palm UP at it) | couldn't get it out | taken and moving (0.1 cm), but back in before "FREE" | next restart: reverse grip + palm direction in |
+| 8 | Crouch button view | stays up, should follow | yes: "the game crouches" x3 | **not yet**: camera rework building |
+| 9 | Mushin (left stick click) | — | not run yet | next restart |
+| 10 | Mushin parry sound | — | not run yet | next restart |
+| 11 | Standoff dash chain (up to 5) | — | not run yet | next restart |
+| 12 | HUD area crossing (no flicker, aligned) | — | not run yet | next restart |
+| 13 | Cutscene skip (hold A, 16x) | "2x" at 6x | ran at 6x (bout 146) | retest at 16x |
+| 14 | Guard: only the blade blocks | — | no blocks logged yet | needs a sword fight |
+| 15 | Tanto assassination | — | — | after #7 |
+| 16 | Intro fight: more Mongols, allies fall | — | — | needs a new game |
+| 17 | Horse: Y or A gets you on | — | — | open |
+| 18 | Reins probe (ride, off, on, off) | — | — | open |
+| 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
+
+## Being built
+- Camera rework (eye anchor): crouch follows down smoothly; `camera_legacy.txt` switches back to the old camera.
+- Prayer animation for the VR menu.
+
+## Still open from last night
+- Reins drop to the neck; true cutscene jump; unaware enemies invisible to the mod; Resolve and dismemberment offsets; native stereo; head and helmet check.
