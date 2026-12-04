@@ -1,5 +1,7 @@
 # Tsushima VR
 
+**"Smoke em if you got em": dev update coming tonight.**
+
 **If Flat2VR discord mods see this, please look at my autoban from your server.**
 
 > **Development build, not a player release yet.** This repository is pre-alpha source.
