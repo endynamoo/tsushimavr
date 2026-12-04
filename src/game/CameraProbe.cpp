@@ -438,6 +438,8 @@ constexpr uint32_t kHeadJoint = 18;
 // in place stretched the face and hair between the two. Joint 18 is still the
 // camera's head position. The arms branch off joint 10.
 constexpr uint32_t kSkullJoint = 17;
+// The last of the head's joints: the skull's subtree is 17 to 493 (477 joints).
+constexpr uint32_t kLastHeadJoint = 493;
 constexpr uint32_t kNeckBaseJoint = 12;
 // Skeleton job (rbx): local TRS at +0x168 -> model-space matrices in a temporary
 // buffer (rsi), complete at +0xB2E6AC -> world matrices in [rbx+0x98] (count at
@@ -726,29 +728,22 @@ void RememberHeroPalette(uintptr_t palette) {
     Log("camlock: jin palette %p (slot %u)", reinterpret_cast<void*>(palette), slot);
 }
 
-// Called from the camera hook only, until the skeleton asset is available.
+// Jin's head: the skull (17) and every joint under it, 17 to 493 in his skeleton (found from
+// the skeleton's parents on 2026-12-03). Built in, so that every install hides the same head:
+// it read proxy_body.bin before, a file made from the game's own files that a player never has,
+// and without it the head and helmet were not hidden (the owner's new-player test: "if we
+// can't ship it take it out").
 void PrepareHeadJoints() {
     static bool tried = false;
     if (tried) {
         return;
     }
-    const proxy::BoneSet set = proxy::BoneSnapshot();
-    if (set.bones.size() <= kHeadJoint) {
-        return;
-    }
     tried = true;
-    for (uint32_t joint = 0; joint < set.bones.size(); ++joint) {
-        int32_t at = static_cast<int32_t>(joint);
-        for (int depth = 0; depth < 64 && at >= 0 && at < static_cast<int32_t>(set.bones.size());
-             ++depth) {
-            if (at == static_cast<int32_t>(kSkullJoint)) {
-                g_headJoints.push_back(joint);
-                break;
-            }
-            at = set.bones[at].parent;
-        }
+    for (uint32_t joint = kSkullJoint; joint <= kLastHeadJoint; ++joint) {
+        g_headJoints.push_back(joint);
     }
-    Log("camlock: %zu head joints selected", g_headJoints.size());
+    Log("camlock: %zu head joints, %u to %u (built in)", g_headJoints.size(), kSkullJoint,
+        kLastHeadJoint);
     g_headJointsReady.store(true, std::memory_order_release);
 }
 
