@@ -1979,7 +1979,7 @@ void BuildGraphicsPage(HWND page) {
     g_lens = Make(page, L"BUTTON", L"No lens effects",
                   BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 720, 24, kIdLens);
     y += 40;
-    Tip(Button(page, L"Restore mine", 32, y, 160, 36, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
+    Tip(Button(page, L"Default", 32, y, 160, 36, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
     Tip(g_own, L"Leave the game's graphics as you had them before TsushimaVR.");
     Tip(g_vsync, L"Flat only: always off in VR.");
     Tip(g_frameGen, L"Flat only: always off in VR.");

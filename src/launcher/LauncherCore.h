@@ -987,13 +987,13 @@ struct PresetInfo {
 inline PresetInfo PresetText(Preset p) {
     switch (p) {
         case Preset::Recommended:
-            return {L"Recommended", L"VR, Very High, 1440p", true};
+            return {L"Recommended", L"Very High, 1440p", true};
         case Preset::Performance:
-            return {L"Performance", L"VR, lighter, FSR", false};
+            return {L"Performance", L"Lighter, FSR", false};
         case Preset::Quality:
-            return {L"Quality", L"VR, 4K, FSR", false};
+            return {L"Quality", L"4K, FSR", false};
         case Preset::Custom:
-            return {L"Custom", L"VR, your choices", false};
+            return {L"Custom", L"Your choices", false};
         case Preset::Flat:
             return {L"Flat", L"Screen, mod off", true};
         default:
