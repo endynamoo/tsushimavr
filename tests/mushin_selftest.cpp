@@ -100,8 +100,7 @@ void TestStandoffShares() {
     in.now = 1020;
     in.stickUp = 0.8f;
     const KickOutput out = kick.Update(in);
-    Check("shared: then a push up is the standoff's kick, slowing time",
-          out.kicked && out.byStick && out.slowOn && out.scale < 1.0f);
+    Check("shared: then a push up is the standoff's kick, slowing time (only with kStickKick; the kick is L3)", (out.kicked && out.byStick && out.slowOn && out.scale < 1.0f) == tsv::mushin::kStickKick);
 }
 
 FocusInput Ready(uint64_t now) {
@@ -178,7 +177,7 @@ void TestTrigger() {
         in.now = 1010;
         in.stickUp = 0.85f;
         const FocusOutput out = f.Update(in, s);
-        Check("trigger: a firm stick push up starts it, by the stick", out.started && out.byStick);
+        Check("trigger: a firm stick push up starts it, by the stick (only with kStickKick; the kick is L3)", (out.started && out.byStick) == tsv::mushin::kStickKick);
     }
     {
         Focus f;

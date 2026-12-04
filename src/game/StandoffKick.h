@@ -114,7 +114,7 @@ class Kick {
 public:
     KickOutput Update(const KickInput& in) {
         KickOutput out;
-        const mushin::Kicked edge = edge_.Update(in.click, in.stickUp);
+        const mushin::Kicked edge = edge_.Update(in.click, mushin::kStickKick ? in.stickUp : 0.0f);
         const bool clicked = edge.kicked && !edge.byStick;
         const bool pushed = edge.byStick;
         if (!in.running) {

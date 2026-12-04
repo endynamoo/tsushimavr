@@ -178,6 +178,9 @@ struct Kicked {
 
 // L3 going down, or the left stick going over kKickStick up after it was under kKickRearm.
 // Call it every image, whatever else is true, so that the edges are kept.
+// The kick is the left stick CLICK only (the owner, bout 155); the push up is kept behind this.
+inline constexpr bool kStickKick = false;
+
 class KickEdge {
 public:
     Kicked Update(bool click, float stickUp) {
@@ -273,7 +276,7 @@ class Focus {
 public:
     FocusOutput Update(const FocusInput& in, const Settings& s) {
         FocusOutput out;
-        const Kicked kick = edge_.Update(in.click, in.stickUp);
+        const Kicked kick = edge_.Update(in.click, mushin::kStickKick ? in.stickUp : 0.0f);
         if (active_) {
             drawnSeen_ = drawnSeen_ || in.held;
             if (in.struck && !struckAt_) {

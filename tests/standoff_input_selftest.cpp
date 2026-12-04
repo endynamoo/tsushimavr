@@ -919,8 +919,8 @@ void TestKickGrades() {
         b.Once();
         b.in.stickUp = 0.8f;
         b.Once();
-        Check("kick: a firm push up is a kick", b.kicks == 1 && b.out.byStick &&
-                                                    b.lastGrade == KickGrade::Perfect);
+        Check("kick: a firm push up is a kick (only with kStickKick; the kick is L3)", (b.kicks == 1 && b.out.byStick &&
+                                                    b.lastGrade == KickGrade::Perfect) == tsv::mushin::kStickKick);
     }
     {
         KickBout b;
