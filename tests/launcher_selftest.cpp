@@ -811,18 +811,20 @@ void TestPages() {
                                            OpenPage(4, false) == Page::System && OpenPage(5, false) == Page::Play);
     Check("pages: --page for dev", OpenPage(2, true) == Page::Mod && OpenPage(5, true) == Page::Debug &&
                                        OpenPage(4, true) == Page::System);
-    Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(7, true) == Page::Play &&
+    Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(8, true) == Page::Play &&
                                             OpenPage(99, false) == Page::Play);
     // Home and Settings: Play is the home screen; every other page is a section of Settings.
     Check("pages: comfort is 6, for players too", OpenPage(6, false) == Page::Comfort && PageShown(Page::Comfort, false));
     Check("pages: Play is home", !InSettings(Page::Play) && InSettings(Page::Graphics) && InSettings(Page::Debug) &&
                                      !InSettings(Page::Count));
     const std::vector<Page> players = SettingsPages(false);
-    Check("settings: players' sections", players == std::vector<Page>{Page::Graphics, Page::Comfort, Page::System, Page::Help});
+    Check("settings: players' sections", players == std::vector<Page>{Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help});
     const std::vector<Page> dev = SettingsPages(true);
     Check("settings: dev adds Mod settings and Debug, last",
-          dev == std::vector<Page>{Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug});
+          dev == std::vector<Page>{Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug});
     for (Page p : dev) Check("settings: never Play", p != Page::Play);
+    Check("pages: Controls is 7, for everyone", static_cast<int>(Page::Controls) == 7 &&
+                                                    OpenPage(7, false) == Page::Controls && PageShown(Page::Controls, false));
     // Comfort is accessibility, not a mod setting: players see it.
     Check("pages: Comfort is 6, for everyone", static_cast<int>(Page::Comfort) == 6 &&
                                                    OpenPage(6, false) == Page::Comfort &&

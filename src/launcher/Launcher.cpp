@@ -30,6 +30,7 @@
 #include "core/ModSwitches.h"
 #include "core/LaunchProgress.h"
 #include "launcher/Installer.h"
+#include "launcher/ControlsTable.h"
 #include "launcher/InstallerWin.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/PreGameCalibration.h"
@@ -43,6 +44,7 @@ int WriteTested(const std::wstring& folder);  // below the window code
 namespace {
 
 using namespace tsv::launcher;
+namespace controls = tsv::controls;
 namespace modswitch = tsv::modswitch;
 namespace progress = tsv::progress;
 namespace sysinfo = tsv::sysinfo;
@@ -106,9 +108,11 @@ enum : int {
     kIdCancelSkip,    // home: stop the countdown and open the launcher
     kIdSafeStart,     // home, in safe mode (--safe): play once with the extras off
     kIdPlayFlat,      // home, in safe mode: play flat
+    kIdControls,      // home: open the Controls page
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdPresetBase = 360,  // the Debug page's presets
+    kIdContextBase = 400, // the Controls page's tabs (controls::Context)
     kIdSettingBase = 1000,  // a setting's check box; its number boxes are +1 and +2
 };
 
@@ -491,6 +495,7 @@ struct State {
     bool advanced = false;
     bool skipLauncher = false;  // Skip launcher: play after a 3 s countdown (LauncherCore.h DecideSkip)
     std::wstring updateSeen;    // the last release the launcher showed (an update is shown once)
+    bool controlsSeen = false;  // the Controls page was shown once (ControlsTable.h ShowOnStart)
 };
 
 void LoadState(State* s) {
@@ -514,6 +519,7 @@ void LoadState(State* s) {
         else if (key == "advanced") s->advanced = value == L"1";
         else if (key == "skip_launcher") s->skipLauncher = value == L"1";
         else if (key == "update_seen") s->updateSeen = value;
+        else if (key == controls::kSeenKey) s->controlsSeen = controls::SeenFromLine(line.c_str());
         else if (key.rfind("original.", 0) == 0) {
             s->originals.push_back({Wide(key.substr(9)), static_cast<uint32_t>(_wtoi64(value.c_str()))});
         }
@@ -527,6 +533,7 @@ bool SaveState(const State& s) {
     text += std::string("advanced=") + (s.advanced ? "1" : "0") + "\n";
     text += std::string("skip_launcher=") + (s.skipLauncher ? "1" : "0") + "\n";
     if (!s.updateSeen.empty()) text += "update_seen=" + Utf8(s.updateSeen) + "\n";
+    text += controls::SeenLine(s.controlsSeen);
     for (const auto& [name, value] : s.originals) {
         text += "original." + Utf8(name) + "=" + std::to_string(value) + "\n";
     }
@@ -631,6 +638,7 @@ constexpr int kHelpPage = static_cast<int>(Page::Help);
 constexpr int kSystemPage = static_cast<int>(Page::System);
 constexpr int kDebugPage = static_cast<int>(Page::Debug);
 constexpr int kComfortPage = static_cast<int>(Page::Comfort);
+constexpr int kControlsPage = static_cast<int>(Page::Controls);
 constexpr int kBeforeRows = 6;
 // Home: Play, and the row of buttons under its status line.
 constexpr int kHomeNoBannerLift = 56;
@@ -797,6 +805,9 @@ void Write(HDC dc, const std::wstring& text, RECT rect, COLORREF color, UINT for
 
 bool IsNav(int id) { return id >= kIdNavBase && id < kIdNavBase + kPageCount; }
 bool IsCard(int id) { return id >= kIdCardBase && id < kIdCardBase + static_cast<int>(Preset::Count); }
+constexpr int kContextCount = static_cast<int>(controls::Context::Count);
+int g_context = 0;  // the Controls page's tab
+bool IsContextTab(int id) { return id >= kIdContextBase && id < kIdContextBase + kContextCount; }
 
 // Every button, check box and radio button, through NM_CUSTOMDRAW.
 LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
@@ -826,6 +837,19 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         t.left += S(22);
         Write(dc, text, t, chosen || hot ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER,
               chosen ? g_bold : nullptr);
+    } else if (IsContextTab(id)) {
+        // The Controls page's tabs: quiet words, the chosen one on a field with a vermilion line
+        // under it, as the side bar marks its page.
+        const bool chosen = id - kIdContextBase == g_context;
+        if (chosen || hot) Box(dc, r, chosen ? color::kField : color::kFieldHot, chosen ? color::kField : color::kFieldHot, 1, 8);
+        if (chosen) Fill(dc, RECT{r.left + S(14), r.bottom - S(3), r.right - S(14), r.bottom}, color::kAccent);
+        Write(dc, text, r, chosen || hot ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER | DT_CENTER,
+              chosen ? g_bold : nullptr);
+        if (focus) {
+            RECT f = r;
+            InflateRect(&f, -S(3), -S(3));
+            Box(dc, f, CLR_NONE, color::kDim, 1, 6);
+        }
     } else if (IsCard(id)) {
         const Preset preset = static_cast<Preset>(id - kIdCardBase);
         const bool chosen = preset == g_preset;
@@ -1519,6 +1543,188 @@ void ShowComfort() {
     InvalidateRect(g_comfortFade, nullptr, TRUE);
 }
 
+// --- Controls page ---------------------------------------------------------------------------
+//
+// Every control (ControlsTable.h, docs/CONTROLS.md), one short line each, under five tabs by
+// where the player is (controls::Context). The rows are painted, not controls: the name in
+// bold, how in the dim color, and a mark for what the guide cannot promise yet (a filled amber
+// dot: untested; an amber ring: changing) and "Off" for what is off until turned on. The marks
+// used on the tab are named once at the bottom. It opens by itself once, before the first Play
+// (State::controlsSeen).
+HWND g_controlsPanel = nullptr;
+std::vector<HWND> g_contextTabs;
+
+constexpr int kControlsRow = 26, kControlsHeading = 32, kControlsGap = 32, kControlsLegend = 28;
+
+void PaintControls(HWND window, HDC dc) {
+    using namespace controls;
+    RECT client;
+    GetClientRect(window, &client);
+    Fill(dc, client, color::kInk);
+    const Context context = static_cast<Context>(g_context);
+
+    // The rows of this tab, with a heading before each group when there is more than one.
+    struct Item {
+        const Control* row;  // nullptr: a heading
+        Group group;
+    };
+    std::vector<Item> items;
+    std::set<int> groups;
+    for (const Control& c : kControls) {
+        if (ContextOf(c.group) == context) groups.insert(static_cast<int>(c.group));
+    }
+    Group last = Group::Count;
+    bool untested = false, changing = false, off = false;
+    for (const Control& c : kControls) {
+        if (ContextOf(c.group) != context) continue;
+        if (c.group != last && groups.size() > 1) items.push_back({nullptr, c.group});
+        last = c.group;
+        items.push_back({&c, c.group});
+        untested = untested || c.status == Status::New;
+        changing = changing || c.status == Status::Changing;
+        off = off || c.def == Default::Option;
+    }
+    const auto height = [](const Item& item) { return item.row ? kControlsRow : kControlsHeading; };
+
+    // Two columns: the second starts at a group's heading when both columns then fit (the most
+    // even such split), else at the first item past half the height, never right after a
+    // heading.
+    int total = 0;
+    for (const Item& item : items) total += height(item);
+    if (items.empty()) return;
+    const int room = MulDiv(client.bottom, 96, g_dpi) - kControlsLegend;  // at 100%, as the heights
+    size_t split = 0;
+    int best = room + 1;
+    for (size_t i = 1, sum = static_cast<size_t>(height(items[0])); i < items.size(); sum += height(items[i]), ++i) {
+        const int taller = std::max(static_cast<int>(sum), total - static_cast<int>(sum));
+        if (!items[i].row && taller < best) {
+            best = taller;
+            split = i;
+        }
+    }
+    if (best > room) {
+        split = 0;
+        for (int sum = 0; split < items.size() && sum + height(items[split]) / 2 < total / 2; ++split) {
+            sum += height(items[split]);
+        }
+        if (split > 0 && !items[split - 1].row) --split;
+    }
+
+    const int columnWidth = (static_cast<int>(client.right) - S(kControlsGap)) / 2;
+    const int dot = S(7);
+    for (int column = 0; column < 2; ++column) {
+        const size_t from = column == 0 ? 0 : split, to = column == 0 ? split : items.size();
+        const int left = column * (columnWidth + S(kControlsGap));
+        // The names as wide as this column's widest.
+        HGDIOBJ old = SelectObject(dc, g_bold);
+        int nameWidth = 0;
+        for (size_t i = from; i < to; ++i) {
+            if (!items[i].row) continue;
+            SIZE size{};
+            const wchar_t* label = items[i].row->label;
+            GetTextExtentPoint32W(dc, label, static_cast<int>(std::wcslen(label)), &size);
+            nameWidth = std::max(nameWidth, static_cast<int>(size.cx));
+        }
+        SelectObject(dc, old);
+        int y = 0;
+        for (size_t i = from; i < to; ++i) {
+            const Item& item = items[i];
+            if (!item.row) {
+                RECT t{left, y + S(8), left + columnWidth, y + S(kControlsHeading)};
+                Write(dc, GroupName(item.group), t, color::kDim, DT_SINGLELINE | DT_BOTTOM, g_small);
+                Fill(dc, RECT{left, y + S(kControlsHeading) - 1, left + columnWidth, y + S(kControlsHeading)},
+                     color::kLine);
+                y += S(kControlsHeading);
+                continue;
+            }
+            const Control& c = *item.row;
+            const int middle = y + S(kControlsRow) / 2;
+            const RECT mark{left + S(2), middle - dot / 2, left + S(2) + dot, middle - dot / 2 + dot};
+            if (c.status == Status::New) Box(dc, mark, color::kNote, color::kNote, 1, 4, true);
+            if (c.status == Status::Changing) Box(dc, mark, color::kInk, color::kNote, 2, 4, true);
+            const int nameLeft = left + S(16);
+            RECT name{nameLeft, y, nameLeft + nameWidth, y + S(kControlsRow)};
+            Write(dc, c.label, name, color::kPaper, DT_SINGLELINE | DT_VCENTER, g_bold);
+            const int offWidth = c.def == Default::Option ? S(30) : 0;
+            RECT how{name.right + S(14), y, left + columnWidth - offWidth, y + S(kControlsRow)};
+            Write(dc, c.how, how, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            if (offWidth) {
+                RECT t{left + columnWidth - offWidth, y, left + columnWidth, y + S(kControlsRow)};
+                Write(dc, L"Off", t, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_RIGHT, g_small);
+            }
+            y += S(kControlsRow);
+        }
+    }
+
+    // The marks this tab uses, named once.
+    int x = 0;
+    const int top = client.bottom - S(kControlsLegend);
+    const auto legend = [&](int kind, const wchar_t* text) {
+        const int middle = top + S(kControlsLegend) / 2;
+        const RECT mark{x + S(2), middle - dot / 2, x + S(2) + dot, middle - dot / 2 + dot};
+        int textLeft = x + S(16);
+        if (kind == 0) Box(dc, mark, color::kNote, color::kNote, 1, 4, true);
+        if (kind == 1) Box(dc, mark, color::kInk, color::kNote, 2, 4, true);
+        if (kind == 2) textLeft = x;
+        RECT t{textLeft, top, textLeft + S(260), client.bottom};
+        Write(dc, text, t, color::kDim, DT_SINGLELINE | DT_VCENTER, g_small);
+        HGDIOBJ old = SelectObject(dc, g_small);
+        SIZE size{};
+        GetTextExtentPoint32W(dc, text, static_cast<int>(std::wcslen(text)), &size);
+        SelectObject(dc, old);
+        x = textLeft + size.cx + S(28);
+    };
+    if (untested) legend(0, L"Not tested yet");
+    if (changing) legend(1, L"Changing soon");
+    if (off) legend(2, L"Off by default");
+}
+
+LRESULT CALLBACK ControlsProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    switch (message) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(window, &paint);
+            RECT client;
+            GetClientRect(window, &client);
+            // Drawn off screen, then copied: no flicker when the tab changes.
+            HDC memory = CreateCompatibleDC(dc);
+            HBITMAP bitmap = CreateCompatibleBitmap(dc, client.right, client.bottom);
+            HGDIOBJ oldBitmap = SelectObject(memory, bitmap);
+            HGDIOBJ oldFont = SelectObject(memory, g_font);
+            PaintControls(window, memory);
+            BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, oldFont);
+            SelectObject(memory, oldBitmap);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            EndPaint(window, &paint);
+            return 0;
+        }
+        default:
+            return DefWindowProcW(window, message, w, l);
+    }
+}
+
+void ShowContext(int context) {
+    g_context = std::clamp(context, 0, kContextCount - 1);
+    for (HWND tab : g_contextTabs) InvalidateRect(tab, nullptr, FALSE);
+    InvalidateRect(g_controlsPanel, nullptr, FALSE);
+}
+
+// Settings, Controls: the tabs and the rows under them.
+void BuildControlsPage(HWND page) {
+    Text(page, L"Controls", 32, 24, 600, 36, g_title);
+    Text(page, L"Quest Touch controllers. Grip is the side button.", 32, 64, 720, 22, nullptr, color::kDim);
+    for (int i = 0; i < kContextCount; ++i) {
+        g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 128,
+                                       100, 120, 36, kIdContextBase + i));
+    }
+    g_controlsPanel = CreateWindowExW(0, L"TsvControls", L"", WS_CHILD | WS_VISIBLE, S(32), S(156), S(712), S(416),
+                                      page, nullptr, g_instance, nullptr);
+}
+
 // Reads every row. False, with the problems listed, if a number is not right.
 bool CollectSettings(std::vector<Value>* values, std::wstring* problems) {
     values->assign(Settings().size(), Value{});
@@ -1583,13 +1789,15 @@ std::wstring HomeVersion() {
     return VersionLine("", TSUSHIMAVR_COMMIT, TSUSHIMAVR_VERSION);
 }
 
-// The home screen: the name, Settings, the Install/Update banner when there is one, the big
-// Play button with one line under it (and one fix when something stops VR), and the headset's
-// software, small. Everything else is in Settings.
+// The home screen: the name, Controls and Settings, the Install/Update banner when there is
+// one, the big Play button with one line under it (and one fix when something stops VR), and
+// the headset's software, small. Everything else is in Settings.
 void BuildHomePage(HWND page) {
-    Make(page, L"STATIC", L"TsushimaVR", SS_CENTER | SS_NOPREFIX, 200, 30, kWidth - 400, 40, 0, g_title);
-    g_homeRelease = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 200, 74, kWidth - 400, 22, 0, g_small);
+    // The name and version, centred and narrow enough to clear Controls and Settings.
+    Make(page, L"STATIC", L"TsushimaVR", SS_CENTER | SS_NOPREFIX, 324, 30, kWidth - 648, 40, 0, g_title);
+    g_homeRelease = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 324, 74, kWidth - 648, 22, 0, g_small);
     g_textColors[g_homeRelease] = color::kDim;
+    Button(page, L"Controls", kWidth - 48 - 132 - 12 - 132, 40, 132, 40, kIdControls);
     Button(page, L"Settings", kWidth - 48 - 132, 40, 132, 40, kIdSettings);
 
     g_banner = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_CLIPSIBLINGS, S(48), S(128),
@@ -2711,6 +2919,11 @@ void ShowPage(int index) {
     if (home || index == kGraphicsPage) ShowCards();
     if (index == kSystemPage) ShowSystem();
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
+    // Seen once, before the first Play: it does not open by itself again (ControlsTable.h).
+    if (index == kControlsPage && !g_state.controlsSeen) {
+        g_state.controlsSeen = true;
+        if (!g_state.game.empty()) SaveState(g_state);
+    }
 }
 
 void BuildWindow(HWND window) {
@@ -2747,6 +2960,7 @@ void BuildWindow(HWND window) {
     BuildSystemPage(g_pages[kSystemPage]);
     BuildDebugPage(g_pages[kDebugPage]);  // built for players too: Save writes its switches as they are
     BuildComfortPage(g_pages[kComfortPage]);  // players see it: turning and the vignette
+    BuildControlsPage(g_pages[kControlsPage]);  // players see it, and once by itself
 
     // Settings' bottom bar.
     const int bar = kHeight - kBarHeight + 10;
@@ -2782,11 +2996,16 @@ void BuildWindow(HWND window) {
     // The update check: not with --no-update-check (pictures and tests offline).
     bool check = true;
     int first = 0;
+    bool asked = false;  // --page given: that page, not the Controls page
     int count = 0;
     if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count)) {
         for (int i = 1; i < count; ++i) {
-            if (std::wcscmp(args[i], L"--page") == 0 && i + 1 < count) first = _wtoi(args[i + 1]);
+            if (std::wcscmp(args[i], L"--page") == 0 && i + 1 < count) {
+                first = _wtoi(args[i + 1]);
+                asked = true;
+            }
             if (std::wcscmp(args[i], L"--no-update-check") == 0) check = false;
+            if (std::wcscmp(args[i], L"--controls-tab") == 0 && i + 1 < count) ShowContext(_wtoi(args[i + 1]));
         }
         LocalFree(args);
     }
@@ -2811,8 +3030,13 @@ void BuildWindow(HWND window) {
         ShowStatus();
     }
     // TsushimaVR.exe --page N opens on that page (0 home, 1 Graphics, 2 Mod settings, 3 Help,
-    // 4 System, 5 Debug, 6 Comfort), as for pictures of each. Players get home for 2 and 5.
-    ShowPage(static_cast<int>(OpenPage(first, g_dev)));
+    // 4 System, 5 Debug, 6 Comfort, 7 Controls), as for pictures of each (--controls-tab N picks
+    // the Controls page's tab). Players get home for 2 and 5. Without --page, the Controls page
+    // the first time (ControlsTable.h ShowOnStart): before the first Play, not while Skip
+    // launcher counts down.
+    int open = static_cast<int>(OpenPage(first, g_dev));
+    if (!asked && controls::ShowOnStart(g_state.controlsSeen, false, g_countdown >= 0)) open = kControlsPage;
+    ShowPage(open);
 }
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
@@ -2849,6 +3073,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 ChoosePreset(static_cast<Preset>(id - kIdCardBase));
                 return 0;
             }
+            if (IsContextTab(id)) {
+                ShowContext(id - kIdContextBase);
+                return 0;
+            }
             if (id >= kIdSettingBase && (code == BN_SETFOCUS || code == EN_SETFOCUS || code == CBN_SETFOCUS)) {
                 ShowFocused(reinterpret_cast<HWND>(l));
                 return 0;
@@ -2865,6 +3093,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             switch (id) {
                 case kIdPlay: Play(); break;
                 case kIdSettings: ShowPage(kGraphicsPage); break;
+                case kIdControls: ShowPage(kControlsPage); break;
                 case kIdBack: ShowPage(kPlayPage); break;
                 case kIdHomeFix: RunFix(g_homeAction); break;
                 case kIdBanner: StartInstall(); break;
@@ -3159,6 +3388,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     card.lpfnWndProc = CardProc;
     card.lpszClassName = L"TsvCard";
     RegisterClassExW(&card);
+    WNDCLASSEXW controlsPanel = page;
+    controlsPanel.lpfnWndProc = ControlsProc;
+    controlsPanel.lpszClassName = L"TsvControls";
+    RegisterClassExW(&controlsPanel);
 
     WNDCLASSEXW main{sizeof(main)};
     main.lpfnWndProc = WindowProc;
