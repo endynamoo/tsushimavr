@@ -96,8 +96,9 @@ inline constexpr Place kPlaces[kItems] = {
     // round from the back of the hand toward his body. So flat on the forearm there (kKunaiRound
     // round, 4.5 cm from its line), rolling with it, the pair from 1 cm behind the wrist to 21,
     // its middle 9 cm up.
-    // Bout 114: a quarter turn round the forearm from there (kKunaiRound).
-    {Item::Kunai, Anchor::Wrist, {-3.0f, 2.25f, 3.9f}, true, "on the left forearm"},
+    // Bout 114: a quarter turn round the forearm from there (kKunaiRound). Bout 116, hidden by
+    // his arm now: "place it about 5 cm higher so it doesn't clip": 9.5 cm from its line.
+    {Item::Kunai, Anchor::Wrist, {-3.0f, 4.75f, 8.23f}, true, "on the left forearm"},
     {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
