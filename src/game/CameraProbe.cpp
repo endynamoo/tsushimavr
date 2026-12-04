@@ -99,6 +99,7 @@
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
 #include "game/SwordBody.h"
+#include "game/GrabChoice.h"
 #include "game/Tanto.h"
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
@@ -594,6 +595,17 @@ std::atomic<bool> g_tantoGrip{false};     // the right hand holds the tanto: its
 std::atomic<bool> g_tantoClaim{false};    // a right grip pressed now is the tanto's, not the katana's
 std::atomic<bool> g_tantoOut{false};      // the tanto is out of its sheath (the right hand is its)
 std::atomic<float> g_crouchDrop{0.0f};    // the legs' drop (cm): the player crouches
+// Grabs by the palm's way (GrabChoice.h, bout 155): each hand's palm (out of it, Jin's model
+// space) from the last pose, grab_prefer.txt's weights, the nearest gadget each hand may take
+// (from the gadgets' last measure), and what the right grip would take now.
+std::mutex g_grabMutex;
+float g_palm[2][3] = {};
+uint64_t g_palmTick[2] = {};
+grab::Weights g_grabWeights;
+float g_gadgetNear[2] = {-1.0f, -1.0f};
+float g_gadgetReach[2] = {};
+std::atomic<int> g_rightPick{0};        // tanto::Pick, by the palm's way
+std::atomic<uint64_t> g_rightPickTick{0};  // when it was decided by the palm's way, 0 never
 std::atomic<bool> g_gadgetMeshes{true};    // no_gadget_meshes.txt turns them off
 std::atomic<bool> g_bowBend{false};        // bow_bend.txt: the hand's pull poses the bow
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
@@ -4066,7 +4078,38 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                       xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld();
     reach.crouched = tanto::Crouched(g_crouchDrop.load(std::memory_order_relaxed), cfg.crouch,
                                      HeroRiding() != 0);
-    const Pick pick = tanto::Choose(reach);
+    {
+        std::lock_guard palm(g_grabMutex);
+        const uint64_t tick = GetTickCount64();
+        reach.palmKnown = tracked[1] && g_palmTick[1] != 0 && tick - g_palmTick[1] <= 100;
+        std::memcpy(reach.palm, g_palm[1], sizeof(reach.palm));
+        reach.weights = g_grabWeights;
+        reach.gadget = xr::GadgetHeld(1) == torsogadgets::Item::None ? g_gadgetNear[1] : -1.0f;
+        reach.gadgetReach = g_gadgetReach[1];
+    }
+    grab::Result scores;
+    const Pick pick = tanto::Choose(reach, &scores);
+    g_rightPick.store(static_cast<int>(pick), std::memory_order_relaxed);
+    g_rightPickTick.store(reach.palmKnown && reach.weights.palm > 0.0f ? GetTickCount64() : 0,
+                          std::memory_order_relaxed);
+    {
+        // An ambiguous grab (two within the margin), when the pair or the winner changes.
+        static int saidBest = -1, saidSecond = -1;
+        const int best = scores.ambiguous ? scores.best : -1;
+        const int second = scores.ambiguous ? scores.second : -1;
+        if (best != saidBest || second != saidSecond) {
+            saidBest = best;
+            saidSecond = second;
+            if (best >= 0) {
+                Log("grab: right hand AMBIGUOUS: %s %.2f, %s %.2f (the palm's up %.2f; the hilt "
+                    "%.0f cm, the tanto %.0f, a gadget %.0f; %s): %s",
+                    tanto::PickName(tanto::FromId(best)), scores.score,
+                    tanto::PickName(tanto::FromId(second)), scores.secondScore, reach.palm[2],
+                    reach.katana, reach.tanto, reach.gadget,
+                    reach.crouched ? "crouched" : "standing", tanto::PickName(pick));
+            }
+        }
+    }
 
     tanto::Draw::Input in;
     in.dt = dt;
@@ -4327,9 +4370,10 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count) {
         float hand[16]{}, held[16]{};
         const bool handOk = ReadFloats(joints + nativesword::kHands[1] * 0x40, hand, 16) &&
                             hilt::SwordFromHand(hand, 0.0f, held);
-        if (handOk) {  // the katana's grip, moved along the blade by tanto.txt's `grip`
-            const float shift[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, p.grip, 1};
-            nativedraw::Compose(shift, held, held);
+        if (handOk) {  // the katana's grip turned half way: the reverse grip (bout 155)
+            float reverse[16];
+            tanto::ReverseInGrip(p.handle, p.grip, reverse);
+            nativedraw::Compose(reverse, held, held);
         }
         if (p.state == State::Held && handOk) {
             std::memcpy(frozen, held, sizeof(frozen));
@@ -4435,10 +4479,13 @@ bool TantoHandle(nativearms::HandTarget* hand, float* share) {
     float along[16], line[16];
     nativedraw::AlongCurve(p.travel, 0.0f, along);
     nativedraw::Compose(along, p.sheath, line);
-    // In the hand it is the katana's grip moved by `grip` along the blade: the same here.
-    const float back[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -p.grip, 1};
-    nativedraw::Compose(back, line, line);
-    return hilt::Grip(line, 0.0f, hand);
+    // In the hand it is the katana's grip turned half way (the reverse grip, bout 155): the
+    // katana's grip frame that holds it there, and the hand on that.
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float reverse[16], frame[16];
+    tanto::ReverseInGrip(p.handle, p.grip, reverse);
+    return nativesword::Carry(kIdentity, reverse, line, frame) &&  // inverse(reverse) * line
+           hilt::Grip(frame, 0.0f, hand);
 }
 
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -4542,6 +4589,11 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             side, grip, axes[0], axes[1], axes[2],
             g_palmLength.load(std::memory_order_relaxed),
             g_palmDepth.load(std::memory_order_relaxed));
+        {
+            std::lock_guard palm(g_grabMutex);  // for the grabs (GrabChoice.h)
+            grab::PalmOf(side, axes[0], g_palm[side]);
+            g_palmTick[side] = GetTickCount64();
+        }
         std::memcpy(wrists[side], targets[side].wrist, sizeof(wrists[side]));
         // Not while the game has some of his arms.
         tracked[side] = (side == 0 ? leftControl : control) >= 1.0f;
@@ -8857,6 +8909,22 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                                  : config.reach;
             reach.swordFirst[side] =
                 tg::SwordFirst(draw.reach[side], nativedraw::kReach[side], nearest, itemReach);
+            {
+                std::lock_guard palm(g_grabMutex);
+                g_gadgetNear[side] = nearest >= 0.0f && nearest <= itemReach ? nearest : -1.0f;
+                g_gadgetReach[side] = itemReach;
+            }
+            // The right hand by the palm's way too (GrabChoice.h, DriveTanto): a gadget that
+            // wins there is the gadget's, a blade that wins is the blades'.
+            const uint64_t decided = g_rightPickTick.load(std::memory_order_relaxed);
+            if (side == 1 && decided != 0 && tick - decided <= 100) {
+                const auto pick = static_cast<tanto::Pick>(g_rightPick.load(std::memory_order_relaxed));
+                if (pick == tanto::Pick::Gadget) {
+                    reach.swordFirst[side] = false;
+                } else if (pick == tanto::Pick::Katana || pick == tanto::Pick::Tanto) {
+                    reach.swordFirst[side] = true;
+                }
+            }
             reach.settled[side] = settle[side].Update(
                 nearest >= 0.0f && nearest <= itemReach, tick, config.settleMs);
             const bool close = nearest >= 0.0f && nearest <= 2.0f * config.reach;
@@ -13254,6 +13322,27 @@ void ControlThread() {
                 }
             }
             const tanto::Config next = tanto::Parse(exists, text);
+            {
+                // grab_prefer.txt: the grabs' weights (GrabChoice.h), a development knob.
+                std::ifstream prefer(g_dir + L"grab_prefer.txt");
+                std::string words;
+                if (prefer) {
+                    words.assign(std::istreambuf_iterator<char>(prefer), std::istreambuf_iterator<char>());
+                    if (words.size() > 1024) {
+                        words.resize(1024);
+                    }
+                }
+                const grab::Weights w = grab::ParseWeights(words);
+                std::lock_guard lock(g_grabMutex);
+                const grab::Weights& was = g_grabWeights;
+                if (was.distance != w.distance || was.palm != w.palm || was.crouch != w.crouch ||
+                    was.priority != w.priority || was.margin != w.margin) {
+                    Log("grab: by nearness %.2f and the palm's way %.2f, crouching %.2f, the old "
+                        "order %.2f, ambiguous within %.2f%s", w.distance, w.palm, w.crouch,
+                        w.priority, w.margin, w.palm > 0.0f ? "" : " (the palm's way OFF)");
+                }
+                g_grabWeights = w;
+            }
             bool changed = false;
             {
                 std::lock_guard lock(g_tantoMutex);

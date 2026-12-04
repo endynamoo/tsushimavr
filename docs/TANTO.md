@@ -16,19 +16,33 @@ in `RealHit.cpp`. **Nothing here has been seen in the headset yet.**
 
 ## What it does
 
-- **Which blade a right grip takes** (`tanto::Choose`). Measured from the right wrist, as the
-  katana's reach is.
-  - Standing: the katana whenever its hilt is in its reach (19.8 cm). Just outside it (up to
-    10 cm more), neither: a hand on its way to the hilt passes the tanto. Only clearly away
-    from the hilt, or with no katana on his body (dropped, in the hand), is it the tanto.
-  - Crouched (the player's head 20 cm or more below standing: the legs' drop): the tanto,
-    when its handle is within its reach (12 cm), even with the hilt in reach too.
+- **Which blade a right grip takes** (`tanto::Choose`, `GrabChoice.h`; bout 155). Measured from
+  the right wrist, as the katana's reach is. By the palm's way first: the palm **down** over the
+  hilt is the katana, the palm **up** toward the waist the tanto (its reverse grip). Each thing
+  in reach gets a score, lower wins: how far into its reach the hand is, plus how far the palm
+  is from its way (0 facing it, 1 the opposite, 0.5 for a thing with none, as the gadgets),
+  less 0.3 crouched for the tanto, less 0.1 for the katana (the old order, a tie-breaker).
+  - The nearest gadget at his right hip is scored too: a gadget that wins is the gadgets' own,
+    a blade that wins keeps the gadgets away (`swordFirst`).
+  - The katana's hilt counts up to 10 cm past its reach: if it scores best there, the hand is
+    on its way to it and the grip takes nothing (never the tanto).
+  - Only one thing in reach: that one, whatever the palm.
+  - Without the palm's way (the hand not tracked, or `grab_prefer.txt` with `off`), the order
+    of 2026-12-04: standing, the katana in its reach first, neither just past it; crouched (the
+    player's head 20 cm or more below standing), the tanto.
+  - `grab_prefer.txt` (a development knob) changes the weights: `distance`, `palm`, `crouch`,
+    `priority` and `margin` (0 to 5; 1, 1, 0.3, 0.1, 0.15). Two scores within `margin` are
+    logged: `grab: right hand AMBIGUOUS: the tanto 0.52, the katana 0.60 (the palm's up ...)`.
   - Never while the right hand holds the katana, a gadget, or the bow is out.
   - A press that goes to the tanto is the tanto's until it is let go: the katana's draw, the
     gadgets and the game's RB never see it (as a gadget's press).
 - **Draw**: the right grip at its handle takes it; pulled out along its sheath (60% of its
-  blade) it comes free and turns into the hand in 0.16 s, at the katana's own grip of the
-  right hand (`hilt::SwordFromHand`), moved along the blade by `grip`. From the take, Jin's
+  blade) it comes free and turns into the hand in 0.16 s. It is held in a **reverse grip**
+  (bout 155: all of the game's assassinations are): the katana's grip of the right hand
+  (`hilt::SwordFromHand`) turned half way round, its handle's middle where the katana's
+  fingers hold, its blade down out of the little finger's side (`tanto::ReverseInGrip`).
+  `grip <cm>` moves the hand toward its pommel. The hand on its handle in the draw is the
+  same reverse grip. From the take, Jin's
   drawn right hand is kept on its handle (the katana's anchor, `hilt::Grip`, with
   `anchors.txt`), until it has turned into the hand, and again on its way in.
 - **How it is moved** (after bout 152): its thing is put on joint 637 while it is out (its
@@ -113,13 +127,17 @@ scabbard, away from enemies.
 3. **Standing, the tanto alone.** Bring the right hand to the tanto's handle, away from the
    hilt (more than ~30 cm from it). A tick; grip and pull along its sheath: it slides out,
    comes free, turns into the hand, the fingers close on it. Does the sheath stay on his belt?
-4. **Hold and swing.** Look at it in the hand: is the grip right (handle in the palm, blade
-   out past the thumb)? If it is too far up or down, note by how much (`grip <cm>`).
+4. **Hold and swing.** Look at it in the hand: a reverse grip, the handle in the palm and the
+   blade down out of the little finger's side, its edge outward? If it is too far up or down,
+   note by how much (`grip <cm>`), and whether the edge faces the wrong way.
 5. **Put away.** Bring its tip to the sheath's mouth, in line: the sheath lights up, it goes
    in with the hand; let go with most of it in: it is put away. Draw it again and let go away
    from the sheath: it goes back by itself.
-6. **Crouched.** Crouch for real (head down 20 cm or more). Hand at both the hilt and the
-   tanto: the grip takes the tanto. Stand: the same place takes the katana.
+6. **The palm's way.** Standing, put the right hand where both the hilt and the tanto are in
+   reach. Palm DOWN: the grip takes the katana. Palm UP toward the waist: the tanto. Then the
+   same crouched: the palm still decides; with the palm sideways, crouched takes the tanto and
+   standing the katana. Near the gourd: palm down or up at the tanto takes the tanto unless
+   the hand is much nearer the gourd. Note any `grab: right hand AMBIGUOUS` lines.
 7. **Combat.** Draw the tanto and cut an enemy who is fighting Jin: he loses health (about
    half of a katana cut, `tanto: a real hit does ...`); a killing cut is never the game's
    finisher.

@@ -11,6 +11,7 @@
 #include "game/Tanto.h"
 
 using namespace tsv::tanto;
+namespace grab = tsv::grab;
 
 namespace {
 
@@ -62,6 +63,78 @@ Reach Make(float katana, float tanto, bool crouched) {
     r.tantoFree = true;
     r.crouched = crouched;
     return r;
+}
+
+// Bout 155: the palm's way decides (GrabChoice.h), crouching only breaks a tie.
+void TestPalm() {
+    Reach r = Make(10.0f, 6.0f, false);
+    r.palmKnown = true;
+    r.palm[2] = 1.0f;  // up
+    grab::Result scores;
+    Check("palm: up at the same spot, the tanto", Choose(r, &scores) == Pick::Tanto);
+    r.palm[2] = -1.0f;  // down
+    Check("palm: down at the same spot, the katana", Choose(r) == Pick::Katana);
+    r.crouched = true;
+    Check("palm: down crouched, still the katana", Choose(r) == Pick::Katana);
+    r.palm[2] = 0.0f;
+    r.palm[0] = 1.0f;  // sideways: no way of its own
+    Check("palm: sideways crouched, the tanto (the tie)", Choose(r) == Pick::Tanto);
+    r.crouched = false;
+    Reach s = Make(5.0f, 11.0f, false);
+    s.palmKnown = true;
+    s.palm[0] = 1.0f;
+    Check("palm: sideways standing, the katana (the old order)", Choose(s) == Pick::Katana);
+    // Only one in reach: it, whatever the palm (no ambiguity), but never the tanto for a hand
+    // on its way to the hilt (just past its reach).
+    Reach t = Make(40.0f, 6.0f, false);
+    t.palmKnown = true;
+    t.palm[2] = -1.0f;
+    Check("palm: the tanto alone, palm down, still the tanto", Choose(t) == Pick::Tanto);
+    Reach k = Make(10.0f, 30.0f, true);
+    k.palmKnown = true;
+    k.palm[2] = 1.0f;
+    Check("palm: the katana alone, palm up, still the katana", Choose(k) == Pick::Katana);
+    Reach m = Make(24.0f, 6.0f, false);
+    m.palmKnown = true;
+    m.palm[2] = -1.0f;
+    Check("palm: down, near the hilt (past its reach): nothing", Choose(m) == Pick::None);
+    m.palm[2] = 1.0f;
+    Check("palm: up there, the tanto", Choose(m) == Pick::Tanto);
+    // A gadget at the hip.
+    Reach g = Make(40.0f, 9.0f, false);
+    g.palmKnown = true;
+    g.palm[2] = 1.0f;
+    g.gadget = 3.0f;
+    g.gadgetReach = 12.0f;
+    Check("gadget: much nearer, it", Choose(g) == Pick::Gadget);
+    g.gadget = 11.0f;
+    g.tanto = 4.0f;
+    Check("gadget: the tanto nearer, palm up, the tanto", Choose(g, &scores) == Pick::Tanto);
+    Check("gadget: scores told", scores.best == kTantoId && scores.second == kGadgetId);
+    // No palm: the old order, as before.
+    Reach o = Make(10.0f, 5.0f, false);
+    Check("no palm: the katana standing", Choose(o) == Pick::Katana);
+    o.crouched = true;
+    Check("no palm: the tanto crouched", Choose(o) == Pick::Tanto);
+    // grab_prefer.txt off: the palm's weight 0, the old order.
+    Reach z = Make(10.0f, 5.0f, false);
+    z.palmKnown = true;
+    z.palm[2] = 1.0f;
+    z.weights = grab::ParseWeights("off");
+    Check("off: the old order", Choose(z) == Pick::Katana);
+}
+
+void TestReverse() {
+    float m[16];
+    ReverseInGrip(-4.7f, 0.0f, m);
+    // Its handle's middle where the fingers hold, its tip down the other way.
+    const float handleZ = -4.7f * m[10] + m[14];
+    const float tipZ = 36.0f * m[10] + m[14];
+    Check("reverse: the handle in the fingers", std::fabs(handleZ - kGripMiddle) < 1e-4f);
+    Check("reverse: the blade out of the little finger's side", tipZ < kGripMiddle - 30.0f);
+    Check("reverse: the edge's side kept", m[5] == 1.0f && m[0] == -1.0f);
+    ReverseInGrip(-4.7f, 2.0f, m);
+    Check("reverse: grip moves the hand toward the pommel", std::fabs((-4.7f - 2.0f) * m[10] + m[14] - kGripMiddle) < 1e-4f);
 }
 
 void TestPriority() {
@@ -299,6 +372,8 @@ void TestAssassination() {
 int main() {
     TestConfig();
     TestPriority();
+    TestPalm();
+    TestReverse();
     TestDraw();
     TestAnchor();
     TestHits();

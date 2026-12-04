@@ -353,6 +353,12 @@ The markers showed and a sticky bomb was thrown, but untargeted it floated.
 
   The log says `gadgets: RG N cm from the hilt, M from the nearest gadget: the sword goes
   first`.
+- **Bout 155: the right hand by the palm's way** (`GrabChoice.h`, TANTO.md). With the right
+  hand tracked, the katana's hilt (palm down), the tanto (palm up) and the nearest gadget (no
+  way of its own) are scored by nearness and the palm's way, and the winner decides: a gadget
+  that wins is taken (after it settles), a blade that wins keeps the gadgets away. The left
+  hand, the bow and the quiver keep the rules above; the reins are only near the hands on the
+  horse, where nothing else is.
 - **A hand must settle.** A take needs the hand within reach for 120 ms (the 9th number),
   so one passing by takes nothing (`took nothing: the hand only passed by`). Reach is back
   to 12 cm.

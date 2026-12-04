@@ -512,6 +512,17 @@ set_target_properties(standoff_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for choosing what a grip takes by nearness and the palm's way (header only).
+# Run: build/bin/grab_choice_selftest.exe
+add_executable(grab_choice_selftest tests/grab_choice_selftest.cpp)
+target_include_directories(grab_choice_selftest PRIVATE src)
+target_compile_options(grab_choice_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(grab_choice_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the tanto: tanto.txt, which blade a grip takes, its draw and put-away,
 # its hits and the assassination's trigger (header only). Run:
 #   build/bin/tanto_selftest.exe

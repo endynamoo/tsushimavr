@@ -33,6 +33,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/GrabChoice.h"
+
 namespace tsv::tanto {
 
 inline constexpr int32_t kType = 6;        // GUESS: the carried thing's type (RE-NOTES.md)
@@ -136,12 +138,21 @@ inline Config Parse(bool exists, const std::string& text) {
 }
 
 // --- Which blade a right grip takes -------------------------------------------------------
-// The owner: the katana first, unless the player is crouched; then the tanto. And "really
-// hard for it to interfere with the katana": standing, the tanto is taken only with the
-// katana out of its reach by kStandMargin more, or not on his body to take.
+// Bout 155 (the owner): by the palm's way first (GrabChoice.h): the palm DOWN over the hilt is
+// the katana, the palm UP toward the waist the tanto (its reverse grip); crouching only breaks
+// a tie toward the tanto. The nearest gadget at his right hip is a candidate too, with no way
+// of its own. Without the palm's way (the hand not tracked), the order of 2026-12-04: the
+// katana first, unless crouched; standing, the tanto only with the katana out of its reach by
+// kStandMargin more ("really hard for it to interfere with the katana").
 inline constexpr float kStandMargin = 10.0f;
 
-enum class Pick { None, Katana, Tanto };
+enum class Pick { None, Katana, Tanto, Gadget };
+
+inline const char* PickName(Pick p) {
+    return p == Pick::Katana ? "the katana" : p == Pick::Tanto ? "the tanto"
+                                          : p == Pick::Gadget ? "a gadget"
+                                                              : "nothing";
+}
 
 struct Reach {
     float katana = -1.0f;  // cm from the right hand to where the katana is taken, -1 none
@@ -151,9 +162,16 @@ struct Reach {
     float tantoLimit = kReachDefault;
     bool tantoFree = false;   // in its sheath, the right hand empty
     bool crouched = false;
+    // The palm's way (Jin's model space, +Z up), when the hand is tracked.
+    bool palmKnown = false;
+    float palm[3] = {};
+    float gadget = -1.0f;      // cm to the nearest gadget the right hand may take, -1 none
+    float gadgetReach = 0.0f;
+    grab::Weights weights;
 };
 
-inline Pick Choose(const Reach& r) {
+// The old order (no palm's way).
+inline Pick ChooseByOrder(const Reach& r) {
     const bool katanaIn = r.katanaFree && r.katana >= 0.0f && r.katana <= r.katanaLimit;
     const bool tantoIn = r.tantoFree && r.tanto >= 0.0f && r.tanto <= r.tantoLimit;
     if (!tantoIn) {
@@ -170,6 +188,80 @@ inline Pick Choose(const Reach& r) {
     const bool katanaNear =
         r.katanaFree && r.katana >= 0.0f && r.katana <= r.katanaLimit + kStandMargin;
     return katanaNear ? Pick::None : Pick::Tanto;
+}
+
+inline constexpr int kKatanaId = 1, kTantoId = 2, kGadgetId = 3;
+
+inline Pick FromId(int id) {
+    return id == kKatanaId ? Pick::Katana : id == kTantoId ? Pick::Tanto
+                                        : id == kGadgetId ? Pick::Gadget
+                                                          : Pick::None;
+}
+
+// By the palm's way and nearness (GrabChoice.h). `out`, if not null, gets the scores. A gadget
+// that wins is the gadgets' own (TorsoGadgets.h takes it); without the palm's way, the old
+// order between the blades (ChooseByOrder), and the gadgets keep their own rule.
+inline Pick Choose(const Reach& r, grab::Result* out = nullptr) {
+    if (!r.palmKnown || !(r.weights.palm > 0.0f)) {
+        if (out) {
+            *out = grab::Result{};
+        }
+        return ChooseByOrder(r);
+    }
+    grab::Candidate c[3];
+    c[0].id = kKatanaId;
+    c[0].available = r.katanaFree;
+    c[0].distance = r.katana;
+    c[0].reach = r.katanaLimit;
+    c[0].around = r.katanaLimit + kStandMargin;
+    c[0].hasPalm = true;
+    for (int i = 0; i < 3; ++i) {
+        c[0].palm[i] = grab::kPalmDown[i];
+        c[1].palm[i] = grab::kPalmUp[i];
+    }
+    c[0].priority = 1.0f;
+    c[1].id = kTantoId;
+    c[1].available = r.tantoFree;
+    c[1].distance = r.tanto;
+    c[1].reach = r.tantoLimit;
+    c[1].around = r.tantoLimit;
+    c[1].hasPalm = true;
+    c[1].crouchBonus = true;
+    c[2].id = kGadgetId;
+    c[2].available = r.gadget >= 0.0f;
+    c[2].distance = r.gadget;
+    c[2].reach = r.gadgetReach;
+    c[2].around = r.gadgetReach;
+    c[2].priority = 0.5f;
+    grab::Hand hand;
+    hand.palmKnown = true;
+    hand.crouched = r.crouched;
+    for (int i = 0; i < 3; ++i) {
+        hand.palm[i] = r.palm[i];
+    }
+    const grab::Result result = grab::Choose(c, 3, hand, r.weights);
+    if (out) {
+        *out = result;
+    }
+    return FromId(result.id);
+}
+
+// --- The reverse grip ------------------------------------------------------------------------
+// Bout 155 (the owner): the tanto is taken and held in a reverse grip, its blade down out of
+// the little finger's side, as in all of the game's assassinations. It is the katana's grip of
+// the right hand (hilt::Grip, HiltAnchor.h) turned half way round, with its handle's middle
+// where the katana's fingers hold (hilt::Middle(0), 1.75 cm on the katana's Z). Turned about
+// the grip's Y: the edge stays on the same side of the hand.
+inline constexpr float kGripMiddle = 0.5f * (-1.8f + 5.3f);  // hilt::Middle(0)
+
+// The tanto in the space of the katana's grip (rows X, Y, Z, place): a point `z` on its blade
+// is at `kGripMiddle + handle - grip - z` on the katana's Z. `grip` (tanto.txt) moves the hand
+// toward its pommel.
+inline void ReverseInGrip(float handle, float grip, float out[16]) {
+    const float m[16] = {-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, kGripMiddle + handle - grip, 1};
+    for (int i = 0; i < 16; ++i) {
+        out[i] = m[i];
+    }
 }
 
 // Crouched: the player's head is that much lower than standing (the legs' drop, cm).
