@@ -8,8 +8,8 @@
 // the player's (only kept within a sane reach of where it would hold the rein at rest, so his
 // arm never stretches far), and the horse's rein ends, joints 10 and 11 (ReinAnchor.h), are
 // moved to the middle of his fist. The rest of the rein runs from the bit to them as the
-// game's skin draws it. One hand that holds the reins alone holds both ends, a little apart,
-// as a rider holds them in one hand.
+// game's skin draws it. Each end follows only its own hand: bout 136 (the owner: "that auto
+// double hand grab ... we got to stop that"), one hand no longer takes both.
 //
 // On by default; no_reins_follow_hands.txt brings back the hands on the saddle. No game code
 // here: tested in tests/rein_hands_selftest.cpp. CameraProbe.cpp poses his arms with Follow
@@ -72,8 +72,8 @@ inline nativearms::HandTarget Follow(const nativearms::HandTarget& player,
 inline constexpr float kOneHandApart = 5.0f;
 
 // Where each rein end goes (his model space) and how far (0 to 1), from the fists of the
-// hands that hold them (`fist`, `weight` > 0 for a hand on the reins). One hand alone holds
-// both. Returns false when no hand holds them.
+// hands that hold them (`fist`, `weight` > 0 for a hand on the reins). An end with no hand
+// stays where the game has it (weight 0). Returns false when no hand holds them.
 inline bool EndTargets(const float fist[2][3], const float weight[2], float out[2][3],
                        float outWeight[2]) {
     const bool on[2] = {weight[0] > 0.0f && std::isfinite(fist[0][0]),
@@ -82,16 +82,11 @@ inline bool EndTargets(const float fist[2][3], const float weight[2], float out[
     if (!on[0] && !on[1]) {
         return false;
     }
-    const bool one = !(on[0] && on[1]);
     for (int side = 0; side < 2; ++side) {
-        const int from = on[side] ? side : 1 - side;
         for (int k = 0; k < 3; ++k) {
-            out[side][k] = fist[from][k];
+            out[side][k] = on[side] ? fist[side][k] : NAN;
         }
-        if (one) {  // one hand holds both, the left one to its left (+y)
-            out[side][1] += (side == 0 ? 0.5f : -0.5f) * kOneHandApart;
-        }
-        outWeight[side] = std::fmin(1.0f, weight[from]);
+        outWeight[side] = on[side] ? std::fmin(1.0f, weight[side]) : 0.0f;
     }
     return true;
 }
@@ -112,8 +107,9 @@ inline bool FromRider(const float rider[16], const float p[3], float out[3]) {
 // Moves the horse's rein ends (joints 10 and 11, row-vector matrices in its model space)
 // toward `ends` (his model space), each by its weight. Only their places move. Nothing for
 // another skeleton, a bad pose, or an end further than `kFar` cm from his root (not a hand on
-// the reins). Returns how many ends moved.
-inline constexpr float kFar = 120.0f;
+// the reins). Returns how many ends moved. Bout 134: at 120 cm, hands held up at the chest
+// (125 to 135 cm above his root) were often too far ("0 moved" in the log), so 180.
+inline constexpr float kFar = 180.0f;
 
 inline int PinEnds(float* joints, uint32_t count, const float ends[2][3], const float weight[2]) {
     if (!joints || count != reinanchor::kHorseJoints) {
@@ -137,6 +133,47 @@ inline int PinEnds(float* joints, uint32_t count, const float ends[2][3], const 
         const float share = std::fmin(1.0f, w);
         for (int k = 0; k < 3; ++k) {
             m[12 + k] += (at[k] - m[12 + k]) * share;
+        }
+        ++moved;
+    }
+    return moved;
+}
+
+// The reins let go (bout 138, the owner: "when I let go I expect it to drop ... when I load in,
+// this should already be let go"): an end no hand holds lies on the neck, kRestShare of the
+// way from where the game has it (by the game's riding fists) toward the bit (joints 46 and
+// 56, ReinAnchor.h), and kRestDrop lower, by `weight` (0 to 1). Only the places move. Returns
+// how many moved.
+inline constexpr uint32_t kBits[2] = {46, 56};
+inline constexpr float kRestShare = 0.35f;
+inline constexpr float kRestDrop = 6.0f;  // cm
+
+inline int RestEnds(float* joints, uint32_t count, const float weight[2]) {
+    if (!joints || count != reinanchor::kHorseJoints) {
+        return 0;
+    }
+    int moved = 0;
+    for (int side = 0; side < 2; ++side) {
+        const float w = std::fmin(1.0f, weight[side]);
+        if (!(w > 0.0f)) {
+            continue;
+        }
+        float* end = joints + reinanchor::kEnds[side] * 16 + 12;
+        const float* bit = joints + kBits[side] * 16 + 12;
+        float to[3];
+        bool ok = true;
+        for (int k = 0; k < 3; ++k) {
+            to[k] = end[k] + (bit[k] - end[k]) * kRestShare - (k == 2 ? kRestDrop : 0.0f);
+            ok = ok && std::isfinite(to[k]);
+        }
+        const float gap = std::sqrt((bit[0] - end[0]) * (bit[0] - end[0]) +
+                                    (bit[1] - end[1]) * (bit[1] - end[1]) +
+                                    (bit[2] - end[2]) * (bit[2] - end[2]));
+        if (!ok || !(gap > 40.0f && gap < 200.0f)) {
+            continue;  // not the bit of the recorded horse (107 cm ahead)
+        }
+        for (int k = 0; k < 3; ++k) {
+            end[k] += (to[k] - end[k]) * w;
         }
         ++moved;
     }

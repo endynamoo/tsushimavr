@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
+#include "game/MoreEnemies.h"
 #include "game/RealHit.h"
 
 namespace tsv::hitlog {
@@ -232,6 +233,9 @@ void Route(const safetyhook::Context& ctx, char* text, size_t size) {
 void OnDamage(safetyhook::Context& ctx) {
     const uintptr_t target = ctx.rcx;
     const uintptr_t hit = ctx.rdx;
+    // intro_horde.txt: in a big story battle the Mongols' hits on samurai allies do more
+    // damage, so the allies fall over the fight (MoreEnemies.cpp HordeHit).
+    enemies::HordeHit(target, hit);
     {
         // Every enemy Jin fights, for the aim of his VR swings (realhit::NoteFoe).
         uintptr_t by = 0;

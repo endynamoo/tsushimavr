@@ -108,6 +108,27 @@ void TestGameMove() {
             lands.Update(1000 + kLetGoForXMs + 40, 12.0f, 0x340);
             Check("let go: then it lands",
                   lands.Update(1000 + kLetGoForXMs + 260, 0.0f, 0x340) == Event::Landed);
+            // Bout 133 (4 of 7 finishers from a guard): X and the game's reply to it came
+            // before the first update past X, so that update already read X's action. The
+            // last action before X is the one X must change: it started, and lands.
+            GameMove race;
+            race.Start(Kind::Finisher, 1000 + kLetGoForXMs, 23.67f, 0x2800, true);
+            race.Update(1050, 23.67f, 0x2900);  // out of the guard
+            race.Update(1150, 23.67f, 0x2900);
+            Check("let go: X's action in the first update past X is a start",
+                  race.Update(1000 + kLetGoForXMs + 12, 23.67f, 0x2908) == Event::Nothing &&
+                      race.actionAfter() >= 0);
+            Check("let go: and it is not handed back at 150 ms",
+                  race.Update(1000 + kLetGoForXMs + 160, 23.67f, 0x2908) == Event::Nothing);
+            Check("let go: it lands at 293 ms",
+                  race.Update(1000 + kLetGoForXMs + 293, 0.0f, 0x2908) == Event::Landed);
+            // A genuine nothing: the same action before and after X.
+            GameMove still;
+            still.Start(Kind::Finisher, 1000 + kLetGoForXMs, 9.0f, 0x2800, true);
+            still.Update(1100, 9.0f, 0x2900);
+            still.Update(1000 + kLetGoForXMs + 5, 9.0f, 0x2900);
+            Check("let go: X that changed nothing is still handed back",
+                  still.Update(1000 + kLetGoForXMs + 151, 9.0f, 0x2900) == Event::NotStarted);
         }
         // Unreadable: as before, only the 450 ms.
         GameMove blind;

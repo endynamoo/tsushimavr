@@ -283,7 +283,7 @@ bool CreateSession(Context& c, Xr& xr) {
         }
     }
 
-    // The panel's image: 512 x 256, written from the CPU each frame it changes.
+    // The panel's image: 1024 x 512, one texel per mask texel, written from the CPU.
     uint32_t count = 0;
     xrEnumerateSwapchainFormats(xr.session, 0, &count, nullptr);
     std::vector<int64_t> formats(count);
@@ -307,8 +307,8 @@ bool CreateSession(Context& c, Xr& xr) {
                        XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     chain.format = format;
     chain.sampleCount = 1;
-    chain.width = 512;
-    chain.height = 256;
+    chain.width = prompt::kImageWidth;
+    chain.height = prompt::kImageHalf;
     chain.faceCount = 1;
     chain.arraySize = 1;
     chain.mipCount = 1;
@@ -463,7 +463,7 @@ bool Paint(Xr& xr, const std::vector<unsigned char>& mask, const prompt::View& v
     if (XR_FAILED(xrWaitSwapchainImage(xr.swapchain, &wait))) {
         return false;
     }
-    xr.context->UpdateSubresource(xr.images[index].texture, 0, nullptr, pixels.data(), 512 * 4,
+    xr.context->UpdateSubresource(xr.images[index].texture, 0, nullptr, pixels.data(), prompt::kImageWidth * 4,
                                   0);
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     return XR_SUCCEEDED(xrReleaseSwapchainImage(xr.swapchain, &release));
@@ -475,7 +475,7 @@ void Run(Context& c) {
         return;  // GaveUp: the game starts, and the mod asks in the game
     }
     std::vector<unsigned char> mask(static_cast<size_t>(promptimage::kWidth) * promptimage::kHeight);
-    std::vector<unsigned char> pixels(512 * 256 * 4);
+    std::vector<unsigned char> pixels(static_cast<size_t>(prompt::kImageWidth) * prompt::kImageHalf * 4);
     if (!promptimage::Decode(mask.data())) {
         Line(c, "pregame: the panel's image did not decode");
         return;
@@ -645,7 +645,7 @@ void Run(Context& c) {
             quad.space = xr.local;
             quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
             quad.subImage.swapchain = xr.swapchain;
-            quad.subImage.imageRect = {{0, 0}, {512, 256}};
+            quad.subImage.imageRect = {{0, 0}, {prompt::kImageWidth, prompt::kImageHalf}};
             quad.pose.orientation = {0.0f, std::sin(0.5f * yaw), 0.0f, std::cos(0.5f * yaw)};
             quad.pose.position = {panel.centre[0], panel.centre[1], panel.centre[2]};
             quad.size = {prompt::kWidth, prompt::kHeight};
@@ -748,7 +748,11 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
         c.log = nullptr;
     }
     const std::wstring runtime = runtimeJson.empty() ? ActiveRuntime() : runtimeJson;
-    g_oneApp = prompt::OneAppRuntime(runtime, Exists(gameDir + L"handover_early.txt"));
+    // handover_late.txt: hold the black until the game's first image on any runtime, Virtual
+    // Desktop included (to try whether it lets both run at once: 2026-12-04, the owner saw
+    // its own screen for 1.3 s between the launcher's black and the game's).
+    g_oneApp = !Exists(gameDir + L"handover_late.txt") &&
+               prompt::OneAppRuntime(runtime, Exists(gameDir + L"handover_early.txt"));
     Line(c, "pregame: calibration before the game (runtime %ls%ls)",
          runtime.empty() ? L"unknown" : runtime.c_str(),
          g_oneApp ? L"; it lets go when the game begins its session" : L"");

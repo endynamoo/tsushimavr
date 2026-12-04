@@ -11,7 +11,9 @@
 #include "game/Clash.h"
 #include "game/EnemyGuard.h"
 #include "game/Recoil.h"
+#include "game/Sides.h"
 #include "xr/PadHold.h"
+#include "xr/SwordButtons.h"
 
 using namespace tsv::blade;
 
@@ -756,6 +758,12 @@ void TestPoleDodge() {
     const float beside[3] = {50, 30, 0}, past[3] = {140, 0, 30};
     Check("pole: a point beside the blade", std::fabs(PointToBlade(beside, hilt, tip) - 30.0f) < 0.01f);
     Check("pole: a point past its tip", std::fabs(PointToBlade(past, hilt, tip) - 50.0f) < 0.01f);
+    // Bout 133: a block waits for the attack's hit window; parries and a pole's thrust do not.
+    Check("early: no block before the window", !MayPressBeforeWindow(Guard::Block, false, false));
+    Check("early: a block once the window is open", MayPressBeforeWindow(Guard::Block, true, false));
+    Check("early: a pole's thrust by its point", MayPressBeforeWindow(Guard::Block, false, true));
+    Check("early: a soft parry does not wait", MayPressBeforeWindow(Guard::Soft, false, false));
+    Check("early: a perfect parry does not wait", MayPressBeforeWindow(Guard::Perfect, false, false));
 }
 
 // LB's hold on the pad, and when a press still lets the game guard (the parry slips of
@@ -800,7 +808,103 @@ void TestPadHold() {
                                    !IsSlip(0.3, 100.0f, kNan, false));
 }
 
+// Allies by the game's sides (Sides.h): the side that attacks Jin is the enemies'.
+void TestSides() {
+    using tsv::sides::Hostile;
+    Hostile h;
+    Check("sides: nothing known at first", h.hostile() == 0 && !h.Ally(1) && !h.Ally(2));
+    h.NoteAttacker(0xA000, 2);
+    h.NoteAttacker(0xA000, 2);  // one attack asks for its hit many times
+    Check("sides: one attacker is not sure", h.hostile() == 0 && !h.Ally(1));
+    Check("sides: a second attacker makes it known", h.NoteAttacker(0xB000, 2) && h.hostile() == 2);
+    Check("sides: the other side is Jin's", h.Ally(1) && !h.Ally(2));
+    Check("sides: no team and heroes are never allies", !h.Ally(0) && !h.Ally(3) && !h.Ally(4));
+    Check("sides: not known twice", !h.NoteAttacker(0xC000, 2) && h.attackers(2) == 3);
+    Check("sides: unreadable sides say nothing", !h.NoteAttacker(0xD000, -1) && h.hostile() == 2);
+    // Somebody of the other side attacked Jin too: nobody is taken for an ally any more.
+    h.NoteAttacker(0xE000, 1);
+    Check("sides: both sides attacking: not known", h.hostile() == 0 && !h.Ally(1) && !h.Ally(2));
+    h.Reset();
+    Check("sides: reset", h.hostile() == 0 && h.attackers(2) == 0);
+    for (uintptr_t who = 1; who <= 20; ++who) {
+        h.NoteAttacker(who * 0x1000, 1);
+    }
+    Check("sides: many attackers are kept to a few", h.attackers(1) == Hostile::kKept && h.Ally(2));
+    Check("sides: nobody is nobody", !h.NoteAttacker(0, 1));
+}
+
+// The guard is only the sword's pose (the owner, 2026-12-04): no grip or button guards. The
+// player's LB (the left grip) never reaches the game while the sword is known, and the blade
+// makes a guard only where an attack meets it.
+void TestNoGuardWithoutPose() {
+    using tsv::input::GamepadState;
+    using tsv::xr::SwordButtons;
+    using tsv::xr::SwordState;
+    SwordState drawn;
+    drawn.known = true;  // in his hand: not stored, not on its way
+    for (int reach = 0; reach < 4; ++reach) {
+        SwordButtons buttons;
+        SwordState sword = drawn;
+        sword.inReach[0] = (reach & 1) != 0;
+        sword.inReach[1] = (reach & 2) != 0;
+        GamepadState pad;
+        pad.leftShoulder = pad.rightShoulder = pad.x = pad.y = pad.b = true;
+        pad.leftTrigger = pad.rightTrigger = 1.0f;
+        buttons.Update(sword, &pad);
+        Check("pose only: the left grip is no guard with the sword drawn", !pad.leftShoulder);
+        Check("pose only: the rest still reaches the game",
+              pad.rightShoulder == !sword.inReach[1] && pad.x && pad.y && pad.b);
+        pad = GamepadState();
+        pad.leftShoulder = true;
+        buttons.Update(sword, &pad);
+        Check("pose only: nor while it is held on", !pad.leftShoulder);
+    }
+    {
+        SwordButtons buttons;
+        SwordState sword = drawn;
+        sword.stored = true;
+        GamepadState pad;
+        pad.leftShoulder = true;
+        buttons.Update(sword, &pad);
+        Check("pose only: nor with the sword put away", !pad.leftShoulder);
+        sword.draw = true;  // the mod's draw (not a guard) still presses it
+        pad = GamepadState();
+        buttons.Update(sword, &pad);
+        Check("pose only: the draw still presses LB", pad.leftShoulder);
+    }
+    // The blade: an attack that never comes near it, or meets it side by side, is no guard.
+    const auto at = [](float distance, float off) {
+        Crossing c;
+        c.distance = distance;
+        c.off = off;
+        return c;
+    };
+    Crossing found;
+    float eta = 0.0f;
+    Recent none;
+    Check("pose only: no blade near, no guard",
+          Meet(none, 1.0, true, &found) == Guard::None && !none.Closing(1.0, &found, &eta));
+    Recent far;
+    for (int i = 0; i < 30; ++i) {
+        far.Add(1.0 + i / 120.0, at(150.0f, 0.0f));  // 1.5 m away, square on, not closing
+    }
+    Check("pose only: an attack that stays away is no guard",
+          Meet(far, 1.25, true, &found) == Guard::None && !(found.distance <= kNear));
+    float farEta = 0.0f;
+    Check("pose only: and it is not closing",
+          !far.Closing(1.25, &found, &farEta) || farEta > 1.0e8f);
+    Recent along;
+    for (int i = 0; i < 30; ++i) {
+        along.Add(2.0 + i / 120.0, at(2.0f, 70.0f));  // side by side, not across
+    }
+    Check("pose only: a blade along the attack is no guard",
+          Meet(along, 2.25, true, &found) == Guard::None &&
+              ClassifySwing(70.0f, 3000.0f, true) == Guard::None);
+}
+
 int main() {
+    TestNoGuardWithoutPose();
+    TestSides();
     TestPadHold();
     TestSlowMotion();
     TestPoleDodge();

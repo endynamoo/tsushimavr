@@ -2876,8 +2876,9 @@ void TestButtons() {
         sword.known = true;
         pad = AllPressed();
         buttons.Update(sword, &pad);
-        Check("buttons: in his hand, all as before",
-              pad.x && pad.y && pad.leftShoulder && pad.rightShoulder && pad.leftThumb);
+        // LB is never the player's while the sword is known: the guard is the blade's pose.
+        Check("buttons: in his hand, all as before but LB",
+              pad.x && pad.y && !pad.leftShoulder && pad.rightShoulder && pad.leftThumb);
         sword.moving = sword.scabbard = true;
         pad = AllPressed();
         pad.rightStickX = -1.0f;
@@ -2907,9 +2908,14 @@ void TestButtons() {
         Check("grip: stays taken if the pose stops", !press(true));
         sword.known = true;
         Check("grip: let go", !press(false));
-        Check("grip: pressed elsewhere reaches the game", press(true));
+        // The left grip (LB) never reaches the game with the sword in his hand: no guard by
+        // grip (the owner, 2026-12-04). The right one (RB) does, away from the sword.
+        Check("grip: pressed elsewhere reaches the game (RB), never LB",
+              press(true) == (side == 1));
         sword.inReach[side] = true;
-        Check("grip: and keeps reaching it", press(true));
+        Check("grip: and keeps reaching it (RB), never LB", press(true) == (side == 1));
+        sword.known = false;
+        Check("grip: unknown changes nothing", press(true));
     }
 }
 

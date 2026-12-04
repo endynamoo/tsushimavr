@@ -93,14 +93,14 @@ $names = @(
     'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'more_attackers.txt',
-    'more_enemies.txt', 'recoil.txt', 'vr_bow.txt', 'standoffs.txt', 'bow_grips.txt', 'game_parry.txt',
+    'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'standoffs.txt', 'bow_grips.txt', 'game_parry.txt',
     'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
     'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
-    'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt',
+    'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt',
     'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',

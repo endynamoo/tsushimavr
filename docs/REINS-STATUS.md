@@ -185,3 +185,55 @@ where the ends were sent, and the hands still follow the player.
 - Other horses (not his last) cannot be mounted by grabbing them.
 - No retry when the game ignores a mount or dismount press. The player presses again or
   takes the reins again.
+
+## Where this stands (bout 134 fixes, 2026-12-04, WIP)
+
+- Done in code: a highlight on the reins at the saddle on foot (`LightMount`, `RenderedView::mount`), grab reach 35 cm, the mount press retried up to 3 times (`Event::Retry`), press 250 ms; letting go in the saddle no longer dismounts (`letgo` in rein_mount.txt brings it back); `GripLatch` lets go when the squeeze drops 0.3 below its peak; pulled past the stop for 0.5 s (or 8 cm further) backs up (`Mode::Back`, the stick straight back); a flick of the reins (7 cm in 0.15 s) or a 18 cm push is a spur with a buzz, and it clicks L3 only below 650 cm/s, because a second click stopped the sprint; `kFar` 120 -> 180 (the log often said "0 moved").
+- Built once; reins 103/0, rein_hands, rein_mount 45/0 passed. The last rebuild, after the GripLatch/Flick tests, was cut off: rerun all selftests and check_formats.
+- Log findings (bout134_log.txt): Y in the saddle (11:18:16, 11:18:33) did not dismount, and A (11:16:28) did. Y on foot 24 cm from the reins (11:16:38) did not mount. The mount at 11:17:01 had no logged button. So Y may not be the mount: watch the `Retry` lines; try A or X in rein_mount.txt.
+- At 11:18:10 the grips still read held (grips=11) until LetGo at 11:18:15, so a half-open grip kept the reins. GripLatch is the fix.
+- Not done: docs and headset steps for these changes. Headset test: walk to the horse, see the bar lit, grip it (get on?), take both reins, let go (the horse stands, draw the sword), pull back and hold (backs up), flick the reins (gallop and a buzz), flick again (no stop).
+
+## Bout 136: steering like the stick, harder to gallop by accident, no double grab
+
+- **Why left failed:** the hands were measured in the horse's frame, turned by Jin's heading minus the drawn horse's. While the horse turned, that gap moved, so a still hand seemed to swing 20 to 50 cm sideways and steered against the turn. The log shows sideways jumping from +34 to -13 cm in 0.5 s with one hand. Now steering reads the controllers in the room, about the way the head faced when the reins were taken (`ReinSteer.h` StageToRider, `Input::stage`).
+- **The mapping is like a stick:** linear (was a smooth step), with a 2 cm dead zone and a full turn at 13 cm. Smoothing is 0.1 s and recentring happens only inside the dead zone. Left and right are the same.
+- **The gallop:** a flick of 12 cm in 0.15 s (was 7), with both hands on the reins and not while steering (|steer| < 0.3). The push is unchanged at 18 cm.
+- **No double grab:** each rein end follows only its own hand; one hand no longer pulls both reins into its fist. With the reins following the hands, a hand no longer lets go of the rein when the controller goes far (it did every second).
+- **Backing up:** unchanged.
+
+### Headset steps (2 minutes)
+
+1. Take the reins with the left hand only. Only the left rein goes to the hand; the right stays on the horse.
+2. Move the hand slowly 5 cm left, then 10 cm left: a gentle left, then a sharp left, in proportion. Then the same to the right. Compare with the stick.
+3. Keep turning for 5 s: the turn holds and does not fight back.
+4. Take the right rein too, and steer with both hands.
+5. Wave the hands around while steering: no gallop. Snap both hands forward hard once: one gallop and a buzz.
+6. Pull back and hold: stop, then back up.
+
+## Bouts 137 and 138: let go means let go, and the reins don't take the sword
+
+- **Bout 138:** in the saddle, a hand that does not hold the reins now opens (open_hand.txt) instead of keeping the game's riding fist. The mod never took the reins there: the fist and the reins came from the game's animation. Each rein end that no hand holds now lies on the neck, 35% of the way toward the bit and 6 cm lower (`ReinFollow.h` RestEnds). The arms still follow the controllers.
+- **Bout 137:** in the saddle the hilt takes a press only within 12 cm and nearer than the reins. A press up to 14 cm past the reins' guard that is not taken is kept from the sword and the scabbard until the grip opens (`Reins.h` Event::Shielded, the log line `kept from the sword`).
+
+### Headset steps
+1. Load in on the horse with no grips held: Jin's hands are open and follow yours, and the reins lie on the neck.
+2. Grip at a rein to take it, then open the hand: the rein drops back onto the neck.
+3. Grip the left rein, then reach a little past it: the scabbard is not taken, and the sword is not drawn.
+4. Put the right hand right on the hilt and press: the sword still draws.
+
+## Bout 139: one rein, grab and let go (probe)
+
+- **Finding:** the rein you see ends in Jin's own palm, even when his hand is open and posed by the mod. So its hand end follows his posed hand, not the horse's joints 10 and 11. The log said "2 on the neck" (those joints did move), and nothing changed on screen. That end is most likely carried by one of his own joints. It cannot be decided offline: two probe lines below pick it.
+- **Probe lines (every 3 s in the saddle):**
+  - `rein probe: his joints near the game's hands before posing`: Jin's joints within 25 cm of the game's hands, excluding the hands' own 513 to 608.
+  - `rein probe: the same joints after posing`: how far those are from his posed right hand. Any joint that stays near it is carried with the hand, and is a candidate for the rein's end.
+  - `rein probe: horse joints within 6 cm of the left rein`: the horse's own rein chain from end 10 to bit 46 (and 11 to 56).
+- **Grab:** a press also counts against the rein as it is seen, the line from its hand end to the bit (`Pose::rein`, ReinDistance), within 16 cm.
+- **Steady grip:** the reins let go only below half, or after the squeeze has stayed 0.45 below its peak for 4 updates in a row (was 0.3, at once).
+
+### 1-minute probe bout
+1. Sit on the horse and hold both controllers still, hands open, near the game's rein place, for 10 s.
+2. Then hold the right hand still 30 cm to the right of it for 10 s.
+3. Grip the left rein where you see it, hold it 5 s, then let go. Do this 3 times.
+4. Send the log. The joint that stays near the posed right hand in step 2 carries the rein's end.

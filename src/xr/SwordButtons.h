@@ -8,6 +8,10 @@
 // logic, tested offline in tests/native_draw_selftest.cpp.
 //
 //   stored            X, Y and LB do not reach the game, so they cannot draw it
+//   in his hand       LB (the left grip) does not reach the game: the guard is only the
+//                     sword's own pose (the owner, 2026-12-04). The mod's own LB for a
+//                     physical block (BlockHit.cpp Press, ArrowDeflect.cpp) is added later,
+//                     in ViGEmGamepad.cpp, and is not the pad's
 //   moving in or out  RB does not reach it either
 //   a grip that took hold of something stays away from the game until it is let go
 //   scabbard held     the left stick click does not reach the game
@@ -43,10 +47,13 @@ public:
         if (!sword.known) {
             return;
         }
+        // The player's LB never reaches the game while the sword is known: put away it would
+        // draw it, and drawn it would be a guard by grip, and the guard is only the blade's
+        // pose (BlockHit.cpp). The draw below may still press it.
+        pad->leftShoulder = false;
         if (sword.stored || sword.moving) {
             pad->x = false;
             pad->y = false;
-            pad->leftShoulder = false;
         }
         if (sword.moving) {
             pad->rightShoulder = false;

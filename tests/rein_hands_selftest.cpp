@@ -42,8 +42,8 @@ void TestCurve() {
                                                   Near(Curve(40.0f, 4.0f, 15.0f), 1.0f) &&
                                                   Near(Curve(-15.0f, 4.0f, 15.0f), -1.0f));
     Check("curve: half way is half", Near(Curve(9.5f, 4.0f, 15.0f), 0.5f));
-    Check("curve: gentle at first (under the straight line)",
-          Curve(5.0f, 4.0f, 15.0f) < 1.0f / 11.0f && Curve(5.0f, 4.0f, 15.0f) > 0.0f);
+    Check("curve: in proportion, as a stick (bout 136)",
+          Near(Curve(5.0f, 4.0f, 15.0f), 1.0f / 11.0f, 1e-5f));
     bool rising = true;
     float last = 0.0f;
     for (float v = 0.0f; v <= 20.0f; v += 0.25f) {
@@ -82,6 +82,91 @@ void TestSpur() {
     Check("spur: holds above 60%", Spur(true, 7.3f, 12.0f) && !Spur(true, 7.1f, 12.0f));
     Check("spur: 0 is off", !Spur(false, 50.0f, 0.0f) && !Spur(true, 50.0f, 0.0f));
     Check("spur: not a number", !Spur(true, kNan, 12.0f));
+}
+
+void TestFlick() {
+    reinsteer::Flick f;
+    const float dt = 1.0f / 90.0f;
+    bool any = false;
+    for (int i = 0; i < 90; ++i) {
+        any = any || f.Update(0.1f * i, 0.0f, dt, 7.0f);  // 9 cm/s: a slow lean
+    }
+    Check("flick: a slow move is none", !any);
+    int hits = 0;
+    float x = 9.0f;
+    for (int i = 0; i < 10; ++i) {
+        x += 1.0f;  // 90 cm/s for 0.11 s
+        hits += f.Update(x, 0.0f, dt, 7.0f) ? 1 : 0;
+    }
+    Check("flick: a snap forward is one", hits == 1);
+    reinsteer::Flick d;
+    hits = 0;
+    for (int i = 0; i < 10; ++i) {  // 5 cm forward and 6 down in 0.11 s: 5 + 3 = 8
+        hits += d.Update(0.5f * i, -0.6f * i, dt, 7.0f) ? 1 : 0;
+    }
+    Check("flick: down counts half", hits == 1);
+    reinsteer::Flick b;
+    hits = 0;
+    for (int i = 0; i < 10; ++i) {
+        hits += b.Update(-1.0f * i, 0.0f, dt, 7.0f) ? 1 : 0;
+    }
+    Check("flick: a pull back is none", hits == 0);
+    reinsteer::Flick o;
+    hits = 0;
+    for (int i = 0; i < 10; ++i) {
+        hits += o.Update(1.0f * i, 0.0f, dt, 0.0f) ? 1 : 0;
+    }
+    Check("flick: 0 is off", hits == 0);
+    Check("flick: no time, no flick", !o.Update(100.0f, 0.0f, 0.0f, 7.0f));
+}
+
+void TestRiderFrame() {
+    float fx = 0.0f, fz = 0.0f;
+    const float ahead[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    Check("frame: a head facing -Z", reinsteer::HeadForward(ahead, &fx, &fz) && Near(fx, 0.0f) &&
+                                         Near(fz, -1.0f));
+    const float stage[3] = {0.1f, 1.2f, -0.3f};  // 10 cm right, 30 ahead, 120 up
+    float out[3];
+    reinsteer::StageToRider(stage, fx, fz, out);
+    Check("frame: forward, left, up in cm", Near(out[0], 30.0f) && Near(out[1], -10.0f) &&
+                                                Near(out[2], 120.0f));
+    const float s = std::sin(0.7853982f), c = std::cos(0.7853982f);  // 90 degrees left about up
+    const float left[4] = {0.0f, s, 0.0f, c};
+    reinsteer::HeadForward(left, &fx, &fz);
+    const float side[3] = {-0.2f, 1.0f, 0.0f};  // 20 cm toward -X: ahead of that head
+    reinsteer::StageToRider(side, fx, fz, out);
+    Check("frame: turned with the head it was taken with", Near(out[0], 20.0f) &&
+                                                               Near(out[1], 0.0f));
+    const float up[4] = {0.7071068f, 0.0f, 0.0f, 0.7071068f};  // straight up
+    Check("frame: a head looking straight up: none", !reinsteer::HeadForward(up, &fx, &fz));
+}
+
+void TestGripLatch() {
+    reinsteer::GripLatch g;
+    Check("grip: a light touch is none", !g.Update(0.3f));
+    Check("grip: half is a press", g.Update(0.55f));
+    g.Update(1.0f);
+    Check("grip: still held at 0.6 (bout 139: a steady grip holds)", g.Update(0.6f));
+    bool steady = true;
+    for (int i = 0; i < 90; ++i) {
+        steady = steady && g.Update(i % 2 == 0 ? 0.62f : 0.95f);  // a wobbly squeeze
+    }
+    Check("grip: a wobbly squeeze above 0.55 holds", steady);
+    bool flicker = g.Update(1.0f);
+    for (int i = 0; i < 3; ++i) {
+        flicker = flicker && g.Update(0.52f);
+    }
+    Check("grip: a 3-frame dip from 1.0 to 0.52 holds", flicker && g.Update(1.0f));
+    for (int i = 0; i < 3; ++i) {
+        g.Update(0.52f);
+    }
+    Check("grip: opened to 0.52 from 1.0 for 4 frames: let go (bout 134)", !g.Update(0.52f));
+    Check("grip: and stays let go at 0.6", !g.Update(0.6f));
+    Check("grip: squeezed harder again: held", g.Update(0.8f));
+    Check("grip: below half: let go at once", !g.Update(0.4f));
+    Check("grip: a new press from below half", g.Update(0.65f));
+    reinsteer::GripLatch n;
+    Check("grip: not a number is open", !n.Update(NAN));
 }
 
 void TestClamp() {
@@ -132,14 +217,12 @@ void TestEndTargets() {
               Apart(ends[1], fist[1]) < 1e-4f && w[0] == 1.0f && w[1] == 0.5f);
     const float right[2] = {0.0f, 1.0f};
     reinfollow::EndTargets(fist, right, ends, w);
-    Check("ends: one hand holds both, a little apart, left to the left",
-          w[0] == 1.0f && w[1] == 1.0f && Near(ends[0][1] - ends[1][1], reinfollow::kOneHandApart) &&
-              Near(ends[0][0], fist[1][0]) && Near(0.5f * (ends[0][1] + ends[1][1]), fist[1][1]));
+    Check("ends: one hand takes only its own rein (bout 136: no double grab)",
+          w[0] == 0.0f && w[1] == 1.0f && Apart(ends[1], fist[1]) < 1e-4f);
     const float left[2] = {0.7f, 0.0f};
     reinfollow::EndTargets(fist, left, ends, w);
-    Check("ends: the left hand alone too", w[1] == 0.7f &&
-                                               Near(0.5f * (ends[0][1] + ends[1][1]), fist[0][1]) &&
-                                               ends[0][1] > ends[1][1]);
+    Check("ends: the left hand alone too", w[0] == 0.7f && w[1] == 0.0f &&
+                                               Apart(ends[0], fist[0]) < 1e-4f);
     const float none[2] = {0.0f, 0.0f};
     Check("ends: no hand, nothing", !reinfollow::EndTargets(fist, none, ends, w) && w[0] == 0.0f);
 }
@@ -209,6 +292,30 @@ void TestPin() {
           reinfollow::PinEnds(other.data(), reinanchor::kHorseJoints, ends, full) == 0 &&
               other == stretched);
     Check("pin: no joints", reinfollow::PinEnds(nullptr, reinanchor::kHorseJoints, ends, full) == 0);
+
+    // Let go: the ends lie on the neck, toward the bit (bout 138).
+    std::vector<float> neck = before;
+    for (int side = 0; side < 2; ++side) {
+        float* bit = neck.data() + reinfollow::kBits[side] * 16 + 12;
+        const float* end = neck.data() + reinanchor::kEnds[side] * 16 + 12;
+        bit[0] = end[0] + 100.0f;  // 100 cm ahead, level
+        bit[1] = end[1];
+        bit[2] = end[2];
+    }
+    const std::vector<float> origin = neck;
+    const float both[2] = {1.0f, 0.0f};
+    Check("rest: the free end moves", reinfollow::RestEnds(neck.data(), reinanchor::kHorseJoints,
+                                                           both) == 1);
+    const float* e = neck.data() + reinanchor::kEnds[0] * 16 + 12;
+    const float* s0 = origin.data() + reinanchor::kEnds[0] * 16 + 12;
+    Check("rest: 35 cm toward the bit and 6 lower", Near(e[0] - s0[0], 35.0f, 1e-3f) &&
+                                                        Near(e[2] - s0[2], -6.0f, 1e-3f));
+    Check("rest: the other end is left alone",
+          neck[reinanchor::kEnds[1] * 16 + 12] == origin[reinanchor::kEnds[1] * 16 + 12]);
+    std::vector<float> odd = before;  // the bit where the end is: not the known horse
+    const float one[2] = {1.0f, 1.0f};
+    Check("rest: no bit ahead, nothing", reinfollow::RestEnds(odd.data(), reinanchor::kHorseJoints,
+                                                              one) == 0 && odd == before);
 }
 
 }  // namespace
@@ -217,6 +324,9 @@ int main() {
     TestCurve();
     TestRecentre();
     TestSpur();
+    TestFlick();
+    TestGripLatch();
+    TestRiderFrame();
     TestClamp();
     TestEndTargets();
     TestPin();
