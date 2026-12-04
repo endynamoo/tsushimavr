@@ -989,6 +989,18 @@ set_target_properties(rein_hands_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the rein attach probe (rein_attach_probe.txt): the file, the 4 s on and
+# off, the bytes a try writes and the riding/on-foot field diff (header only). Run:
+#   build\bin\rein_attach_probe_selftest.exe
+add_executable(rein_attach_probe_selftest tests/rein_attach_probe_selftest.cpp)
+target_include_directories(rein_attach_probe_selftest PRIVATE src)
+target_compile_options(rein_attach_probe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_attach_probe_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the gadgets on Jin's body: the places, taking with the grips, what the
 # sword and the bow keep, drinking at the mouth and throwing (header only). Run:
 #   build\bin\torso_gadgets_selftest.exe
