@@ -42,6 +42,12 @@ void TestConfig() {
     Check("config: only the first line", c.phases == (1u << 3));
     c = ParseConfig(true, "hello");
     Check("config: other text: the default", c.on && c.phases == kAllPhases);
+    Check("config: by default in Jin's eyes, and only facing enemies", c.firstPerson && !c.anyStart);
+    c = ParseConfig(true, "screen\nany\nphases 2, 3");
+    Check("config: screen, any and phases on lines of their own",
+          !c.firstPerson && c.anyStart && c.phases == ((1u << 2) | (1u << 3)));
+    c = ParseConfig(true, "phases 1 screen");
+    Check("config: a word ends the list", c.phases == (1u << 1) && !c.firstPerson);
     char text[32];
     PhaseList(kAllPhases, text, sizeof(text));
     Check("config: the list for the log", std::strcmp(text, "0 1 2 3 4 5") == 0);
@@ -310,9 +316,133 @@ void TestStrike() {
     }
 }
 
+Foe At(float dx, float dy, bool allow = true, bool known = true, bool attacking = false) {
+    Foe f;
+    f.dx = dx;
+    f.dy = dy;
+    f.flagsKnown = known;
+    f.flags = allow ? kAllowStandOff : 0u;
+    f.attacking = attacking;
+    return f;
+}
+
+void TestAhead() {
+    const float east = 0.0f;  // looking along +x
+    Foe foes[4] = {At(800, 0), At(-800, 0), At(800, 2000), At(500, 100, false)};
+    Ahead a = FoesAhead(foes, 4, east);
+    Check("ahead: one in front, near and allowed", a.count == 1 && a.nearest == 800.0f);
+    Check("ahead: one in front without AllowStandOff is refused", a.refused == 1);
+    Check("ahead: no fight", !a.fight);
+    a = FoesAhead(foes, 4, 3.14159265f);
+    Check("ahead: turned around, the one behind counts", a.count == 1);
+    Foe far[1] = {At(2000, 0)};
+    Check("ahead: too far", FoesAhead(far, 1, east).count == 0);
+    Foe unknown[1] = {At(600, 200, false, false)};
+    Check("ahead: flags not readable: counted", FoesAhead(unknown, 1, east).count == 1);
+    Foe wide[1] = {At(500, 600)};
+    Check("ahead: 50 degrees off is outside the cone", FoesAhead(wide, 1, east).count == 0);
+    Foe fight[2] = {At(800, 0), At(-300, 0, true, true, true)};
+    Check("ahead: an attacker near is a fight", FoesAhead(fight, 2, east).fight);
+    Foe distant[1] = {At(-1500, 0, true, true, true)};
+    Check("ahead: an attacker far off is not", !FoesAhead(distant, 1, east).fight);
+}
+
+void TestStart() {
+    Starter s;
+    StartInput in;
+    in.now = 1000;
+    in.scabbard = true;
+    in.stored = true;
+    in.ahead.count = 2;
+    StartOutput o = s.Update(in);
+    Check("start: nothing without a click", o.why == StartWhy::None && !o.pressUp && !o.ours);
+    in.thumbClick = true;
+    o = s.Update(in);
+    Check("start: the thumb push facing enemies presses D-pad up",
+          o.why == StartWhy::Pressed && o.pressUp && o.ours && o.starting);
+    in.now += 100;
+    o = s.Update(in);
+    Check("start: a second push while starting is the standoff's, no new press",
+          o.why == StartWhy::InStandoff && !o.pressUp && o.ours);
+    in.thumbClick = false;
+    in.now += 500;
+    in.running = true;
+    o = s.Update(in);
+    Check("start: the game started it", o.started && !o.starting);
+    in.thumbClick = true;
+    o = s.Update(in);
+    Check("start: a push in a standoff is its own, no draw", o.why == StartWhy::InStandoff && o.ours && !o.pressUp);
+    in.running = false;
+    in.thumbClick = true;
+    in.now += 5000;
+    o = s.Update(in);
+    Check("start: pressed again after it", o.pressUp);
+    in.thumbClick = false;
+    in.now += kStartWaitMs + 1;
+    o = s.Update(in);
+    Check("start: the game said no in time", o.refused && !o.starting);
+    in.thumbClick = true;
+    in.ahead.count = 0;
+    o = s.Update(in);
+    Check("start: nobody in front: the draw's push, as before", o.why == StartWhy::NoFoe && !o.ours && !o.pressUp);
+    in.anyStart = true;
+    o = s.Update(in);
+    Check("start: 'any' lets the game decide", o.pressUp);
+    in.anyStart = false;
+    in.now += kStartWaitMs + 1;
+    s.Update(StartInput{in.now});
+    in.ahead.count = 1;
+    in.stored = false;
+    o = s.Update(in);
+    Check("start: the sword out: not a standoff", o.why == StartWhy::Drawn && !o.ours);
+    in.stored = true;
+    in.ahead.fight = true;
+    o = s.Update(in);
+    Check("start: in a fight: not a standoff", o.why == StartWhy::Fight && !o.ours);
+    in.ahead.fight = false;
+    in.scabbard = false;
+    o = s.Update(in);
+    Check("start: no scabbard in the hand", o.why == StartWhy::NoScabbard && !o.pressUp);
+}
+
+void TestCue() {
+    Cue c;
+    CueOut o = c.Update(false, true, 1);
+    Check("cue: nothing out of a standoff", o.strength == 0.0f);
+    o = c.Update(true, true, 0);
+    Check("cue: a phase change ticks", o.strength == kPhaseTick && !o.attack);
+    o = c.Update(true, false, 0);
+    Check("cue: quiet in between", o.strength == 0.0f);
+    o = c.Update(true, false, 1);
+    Check("cue: an attacker in the ring pulses hard", o.attack && o.strength == kAttackPulse);
+    o = c.Update(true, false, 1);
+    Check("cue: once per attacker", o.strength == 0.0f);
+    o = c.Update(true, true, 2);
+    Check("cue: the attack wins over the tick", o.attack);
+    c.Update(false, false, 0);
+    o = c.Update(true, false, 1);
+    Check("cue: a new standoff starts again", o.attack);
+}
+
+void TestView() {
+    Config c = ParseConfig(true, "");
+    Check("view: in a standoff, Jin's eyes", KeepView(c, true, false, false));
+    Check("view: while it starts too", KeepView(c, false, true, false));
+    Check("view: in the strike", KeepView(c, false, false, true));
+    Check("view: not otherwise", !KeepView(c, false, false, false));
+    c = ParseConfig(true, "screen");
+    Check("view: 'screen' keeps the old screen", !KeepView(c, true, true, true));
+    c = ParseConfig(false, "");
+    Check("view: off without standoffs.txt", !KeepView(c, true, true, true));
+}
+
 }  // namespace
 
 int main() {
+    TestAhead();
+    TestStart();
+    TestCue();
+    TestView();
     TestConfig();
     TestWatch();
     TestHold();

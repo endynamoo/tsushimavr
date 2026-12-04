@@ -197,7 +197,12 @@ std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
 std::atomic<uint64_t> g_releaseLbUntil{0};
 std::atomic<uint64_t> g_holdYUntil{0};
 std::atomic<uint64_t> g_releaseYUntil{0};
+std::atomic<uint64_t> g_pressUpUntil{0};
 }  // namespace
+
+void PressDpadUp(unsigned ms) {
+    g_pressUpUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
 
 void HoldY(unsigned ms) {
     g_releaseYUntil.store(0, std::memory_order_relaxed);
@@ -274,6 +279,9 @@ void Update(const GamepadState& state) {
     }
     // A standoff's Y (HoldY), after SwordButtons, which keeps the player's Y from the game
     // while the sword is put away: the standoff's is meant for the game.
+    if (GetTickCount64() < g_pressUpUntil.load(std::memory_order_relaxed)) {
+        effective.dpadUp = true;
+    }
     const bool modY = GetTickCount64() < g_holdYUntil.load(std::memory_order_relaxed);
     if (GetTickCount64() < g_releaseYUntil.load(std::memory_order_relaxed)) {
         effective.y = false;

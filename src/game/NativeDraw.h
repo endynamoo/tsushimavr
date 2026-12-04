@@ -543,7 +543,9 @@ public:
         const bool drives = hold_[1] && !inserting_ &&
                             (slides || state_ == State::Drawing || before);
         if (slides || state_ == State::Drawing || (before && hold_[1])) {
-            const float want = before ? (in.standoff ? 0.0f : Loose(pull, in.early))
+            // In a standoff the blade stays in (or at the thumb's koiguchi): the pull is the
+            // draw-cut that lets Y go, and the game draws for its strike.
+            const float want = before ? (in.standoff ? floor : Loose(pull, in.early))
                                       : std::fmax(pull, floor);
             if (drives && !drove_) {  // from where it is: nothing jumps, and nothing waits
                 lag_ = travel_ - want;
@@ -578,6 +580,11 @@ public:
             }
         } else if (state_ == State::Held && leave_ < 1.0f) {
             Leave(in.dt);
+        } else if (in.standoff && before && thumb_) {
+            // The standoff's koiguchi: the thumb holds the hilt up out of the mouth, with no
+            // draw behind it, for as long as the left hand holds the scabbard.
+            travel_ = floor + (travel_ - floor) * back;
+            rate_ = 0.0f;
         } else {
             travel_ = travel_ * back < 0.01f ? 0.0f : travel_ * back;
             rate_ = 0.0f;

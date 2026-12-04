@@ -624,6 +624,29 @@ int EnemyPlaces(float (*out)[3], int most) {
     return n;
 }
 
+int NearFoes(NearFoe* out, int most, int* everyone) {
+    static Roster roster;  // large: not on the stack of the pose job's thread
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    Build(&roster);
+    *everyone = roster.count;
+    int n = 0;
+    for (int i = 0; i < roster.count && n < most; ++i) {
+        const Person& p = roster.people[i];
+        if (p.life == 3 || !(p.health > 0.0f)) {
+            continue;
+        }
+        NearFoe& f = out[n++];
+        f = NearFoe{};
+        f.dx = roster.at[i][0] - roster.jinAt[0];
+        f.dy = roster.at[i][1] - roster.jinAt[1];
+        const uintptr_t ai = Get<uintptr_t>(p.who + 0xB8, 0);
+        f.flagsKnown = ai >= 0x10000 && Read(ai + 0x218, &f.flags, sizeof(f.flags));
+        f.attacking = p.incoming && !p.waits;
+    }
+    return n;
+}
+
 void OnMissButton() {
     if (!g_missOn.load(std::memory_order_relaxed)) {
         return;

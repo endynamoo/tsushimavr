@@ -2933,6 +2933,32 @@ void TestStandoff() {
         Check("standoff: without the hand, the game's draw is its own", p.out.state == State::Sheathed);
     }
     {
+        Player p;  // the standoff's start: the scabbard held, the thumb pushes the hilt up
+        p.in.grip[0] = true;
+        p.Run(100);
+        p.in.standoff = true;  // the click is the standoff's (Starter)
+        p.in.thumb = true;
+        p.Run(300);
+        Check("standoff: the thumb push starts no draw", p.out.state == State::Stored && p.drawPresses == 0);
+        Check("standoff: the hilt is held up by the thumb", std::fabs(p.out.travel - kThumb) < 0.5f);
+        p.in.thumb = false;
+        p.in.grip[1] = true;  // the right hand takes the hilt for the wait
+        p.Run(300);
+        Check("standoff: still up with the right hand on it", std::fabs(p.out.travel - kThumb) < 0.5f &&
+                                                               p.out.state == State::Stored);
+        p.in.grip[0] = p.in.grip[1] = false;
+        p.Run(800);
+        Check("standoff: let go of the scabbard, it goes back in", p.out.travel < 0.5f);
+    }
+    {
+        Player p;  // outside a standoff the thumb push is still the start of a draw
+        p.in.grip[0] = true;
+        p.Run(100);
+        p.in.thumb = true;
+        p.Run(300);
+        Check("standoff: no standoff, the thumb push draws as before", p.drawPresses == 1);
+    }
+    {
         Player p;  // the standoff over, a pull draws by hand again
         p.in.standoff = true;
         p.in.grip[1] = true;

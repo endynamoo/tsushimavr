@@ -488,6 +488,12 @@ CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
             return CameraKind::Player;
         }
     }
+    // standoffs.txt: the standoff's own cameras (its approach, face-off and strike) are kept
+    // in Jin's head too, so it plays in VR, and the floating UI's screen (which opens for a
+    // scripted camera) does not take over (Standoff.h KeepView).
+    if (returnRva != 0 && standoff::KeepView()) {
+        return CameraKind::Player;
+    }
     return CameraKind::Scripted;
 }
 
@@ -1944,8 +1950,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                              !in.leftOnHilt && !(in.leftToHilt < leftDistance);
     }
     // standoffs.txt: in a standoff a pull on the hilt is the draw-cut that lets Y go, and the
-    // game draws for its strike (Standoff.h). From the last image's step.
-    in.standoff = standoff::FreezeDraw();
+    // game draws for its strike (Standoff.h). From the last image's step. The thumb push on
+    // the held scabbard, facing enemies who allow it, starts the game's standoff instead of a
+    // draw by hand (ThumbClick); anywhere else it is the start of a draw, as before.
+    static bool thumbWas = false;
+    const bool click = in.thumb && !thumbWas;
+    thumbWas = in.thumb;
+    const bool standoffClick =
+        click && last.hold[0] &&
+        standoff::ThumbClick(true, last.state == State::Stored || last.state == State::Sheathed);
+    in.standoff = standoff::FreezeDraw() || standoffClick;
     nativedraw::SwordDraw::Output out = sword.Update(in);
     {
         standoff::Hands hands;
@@ -10591,13 +10605,17 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
-        // standoffs.txt: standoffs in VR (Standoff.h); "phases 2 3" narrows the wait.
+        // standoffs.txt: standoffs in VR (Standoff.h). Its words ("phases 2 3", "screen",
+        // "any") may be on any line, so the whole small file is read.
         {
             std::ifstream file(g_dir + L"standoffs.txt");
-            const bool exists = static_cast<bool>(file);  // before an empty file's getline fails
+            const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
-                std::getline(file, text);
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
             }
             standoff::SetVr(exists, text);
         }

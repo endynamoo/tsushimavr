@@ -16,7 +16,14 @@ has releases.
   has Jin's body, as a finisher does, for 1.2 to 2.4 s. No draw by hand happens in a standoff.
   The game draws for its strike, and the katana is in his hand at once. `phases 2 3` in the
   file narrows the wait once the probe shows which phases it is.
-- `standoff_input_selftest` (62 checks), and 4 standoff cases in `native_draw_selftest`.
+- **A VR quick-time event** (the owner, 2026-12-03 night). The thumb push on the held
+  scabbard (left stick click), facing enemies who allow it, is the game's standoff start
+  (D-pad up) and not a draw; elsewhere it draws as before. The thumb holds the hilt up during
+  the wait. The standoff's cameras stay in Jin's eyes, so neither a flat screen nor the
+  floating UI takes over (`screen` keeps the old screen). The controllers tick at each of its
+  steps and pulse hard when the enemy attacks. `any` starts on every push and lets the game
+  decide.
+- `standoff_input_selftest` (99 checks), and 6 standoff cases in `native_draw_selftest`.
   docs/STANDOFF-STATUS.md has what is done, what is not, and the test bout.
 
 ### The smoke bomb where it is thrown (after bout 103)

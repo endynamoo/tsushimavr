@@ -51,6 +51,8 @@ void SetAimTarget(bool on);
 void NoteFoe(uintptr_t foe);
 // The player's head heading in the world (radians), for the cone of aim_target.txt.
 void SetGaze(float heading);
+// Any thread: that heading, if it was set in the last 0.5 s (a standoff's start, Standoff.h).
+bool Gaze(float* heading);
 // pair_react.txt: the reactions enemies play against real X attacks (blocks, parries) are
 // captured per enemy class, and a VR swing plays the class's reaction on the enemies in the
 // cone; a hit on an enemy who is reacting to Jin is stamped Blocked, as the game does.
