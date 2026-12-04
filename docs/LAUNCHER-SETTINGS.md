@@ -162,6 +162,8 @@ setting:
 | How far from the player's hand such a hand is let go | `selftouch::kMost` in `SelfTouch.h` | 35 cm | not set yet |
 | How far the palm's edges are from its middle, and their thickness | `kAcross` and `kRadius` in `HandTouch.h` | 3.6 and 1.8 cm | not confirmed |
 | A buzz that ramps up when a hand is near or touches something | `no_touch_haptics.txt` turns them off | on | on or off |
+| Motion controls guide in game: a prayer clap (both grips and both triggers, the controllers together in front of the chest, nothing in the hands, held 0.3 s) opens the VR menu with the guide; the same clap or B closes it ([VR-MENU.md](VR-MENU.md)) | `no_vr_menu.txt` turns it off | on | on or off; not tested in the headset yet |
+| The VR menu's pipeline (made the first time the menu opens) | `no_vr_menu_pipeline.txt` keeps it from being made (the mod writes it after a crash in the driver's shader compiler while making it); the clap still opens and closes the menu, nothing is shown | made | |
 | How near it starts, its strength at the touch, the push for the strongest, and its most | `kFrom`, `kTouch`, `kPress` and `kMost` in `TouchBuzz.h` | 2 cm, 0.1, 40 cm and 0.8 | confirmed in the headset |
 | Empty hands are open | `open_hand.txt` turns it on | off | on or off |
 | How far each joint of an open hand is bent | `kOpen` in `FingerPose.h` | 5 to 26 degrees | confirmed |

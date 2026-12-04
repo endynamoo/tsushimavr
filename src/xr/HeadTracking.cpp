@@ -52,10 +52,13 @@
 #include "game/HorseCall.h"
 #include "game/ReinMount.h"
 #include "game/Reins.h"
+#include "game/Standoff.h"
 #include "game/StandoffProbe.h"
+#include "game/VrMenu.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
 #include "render/SkipRing.h"
+#include "render/VrMenuPanel.h"
 #include "render/Highlight.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
@@ -2023,6 +2026,184 @@ vignette::Frustum ShownFrustum(const XrView* views, uint32_t eye, bool stereo) {
     return frustum;
 }
 
+// --- The VR menu (game/VrMenu.h, docs/VR-MENU.md) ------------------------------------------
+//
+// The prayer clap (both grips and both triggers, the controllers together in front of the
+// chest, nothing in the hands, held 0.3 s) opens the motion controls guide in front of the
+// player; the same clap or B closes it. While it is open the game gets a neutral pad (the menu
+// button still reaches it, so the player can pause the game too): the game is not paused by
+// the mod, Jin just stands. no_vr_menu.txt turns it off (the launcher's "Motion controls guide
+// in game"). XR thread only: PollActions updates it, the eyes' drawing reads it.
+vrmenu::Menu g_vrMenu;
+bool g_vrMenuWanted = false;  // opened once: its pipeline is made (MakePipelines)
+bool g_vrMenuTried = false;
+
+bool VrMenuEnabled() {
+    static bool enabled = true;
+    static uint64_t last = 0;
+    static bool first = true;
+    const uint64_t now = GetTickCount64();
+    if (first || now - last >= 1000) {
+        last = now;
+        const std::wstring path = g_exeDir + L"no_vr_menu.txt";
+        const bool next = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+        if (first || next != enabled) {
+            Log("vr menu: %s", next ? "ON (prayer clap: both grips and triggers, hands together "
+                                      "at the chest, held 0.3 s)"
+                                    : "OFF (no_vr_menu.txt)");
+        }
+        first = false;
+        enabled = next;
+    }
+    return enabled;
+}
+
+// What keeps the hands busy now: a clap then is no clap.
+vrmenu::Busy VrMenuBusy() {
+    vrmenu::Busy busy;
+    const uint64_t now = GetTickCount64();
+    {
+        std::lock_guard lock(g_swordMutex);
+        if (g_swordTick != 0 && now - g_swordTick <= 200 && g_sword.known) {
+            busy.sword = !g_sword.stored || g_sword.moving || g_sword.handle;
+        }
+    }
+    {
+        std::lock_guard lock(g_vrBowMutex);
+        if (g_vrBowDrawTick != 0 && now - g_vrBowDrawTick <= 200) {
+            busy.bow = g_vrBowDraw.bow || g_vrBowDraw.stage != vrbow::Stage::Idle;
+        }
+    }
+    const uint64_t bowGrip = g_bowGripTick.load(std::memory_order_relaxed);
+    busy.bow = busy.bow || (bowGrip != 0 && now - bowGrip <= 200);
+    for (int side = 0; side < 2; ++side) {
+        busy.gadget = busy.gadget || g_gadgetHeld[side].load(std::memory_order_relaxed) !=
+                                         static_cast<int>(torsogadgets::Item::None);
+        const uint64_t rein = g_reinHeldTick[side].load(std::memory_order_relaxed);
+        busy.reins = busy.reins || (rein != 0 && now - rein <= 300);
+    }
+    busy.standoff = standoff::KeepView() || standoff::FreezeDraw();
+    float fill = 0.0f, alpha = 0.0f;
+    bool skipping = false;
+    busy.skip = cutsceneskip::Ring(&fill, &alpha, &skipping) || cutsceneskip::Skipping();
+    return busy;
+}
+
+// Once an input frame, with the player's own grips, triggers, B and right stick. Says what
+// the game may not have (vrmenu::Output); the caller takes it off the pad.
+vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b, float stickX) {
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+
+    vrmenu::Input in;
+    in.dt = dt;
+    in.enabled = VrMenuEnabled();
+    in.inPlay = ShowingGameplay();
+    in.b = b;
+    in.stickX = stickX;
+    vrmenu::Hands& hands = in.hands;
+    for (int side = 0; side < 2; ++side) {
+        hands.grip[side] = grip[side];
+        hands.trigger[side] = trigger[side];
+        hands.valid[side] = g_handPoseValid[side].load(std::memory_order_relaxed);
+        for (int i = 0; i < 3; ++i) {
+            hands.at[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        }
+    }
+    hands.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) {
+        hands.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    }
+    for (int i = 0; i < 4; ++i) {
+        hands.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    }
+    const bool all = vrmenu::AllPressed(hands);
+    if (all) {
+        in.busy = VrMenuBusy();  // only read when it could matter
+    }
+
+    const vrmenu::Output out = g_vrMenu.Update(in);
+
+    // A clap nearly made: why not, once per squeeze (for the headset test).
+    static bool squeezed = false;
+    if (all && !squeezed && in.enabled && in.inPlay && out.why != vrmenu::Why::Clap &&
+        !g_vrMenu.open()) {
+        float gap[3];
+        for (int i = 0; i < 3; ++i) gap[i] = hands.at[1][i] - hands.at[0][i];
+        Log("vr menu: all four pressed, no clap: %s (hands %.0f cm apart)",
+            vrmenu::WhyName(out.why), 100.0f * std::sqrt(vrmenu::Dot3(gap, gap)));
+    }
+    squeezed = all;
+
+    switch (out.event) {
+        case vrmenu::Event::Opened:
+            g_vrMenuWanted = true;
+            PulseHand(0, 0.5f, 40000000);
+            PulseHand(1, 0.5f, 40000000);
+            Log("vr menu: OPEN on tab %d (prayer clap)%s", g_vrMenu.tab(),
+                vrmenupanel::Ready() ? "" : "; its panel is being made");
+            break;
+        case vrmenu::Event::Closed:
+            PulseHand(0, 0.35f, 30000000);
+            PulseHand(1, 0.35f, 30000000);
+            Log("vr menu: closed (%s)",
+                out.closedBy == vrmenu::CloseBy::Clap  ? "prayer clap"
+                : out.closedBy == vrmenu::CloseBy::B   ? "B"
+                : out.closedBy == vrmenu::CloseBy::Off ? "no_vr_menu.txt"
+                                                       : "the game left play");
+            break;
+        case vrmenu::Event::Tab:
+            PulseHand(1, 0.25f, 15000000);
+            Log("vr menu: tab %d", g_vrMenu.tab());
+            break;
+        default:
+            break;
+    }
+    return out;
+}
+
+bool MakeVrMenuPanel() {
+    vrmenupanel::Error error;
+    if (vrmenupanel::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("vr menu: the panel is ready");
+        return true;
+    }
+    Log("vr menu: the panel is NOT available, %s failed (0x%08X); the clap still opens and "
+        "closes the menu (buzzes), nothing is shown",
+        error.step, static_cast<unsigned>(error.result));
+    return false;
+}
+
+// The VR menu's panel in this eye, last over its image (game/VrMenu.h).
+void DrawVrMenu(const XrView& view) {
+    const float alpha = g_vrMenu.alpha();
+    if (!vrmenupanel::Ready() || !(alpha > 0.0f)) {
+        return;
+    }
+    prompt::Eye eye;
+    eye.position[0] = view.pose.position.x;
+    eye.position[1] = view.pose.position.y;
+    eye.position[2] = view.pose.position.z;
+    eye.orientation[0] = view.pose.orientation.x;
+    eye.orientation[1] = view.pose.orientation.y;
+    eye.orientation[2] = view.pose.orientation.z;
+    eye.orientation[3] = view.pose.orientation.w;
+    eye.tanLeft = std::tan(view.fov.angleLeft);
+    eye.tanRight = std::tan(view.fov.angleRight);
+    eye.tanDown = std::tan(view.fov.angleDown);
+    eye.tanUp = std::tan(view.fov.angleUp);
+    float corners[4][4];
+    prompt::Corners(g_vrMenu.panel(), eye, corners);
+    vrmenupanel::Draw(g_list, corners, alpha, g_vrMenu.tab());
+}
+
 void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
@@ -2059,6 +2240,25 @@ void PollActions(XrTime time) {
     pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
     pad.leftShoulder = FloatState(g_gripAction, g_handPaths[0]) > 0.5f;
     pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
+    // The VR menu first (docs/VR-MENU.md): a clap being made, or the menu open, keeps the
+    // grips and triggers (and the B that closed it) from everything below and from the game.
+    vrmenu::Output menu;
+    {
+        const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
+                               FloatState(g_gripAction, g_handPaths[1])};
+        const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
+        menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x);
+        if (menu.blockHands || menu.blockPad) {
+            pad.leftShoulder = pad.rightShoulder = false;
+            pad.leftTrigger = pad.rightTrigger = 0.0f;
+        }
+        if (menu.blockB || menu.blockPad) {
+            pad.b = false;
+        }
+        if (menu.blockPad) {
+            pad.a = pad.x = pad.y = pad.leftThumb = false;
+        }
+    }
     TakeReins(&pad);  // reins.txt: a grip that holds the reins reaches nothing else (Reins.h)
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
@@ -2081,8 +2281,12 @@ void PollActions(XrTime time) {
     const bool rests = LeftThumbRests(pad.leftThumb);
     g_stickTouchTick.store(pad.leftThumb || rests ? GetTickCount64() : 0,
                            std::memory_order_relaxed);
-    const XrVector2f left = VectorState(g_stickAction, g_handPaths[0]);
-    const XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
+    XrVector2f left = VectorState(g_stickAction, g_handPaths[0]);
+    XrVector2f right = VectorState(g_stickAction, g_handPaths[1]);
+    if (menu.blockPad) {  // the right stick turns the menu's tabs; Jin stands
+        left = XrVector2f{0.0f, 0.0f};
+        right = XrVector2f{0.0f, 0.0f};
+    }
     pad.leftStickX = left.x;
     pad.leftStickY = left.y;
     roommove::SetStick(std::sqrt(left.x * left.x + left.y * left.y));
@@ -2293,6 +2497,11 @@ void PollActions(XrTime time) {
     PlayHorseCall(&pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
     BuzzHands();  // after the sword's pulses, which keep it waiting
+    if (menu.blockPad) {  // the VR menu is open: a neutral pad, but the menu button
+        const bool start = pad.start;
+        pad = input::GamepadState{};
+        pad.start = start;
+    }
     input::Update(pad);
 
     static uint64_t lastPoseLog = 0;
@@ -3013,6 +3222,15 @@ void MakePipelines() {
     }
     if (g_maker.gameShownAt == 0 && g_frames[1].slot >= 0) {
         g_maker.gameShownAt = now;
+    }
+    // The VR menu's panel, the first time the menu opens (not at the start: a player who never
+    // claps never has its shaders compiled); no_vr_menu_pipeline.txt leaves it out.
+    if (g_vrMenuWanted && !g_vrMenuTried && !g_maker.named) {
+        g_vrMenuTried = true;
+        if (crash::PipelineAllowed("vr_menu")) {
+            MakeNamed("vr_menu", MakeVrMenuPanel);
+        }
+        return;
     }
     if (g_maker.nextOverlay >= kOverlayCount) {
         // The comfort vignette, after all of the others, 3 s after the last one (or at once
@@ -4244,6 +4462,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                    VignetteShape());
                 }
                 DrawCalibrationPrompt(overlayView);
+                DrawVrMenu(overlayView);  // the VR menu, over all of it (docs/VR-MENU.md)
             }
             DrawSkipRing(views, eye, stereo, shown.vr);
         } else {

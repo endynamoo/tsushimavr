@@ -114,6 +114,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
+| Motion guide | Prayer clap at your chest: both grips and both triggers, hands together, no sword in hand, held 0.3 s (`docs/VR-MENU.md`) | None | Both, Trigger | `no_vr_menu.txt` | On | New |
 | Pause, map | Left menu button | Start | Left, Menu | - | On | Tested |
 | Choose | A button | A | Right, A | - | On | Tested |
 | Back | B button | B | Right, B | - | On | Tested |

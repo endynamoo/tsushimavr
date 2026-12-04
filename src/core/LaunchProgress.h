@@ -165,6 +165,9 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"vignette", L"no_vignette_pipeline.txt"},    // the comfort vignette (comfort_vignette.txt)
     // the cutscene skip's ring (game/CutsceneSkip.h); without it, holding A still skips
     {"skip_ring", L"no_skip_ring_pipeline.txt"},
+    // the VR menu's panel (game/VrMenu.h), made when the menu first opens; without it, the
+    // prayer clap still opens and closes the menu (buzzes), nothing is shown
+    {"vr_menu", L"no_vr_menu_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings
