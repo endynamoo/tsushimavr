@@ -12,20 +12,24 @@
 | 6 | Controller overlay shows in the recording | yes | yes, in a recorded frame | **verified** (new layout not checked, you skipped it) |
 | 7 | Tanto draw (reverse grip, palm UP at it) | yes, "very good" (hand a bit far from the guard) | — | **verified**; physics, blocks, closer grip being built |
 | 8 | Crouch button view (eye anchor) | stays up, should follow | — | next restart: follows Jin down in ~0.25 s, auto-centre stays on; `camera_legacy.txt` = old camera |
-| 9 | Mushin (left stick click) | — | not run yet | next restart |
+| 9 | Mushin (left stick click) | didn't trigger (that build used a stick push) | BEGINS by L3 in bout 156, but 0 enemies seen | partly: slow-mo works; enemy finding being built |
 | 10 | Mushin parry sound | — | not run yet | next restart |
-| 11 | Standoff dash chain (up to 5) | — | not run yet | next restart |
+| 11 | Standoff dash chain (up to 5) | — | not run: the game refused the standoff (2 archers + a brute) | ghost standoff being built |
 | 12 | HUD area crossing (no flicker, aligned) | — | not run yet | next restart |
-| 13 | Cutscene skip (hold A, 16x) | "2x" at 6x | ran at 6x (bout 146) | retest at 16x |
+| 13 | Cutscene skip: hold A, the screen goes black at 50x to the next scene; B or the menu button stops it | "too slow", ring stuck on pause | ran at 6x (bout 146) | next restart: blink + cancel. A true skip is still research |
 | 14 | Guard: only the blade blocks | — | no blocks logged yet | needs a sword fight |
 | 15 | Tanto assassination | — | — | after #7 |
 | 16 | Intro fight: more Mongols, allies fall | — | — | needs a new game |
 | 17 | Horse: Y or A gets you on | — | — | open |
 | 18 | Reins probe (ride, off, on, off) | — | — | open |
 | 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
+| 21 | Glints and red-attack sound gone in VR | glints gone (you) | — | sound mute being built |
 | 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
 ## Being built
+- Ghost standoff: when the game refuses, the mod runs its own (slow-mo, dash through up to 5, archers too); the mod sees unaware enemies.
+- Glints kept out of VR on purpose; the red-attack warning sound muted.
+- True cutscene skip: record the game's own skip once, then call it (waiting for a free agent).
 - Tanto parity: collisions (body, trees, world), weight, blocking in reverse grip, the hand closer to the guard, reduced damage.
 - VR menu: point with the index finger, trigger clicks, a Close button.
 
