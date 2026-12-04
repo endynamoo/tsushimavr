@@ -641,6 +641,52 @@ inline const wchar_t* TabHint(Tab tab) {
     }
 }
 
+// The side bar's pages. The numbers are TsushimaVR.exe --page N's, and stay as they were
+// (System and Debug came after). Players (no launcher_dev.txt) never see Mod settings or Debug.
+enum class Page { Play, Graphics, Mod, Help, System, Debug, Count };
+
+inline const wchar_t* PageName(Page page) {
+    switch (page) {
+        case Page::Play: return L"Play";
+        case Page::Graphics: return L"Graphics";
+        case Page::Mod: return L"Mod settings";
+        case Page::Help: return L"Help and logs";
+        case Page::System: return L"System";
+        case Page::Debug: return L"Debug";
+        default: return L"";
+    }
+}
+
+inline bool PageShown(Page page, bool dev) {
+    if (page == Page::Count) return false;
+    return dev || (page != Page::Mod && page != Page::Debug);
+}
+
+// The page to open for --page N: Play if N is not a page, or not one this launcher shows.
+inline Page OpenPage(int asked, bool dev) {
+    if (asked < 0 || asked >= static_cast<int>(Page::Count)) return Page::Play;
+    const Page page = static_cast<Page>(asked);
+    return PageShown(page, dev) ? page : Page::Play;
+}
+
+// The Debug page's preset that the switches match (`on(file)`: whether its box is ticked),
+// or -1 when they match none.
+template <typename IsOn>
+int MatchDebugPreset(IsOn on) {
+    const auto& presets = DebugPresets();
+    for (size_t p = 0; p < presets.size(); ++p) {
+        bool same = true;
+        for (const DebugSwitch& d : DebugSwitches()) {
+            if (static_cast<bool>(on(d.file)) != PresetHas(presets[p], d.file)) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return static_cast<int>(p);
+    }
+    return -1;
+}
+
 // --- Presets: the cards on the Play page ------------------------------------------------
 
 enum class Preset { Recommended, Performance, Quality, Custom, Flat, Count };
@@ -860,13 +906,23 @@ inline const wchar_t* LevelMark(Level level) {
     }
 }
 
+// One line of the System page, and of the report: what (empty for a "before Play" item),
+// what was found, and how it looks.
+struct InfoLine {
+    Level level = Level::Ok;
+    std::wstring what;
+    std::wstring text;
+};
+
 struct ReportInput {
     std::wstring release;  // the commit, or empty
     std::vector<StatusCheck> checks;
     bool flat = false;
     std::wstring runtime;  // the chosen one, or empty for Windows'
     Profile vr;
-    std::vector<std::wstring> files;  // the setting files in the game folder
+    std::vector<InfoLine> beforePlay;  // the System page's "Before Play" (Preflight.h)
+    std::vector<InfoLine> system;      // this PC, other programs, the last start
+    std::vector<std::wstring> files;   // the setting files in the game folder
     std::wstring logTail;
 };
 
@@ -880,6 +936,14 @@ inline std::wstring Report(const ReportInput& in) {
          ProfileText(in.vr) + L")\r\n\r\nchecks:\r\n";
     for (const StatusCheck& c : in.checks) {
         r += std::wstring(L"  ") + LevelMark(c.level) + L"  " + c.what + L": " + c.detail + L"\r\n";
+    }
+    if (!in.beforePlay.empty()) r += L"\r\nbefore play:\r\n";
+    for (const InfoLine& line : in.beforePlay) {
+        r += std::wstring(L"  ") + LevelMark(line.level) + L"  " + line.text + L"\r\n";
+    }
+    if (!in.system.empty()) r += L"\r\nsystem:\r\n";
+    for (const InfoLine& line : in.system) {
+        r += L"  " + line.what + L": " + line.text + L"\r\n";
     }
     r += L"\r\nsetting files:";
     for (const std::wstring& f : in.files) r += L" " + f;

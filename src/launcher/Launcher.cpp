@@ -84,9 +84,12 @@ enum : int {
     kIdFrameGen,
     kIdLens,
     kIdRestore,
-    kIdNavBase = 300,   // the side bar's pages
-    kIdCardBase = 320,  // the preset cards
-    kIdFixBase = 340,   // a status row's "fix it" button
+    kIdGetViGEmBus,
+    kIdOpenXrHelp,
+    kIdNavBase = 300,     // the side bar's pages
+    kIdCardBase = 320,    // the preset cards
+    kIdFixBase = 340,     // a status row's "fix it" button
+    kIdPresetBase = 360,  // the Debug page's presets
     kIdSettingBase = 1000,  // a setting's check box; its number boxes are +1 and +2
 };
 
@@ -506,9 +509,9 @@ bool SaveState(const State& s) {
 // `error` set, if nothing could be written.
 System g_system;  // this PC: its GPUs, clashing programs, other D3D hooks in the game folder
 
-// launcher_dev.txt next to the launcher: the Mod settings page is shown. Without it
-// (players), it is not (the owner, 2026-12-03: "I don't want users to access mod settings
-// right now; give them the vision").
+// launcher_dev.txt next to the launcher: the Mod settings and Debug pages are shown. Without
+// it (players), they are not (the owner, 2026-12-03: "I don't want users to access mod
+// settings right now; give them the vision"). LauncherCore.h PageShown.
 bool DevLauncher() {
     return Exists(ExeDir() + L"launcher_dev.txt");
 }
@@ -590,10 +593,15 @@ constexpr COLORREF kProblem = RGB(0xE4, 0x72, 0x62);
 
 // The window, in pixels at 100%.
 constexpr int kWidth = 960, kHeight = 640, kSideWidth = 184, kBarHeight = 56;
-constexpr int kPageCount = 4;  // Play, Graphics, Mod settings, Help
-constexpr int kModPage = 2;
-constexpr int kHelpPage = 3;
+constexpr int kPageCount = static_cast<int>(Page::Count);
+constexpr int kPlayPage = static_cast<int>(Page::Play);
+constexpr int kGraphicsPage = static_cast<int>(Page::Graphics);
+constexpr int kModPage = static_cast<int>(Page::Mod);
+constexpr int kHelpPage = static_cast<int>(Page::Help);
+constexpr int kSystemPage = static_cast<int>(Page::System);
+constexpr int kDebugPage = static_cast<int>(Page::Debug);
 constexpr int kStatusRows = 8;
+constexpr int kBeforeRows = 6;  // the System page's "Before Play" card
 
 struct Row {
     size_t setting = 0;
@@ -612,6 +620,7 @@ HFONT g_font = nullptr, g_bold = nullptr, g_title = nullptr, g_small = nullptr;
 HBRUSH g_inkBrush = nullptr, g_sideBrush = nullptr, g_fieldBrush = nullptr;
 int g_dpi = 96;
 int g_page = 0;
+bool g_dev = false;  // launcher_dev.txt: Mod settings and Debug are shown
 State g_state;
 Runtimes g_runtimes;
 Build g_build = Build::Checking;
@@ -792,8 +801,11 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
     return CDRF_SKIPDEFAULT;
 }
 
-// The colors of statics and edit boxes, for a page or for the window's own bars.
-LRESULT ControlColor(UINT message, HDC dc, HWND control, bool side) {
+// What a control sits on: a page, the window's own bars, or a card (the System page).
+enum class Surface { Page, Side, Card };
+
+// The colors of statics and edit boxes, for what they sit on.
+LRESULT ControlColor(UINT message, HDC dc, HWND control, Surface surface) {
     if (message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || control == g_report) {
         SetTextColor(dc, color::kPaper);
         SetBkColor(dc, color::kField);
@@ -802,8 +814,36 @@ LRESULT ControlColor(UINT message, HDC dc, HWND control, bool side) {
     const auto found = g_textColors.find(control);
     SetTextColor(dc, !IsWindowEnabled(control) ? color::kDim
                      : found != g_textColors.end() ? found->second : color::kPaper);
-    SetBkColor(dc, side ? color::kSide : color::kInk);
-    return reinterpret_cast<LRESULT>(side ? g_sideBrush : g_inkBrush);
+    switch (surface) {
+        case Surface::Side:
+            SetBkColor(dc, color::kSide);
+            return reinterpret_cast<LRESULT>(g_sideBrush);
+        case Surface::Card:
+            SetBkColor(dc, color::kField);
+            return reinterpret_cast<LRESULT>(g_fieldBrush);
+        default:
+            SetBkColor(dc, color::kInk);
+            return reinterpret_cast<LRESULT>(g_inkBrush);
+    }
+}
+
+// A card: a rounded box in the field color, with its own lines on it (the System page).
+LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    switch (message) {
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), Surface::Card);
+        case WM_ERASEBKGND: {
+            HDC dc = reinterpret_cast<HDC>(w);
+            RECT rect;
+            GetClientRect(window, &rect);
+            Fill(dc, rect, color::kInk);
+            Box(dc, rect, color::kField, color::kLine, 1, 8);
+            return 1;
+        }
+        default:
+            return DefWindowProcW(window, message, w, l);
+    }
 }
 
 LRESULT CALLBACK PageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -819,7 +859,7 @@ LRESULT CALLBACK PageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_CTLCOLORBTN:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
-            return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), false);
+            return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), Surface::Page);
         case WM_ERASEBKGND: {
             RECT rect;
             GetClientRect(window, &rect);
@@ -897,44 +937,72 @@ DWORD WINAPI HashThread(LPVOID) {
     return 0;
 }
 
+void ShowSystem();  // the System page, below
+
 void CheckGame() {
     g_build = Build::Checking;
     if (!g_state.game.empty()) {
         if (HANDLE thread = CreateThread(nullptr, 0, HashThread, nullptr, 0, nullptr)) CloseHandle(thread);
     }
     SetWindowTextW(g_gamePath, g_state.game.empty() ? L"(not found)" : g_state.game.c_str());
+    g_system.proxies = FindProxies(g_state.game);  // this game folder's
     ShowStatus();
+    ShowSystem();
 }
 
-// --- The Mod settings page ---------------------------------------------------------------
+// --- The Mod settings and Debug pages ----------------------------------------------------
 //
-// One page with every setting, in groups (Sword, Combat, ...). The rows are in a content
-// window that moves inside a view with a scroll bar.
+// Mod settings: one page with every setting, in groups (Sword, Combat, ...). Debug: the
+// diagnostics, in groups, with presets above them. On both, the rows are in a content window
+// that moves inside a view with a scroll bar.
 
-HWND g_modView = nullptr, g_modContent = nullptr;
-std::vector<HWND> g_groupTitles, g_groupHints;  // one of each per Tab
-int g_modScroll = 0;                             // pixels
-int g_modHeight = 0;                             // the content's, in pixels
+struct Scroller {
+    HWND view = nullptr, content = nullptr;
+    int scroll = 0;  // pixels
+    int height = 0;  // the content's, in pixels
+};
+Scroller g_mod, g_debug;
+std::vector<HWND> g_groupTitles, g_groupHints;  // one of each per Tab (none for Debug)
 
-void ScrollMod(int to) {
+Scroller* ScrollerOf(HWND window) {
+    for (Scroller* s : {&g_mod, &g_debug}) {
+        if (s->view && (s->view == window || s->content == window)) return s;
+    }
+    return nullptr;
+}
+
+void ScrollTo(Scroller& s, int to) {
     RECT view;
-    GetClientRect(g_modView, &view);
-    const int most = std::max(0, g_modHeight - static_cast<int>(view.bottom));
-    g_modScroll = std::clamp(to, 0, most);
+    GetClientRect(s.view, &view);
+    const int most = std::max(0, s.height - static_cast<int>(view.bottom));
+    s.scroll = std::clamp(to, 0, most);
     SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
     info.nMin = 0;
-    info.nMax = std::max(0, g_modHeight - 1);
+    info.nMax = std::max(0, s.height - 1);
     info.nPage = static_cast<UINT>(view.bottom);
-    info.nPos = g_modScroll;
-    SetScrollInfo(g_modView, SB_VERT, &info, TRUE);
-    SetWindowPos(g_modContent, nullptr, 0, -g_modScroll, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    info.nPos = s.scroll;
+    SetScrollInfo(s.view, SB_VERT, &info, TRUE);
+    SetWindowPos(s.content, nullptr, 0, -s.scroll, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+}
+
+// The content's height, once its rows are placed.
+void SetContentHeight(Scroller& s, int height) {
+    s.height = height;
+    RECT view;
+    GetClientRect(s.view, &view);
+    SetWindowPos(s.content, nullptr, 0, 0, view.right, s.height, SWP_NOMOVE | SWP_NOZORDER);
+    ScrollTo(s, s.scroll);
 }
 
 // Puts the groups and rows one under the other, without the advanced ones unless asked.
+// The Debug tab's rows are on the Debug page.
 void LayoutRows() {
     int at = 8;
+    bool first = true;
     for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
-        at += t ? 20 : 0;
+        if (static_cast<Tab>(t) == Tab::Debug) continue;
+        at += first ? 0 : 20;
+        first = false;
         SetWindowPos(g_groupTitles[static_cast<size_t>(t)], nullptr, S(24), S(at), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         SetWindowPos(g_groupHints[static_cast<size_t>(t)], nullptr, S(24), S(at + 26), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         at += 56;
@@ -955,19 +1023,17 @@ void LayoutRows() {
             if (show) at += 32;
         }
     }
-    g_modHeight = S(at + 16);
-    RECT view;
-    GetClientRect(g_modView, &view);
-    SetWindowPos(g_modContent, nullptr, 0, 0, view.right, g_modHeight, SWP_NOMOVE | SWP_NOZORDER);
-    ScrollMod(g_modScroll);
+    SetContentHeight(g_mod, S(at + 16));
 }
 
 LRESULT CALLBACK ViewProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    Scroller* s = ScrollerOf(window);
     switch (message) {
         case WM_VSCROLL: {
+            if (!s) return 0;
             SCROLLINFO info{sizeof(info), SIF_ALL};
             GetScrollInfo(window, SB_VERT, &info);
-            int to = g_modScroll;
+            int to = s->scroll;
             switch (LOWORD(w)) {
                 case SB_LINEUP: to -= S(32); break;
                 case SB_LINEDOWN: to += S(32); break;
@@ -976,14 +1042,14 @@ LRESULT CALLBACK ViewProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case SB_THUMBTRACK:
                 case SB_THUMBPOSITION: to = info.nTrackPos; break;
                 case SB_TOP: to = 0; break;
-                case SB_BOTTOM: to = g_modHeight; break;
+                case SB_BOTTOM: to = s->height; break;
                 default: break;
             }
-            ScrollMod(to);
+            ScrollTo(*s, to);
             return 0;
         }
         case WM_MOUSEWHEEL:
-            ScrollMod(g_modScroll - GET_WHEEL_DELTA_WPARAM(w) * S(96) / WHEEL_DELTA);
+            if (s) ScrollTo(*s, s->scroll - GET_WHEEL_DELTA_WPARAM(w) * S(96) / WHEEL_DELTA);
             return 0;
         case WM_ERASEBKGND: {
             RECT rect;
@@ -998,13 +1064,14 @@ LRESULT CALLBACK ViewProc(HWND window, UINT message, WPARAM w, LPARAM l) {
 
 // Keeps the row that the keyboard moves to in view.
 void ShowFocused(HWND control) {
-    if (!g_modContent || GetParent(control) != g_modContent) return;
+    Scroller* s = ScrollerOf(GetParent(control));
+    if (!s || GetParent(control) != s->content) return;
     RECT rect, view;
     GetWindowRect(control, &rect);
-    MapWindowPoints(nullptr, g_modContent, reinterpret_cast<POINT*>(&rect), 2);
-    GetClientRect(g_modView, &view);
-    if (rect.top < g_modScroll) ScrollMod(rect.top - S(64));
-    else if (rect.bottom > g_modScroll + view.bottom) ScrollMod(rect.bottom - view.bottom + S(16));
+    MapWindowPoints(nullptr, s->content, reinterpret_cast<POINT*>(&rect), 2);
+    GetClientRect(s->view, &view);
+    if (rect.top < s->scroll) ScrollTo(*s, rect.top - S(64));
+    else if (rect.bottom > s->scroll + view.bottom) ScrollTo(*s, rect.bottom - view.bottom + S(16));
 }
 
 void ShowValue(const Row& row, const Value& v) {
@@ -1021,6 +1088,8 @@ void ShowValue(const Row& row, const Value& v) {
     }
 }
 
+void ShowDebugNote();
+
 // What the files say. Before the launcher has ever saved in this folder (no
 // tsushimavr_launcher.ini), the defaults, so that every player starts the same.
 void LoadSettings() {
@@ -1030,6 +1099,20 @@ void LoadSettings() {
         const std::wstring path = g_state.game + s.file;
         ShowValue(row, fresh ? Default(s) : FromFile(s, Exists(path), ReadText(path)));
     }
+    ShowDebugNote();
+}
+
+// A view with a scroll bar from `top` to the page's bottom, and the content in it.
+void MakeScroller(HWND page, int top, Scroller* s) {
+    RECT area;
+    GetClientRect(page, &area);
+    s->view = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvView", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
+                              0, S(top), area.right, area.bottom - S(top), page, nullptr, g_instance, nullptr);
+    SetWindowTheme(s->view, L"DarkMode_Explorer", nullptr);
+    RECT view;
+    GetClientRect(s->view, &view);
+    s->content = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvPage", L"", WS_CHILD | WS_VISIBLE, 0, 0, view.right,
+                                 S(2000), s->view, nullptr, g_instance, nullptr);
 }
 
 void BuildModPage(HWND page) {
@@ -1037,23 +1120,18 @@ void BuildModPage(HWND page) {
     Text(page,
          L"Default is how the mod was tested for this release. Change what you like; Default puts it back.",
          24, 50, 728, 20, nullptr, color::kDim);
-    RECT area;
-    GetClientRect(page, &area);
-    g_modView = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvView", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
-                                0, S(80), area.right, area.bottom - S(80), page, nullptr, g_instance, nullptr);
-    SetWindowTheme(g_modView, L"DarkMode_Explorer", nullptr);
-    RECT view;
-    GetClientRect(g_modView, &view);
-    g_modContent = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvPage", L"", WS_CHILD | WS_VISIBLE, 0, 0, view.right,
-                                   S(2000), g_modView, nullptr, g_instance, nullptr);
-    HWND content = g_modContent;
+    MakeScroller(page, 80, &g_mod);
+    HWND content = g_mod.content;
     for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
-        g_groupTitles.push_back(Text(content, TabName(static_cast<Tab>(t)), 24, 0, 600, 24, g_bold));
-        g_groupHints.push_back(Text(content, TabHint(static_cast<Tab>(t)), 24, 0, 700, 20, nullptr, color::kDim));
+        const bool debug = static_cast<Tab>(t) == Tab::Debug;
+        g_groupTitles.push_back(debug ? nullptr : Text(content, TabName(static_cast<Tab>(t)), 24, 0, 600, 24, g_bold));
+        g_groupHints.push_back(debug ? nullptr
+                                     : Text(content, TabHint(static_cast<Tab>(t)), 24, 0, 700, 20, nullptr, color::kDim));
     }
     const auto& all = Settings();
     for (size_t i = 0; i < all.size(); ++i) {
         const Setting& s = all[i];
+        if (s.tab == Tab::Debug) continue;  // the Debug page's
         Row row;
         row.setting = i;
         const int id = kIdSettingBase + static_cast<int>(i) * 4;
@@ -1074,6 +1152,84 @@ void BuildModPage(HWND page) {
         }
         g_rows.push_back(row);
     }
+}
+
+// The Debug page (launcher_dev.txt only): the diagnostics by group, each a check box with
+// what it logs beside it, and presets above them that set the whole list (LauncherCore.h
+// DebugSwitches, DebugPresets). Save or Play writes the files, as on Mod settings.
+HWND g_debugNote = nullptr;
+
+bool DebugOn(const wchar_t* file) {
+    for (const Row& row : g_rows) {
+        const Setting& s = Settings()[row.setting];
+        if (s.tab == Tab::Debug && std::wcscmp(s.file, file) == 0) return Checked(row.check);
+    }
+    return false;
+}
+
+// Which preset the boxes match, under the presets.
+void ShowDebugNote() {
+    if (!g_debugNote) return;
+    const int preset = MatchDebugPreset(DebugOn);
+    int on = 0;
+    for (const DebugSwitch& d : DebugSwitches()) on += DebugOn(d.file) ? 1 : 0;
+    std::wstring text;
+    if (preset >= 0) {
+        const DebugPreset& p = DebugPresets()[static_cast<size_t>(preset)];
+        text = std::wstring(p.name) + L": " + p.what + L".";
+    } else {
+        text = std::to_wstring(on) + (on == 1 ? L" diagnostic" : L" diagnostics") + L" on, as ticked below.";
+    }
+    SetText(g_debugNote, text + L" Save or Play writes the files.", color::kDim);
+}
+
+// A preset's files on, every other debug file off (written at Save or Play).
+void ApplyDebugPreset(size_t index) {
+    const DebugPreset& preset = DebugPresets()[index];
+    for (const Row& row : g_rows) {
+        const Setting& s = Settings()[row.setting];
+        if (s.tab != Tab::Debug) continue;
+        Value v = Default(s);
+        v.on = PresetHas(preset, s.file);
+        ShowValue(row, v);
+    }
+    ShowDebugNote();
+}
+
+void BuildDebugPage(HWND page) {
+    Text(page, L"Debug", 24, 18, 600, 28, g_title);
+    Text(page,
+         L"Diagnostics for a bug hunt. Each only writes a log, to tsushimavr.log or a file beside it; none is "
+         L"in the tested settings. docs/DEBUG-TOOLS.md says what to record and which script reads it.",
+         24, 50, 728, 40, nullptr, color::kDim);
+    const auto& presets = DebugPresets();
+    for (size_t i = 0; i < presets.size(); ++i) {
+        Button(page, presets[i].name, 24 + static_cast<int>(i) * 124, 96, 116, 28,
+               kIdPresetBase + static_cast<int>(i));
+    }
+    g_debugNote = Text(page, L"", 24, 132, 728, 20, nullptr, color::kDim);
+    MakeScroller(page, 160, &g_debug);
+    HWND content = g_debug.content;
+    const auto& all = Settings();
+    int at = 4;
+    for (int g = 0; g < static_cast<int>(DebugGroup::Count); ++g) {
+        at += g ? 14 : 0;
+        Text(content, DebugGroupName(static_cast<DebugGroup>(g)), 24, at, 600, 24, g_bold);
+        at += 30;
+        for (size_t i = 0; i < all.size(); ++i) {
+            const Setting& s = all[i];
+            const DebugSwitch* d = s.tab == Tab::Debug ? FindDebug(s.file) : nullptr;
+            if (!d || static_cast<int>(d->group) != g) continue;
+            Row row;
+            row.setting = i;
+            row.check = Make(content, L"BUTTON", s.file, BS_AUTOCHECKBOX | BS_NOTIFY | WS_TABSTOP, 40, at, 230, 24,
+                             kIdSettingBase + static_cast<int>(i) * 4);
+            row.label = Text(content, d->what, 280, at + 3, 460, 36, g_small, color::kDim);
+            g_rows.push_back(row);
+            at += 38;
+        }
+    }
+    SetContentHeight(g_debug, S(at + 8));
 }
 
 // Reads every row. False, with the problems listed, if a number is not right.
@@ -1269,6 +1425,215 @@ void BuildGraphicsPage(HWND page) {
     Button(page, L"Put back the graphics I had before", 24, y + 50, 280, 28, kIdRestore);
 }
 
+// --- System page ---------------------------------------------------------------------------
+//
+// This PC (graphics cards, Windows, the headset's runtime), what the mod needs before Play
+// (Preflight.h), and what else runs or hooks the game, with the last start. Players see it.
+// The same lines go in the report (MakeReport), so that there is one report.
+
+std::wstring BuildText() {
+    const std::wstring label = Wide(modswitch::kPinnedLabel);
+    switch (g_build) {
+        case Build::Supported: return L"Supported (" + label + L")";
+        case Build::Other: return L"not " + label + L", the one the mod supports: the mod stays off";
+        case Build::Unreadable: return L"could not be read";
+        default: return L"checking...";
+    }
+}
+
+// The runtime picked under Headset software, or empty for Windows' active one.
+std::wstring ChosenRuntime() {
+    const int headset = g_headset ? Picked(g_headset) : 0;
+    return headset > 0 && headset <= static_cast<int>(g_runtimes.paths.size())
+               ? g_runtimes.paths[static_cast<size_t>(headset) - 1]
+               : std::wstring{};
+}
+
+std::vector<preflight::Item> Preflight() {
+    preflight::Input in;
+    const std::wstring& game = g_state.game;
+    in.flat = g_preset == Preset::Flat;
+    in.gameFound = !game.empty();
+    in.buildText = BuildText();
+    in.buildSupported = g_build == Build::Supported;
+    in.modInstalled = in.gameFound && Exists(game + L"tsushimavr.asi");
+    in.loader = in.gameFound ? AsiLoader(game) : std::wstring{};
+    in.vigemInstalled = ServiceInstalled(L"ViGEmBus");
+    in.vigemRunning = ServiceRunning(L"ViGEmBus");
+    const std::wstring chosen = ChosenRuntime();
+    const std::wstring json = chosen.empty() ? g_runtimes.active : chosen;
+    if (!json.empty()) {
+        in.runtimeName = RuntimeName(json);
+        in.runtimeJson = Exists(json);
+        const std::wstring library = preflight::LibraryFile(json, preflight::LibraryPath(Wide(ReadText(json))));
+        in.runtimeLibrary = !library.empty() && Exists(library);
+    }
+    in.folderWritable = in.gameFound && FolderWritable(game);
+    in.proxies = g_system.proxies;
+    return preflight::Check(in);
+}
+
+Level LevelOf(preflight::Level level) {
+    switch (level) {
+        case preflight::Level::Ok: return Level::Ok;
+        case preflight::Level::Warn: return Level::Note;
+        default: return Level::Problem;
+    }
+}
+
+std::vector<InfoLine> BeforePlay(const std::vector<preflight::Item>& items) {
+    std::vector<InfoLine> lines;
+    for (const preflight::Item& item : items) lines.push_back({LevelOf(item.level), L"", item.text});
+    return lines;
+}
+
+// "120 KB, 2026-12-03 21:04", or "none".
+std::wstring FileLine(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return L"none";
+    FILETIME local{};
+    SYSTEMTIME time{};
+    FileTimeToLocalFileTime(&data.ftLastWriteTime, &local);
+    FileTimeToSystemTime(&local, &time);
+    wchar_t text[96];
+    std::swprintf(text, 96, L"%llu KB, %04u-%02u-%02u %02u:%02u",
+                  ((static_cast<unsigned long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow) / 1024,
+                  time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute);
+    return text;
+}
+
+// The "This PC" card.
+std::vector<InfoLine> PcLines() {
+    std::vector<InfoLine> lines;
+    const bool gpu = g_system.main >= 0;
+    lines.push_back({gpu ? Level::Ok : Level::Note, L"Graphics card",
+                     gpu ? sysinfo::GpuLine(g_system.gpus[static_cast<size_t>(g_system.main)]) : L"not found"});
+    std::wstring others;
+    for (size_t i = 0; i < g_system.gpus.size(); ++i) {
+        if (static_cast<int>(i) != g_system.main) {
+            others += (others.empty() ? L"" : L"; ") + sysinfo::GpuLine(g_system.gpus[i]);
+        }
+    }
+    lines.push_back({Level::Ok, L"Other cards", others.empty() ? std::wstring(L"none") : others});
+    lines.push_back({Level::Ok, L"Windows", g_system.windows});
+    const std::wstring& active = g_runtimes.active;
+    const std::wstring chosen = ChosenRuntime();
+    std::wstring runtime = active.empty() ? std::wstring(L"none set as Windows' active one")
+                                          : RuntimeName(active) + L" (Windows' active one)";
+    if (!chosen.empty() && _wcsicmp(chosen.c_str(), active.c_str()) != 0) {
+        runtime += L"; the mod uses " + RuntimeName(chosen);
+    }
+    lines.push_back({active.empty() && chosen.empty() ? Level::Problem : Level::Ok, L"OpenXR runtime", runtime});
+    return lines;
+}
+
+// The "Other programs and the last start" card.
+std::vector<InfoLine> HistoryLines() {
+    std::vector<InfoLine> lines;
+    std::wstring clashes;
+    bool maybe = false;
+    for (const sysinfo::Found& f : g_system.clashes) {
+        clashes += (clashes.empty() ? L"" : L", ") + f.name +
+                   (f.clash == sysinfo::Clash::Close ? L" (close it)" : L" (draws over games)");
+        maybe = maybe || f.clash == sysinfo::Clash::Maybe;
+    }
+    lines.push_back({sysinfo::MustClose(g_system.clashes) ? Level::Problem : maybe ? Level::Note : Level::Ok,
+                     L"Programs", clashes.empty() ? std::wstring(L"none running that clash with the mod") : clashes});
+    std::wstring proxies;
+    for (const std::wstring& p : g_system.proxies) proxies += (proxies.empty() ? L"" : L", ") + p;
+    lines.push_back({proxies.empty() ? Level::Ok : Level::Note, L"Other hooks",
+                     proxies.empty() ? std::wstring(L"none in the game folder") : proxies});
+    bool found = false;
+    const progress::Progress last = LastStart(g_state.game, &found);
+    if (found) {
+        std::wstring text = Wide(last.started) + L", reached \"" + Wide(progress::StageName(last.stage)) + L"\"" +
+                            (last.exited ? L", closed normally" : L", did not close normally") +
+                            (last.safeMode ? L", in safe mode" : L"");
+        if (!last.crash.empty()) text += L". Crash: " + Wide(last.crash);
+        if (!last.pipeline.empty()) text += L". Making the pipeline: " + Wide(last.pipeline);
+        lines.push_back({last.exited && last.crash.empty() ? Level::Ok : Level::Note, L"Last start", text});
+    } else {
+        lines.push_back({Level::Ok, L"Last start", L"no record"});
+    }
+    if (!g_state.game.empty()) {
+        const std::wstring dump = g_state.game + progress::kCrashDumpFile;
+        lines.push_back({Exists(dump) ? Level::Note : Level::Ok, L"Crash files",
+                         std::wstring(progress::kCrashDumpFile) + L": " + FileLine(dump) + L";  " + kLogFile + L": " +
+                             FileLine(g_state.game + kLogFile)});
+    }
+    return lines;
+}
+
+struct InfoRow {
+    HWND mark = nullptr, what = nullptr, text = nullptr;
+};
+std::vector<InfoRow> g_pcRows, g_beforeRows, g_historyRows;
+HWND g_getViGEmBus = nullptr;
+
+// A card with a title and `count` rows; `marks`: a mark before each row instead of a name.
+HWND Card(HWND page, const wchar_t* title, int x, int y, int w, int count, bool marks, std::vector<InfoRow>* rows) {
+    HWND card = CreateWindowExW(0, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, S(x), S(y), S(w),
+                                S(34 + count * 21 + 6), page, nullptr, g_instance, nullptr);
+    Text(card, title, 16, 9, w - 32, 22, g_bold);
+    for (int i = 0; i < count; ++i) {
+        const int top = 34 + i * 21;
+        InfoRow row;
+        row.mark = Text(card, L"", 16, top, 18, 20, g_bold);
+        if (!marks) row.what = Text(card, L"", 36, top, 118, 20, nullptr, color::kDim);
+        const int left = marks ? 36 : 156;
+        row.text = Make(card, L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, left, top, w - left - 14, 20, 0);
+        rows->push_back(row);
+    }
+    return card;
+}
+
+void ShowLines(std::vector<InfoRow>& rows, const std::vector<InfoLine>& lines) {
+    for (size_t i = 0; i < rows.size(); ++i) {
+        InfoRow& row = rows[i];
+        const bool shown = i < lines.size();
+        for (HWND control : {row.mark, row.what, row.text}) {
+            if (control) ShowWindow(control, shown ? SW_SHOW : SW_HIDE);
+        }
+        if (!shown) continue;
+        InfoLine line = lines[i];
+        // The last row says how many more there are (the report has them all).
+        if (i + 1 == rows.size() && lines.size() > rows.size()) {
+            line = {Level::Note, line.what,
+                    L"and " + std::to_wstring(lines.size() - rows.size() + 1) + L" more: Copy report lists them all"};
+        }
+        SetText(row.mark, Mark(line.level), LevelColor(line.level));
+        if (row.what) SetText(row.what, line.what, color::kDim);
+        SetText(row.text, line.text, line.level == Level::Problem ? color::kProblem : color::kPaper);
+    }
+}
+
+void ShowSystem() {
+    if (g_pcRows.empty()) return;
+    const std::vector<preflight::Item> items = Preflight();
+    ShowLines(g_pcRows, PcLines());
+    ShowLines(g_beforeRows, BeforePlay(items));
+    ShowLines(g_historyRows, HistoryLines());
+    bool vigem = false;
+    for (const preflight::Item& item : items) {
+        vigem = vigem || (item.level == preflight::Level::Block && item.fix == preflight::Fix::GetViGEmBus);
+    }
+    EnableWindow(g_getViGEmBus, vigem);
+    InvalidateRect(g_getViGEmBus, nullptr, TRUE);
+}
+
+void BuildSystemPage(HWND page) {
+    Text(page, L"System", 24, 18, 400, 28, g_title);
+    Button(page, L"Check again", 640, 20, 112, 28, kIdRecheck);
+    Text(page, L"This PC, what the mod needs before Play, and what else runs. Copy report puts it all in the report.",
+         24, 50, 728, 20, nullptr, color::kDim);
+    Card(page, L"This PC", 24, 80, 728, 4, false, &g_pcRows);
+    Card(page, L"Before Play", 24, 212, 728, kBeforeRows, true, &g_beforeRows);
+    Card(page, L"Other programs and the last start", 24, 386, 728, 4, false, &g_historyRows);
+    Button(page, L"Copy report", 24, 522, 140, 28, kIdCopyReport);
+    g_getViGEmBus = Button(page, L"Get ViGEmBus...", 444, 522, 150, 28, kIdGetViGEmBus);
+    Button(page, L"Set up OpenXR...", 602, 522, 150, 28, kIdOpenXrHelp);
+}
+
 // --- Help page ---------------------------------------------------------------------------
 
 std::wstring ReleaseText() {
@@ -1306,9 +1671,15 @@ std::wstring MakeReport() {
     in.release = ReleaseText();
     in.checks = g_checks;
     in.flat = g_preset == Preset::Flat;
-    const int headset = Picked(g_headset);
-    in.runtime = headset > 0 ? g_runtimes.paths[static_cast<size_t>(headset) - 1] : L"";
+    in.runtime = ChosenRuntime();
     in.vr = g_state.vr;
+    // The System page's lines: one report for both pages.
+    in.beforePlay = BeforePlay(Preflight());
+    in.system = PcLines();
+    for (const InfoLine& line : HistoryLines()) in.system.push_back(line);
+    if (g_system.Nvidia()) {
+        in.system.push_back({Level::Ok, L"NVIDIA", L"the VR graphics turn off Reflex and frame generation (DLSS FG)"});
+    }
     if (!g_state.game.empty()) {
         for (const Setting& s : Settings()) {
             if (Exists(g_state.game + s.file)) in.files.push_back(s.file);
@@ -1335,7 +1706,7 @@ void BuildHelpPage(HWND page) {
     struct Line { const wchar_t* button; int id; const wchar_t* text; };
     const Line lines[] = {
         {L"Open the log", kIdOpenLog, L"tsushimavr.log in the game folder, from the last time the game ran."},
-        {L"Copy a report", kIdCopyReport, L"Copies the text below, to paste into a bug report."},
+        {L"Copy a report", kIdCopyReport, L"Copies the text below (with the System page), for a bug report."},
         {L"Open game folder", kIdOpenFolder, L"Where the mod, its settings and its older logs are."},
         {L"Install guide", kIdGuide, L"What the mod needs, and how to install it."},
     };
@@ -1465,9 +1836,13 @@ void Play() {
     DestroyWindow(g_window);
 }
 
-// Default: every mod setting as it was tested for the release. Graphics are not changed.
+// Default: every mod setting as it was tested for the release. Graphics are not changed,
+// nor the Debug page's switches (its own "All debug off" preset clears them).
 void ResetSettings() {
-    for (const Row& row : g_rows) ShowValue(row, Default(Settings()[row.setting]));
+    for (const Row& row : g_rows) {
+        const Setting& s = Settings()[row.setting];
+        if (s.tab != Tab::Debug) ShowValue(row, Default(s));
+    }
 }
 
 void Uninstall() {
@@ -1580,24 +1955,51 @@ void ChoosePreset(Preset preset) {
     ShowCards();
 }
 
+// One report, from Help and logs or System: the checks, the System page's lines, the setting
+// files and the end of the log, to the clipboard.
 void CopyReport() {
+    g_system = FindSystem(g_state.game);  // what runs now
+    ShowSystem();
     const std::wstring report = MakeReport();
     SetWindowTextW(g_report, report.c_str());
-    if (!OpenClipboard(g_window)) return;
-    EmptyClipboard();
-    const size_t bytes = (report.size() + 1) * sizeof(wchar_t);
-    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-        std::memcpy(GlobalLock(memory), report.c_str(), bytes);
-        GlobalUnlock(memory);
-        if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+    bool copied = false;
+    if (OpenClipboard(g_window)) {
+        EmptyClipboard();
+        const size_t bytes = (report.size() + 1) * sizeof(wchar_t);
+        if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+            if (void* to = GlobalLock(memory)) {
+                std::memcpy(to, report.c_str(), bytes);
+                GlobalUnlock(memory);
+                copied = SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
+            }
+            if (!copied) GlobalFree(memory);
+        }
+        CloseClipboard();
     }
-    CloseClipboard();
-    Message(L"The report is copied. Paste it into your bug report, with what you did and what went wrong.");
+    if (copied) {
+        Message(L"The report is copied. Paste it into your bug report, with what you did and what went wrong.");
+    } else {
+        Message(L"The clipboard could not be used. The report is on the Help and logs page: select it there and "
+                L"copy it with Ctrl+C.",
+                MB_ICONWARNING);
+    }
+}
+
+// No driver is installed without the player: the button opens ViGEmBus's release page.
+void GetViGEmBus() {
+    if (MessageBoxW(g_window,
+                    L"ViGEmBus lets the VR controllers press the game's buttons, as a game controller.\n\n"
+                    L"Its official release page opens in your browser. Download the .exe of the latest "
+                    L"release, run it, and accept its driver. Then press Check again.",
+                    L"TsushimaVR", MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) {
+        Open(preflight::kViGEmBusUrl);
+    }
 }
 
 void ShowPage(int index) {
     index = std::clamp(index, 0, kPageCount - 1);
-    if (g_page == 1 && index != 1) {
+    if (!PageShown(static_cast<Page>(index), g_dev)) index = kPlayPage;  // players: never Mod settings or Debug
+    if (g_page == kGraphicsPage && index != kGraphicsPage) {
         ReadProfile();
         if (g_preset != Preset::Flat) g_preset = MatchPreset(g_state.vr, false);
     }
@@ -1608,7 +2010,8 @@ void ShowPage(int index) {
     const bool settings = index == kModPage;
     for (HWND control : g_settingsBar) ShowWindow(control, settings ? SW_SHOW : SW_HIDE);
     for (HWND nav : g_nav) InvalidateRect(nav, nullptr, FALSE);
-    if (index == 0) ShowCards();
+    if (index == kPlayPage) ShowCards();
+    if (index == kSystemPage) ShowSystem();
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
 }
 
@@ -1620,13 +2023,20 @@ void BuildWindow(HWND window) {
     // The side bar: the name, the release, and the pages.
     Text(window, L"TsushimaVR", 22, 20, 150, 32, g_title);
     g_release = Text(window, L"", 22, 54, 150, 18, g_small, color::kDim);
-    const wchar_t* names[kPageCount] = {L"Play", L"Graphics", L"Mod settings", L"Help and logs"};
-    for (int i = 0; i < kPageCount; ++i) {
-        const int y = i < kHelpPage ? 92 + i * 36 : 432;
-        g_nav.push_back(Button(window, names[i], 0, y, kSideWidth, 36, kIdNavBase + i));
+    // In the order on the screen (and of the Tab key): the pages to play at the top, System
+    // and Help at the bottom. g_nav is by page number, as the ids are.
+    g_dev = DevLauncher();
+    g_nav.assign(kPageCount, nullptr);
+    const struct { Page page; int y; } places[] = {
+        {Page::Play, 92}, {Page::Graphics, 128}, {Page::Mod, 164}, {Page::Debug, 200},
+        {Page::System, 396}, {Page::Help, 432},
+    };
+    for (const auto& place : places) {
+        const size_t i = static_cast<size_t>(place.page);
+        g_nav[i] = Button(window, PageName(place.page), 0, place.y, kSideWidth, 36, kIdNavBase + static_cast<int>(i));
+        // Players do not see Mod settings or Debug yet (DevLauncher).
+        if (!PageShown(place.page, g_dev)) ShowWindow(g_nav[i], SW_HIDE);
     }
-    // Players do not see the Mod settings page yet (DevLauncher).
-    if (!DevLauncher()) ShowWindow(g_nav[kModPage], SW_HIDE);
 
     for (int i = 0; i < kPageCount; ++i) {
         HWND page = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvPage", L"", WS_CHILD | WS_CLIPSIBLINGS, S(kSideWidth),
@@ -1634,10 +2044,12 @@ void BuildWindow(HWND window) {
                                     nullptr);
         g_pages.push_back(page);
     }
-    BuildPlayPage(g_pages[0]);
-    BuildGraphicsPage(g_pages[1]);
+    BuildPlayPage(g_pages[kPlayPage]);
+    BuildGraphicsPage(g_pages[kGraphicsPage]);
     BuildModPage(g_pages[kModPage]);
     BuildHelpPage(g_pages[kHelpPage]);
+    BuildSystemPage(g_pages[kSystemPage]);
+    BuildDebugPage(g_pages[kDebugPage]);  // built for players too: Save writes its switches as they are
 
     // The bottom bar.
     const int y = kHeight - kBarHeight + 12;
@@ -1663,7 +2075,8 @@ void BuildWindow(HWND window) {
     const std::wstring release = ReleaseText();
     SetWindowTextW(g_release, release.empty() ? L"alpha, development build" : (L"alpha, " + release).c_str());
     CheckGame();
-    // TsushimaVR.exe --page N opens on that page (0 Play, 1 Graphics, 2 Mod settings, 3 Help), as for pictures of each.
+    // TsushimaVR.exe --page N opens on that page (0 Play, 1 Graphics, 2 Mod settings, 3 Help,
+    // 4 System, 5 Debug), as for pictures of each. Players get Play for 2 and 5 (OpenPage).
     int first = 0;
     int count = 0;
     if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count)) {
@@ -1672,8 +2085,7 @@ void BuildWindow(HWND window) {
         }
         LocalFree(args);
     }
-    if (first == kModPage && !DevLauncher()) first = 0;
-    ShowPage(first);
+    ShowPage(static_cast<int>(OpenPage(first, g_dev)));
 }
 
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -1688,7 +2100,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
-            return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), true);
+            return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), Surface::Side);
         case WM_PAINT: {
             PAINTSTRUCT paint;
             HDC dc = BeginPaint(window, &paint);
@@ -1715,6 +2127,14 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 ShowFocused(reinterpret_cast<HWND>(l));
                 return 0;
             }
+            if (id >= kIdSettingBase && code == BN_CLICKED) {
+                ShowDebugNote();  // a Debug box may now match a preset, or no longer
+                return 0;
+            }
+            if (id >= kIdPresetBase && id < kIdPresetBase + static_cast<int>(DebugPresets().size())) {
+                ApplyDebugPreset(static_cast<size_t>(id - kIdPresetBase));
+                return 0;
+            }
             if (id >= kIdFixBase && id < kIdFixBase + kStatusRows) {
                 RunFix(g_statusRows[static_cast<size_t>(id - kIdFixBase)].action);
                 return 0;
@@ -1725,11 +2145,19 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdDefault: ResetSettings(); break;
                 case kIdUninstall: Uninstall(); break;
                 case kIdBrowse: Browse(); break;
-                case kIdRecheck:
+                case kIdRecheck: {  // on the Play and System pages
+                    // The headset software picked stays picked, saved or not.
+                    const std::wstring saved = g_state.runtime;
+                    g_state.runtime = ChosenRuntime();
                     g_runtimes = FindRuntimes();
                     FillHeadsets();
+                    g_state.runtime = saved;
+                    g_system = FindSystem(g_state.game);
                     CheckGame();
                     break;
+                }
+                case kIdGetViGEmBus: GetViGEmBus(); break;
+                case kIdOpenXrHelp: Message(preflight::OpenXrHelpText()); break;
                 case kIdOpenLog:
                     if (!g_state.game.empty() && Exists(g_state.game + kLogFile)) {
                         ShellExecuteW(g_window, L"open", L"notepad.exe",
@@ -1784,6 +2212,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case kHashed:
             g_build = static_cast<Build>(w);
             ShowStatus();
+            ShowSystem();
             return 0;
         case WM_DESTROY:
             PostQuitMessage(0);
@@ -1850,6 +2279,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     view.lpfnWndProc = ViewProc;
     view.lpszClassName = L"TsvView";
     RegisterClassExW(&view);
+    WNDCLASSEXW card = page;
+    card.lpfnWndProc = CardProc;
+    card.lpszClassName = L"TsvCard";
+    RegisterClassExW(&card);
 
     WNDCLASSEXW main{sizeof(main)};
     main.lpfnWndProc = WindowProc;

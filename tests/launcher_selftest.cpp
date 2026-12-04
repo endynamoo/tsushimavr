@@ -547,11 +547,69 @@ void TestDiagnostics() {
     Check("report: the problem", has(L"PROBLEM  ViGEmBus: Missing"));
     Check("report: the files", has(L"setting files: real_hits.txt room_scale.txt"));
     Check("report: the log", has(L"[12:00] hello"));
+    Check("report: no system lines unless given", !has(L"system:") && !has(L"before play:"));
     ReportInput empty;
     const std::wstring e = Report(empty);
     Check("report: a development build with no log",
           e.find(L"development build") != std::wstring::npos && e.find(L"no log yet") != std::wstring::npos &&
               e.find(L"setting files: none") != std::wstring::npos);
+
+    // The System page's lines are in the one report: before Play with marks, then this PC.
+    in.beforePlay = {{Level::Problem, L"", L"ViGEmBus is installed but not running"},
+                     {Level::Note, L"", L"Also in the game folder: dxgi.dll (ReShade)"}};
+    in.system = {{Level::Ok, L"Graphics card", L"AMD Radeon RX 9070 XT"},
+                 {Level::Note, L"Last start", L"2026-12-03 21:00, did not close normally"}};
+    const std::wstring s = Report(in);
+    const auto at = [&](const wchar_t* part) { return s.find(part); };
+    Check("report: before play", at(L"before play:\r\n  PROBLEM  ViGEmBus is installed but not running") !=
+                                     std::wstring::npos &&
+                                     at(L"  note  Also in the game folder: dxgi.dll") != std::wstring::npos);
+    Check("report: the system", at(L"system:\r\n  Graphics card: AMD Radeon RX 9070 XT\r\n") != std::wstring::npos &&
+                                    at(L"  Last start: 2026-12-03 21:00") != std::wstring::npos);
+    Check("report: in order", at(L"checks:") < at(L"before play:") && at(L"before play:") < at(L"system:") &&
+                                  at(L"system:") < at(L"setting files:") && at(L"setting files:") < at(L"[12:00] hello"));
+}
+
+// The side bar: players see Play, Graphics, System and Help and logs, never Mod settings or
+// Debug; launcher_dev.txt shows them all. --page N keeps its old numbers.
+void TestPages() {
+    for (int i = 0; i < static_cast<int>(Page::Count); ++i) {
+        const Page p = static_cast<Page>(i);
+        Check("pages: a name", PageName(p)[0] != L'\0');
+        Check("pages: dev sees every page", PageShown(p, true));
+        Check("pages: players see all but Mod settings and Debug",
+              PageShown(p, false) == (p != Page::Mod && p != Page::Debug));
+    }
+    Check("pages: not Count", !PageShown(Page::Count, true) && !PageShown(Page::Count, false));
+    Check("pages: the old numbers", static_cast<int>(Page::Play) == 0 && static_cast<int>(Page::Graphics) == 1 &&
+                                        static_cast<int>(Page::Mod) == 2 && static_cast<int>(Page::Help) == 3);
+    Check("pages: --page for players", OpenPage(0, false) == Page::Play && OpenPage(1, false) == Page::Graphics &&
+                                           OpenPage(2, false) == Page::Play && OpenPage(3, false) == Page::Help &&
+                                           OpenPage(4, false) == Page::System && OpenPage(5, false) == Page::Play);
+    Check("pages: --page for dev", OpenPage(2, true) == Page::Mod && OpenPage(5, true) == Page::Debug &&
+                                       OpenPage(4, true) == Page::System);
+    Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(6, true) == Page::Play &&
+                                            OpenPage(99, false) == Page::Play);
+
+    // The Debug page's note: which preset the boxes match.
+    for (size_t p = 0; p < DebugPresets().size(); ++p) {
+        const DebugPreset& preset = DebugPresets()[p];
+        Check("debug page: each preset matches itself",
+              MatchDebugPreset([&](const wchar_t* f) { return PresetHas(preset, f); }) == static_cast<int>(p));
+    }
+    Check("debug page: none on is All debug off",
+          MatchDebugPreset([](const wchar_t*) { return false; }) ==
+              static_cast<int>(DebugPresets().size()) - 1);
+    Check("debug page: every one on matches none", MatchDebugPreset([](const wchar_t*) { return true; }) == -1);
+    const DebugPreset& combat = DebugPresets()[0];
+    Check("debug page: one more than a preset matches none",
+          MatchDebugPreset([&](const wchar_t* f) {
+              return PresetHas(combat, f) || std::wcscmp(f, L"dred.txt") == 0;
+          }) == -1);
+    // Every Debug row of Settings() has its switch (the page finds its group and text).
+    for (const Setting& s : Settings()) {
+        if (s.tab == Tab::Debug) Check("debug page: a group for each row", FindDebug(s.file) != nullptr);
+    }
 }
 
 std::string ReadAll(const std::filesystem::path& path) {
@@ -658,6 +716,7 @@ int main(int argc, char** argv) {
     TestPresets();
     TestStatus();
     TestDiagnostics();
+    TestPages();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
