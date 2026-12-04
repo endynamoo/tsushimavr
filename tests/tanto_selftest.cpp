@@ -1,0 +1,287 @@
+// Offline checks for the tanto (src/game/Tanto.h): tanto.txt, which blade a right grip takes
+// (standing: the katana; crouched: the tanto), the draw, hold and put-away, its hits, and the
+// assassination's trigger (the neck's reach, once an approach, never on an aware enemy).
+//
+//   build\bin\tanto_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+#include "game/Tanto.h"
+
+using namespace tsv::tanto;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+void TestConfig() {
+    Config c = Parse(false, "");
+    Check("config: no file is off", !c.on);
+    c = Parse(true, "");
+    Check("config: an empty file is on, with the defaults",
+          c.on && c.reach == kReachDefault && c.neck == kNeckDefault &&
+              c.damage == kDamageDefault && c.crouch == kCrouchDefault &&
+              c.button == Button::Y && c.attach == 0 && c.assassinate && c.grip == 0.0f);
+    c = Parse(true, "reach 15\nneck 25, damage 0.25 crouch 30 grip -3 button rt attach 640");
+    Check("config: every word", c.reach == 15.0f && c.neck == 25.0f && c.damage == 0.25f &&
+                                    c.crouch == 30.0f && c.grip == -3.0f &&
+                                    c.button == Button::RightTrigger && c.attach == 640);
+    c = Parse(true, "REACH 99 neck 2 damage -1 button z");
+    Check("config: out of range keeps the default",
+          c.reach == kReachDefault && c.neck == kNeckDefault && c.damage == kDamageDefault &&
+              c.button == Button::Y);
+    c = Parse(true, "damage 0 noassassinate button x");
+    Check("config: no hits, no assassinations, X",
+          c.damage == 0.0f && !c.assassinate && c.button == Button::X);
+    c = Parse(true, "hits reach");
+    Check("config: a word with no number, and an unknown word", c.on && c.reach == kReachDefault);
+}
+
+Reach Make(float katana, float tanto, bool crouched) {
+    Reach r;
+    r.katana = katana;
+    r.katanaLimit = 19.8f;  // nativedraw::kReach[1]
+    r.katanaFree = true;
+    r.tanto = tanto;
+    r.tantoLimit = kReachDefault;
+    r.tantoFree = true;
+    r.crouched = crouched;
+    return r;
+}
+
+void TestPriority() {
+    // Standing: never the tanto while the katana is in reach, however near the tanto is.
+    for (float k = 0.0f; k <= 19.8f; k += 0.9f) {
+        for (float t = 0.0f; t <= 12.0f; t += 1.0f) {
+            if (Choose(Make(k, t, false)) != Pick::Katana) {
+                Check("standing: the katana in reach always wins", false);
+                return;
+            }
+        }
+    }
+    Check("standing: the katana in reach always wins", true);
+    // Standing, just out of the katana's reach: still not the tanto (the hand passes it).
+    Check("standing: near the katana's reach, nothing", Choose(Make(25.0f, 3.0f, false)) == Pick::None);
+    Check("standing: at the margin, nothing", Choose(Make(29.7f, 3.0f, false)) == Pick::None);
+    Check("standing: clearly away from the katana, the tanto",
+          Choose(Make(35.0f, 3.0f, false)) == Pick::Tanto);
+    Check("standing: tanto out of reach: the katana", Choose(Make(10.0f, 20.0f, false)) == Pick::Katana);
+    Check("standing: nothing in reach", Choose(Make(40.0f, 20.0f, false)) == Pick::None);
+    // Crouched: the tanto wins when both are in reach.
+    Check("crouched: both in reach, the tanto", Choose(Make(5.0f, 11.0f, true)) == Pick::Tanto);
+    Check("crouched: the katana alone, the katana", Choose(Make(5.0f, 13.0f, true)) == Pick::Katana);
+    Check("crouched: the tanto alone", Choose(Make(30.0f, 4.0f, true)) == Pick::Tanto);
+    // A katana that is not on his body (dropped, in the hand): the tanto standing too.
+    Reach r = Make(-1.0f, 5.0f, false);
+    r.katanaFree = false;
+    Check("standing: the katana dropped, the tanto", Choose(r) == Pick::Tanto);
+    r = Make(5.0f, 5.0f, false);
+    r.katanaFree = false;
+    Check("standing: the katana not free, the tanto", Choose(r) == Pick::Tanto);
+    // The tanto not free (the hand holds something): never the tanto.
+    r = Make(30.0f, 2.0f, true);
+    r.tantoFree = false;
+    Check("crouched: the tanto not free, nothing", Choose(r) == Pick::None);
+    Check("crouched: unknown distance, nothing", Choose(Make(-1.0f, -1.0f, true)) == Pick::None);
+    // Crouching: the legs' drop.
+    Check("crouch: 25 of 20", Crouched(25.0f, 20.0f, false));
+    Check("crouch: 10 of 20", !Crouched(10.0f, 20.0f, false));
+    Check("crouch: never riding", !Crouched(40.0f, 20.0f, true));
+    Check("crouch: NAN is not", !Crouched(NAN, 20.0f, false));
+    Check("handle: from its box", HandleMiddle(-12.0f) == -6.0f && HandleMiddle(NAN) == kHandleEnd * 0.5f);
+    Check("tip: from its box", TipOf(30.0f) == 30.0f && TipOf(100.0f) == kTipEnd);
+}
+
+Draw::Input Step(bool grip, bool take, float handZ) {
+    Draw::Input in;
+    in.dt = 1.0f / 72.0f;
+    in.known = true;
+    in.grip = grip;
+    in.take = take;
+    in.handValid = true;
+    in.hand[2] = handZ;
+    in.length = 26.0f;
+    return in;
+}
+
+void TestDraw() {
+    Draw d;
+    Draw::Output out = d.Update(Step(true, false, 0.0f));
+    Check("draw: a grip without the pick takes nothing", out.state == State::Stored && !out.hold);
+    out = d.Update(Step(true, true, 0.0f));
+    Check("draw: taken", out.state == State::Sliding && out.event == Event::Took && out.hold);
+    out = d.Update(Step(true, false, -8.0f));
+    Check("draw: slides with the pull", out.state == State::Sliding && out.travel == 8.0f);
+    out = d.Update(Step(true, false, -16.0f));
+    Check("draw: free after 60%", out.state == State::Held && out.event == Event::Freed);
+    for (int i = 0; i < 20; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("draw: turned into the hand", out.state == State::Held && out.turn == 1.0f && out.hold);
+    // Back to the mouth, in line: it goes in.
+    Draw::Input in = Step(true, false, -30.0f);
+    in.bladeKnown = true;
+    in.tip[0] = 1.0f;
+    in.tip[2] = 0.5f;
+    in.along[2] = 0.95f;
+    out = d.Update(in);
+    Check("sheathe: at the mouth in line, it goes in", out.state == State::Inserting &&
+                                                           out.event == Event::Inserting &&
+                                                           out.nearMouth);
+    in = Step(true, false, -30.0f + 20.0f);
+    out = d.Update(in);
+    Check("sheathe: slides in with the hand", out.state == State::Inserting && out.travel == 6.0f);
+    in = Step(false, false, -10.0f);
+    out = d.Update(in);
+    Check("sheathe: let go deep: put away", out.state == State::Returning && out.event == Event::Sheathed);
+    for (int i = 0; i < 40; ++i) {
+        out = d.Update(Step(false, false, 0.0f));
+    }
+    Check("sheathe: home", out.state == State::Stored);
+
+    // Not in line at the mouth: no going in.
+    Draw e;
+    e.Update(Step(true, true, 0.0f));
+    e.Update(Step(true, false, -20.0f));
+    for (int i = 0; i < 20; ++i) {
+        e.Update(Step(true, false, -30.0f));
+    }
+    in = Step(true, false, -30.0f);
+    in.bladeKnown = true;
+    in.tip[2] = 0.0f;
+    in.along[0] = 1.0f;  // across the mouth
+    out = e.Update(in);
+    Check("sheathe: across the mouth, it stays in the hand, lit", out.state == State::Held && out.nearMouth);
+    // Let go away from the sheath: it goes back by itself (no drop yet).
+    out = e.Update(Step(false, false, -30.0f));
+    Check("let go: back to its sheath", out.state == State::Returning && out.event == Event::PutBack);
+    for (int i = 0; i < 80; ++i) {
+        out = e.Update(Step(false, false, 0.0f));
+    }
+    Check("let go: home", out.state == State::Stored);
+
+    // A grip let go while it slides: back in.
+    Draw f;
+    f.Update(Step(true, true, 0.0f));
+    f.Update(Step(true, false, -5.0f));
+    out = f.Update(Step(false, false, -5.0f));
+    Check("slide: let go, back in", out.state == State::Returning && !out.hold);
+    // The game's move takes it at once.
+    Draw g;
+    g.Update(Step(true, true, 0.0f));
+    g.Update(Step(true, false, -20.0f));
+    in = Step(true, false, -20.0f);
+    in.gameMove = true;
+    out = g.Update(in);
+    Check("game move: the game's at once", out.state == State::Stored && out.event == Event::ByGame);
+    // Unknown: nothing held.
+    Draw h;
+    h.Update(Step(true, true, 0.0f));
+    in = Step(true, false, -3.0f);
+    in.known = false;
+    out = h.Update(in);
+    Check("unknown: back to stored", out.state == State::Stored && !out.hold);
+}
+
+void TestHits() {
+    Check("hits: half of the katana's", HitAmount(25.0f, 0.5f) == 12.5f);
+    Check("hits: 0 is none", HitAmount(25.0f, 0.0f) == 0.0f);
+    Check("hits: at most double", HitAmount(10.0f, 5.0f) == 20.0f);
+    Check("hits: NAN is none", HitAmount(NAN, 0.5f) == 0.0f);
+    Check("hits: no finishers with the tanto", !AllowsGameMove(true) && AllowsGameMove(false));
+}
+
+void TestAssassination() {
+    AssassinGate gate;
+    Foe foe;
+    foe.id = 7;
+    foe.alive = true;
+    foe.aware = false;
+    foe.neck = 40.0f;
+    const char* why = "";
+    Check("neck: too far", gate.Update(1000, true, &foe, 1, 20.0f, &why) == 0);
+    foe.neck = 19.0f;
+    Check("neck: within reach, but not armed (standing)", gate.Update(1010, false, &foe, 1, 20.0f) == 0);
+    Check("neck: within reach, armed: once", gate.Update(1020, true, &foe, 1, 20.0f) == 7);
+    // The latch: held there, nothing more; moved a little away (still near), nothing.
+    bool again = false;
+    for (uint64_t t = 1030; t < 6000; t += 14) {
+        foe.neck = t % 2 ? 19.0f : 30.0f;  // within neck + kRearmExtra
+        again = again || gate.Update(t, true, &foe, 1, 20.0f) != 0;
+    }
+    Check("latch: once an approach, however long it stays", !again && gate.latched());
+    // Away (past the extra) for less than kRearmMs, then back: still latched.
+    foe.neck = 60.0f;
+    gate.Update(6000, true, &foe, 1, 20.0f);
+    gate.Update(6300, true, &foe, 1, 20.0f);
+    foe.neck = 10.0f;
+    Check("latch: a short step back is the same approach", gate.Update(6350, true, &foe, 1, 20.0f) == 0);
+    // Away long enough: a new approach fires again.
+    foe.neck = 60.0f;
+    gate.Update(6400, true, &foe, 1, 20.0f);
+    gate.Update(7000, true, &foe, 1, 20.0f);
+    Check("latch: away for long, re-armed", !gate.latched());
+    foe.neck = 10.0f;
+    Check("latch: the next approach fires", gate.Update(7010, true, &foe, 1, 20.0f) == 7);
+
+    // Never on an aware enemy, however long and near.
+    AssassinGate aware;
+    Foe seen = foe;
+    seen.aware = true;
+    bool fired = false;
+    for (uint64_t t = 0; t < 10000; t += 14) {
+        seen.neck = static_cast<float>(t % 30);
+        fired = fired || aware.Update(t, true, &seen, 1, 20.0f, &why) != 0;
+    }
+    Check("aware: never", !fired);
+    seen.neck = 5.0f;
+    aware.Update(20000, true, &seen, 1, 20.0f, &why);
+    Check("aware: says so", std::string(why) == "he is aware");
+    // Dead: never. Two near: the unaware one, and the nearest.
+    Foe two[3];
+    two[0] = {1, 5.0f, true, true};     // aware, nearer
+    two[1] = {2, 15.0f, false, true};   // unaware
+    two[2] = {3, 8.0f, false, false};   // dead
+    AssassinGate pick;
+    Check("several: the unaware living one", pick.Update(100, true, two, 3, 20.0f) == 2);
+    Foe both[2] = {{4, 18.0f, false, true}, {5, 9.0f, false, true}};
+    AssassinGate nearest;
+    Check("several: the nearest neck", nearest.Update(100, true, both, 2, 20.0f) == 5);
+    Foe dead{9, 2.0f, false, false};
+    AssassinGate none;
+    Check("dead: never", none.Update(100, true, &dead, 1, 20.0f) == 0);
+    // Cooldown: even a new approach soon after waits.
+    AssassinGate cool;
+    Foe f{11, 10.0f, false, true};
+    Check("cooldown: the first", cool.Update(1000, true, &f, 1, 20.0f) == 11);
+    f.neck = 80.0f;
+    cool.Update(1010, true, &f, 1, 20.0f);
+    cool.Update(1700, true, &f, 1, 20.0f);  // re-armed by distance
+    f.neck = 10.0f;
+    Check("cooldown: too soon after the last", cool.Update(1800, true, &f, 1, 20.0f, &why) == 0 &&
+                                                   std::string(why) == "too soon");
+    Check("cooldown: then it may", cool.Update(3600, true, &f, 1, 20.0f) == 11);
+}
+
+}  // namespace
+
+int main() {
+    TestConfig();
+    TestPriority();
+    TestDraw();
+    TestHits();
+    TestAssassination();
+    std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

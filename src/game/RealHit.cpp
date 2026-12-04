@@ -1237,6 +1237,18 @@ uintptr_t NearerInSwing(uintptr_t jin, uintptr_t target, const float hitAt[3], f
 std::atomic<uint64_t> g_moveXAt{0};  // when the move's X goes in (the pull waits)
 std::atomic<uintptr_t> g_finishTarget{0};
 constexpr unsigned kFinisherPressMs = 150;
+// The tanto (SetTanto, Tanto.h): the pose's last feed, and when it came.
+std::mutex g_tantoLock;
+TantoFeed g_tanto;
+uint64_t g_tantoTick = 0;
+float TantoDamage() {
+    std::lock_guard guard(g_tantoLock);
+    return g_tanto.config.damage;
+}
+tanto::Button TantoButton() {
+    std::lock_guard guard(g_tantoLock);
+    return g_tanto.config.button;
+}
 // The game's move that Jin is handed to (GameMove.h). Updated by Update; read anywhere.
 std::mutex g_moveLock;
 gamemove::GameMove g_move;
@@ -2234,6 +2246,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             HeavyWords(words, sizeof(words));
             Log("damage: %s: %.1f (was %.1f)", words, hit.amount, was);
         }
+        // The tanto (tanto.txt `damage`): less than the katana (the owner, 2026-12-04).
+        if (TantoInHand()) {
+            const float was = hit.amount;
+            hit.amount = tanto::HitAmount(hit.amount, TantoDamage());
+            Log("tanto: a real hit does %.1f (the katana's %.1f, times %.2f)", hit.amount, was,
+                TantoDamage());
+            if (!(hit.amount > 0.0f)) {
+                Why("the tanto's damage is 0 (tanto.txt)", target, vtable);
+                return false;
+            }
+        }
         landed.amount = hit.amount;
         landed.killed = !(g_before > hit.amount);
     }
@@ -2284,7 +2307,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
     }
     gamemove::Kind kind = gamemove::Kind::Finisher;
+    // The tanto has no finishers, counters or executions (the owner): its own hit.
     bool chosen = g_finishers.load(std::memory_order_relaxed) &&
+                  tanto::AllowsGameMove(TantoInHand()) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
     // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
@@ -2388,7 +2413,14 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     // The end of suffering wants X held (GameMove.h); the rest a tap.
     const unsigned pressMs =
         kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
-    if (letGoOfLb) {
+    if (kind == gamemove::Kind::Assassination) {
+        // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
+        switch (TantoButton()) {
+            case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
+            case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs); break;
+            case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
+        }
+    } else if (letGoOfLb) {
         input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs, gamemove::kLetGoHoldMs);
     } else {
         input::PressAttack(pressMs);
@@ -2413,6 +2445,135 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     }
     g_moving.store(true, std::memory_order_relaxed);
     return true;
+}
+
+// One of the enemies Jin fought lately (aim_target.txt's list, NoteFoe).
+bool FoughtLately(uintptr_t person) {
+    for (const auto& f : g_foes) {
+        if (f.load(std::memory_order_relaxed) == person) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The tanto's assassination (Tanto.h), the camera update only (it casts rays). Crouched, with
+// the tanto in the hand: short rays out of its tip find the people right there; his neck is
+// kNeckAbove over his feet (a GUESS: his skeleton is not read). He is aware of Jin if any of
+// the mod's lists has him in a fight: the directors' waves, Jin's ring of incoming attacks,
+// his target and partner (debugtools::InFight), or the enemies Jin fought (FoughtLately).
+void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
+    static tanto::AssassinGate gate;
+    TantoFeed feed;
+    uint64_t tick = 0;
+    {
+        std::lock_guard guard(g_tantoLock);
+        feed = g_tanto;
+        tick = g_tantoTick;
+    }
+    const bool held = feed.held && tick != 0 && now - tick <= 100;
+    const bool armed = held && feed.crouched && feed.config.on && feed.config.assassinate &&
+                       !g_moving.load(std::memory_order_relaxed) && !JinIsDead();
+    tanto::Foe foes[4];
+    uintptr_t who[4] = {};
+    uint32_t flags[4] = {};
+    int count = 0;
+    if (armed && jin && ignore && groundray::CanCast()) {
+        float dir[3] = {feed.tip[0] - feed.handle[0], feed.tip[1] - feed.handle[1],
+                        feed.tip[2] - feed.handle[2]};
+        const float length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (length > 1.0f) {
+            for (float& v : dir) {
+                v /= length;
+            }
+            // Two directions across the blade.
+            float side[3] = {-dir[1], dir[0], 0.0f};
+            float size = std::sqrt(side[0] * side[0] + side[1] * side[1]);
+            if (size < 0.1f) {
+                side[0] = 1.0f;
+                side[1] = 0.0f;
+                size = 1.0f;
+            }
+            side[0] /= size;
+            side[1] /= size;
+            const float up[3] = {dir[1] * side[2] - dir[2] * side[1],
+                                 dir[2] * side[0] - dir[0] * side[2],
+                                 dir[0] * side[1] - dir[1] * side[0]};
+            const float reach = feed.config.neck + 10.0f;
+            const float* ways[5] = {dir, side, side, up, up};
+            const float sign[5] = {1.0f, 1.0f, -1.0f, 1.0f, -1.0f};
+            for (int r = 0; r < 6 && count < 4; ++r) {
+                float from[3], to[3];
+                for (int k = 0; k < 3; ++k) {
+                    from[k] = r == 5 ? feed.handle[k] : feed.tip[k];
+                    to[k] = r == 5 ? feed.tip[k] + dir[k] * reach
+                                   : feed.tip[k] + ways[r][k] * sign[r] * reach;
+                }
+                groundray::BladeHit ray;
+                uintptr_t parts = 0, vtable = 0;
+                if (!groundray::CastBlade(from, to, ignore, &ray)) {
+                    continue;
+                }
+                const uintptr_t person = CharacterIn(jin, ray, &parts);
+                if (!person || !ReadValue(person, &vtable) || vtable != g_base + kPersonVtable ||
+                    parts != person + kPartsOf || IsAlly(person)) {
+                    continue;
+                }
+                bool seen = false;
+                for (int i = 0; i < count; ++i) {
+                    seen = seen || who[i] == person;
+                }
+                float feet[3] = {};
+                if (seen || !Read(person + 0x180, feet, sizeof(feet))) {
+                    continue;
+                }
+                const float neck[3] = {feet[0] - feed.tip[0], feet[1] - feed.tip[1],
+                                       feet[2] + tanto::kNeckAbove - feed.tip[2]};
+                tanto::Foe& f = foes[count];
+                f.id = person;
+                f.neck = std::sqrt(neck[0] * neck[0] + neck[1] * neck[1] + neck[2] * neck[2]);
+                f.alive = Health(person) > 0.0f && LifeOf(person) == 0;
+                f.aware = FoughtLately(person) || debugtools::InFight(person);
+                uintptr_t ai = 0;
+                if (!(ReadValue(person + 0xB8, &ai) && ai >= 0x10000 && Read(ai + 0x218, &flags[count], sizeof(uint32_t)))) {
+                    flags[count] = 0;
+                }
+                who[count++] = person;
+            }
+        }
+    }
+    const char* why = "";
+    const uint64_t fire = gate.Update(now, armed, foes, count, feed.config.neck, &why);
+    // What it sees, when that changes (for the headset test), at most 4 a second.
+    static uintptr_t saidWho = 0;
+    static const char* saidWhy = "";
+    static ULONGLONG saidAt = 0;
+    if (count > 0 && (who[0] != saidWho || std::strcmp(why, saidWhy) != 0) && now - saidAt >= 250) {
+        saidWho = who[0];
+        saidWhy = why;
+        saidAt = now;
+        Log("tanto: %llX's neck %.0f cm from the tip (%s, %s, AI flags %08X)%s%s",
+            static_cast<unsigned long long>(who[0]), foes[0].neck,
+            foes[0].alive ? "alive" : "dead", foes[0].aware ? "AWARE of Jin" : "unaware",
+            flags[0], fire ? "" : ": no assassination, ", fire ? "" : why);
+    } else if (count == 0) {
+        saidWho = 0;
+    }
+    if (!fire) {
+        return;
+    }
+    const uintptr_t target = static_cast<uintptr_t>(fire);
+    float neck = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        neck = who[i] == target ? foes[i].neck : neck;
+    }
+    Log("tanto: ASSASSINATE %llX, his neck %.0f cm from the tip (within %.0f), crouched: %s "
+        "for the game's assassination, and Jin's body is the game's",
+        static_cast<unsigned long long>(target), neck, feed.config.neck,
+        tanto::ButtonName(feed.config.button));
+    StartMove(gamemove::Kind::Assassination, target, nullptr);
+    arbiter::NoteHit();
+    xr::HitPulse(1.0f);
 }
 
 }  // namespace
@@ -2751,6 +2912,17 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
     }
 }
 
+void SetTanto(const TantoFeed& feed) {
+    std::lock_guard guard(g_tantoLock);
+    g_tanto = feed;
+    g_tantoTick = GetTickCount64();
+}
+
+bool TantoInHand() {
+    std::lock_guard guard(g_tantoLock);
+    return g_tanto.held && g_tantoTick != 0 && GetTickCount64() - g_tantoTick <= 100;
+}
+
 bool BladeInHand() {
     std::lock_guard guard(g_lock);
     return g_tick != 0 && GetTickCount64() - g_tick <= 100;
@@ -2941,6 +3113,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
     arrows::Update(jin, blade ? world[0] : nullptr, blade ? world[swing::kPoints - 1] : nullptr,
                    twoHands);
+    // The tanto's assassination (tanto.txt), whether real hits are on or not.
+    if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
+        TantoLook(jin, ignore, now);
+    }
     if (dead || !g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
         g_failed.load() || !jin || !ignore || !known || !groundray::CanCast()) {
         Stop();

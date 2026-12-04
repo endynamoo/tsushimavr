@@ -60,4 +60,9 @@ struct NearFoe {
 };
 int NearFoes(NearFoe* out, int most, int* everyone);
 
+// Whether `who` is in a fight with Jin as the same roster finds it: a wave director's member,
+// in Jin's ring of incoming attacks, his attack target or his pair partner. For the tanto's
+// assassination (Tanto.h), which is never on an enemy aware of Jin. Any thread.
+bool InFight(uintptr_t who);
+
 }  // namespace tsv::debugtools

@@ -45,7 +45,8 @@ inline constexpr int32_t kDead = 3;
 // Downed and suffering: no health, and not dead yet.
 inline bool Suffering(int32_t life, float health) { return life == kDowned && !(health > 0.0f); }
 
-enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering };
+// Assassination: the tanto's (Tanto.h), the game's own on an unaware enemy, never a swing's.
+enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering, Assassination };
 
 // Jin's action (uint32, the same value twice, at +0x16D0 and +0x16D4): it goes up when he
 // starts something new, such as the attack of X (0x3C7 to 0x40C in the 55 ms after one
@@ -105,6 +106,9 @@ inline Profile ProfileOf(Kind kind) {
         // He lies on the ground: Jin goes to him by himself, and lifting a lying body
         // toward him would look wrong.
         case Kind::EndSuffering: return {"end-suffering", 1000, 1600, false, 0, 1200, 2400};
+        // The tanto's (Tanto.h). The game takes Jin to the enemy by itself, and its kill comes
+        // late in a long animation: not measured yet (docs/TANTO.md). kLongestMs ends it.
+        case Kind::Assassination: return {"assassination", 1800, 1600, false, 0, 1200, 2400};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }

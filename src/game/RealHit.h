@@ -9,6 +9,7 @@
 #include <cstdint>
 
 #include "game/Swing.h"
+#include "game/Tanto.h"
 
 namespace tsv::realhit {
 
@@ -95,6 +96,22 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]);
 // Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
 bool BladeInHand();
+
+// The tanto (Tanto.h, tanto.txt), from the pose, in each image: whether it is in Jin's right
+// hand (then SetBlade has its blade, not the katana's), its handle and tip in the world (cm),
+// whether the player is crouched, and tanto.txt. Its real hits do `config.damage` of the
+// katana's, and never become the game's moves (no finishers). Crouched with it in the hand,
+// its tip near an unaware enemy's neck starts the game's assassination (the camera update).
+struct TantoFeed {
+    bool held = false;
+    float handle[3] = {};
+    float tip[3] = {};
+    bool crouched = false;
+    tanto::Config config;
+};
+void SetTanto(const TantoFeed& feed);
+// Any thread: the tanto was in his hand in the last 100 ms.
+bool TantoInHand();
 
 // The camera update only: the game makes its own hits on that thread. `ignore` is what
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.

@@ -72,6 +72,8 @@ void PressDpadUp(unsigned ms);
 // with the flick after a fight (blade_wipe.txt, BladeWipe.h). Not the player's own D-pad right
 // (xr::StowAsked), so the mod draws the sword again if the game puts it away.
 void PressDpadRight(unsigned ms);
+// Holds RT fully for `ms`: the tanto's assassination, if tanto.txt says `button rt` (Tanto.h).
+void PressRightTrigger(unsigned ms);
 void PulseAttack();
 void FocusGame();
 
