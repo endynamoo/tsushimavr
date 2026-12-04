@@ -47,6 +47,116 @@ game is still the static reading, marked **[guess]** below. Each part says wheth
    fast, and a cut (any direction), not a thrust. Each swing taps Y for the game, which plays
    its own chained kill, and the game has Jin's body for it as for a finisher. Up to 3.
 
+## The dash chain (after bout 153, branch `feat/standoff-chain`, UNTESTED IN GAME)
+
+The owner after the live standoff of bout 153: "It's glitchy and janky, but it's there and it
+feels really good." "Keeping the camera forward worked ... But then the enemies sort of
+teleported in front of me" (the game's chain, one enemy stepping up at a time). "Make all of them
+come at the same time ... Make it so we cut through all of them, like the Legends samurai
+ultimate ... a hard swing and you swan-dive, a really cool dash strike that ... kills enemies
+like butter." "Give it a chance to dismember."
+
+`StandoffDash.h` (pure, tested), `Standoff.cpp` `Drive` (the life, the pick, the roll),
+`RealHit.cpp` `ChainDashStep` (the pull and the hit), `RoomMove.cpp` `SetDash` (the pull).
+
+- **The game's one-by-one chain is no longer asked for.** It needs Y taps; the dash chain sends
+  none. Whether the game still steps its next enemy up by itself is for the bout (then the dash
+  goes to him like any other). `gamechain` in `standoffs.txt` brings the old Y-tap chain back.
+- **Armed** by the perfect kick's draw-cut (as before). It opens 400 ms later (`kDashGapMs`), and
+  not while the game's first strike still has Jin's body.
+- **A strike**: each hard swing of the right hand (`SwingWatch`, 500 cm/s, a cut, not a thrust)
+  picks the NEXT nearest living enemy within 8 m and +-90 degrees of the head's heading, never
+  one already struck (`PickNext`). Jin alone is pulled to him in real time, fast (`DashPull`:
+  up to 22 m/s, 8 m in about 0.35 s), and the mod's own hit is made on arrival (160 cm) or at
+  450 ms at the latest, from a ray from Jin's chest to his (`RayHitOn`, shared with Mushin's
+  dash), at Mushin's damage (`damage` in mushin.txt, 6 times the weapon's), through his guard,
+  raised to his health plus 1 when it is meant to kill: a basic enemy always dies. A strike is
+  over after 650 ms; from 400 ms the next swing may already strike (a quick chain).
+- **No X.** The game's attack plays 5 times slower in the slowed time (Mushin's dash waits 2 s
+  real for it); the 0.4 to 0.7 s per strike the owner wants is only possible with the player's
+  own swing as the swing and the mod's hit. The game never has Jin's body in the chain.
+- **Never into a game's move**: if one is playing, the hit waits, and the strike misses at the
+  end of its 650 ms (bout 23's crash).
+- **Its life**: up to `chain N` (default 5) strikes; it closes 3 s after its last strike (or
+  its opening) with no new one (a swing at nobody does not keep it open), after the last strike,
+  on Jin's death, a menu or a cutscene, or at 20 s. **It outlives the game's standoff** (the
+  phase going back to -1 does not end it), and **keeps the time slowed** (the focus slot at the
+  standoff's `slow`) while it lives. Mushin cannot start while it lives.
+- **The blade's own hits** in the chain do Mushin's damage, and start no game move (as in
+  Mushin's focus).
+- **The other enemies coming in at once: not done.** No way to make the game's standoff
+  enemies advance is known. The dash goes to them instead, which is the point.
+
+### Dismemberment (`dismember p`, default 0.35): a logged hook, not done
+
+Each strike rolls a seeded xorshift32 (`DismemberRoll`, seeded from the clock when the chain
+arms; the seed is logged). On a kill the log says `dismember: rolled 0.21 under 0.35 on X (chain
+strike 2): would dismember, but the game's mechanism is unknown: nothing sent`, or `... a plain
+kill`. Nothing is sent to the game.
+
+**What the static search found (2026-12-04, on a copy of the exe):**
+
+- **No field of a hit request asks for it** (confidence medium-high). No flag bit, kill type or
+  damage threshold in the exe leads to a dismemberment. It is done only by three script natives,
+  which the exe itself never calls (only their thunks reference them):
+  - `SETUP_DISMEMBERMENT(slot, fragmentName)` -> `+0x6A1010(person, slot 0..2, u64 name)`: puts
+    a fragment-data pointer in `person+0x4028+slot*8`, chosen by name from the 16-byte `{key,
+    ptr}` rows at `[person+0x28]+0x398` (count `+0x3A0`);
+  - `DISMEMBER(slot [, joint])` -> `+0x68F3D0(person, slot, u64 joint or -1)`: hides the
+    piece's bones on the body, spawns the cut piece, and attaches it to a joint or (with -1)
+    flings it off with random velocities. It reads no hit;
+  - `DROP_DISMEMBER_FRAGMENT(slot)` -> `+0x68FC80(person, slot)`: drops pieces still attached
+    (children of kind 0x24, `CDismemberFragment`).
+  (Confidence high on what they do, from the disassembly; never run.)
+- So the game's own trigger is a script reading a damage tag (`HAS_*_DAMAGE_TAG` natives over
+  `+0x84E180`/`+0x84E1F0`). Its hash lives in the script data: **not found** (confidence none).
+  The script-name hash is not FNV, xxh or CRC, so tag names cannot be hashed offline.
+
+**Next (a probe bout, then build):**
+
+1. Route A, the game's tag: log `+0x6A1010`, `+0x68F3D0`, `+0x68FC80` (rcx, edx, r8, return
+   addresses, the person's fragment rows) and every tag hash queried at `+0x84E060`,
+   `+0x84E180`, `+0x84E1F0`, `+0x84E320` while the flat game dismembers (late-game technique
+   kills, a heavy kill on a staggered enemy). The hashes queried just before are the candidates
+   for `tag <hex>` in mushin.txt (`+0x8594A0` adds it to the hit).
+2. Route B, direct: after a chain kill, on the enemy, write or set up slot 0 from one of his
+   fragment rows (`+0x6A1010(person, 0, row.key)`), then `+0x68F3D0(person, 0, -1)`: the limb
+   falls. Byte-checked offsets, on the game's own thread, behind a switch. Only enemies whose
+   data has rows can be cut. The roll already says when.
+
+### The dash chain's log
+
+`standoff chain: up to 5 dash strikes ...` (the settings), `standoff chain: ARMED by the perfect
+kick's kill ... dismember roll seeded XXXXXXXX`, `standoff chain: OPEN ...`, `standoff chain:
+STRIKE n of N on X, d m away: the dash (a swing ... at N cm/s ...)`, `pull: Jin dashes to X (the
+standoff chain)`, `dismember: rolled ...`, `standoff chain: STRIKE n of N on X d m: hit on
+arrival N ms after the swing, A damage (6.0 times the weapon's 25.0) into H health through his
+guard: killed (0.00 left)`, `... MISSED after N ms (why)`, `standoff chain: a swing at N cm/s,
+but no living enemy not yet struck within 8 m in front ...`, `standoff chain: the chain keeps
+the time slowed` / `lets the time go`, `standoff chain: over after N strike(s): why`.
+
+### The dash chain's headset test
+
+`standoffs.txt` with `any` (and, to try the roll's log, `dismember 1`). Deploy, start the game
+from the launcher, start the recording. Meet a group of 3 to 6 enemies.
+
+1. Start the standoff, kick perfectly, draw-cut: `standoff chain: ARMED`, then `OPEN`. Is the
+   time still slowed after the first kill (`the chain keeps the time slowed`)?
+2. Swing hard (a cut) toward the next enemy: `STRIKE 1 of 5 on X, d m away`. Does Jin fly to him
+   fast (under half a second), and does he die (`... killed`)? Does the game step a next enemy
+   up by itself, or do they come at Jin?
+3. Swing again, quickly, at others: STRIKE 2, 3 ... up to 5, never the same enemy twice. One to
+   the side (up to 90 degrees) should be picked; one behind never.
+4. Stop swinging: 3 s later `over after N strike(s): no strike for 3 s` and the time back.
+5. With `dismember 1`: every chain kill logs `dismember: rolled ... would dismember`. Nothing
+   flies off yet (the hook only).
+6. After it: fight normally, real hits, Mushin's kick: as before; the time normal.
+
+**What to send back**: every `standoff chain:`, `pull:` and `dismember:` line; whether the dash
+feels snappy (each strike about 0.4 to 0.7 s), whether the pull goes through walls or enemies,
+and any `MISSED` with its reason. **If it goes wrong**: `gamechain` in `standoffs.txt` brings
+the old chain back; `chain 0` turns the chain off.
+
 ## What is done
 
 ### The kick and its slow motion (UNTESTED IN GAME)
@@ -111,7 +221,10 @@ it. The file is read again while playing. Its words, on any line:
   (for when the mod's roster does not see unaware enemies);
 - `stick`: start with the thumb resting on the left stick (touched, not clicked), even on a
   controller with a thumb rest;
-- `chain N`: at most N chained kills by swings, 0 to 5 (default 3; 0: none);
+- `chain N`: at most N chained strikes by swings, 0 to 5 (default 5; 0: none);
+- `gamechain`: the game's own one-by-one chain by Y taps instead of the dash chain;
+- `dismember p`: the chance (0 to 1, default 0.35) a dash chain kill dismembers (a logged hook
+  for now);
 - `hold`: the chain as the first strike (a still hand holds Y, a swing lets it go) instead of
   a swing tapping Y (see "The chain" below);
 - `slowonly`: a chained swing counts only while the game's own time is slowed;
@@ -241,7 +354,16 @@ a tracking jump, an untracked hand, Jin's facing not known, disarmed by the draw
 **the chain** (off before the first strike, the gap, a cut, a quick next cut, the body back
 between kills, a thrust, `slowonly`, all cut, idle, the standoff ending while armed and in a
 cut, `chain 0`), the cues and the view. `native_draw_selftest` has the standoff cases.
-All 76 self-tests pass, and the log formats check passes.
+Since the dash chain (255 checks): **the dash chain's words** (`chain`, `gamechain`,
+`dismember` and its range), **the pick** (the nearest in front, 90 degrees to the side counts,
+no repeats, never behind or out of reach, no heading, turned around, a longer reach), **the
+pull** (8 m to arrival in 0.3 to 0.5 s, never closer than contact, nothing on a hitch), **the
+life** (off before the perfect kill, armed and slowed, not open while the game has his body, no
+target, a thrust, strikes, the quick next strike, the struck remembered, the idle from the last
+strike, all struck, the idle from the opening, a swing at nobody not keeping it open, abort,
+`chain 0`, the cap) and **the dismember roll** (one seed one sequence, another seed another,
+about 35% under 0.35, draws in [0, 1), seed 0, chance 0 and 1, reseeding).
+All 80 self-tests pass, and the log formats check passes.
 
 ## What is not done, and why
 

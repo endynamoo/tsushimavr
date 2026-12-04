@@ -27,6 +27,9 @@ void NoteFoe(uintptr_t person);
 // `free`: on foot, and not climbing, rolling or in a finisher. `finishing`: the enemy in a
 // finisher, or 0; the two float together until they meet.
 void SetScene(bool free, uintptr_t finishing);
+// The standoff's dash chain (StandoffDash.h): Jin alone is pulled to `foe` fast, in real time,
+// until they meet; 0 ends it. RealHit's camera update.
+void SetDash(uintptr_t foe);
 // The combat arbiter, each camera update: a pair it follows holds Jin (a pair of ours, or the
 // game's own block or parry). Then, as while he is in any pair of the game's himself (read in
 // the hook), the game's steps are left as they are: no pace and no room scale, which catches

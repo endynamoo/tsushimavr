@@ -87,13 +87,16 @@ inline constexpr uint64_t kLongestMs = 60000;
 //                when the controller has a thumb rest (StandoffChain.h has the chain's words).
 //   hold         the chain (StandoffChain.h) is the first strike's again: a still hand holds Y
 //                and a swing lets it go, instead of a swing tapping Y.
-//   chain N      at most N chained kills by swings after the first (0 to 5, 0: none; 3).
+//   chain N      at most N chained strikes by swings after the first (0 to 5, 0: none; 5).
+//   gamechain    the game's own one-by-one chain (a swing taps Y, StandoffChain.h) instead of
+//                the dash chain (StandoffDash.h, the default since bout 153).
+//   dismember p  the chance (0 to 1; 0.35) that a dash chain kill dismembers (StandoffDash.h).
 //   slowonly     a chained swing counts only while the game's time is slowed.
 //   kick window <ms>  how long after the enemy's attack begins a kick is perfect (100 to 3000;
 //                600). StandoffKick.h.
 //   slow <scale> the game's time after a perfect kick (0.05 to 1; 0.2).
 //   cut wait <s> how long (real seconds) the slowed time waits for the draw-cut (0.5 to 10; 3).
-inline constexpr int kChainMostDefault = 3;
+inline constexpr int kChainMostDefault = 5;
 inline constexpr int kChainMostLimit = 5;
 struct Config {
     bool on = false;
@@ -108,6 +111,8 @@ struct Config {
     float slow = kSlowDefault;
     uint64_t cutWaitMs = kCutWaitDefaultMs;
     bool graded = false;  // "graded": the kick is judged against the attack (StandoffKick.h)
+    bool chainDash = true;   // the dash chain (StandoffDash.h); "gamechain": the game's own
+    float dismember = 0.35f; // "dismember p": a dash chain kill's chance to dismember
 };
 
 // A number word ("600", "0.2"), or false.
@@ -155,6 +160,16 @@ inline Config ParseConfig(bool exists, const std::string& text) {
             c.chainTap = false;
         } else if (words[i] == "slowonly") {
             c.slowOnly = true;
+        } else if (words[i] == "gamechain") {
+            c.chainDash = false;
+        } else if (words[i] == "dismember" && i + 1 < count) {
+            double v = 0.0;
+            if (NumberWord(words[i + 1], &v)) {
+                if (v >= 0.0 && v <= 1.0) {
+                    c.dismember = static_cast<float>(v);
+                }
+                ++i;
+            }
         } else if (words[i] == "kick" && i + 2 < count && words[i + 1] == "window") {
             double v = 0.0;
             if (NumberWord(words[i + 2], &v) && v >= static_cast<double>(kKickWindowLeastMs) &&

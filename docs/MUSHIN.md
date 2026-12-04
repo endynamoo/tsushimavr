@@ -142,6 +142,11 @@ next step is the heal's code path).
 
 ## Dismemberment: not found (plan)
 
+Update 2026-12-04: the static search (docs/STANDOFF-STATUS.md, "Dismemberment") found no hit
+field that asks for it: three script natives do it (`+0x6A1010`, `+0x68F3D0`, `+0x68FC80`), and
+the game's trigger is a damage tag in the script data, not found. The two next routes are there.
+The older plan follows.
+
 The game has a `CDismemberFragment` class (docs/BLADE-TREES.md, the breakable kinds) and its own
 dismembering kills (late-game techniques and some finishers), but how a hit asks for it is not
 known: none of the hit-reaction flags (RE-NOTES "Guard breaks": Flinch ... DebuffBleed) is one.

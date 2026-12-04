@@ -12,6 +12,7 @@
 #include "common/Log.h"
 #include "game/CombatPace.h"
 #include "game/RoomFollow.h"
+#include "game/StandoffDash.h"
 
 namespace tsv::roommove {
 namespace {
@@ -36,6 +37,7 @@ std::atomic<float> g_stick{0.0f};
 std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
+std::atomic<uintptr_t> g_dash{0};         // the standoff's dash chain: Jin to him, fast
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
 std::atomic<float> g_foeAdd[2] = {};      // his share of the pull, for his next turn
 std::atomic<uintptr_t> g_fighter{0};      // the last enemy who attacked or was hit
@@ -255,6 +257,15 @@ void OnCopy(SafetyHookContext& ctx) {
         g_foeAdd[0].store(foeMove[0], std::memory_order_relaxed);
         g_foeAdd[1].store(foeMove[1], std::memory_order_relaxed);
     }
+    // The standoff's dash chain (StandoffDash.h DashPull): Jin alone, to him, fast.
+    const uintptr_t dash = g_dash.load(std::memory_order_relaxed);
+    float dashPlace[2];
+    if (!foe && dash && ReadPlace(dash, dashPlace)) {
+        float jinMove[2];
+        standoff::DashPull(now, dashPlace, dt, jinMove);
+        add[0] += jinMove[0];
+        add[1] += jinMove[1];
+    }
     if (add[0] != 0.0f || add[1] != 0.0f) {
         next[0] += add[0];
         next[1] += add[1];
@@ -309,6 +320,12 @@ void SetScene(bool free, uintptr_t finishing) {
             Log("pull: Jin and %llX float together for the finisher",
                 static_cast<unsigned long long>(finishing));
         }
+    }
+}
+
+void SetDash(uintptr_t foe) {
+    if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {
+        Log("pull: Jin dashes to %llX (the standoff chain)", static_cast<unsigned long long>(foe));
     }
 }
 
