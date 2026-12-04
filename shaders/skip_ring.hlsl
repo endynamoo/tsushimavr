@@ -82,8 +82,8 @@ float4 PSMain(VSOut input) : SV_Target {
     color = lerp(color, float3(1.0, 1.0, 1.0), text);
     float shown = lerp(0.82, 1.0, max(text, band)) * pill * alpha;
 
-    // Mode 1: the whole image dimmed (black at 70% of alpha).
+    // Mode 1: the whole image black while the skip runs (the owner: "blink through the cutscene").
     color = lerp(color, float3(0.0, 0.0, 0.0), dim);
-    shown = lerp(shown, 0.7 * alpha, dim);
+    shown = lerp(shown, alpha, dim);
     return float4(color, shown);
 }

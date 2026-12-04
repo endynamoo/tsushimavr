@@ -28,7 +28,7 @@ struct Settings {
     bool on = true;
     float holdSeconds = 2.0f;   // hold A this long to skip (the owner: 2 s)
     float tapSeconds = 0.3f;    // a press shorter than this still reaches the game, as a tap
-    float speed = 6.0f;         // the game's clock this many times faster while skipping
+    float speed = 50.0f;        // the game's clock this many times faster while skipping (behind black)
     float maxSeconds = 180.0f;  // a skip never runs longer than this (real seconds)
     float chainSeconds = 3.0f;  // a cutscene again within this after a skip ended: skipped too
     float drainSeconds = 0.4f;  // a let-go ring empties in this long
@@ -36,7 +36,7 @@ struct Settings {
 };
 
 inline constexpr float kMinSpeed = 1.5f;
-inline constexpr float kMaxSpeed = 16.0f;
+inline constexpr float kMaxSpeed = 64.0f;  // the owner: 16 still felt slow
 
 namespace detail {
 
@@ -66,7 +66,7 @@ inline bool Number(const std::string& word, float* out) {
 // One line of cutscene_skip.txt. False if it is not understood (it then changes nothing).
 //   off | on
 //   hold <s>   (0.5 to 10)      tap <s>   (0 to 1, under hold)
-//   speed <x>  (1.5 to 16)      max <s>   (10 to 1200)
+//   speed <x>  (1.5 to 64)      max <s>   (10 to 1200)
 //   chain <s>  (0 to 30)        mute 0|1
 inline bool ParseLine(const std::string& line, Settings* settings) {
     size_t at = 0;

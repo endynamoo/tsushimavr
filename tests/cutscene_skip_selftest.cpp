@@ -64,7 +64,7 @@ void TestSettings() {
     Settings s = Parse("", &bad);
     Check("settings: no file is on", s.on && bad == 0);
     Near("settings: hold 2 s by default", s.holdSeconds, 2.0f, 1e-6f);
-    Near("settings: x6 by default", s.speed, 6.0f, 1e-6f);
+    Near("settings: x50 by default", s.speed, 50.0f, 1e-6f);
     Check("settings: muted by default", s.mute);
     s = Parse("off\n", &bad);
     Check("settings: off", !s.on && bad == 0);
@@ -80,7 +80,7 @@ void TestSettings() {
     Check("settings: mute 0 keeps the sound", !s.mute);
     s = Parse("speed 100\nhold 0.1\nfoo 3\nspeed\nhold 2 3\n", &bad);
     Check("settings: out of range and unknown lines are counted", bad == 5);
-    Near("settings: and change nothing (speed)", s.speed, 6.0f, 1e-6f);
+    Near("settings: and change nothing (speed)", s.speed, 50.0f, 1e-6f);
     Near("settings: and change nothing (hold)", s.holdSeconds, 2.0f, 1e-6f);
     s = Parse("hold 0.6\ntap 0.9\n", &bad);
     Check("settings: a tap never as long as the hold", s.tapSeconds < s.holdSeconds);
@@ -225,7 +225,7 @@ void TestRun() {
         Check("run: nothing without a fire", !run.active() && out.scale == 1.0f);
         out = run.Update(true, seen, 1010, settings);
         Check("run: a fire starts it", out.started && run.active());
-        Near("run: the clock sped up", out.scale, 6.0f, 1e-6f);
+        Near("run: the clock sped up", out.scale, 50.0f, 1e-6f);
         seen.scripted = 5000;
         out = run.Update(false, seen, 5000, settings);
         Check("run: goes on through the cutscene", run.active() && out.ended == End::None);
@@ -238,7 +238,7 @@ void TestRun() {
         seen.scripted = 6000;
         out = run.Update(false, seen, 6000, settings);
         Check("run: a next scene within 3 s goes on skipping", out.resumed && run.active());
-        Near("run: sped up again", out.scale, 6.0f, 1e-6f);
+        Near("run: sped up again", out.scale, 50.0f, 1e-6f);
         seen.gameplay = 7000;
         out = run.Update(false, seen, 7000, settings);
         Check("run: and ends with it", out.ended == End::Gameplay);
