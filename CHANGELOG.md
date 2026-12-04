@@ -6,6 +6,18 @@ has releases.
 
 ## [Unreleased]
 
+### The focus sounds like the game's slow motion (not tried in the headset yet)
+
+- **`gamesound::PlayFocusStart()` and `PlayFocusEnd()`** for Mushin: the game's own audio
+  state for the slow motion after a perfect parry (Wwise state group `0xEA23CE0F` =
+  `0x52379F18`, found in the code that starts that slow motion) is pushed on the game's own
+  state stack on the game's thread, so every sound, enemies' too, gets the slowed mix, and
+  popped at the end. Events and RTPCs to add come from `mushin_sound.txt`, read live. Only
+  the game's own sounds are used; nothing is shipped. Every function called is byte-checked.
+- **`sound_probe.txt`** (a dev switch on the Debug tab): every Wwise event, RTPC and state
+  within 0.5 s of each slow motion, and a summary line, to name the parry's whoosh in one
+  bout. docs/GAME-SOUND.md.
+
 ### The reins follow the hands, and loose steering (not tried in the headset yet)
 
 - **The reins follow the hands** (the owner after bout 131: "the reins anchor to the
