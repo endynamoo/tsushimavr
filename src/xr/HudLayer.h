@@ -34,8 +34,9 @@ bool Wanted();
 // Draws the edges of the game's image (an SRV in the heap that is already set on the list)
 // into the HUD's image. Call while recording the headset's frame; then Release() after the
 // list was executed, whether or not anything was drawn.
-// beforeUi is the same image from before the game's UI pass (render/HudSplit.h) when
-// haveBeforeUi: then only what the UI drew is kept. Without one, pass the image again.
+// With haveBeforeUi, source and beforeUi are the game's UI target from after and from before
+// its UI pass of one game frame (render/HudSplit.h): then only what the UI drew is kept.
+// Without them, source is the game's image, and pass it again as beforeUi.
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
             bool haveBeforeUi);

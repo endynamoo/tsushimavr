@@ -1,0 +1,228 @@
+#pragma once
+
+#include <cmath>
+
+#include "game/CameraMath.h"
+
+// The calibration prompt (docs/AUTO-CALIBRATION.md, "At every start"): at each start of the
+// game, once the headset shows the game in play, a panel in front of the player says "Stand
+// up straight, hold your arms out in a T", with a small T-pose figure. While the T is held it
+// shows the hold's progress, and "Done" when the long buzz comes. It goes away after 20 s
+// without a T, or when B is pressed (skip); the last calibration (or the defaults) stays then.
+// no_calibration_prompt.txt turns it off. calibrate_now.txt (the launcher's "Calibrate my
+// body") shows it too.
+//
+// Pure: the prompt's states, where the panel goes, and its corners in an eye's clip space. The
+// runtime (AutoCalibration.cpp) runs the states; xr/HeadTracking.cpp and
+// render/CalibrationPanel.cpp draw it. Tested in tests/calibration_prompt_selftest.cpp.
+namespace tsv::prompt {
+
+inline constexpr float kSettleS = 2.0f;    // in play this long before it shows
+inline constexpr float kTimeoutS = 20.0f;  // shown this long (in play) without a T: skipped
+inline constexpr float kDoneS = 2.0f;      // "Done" stays this long
+inline constexpr float kFadeS = 0.3f;      // in and out
+
+enum class Phase {
+    Off,      // nothing asked
+    Waiting,  // asked: waits for the game in play
+    Shown,    // "Stand up straight, hold your arms out in a T", and the hold's progress
+    Done,     // "Done"
+};
+
+enum class Event {
+    None,
+    Show,      // it appears now: place the panel in front of the head
+    Finished,  // the calibration ended: "Done"
+    Skipped,   // B
+    TimedOut,  // 20 s without a T
+    Gone,      // "Done" went away
+};
+
+inline const char* EventName(Event e) {
+    switch (e) {
+        case Event::Show: return "shown";
+        case Event::Finished: return "done";
+        case Event::Skipped: return "skipped (B)";
+        case Event::TimedOut: return "skipped (no T-pose in 20 s)";
+        case Event::Gone: return "gone";
+        default: return "";
+    }
+}
+
+struct Input {
+    float dt = 0.0f;
+    bool inPlay = false;     // the headset shows the game from Jin's eyes (not a menu or a load)
+    bool skip = false;       // B was pressed since the last update
+    bool holding = false;    // the T-pose is being held (the calibration's Session)
+    float progress = 0.0f;   // of that hold, 0 to 1
+    bool finished = false;   // the calibration finished in this update
+};
+
+// What the headset draws.
+struct View {
+    bool visible = false;
+    bool done = false;       // "Done" instead of the instructions
+    float progress = 0.0f;   // the bar, 0 to 1
+    float alpha = 0.0f;      // fades in and out
+};
+
+class Prompt {
+public:
+    // Asks for it (at the start, or calibrate_now.txt). Nothing if it is already up.
+    void Request() {
+        if (phase_ == Phase::Off) {
+            phase_ = Phase::Waiting;
+            settled_ = 0.0f;
+        }
+    }
+    // Whether the calibration should take the T now as asked (2 s hold).
+    bool Active() const { return phase_ == Phase::Shown; }
+    Phase phase() const { return phase_; }
+    const View& view() const { return view_; }
+
+    Event Update(const Input& in) {
+        float dt = in.dt;
+        if (!(dt > 0.0f) || dt > 0.5f) {
+            dt = 0.0f;  // a pause (a menu, a load) does not count
+        }
+        Event event = Event::None;
+        switch (phase_) {
+            case Phase::Off:
+                break;
+            case Phase::Waiting:
+                settled_ = in.inPlay ? settled_ + dt : 0.0f;
+                if (in.inPlay && settled_ >= kSettleS) {
+                    phase_ = Phase::Shown;
+                    shown_ = 0.0f;
+                    fade_ = 0.0f;
+                    event = Event::Show;
+                }
+                break;
+            case Phase::Shown:
+                if (in.finished) {
+                    phase_ = Phase::Done;
+                    done_ = 0.0f;
+                    event = Event::Finished;
+                    break;
+                }
+                if (in.skip) {
+                    phase_ = Phase::Off;
+                    event = Event::Skipped;
+                    break;
+                }
+                if (in.inPlay) {
+                    shown_ += dt;
+                }
+                if (!in.holding && shown_ >= kTimeoutS) {
+                    phase_ = Phase::Off;
+                    event = Event::TimedOut;
+                }
+                break;
+            case Phase::Done:
+                done_ += dt;
+                if (done_ >= kDoneS) {
+                    phase_ = Phase::Off;
+                    event = Event::Gone;
+                }
+                break;
+        }
+        const bool up = (phase_ == Phase::Shown || phase_ == Phase::Done) && in.inPlay;
+        fade_ = up ? std::fmin(1.0f, fade_ + dt / kFadeS) : 0.0f;
+        view_.visible = up;
+        view_.done = phase_ == Phase::Done;
+        view_.progress = phase_ == Phase::Done
+                             ? 1.0f
+                             : (in.holding ? std::fmin(1.0f, std::fmax(0.0f, in.progress)) : 0.0f);
+        // "Done" fades out over its last kFadeS.
+        const float out = phase_ == Phase::Done ? std::fmin(1.0f, (kDoneS - done_) / kFadeS) : 1.0f;
+        view_.alpha = up ? std::fmax(0.0f, std::fmin(fade_, out)) : 0.0f;
+        return event;
+    }
+
+private:
+    Phase phase_ = Phase::Off;
+    float settled_ = 0.0f;
+    float shown_ = 0.0f;
+    float done_ = 0.0f;
+    float fade_ = 0.0f;
+    View view_;
+};
+
+// --- Where the panel is ---------------------------------------------------------------------
+
+// The panel in the LOCAL space (OpenXR: metres, +Y up, -Z forward): its centre, and its right
+// and up half-extents. Upright, facing the head, kDistance ahead along the head's level
+// forward and kBelow under the eyes, kWidth x kHeight (the image is 2:1).
+inline constexpr float kDistance = 1.6f;
+inline constexpr float kBelow = 0.10f;
+inline constexpr float kWidth = 1.0f;
+inline constexpr float kHeight = 0.5f;
+
+struct Panel {
+    float centre[3] = {};
+    float right[3] = {kWidth * 0.5f, 0.0f, 0.0f};  // half the width
+    float up[3] = {0.0f, kHeight * 0.5f, 0.0f};    // half the height
+};
+
+inline Panel Place(const float head[3], const float headQ[4]) {
+    static constexpr float kForward[3] = {0.0f, 0.0f, -1.0f};
+    float f[3];
+    cameramath::Rotate(headQ, kForward, f);
+    float length = std::sqrt(f[0] * f[0] + f[2] * f[2]);
+    if (!(length > 1.0e-3f)) {  // looking straight up or down: ahead is -Z
+        f[0] = 0.0f;
+        f[2] = -1.0f;
+        length = 1.0f;
+    }
+    f[0] /= length;
+    f[2] /= length;
+    Panel p;
+    p.centre[0] = head[0] + f[0] * kDistance;
+    p.centre[1] = head[1] - kBelow;
+    p.centre[2] = head[2] + f[2] * kDistance;
+    // Right of a forward (x, 0, z) is (-z, 0, x).
+    p.right[0] = -f[2] * kWidth * 0.5f;
+    p.right[1] = 0.0f;
+    p.right[2] = f[0] * kWidth * 0.5f;
+    p.up[0] = 0.0f;
+    p.up[1] = kHeight * 0.5f;
+    p.up[2] = 0.0f;
+    return p;
+}
+
+// --- The panel in one eye ------------------------------------------------------------------
+
+// An eye's pose (LOCAL) and its field of view as tangents (left and down negative).
+struct Eye {
+    float position[3] = {};
+    float orientation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float tanLeft = -1.0f, tanRight = 1.0f, tanDown = -1.0f, tanUp = 1.0f;
+};
+
+// The four corners' clip-space positions (x, y, z, w), in the order top left, top right,
+// bottom left, bottom right (the shader's triangle strip; uv (0,0), (1,0), (0,1), (1,1)). z is
+// half of w: no depth, and a corner behind the eye (w < 0) is clipped by the GPU, not mirrored.
+inline void Corners(const Panel& panel, const Eye& eye, float out[4][4]) {
+    // The inverse of the eye's rotation: its conjugate.
+    const float inverse[4] = {-eye.orientation[0], -eye.orientation[1], -eye.orientation[2],
+                              eye.orientation[3]};
+    const float sx[4] = {-1.0f, 1.0f, -1.0f, 1.0f};
+    const float sy[4] = {1.0f, 1.0f, -1.0f, -1.0f};
+    const float width = eye.tanRight - eye.tanLeft;
+    const float height = eye.tanUp - eye.tanDown;
+    for (int c = 0; c < 4; ++c) {
+        float world[3], local[3];
+        for (int i = 0; i < 3; ++i) {
+            world[i] = panel.centre[i] + sx[c] * panel.right[i] + sy[c] * panel.up[i] -
+                       eye.position[i];
+        }
+        cameramath::Rotate(inverse, world, local);
+        const float w = -local[2];
+        out[c][0] = (2.0f * local[0] - (eye.tanRight + eye.tanLeft) * w) / width;
+        out[c][1] = (2.0f * local[1] - (eye.tanUp + eye.tanDown) * w) / height;
+        out[c][2] = 0.5f * w;
+        out[c][3] = w;
+    }
+}
+
+}  // namespace tsv::prompt

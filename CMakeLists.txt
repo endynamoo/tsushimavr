@@ -18,6 +18,7 @@ add_library(tsushimavr SHARED
     src/core/GameBuild.cpp
     src/game/AudioProbe.cpp
     src/game/CameraProbe.cpp
+    src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/CombatArbiter.cpp
@@ -50,9 +51,11 @@ add_library(tsushimavr SHARED
     src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
+    src/render/CalibrationPanel.cpp
     src/render/GadgetMesh.cpp
     src/render/GameDepthCopy.cpp
     src/render/Sparks.cpp
+    src/render/Vignette.cpp
     src/render/ShaderSet.cpp
     src/render/PoseTrace.cpp
     src/platform/MemoryScan.cpp
@@ -75,7 +78,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -655,6 +658,21 @@ set_target_properties(sparks_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the comfort options (src/xr/Comfort.h: turn_mode.txt's snap turn and
+# comfort_vignette.txt's vignette), and the vignette drawn on the software device. Run:
+#   build\bin\comfort_selftest.exe
+add_executable(comfort_selftest tests/comfort_selftest.cpp src/render/Vignette.cpp src/render/ShaderSet.cpp)
+target_include_directories(comfort_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(comfort_selftest tsv_shaders)
+target_compile_definitions(comfort_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(comfort_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(comfort_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(comfort_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for physical blocks. Run:
 #   build\bin\block_selftest.exe
 add_executable(block_selftest tests/block_selftest.cpp)
@@ -1014,6 +1032,32 @@ target_include_directories(debug_tools_selftest PRIVATE src)
 target_compile_options(debug_tools_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(debug_tools_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(debug_tools_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for auto calibration's pure part: the T-pose, holding it, the measurements,
+# the reach scale, the chase camera's offset and the files (header only). Run:
+#   build\bin\auto_calibrate_selftest.exe
+add_executable(auto_calibrate_selftest tests/auto_calibrate_selftest.cpp)
+target_include_directories(auto_calibrate_selftest PRIVATE src)
+target_compile_options(auto_calibrate_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(auto_calibrate_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(auto_calibrate_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the calibration prompt: its states (shown at the start, skipped by B or
+# after 20 s, "Done"), where the panel goes, its corners in an eye, and its image (header
+# only). Run:
+#   build\bin\calibration_prompt_selftest.exe
+add_executable(calibration_prompt_selftest tests/calibration_prompt_selftest.cpp)
+target_include_directories(calibration_prompt_selftest PRIVATE src)
+target_compile_options(calibration_prompt_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(calibration_prompt_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

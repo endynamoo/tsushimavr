@@ -110,16 +110,28 @@ before the game's UI pass** as well, and keeps only what that pass changed
 - **Finding the UI pass.** The draw trace of 2026-12-03 (`docs/GAME-DEPTH-PLAN.md`, 1.1)
   saw it: a depth buffer of the backbuffer's size, `D32_FLOAT_S8X24_UINT`, cleared late with
   the depth flag only (the scene's own depth is cleared with depth and stencil), then about
-  138 draws, mostly instanced quads, into an `R8G8B8A8_UNORM` target of 2560x1440. Hooks on
-  the game's command lists (`ClearDepthStencilView`, `OMSetRenderTargets`, the draws; the
-  device's view creation to know which resource a view is) see that clear, then the
-  backbuffer bound together with that depth.
-- **The copy.** Before the first draw after that binding, the backbuffer is copied into a
-  texture of the mod's own, in the game's own command list: a barrier from `RENDER_TARGET` to
-  `COPY_SOURCE`, the copy, and back to `RENDER_TARGET` (the draw that follows needs it there,
-  so that is its state). Nothing the game draws or reads is changed; the game's list gets
-  those three commands, once a frame. At present the copy goes into the capture slot next to
-  the image itself (`FrameCapture.cpp`), and the headset's HUD image reads both.
+  138 draws, mostly instanced quads, into an `R8G8B8A8_UNORM` target of 2560x1440. That
+  target is **the game's own image, not the backbuffer**: after the UI pass the game draws it
+  into another target with one fullscreen triangle, and that into the swapchain's buffer in a
+  list of its own (see "Clouds through the HUD" below). Hooks on the game's command lists
+  (`ClearDepthStencilView`, `OMSetRenderTargets`, the draws, `ResourceBarrier`, `Close`; the
+  device's view creation to know which resource a view is) see that clear, then a target of
+  the backbuffer's size bound together with that depth: that target is the UI's.
+- **The copies.** Before the first draw after that binding, the UI target is copied into a
+  texture of the mod's own ("before"), in the game's own command list: a barrier from
+  `RENDER_TARGET` to `COPY_SOURCE`, the copy, and back to `RENDER_TARGET` (the draw that
+  follows needs it there, so that is its state). At the end of the pass the same target is
+  copied again ("after"): before the first barrier of that list that moves the target out of
+  its state (from the state the barrier names), or, if there is none, at the list's `Close`
+  (still `RENDER_TARGET`). The pass's list moves between threads (bind and clear on one, the
+  UI's draws on another, `Close` on the first), so the wait for the "after" copy is kept by
+  list, not by thread. Nothing the game draws or reads is changed; the game's list gets those
+  commands twice a frame. Both copies are of one target in one game frame, so they always
+  match each other (also under alternate-eye rendering: the pair goes with the image whose
+  present follows that frame). At present the pair goes into the capture slot next to the
+  image itself (`FrameCapture.cpp`, SRVs at `kSlots + slot` and `2 * kSlots + slot`), and the
+  headset's HUD image reads the pair: "after" as the post image and "before" as the pre image.
+  The HUD's colours are thus the UI target's, from before the game's last full-screen pass.
 - **The mask.** The UI blends over the scene: `post = a * ui + (1 - a) * pre`. A pixel that
   changed by more than `mask` (3 % in the channel that changed most) is HUD, fully from 4
   times that, so antialiased text keeps soft edges; its colour, premultiplied, is
@@ -132,8 +144,54 @@ before the game's UI pass** as well, and keeps only what that pass changed
   (the HUD split)` or `hud: the key (no copy from before the UI pass)`.
 - **Off:** `no_hud_split.txt` (or `no_floating_ui.txt`) in the game folder when the game
   starts: the hooks are not installed at all. In safe mode they are not either.
-- **Cost:** two copies of the image a frame on the GPU (about 15 MB each at 2560x1440, a
-  fraction of a millisecond), and a texture per capture slot (8 of them, about 120 MB).
+- **Cost:** four copies of the image a frame on the GPU (two in the game's list, two at
+  present; about 15 MB each at 2560x1440, a fraction of a millisecond together), and two
+  textures per capture slot (8 slots, about 240 MB).
+
+### Clouds through the HUD (bout 128, 2026-12-04)
+
+The owner, bout 128: "clouds coming through HUD". The log said why, every second of the
+bout: `hud split: in the last second 210 UI depth clears, 210 backbuffer binds (0 with the UI
+depth), 0 copies before the UI; 0 of 210 images had one (the HUD uses the key)`. The UI pass's
+depth was found every frame, but it was never bound with the backbuffer, so no copy was ever
+made and the HUD fell back to the brightness key (`key = 0.6`), which keeps every bright pixel:
+the clouds and the sky inside the HUD's rectangles.
+
+The draw trace of 2026-12-03 shows the frame's order: the scene and post-processing into a
+2560x1440 `R8G8B8A8_UNORM` target (the game's own image), the UI pass into **that same
+target** with the late D32S8 (bound three times, cleared once, then about 50 indexed quads on
+another thread), then one fullscreen triangle from it into another 2560x1440 target, and last
+a list of five quads into the swapchain's buffer, with no depth. The "backbuffer binds" the
+log counted were that last list. So the rule "the backbuffer bound with the UI depth" could
+never match.
+
+The fix (`HudSplitRules.h UiPassBind`, `HudSplit.cpp`): the UI pass is any single-sample
+target of the backbuffer's size bound with the UI depth; that target is copied before its
+first UI draw and again at the end of the pass, and the HUD's mask compares those two
+(`Pick` takes any target, and only a finished pair). Comparing "before" with the presented
+backbuffer would not do: the game's last passes change every pixel a little, so the scene
+would show through the mask again. `hud_split_selftest` replays the binds of one traced frame
+(the three UI binds are found, the scene's, the post-processing's, the output's and the
+swapchain's are not), and checks the pair's ring and the lists' waits.
+
+**Bout 130: the first version of this fix crashed** right after the splash, on its first copy
+(`tsushimavr.asi+0x115A5F`, `rax=0`, `r8=0`: a call through a null vtable entry with the
+arguments of `CreateCommittedResource`). The game makes two D3D12 devices and drops the first;
+the split kept the device pointer from its device hook, which saw only the first one, and so
+made its first texture on a freed device (before bout 128's fix no copy was ever made, so that
+pointer was never used). Now the device is taken from the UI target itself each time
+(`GetDevice`); the ring remembers which device its textures are on and starts again on another
+one; `Find` gives a pair only on the presenting device. Every copy also runs under a
+structured-exception guard: a fault turns the split off for the session (`hud split: a fault
+(0x...) in its copies: the split is off for this session, the HUD uses the key`) instead of
+taking the game down, and descriptions of resources found through views are read guarded.
+`hud_split_selftest` checks that nothing is assumed set up (no list, no target, a fault, the
+dropped device, an empty ring: each skips the copy, and the HUD uses the key).
+
+The log now says, once: `hud split: the UI pass draws into ... (2560x1440 format 28, the game's
+own target, not a backbuffer)`, and once a second: `hud split: in the last second N UI depth
+clears, B binds of a target with the UI depth, C copies before the UI and A after it (x at a
+barrier, y at the list's end); X of Y images had the pair`.
 
 ## When it switches, and the log
 
@@ -166,13 +224,15 @@ Log lines (all start with `floating ui:`):
 - `hud: settings ... layout=parts spread=1.00 bottom=-27 deg top=2 deg mask=0.030` when the
   HUD's numbers are read.
 - `hud split: ON ...` at start; `hud split: device hooks rtv=1 dsv=1` and `hud split: command
-  list vtable ... hooked (6 of 6)`; `hud split: backbuffer ...`; `hud split: the UI pass's
-  depth is ...` when the clear is first seen.
-- Once a second: `hud split: in the last second N UI depth clears, M backbuffer binds (K with
-  the UI depth), C copies before the UI; X of Y images had one`. This line says whether the
-  rules found the pass: if K is 0 the UI draws into a target that is not the backbuffer (then
-  the next step is to copy that target instead), if the clears are 0 the pass's depth is not
-  the one the trace saw.
+  list vtable ... hooked (8 of 8)`; `hud split: backbuffer ...`; `hud split: the UI pass's
+  depth is ...` when the clear is first seen; `hud split: the UI pass draws into ...` when its
+  target is first seen; `hud split: before-UI texture N made` and `after-UI texture N made`.
+- Once a second: `hud split: in the last second N UI depth clears, B binds of a target with
+  the UI depth, C copies before the UI and A after it (x at a barrier, y at the list's end);
+  X of Y images had the pair`. This line says whether the rules found the pass: if the clears
+  are 0 the pass's depth is not the one the trace saw; if B is 0 the UI's target is not of the
+  backbuffer's size; if A is below C the pass's end was missed (a split barrier, or the list
+  reset without `Close`); X near Y is the goal.
 
 ## What was checked offline
 
@@ -190,8 +250,9 @@ Log lines (all start with `floating ui:`):
   kept in its own colour, a blended one without the scene's part, a dark panel over a bright
   sky is kept, soft rims stay premultiplied): `hud_layout_selftest` (174 checks).
 - The HUD split's rules (which clear and which binding start the UI pass, against the
-  trace's other depth buffers; which copy belongs to which presented image; one copy a frame):
-  `hud_split_selftest` (24 checks).
+  trace's other depth buffers and the binds of one traced frame; which pair belongs to which
+  presented image, only finished pairs, one pair a frame; the lists' waits for the "after"
+  copy; nothing assumed set up): `hud_split_selftest` (63 checks).
 - The HUD shader (now with the copy at t1) makes a pipeline as DXIL and as DXBC on the
   software device: `highlight_selftest`.
 - The launcher's table, and that the uninstall script removes `no_floating_ui.txt`,
@@ -202,13 +263,20 @@ Log lines (all start with `floating ui:`):
 Bout 126 saw the first version: the layout too high, and the scene showing on the HUD's
 parts. Nothing since then has been seen in a headset. In particular:
 
-0. **The HUD split** (new, the riskiest part): that the log's `hud split:` line shows UI
-   depth clears, binds with the UI depth and copies every frame, and `X of Y images had one`
-   near all; that the HUD's parts then show only the HUD; that nothing in the game's own
-   window or image changes (no flicker, no black frame, no lost HUD in the window); and no
-   frame-time change. The copy adds a barrier on the game's backbuffer in the game's own
-   command list; a wrong state there is undefined behaviour in D3D12, so a crash or a GPU
-   hang at load means `no_hud_split.txt` first.
+0. **The HUD split** (the riskiest part; bout 128 showed clouds through the HUD because no
+   copy was ever made, fixed since: "Clouds through the HUD" above). Test: start the game
+   with the recording on, play outdoors under a bright, cloudy sky with the health bar and
+   the icons up, look at the HUD's parts against the sky and against dark ground, then open
+   and close the map once. Pass: the log has `hud split: the UI pass draws into ... the
+   game's own target`, and once a second B, C and A all about one a frame and `X of Y images
+   had the pair` near all (not `(the HUD uses the key)`); `hud: only what the game's UI pass
+   drew (the HUD split)`; the HUD's parts show only the health bar, icons and text, with no
+   clouds or sky around them; nothing in the game's own window changes (no flicker, no black
+   frame, no lost HUD in the window); no frame-time change. The copies add barriers on the
+   game's UI target in the game's own command list; a wrong state there is undefined
+   behaviour in D3D12, so a crash, a GPU hang at load or a broken window image means
+   `no_hud_split.txt` first, and the log's `(x at a barrier, y at the list's end)` says which
+   end of the pass was used.
 
 1. Whether the pause menu, the map and the inventory really stop the gameplay camera (if
    the game keeps posing it under a menu, the menu stays in the VR view with the HUD's parts,

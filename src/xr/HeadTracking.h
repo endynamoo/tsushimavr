@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/BowGrips.h"
+#include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
 #include "game/Reins.h"
 #include "game/TorsoGadgets.h"
@@ -113,8 +114,18 @@ void RequestRecenter();
 uint64_t RecenterCount();
 
 // True while the player is turning with the right stick, and for a moment after
-// so the game camera's easing still counts as part of that turn.
+// so the game camera's easing still counts as part of that turn. With snap turn
+// (turn_mode.txt), also for 0.25 s after each snap.
 bool PlayerTurning();
+
+// Only the smooth turn: the right stick sent to the game, whose camera turns with it. The
+// view's heading follows the game camera's turns only then (CameraMath.h ViewHeading).
+bool SmoothTurning();
+
+// Snap turn (turn_mode.txt, Comfort.h): the turns of the view asked for since the last call,
+// in radians about the game's +Z (a snap to the right is negative); 0 if none. For the camera
+// hook, which adds it to the view's heading (ViewHeading::Turn).
+float TakeSnapTurn();
 
 // True while the player pushes the left stick, and for a second after B (dodge).
 bool PlayerMoving();
@@ -183,5 +194,23 @@ float StereoToeDegrees();
 float StereoHalfIpd();
 void SetStereoToe(float degrees);
 void SetStereoHalfIpd(float centimetres);
+
+// Auto calibration (docs/AUTO-CALIBRATION.md, game/AutoCalibrate.h).
+// The reach scale (reach.txt): HandPose gives each controller moved toward or away from the
+// head by it. 1 is the controllers as they are.
+void SetReachScale(float scale);
+float ReachScale();
+// A controller's grip position as tracked, before the reach scale (LOCAL space, metres).
+bool RawHandPose(int hand, float position[3]);
+// The LOCAL origin's height above the floor (STAGE space), metres; NaN if not known.
+float FloorHeightMetres();
+// One buzz in both controllers, 0 to 1, for `durationNs`.
+void CueHands(float strength, uint64_t durationNs);
+// The calibration prompt (game/CalibrationPrompt.h): whether the headset shows the game in
+// play (from Jin's eyes, not a menu or a load, with the prompt's pipeline already tried), the
+// last B press (GetTickCount64, 0 none), and what to draw (kept for 500 ms; send it again).
+bool GameInPlay();
+uint64_t BPressTick();
+void SetCalibrationPrompt(const prompt::View& view, const prompt::Panel& panel);
 
 }  // namespace tsv::xr

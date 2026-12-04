@@ -388,7 +388,7 @@ void TestDraw() {
 // driver overflowed its compiler's stack on the DXBC ones (2026-12-03).
 void TestShaderSet() {
     for (const char* name : {"xr_blit", "xr_blit_debug", "xr_panel", "highlight", "sparks",
-                             "gadget_mesh", "hud"}) {
+                             "gadget_mesh", "hud", "calibration_panel"}) {
         char label[96];
         std::snprintf(label, sizeof(label), "shaders: %s is built in as signed DXIL", name);
         Check(label, tsv::shaders::HasDxil(name) && tsv::shaders::DxilSigned(name));
@@ -452,7 +452,7 @@ void TestBothKinds() {
     // as constants here, which a shader cannot tell apart.
     const Case cases[] = {{"xr_blit", 0, 45, 16}, {"xr_blit_debug", 0, 45, 16},
                           {"xr_panel", 16, 1, 0}, {"highlight", 40, 0, 0}, {"sparks", 60, 0, 0},
-                          {"hud", 8, 0, 0}};
+                          {"hud", 8, 0, 0}, {"calibration_panel", 20, 0, 0}};
     for (const Case& c : cases) {
         ID3D12RootSignature* root = TestRoot(device, c.b0, c.b1, c.b2);
         for (const shaders::Kind kind : {shaders::Kind::Dxil, shaders::Kind::Dxbc}) {

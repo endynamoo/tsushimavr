@@ -123,7 +123,7 @@ void TestCompilerCrash() {
           !progress::DriverCompilerCrash(make(Stage::Session, "0xC0000005 (access violation) at nvwgf2umx.dll+0x1234", nullptr)));
     Check("compiler: not without a crash", !progress::DriverCompilerCrash(make(Stage::Session, nullptr, "sparks")));
 
-    for (const char* name : {"highlight", "sparks", "panel", "gadget_meshes", "hud"}) {
+    for (const char* name : {"highlight", "sparks", "panel", "gadget_meshes", "hud", "calibration_panel", "vignette"}) {
         const progress::CompilerCrashPlan plan =
             progress::PlanAfterCompilerCrash(make(Stage::FirstGameFrame, kTester, name));
         char label[96];

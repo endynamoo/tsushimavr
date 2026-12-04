@@ -231,6 +231,69 @@ void TestFiles() {
     Value second = Default(curve);
     second.numbers[1] = 20.0f;
     Check("files: a second that is not the default", FileWanted(curve, second));
+
+    // Auto calibration (docs/AUTO-CALIBRATION.md): saving keeps the head anchor's measured
+    // numbers, writes the tested ones into a new or empty file, and leaves others as before.
+    const Setting& boom = *Find(L"camera_boom.txt");
+    const Value boomOn = Default(boom);
+    Check("calibrated: the head anchor's three", boom.calibrated && Find(L"camera_eye.txt")->calibrated &&
+                                                     Find(L"camera_up.txt")->calibrated);
+    Check("calibrated: not the stereo's", !Find(L"stereo_ipd.txt")->calibrated &&
+                                              !Find(L"stereo_toe.txt")->calibrated);
+    Check("calibrated: a new file gets the tested number", SaveText(boom, boomOn, false, "") == "300\n");
+    Check("calibrated: an empty one too", SaveText(boom, boomOn, true, " \r\n") == "300\n");
+    Check("calibrated: measured numbers are kept", SaveText(boom, boomOn, true, "287\n") == "287\n");
+    Check("calibrated: others are written as before",
+          SaveText(attackers, Default(attackers), true, "1 1\n") == attackers.content);
+    Check("calibrated: numbers as before", SaveText(pull, Default(pull), true, "500\n") == FileText(pull, Default(pull)));
+    const Setting& reach = *Find(L"reach.txt");
+    Check("calibrated: no reach file by default", !FileWanted(reach, Default(reach)));
+    const Value scaled = FromFile(reach, true, "0.92\n");
+    Check("calibrated: the reach scale is read", scaled.numbers[0] == 0.92f && FileWanted(reach, scaled));
+    Check("calibrated: a wild reach scale is the default", FromFile(reach, true, "3\n").numbers[0] == 1.0f);
+    const Setting& gesture = *Find(L"auto_calibrate.txt");
+    Check("calibrated: the gesture is off until tried", !gesture.tested && !Default(gesture).on);
+    Check("calibrated: the launcher's request is a development switch", InList(DevSwitches(), kCalibrateFile));
+    // Comfort's choices (turn_mode.txt, comfort_vignette.txt): no file is the first, each other
+    // is its line, and a file with something else is kept as it is.
+    const Setting* turn = Find(L"turn_mode.txt");
+    const Setting* vignette = Find(L"comfort_vignette.txt");
+    const Setting* fade = Find(L"snap_fade.txt");
+    Check("comfort: the three settings", turn && vignette && fade);
+    if (!turn || !vignette || !fade) return;
+    Check("comfort: on the Movement tab", turn->tab == Tab::Movement && vignette->tab == Tab::Movement &&
+                                              fade->tab == Tab::Movement);
+    Check("comfort: choices", turn->kind == Kind::Choice && turn->choices && turn->choices->size() >= 3 &&
+                                  vignette->kind == Kind::Choice && vignette->choices &&
+                                  vignette->choices->size() == 4 && fade->kind == Kind::On);
+    Check("comfort: off by default, with no file",
+          Default(*turn).choice == 0 && !FileWanted(*turn, Default(*turn)) && Default(*vignette).choice == 0 &&
+              !FileWanted(*vignette, Default(*vignette)) && !Default(*fade).on && !turn->tested &&
+              !vignette->tested && !fade->tested);
+    Check("comfort: the first choice has no file", !(*turn->choices)[0].text && !(*vignette->choices)[0].text);
+    Check("comfort: no file is the first", FromFile(*turn, false, "").choice == 0);
+    for (const Setting* s : {turn, vignette}) {
+        for (size_t i = 1; i < s->choices->size(); ++i) {
+            Value v = Default(*s);
+            v.choice = static_cast<int>(i);
+            const std::string text = FileText(*s, v);
+            Check("comfort: each choice has its line", FileWanted(*s, v) && !text.empty() && text.back() == '\n');
+            Check("comfort: and is read back", FromFile(*s, true, text).choice == static_cast<int>(i));
+            Check("comfort: a label", (*s->choices)[i].label[0] != L'\0');
+        }
+    }
+    Check("comfort: read in any case and spacing", FromFile(*turn, true, "  SNAP   45\r\n").choice == 2 &&
+                                                       FromFile(*vignette, true, "High").choice == 3);
+    const Value own = FromFile(*turn, true, "snap 40 fade\n");
+    Check("comfort: another line is the player's own", own.choice == -1 && own.own == "snap 40 fade\n");
+    Check("comfort: and is kept as it is", FileWanted(*turn, own) && FileText(*turn, own) == "snap 40 fade\n");
+    Check("comfort: the choice key", ChoiceKey(" Snap\t30 \n") == "snap 30" && ChoiceKey("") == "");
+    Check("comfort: not set aside in safe mode (not an On switch)", [&] {
+        for (const std::wstring& f : SafeModeAside()) {
+            if (f == L"turn_mode.txt" || f == L"comfort_vignette.txt") return false;
+        }
+        return true;
+    }());
 }
 
 void TestProblems() {
@@ -717,6 +780,10 @@ void TestPages() {
     Check("settings: dev adds Mod settings and Debug, last",
           dev == std::vector<Page>{Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug});
     for (Page p : dev) Check("settings: never Play", p != Page::Play);
+    // Comfort is accessibility, not a mod setting: players see it.
+    Check("pages: Comfort is 6, for everyone", static_cast<int>(Page::Comfort) == 6 &&
+                                                   OpenPage(6, false) == Page::Comfort &&
+                                                   OpenPage(6, true) == Page::Comfort);
 
     // The Debug page's note: which preset the boxes match.
     for (size_t p = 0; p < DebugPresets().size(); ++p) {

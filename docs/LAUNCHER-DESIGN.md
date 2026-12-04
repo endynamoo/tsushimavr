@@ -72,9 +72,9 @@ bottom bar with **Skip launcher**, **Save** and **Done** (Done is Back; Play sav
 |---|---|---|---|---|
 | (Home) | 0 | yes | yes | above |
 | Graphics | 1 | yes | yes | the five preset cards, and under them the game's graphics for VR and for flat |
-| Comfort | 6 | yes | yes | ready for the turn mode and the vignette (feat/comfort) |
+| Comfort | 6 | yes | yes | turning (smooth or snap, the snap's fade) and the vignette ([COMFORT.md](COMFORT.md)) |
 | System | 4 | yes | yes | the game folder and Browse, This PC, Before Play, other programs and the last start, Copy report |
-| Help and logs | 3 | yes | yes | the version and Check for updates, the log, the report, the install guide, Uninstall |
+| Help and logs | 3 | yes | yes | the version and Check for updates, the log, the report, the install guide, Calibrate my body, Uninstall |
 | Mod settings | 2 | no | yes | every mod setting (below) |
 | Debug | 5 | no | yes | the diagnostics (below) |
 

@@ -125,7 +125,8 @@ the game, and the log says which one it is making (`pipeline: making ...`). Afte
 like this, the next start leaves that one out by itself, and writes a file for it in the
 game folder: `no_highlight_pipeline.txt` (the scabbard's highlight),
 `no_sparks_pipeline.txt` (the sparks of a block), `no_gadget_meshes_pipeline.txt` (the
-gourd, kunai and bombs worn on Jin) or `no_hud_pipeline.txt` (the HUD's panel in front of
+gourd, kunai and bombs worn on Jin), `no_vignette_pipeline.txt` (the comfort vignette) or
+`no_hud_pipeline.txt` (the HUD's panel in front of
 you). The game plays the same without them,
 without that effect. Delete the file to try again, for example after a driver update. You
 can also make these files yourself (empty text files) to leave an effect out.
