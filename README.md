@@ -1,6 +1,9 @@
 # Tsushima VR
 
-**"Smoke em if you got em": dev update coming tonight.**
+**Calling testers and early adopters:** clone it or try the launcher EXE, and tell me how it
+feels. **Players: stand by just one more day.** I'm finishing the jank and the standoffs, so
+you can jump into combat and tell me how it feels, while the rolling alpha kicks in and there
+is always something new to test.
 
 **If Flat2VR discord mods see this, please look at my autoban from your server.**
 
@@ -11,8 +14,27 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC): first perso
 headset, Jin's own body following yours, and a katana you draw, swing, block and parry
 with your hands.
 
-**Open alpha: Friday, 2026-12-04.** · **Last update: the combat update, the night of
-2026-12-02.** · **Total working hours so far: 53.**
+**Open alpha: Friday, 2026-12-04.** · **Last update: the Alpha v0.1 release candidate, the
+night of 2026-12-03.** · **Total working hours so far: 66.**
+
+## Alpha v0.1 release candidate (2026-12-03)
+
+- **Enemies that work together** and are trying to murder you as quickly as possible:
+  several attack at once, archers shoot in turns, and they evade and guard with their own
+  moves.
+- **Invasions mean overrun:** more enemies spawn, and closer together, not scattered.
+  *But wait: does that feel like an invasion to you?* Tell me.
+- **Enemies react to your physical sword.** Their guard is not all the way wired yet, so you
+  will run into animation locks, and crashes on animations I haven't found yet. Those need
+  correcting, and your reports help.
+- **Gadgets by hand:** the kunai on your left forearm, the gourd on your right hip (drink to
+  heal), a sticky bomb on your chest and a smoke bomb over your shoulder. Grab them and throw
+  them for real. Their shading still needs work, and there is jank.
+- **The VR bow:** take an arrow from the quiver at your hip, lock it in, draw and loose, with
+  a little help onto the enemy you aimed at.
+- **Heavy attacks and thrusts** from big swings and stabs.
+
+Let's work together to make the game even more legendary!
 
 ## The combat update (2026-12-02)
 
@@ -145,7 +167,8 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | **2026-11-30** | The katana by hand: draw, put away, drop, throw, pull back and stick in the ground, with weight. Room scale with stepping feet, hands that stop at solid things, and first fingers |
 | **2026-12-01** | Grips on the hilt and scabbard. Real hits, and blocks and parries with the real blade, with sparks and a clash in the controllers. A launcher, an uninstaller and a dev release pipeline. Signatures for 82 game offsets, so a game update can be followed. 29 self-tests |
 | **2026-12-02** | **The combat update:** the game's own blocks, parries and counters from the real blade, damage by how hard and where a swing hits, finishers and executions, recoil, sparks on the world, a katana that stops at solid things, bigger fights, animals, swatting arrows, smoother riding and a horse call. A first VR bow and gadgets on Jin's body. A crash after finishers fixed, and every log line checked. The launcher's tested settings are the fight setup. 43 self-tests |
-| **Next** | Enemies that block and parry real swings, the VR bow, the gadgets (kunai, bombs, healing), standoffs, Jin's head in his shadow, three hand problems with surfaces, VR interactions, cutscenes, the intro mission and the open world, and a new player's install of the zip |
+| **2026-12-03** | **The Alpha v0.1 release candidate:** enemies that work together, evade and guard against the real sword (not all wired yet), overrun invasions, heavy attacks and thrusts, the VR bow with a quiver and a little aim help, and gadgets by hand (kunai, gourd, sticky and smoke bombs) on the game's own models, hidden behind Jin's arms and lit by the scene. An NVIDIA fix. 56 self-tests |
+| **Next** | Finishing the jank, standoffs, the enemies' guard all the way wired, Jin's head in his shadow, three hand problems with surfaces, VR interactions, cutscenes, the intro mission and the open world, and a new player's install of the zip |
 | **2026-12-04** | **Open alpha:** a zip with the tested settings on. Whether there is also an installer is decided on the day |
 | **After** | The beta, with polish for the hands |
 
@@ -167,8 +190,8 @@ The gates for the alpha are in [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md).
 | Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
 | Left stick click, with the scabbard held | Push the hilt up with your thumb |
 | D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
-| Left grip behind the left shoulder, right grip at the right hip | Take the bow, and an arrow from the quiver; pull it back past the bow and let go to shoot (unfinished) |
-| A grip at the belt, right of the buckle / on the chest strap | Take the healing gourd (hold it at your mouth) / a kunai (throw it) (unfinished) |
+| Left grip behind the left shoulder, right grip behind the right hip | Take the bow, and an arrow from the quiver; pull it back past the bow and let go to shoot |
+| Right grip at the left forearm / right hip / right chest / over the right shoulder | Take a kunai / the healing gourd / a sticky bomb / a smoke bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
 
 The settings files, and what each one does, are in the
 [current status](docs/STATUS.md#live-settings). The launcher changes them too.
