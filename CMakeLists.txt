@@ -47,6 +47,7 @@ add_library(tsushimavr SHARED
     src/platform/Probe.cpp
     src/debug/DebugTools.cpp
     src/platform/CrashGuard.cpp
+    src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
     src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
@@ -259,6 +260,52 @@ target_compile_options(proxy_input_selftest PRIVATE
     /W3
 )
 set_target_properties(proxy_input_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the NVIDIA driver thread stack rule (header only). Run:
+#   build\bin\driver_stack_selftest.exe
+add_executable(driver_stack_selftest tests/driver_stack_selftest.cpp)
+target_include_directories(driver_stack_selftest PRIVATE src)
+target_compile_options(driver_stack_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(driver_stack_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# The CreateThread hook end to end, with a fake NVIDIA driver DLL (nvwgf2umx_fake.dll, which
+# the hook's rule takes for the driver). Run:
+#   build\bin\driver_stack_hook_selftest.exe
+add_library(driver_stack_fake_nv SHARED tests/driver_stack_fake_nv.cpp)
+set_target_properties(driver_stack_fake_nv PROPERTIES
+    OUTPUT_NAME "nvwgf2umx_fake"
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+add_executable(driver_stack_hook_selftest
+    tests/driver_stack_hook_selftest.cpp
+    src/platform/DriverStack.cpp
+    src/common/Log.cpp
+    externals/safetyhook/safetyhook.cpp
+    externals/safetyhook/Zydis.c
+)
+target_include_directories(driver_stack_hook_selftest PRIVATE src externals/safetyhook)
+target_compile_definitions(driver_stack_hook_selftest PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX=
+    _CRT_SECURE_NO_WARNINGS
+    UNICODE
+    _UNICODE
+)
+target_compile_options(driver_stack_hook_selftest PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:/permissive- /utf-8 /W3>
+)
+add_dependencies(driver_stack_hook_selftest driver_stack_fake_nv)
+set_target_properties(driver_stack_hook_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
