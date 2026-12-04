@@ -25,6 +25,20 @@ has releases.
   decide.
 - `standoff_input_selftest` (99 checks), and 6 standoff cases in `native_draw_selftest`.
   docs/STANDOFF-STATUS.md has what is done, what is not, and the test bout.
+### The drawn katana stops at Jin's own body
+
+- **The blade no longer goes through Jin** (the owner after the 2026-12-03 headset test:
+  "katana doesn't collide with Jin but needs to"). His torso (two tubes, hips to chest,
+  12.5 cm with armour), thighs, shins, both upper arms, and the left forearm and palm when
+  that hand is not on the hilt are capsules in his model space; the blade from the guard to
+  the tip is held at them with BladeTouch.h's planes and solve, turning round the hand and
+  moving it as at a wall (`SwordBody.h`). A fast swing cannot pass a thin limb in one image;
+  a limb that moves onto the blade pushes it out the near way. Not in the game's own moves
+  (finishers, pairs, the combat arbiter's), not at the scabbard's mouth or near its path,
+  and a blade that starts inside him (just drawn) passes until it is out. Pushed 40 cm or
+  69 degrees through him, it lets the body through. On by default; `no_sword_body.txt`
+  turns it off. `swordbody:` log lines. `sword_body_selftest` (35 checks).
+  docs/SWORD-BODY.md has the headset test.
 
 ### The smoke bomb where it is thrown (after bout 103)
 

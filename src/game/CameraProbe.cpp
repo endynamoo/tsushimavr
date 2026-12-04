@@ -85,6 +85,7 @@
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
+#include "game/SwordBody.h"
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
 #include "game/ShadowDistance.h"
@@ -623,6 +624,7 @@ std::atomic<bool> g_physicalSword{false};  // physical_sword.txt turns it on
 std::atomic<float> g_swordTurnLength{bladetouch::kTurnLength};
 std::atomic<uint32_t> g_swordMask{groundray::kSolidFlag};
 std::atomic<bool> g_swordTouching{false};  // it is held out of something now
+std::atomic<bool> g_swordBody{true};       // no_sword_body.txt turns it off (SwordBody.h)
 std::atomic<float> g_handEmpty[2] = {0.0f, 0.0f};  // how far each hand holds nothing, 0 to 1
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
@@ -2618,6 +2620,153 @@ float TouchSword(const float world[16], bool held, const char* why,
     return touching ? touchbuzz::Strength(-pushed) : 0.0f;
 }
 
+// Keeps the drawn katana's blade out of Jin himself (SwordBody.h; on unless
+// no_sword_body.txt): his torso, legs, upper arms and the forearm and palm of the left hand
+// when it is not on the hilt. It turns and moves the right hand that holds it, as TouchSword
+// does for solid things, and before it, so that the world's stop starts from here. All in
+// his model space, so that his walking and turning do not move what it stops at, only his
+// limbs. `chest` is joints 0 to 10 as posed, `scabbard` joint 592; the arms are as the mod
+// posed them one image ago (g_posedArm). `why` is null when it may stop, or why not;
+// `glide`: the hand may still glide back from where it was held (not in the game's own
+// moves). Returns how strongly the right controller should buzz.
+float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::Torso& torso,
+                      const float scabbard[16], bool held, const char* why, bool glide,
+                      nativearms::HandTarget* target) {
+    static std::mutex mutex;
+    static swordbody::Stopper stopper;
+    static LARGE_INTEGER last{};
+    static const char* lastWhy = "";
+    static uint64_t logTick = 0;
+    static unsigned images = 0, touched = 0, through = 0, started = 0;
+    static float most = 0.0f;
+    static double slowest = 0.0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{}, done{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    if (!g_swordBody.load(std::memory_order_relaxed)) {
+        stopper.Reset();
+        lastWhy = "";
+        return 0.0f;
+    }
+    const float slide =
+        g_anchors.load(std::memory_order_relaxed) ? g_hiltSlide.load(std::memory_order_relaxed)
+                                                  : 0.0f;
+    float hand[16], model[16];
+    const bool known = held && hilt::HandJoint(*target, hand) &&
+                       hilt::SwordFromHand(hand, slide, model);
+    const char* reason = !held ? "not in his hand" : !known ? "no grip" : why ? why : "";
+    if (std::strcmp(reason, lastWhy) != 0) {
+        Log("swordbody: the blade stops at Jin himself: %s%s", *reason ? "off, " : "ON", reason);
+        lastWhy = reason;
+    }
+    if (!known) {
+        stopper.Reset();
+        return 0.0f;
+    }
+    swordbody::Shape shape = swordbody::Straight(hilt::Middle(slide));
+    const float radius = g_swordCurve.load(std::memory_order_relaxed);
+    const float level = g_swordLevel.load(std::memory_order_relaxed);
+    for (int i = 0; i < swordbody::kSamples; ++i) {
+        shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+    }
+    shape.hand[1] = nativedraw::CurveY(shape.hand[2], radius, level);
+    // His body, in his model space.
+    swordbody::Joints body;
+    for (int k = 0; k < 3; ++k) {
+        body.hips[k] = chest[nativelegs::kHips * 16 + 12 + k];
+        body.chest[k] = chest[nativespine::kChest * 16 + 12 + k];
+        body.forward[k] = torso.forward[k];
+        body.left[k] = torso.left[k];
+    }
+    body.torso = std::isfinite(body.hips[0] + body.hips[1] + body.hips[2] + body.chest[0] +
+                               body.chest[1] + body.chest[2]);
+    body.legs = true;
+    for (int side = 0; side < 2 && body.legs; ++side) {
+        const nativelegs::LegJoints& leg = nativelegs::kLegs[side];
+        body.legs = ReadPlace(joints, leg.hip, body.leg[side][0]) &&
+                    ReadPlace(joints, leg.knee, body.leg[side][1]) &&
+                    ReadPlace(joints, leg.ankle, body.leg[side][2]);
+    }
+    {
+        PosedArm arms[2];
+        {
+            std::lock_guard arm(g_leftElbowMutex);
+            arms[0] = g_posedArm[0];
+            arms[1] = g_posedArm[1];
+        }
+        const uint64_t now = GetTickCount64();
+        // The left forearm and palm, unless that hand is on the hilt too. Not the right's,
+        // which holds it.
+        const bool leftOnHilt = g_leftOnHilt.load(std::memory_order_relaxed) ||
+                                g_leftShare.load(std::memory_order_relaxed) > 0.0f;
+        for (int side = 0; side < 2; ++side) {
+            const PosedArm& a = arms[side];
+            const bool fresh = a.tick != 0 && now - a.tick <= 200;
+            body.upperArm[side] = fresh;
+            body.forearm[side] = fresh && side == 0 && !leftOnHilt;
+            std::memcpy(body.shoulder[side], a.shoulder, sizeof(a.shoulder));
+            std::memcpy(body.elbow[side], a.elbow, sizeof(a.elbow));
+            std::memcpy(body.wrist[side], a.wrist, sizeof(a.wrist));
+            std::memcpy(body.fingers[side], a.fingers, sizeof(a.fingers));
+        }
+    }
+    swordbody::Capsule capsules[swordbody::kMostCapsules];
+    swordbody::Build(body, capsules);
+    // Never near the scabbard's path, so that the blade goes in at his hip.
+    constexpr int kSkipParts = 4;
+    swordbody::Capsule skip[kSkipParts];
+    int skipCount = 0;
+    if (nativesword::Rigid(scabbard)) {
+        float before[3] = {};
+        for (int i = 0; i <= kSkipParts; ++i) {
+            const float z = nativedrop::kScabbardBody.from +
+                            (nativedrop::kScabbardBody.to - nativedrop::kScabbardBody.from) *
+                                static_cast<float>(i) / kSkipParts;
+            const float at[3] = {0.0f, nativedraw::CurveY(z, radius, level), z};
+            float place[3];
+            nativedraw::ToModel(at, scabbard, place);
+            if (i > 0) {
+                swordbody::Set(before, place, swordbody::kScabbardRoom, &skip[skipCount++]);
+            }
+            std::memcpy(before, place, sizeof(before));
+        }
+    }
+    const swordbody::Correction fix =
+        stopper.Update(model, shape, capsules, swordbody::kMostCapsules, skip, skipCount,
+                       why == nullptr, dt, g_swordTurnLength.load(std::memory_order_relaxed));
+    float pivot[3];
+    bladetouch::ToWorld(shape.hand, model, pivot);
+    if (!why || glide) {
+        swordbody::MoveHand(fix, pivot, target->wrist, target->fingers, target->thumb);
+    }
+    QueryPerformanceCounter(&done);
+    slowest = std::fmax(slowest, 1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
+                                     static_cast<double>(frequency.QuadPart));
+    ++images;
+    touched += stopper.touching() ? 1 : 0;
+    most = std::fmax(most, stopper.pushed());
+    const uint64_t now = GetTickCount64();
+    if (now - logTick >= 1000) {
+        if (touched > 0 || stopper.through() != through || stopper.started() != started) {
+            Log("swordbody: touching Jin in %u of %u images, up to %.1f cm from the player's "
+                "sword, %d planes now; let through %u, began in him %u; %.0f us at most",
+                touched, images, most, stopper.planes(), stopper.through() - through,
+                stopper.started() - started, slowest);
+        }
+        through = stopper.through();
+        started = stopper.started();
+        images = touched = 0;
+        most = 0.0f;
+        slowest = 0.0;
+        logTick = now;
+    }
+    return stopper.touching() ? touchbuzz::Strength(-stopper.pushed()) : 0.0f;
+}
+
 // The stronger of the two, without small steps.
 void FeelTouch(int side, float self, float surface) {
     static std::mutex mutex;
@@ -3128,7 +3277,12 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                               : pulled              ? "pulled to the hand"
                               : draw.nearMouth      ? "at the scabbard"
                                                     : nullptr;
-            swordBuzz = TouchSword(world, held, why, &target);
+            // The blade stops at Jin himself first, and not in the game's own moves either.
+            const bool gameMove = realhit::Finishing() || control < 1.0f || HeroInFinisher();
+            const float bodyBuzz = StopSwordAtBody(
+                joints, chest, torso, scabbard, held,
+                why ? why : gameMove ? "one of the game's moves" : nullptr, !gameMove, &target);
+            swordBuzz = std::fmax(TouchSword(world, held, why, &target), bodyBuzz);
         }
         // Only the drawn hand stops. The sword has used the player's own above. A hand on
         // the reins stays on them.
@@ -10983,6 +11137,13 @@ void ControlThread() {
                                INVALID_FILE_ATTRIBUTES;
         if (g_handTouch.exchange(handTouch) != handTouch) {
             Log("touch: hands stop at solid things: %s", handTouch ? "ON" : "off");
+        }
+        // no_sword_body.txt lets the drawn katana go through Jin himself (SwordBody.h).
+        const bool swordBody = GetFileAttributesW((g_dir + L"no_sword_body.txt").c_str()) ==
+                               INVALID_FILE_ATTRIBUTES;
+        if (g_swordBody.exchange(swordBody) != swordBody) {
+            Log("swordbody: the drawn katana stops at Jin himself: %s",
+                swordBody ? "ON" : "off");
         }
         // physical_sword.txt makes the drawn katana stop at solid things, with the hand.
         // Optional: `<turn length> <flags>`, default `30 0x2` (BladeTouch.h, CastSolid).

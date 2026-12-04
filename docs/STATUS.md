@@ -301,6 +301,7 @@ second, with no restart. Delete a file to return to the default.
 | `force_pull_speed.txt` | How fast dropped items come to your hand, `20` to `1000` cm/s (default `290`) |
 | `realistic_grab.txt` | Pick things up only within 45 cm, with no force pull |
 | `no_highlight.txt` | Never light up the scabbard |
+| `no_sword_body.txt` | Let the drawn katana go through Jin's own body (docs/SWORD-BODY.md) |
 | `no_ground_rays.txt` | Land dropped items level, at the height of Jin's feet |
 | `no_blade_stick.txt` | Never stick the katana in the ground |
 | `show_head.txt` | Show Jin's head |
