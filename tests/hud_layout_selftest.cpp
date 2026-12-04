@@ -167,6 +167,60 @@ void TestLayoutParse() {
     Near("spread: default", Parse("").spread, 1.0f);
     Near("spread: read", Parse("spread=1.5").spread, 1.5f);
     Near("spread: clamped", Parse("spread=9").spread, 2.0f);
+    Near("rows: bottom by default", Parse("").bottom, -27.0f);
+    Near("rows: top by default", Parse("").top, 2.0f);
+    Near("rows: bottom read", Parse("bottom=-30").bottom, -30.0f);
+    Near("rows: top read", Parse("top=-3").top, -3.0f);
+    Near("rows: bottom never above the eyes", Parse("bottom=10").bottom, 0.0f);
+    Near("mask: default", Parse("").mask, 0.03f);
+    Near("mask: read", Parse("mask=0.1").mask, 0.1f);
+    Near("key: on by default, for images with no copy from before the UI",
+         Parse("").key, 0.6f);
+    // The rows move the parts, not the band (its tilt still places that).
+    Settings s = Valid(Settings{});
+    Anchor a;
+    a.placed = true;
+    const float head[3] = {0, 0, 0};
+    const Part& p = Parts()[0];
+    Settings lower = s;
+    lower.bottom = -35.0f;
+    float y1 = 0, p1 = 0, y2 = 0, p2 = 0;
+    YawPitch(PlacePart(s, a, head, 1.0f, 0.56f, p).orientation, &y1, &p1);
+    YawPitch(PlacePart(lower, a, head, 1.0f, 0.56f, p).orientation, &y2, &p2);
+    Near("rows: bottom moves the bottom parts", (p1 - p2) / kDeg, 8.0f, 1.0e-2f);
+    Near("rows: and not the band", Place(lower, a, head, 1.0f, 0.56f).position[1],
+         Place(s, a, head, 1.0f, 0.56f).position[1]);
+}
+
+// Only the HUD's own pixels (MaskPixel): what the UI pass changed.
+void TestMask() {
+    const float scene[3] = {0.30f, 0.45f, 0.20f};
+    float out[3];
+    // Untouched by the UI: clear.
+    Near("mask: the scene alone is clear", MaskPixel(scene, scene, 0.03f, out), 0.0f);
+    Near("mask: and adds nothing", out[0] + out[1] + out[2], 0.0f);
+    // A tiny change (dithering, a compression's noise) is under the threshold.
+    const float noise[3] = {0.31f, 0.45f, 0.20f};
+    Near("mask: noise is clear", MaskPixel(noise, scene, 0.03f, out), 0.0f);
+    // An opaque white HUD pixel: all of it, its own colour.
+    const float white[3] = {1.0f, 1.0f, 1.0f};
+    Near("mask: an opaque HUD pixel is kept", MaskPixel(white, scene, 0.03f, out), 1.0f);
+    Near("mask: in its own colour", out[1], 1.0f);
+    // White at half over the scene: kept, and its colour is the UI's part, not the scene's.
+    float half[3];
+    for (int i = 0; i < 3; ++i) half[i] = 0.5f * 1.0f + 0.5f * scene[i];
+    const float a = MaskPixel(half, scene, 0.03f, out);
+    Near("mask: a blended HUD pixel is kept", a, 1.0f);
+    Near("mask: without the scene behind it (red)", out[0], half[0] - (1.0f - a) * scene[0]);
+    // A dark HUD panel over a bright sky (the key would drop it): kept.
+    const float sky[3] = {0.8f, 0.85f, 0.9f};
+    const float panel[3] = {0.1f, 0.1f, 0.1f};
+    Near("mask: a dark HUD panel is kept", MaskPixel(panel, sky, 0.03f, out), 1.0f);
+    // Never brighter than its alpha (premultiplied).
+    const float rim[3] = {0.36f, 0.5f, 0.26f};
+    const float ra = MaskPixel(rim, scene, 0.03f, out);
+    Check("mask: a soft rim is partly kept", ra > 0.0f && ra < 1.0f);
+    Check("mask: premultiplied", out[0] <= ra && out[1] <= ra && out[2] <= ra);
 }
 
 void TestParts() {
@@ -179,8 +233,13 @@ void TestParts() {
                   p.v0 < p.v1);
         Check("parts: not over the middle of the image",
               !(p.u0 < 0.5f && p.u1 > 0.5f && p.v0 < 0.5f && p.v1 > 0.5f));
-        Check("parts: below ones are lower than the band's place",
-              p.v1 < 0.5f ? p.pitch > 0.0f : p.pitch < 0.0f);
+        Check("parts: the image's bottom parts are in the row below", p.below == (p.v1 > 0.5f));
+        const float row = PartPitch(Valid(Settings{}), p);
+        // The owner, bout 126: lower. The bottom row 25 to 30 degrees below the line of sight,
+        // the top row at most 5 above it.
+        Check("parts: the bottom row well below the eyes",
+              !p.below || (row <= -25.0f && row >= -31.0f));
+        Check("parts: the top row near the eyes", p.below || (row >= -5.0f && row <= 5.0f));
         Check("parts: left ones on the left", p.u1 <= 0.5f ? p.yaw > 0.0f : p.yaw <= 0.0f);
     }
     // No two overlap in the image (each pixel belongs to one quad).
@@ -210,7 +269,7 @@ void TestParts() {
         float yaw = 0, pitch = 0;
         YawPitch(q.orientation, &yaw, &pitch);
         Near("parts: facing the eyes (yaw)", yaw, p.yaw * kDeg);
-        Near("parts: facing the eyes (pitch)", pitch, p.pitch * kDeg);
+        Near("parts: facing the eyes (pitch)", pitch, PartPitch(s, p) * kDeg);
         // As big as in the band's quad, to within its curve: the same text size.
         Near("parts: about as wide as in the band", q.width / band.width, p.u1 - p.u0, 0.02f);
         Near("parts: the image's shape kept", q.height / q.width,
@@ -281,6 +340,7 @@ int main() {
     TestLayoutParse();
     TestParts();
     TestShaderRects();
+    TestMask();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

@@ -64,7 +64,9 @@ struct ScreenSettings {
     float distance = 2.2f;     // m from the eyes to the screen (the axis of the curve)
     float width = 2.4f;        // m along the screen: about 62 degrees at 2.2 m
     bool curve = true;         // a cylinder around the eyes (XR_KHR_composition_layer_cylinder)
-    float drop = 4.0f;         // degrees below the eyes, where the eyes rest when reading
+    // Degrees below the eyes, where the eyes rest when reading. 4 in bout 126 was too high
+    // for the owner ("UI layout needs to be lower").
+    float drop = 10.0f;
     float followAngle = 60.0f; // degrees looked away for followAfter before it glides back
     float followAfter = 2.0f;  // s (0: only when opened)
     float followMove = 0.75f;  // m the head moved away before it glides back

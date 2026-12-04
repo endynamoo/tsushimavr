@@ -47,6 +47,7 @@ add_library(tsushimavr SHARED
     src/debug/DebugTools.cpp
     src/platform/CrashGuard.cpp
     src/platform/DrawTrace.cpp
+    src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
     src/render/GadgetMesh.cpp
@@ -278,6 +279,17 @@ target_include_directories(floating_ui_selftest PRIVATE src)
 target_compile_options(floating_ui_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(floating_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(floating_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the HUD split's rules (src/render/HudSplitRules.h, header only). Run:
+#   build\bin\hud_split_selftest.exe
+add_executable(hud_split_selftest tests/hud_split_selftest.cpp)
+target_include_directories(hud_split_selftest PRIVATE src)
+target_compile_options(hud_split_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hud_split_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

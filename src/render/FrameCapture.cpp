@@ -13,6 +13,7 @@
 #include "game/CameraMath.h"
 #include "platform/CrashGuard.h"
 #include "render/GadgetMesh.h"
+#include "render/HudSplit.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
 
@@ -23,6 +24,7 @@ using Microsoft::WRL::ComPtr;
 
 struct Slot {
     ComPtr<ID3D12Resource> texture;
+    ComPtr<ID3D12Resource> beforeUi;  // render/HudSplit.h: made when first needed
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     uint64_t fenceValue = 0;  // 0 = holds no image
@@ -130,6 +132,7 @@ bool PrepareSlot(Slot& slot, ID3D12Device* device, const D3D12_RESOURCE_DESC& so
             return true;
         }
         slot.texture.Reset();
+        slot.beforeUi.Reset();
     }
     slot.fenceValue = 0;
 
@@ -410,6 +413,43 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                    D3D12_RESOURCE_STATE_COPY_DEST)};
     slot.list->ResourceBarrier(2, begin);
     slot.list->CopyResource(slot.texture.Get(), backbuffer);
+    // The same image from before the game's UI pass, for the HUD's quads (render/HudSplit.h):
+    // its copy rests in COMMON, and so does the slot's.
+    hudsplit::NoteBackbuffer(backbuffer);
+    ID3D12Resource* const beforeUi = hudsplit::Find(backbuffer, presentFrame);
+    bool haveBeforeUi = false;
+    if (beforeUi) {
+        if (!slot.beforeUi) {
+            D3D12_RESOURCE_DESC desc = slot.texture->GetDesc();
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            const HRESULT hr = device->CreateCommittedResource(
+                &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                IID_PPV_ARGS(&slot.beforeUi));
+            if (FAILED(hr)) {
+                static bool logged = false;
+                LogOnce(&logged, "texture for the image before the UI failed", hr);
+                slot.beforeUi.Reset();
+            }
+        }
+        if (slot.beforeUi) {
+            const D3D12_RESOURCE_BARRIER copyIn[2] = {
+                Transition(beforeUi, D3D12_RESOURCE_STATE_COMMON,
+                           D3D12_RESOURCE_STATE_COPY_SOURCE),
+                Transition(slot.beforeUi.Get(), D3D12_RESOURCE_STATE_COMMON,
+                           D3D12_RESOURCE_STATE_COPY_DEST)};
+            slot.list->ResourceBarrier(2, copyIn);
+            slot.list->CopyResource(slot.beforeUi.Get(), beforeUi);
+            const D3D12_RESOURCE_BARRIER copyOut[2] = {
+                Transition(beforeUi, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                           D3D12_RESOURCE_STATE_COMMON),
+                Transition(slot.beforeUi.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                           D3D12_RESOURCE_STATE_COMMON)};
+            slot.list->ResourceBarrier(2, copyOut);
+            haveBeforeUi = true;
+        }
+    }
+    hudsplit::LogSecond(haveBeforeUi);
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -497,6 +537,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.width = static_cast<uint32_t>(source.Width);
     slot.frame.height = source.Height;
     slot.frame.sequence = slot.fenceValue;
+    slot.frame.beforeUi = haveBeforeUi;
     slot.frame.view = view;
     ++s.stats.submitted;
 }
@@ -550,6 +591,11 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
             D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
             handle.ptr += static_cast<SIZE_T>(best[eye]) * descriptorSize;
             device->CreateShaderResourceView(s.slots[best[eye]].texture.Get(), &srv, handle);
+            // Its copy from before the UI pass, kSlots further on.
+            if (s.slots[best[eye]].frame.beforeUi && s.slots[best[eye]].beforeUi) {
+                handle.ptr += static_cast<SIZE_T>(kSlots) * descriptorSize;
+                device->CreateShaderResourceView(s.slots[best[eye]].beforeUi.Get(), &srv, handle);
+            }
             s.held[eye] = best[eye];
         }
         ++s.stats.shown;

@@ -12,10 +12,11 @@ back the old screen. The launcher has it on its Picture page.
 
 Code: `src/xr/FloatingUi.h` (the screen's placement, the switch's reasons, header only),
 `src/xr/HudLayout.h` (the HUD's parts, header only), `src/xr/HeadTracking.cpp` (`ScreenLayer`,
-`UpdateFloatingUi`, the frame's layers), `src/xr/HudLayer.cpp` and `shaders/hud.hlsl` (the
+`UpdateFloatingUi`, the frame's layers), `src/render/HudSplit.*` (the copy before the UI
+pass), `src/xr/HudLayer.cpp` and `shaders/hud.hlsl` (the
 HUD's image and quads), `src/game/CameraProbe.cpp` (`RenderedViewFor`, the reason each
 image carries). Tests: `build\bin\floating_ui_selftest.exe`, `build\bin\hud_layout_selftest.exe`,
-`build\bin\highlight_selftest.exe` (the HUD shader makes a pipeline as DXIL and as DXBC).
+`build\bin\hud_split_selftest.exe`, `build\bin\highlight_selftest.exe` (the HUD shader makes a pipeline as DXIL and as DXBC).
 
 ## Why it is comfortable
 
@@ -31,15 +32,16 @@ a still screen in a dark room is like a cinema.
 | State | What the player sees |
 |---|---|
 | Play (the mod poses the camera from the head) | The game in VR. The HUD's five parts float 1.4 m away around the view (below), following the head lazily. |
-| Pause menu, map, inventory, loading screen (the game does not pose its gameplay camera) | Black all around, and the game's whole image on a curved screen 2.4 m wide, 2.2 m away (about 62 degrees), its middle 4 degrees below the eyes. |
+| Pause menu, map, inventory, loading screen (the game does not pose its gameplay camera) | Black all around, and the game's whole image on a curved screen 2.4 m wide, 2.2 m away (about 62 degrees), its middle 10 degrees below the eyes. |
 | Cutscene, dialogue, a scripted shot (the game's own camera) | The same screen, with the cutscene on it. |
 | The headset's own menu, or the headset off (no focus) | The same screen. |
 
 ### The screen (menus, map, loading, cutscenes, dialogue)
 
 - **Where:** in front of the head when it opens, facing the way the head faced (yaw only: it
-  stands upright whatever the head's pitch or roll), 2.2 m away, its middle 4 degrees below
-  the eyes, where the eyes rest when reading.
+  stands upright whatever the head's pitch or roll), 2.2 m away, its middle 10 degrees below
+  the eyes, where the eyes rest when reading (it was 4 degrees in bout 126; the owner:
+  "UI layout needs to be lower").
 - **Fixed in the room:** while it is open it does not move with the head. Looking at a corner
   of the image is turning the head, as at a real screen.
 - **Not lost:** turned more than 60 degrees away from it for 2 s, or walked more than 0.75 m
@@ -68,17 +70,22 @@ the lenses. There is no HUD-only image to take (`src/xr/HudLayout.h` says why). 
 draws the image's edges into an image of its own (`shaders/hud.hlsl`) and shows parts of it
 on quads in front of the player:
 
-| Part | From the image | Where it floats (from the HUD's anchor) |
+| Part | From the image | Where it floats (from the HUD's anchor, the head's direction) |
 |---|---|---|
-| Bottom left: health, resolve, the tools | left 32 %, bottom 30 % | 17 degrees left, 15 below |
-| Bottom right: prompts, arrows, the tool's count | right 32 %, bottom 30 % | 17 degrees right, 15 below |
-| Top left: the objective, notices | left 32 %, top 25 % | 17 degrees left, 11 above |
-| Top right: pick-ups, the wind's prompts | right 32 %, top 25 % | 17 degrees right, 11 above |
-| Subtitles | the middle 36 %, bottom 20 % | 17 degrees below |
+| Bottom left: health, resolve, the tools | left 32 %, bottom 30 % | 17 degrees left, 27 below |
+| Bottom right: prompts, arrows, the tool's count | right 32 %, bottom 30 % | 17 degrees right, 27 below |
+| Top left: the objective, notices | left 32 %, top 25 % | 17 degrees left, 2 above |
+| Top right: pick-ups, the wind's prompts | right 32 %, top 25 % | 17 degrees right, 2 above |
+| Subtitles | the middle 36 %, bottom 20 % | 29 degrees below |
 
-- 1.4 m away (a comfortable depth: not at the eyes, not lost in the world), 6 degrees below
-  the head's pitch; each part as big as in the whole image shown 46 degrees wide, and facing
-  the eyes, so its text is square to them.
+- Lower since bout 126 (the owner: "UI layout needs to be lower"): the bottom row was 21
+  degrees below the head, the top row 5 above. The bottom row is now where the eyes glance
+  down to a car's dashboard; the top row just above the line of sight, out of the middle.
+  `bottom` and `top` in `hud.txt` move the rows (degrees, `-27` and `2`).
+- 1.4 m away (a comfortable depth: not at the eyes, not lost in the world); each part as big
+  as in the whole image shown 46 degrees wide, and facing the eyes, so its text is square to
+  them.
+- Only the HUD's own pixels, not the scene behind it (the HUD split, below).
 - The middle of the view has nothing in it.
 - Each part has a soft rim (1.2 % of the image), so it reads as a card, not a cut-out.
 - The anchor follows the head lazily, as before: it stays while the head looks around a
@@ -90,6 +97,43 @@ on quads in front of the player:
   off, only with `hud.txt`, as before.
 - A runtime that takes fewer than 6 layers a frame gets the band (the log says how many it
   takes).
+
+### The HUD split: only the HUD's own pixels
+
+The owner, bout 126: "the camera it hooks should filter out anything not a HUD element". The
+parts were rectangles cut from the game's image, so the scene behind the HUD showed on them.
+The game draws its HUD into the same image as the scene, so the mod takes **the image just
+before the game's UI pass** as well, and keeps only what that pass changed
+(`src/render/HudSplit.*`, `src/render/HudSplitRules.h`, `shaders/hud.hlsl`,
+`HudLayout.h MaskPixel`).
+
+- **Finding the UI pass.** The draw trace of 2026-12-03 (`docs/GAME-DEPTH-PLAN.md`, 1.1)
+  saw it: a depth buffer of the backbuffer's size, `D32_FLOAT_S8X24_UINT`, cleared late with
+  the depth flag only (the scene's own depth is cleared with depth and stencil), then about
+  138 draws, mostly instanced quads, into an `R8G8B8A8_UNORM` target of 2560x1440. Hooks on
+  the game's command lists (`ClearDepthStencilView`, `OMSetRenderTargets`, the draws; the
+  device's view creation to know which resource a view is) see that clear, then the
+  backbuffer bound together with that depth.
+- **The copy.** Before the first draw after that binding, the backbuffer is copied into a
+  texture of the mod's own, in the game's own command list: a barrier from `RENDER_TARGET` to
+  `COPY_SOURCE`, the copy, and back to `RENDER_TARGET` (the draw that follows needs it there,
+  so that is its state). Nothing the game draws or reads is changed; the game's list gets
+  those three commands, once a frame. At present the copy goes into the capture slot next to
+  the image itself (`FrameCapture.cpp`), and the headset's HUD image reads both.
+- **The mask.** The UI blends over the scene: `post = a * ui + (1 - a) * pre`. A pixel that
+  changed by more than `mask` (3 % in the channel that changed most) is HUD, fully from 4
+  times that, so antialiased text keeps soft edges; its colour, premultiplied, is
+  `post - (1 - a) * pre`, which is the UI's own part. A pixel the UI did not touch is clear,
+  so the parts float with nothing around the health bar, the icons and the text. A dark HUD
+  panel over a bright sky is kept, which no brightness key can do.
+- **When there is no copy** (the hooks found no UI pass, `no_hud_split.txt`, or the first
+  images): the key, on by default now (`key = 0.6` in `hud.txt`: darker pixels dropped),
+  instead of the whole rectangle. The log says which: `hud: only what the game's UI pass drew
+  (the HUD split)` or `hud: the key (no copy from before the UI pass)`.
+- **Off:** `no_hud_split.txt` (or `no_floating_ui.txt`) in the game folder when the game
+  starts: the hooks are not installed at all. In safe mode they are not either.
+- **Cost:** two copies of the image a frame on the GPU (about 15 MB each at 2560x1440, a
+  fraction of a millisecond), and a texture per capture slot (8 of them, about 120 MB).
 
 ## When it switches, and the log
 
@@ -119,7 +163,16 @@ Log lines (all start with `floating ui:`):
   place.
 - `xr: cylinder layers available (the floating UI's screen is curved)` or `not offered`,
   and `xr: the runtime takes up to N layers a frame`, at start.
-- `hud: settings ... layout=parts spread=1.00` when the HUD's numbers are read.
+- `hud: settings ... layout=parts spread=1.00 bottom=-27 deg top=2 deg mask=0.030` when the
+  HUD's numbers are read.
+- `hud split: ON ...` at start; `hud split: device hooks rtv=1 dsv=1` and `hud split: command
+  list vtable ... hooked (6 of 6)`; `hud split: backbuffer ...`; `hud split: the UI pass's
+  depth is ...` when the clear is first seen.
+- Once a second: `hud split: in the last second N UI depth clears, M backbuffer binds (K with
+  the UI depth), C copies before the UI; X of Y images had one`. This line says whether the
+  rules found the pass: if K is 0 the UI draws into a target that is not the backbuffer (then
+  the next step is to copy that target instead), if the clears are 0 the pass's depth is not
+  the one the trace saw.
 
 ## What was checked offline
 
@@ -132,16 +185,30 @@ Log lines (all start with `floating ui:`):
 - The HUD's parts (inside the image, none over its middle, no two overlapping, each at the
   HUD's distance facing the eyes, the same size as in the band, the image's shape kept, the
   spread, following the anchor), the soft rim, and that `shaders/hud.hlsl` has the same
-  rectangles and is straight code (no loops, branches or discard): `hud_layout_selftest`
-  (144 checks).
-- The HUD shader makes a pipeline as DXIL and as DXBC on the software device:
-  `highlight_selftest`.
-- The launcher's table, and that the uninstall script removes `no_floating_ui.txt` and
-  `floating_screen.txt`: `launcher_selftest`.
+  rectangles and is straight code (no loops, branches or discard), the lower rows and their
+  settings, and the mask (the scene alone is clear, noise is clear, an opaque HUD pixel is
+  kept in its own colour, a blended one without the scene's part, a dark panel over a bright
+  sky is kept, soft rims stay premultiplied): `hud_layout_selftest` (174 checks).
+- The HUD split's rules (which clear and which binding start the UI pass, against the
+  trace's other depth buffers; which copy belongs to which presented image; one copy a frame):
+  `hud_split_selftest` (24 checks).
+- The HUD shader (now with the copy at t1) makes a pipeline as DXIL and as DXBC on the
+  software device: `highlight_selftest`.
+- The launcher's table, and that the uninstall script removes `no_floating_ui.txt`,
+  `floating_screen.txt` and `no_hud_split.txt`: `launcher_selftest`.
 
 ## What needs a headset test
 
-Nothing of this has been seen in a headset yet. In particular:
+Bout 126 saw the first version: the layout too high, and the scene showing on the HUD's
+parts. Nothing since then has been seen in a headset. In particular:
+
+0. **The HUD split** (new, the riskiest part): that the log's `hud split:` line shows UI
+   depth clears, binds with the UI depth and copies every frame, and `X of Y images had one`
+   near all; that the HUD's parts then show only the HUD; that nothing in the game's own
+   window or image changes (no flicker, no black frame, no lost HUD in the window); and no
+   frame-time change. The copy adds a barrier on the game's backbuffer in the game's own
+   command list; a wrong state there is undefined behaviour in D3D12, so a crash or a GPU
+   hang at load means `no_hud_split.txt` first.
 
 1. Whether the pause menu, the map and the inventory really stop the gameplay camera (if
    the game keeps posing it under a menu, the menu stays in the VR view with the HUD's parts,
@@ -165,25 +232,35 @@ the headset on. Leave `no_floating_ui.txt` and `hud.txt` out of the game folder.
 2. **Turn away.** Turn your body about 90 degrees and wait 2 s: the screen glides back in
    front, slowly. Turn back: after 2 s it comes back again.
 3. **Load a save.** The loading screen is on the screen; when play starts, the game is in VR.
-4. **The HUD in play.** Health and resolve are at the bottom left, below the view, readable;
-   the tools and prompts at the bottom right; the objective at the top left; the middle is
-   clear. Look around a little: the HUD stays; turn far: it glides back in front.
-5. **Subtitles.** Talk to someone or wait for a line: the subtitles are below the middle.
-6. **Pause.** Press the pause button: the menu is on the screen, in front of where you
+4. **The HUD in play.** Health and resolve are at the bottom left, well below the line of
+   sight (a glance down, not a head tilt), readable; the tools and prompts at the bottom
+   right; the objective at the top left, just above the line of sight; the middle is clear.
+   Look around a little: the HUD stays; turn far: it glides back in front.
+5. **Only the HUD.** Look at the parts against grass, sky and a wall: only the health bar,
+   icons and text float; no square of the scene around them. In the window (the flat
+   game) the HUD looks as always. Note any flicker or black frame.
+6. **Subtitles.** Talk to someone or wait for a line: the subtitles are below the middle,
+   with no strip of the scene behind them.
+7. **Pause.** Press the pause button: the menu is on the screen, in front of where you
    looked. Unpause and pause again quickly (under a second): the screen opens where it was.
    Wait 2 s, look somewhere else, pause again: it opens in front of the head.
-7. **Map.** Open the map: on the screen. Move the cursor to the map's corners: readable.
-8. **Inventory / gear.** Open it: on the screen.
-9. **A cutscene or dialogue.** Start one (a story mission's first talk): on the screen; back
-   in VR after it.
-10. **Off.** Put `no_floating_ui.txt` in the game folder (or untick it in the launcher) and
+8. **Map.** Open the map: on the screen. Move the cursor to the map's corners: readable.
+9. **Inventory / gear.** Open it: on the screen.
+10. **A cutscene or dialogue.** Start one (a story mission's first talk): on the screen; back
+    in VR after it.
+11. **The split off** (only if step 5 failed, or something flickered): quit, put
+    `no_hud_split.txt` in the game folder, start again: the HUD's parts use the key (bright
+    pixels only). Remove it again after.
+12. **Off.** Put `no_floating_ui.txt` in the game folder (or untick it in the launcher) and
     pause: the old small screen fixed where the headset was centred; no HUD in play. Remove
     it again.
 
 Then the test form: for each step, seen as described (yes / no / what instead), and how
 comfortable the screen was (size, distance, height), and how readable the HUD's parts were.
-Send the log: the `floating ui:` lines say which reason each state had.
+Send the log: the `floating ui:` lines say which reason each state had, and the `hud split:`
+lines whether the UI pass was found.
 
 If a step is wrong, the numbers to try first: in `floating_screen.txt`, `width` and
-`distance` (size), `drop` (height), `curve = 0` (flat); in `hud.txt`, `spread`, `size`,
-`distance`, or `layout = 0` (the band).
+`distance` (size), `drop` (height), `curve = 0` (flat); in `hud.txt`, `bottom` and `top` (the
+rows' height), `spread`, `size`, `distance`, `mask` (higher if bits of the scene still show,
+lower if the HUD's faint parts are lost), or `layout = 0` (the band).
