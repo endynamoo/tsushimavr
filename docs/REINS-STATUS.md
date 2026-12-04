@@ -193,3 +193,20 @@ where the ends were sent, and the hands still follow the player.
 - Log findings (bout134_log.txt): Y in the saddle (11:18:16, 11:18:33) did not dismount, and A (11:16:28) did. Y on foot 24 cm from the reins (11:16:38) did not mount. The mount at 11:17:01 had no logged button. So Y may not be the mount: watch the `Retry` lines; try A or X in rein_mount.txt.
 - At 11:18:10 the grips still read held (grips=11) until LetGo at 11:18:15, so a half-open grip kept the reins. GripLatch is the fix.
 - Not done: docs and headset steps for these changes. Headset test: walk to the horse, see the bar lit, grip it (get on?), take both reins, let go (the horse stands, draw the sword), pull back and hold (backs up), flick the reins (gallop and a buzz), flick again (no stop).
+
+## Bout 136: steering like the stick, harder to gallop by accident, no double grab
+
+- **Why left failed:** the hands were measured in the horse's frame, turned by Jin's heading minus the drawn horse's. While the horse turned, that gap moved, so a still hand seemed to swing 20 to 50 cm sideways and steered against the turn. The log shows sideways jumping from +34 to -13 cm in 0.5 s with one hand. Now steering reads the controllers in the room, about the way the head faced when the reins were taken (`ReinSteer.h` StageToRider, `Input::stage`).
+- **The mapping is like a stick:** linear (was a smooth step), with a 2 cm dead zone and a full turn at 13 cm. Smoothing is 0.1 s and recentring happens only inside the dead zone. Left and right are the same.
+- **The gallop:** a flick of 12 cm in 0.15 s (was 7), with both hands on the reins and not while steering (|steer| < 0.3). The push is unchanged at 18 cm.
+- **No double grab:** each rein end follows only its own hand; one hand no longer pulls both reins into its fist. With the reins following the hands, a hand no longer lets go of the rein when the controller goes far (it did every second).
+- **Backing up:** unchanged.
+
+### Headset steps (2 minutes)
+
+1. Take the reins with the left hand only. Only the left rein goes to the hand; the right stays on the horse.
+2. Move the hand slowly 5 cm left, then 10 cm left: a gentle left, then a sharp left, in proportion. Then the same to the right. Compare with the stick.
+3. Keep turning for 5 s: the turn holds and does not fight back.
+4. Take the right rein too, and steer with both hands.
+5. Wave the hands around while steering: no gallop. Snap both hands forward hard once: one gallop and a buzz.
+6. Pull back and hold: stop, then back up.

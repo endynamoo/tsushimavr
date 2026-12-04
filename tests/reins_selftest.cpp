@@ -46,8 +46,8 @@ void TestParse() {
     const Config d = Parse(true, nullptr, 0);
     Check("an empty file: on, with the defaults",
           d.on && d.forward == 36.0f && d.up == 24.0f && d.reach == 16.0f && d.pull == 25.0f &&
-              d.side == 15.0f && d.dead == 4.0f && d.smooth == 0.35f && d.go == 1.0f &&
-              d.recentre == 6.0f && d.push == 18.0f && d.reverse == 8.0f && d.flick == 7.0f);
+              d.side == 13.0f && d.dead == 2.0f && d.smooth == 0.1f && d.go == 1.0f &&
+              d.recentre == 6.0f && d.push == 18.0f && d.reverse == 8.0f && d.flick == 12.0f);
     const float all[16] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 18, 0, 10};
     const Config a = Parse(true, all, 16);
     Check("the reverse and the flick read (reverse 0: never)", a.reverse == 0.0f &&
@@ -64,7 +64,7 @@ void TestParse() {
     Check("the dead zone and smoothing read", m.dead == 5.0f && m.smooth == 0.5f);
     const float wild[11] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 8.0f, 20.0f, 1.0f, 40.0f, 3.0f};
     const Config w = Parse(true, wild, 11);
-    Check("out of range: their defaults", w.dead == 4.0f && w.smooth == 0.35f);
+    Check("out of range: their defaults", w.dead == 2.0f && w.smooth == 0.1f);
     const float n[9] = {40.0f, 5.0f, 12.0f, 20.0f, 10.0f, 25.0f, 6.0f, 16.0f, 0.5f};
     const Config c = Parse(true, n, 9);
     Check("all nine read", c.forward == 40.0f && c.up == 5.0f && c.halfWidth == 12.0f &&
@@ -74,7 +74,7 @@ void TestParse() {
     const Config b = Parse(true, bad, 9);
     Check("out of range keeps the defaults",
           b.forward == 36.0f && b.up == 24.0f && b.halfWidth == 12.0f && b.reach == 16.0f &&
-              b.pull == 25.0f && b.side == 15.0f && b.brakeStart == 10.0f && b.go == 1.0f);
+              b.pull == 25.0f && b.side == 13.0f && b.brakeStart == 10.0f && b.go == 1.0f);
     const float close[8] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 20.0f, 10.0f};
     const Config k = Parse(true, close, 8);
     Check("a full brake before its start is moved past it", k.brakeFull == 22.0f);
@@ -326,12 +326,12 @@ void TestTuning() {
         r.Update(c, in);
         bool straight = true;
         for (int i = 0; i < 300; ++i) {
-            in.pose.hand[0][1] = c.halfWidth + 2.5f * std::sin(0.2f * i);
+            in.pose.hand[0][1] = c.halfWidth + 1.5f * std::sin(0.2f * i);
             in.pose.hand[0][0] = c.forward + 2.5f * std::cos(0.13f * i);
             const Output o = r.Update(c, in);
             straight = straight && o.mode == Mode::Go && o.steer == 0.0f;
         }
-        Check("one hand drifting 2.5 cm: straight", straight);
+        Check("one hand drifting 1.5 cm sideways: straight", straight);
         bool slow = true;
         for (int i = 0; i < 300; ++i) {
             in.pose.hand[0][0] = c.forward - 5.0f + 2.5f * std::cos(0.13f * i);
@@ -347,7 +347,7 @@ void TestTuning() {
         in.pose.hand[0][1] -= 9.0f;
         in.pose.hand[1][1] -= 9.0f;
         Output o = r.Update(c, in);  // no dt: at once
-        Check("9 cm to the right: 0.43 (39 degrees)", Near(o.steer, -0.432f, 0.005f) &&
+        Check("9 cm to the right: 0.64, in proportion (bout 136)", Near(o.steer, -7.0f / 11.0f, 0.005f) &&
                                                          o.mode == Mode::Right);
         in.pose.hand[0][1] -= 6.0f;
         in.pose.hand[1][1] -= 6.0f;
@@ -371,21 +371,21 @@ void TestTuning() {
         for (int i = 0; i < 18; ++i) {
             o = r.Update(c, in);
         }
-        Check("smoothed: about half after 0.2 s", o.steer > 0.35f && o.steer < 0.55f);
+        Check("smoothed: most of it after 0.2 s (0.1 s)", o.steer > 0.8f && o.steer < 0.95f);
         for (int i = 0; i < 180; ++i) {
             o = r.Update(c, in);
         }
         Check("smoothed: all of it after 2 s", Near(o.steer, 1.0f, 0.01f) && o.mode == Mode::Left);
         // Back toward straight: the turn holds until nearly straight.
-        in.pose.hand[0][1] -= 20.0f - 6.2f;  // 6.2 cm: 2.2 past the dead zone, 0.104
-        in.pose.hand[1][1] -= 20.0f - 6.2f;
+        in.pose.hand[0][1] -= 20.0f - 3.1f;  // 6.2 cm: 2.2 past the dead zone, 0.104
+        in.pose.hand[1][1] -= 20.0f - 3.1f;
         for (int i = 0; i < 270; ++i) {
             o = r.Update(c, in);
         }
-        Check("hysteresis: 0.1 is still a left turn", Near(o.steer, 0.104f, 0.01f) &&
+        Check("hysteresis: 0.1 is still a left turn", Near(o.steer, 0.1f, 0.01f) &&
                                                           o.mode == Mode::Left);
-        in.pose.hand[0][1] -= 6.2f;
-        in.pose.hand[1][1] -= 6.2f;
+        in.pose.hand[0][1] -= 3.1f;
+        in.pose.hand[1][1] -= 3.1f;
         for (int i = 0; i < 270; ++i) {
             o = r.Update(c, in);
         }
@@ -500,7 +500,7 @@ void TestLoose() {
         in.grip[0] = true;
         in.dt = 1.0f / 90.0f;
         r.Update(c, in);
-        in.pose.hand[0][1] += 3.0f;
+        in.pose.hand[0][1] += 1.5f;
         Output o{};
         for (int i = 0; i < 1800; ++i) {
             o = r.Update(c, in);
@@ -512,7 +512,7 @@ void TestLoose() {
             o = r.Update(c, in);
         }
         Check("and a turn is measured from there", Near(o.sideways, 5.0f, 0.6f) &&
-                                                     o.steer > 0.0f && o.steer < 0.1f);
+                                                     o.steer > 0.2f && o.steer < 0.35f);
         in.pose.hand[0][1] += 7.0f;  // 12 from the neutral, held 10 s
         for (int i = 0; i < 900; ++i) {
             o = r.Update(c, in);
@@ -592,9 +592,9 @@ void TestFlickAndBack() {
     };
     bool clicked = false;
     Check("a flick (1 cm a frame for 10 frames, forward and down): one spur, the click",
-          flick(300.0f, 1.0f, 10, &clicked) == 1 && clicked);
+          flick(300.0f, 1.5f, 10, &clicked) == 1 && clicked);
     Check("a flick while galloping: a spur, no click (it would stop the gallop)",
-          flick(800.0f, 1.0f, 10, &clicked) == 1 && !clicked);
+          flick(800.0f, 1.5f, 10, &clicked) == 1 && !clicked);
     Check("a slow push forward (0.05 cm a frame): no flick", flick(300.0f, 0.05f, 150, &clicked) == 0);
     {
         Reins r;  // two flicks: each counts, not within 0.4 s of the last
@@ -604,7 +604,7 @@ void TestFlickAndBack() {
         r.Update(c, in);
         int spurs = 0;
         for (int i = 0; i < 180; ++i) {  // 2 s: forward 1 cm a frame for 9, back for 9
-            const float step = (i / 9) % 2 == 0 ? 1.0f : -1.0f;
+            const float step = (i / 9) % 2 == 0 ? 1.5f : -1.5f;
             in.pose.hand[0][0] += step;
             in.pose.hand[1][0] += step;
             spurs += r.Update(c, in).flicked ? 1 : 0;

@@ -8,8 +8,8 @@
 // the player's (only kept within a sane reach of where it would hold the rein at rest, so his
 // arm never stretches far), and the horse's rein ends, joints 10 and 11 (ReinAnchor.h), are
 // moved to the middle of his fist. The rest of the rein runs from the bit to them as the
-// game's skin draws it. One hand that holds the reins alone holds both ends, a little apart,
-// as a rider holds them in one hand.
+// game's skin draws it. Each end follows only its own hand: bout 136 (the owner: "that auto
+// double hand grab ... we got to stop that"), one hand no longer takes both.
 //
 // On by default; no_reins_follow_hands.txt brings back the hands on the saddle. No game code
 // here: tested in tests/rein_hands_selftest.cpp. CameraProbe.cpp poses his arms with Follow
@@ -72,8 +72,8 @@ inline nativearms::HandTarget Follow(const nativearms::HandTarget& player,
 inline constexpr float kOneHandApart = 5.0f;
 
 // Where each rein end goes (his model space) and how far (0 to 1), from the fists of the
-// hands that hold them (`fist`, `weight` > 0 for a hand on the reins). One hand alone holds
-// both. Returns false when no hand holds them.
+// hands that hold them (`fist`, `weight` > 0 for a hand on the reins). An end with no hand
+// stays where the game has it (weight 0). Returns false when no hand holds them.
 inline bool EndTargets(const float fist[2][3], const float weight[2], float out[2][3],
                        float outWeight[2]) {
     const bool on[2] = {weight[0] > 0.0f && std::isfinite(fist[0][0]),
@@ -82,16 +82,11 @@ inline bool EndTargets(const float fist[2][3], const float weight[2], float out[
     if (!on[0] && !on[1]) {
         return false;
     }
-    const bool one = !(on[0] && on[1]);
     for (int side = 0; side < 2; ++side) {
-        const int from = on[side] ? side : 1 - side;
         for (int k = 0; k < 3; ++k) {
-            out[side][k] = fist[from][k];
+            out[side][k] = on[side] ? fist[side][k] : NAN;
         }
-        if (one) {  // one hand holds both, the left one to its left (+y)
-            out[side][1] += (side == 0 ? 0.5f : -0.5f) * kOneHandApart;
-        }
-        outWeight[side] = std::fmin(1.0f, weight[from]);
+        outWeight[side] = on[side] ? std::fmin(1.0f, weight[side]) : 0.0f;
     }
     return true;
 }

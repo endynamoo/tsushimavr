@@ -18,9 +18,9 @@
 
 namespace tsv::reinsteer {
 
-// `v` (cm) to -1..1: 0 within `dead`, then a smooth step up to 1 (with the sign of `v`) at
-// `full` and past it. Gentle at first, so a small move is a small turn, and saturating, so a
-// hand need not go far.
+// `v` (cm) to -1..1: 0 within `dead`, then in proportion up to 1 (with the sign of `v`) at
+// `full` and past it, as a stick is. Bout 136 (the owner: "it should be as smooth as the
+// stick"): the smooth step of bout 131 was too weak for small moves, so it is linear now.
 inline float Curve(float v, float dead, float full) {
     if (!std::isfinite(v)) {
         return 0.0f;
@@ -31,7 +31,34 @@ inline float Curve(float v, float dead, float full) {
     }
     const float span = full - dead;
     const float t = span > 0.0f ? std::fmin(1.0f, (size - dead) / span) : 1.0f;
-    return std::copysign(t * t * (3.0f - 2.0f * t), v);
+    return std::copysign(t, v);
+}
+
+// The player's own frame for the reins (bout 136). The hands were measured in the horse's
+// frame, turned by Jin's heading minus the drawn horse's; while the horse turned, that gap
+// moved, so a still hand seemed to swing 20 to 50 cm sideways and steered against itself
+// ("I can't even get it to go left"). Now they are measured in the room, about the way the
+// head faced when the reins were taken, which no turn of the horse can move.
+// The head's flat forward (x, z of the OpenXR stage: x right, y up, -z forward) from its
+// orientation (x, y, z, w). False when it looks straight up or down.
+inline bool HeadForward(const float q[4], float* fx, float* fz) {
+    const float x = -2.0f * (q[0] * q[2] + q[3] * q[1]);
+    const float z = -(1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]));
+    const float size = std::sqrt(x * x + z * z);
+    if (!(size > 0.1f) || !std::isfinite(size)) {
+        return false;
+    }
+    *fx = x / size;
+    *fz = z / size;
+    return true;
+}
+
+// A stage point (m) in the player's frame for the reins (cm: x forward along (fx, fz), y left,
+// z up), as the horse's frame is laid out.
+inline void StageToRider(const float stage[3], float fx, float fz, float out[3]) {
+    out[0] = 100.0f * (stage[0] * fx + stage[2] * fz);
+    out[1] = 100.0f * (stage[0] * fz - stage[2] * fx);
+    out[2] = 100.0f * stage[1];
 }
 
 // The share of the way an exponential follow over `seconds` goes in `dt`. 0 for a time that is
