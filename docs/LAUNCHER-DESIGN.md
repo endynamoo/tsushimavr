@@ -77,6 +77,7 @@ bottom bar with **Skip launcher**, **Save** and **Done** (Done is Back; Play sav
 | Section | `--page` | Players | With `launcher_dev.txt` | What is on it |
 |---|---|---|---|---|
 | (Home) | 0 | yes | yes | above |
+| Controls | 7 | yes | yes | every control in five tabs (On foot, Sword, Riding, Bow, gadgets, Menus), one short line each; opens by itself once, before the first Play (`controls_seen` in the State), and from the home screen's Controls button ([CONTROLS.md](CONTROLS.md)) |
 | Graphics | 1 | yes | yes | the five preset cards, and under them the game's graphics for VR and for flat |
 | Comfort | 6 | yes | yes | turning (smooth or snap, the snap's fade) and the vignette ([COMFORT.md](COMFORT.md)) |
 | System | 4 | yes | yes | Game and Browse, This PC, Checks, Other, Copy report |
@@ -442,7 +443,7 @@ shortcuts: the `.bat` is the second way in.
 - **Pictures**, safely: copy `TsushimaVR.exe` into a folder with an empty
   `GhostOfTsushima.exe` (it then uses that folder as the game, and the hash is not the
   supported one; or pass `--game <folder>`), set `TSUSHIMAVR_TEST_GRAPHICS_KEY`, start it with `--page N`
-  (0 Home, 1 Graphics, 2 Mod settings, 3 Help, 4 System, 5 Debug, 6 Comfort) and
+  (0 Home, 1 Graphics, 2 Mod settings, 3 Help, 4 System, 5 Debug, 6 Comfort, 7 Controls, with `--controls-tab N` for its tab) and
   `--no-update-check`, and capture the window with
   `PrintWindow` from a DPI-aware process. An empty `launcher_dev.txt` in that folder shows
   Mod settings and Debug; without it, 2 and 5 open Play. Posting `WM_COMMAND` with a
