@@ -20,8 +20,8 @@ namespace {
 // The game's update lists (RE-NOTES.md "Arrows in flight"): {entries, count} every 0x18
 // bytes. Every ammo (arrows, bombs, ...) puts its entry at +0x590 into list [+0x59C] (0)
 // when it spawns, at slot [+0x598], and clears that slot when it goes.
-constexpr uintptr_t kLists = 0x1EDDAB8;
-constexpr uintptr_t kTicks = 0x1489DF4;  // int: the game's clock, in 1/1440 s (NativeDrop.h)
+constexpr uintptr_t kLists = 0x1EF27C8;
+constexpr uintptr_t kTicks = 0x149EDF4;  // int: the game's clock, in 1/1440 s (NativeDrop.h)
 constexpr uintptr_t kNode = 0x590;
 constexpr uintptr_t kSlot = 0x598;
 constexpr uintptr_t kList = 0x59C;
@@ -29,7 +29,8 @@ constexpr uintptr_t kList = 0x59C;
 constexpr uintptr_t kParent = 0x38;      // attached to this, if [+0xF4] too
 constexpr uintptr_t kAttached = 0xF4;
 constexpr uintptr_t kPlace = 0x120;      // where it is, in the world when not attached
-constexpr uintptr_t kMove = 0x370;       // cm/s
+constexpr uintptr_t kMove = 0x1E0;       // cm/s: its velocity (vtable +0x178 sets it; +0x370
+                                         // is the pull on it, its gravity: RE-NOTES.md)
 constexpr uintptr_t kStuckIn = 0x5A0;    // what it hit and stuck in
 constexpr uintptr_t kLaunchedAt = 0x630;  // where it was when it was launched
 constexpr uintptr_t kTarget = 0x670;     // what it was aimed at, or 0
@@ -44,31 +45,31 @@ struct Class {
     uint8_t id;         // what vtable +0x20 returns
 };
 constexpr Class kClasses[] = {
-    {"CAmmo", 0x12624B8, 0x1262748, 0xBAB410, 0x1D},
-    {"CBullet", 0x1262760, 0x1262A10, 0xBAB410, 0x21},
-    {"CBomb", 0x1262DF8, 0x1263098, 0xBB0870, 0x1E},
-    {"CGrenade", 0x12630B0, 0x1263350, 0xBB0BE0, 0x20},
-    {"CMissile", 0x128C3C8, 0x128C668, 0xBB0870, 0x1F},
+    {"CAmmo", 0x1274618, 0x12748A8, 0xBAB900, 0x1D},
+    {"CBullet", 0x12748C0, 0x1274B70, 0xBAB900, 0x21},
+    {"CBomb", 0x1274F98, 0x1275238, 0xBB0D60, 0x1E},
+    {"CGrenade", 0x1275250, 0x12754F0, 0xBB10D0, 0x20},
+    {"CMissile", 0x129E6A8, 0x129E948, 0xBB0D60, 0x1F},
 };
 constexpr int kKinds = static_cast<int>(sizeof(kClasses) / sizeof(kClasses[0]));
 
-// The code that has to be as expected: the ammo's tick (+0xBAC4C0) reads the clock, its
-// launched byte, its target and its arrival, and its velocity; GetPosition (+0x93BBF0)
-// reads +0x38, +0xF4 and +0x120; the ammo's spawn (+0xBAAC80) adds its entry to the lists.
+// The code that has to be as expected: the ammo's tick (+0xBAC9B0) reads the clock, its
+// launched byte, its target and its arrival, and its velocity; GetPosition (+0x93C070)
+// reads +0x38, +0xF4 and +0x120; the ammo's spawn (+0xBAB170) adds its entry to the lists.
 struct Code {
     uint32_t at;
     uint8_t bytes[8];
     uint8_t size;
 };
 constexpr Code kCode[] = {
-    {0xBAC4E3, {0x80, 0xB9, 0x78, 0x06, 0x00, 0x00, 0x00}, 7},
-    {0xBAC4F9, {0x48, 0x8B, 0x89, 0x70, 0x06, 0x00, 0x00}, 7},
-    {0xBAC534, {0x8B, 0x87, 0x30, 0x07, 0x00, 0x00}, 6},
-    {0xBAC7F1, {0x0F, 0x10, 0x87, 0x70, 0x03, 0x00, 0x00}, 7},
-    {0x93BBF0, {0x4C, 0x8B, 0x41, 0x38}, 4},
-    {0x93BBFC, {0x80, 0xB9, 0xF4, 0x00, 0x00, 0x00, 0x00}, 7},
-    {0x93BC5B, {0x0F, 0x10, 0x81, 0x20, 0x01, 0x00, 0x00}, 7},
-    {0xBAAC90, {0x48, 0x8D, 0x93, 0x90, 0x05, 0x00, 0x00}, 7},
+    {0xBAC9D3, {0x80, 0xB9, 0x78, 0x06, 0x00, 0x00, 0x00}, 7},
+    {0xBAC9E9, {0x48, 0x8B, 0x89, 0x70, 0x06, 0x00, 0x00}, 7},
+    {0xBACA24, {0x8B, 0x87, 0x30, 0x07, 0x00, 0x00}, 6},
+    {0xBACCE1, {0x0F, 0x10, 0x87, 0x70, 0x03, 0x00, 0x00}, 7},
+    {0x93C070, {0x4C, 0x8B, 0x41, 0x38}, 4},
+    {0x93C07C, {0x80, 0xB9, 0xF4, 0x00, 0x00, 0x00, 0x00}, 7},
+    {0x93C0DB, {0x0F, 0x10, 0x81, 0x20, 0x01, 0x00, 0x00}, 7},
+    {0xBAB180, {0x48, 0x8D, 0x93, 0x90, 0x05, 0x00, 0x00}, 7},
 };
 // Instructions whose rip-relative operand must name the globals above.
 struct Global {
@@ -78,8 +79,8 @@ struct Global {
     uint32_t names;  // what it must name
 };
 constexpr Global kGlobals[] = {
-    {0xBAC508, {0x8B, 0x1D}, 2, kTicks},         // mov ebx, [clock]
-    {0xBAACAF, {0x48, 0x8D, 0x05}, 3, kLists},   // lea rax, [lists]
+    {0xBAC9F8, {0x8B, 0x1D}, 2, kTicks},         // mov ebx, [clock]
+    {0xBAB19F, {0x48, 0x8D, 0x05}, 3, kLists},   // lea rax, [lists]
 };
 
 constexpr int kTracked = 32;

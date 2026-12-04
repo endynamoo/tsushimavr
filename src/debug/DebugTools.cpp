@@ -1,0 +1,680 @@
+#include "debug/DebugTools.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "common/Log.h"
+#include "debug/DebugFormat.h"
+#include "game/AnimalKind.h"
+#include "game/GameMove.h"
+#include "platform/Probe.h"
+
+namespace tsv::debugtools {
+namespace {
+
+// The game's, build v1053.9.1110.1020 (as WaveTrace.cpp, MoreAttackers.cpp and RealHit.cpp read
+// them; RE-NOTES.md). Only read, and every read is guarded.
+constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (StandoffWatch.h)
+constexpr uintptr_t kComp = 0x9C8;           // a person's melee component
+constexpr uintptr_t kPlace = 0x180;          // his feet in the world, cm
+constexpr uintptr_t kMaxHealth = 0x1970, kHealth = 0x1974, kBlock = 0x1980;
+constexpr uintptr_t kMove = 0x500, kPair = 0x10B0, kPartner = 0x10B8, kAttackTarget = 0x530;
+// Jin's ring of incoming attacks: +0x18B0 the first, +0x18B4 how many, 12 of 0x30 from +0x18B8
+// (a person first; +0x2C 0x7FFFFFFF while it waits).
+constexpr uintptr_t kRingFirst = 0x18B0, kRingCount = 0x18B4, kRing = 0x18B8, kRingStride = 0x30;
+constexpr uintptr_t kRingWaits = 0x2C;
+constexpr int kRingSize = 12;
+// A director: +0x38 its target, +0x430/+0x438 its members (0x90 each: +0x10 role, [+8]+0x50
+// what the wave tells him).
+constexpr uintptr_t kDirTarget = 0x38, kMembers = 0x430, kMemberCount = 0x438, kStride = 0x90;
+constexpr uintptr_t kRole = 0x10, kOrderHolder = 8, kOrder = 0x50;
+
+constexpr int kMostDirectors = 16, kMostMembers = 24, kMostPeople = 48;
+constexpr float kFarthestM = 40.0f;
+constexpr int kMostCensusLines = 6000, kMostJinLines = 8000, kMostMarkLines = 4000;
+constexpr int kMostMisses = 200;
+
+std::wstring g_dir;
+uintptr_t g_base = 0;
+std::atomic<bool> g_run{false};
+std::thread g_thread;
+
+std::atomic<bool> g_missOn{false}, g_censusOn{false}, g_jinOn{false}, g_marksOn{false};
+std::atomic<uint64_t> g_missPress{0};
+
+std::mutex g_dirLock;
+uintptr_t g_directors[kMostDirectors] = {};
+
+std::mutex g_ringLock;
+SwingRing g_ring;
+
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+template <typename T>
+T Get(uintptr_t address, T fallback) {
+    T value{};
+    return Read(address, &value, sizeof(T)) ? value : fallback;
+}
+
+uintptr_t VtableOf(uintptr_t object) {
+    const uintptr_t vt = Get<uintptr_t>(object, 0);
+    return vt > g_base && vt - g_base < 0x4000000 ? vt - g_base : 0;
+}
+
+bool IsPerson(uintptr_t object) {
+    const uintptr_t vt = VtableOf(object);
+    return vt == animal::kStepVtable || vt == animal::kStepSwapVtable;
+}
+
+bool On(const wchar_t* file) {
+    return GetFileAttributesW((g_dir + file).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+std::string Clock(uint64_t tickMs) {
+    // The log's own clock for a GetTickCount64 moment.
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    FILETIME ft{};
+    SystemTimeToFileTime(&st, &ft);
+    ULARGE_INTEGER t{};
+    t.LowPart = ft.dwLowDateTime;
+    t.HighPart = ft.dwHighDateTime;
+    t.QuadPart -= (GetTickCount64() - tickMs) * 10000ull;
+    ft.dwLowDateTime = t.LowPart;
+    ft.dwHighDateTime = t.HighPart;
+    FileTimeToSystemTime(&ft, &st);
+    char text[32];
+    std::snprintf(text, sizeof(text), "%02u:%02u:%02u.%03u", st.wHour, st.wMinute, st.wSecond,
+                  st.wMilliseconds);
+    return text;
+}
+
+// --- Who is near ------------------------------------------------------------------------------
+
+struct Roster {
+    uint64_t ms = 0;
+    uintptr_t jin = 0;
+    float jinAt[3] = {};
+    bool jinKnown = false;
+    Person people[kMostPeople];
+    float at[kMostPeople][3] = {};
+    int count = 0;
+};
+
+int g_actorAt = -1;  // where in a director's member the person is (found by its vtable)
+
+uintptr_t ActorOf(uintptr_t member) {
+    if (g_actorAt >= 0) {
+        const uintptr_t a = Get<uintptr_t>(member + g_actorAt, 0);
+        return IsPerson(a) ? a : 0;
+    }
+    for (int at = 0; at < static_cast<int>(kStride); at += 8) {
+        const uintptr_t a = Get<uintptr_t>(member + at, 0);
+        if (IsPerson(a)) {
+            g_actorAt = at;
+            return a;
+        }
+    }
+    return 0;
+}
+
+Person* Add(Roster* r, uintptr_t who) {
+    if (!who || who == r->jin || !IsPerson(who)) {
+        return nullptr;
+    }
+    for (int i = 0; i < r->count; ++i) {
+        if (r->people[i].who == who) return &r->people[i];
+    }
+    if (r->count >= kMostPeople) {
+        return nullptr;
+    }
+    float at[3] = {};
+    if (!Read(who + kPlace, at, sizeof(at)) || !std::isfinite(at[0])) {
+        return nullptr;
+    }
+    const float dx = at[0] - r->jinAt[0], dy = at[1] - r->jinAt[1];
+    const float meters = std::sqrt(dx * dx + dy * dy) / 100.0f;
+    if (r->jinKnown && meters > kFarthestM) {
+        return nullptr;
+    }
+    Person& p = r->people[r->count];
+    std::memcpy(r->at[r->count], at, sizeof(at));
+    ++r->count;
+    p = Person{};
+    p.who = who;
+    p.archetype = Get<int32_t>(who + animal::kArchetype, -1);
+    p.className = animal::Name(p.archetype);
+    p.maxHealth = Get<float>(who + kMaxHealth, -1.0f);
+    p.health = Get<float>(who + kHealth, -1.0f);
+    p.block = Get<float>(who + kBlock, -1.0f);
+    p.life = Get<int32_t>(who + gamemove::kLifeState, -9);
+    const uintptr_t comp = Get<uintptr_t>(who + kComp, 0);
+    if (comp >= 0x10000) {
+        p.move = Get<int32_t>(comp + kMove, -9);
+        p.pair = Get<int32_t>(comp + kPair, -9);
+        p.pairWithJin = r->jin && Get<uintptr_t>(comp + kPartner, 0) == r->jin;
+    }
+    p.meters = r->jinKnown ? meters : -1.0f;
+    p.height = r->jinKnown ? (at[2] - r->jinAt[2]) / 100.0f : 0.0f;
+    return &p;
+}
+
+void Build(Roster* r) {
+    *r = Roster{};
+    r->ms = GetTickCount64();
+    r->jin = Get<uintptr_t>(g_base + kLocalHero, 0);
+    if (r->jin && VtableOf(r->jin) != animal::kHeroVtable) {
+        r->jin = 0;
+    }
+    r->jinKnown = r->jin && Read(r->jin + kPlace, r->jinAt, sizeof(r->jinAt));
+    if (!r->jinKnown) {
+        return;
+    }
+    uintptr_t dirs[kMostDirectors];
+    {
+        std::lock_guard lock(g_dirLock);
+        std::memcpy(dirs, g_directors, sizeof(dirs));
+    }
+    for (const uintptr_t dir : dirs) {
+        if (!dir) continue;
+        const uintptr_t members = Get<uintptr_t>(dir + kMembers, 0);
+        const int n = Get<int32_t>(dir + kMemberCount, 0);
+        for (int i = 0; members && i < n && i < kMostMembers; ++i) {
+            const uintptr_t m = members + static_cast<uintptr_t>(i) * kStride;
+            if (Person* p = Add(r, ActorOf(m))) {
+                p->role = Get<int32_t>(m + kRole, -9);
+                const uintptr_t told = Get<uintptr_t>(m + kOrderHolder, 0);
+                p->order = told ? Get<int32_t>(told + kOrder, -9) : -9;
+            }
+        }
+    }
+    const uintptr_t comp = Get<uintptr_t>(r->jin + kComp, 0);
+    if (comp < 0x10000) {
+        return;
+    }
+    const int first = Get<int32_t>(comp + kRingFirst, 0);
+    const int n = Get<int32_t>(comp + kRingCount, 0);
+    for (int i = 0; i < n && i < kRingSize; ++i) {
+        const int slot = ((first + i) % kRingSize + kRingSize) % kRingSize;
+        const uintptr_t e = comp + kRing + static_cast<uintptr_t>(slot) * kRingStride;
+        if (Person* p = Add(r, Get<uintptr_t>(e, 0))) {
+            p->incoming = true;
+            p->waits = Get<int32_t>(e + kRingWaits, 0) == 0x7FFFFFFF;
+        }
+    }
+    if (Person* p = Add(r, Get<uintptr_t>(comp + kAttackTarget, 0))) {
+        p->target = true;
+    }
+    Add(r, Get<uintptr_t>(comp + kPartner, 0));
+}
+
+// --- jin_states.txt ---------------------------------------------------------------------------
+
+JinState ReadJin(const Roster& r, const Roster& before, const char** heldClass) {
+    JinState j;
+    *heldClass = nullptr;
+    if (!r.jin) {
+        return j;
+    }
+    j.life = Get<int32_t>(r.jin + gamemove::kLifeState, -9);
+    j.maxHealth = Get<float>(r.jin + kMaxHealth, -1.0f);
+    j.health = Get<float>(r.jin + kHealth, -1.0f);
+    j.action = Get<uint32_t>(r.jin + gamemove::kJinAction, 0);
+    j.mount = Get<uintptr_t>(r.jin + animal::kMount, 0);
+    const uintptr_t comp = Get<uintptr_t>(r.jin + kComp, 0);
+    if (comp >= 0x10000) {
+        j.move = Get<int32_t>(comp + kMove, -9);
+        j.pair = Get<int32_t>(comp + kPair, -9);
+        j.partner = Get<uintptr_t>(comp + kPartner, 0);
+        j.target = Get<uintptr_t>(comp + kAttackTarget, 0);
+        j.incoming = std::clamp(Get<int32_t>(comp + kRingCount, 0), 0, kRingSize);
+    }
+    if (before.jinKnown && r.jinKnown && r.jin == before.jin && r.ms > before.ms) {
+        const float dx = r.jinAt[0] - before.jinAt[0], dy = r.jinAt[1] - before.jinAt[1];
+        j.speed = std::sqrt(dx * dx + dy * dy) * 1000.0f / static_cast<float>(r.ms - before.ms);
+    }
+    for (int i = 0; i < r.count; ++i) {
+        const Person& p = r.people[i];
+        if (p.pairWithJin && p.pair != -1 && p.pair != -9) {
+            j.heldBy = p.who;
+            j.heldPair = p.pair;
+            *heldClass = p.className;
+            break;
+        }
+    }
+    return j;
+}
+
+// --- miss_mark.txt ----------------------------------------------------------------------------
+
+// Where the people near were, the last 2 s, to find the nearest at each image.
+struct Places {
+    uint64_t ms = 0;
+    int count = 0;
+    uintptr_t who[kMostPeople] = {};
+    const char* names[kMostPeople] = {};
+    float at[kMostPeople][3] = {};
+};
+constexpr int kMostPlaces = 24;
+Places g_places[kMostPlaces];
+int g_placesNext = 0;
+
+void KeepPlaces(const Roster& r) {
+    Places& p = g_places[g_placesNext];
+    g_placesNext = (g_placesNext + 1) % kMostPlaces;
+    p.ms = r.ms;
+    p.count = 0;
+    for (int i = 0; i < r.count; ++i) {
+        if (r.people[i].life == 3 || !(r.people[i].health > 0.0f)) continue;
+        p.who[p.count] = r.people[i].who;
+        p.names[p.count] = r.people[i].className;
+        std::memcpy(p.at[p.count], r.at[i], sizeof(p.at[0]));
+        ++p.count;
+    }
+}
+
+const Places* PlacesAt(uint64_t ms) {
+    const Places* best = nullptr;
+    for (const Places& p : g_places) {
+        if (!p.ms) continue;
+        const uint64_t d = p.ms > ms ? p.ms - ms : ms - p.ms;
+        const uint64_t bd = best ? (best->ms > ms ? best->ms - ms : ms - best->ms) : ~0ull;
+        if (d < bd) best = &p;
+    }
+    return best;
+}
+
+const char* NameOf(uintptr_t who) {
+    for (const Places& p : g_places) {
+        for (int i = 0; i < p.count; ++i) {
+            if (p.who[i] == who) return p.names[i];
+        }
+    }
+    return "?";
+}
+
+void WriteMiss(uint64_t press, uint32_t number, bool riding) {
+    if (riding) {
+        Log("miss mark %u: L3 at %s while riding (the reins press it too): not a mark", number,
+            Clock(press).c_str());
+        return;
+    }
+    static SwingSample images[SwingRing::kSize];
+    int n = 0;
+    {
+        std::lock_guard lock(g_ringLock);
+        n = g_ring.Window(press - kMissWindowMs, press + 50, images, SwingRing::kSize);
+    }
+    for (int i = 0; i < n; ++i) {
+        const Places* p = PlacesAt(images[i].ms);
+        for (int k = 0; p && k < p->count; ++k) {
+            const float cm = FlatCm(images[i].tip, p->at[k]);
+            if (images[i].nearestCm < 0.0f || cm < images[i].nearestCm) {
+                images[i].nearestCm = cm;
+                images[i].nearest = p->who[k];
+            }
+        }
+    }
+    const MissSummary m = Summarize(images, n);
+    Log("miss mark %u: L3 at %s; the last %.1f s: %d blade images, %d swing(s) (%u to %u), %d "
+        "with rays, %d hit(s); fastest tip %.0f cm/s %.2f s before; nearest enemy %.1f m (%06llX %s) "
+        "%.2f s before",
+        number, Clock(press).c_str(), kMissWindowMs / 1000.0, m.images, m.swings, m.firstSwing,
+        m.lastSwing, m.rayImages, m.hits, m.fastest,
+        m.fastestMs ? (static_cast<double>(press) - static_cast<double>(m.fastestMs)) / 1000.0 : 0.0,
+        m.nearestCm / 100.0f, static_cast<unsigned long long>(m.nearest & 0xFFFFFF),
+        m.nearest ? NameOf(m.nearest) : "none",
+        m.nearestMs ? (static_cast<double>(press) - static_cast<double>(m.nearestMs)) / 1000.0 : 0.0);
+    int picked[kMostMissLines];
+    const int lines = PickLines(images, n, m, picked, kMostMissLines);
+    for (int k = 0; k < lines; ++k) {
+        const SwingSample& s = images[picked[k]];
+        char extra[160] = "";
+        if (s.why) {
+            std::snprintf(extra, sizeof(extra), ", REFUSED: %s (%06llX)", s.why,
+                          static_cast<unsigned long long>(s.refused & 0xFFFFFF));
+        } else if (s.hit) {
+            std::snprintf(extra, sizeof(extra), ", HIT");
+        } else if (s.rays >= 0) {
+            std::snprintf(extra, sizeof(extra), ", %d rays, nothing", s.rays);
+        }
+        Log("miss mark %u:   %+.2f s %s%u tip %.0f cm/s, run %.0f, tip (%.0f %.0f %.0f) hilt (%.0f %.0f "
+            "%.0f), nearest %.1f m%s",
+            number, -(static_cast<double>(press) - static_cast<double>(s.ms)) / 1000.0,
+            s.active ? (s.spent ? "spent swing " : "swing ") : "no swing, last ", s.swing, s.tipSpeed,
+            s.run, s.tip[0], s.tip[1], s.tip[2], s.hilt[0], s.hilt[1], s.hilt[2], s.nearestCm / 100.0f,
+            extra);
+    }
+    if (m.whyKinds > 1) {
+        std::string whys;
+        for (int k = 0; k < m.whyKinds; ++k) {
+            char one[96];
+            std::snprintf(one, sizeof(one), "%s'%s' x%d", k ? ", " : "", m.whys[k], m.whyCounts[k]);
+            whys += one;
+        }
+        Log("miss mark %u: refusals: %s", number, whys.c_str());
+    }
+    Log("miss mark %u: verdict: %s", number, Verdict(m, press).c_str());
+}
+
+// --- sync_marks.txt ---------------------------------------------------------------------------
+
+std::vector<std::wstring> SwitchFiles() {
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW entry{};
+    HANDLE find = FindFirstFileW((g_dir + L"*").c_str(), &entry);
+    if (find == INVALID_HANDLE_VALUE) {
+        return names;
+    }
+    do {
+        if (!(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && WatchedName(entry.cFileName)) {
+            names.push_back(entry.cFileName);
+        }
+    } while (FindNextFileW(find, &entry));
+    FindClose(find);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+// --- The thread -------------------------------------------------------------------------------
+
+struct Switch {
+    const wchar_t* file;
+    std::atomic<bool>* on;
+    const char* what;
+};
+
+void Loop() {
+    // Named, so that a crash dump says whose thread it is (tools/debug/crash_report.py). Looked
+    // up, not imported: a Windows without it must still load the mod.
+    using Describe = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+    if (const auto describe = reinterpret_cast<Describe>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))) {
+        describe(GetCurrentThread(), L"TsushimaVR debug probes");
+    }
+    const Switch switches[] = {
+        {L"sync_marks.txt", &g_marksOn,
+         "a mark every second, and every switch file that comes or goes"},
+        {L"enemy_census.txt", &g_censusOn, "the enemies near Jin every second"},
+        {L"jin_states.txt", &g_jinOn, "Jin's move, pair, partner, horse and who holds him, as they change"},
+        {L"miss_mark.txt", &g_missOn, "L3 marks a missed swing: the last 1.5 s of the blade"},
+    };
+    Roster roster, before;
+    uint64_t lastSwitches = 0, lastMark = 0, lastFolder = 0, lastCensus = 0, lastCount = 0;
+    uint64_t marks = 0, framesThen = 0;
+    std::vector<std::wstring> files;
+    std::map<uintptr_t, std::string> rows;
+    std::map<uintptr_t, uint64_t> rowTicks;
+    std::string countWas;
+    int censusLines = 0, jinLines = 0, markLines = 0, peakAttacking = 0;
+    uint32_t misses = 0;
+    JinState jinWas;
+    bool jinLogged = false;
+    while (g_run.load()) {
+        const uint64_t now = GetTickCount64();
+        if (now - lastSwitches >= 500) {
+            lastSwitches = now;
+            for (const Switch& s : switches) {
+                const bool on = On(s.file);
+                if (s.on->exchange(on) != on) {
+                    Log("debug: %ls %s: %s", s.file, on ? "ON" : "off", s.what);
+                    if (s.on == &g_marksOn && on) {
+                        marks = 0;
+                        lastMark = now;
+                        framesThen = probe::FrameIndex();
+                        files = SwitchFiles();
+                        std::string list;
+                        for (const std::wstring& f : files) {
+                            if (!list.empty()) list += ", ";
+                            for (const wchar_t c : f) list += c < 128 ? static_cast<char>(c) : '?';
+                        }
+                        Log("mark: 0 (sync marks start; %zu switch files now: %s)", files.size(),
+                            list.c_str());
+                    }
+                    if (s.on == &g_missOn && on) {
+                        std::lock_guard lock(g_ringLock);
+                        g_ring.Clear();
+                    }
+                    if (s.on == &g_censusOn) {
+                        rows.clear();
+                        rowTicks.clear();
+                        countWas.clear();
+                    }
+                    if (s.on == &g_jinOn) jinLogged = false;
+                }
+            }
+        }
+        const bool marksOn = g_marksOn.load(), censusOn = g_censusOn.load(), jinOn = g_jinOn.load(),
+                   missOn = g_missOn.load();
+        // sync_marks.txt
+        if (marksOn && now - lastMark >= 1000 && markLines < kMostMarkLines) {
+            lastMark += 1000 * ((now - lastMark) / 1000);
+            const uint64_t frames = probe::FrameIndex();
+            ++marks;
+            ++markLines;
+            Log("mark: %llu (frame %llu, %llu presented in the last second)",
+                static_cast<unsigned long long>(marks), static_cast<unsigned long long>(frames),
+                static_cast<unsigned long long>(frames - framesThen));
+            framesThen = frames;
+        }
+        if (marksOn && now - lastFolder >= 250) {
+            lastFolder = now;
+            const std::vector<std::wstring> folder = SwitchFiles();
+            std::vector<std::wstring> came, went;
+            Diff(files, folder, &came, &went);
+            for (const std::wstring& f : came) {
+                if (markLines++ < kMostMarkLines) Log("mark: switch %ls appeared (after mark %llu)", f.c_str(), static_cast<unsigned long long>(marks));
+            }
+            for (const std::wstring& f : went) {
+                if (markLines++ < kMostMarkLines) Log("mark: switch %ls is gone (after mark %llu)", f.c_str(), static_cast<unsigned long long>(marks));
+            }
+            files = folder;
+        }
+        // Who is near: for the census, Jin's states and the miss marker.
+        if (censusOn || jinOn || missOn) {
+            before = roster;
+            Build(&roster);
+            if (missOn) KeepPlaces(roster);
+            const CensusCount c = Count(roster.people, roster.count);
+            peakAttacking = std::max(peakAttacking, c.attacking);
+        }
+        // enemy_census.txt
+        if (censusOn && now - lastCensus >= 1000 && censusLines < kMostCensusLines) {
+            lastCensus = now;
+            const CensusCount c = Count(roster.people, roster.count);
+            const std::string count = c.people ? CountText(c) : std::string("no enemies in the census");
+            if (count != countWas || now - lastCount >= 5000) {
+                countWas = count;
+                lastCount = now;
+                ++censusLines;
+                Log("census: %s; most attacking at once in the last second %d%s", count.c_str(),
+                    peakAttacking, roster.jinKnown ? "" : " (Jin not found)");
+            }
+            peakAttacking = 0;
+            std::map<uintptr_t, std::string> seen;
+            for (int i = 0; i < roster.count; ++i) {
+                const Person& p = roster.people[i];
+                const std::string row = Row(p);
+                seen[p.who] = row;
+                if ((rows[p.who] != row || now - rowTicks[p.who] >= 10000) && censusLines < kMostCensusLines) {
+                    rows[p.who] = row;
+                    rowTicks[p.who] = now;
+                    ++censusLines;
+                    Log("census:   %s", row.c_str());
+                }
+            }
+            for (auto it = rows.begin(); it != rows.end();) {
+                if (!seen.count(it->first)) {
+                    if (censusLines++ < kMostCensusLines) {
+                        Log("census:   %06llX gone (dead, too far, or out of the fight)",
+                            static_cast<unsigned long long>(it->first & 0xFFFFFF));
+                    }
+                    rowTicks.erase(it->first);
+                    it = rows.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (censusLines >= kMostCensusLines) {
+                Log("census: %d lines, the most for one start: no more", kMostCensusLines);
+            }
+        }
+        // jin_states.txt
+        if (jinOn && roster.jin && jinLines < kMostJinLines) {
+            const char* heldClass = nullptr;
+            const JinState j = ReadJin(roster, before, &heldClass);
+            if (!jinLogged || !SameState(j, jinWas)) {
+                jinWas = j;
+                jinLogged = true;
+                if (++jinLines == kMostJinLines) {
+                    Log("jin: %d lines, the most for one start: no more", kMostJinLines);
+                } else {
+                    Log("jin: %s", JinText(j, heldClass).c_str());
+                }
+            }
+        }
+        // miss_mark.txt: written once the image of the press has been fed.
+        const uint64_t press = g_missPress.load();
+        if (press && now >= press + 60) {
+            g_missPress.store(0);
+            if (missOn && misses < kMostMisses) {
+                ++misses;
+                const bool riding = roster.jin && Get<uintptr_t>(roster.jin + animal::kMount, 0) != 0;
+                WriteMiss(press, misses, riding);
+            }
+        }
+        Sleep(100);
+    }
+}
+
+}  // namespace
+
+void Start(const std::wstring& dir) {
+    if (g_run.exchange(true)) {
+        return;
+    }
+    g_dir = dir;
+    g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    g_thread = std::thread(Loop);
+    Log("debug: ready (sync_marks.txt, enemy_census.txt, jin_states.txt and miss_mark.txt turn "
+        "them on; docs/DEBUG-TOOLS.md)");
+}
+
+void Stop() {
+    if (!g_run.exchange(false)) {
+        return;
+    }
+    if (g_thread.joinable()) {
+        g_thread.join();
+    }
+}
+
+void NoteDirector(uintptr_t director) {
+    if (!director) {
+        return;
+    }
+    std::lock_guard lock(g_dirLock);
+    for (const uintptr_t d : g_directors) {
+        if (d == director) return;
+    }
+    for (uintptr_t& d : g_directors) {
+        if (!d) {
+            d = director;
+            return;
+        }
+    }
+    // Full: the oldest goes.
+    std::memmove(g_directors, g_directors + 1, sizeof(g_directors) - sizeof(g_directors[0]));
+    g_directors[kMostDirectors - 1] = director;
+}
+
+int EnemyPlaces(float (*out)[3], int most) {
+    static Roster roster;  // large: not on the stack of the game's thread
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    Build(&roster);
+    int n = 0;
+    for (int i = 0; i < roster.count && n < most; ++i) {
+        const Person& p = roster.people[i];
+        if (p.life == 3 || !(p.health > 0.0f)) {
+            continue;
+        }
+        std::memcpy(out[n++], roster.at[i], sizeof(out[0]));
+    }
+    return n;
+}
+
+void OnMissButton() {
+    if (!g_missOn.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    static uint64_t last = 0;
+    if (now - last < kMissEveryMs) {
+        return;
+    }
+    last = now;
+    g_missPress.store(now);
+}
+
+void SwingImage(const float hilt[3], const float tip[3], float tipSpeed, bool active, bool spent,
+                uint32_t swing, float run) {
+    if (!g_missOn.load(std::memory_order_relaxed) || !hilt || !tip) {
+        return;
+    }
+    SwingSample s;
+    s.ms = GetTickCount64();
+    std::memcpy(s.hilt, hilt, sizeof(s.hilt));
+    std::memcpy(s.tip, tip, sizeof(s.tip));
+    s.tipSpeed = tipSpeed;
+    s.active = active;
+    s.spent = spent;
+    s.swing = swing;
+    s.run = run;
+    std::lock_guard lock(g_ringLock);
+    g_ring.Push(s);
+}
+
+void SwingRays(int rays, bool hit) {
+    if (!g_missOn.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::lock_guard lock(g_ringLock);
+    if (SwingSample* s = g_ring.Last()) {
+        s->rays = rays;
+        s->hit = s->hit || hit;
+    }
+}
+
+void SwingRefused(const char* why, uintptr_t target) {
+    if (!g_missOn.load(std::memory_order_relaxed) || !why) {
+        return;
+    }
+    std::lock_guard lock(g_ringLock);
+    if (SwingSample* s = g_ring.Last()) {
+        s->why = why;
+        s->refused = target;
+    }
+}
+
+}  // namespace tsv::debugtools

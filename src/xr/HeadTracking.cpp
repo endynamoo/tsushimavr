@@ -7,6 +7,7 @@
 
 #include "xr/HeadTracking.h"
 #include "xr/HorseBack.h"
+#include "xr/HudLayer.h"
 #include "xr/RideSteer.h"
 #include "xr/StickShift.h"
 
@@ -42,8 +43,14 @@
 #include "game/RoomMove.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/Reins.h"
+#include "game/StandoffProbe.h"
+#include "render/GadgetMesh.h"
 #include "render/Highlight.h"
+#include "render/ShaderSet.h"
 #include "render/Sparks.h"
+#include "platform/CrashFormat.h"
+#include "platform/CrashGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
@@ -160,6 +167,7 @@ float g_headCenter[3] = {0.0f, 0.0f, 0.0f};
 bool g_headCentered = false;
 ID3D12Resource* g_readback[2] = {nullptr, nullptr};
 uint64_t g_readbackSize = 0;
+uint32_t g_readbackPitch = 0;  // bytes per row in the readback buffers (256-byte lines)
 uint32_t g_frameCounter = 0;
 
 bool g_bowHeld = false;
@@ -183,6 +191,9 @@ torsogadgets::Reaches g_gadgetReach;
 uint64_t g_gadgetReachTick = 0;
 std::atomic<uint64_t> g_gadgetPressTick{0};
 std::atomic<int> g_gadgetPressItem{static_cast<int>(torsogadgets::Item::None)};
+GadgetThrow g_gadgetThrow;  // under g_gadgetMutex
+std::atomic<int> g_gadgetHeld[2] = {static_cast<int>(torsogadgets::Item::None),
+                                    static_cast<int>(torsogadgets::Item::None)};
 bool TrainingMode();
 bool CutsceneMode();
 std::atomic<int> g_trainingMelee{0};
@@ -305,7 +316,8 @@ void RotateVector(const float q[4], const float v[3], float out[3]) {
 }
 
 ID3D12RootSignature* g_rootSignature = nullptr;
-ID3D12PipelineState* g_blitPso = nullptr;
+ID3D12PipelineState* g_blitPso = nullptr;       // shaders/xr_blit.hlsl
+ID3D12PipelineState* g_blitDebugPso = nullptr;  // xr_blit_debug.hlsl, with debug_overlay.txt
 ID3D12DescriptorHeap* g_srvHeap = nullptr;
 UINT g_srvSize = 0;
 
@@ -380,11 +392,25 @@ bool HasExtension(const char* name) {
     return found;
 }
 
+// The queue for OpenXR and the mod's draws, and its own device. The queue that the game's
+// swapchain presents on is best (always DIRECT, and the game's own); the game's first
+// DIRECT queue is taken if no swapchain is made within 5 s. The device is asked from the
+// queue, so the two always belong together.
 bool WaitForDevice(ID3D12Device** device, ID3D12CommandQueue** queue) {
     for (int i = 0; i < 200; ++i) {
-        *device = probe::Device();
-        *queue = probe::Queue();
-        if (*device && *queue) {
+        ID3D12CommandQueue* chosen = probe::PresentQueue();
+        const char* which = "the game's present queue";
+        if (!chosen && i >= 50) {
+            chosen = probe::Queue();
+            which = "the game's first DIRECT queue (no swapchain yet)";
+        }
+        ID3D12Device* owner = nullptr;
+        if (chosen && SUCCEEDED(chosen->GetDevice(IID_PPV_ARGS(&owner))) && owner) {
+            owner->Release();  // the game keeps it
+            *device = owner;
+            *queue = chosen;
+            Log("xr: D3D12 queue %p type=%d, device %p: %s", static_cast<void*>(chosen),
+                static_cast<int>(chosen->GetDesc().Type), static_cast<void*>(owner), which);
             return true;
         }
         Sleep(100);
@@ -581,12 +607,15 @@ void SteerAndFeelBow(input::GamepadState* pad, const vrbow::Config& config,
         pad->rightStickX = g_bowSteer[0].load(std::memory_order_relaxed);
         pad->rightStickY = g_bowSteer[1].load(std::memory_order_relaxed);
     }
+    // Bout 108 (the owner): "give bow more weight and the bowstring less resistance so it
+    // pulls heavier in the left hand but is easier to pull": the bow's hand feels the draw
+    // most (it was 0.15 of the tension), the string's hand only a little (it was 0.08 + 0.3).
     if (drawn && quiet) {
-        if (now >= g_pulseEnd[1]) {
-            Vibrate(1, 0.08f + 0.3f * out.tension, 30000000);
+        if (now >= g_pulseEnd[0]) {
+            Vibrate(0, 0.10f + 0.40f * out.tension, 30000000);
         }
-        if (out.tension > 0.05f && now >= g_pulseEnd[0]) {
-            Vibrate(0, 0.15f * out.tension, 30000000);
+        if (out.tension > 0.05f && now >= g_pulseEnd[1]) {
+            Vibrate(1, 0.04f + 0.12f * out.tension, 30000000);
         }
     }
 }
@@ -595,6 +624,28 @@ void SteerAndFeelBow(input::GamepadState* pad, const vrbow::Config& config,
 // holds LT for the game, the right grip takes an arrow from his quiver, nocks it at the
 // bow and draws (RT); letting go of the right grip shoots. `grips` are the player's own,
 // before the sword used them.
+// The right wrist's distance to the quiver: the nearer of the game's quiver and its spot, or
+// -1 when neither is known.
+float QuiverCm(const bowgrips::Reach& quiver) {
+    if (quiver.object >= 0.0f && quiver.spot >= 0.0f) {
+        return std::fmin(quiver.object, quiver.spot);
+    }
+    return quiver.object >= 0.0f ? quiver.object : quiver.spot;
+}
+
+// Whether the right hand is nearer the gourd on the belt than the quiver, so the quiver takes
+// nothing (torsogadgets::GourdFirst; the gadgets must be on and measured lately).
+bool RightHandGourdFirst(uint64_t now, const bowgrips::Reach& quiver) {
+    std::lock_guard lock(g_gadgetMutex);
+    if (!g_gadgetConfig.on || !g_gadgetReach.known || g_gadgetReachTick == 0 ||
+        now - g_gadgetReachTick > 200) {
+        return false;
+    }
+    return torsogadgets::GourdFirst(
+        g_gadgetReach.distance[1][static_cast<int>(torsogadgets::Item::Gourd)], QuiverCm(quiver),
+        g_gadgetConfig.reach);
+}
+
 void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const bool grips[2],
                   float stickX, float stickY, uint64_t now, bool reset) {
     static bowgrips::Grips machine;
@@ -617,6 +668,7 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             in.reach = g_bowReach;
         }
     }
+    in.reach.gourdFirst = RightHandGourdFirst(now, in.reach.quiver);
     in.grip[0] = grips[0];
     in.grip[1] = grips[1];
     float q[4];
@@ -894,8 +946,9 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
 }
 
 // Gadgets taken from places on Jin's body with the grips (TorsoGadgets.h,
-// torso_gadgets.txt): the gourd drunk at the mouth presses the game's heal, a kunai thrown
-// presses RB. After the sword and the bow, which come first. `grips` are the player's own.
+// torso_gadgets.txt): the gourd held at the mouth makes its hand's trigger (RG/RT, LG/LT) the
+// game's heal, a kunai thrown presses RB. After the sword and the bow, which come first (the
+// bow keeps its triggers when it has them). `grips` are the player's own.
 std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword leaves it
 
 // The thumb on that hand's thumb rest (the action is bound on both hands).
@@ -973,7 +1026,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     static tg::Gadgets machine;
     static bool wasOn = false;
     static bool wasRB = false;
-    static uint64_t gulp[2] = {};
+    static uint64_t heldBack[2] = {};  // when a trigger press held back from the game began
     const uint64_t now = GetTickCount64();
     tg::Config config;
     tg::Input in;
@@ -988,9 +1041,12 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         if (wasOn) {
             machine = tg::Gadgets();
             wasRB = false;
+            heldBack[0] = heldBack[1] = 0;
         }
         g_gadgetGrip[0].store(false, std::memory_order_relaxed);
         g_gadgetGrip[1].store(false, std::memory_order_relaxed);
+        g_gadgetHeld[0].store(static_cast<int>(tg::Item::None), std::memory_order_relaxed);
+        g_gadgetHeld[1].store(static_cast<int>(tg::Item::None), std::memory_order_relaxed);
         wasOn = false;
         return;
     }
@@ -1000,11 +1056,22 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         if (g_vrBowConfig.on && g_vrBowConfig.grips && g_bowReachTick != 0 &&
             now - g_bowReachTick <= 200) {
             in.bowPlace[0] = g_bowReach.bow.in;
-            in.bowPlace[1] = g_bowReach.quiver.in;
+            // The quiver comes first, unless the hand is nearer the gourd ("nearest wins").
+            in.bowPlace[1] = g_bowReach.quiver.in &&
+                             !(in.reach.known &&
+                               tg::GourdFirst(in.reach.distance[1][static_cast<int>(tg::Item::Gourd)],
+                                              QuiverCm(g_bowReach.quiver), config.reach));
         }
+        // The bow has RT (PlayBow already set it on the pad): held or drawn with the grips,
+        // up with LT with the triggers. Otherwise the pad's RT is still the player's own.
+        in.bowTrigger[1] = g_vrBowDrawTick != 0 && now - g_vrBowDrawTick <= 200 &&
+                           (g_vrBowDraw.bow || g_vrBowDraw.holdRT);
     }
+    in.trigger[0] = pad->leftTrigger;
+    in.trigger[1] = pad->rightTrigger;
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     in.bowHeld = bowTick != 0 && now - bowTick <= 200;
+    in.bowTrigger[0] = in.bowHeld;  // the bow in the left hand keeps LT (its grips use it)
     for (int side = 0; side < 2; ++side) {
         in.reach.busy[side] = in.reach.busy[side] ||
                               (sword.known && (side == 0 ? sword.scabbard : sword.handle));
@@ -1021,9 +1088,96 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         tg::Rotate(headQ, forward, in.viewForward);
     }
     in.now = now;
+    in.quickFire = camera::QuickFireTool(-1);  // -2 when it cannot be read: RB at once
     const tg::Output out = machine.Update(config, in);
     for (int side = 0; side < 2; ++side) {
         g_gadgetGrip[side].store(grips[side] && machine.taken(side), std::memory_order_relaxed);
+        g_gadgetHeld[side].store(static_cast<int>(machine.held(side)), std::memory_order_relaxed);
+    }
+    // A throw waits for its tool: ask the game for it (its saved choice; the game makes it
+    // his tool on its next frame), once on the first update and again if it changes. The
+    // player's own choice is put back after the throw (keeper, below).
+    static int asked = -1;
+    static tg::ChoiceKeeper keeper;
+    static uint64_t lastPress = 0;
+    if (out.select >= 0 && out.select != asked) {
+        const int choice = camera::QuickFireChoice(-1);
+        keeper.Asked(choice, out.select, now);
+        const int was = camera::QuickFireTool(out.select);
+        Log("gadgets: asked the game for %s (%d) before RB; its tool was %s (%d), its saved "
+            "choice %s (%d)%s",
+            tg::AmmoName(out.select), out.select, tg::AmmoName(was), was,
+            tg::AmmoName(choice), choice,
+            keeper.active() ? "" : " (nothing to put back after the throw)");
+    } else if (out.select >= 0) {
+        camera::QuickFireTool(out.select);
+    }
+    asked = out.select;
+    // The throws in the order they were made, each waiting for its RB (out.press).
+    static GadgetThrow pending[3];
+    static int pendingCount = 0;
+    for (int side = 0; side < 2; ++side) {
+        const tg::HandOutput& hand = out.hand[side];
+        if (hand.event == tg::Event::Thrown && pendingCount < 3) {
+            GadgetThrow& next = pending[pendingCount++];
+            next.item = hand.item;
+            next.ammo = tg::QuickFireAmmo(hand.item);
+            next.speed = hand.speed;
+            for (int i = 0; i < 3; ++i) {
+                next.dir[i] = hand.dir[i];
+            }
+        }
+    }
+    if (out.press != tg::Press::None) {
+        GadgetThrow done;
+        if (pendingCount > 0) {
+            done = pending[0];
+            for (int i = 1; i < pendingCount; ++i) {
+                pending[i - 1] = pending[i];
+            }
+            --pendingCount;
+        }
+        done.tick = now;
+        {
+            std::lock_guard lock(g_gadgetMutex);
+            g_gadgetThrow = done;
+        }
+        g_gadgetPressItem.store(static_cast<int>(done.item), std::memory_order_relaxed);
+        g_gadgetPressTick.store(now, std::memory_order_release);
+        lastPress = now;
+        keeper.Pressed(now);
+        const int tool = camera::QuickFireTool(-1);
+        Log("gadgets: RB pressed for the %s's throw after %llu ms: %s (the game's tool %s, %d)",
+            tg::Noun(done.item), static_cast<unsigned long long>(out.waited),
+            tg::PressName(out.press), tg::AmmoName(tool), tool);
+    }
+    // The player's own quick-fire choice back after the throw. Left as the thrown tool, the
+    // right grip that takes nothing (plain RB) threw it again: in bout 103 the smoke bomb fell
+    // at Jin's feet nine times that way, and that was the smoke seen at Jin.
+    if (keeper.active()) {
+        if (lastPress != 0 && camera::GadgetLaunchFound() == lastPress) {
+            keeper.Launched(now);
+        }
+        int back = -1;
+        const int mine = keeper.mine();
+        const bool busy = out.select >= 0 || out.rb || pendingCount > 0;
+        switch (keeper.Update(busy, camera::QuickFireChoice(-1), now, &back)) {
+            case tg::ChoiceKeeper::Step::PutBack: {
+                const int was = camera::QuickFireChoice(back);
+                Log("gadgets: the game's quick-fire choice put back to %s (%d), the player's "
+                    "own, after the throw (it was %s, %d): RB from a grip that takes nothing "
+                    "throws that, not the %s again the game's way",
+                    tg::AmmoName(back), back, tg::AmmoName(was), was, tg::AmmoName(mine));
+                break;
+            }
+            case tg::ChoiceKeeper::Step::Theirs:
+                Log("gadgets: the game's quick-fire choice changed after the throw (not %s "
+                    "any more): left as it is, the player's own %s (%d) not put back",
+                    tg::AmmoName(mine), tg::AmmoName(keeper.own()), keeper.own());
+                break;
+            case tg::ChoiceKeeper::Step::None:
+                break;
+        }
     }
 
     if (out.hand[0].take) {
@@ -1043,6 +1197,13 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::HealButton::Right: pad->dpadRight = true; break;
         }
     }
+    // A hand's trigger is its gourd's at the mouth: the game gets none (no attack, aim or draw).
+    if (out.keepTrigger[0]) {
+        pad->leftTrigger = 0.0f;
+    }
+    if (out.keepTrigger[1]) {
+        pad->rightTrigger = 0.0f;
+    }
     if (out.rb != wasRB) {
         Log("gadgets: RB %s", out.rb ? "down for the throw" : "up");
         wasRB = out.rb;
@@ -1057,50 +1218,72 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::Event::Near:
                 Log("gadgets: %s near the %s (%.0f cm from its place %s)", grip,
                     tg::Noun(hand.item), hand.distance, where);
-                PulseHand(side, 0.15f, 12000000);
+                PulseHand(side, 0.35f, 25000000);  // 0.15 for 12 ms was not felt (bout 66)
+                break;
+            case tg::Event::Missed:
+                if (hand.miss == tg::Miss::OtherHand) {
+                    Log("gadgets: %s pressed %.0f cm from the %s (%s): it is taken with %s, so "
+                        "%s takes nothing, and the grip does not reach the game until it is "
+                        "let go",
+                        grip, hand.distance, tg::Noun(hand.item), where, side == 0 ? "RG" : "LG",
+                        grip);
+                    PulseHand(side, 0.3f, 40000000);
+                    break;
+                }
+                Log("gadgets: %s pressed %.0f cm from the %s (%s) and took nothing: %s "
+                    "(within %.0f takes)",
+                    grip, hand.distance, tg::Noun(hand.item), where, tg::MissName(hand.miss),
+                    config.reach);
                 break;
             case tg::Event::Took:
                 Log("gadgets: %s took the %s (%.0f cm from its place %s); the grip does not "
                     "reach the game while it is held",
                     grip, tg::Noun(hand.item), hand.distance, where);
                 PulseHand(side, 0.55f, 35000000);
+                if (tg::Throwable(hand.item)) {
+                    camera::TopUpGadget(static_cast<int>(hand.item));
+                }
                 break;
             case tg::Event::Dry:
                 Log("gadgets: %s at the %s: none left (dry)", grip, tg::Noun(hand.item));
                 PulseHand(side, 0.25f, 150000000);
                 break;
             case tg::Event::AtMouth:
-                Log("gadgets: %s brought the gourd to the mouth (%.0f cm): drinking for %.1f s",
-                    grip, hand.mouth, config.drinkSeconds);
-                gulp[side] = now;
+                Log("gadgets: the gourd at the mouth (%.0f cm, in %s; within %.0f): %s there "
+                    "is the heal (%s), and %s does not reach the game while it is there",
+                    hand.mouth, grip, config.mouthRadius, side == 0 ? "LT" : "RT",
+                    tg::HealButtonName(config.heal), side == 0 ? "LT" : "RT");
+                PulseHand(side, 0.3f, 25000000);
                 break;
             case tg::Event::LeftMouth:
-                Log("gadgets: %s took the gourd from the mouth %.0f%% through the drink: no "
-                    "heal",
-                    grip, hand.drink * 100.0f);
+                Log("gadgets: the gourd away from the mouth (%.0f cm; -1 not tracked)%s",
+                    hand.mouth,
+                    out.keepTrigger[side] ? ": its trigger stays held back from the game until "
+                                            "it is let go"
+                                          : ": its trigger reaches the game again");
                 break;
             case tg::Event::Drank:
                 if (hand.pressed) {
-                    Log("gadgets: drank: heal pressed (%s for %llu ms)",
-                        tg::HealButtonName(config.heal),
+                    Log("gadgets: %s at the mouth: the game's heal (%s for %llu ms)",
+                        side == 0 ? "LT" : "RT", tg::HealButtonName(config.heal),
                         static_cast<unsigned long long>(config.healMs));
                     g_gadgetPressItem.store(index, std::memory_order_relaxed);
                     g_gadgetPressTick.store(now, std::memory_order_release);
-                    PulseHand(side, 0.8f, 60000000);
+                    PulseHand(side, 0.9f, 80000000);
                 } else {
-                    Log("gadgets: drank, but %llu ms after the last heal (at least %llu): not "
-                        "pressed",
+                    Log("gadgets: %s at the mouth %llu ms after the last heal (at least %llu "
+                        "between two): no heal",
+                        side == 0 ? "LT" : "RT",
                         static_cast<unsigned long long>(hand.sinceHeal),
                         static_cast<unsigned long long>(config.healGapMs));
-                    PulseHand(side, 0.25f, 30000000);
+                    PulseHand(side, 0.2f, 20000000);
                 }
                 break;
             case tg::Event::Thrown:
                 Log("gadgets: %s thrown at %.1f m/s by %s, %.0f deg right of the view and %.0f "
-                    "up: RB pressed (the game throws the tool it has selected)",
-                    tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up);
-                g_gadgetPressItem.store(index, std::memory_order_relaxed);
-                g_gadgetPressTick.store(now, std::memory_order_release);
+                    "up: its tool (%s) is selected, then RB throws it",
+                    tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up,
+                    tg::AmmoName(tg::QuickFireAmmo(hand.item)));
                 PulseHand(side, 0.6f, 30000000);
                 break;
             case tg::Event::PutBack:
@@ -1115,12 +1298,195 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::Event::None:
                 break;
         }
-        // Gulps while it is drunk.
-        if (hand.held == tg::Item::Gourd && hand.drink > 0.0f && hand.drink < 1.0f &&
-            now - gulp[side] >= 160) {
-            gulp[side] = now;
-            PulseHand(side, 0.2f, 15000000);
+    }
+    // Each trigger press a gourd keeps from the game, after the heal it made (if any).
+    for (int side = 0; side < 2; ++side) {
+        const char* trigger = side == 0 ? "LT" : "RT";
+        if (out.triggerHeldBack[side] && heldBack[side] == 0) {
+            heldBack[side] = now;
+            Log("gadgets: %s held back from the game while the gourd is at the mouth", trigger);
+        } else if (!out.triggerHeldBack[side] && heldBack[side] != 0) {
+            Log("gadgets: %s let go (held back from the game for %llu ms)", trigger,
+                static_cast<unsigned long long>(now - heldBack[side]));
+            heldBack[side] = 0;
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Reins you grab to ride (reins.txt, game/Reins.h). The pose measures the hands on the horse
+// (SetReinPose); TakeReins decides which grips hold the reins, before anything else sees the
+// grips, and SteerByReins turns the hands into the stick, before the horse's own steering
+// (HorseBack, RideAim) takes the stick as it would take the player's.
+
+std::mutex g_reinMutex;
+reins::Pose g_reinPose;  // under g_reinMutex, as the tick
+uint64_t g_reinPoseTick = 0;
+reins::Config g_reinConfig;  // only PollActions' thread
+reins::Reins g_reins;
+// GetTickCount64 while that grip holds the reins, or 0, for the hands on them (ReinHeld).
+std::atomic<uint64_t> g_reinHeldTick[2] = {0, 0};
+
+void ReadReins() {
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    const std::wstring path = g_exeDir + L"reins.txt";
+    const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    float numbers[11] = {};
+    int count = 0;
+    if (exists) {
+        std::ifstream file(path);
+        while (file && count < 11 && file >> numbers[count]) {
+            ++count;
+        }
+    }
+    const reins::Config next = reins::Parse(exists, numbers, count);
+    static bool logged = false;
+    if (!logged || !reins::Same(next, g_reinConfig)) {
+        logged = true;
+        if (next.on) {
+            Log("reins: reins.txt ON: the reins %.0f cm ahead of Jin's hips, %.0f up, %.0f to "
+                "each side; a grip pressed within %.0f cm takes them. Pull one side %.0f cm "
+                "back (or both hands %.0f cm to a side) for a full turn; both back %.0f cm "
+                "slows, %.0f stops; held, it goes at %.2f; %.0f cm of drift steers nothing, "
+                "and the steer follows over %.2f s",
+                next.forward, next.up, next.halfWidth, next.reach, next.pull, next.side,
+                next.brakeStart, next.brakeFull, next.go, next.dead, next.smooth);
+        } else {
+            Log("reins: off (no reins.txt)");
+        }
+    }
+    g_reinConfig = next;
+}
+
+const char* ReinGrip(int side) {
+    return side == 0 ? "LG" : "RG";
+}
+
+// Takes the grips that hold the reins out of `pad`, so that nothing after this sees them.
+void TakeReins(input::GamepadState* pad) {
+    ReadReins();
+    const reins::Config& config = g_reinConfig;
+    reins::Input in;
+    const uint64_t now = GetTickCount64();
+    {
+        std::lock_guard lock(g_reinMutex);
+        if (g_reinPoseTick != 0 && now - g_reinPoseTick <= 300) {
+            in.pose = g_reinPose;
+        }
+    }
+    static uint64_t lastUpdate = 0;
+    in.dt = lastUpdate != 0 ? static_cast<float>(now - lastUpdate) / 1000.0f : 0.0f;
+    lastUpdate = now;
+    in.grip[0] = pad->leftShoulder;
+    in.grip[1] = pad->rightShoulder;
+    // What the hands already hold keeps them (the priority in Reins.h).
+    SwordState sword;
+    {
+        std::lock_guard lock(g_swordMutex);
+        if (g_swordTick != 0 && now - g_swordTick <= 200) {
+            sword = g_sword;
+        }
+    }
+    const bool bow = LeftTriggerHeld();
+    in.busy[0] = sword.scabbard || bow || g_gadgetGrip[0].load(std::memory_order_relaxed);
+    in.busy[1] = sword.handle || (sword.known && !sword.stored) || bow ||
+                 g_gadgetGrip[1].load(std::memory_order_relaxed);
+    const reins::Output out = g_reins.Update(config, in);
+    for (int side = 0; side < 2; ++side) {
+        g_reinHeldTick[side].store(out.held[side] ? now : 0, std::memory_order_relaxed);
+    }
+    for (int side = 0; side < 2; ++side) {
+        const float* at = in.pose.hand[side];
+        switch (out.event[side]) {
+            case reins::Event::Near:
+                Log("reins: %s near the reins (%.0f cm)", ReinGrip(side), out.distance[side]);
+                PulseHand(side, 0.15f, 12000000);
+                break;
+            case reins::Event::Took:
+                Log("reins: %s TOOK the reins (%.0f cm from them; the hand at %.0f %.0f %.0f "
+                    "from the hips %.0f %.0f %.0f, horse frame cm); the grip reaches nothing "
+                    "else while held",
+                    ReinGrip(side), out.distance[side], at[0], at[1], at[2], in.pose.hips[0],
+                    in.pose.hips[1], in.pose.hips[2]);
+                PulseHand(side, 0.5f, 35000000);
+                break;
+            case reins::Event::Busy:
+                Log("reins: %s pressed %.0f cm from the reins, but the hand holds %s: not taken",
+                    ReinGrip(side), out.distance[side],
+                    side == 0 ? (sword.scabbard ? "the scabbard" : bow ? "the bow" : "a gadget")
+                              : (sword.known && (sword.handle || !sword.stored) ? "the sword"
+                                 : bow                                         ? "the bow"
+                                                                               : "a gadget"));
+                break;
+            case reins::Event::Nearer:
+                Log("reins: %s pressed %.0f cm from the reins, but %.0f cm from the %s: that "
+                    "takes it",
+                    ReinGrip(side), out.distance[side], in.pose.other[side],
+                    side == 0 ? "scabbard" : "hilt");
+                break;
+            case reins::Event::LetGo:
+                Log("reins: %s let go of the reins", ReinGrip(side));
+                PulseHand(side, 0.2f, 15000000);
+                break;
+            case reins::Event::Dismounted:
+                Log("reins: %s let go of the reins: off the horse", ReinGrip(side));
+                break;
+            case reins::Event::None:
+                break;
+        }
+    }
+    // Once a second while riding with a hand close: where the hands are, to place the reins.
+    static uint64_t lastWhere = 0;
+    const bool riding = config.on && in.pose.known && in.pose.riding;
+    const bool close = (out.distance[0] >= 0.0f && out.distance[0] <= 3.0f * config.reach) ||
+                       (out.distance[1] >= 0.0f && out.distance[1] <= 3.0f * config.reach);
+    if (riding && close && !out.any() && now - lastWhere >= 1000) {
+        lastWhere = now;
+        Log("reins: riding; LG %.0f cm and RG %.0f cm from the reins (hands at %.0f %.0f %.0f "
+            "and %.0f %.0f %.0f from Jin's root, hips at %.0f %.0f %.0f, horse frame cm)",
+            out.distance[0], out.distance[1], in.pose.hand[0][0], in.pose.hand[0][1],
+            in.pose.hand[0][2], in.pose.hand[1][0], in.pose.hand[1][1], in.pose.hand[1][2],
+            in.pose.hips[0], in.pose.hips[1], in.pose.hips[2]);
+    }
+    pad->leftShoulder = pad->leftShoulder && !out.held[0];
+    pad->rightShoulder = pad->rightShoulder && !out.held[1];
+}
+
+// While the reins are held, the hands give the left stick (and later the gallop).
+void SteerByReins(input::GamepadState* pad) {
+    const reins::Output& out = g_reins.last();
+    static reins::Mode lastMode = reins::Mode::Free;
+    static uint64_t lastLog = 0;
+    const uint64_t now = GetTickCount64();
+    const float realX = pad->leftStickX, realY = pad->leftStickY;
+    float x = 0.0f, y = 0.0f;
+    const bool steers = reins::Reins::Stick(g_reinConfig, out, realX, realY, &x, &y);
+    if (steers) {
+        pad->leftStickX = x;
+        pad->leftStickY = y;
+    }
+    if (out.gallop) {
+        pad->leftThumb = true;  // later: the mushing flick (Reins.h)
+    }
+    // A change at once (but not more than about 7 a second), and twice a second while held.
+    if ((out.mode != lastMode && now - lastLog >= 150) || (out.any() && now - lastLog >= 500)) {
+        lastLog = now;
+        Log("reins: %s%s; held by %s, back L %.0f R %.0f cm, sideways %.0f cm -> steer %.2f "
+            "(%.0f deg), brake %.0f%%; stick (%.2f,%.2f) sent as (%.2f,%.2f)%s",
+            out.mode != lastMode ? "NOW " : "", reins::ModeName(out.mode),
+            out.held[0] && out.held[1] ? "both hands"
+            : out.held[0]              ? "the left hand"
+            : out.held[1]              ? "the right hand"
+                                       : "none",
+            out.back[0], out.back[1], out.sideways, out.steer, out.steer * 90.0f,
+            out.brake * 100.0f, realX, realY, pad->leftStickX, pad->leftStickY,
+            out.any() && !steers ? " (the stick pulled back: backing up)" : "");
+        lastMode = out.mode;
     }
 }
 
@@ -1149,6 +1515,7 @@ void PollActions(XrTime time) {
     pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
     pad.leftShoulder = FloatState(g_gripAction, g_handPaths[0]) > 0.5f;
     pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
+    TakeReins(&pad);  // reins.txt: a grip that holds the reins reaches nothing else (Reins.h)
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     const bool grips[2] = {pad.leftShoulder, pad.rightShoulder};  // the player's own
@@ -1213,6 +1580,7 @@ void PollActions(XrTime time) {
         pad.leftStickX = 0.0f;
         pad.leftStickY = 0.0f;
     }
+    SteerByReins(&pad);  // reins.txt: held, the hands give the stick, steered as the player's
     // Pulling back on the horse (see HorseBack.h). After the D-pad, which comes first.
     {
         static HorseBack horseBack;
@@ -1350,7 +1718,9 @@ void PollActions(XrTime time) {
     }
     static SwordButtons swordButtons;
     static SwordState lastSword;
+    const bool yAsked = pad.y;
     swordButtons.Update(sword, &pad);
+    standoff::NoteY(yAsked, pad.y, sword.stored, sword.moving);  // log only (standoff_probe.txt)
     if (sword.known && lastSword.known) {
         if (sword.scabbard && !lastSword.scabbard) {
             PulseHand(0, 0.6f, 40000000);
@@ -1476,148 +1846,12 @@ void PollActions(XrTime time) {
     }
 }
 
-bool CreateBlitPipeline() {
-    static const char* kShader = R"(
-cbuffer Overlay : register(b1) {
-    float4 hand;
-    float4 sword;
-    float4 arms[4];
-    float4 target;
-    float4 training;
-    float4 cameraPosition;
-    float4 cameraOrientation;
-    float4 tanFov;
-    float panelMode;
-};
-cbuffer Body : register(b2) {
-    float4 body[4];
-};
-Texture2D<float4> source : register(t0);
-SamplerState linearSampler : register(s0);
+// The blit's root signature and SRV heap, while the session is set up. No shaders: the
+// pipeline is made later (CreateBlitPso, MakePipelines).
+bool CreateBlitRoot() {
+    // The shaders: shaders/xr_blit.hlsl and xr_blit_debug.hlsl (render/ShaderSet.h).
 
-struct VSOut {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
-
-VSOut VSMain(uint id : SV_VertexID) {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    VSOut output;
-    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    output.uv = uv;
-    return output;
-}
-
-float3 RotateByQuat(float3 v, float4 q) {
-    float3 t = 2.0 * cross(q.xyz, v);
-    return v + q.w * t + cross(q.xyz, t);
-}
-
-float4 PSMain(VSOut input) : SV_Target {
-    if (panelMode > 0.5) {
-        const float4 background = float4(0.02, 0.02, 0.03, 1.0);
-        float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-        float tanX = lerp(tanFov.x, tanFov.y, (ndc.x + 1.0) * 0.5);
-        float tanY = lerp(tanFov.z, tanFov.w, (ndc.y + 1.0) * 0.5);
-        float3 direction = RotateByQuat(normalize(float3(tanX, tanY, -1.0)),
-                                        cameraOrientation);
-        if (abs(direction.z) < 1e-5) return background;
-        float t = (-2.0 - cameraPosition.z) / direction.z;
-        if (t <= 0.0) return background;
-        float3 hit = cameraPosition.xyz + direction * t;
-        float2 panelUv = float2(hit.x / 1.6 + 0.5, 0.5 - hit.y / 0.9);
-        if (panelUv.x < 0.0 || panelUv.x > 1.0 || panelUv.y < 0.0 || panelUv.y > 1.0) {
-            return background;
-        }
-        return source.Sample(linearSampler, panelUv);
-    }
-
-    float4 color = source.Sample(linearSampler, input.uv);
-    float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-    for (int arm = 0; arm < 4; ++arm) {
-        if (arms[arm].x > -1.5) {
-            float2 ab = arms[arm].zw - arms[arm].xy;
-            float len2 = max(dot(ab, ab), 1e-6);
-            float t = saturate(dot(ndc - arms[arm].xy, ab) / len2);
-            float d = length(ndc - (arms[arm].xy + ab * t));
-            if (d < 0.009) {
-                color = float4(0.2, 0.8, 1.0, 1.0);
-            }
-        }
-    }
-    if (training.x > 0.5) {
-        for (int i = 0; i < 3; ++i) {
-            float2 origin = float2(0.02 + i * 0.035, 0.02);
-            if (input.uv.x > origin.x && input.uv.x < origin.x + 0.03 &&
-                input.uv.y > origin.y && input.uv.y < origin.y + 0.03) {
-                float value = i == 0 ? training.y : (i == 1 ? training.z : training.w);
-                color = value > 0.5 ? float4(0.2, 1.0, 0.3, 1.0)
-                                    : float4(0.15, 0.15, 0.18, 1.0);
-            }
-        }
-    }
-    for (int limb = 0; limb < 4; ++limb) {
-        if (body[limb].x > -1.5) {
-            float2 ab = body[limb].zw - body[limb].xy;
-            float len2 = max(dot(ab, ab), 1e-6);
-            float t = saturate(dot(ndc - body[limb].xy, ab) / len2);
-            float d = length(ndc - (body[limb].xy + ab * t));
-            if (d < 0.009) {
-                color = float4(0.4, 1.0, 0.5, 1.0);
-            }
-        }
-    }
-    if (target.x > -1.5) {
-        float2 ab = target.zw - target.xy;
-        float len2 = max(dot(ab, ab), 1e-6);
-        float t = saturate(dot(ndc - target.xy, ab) / len2);
-        float d = length(ndc - (target.xy + ab * t));
-        if (d < 0.012) {
-            color = float4(1.0, 0.2, 0.6, 1.0);
-        }
-    }
-    if (hand.z > 0.5) {
-        if (distance(ndc, hand.xy) < 0.035) {
-            color = float4(0.15, 1.0, 0.35, 1.0);
-        }
-    }
-    if (sword.x > -1.5) {
-        float2 ab = sword.zw - sword.xy;
-        float len2 = max(dot(ab, ab), 1e-6);
-        float t = saturate(dot(ndc - sword.xy, ab) / len2);
-        float d = length(ndc - (sword.xy + ab * t));
-        if (d < 0.012) {
-            color = float4(0.75, 0.9, 1.0, 1.0);
-        }
-    }
-    return color;
-}
-)";
-
-    ID3DBlob* vs = nullptr;
-    ID3DBlob* ps = nullptr;
-    ID3DBlob* error = nullptr;
-    HRESULT hr = D3DCompile(kShader, std::strlen(kShader), "xr_blit", nullptr, nullptr,
-                            "VSMain", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &error);
-    if (FAILED(hr)) {
-        Log("xr: VS compile failed: %s", error ? static_cast<const char*>(error->GetBufferPointer())
-                                               : "?");
-        if (error) error->Release();
-        return false;
-    }
-    hr = D3DCompile(kShader, std::strlen(kShader), "xr_blit", nullptr, nullptr, "PSMain",
-                    "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &error);
-    if (FAILED(hr)) {
-        Log("xr: PS compile failed: %s", error ? static_cast<const char*>(error->GetBufferPointer())
-                                               : "?");
-        if (error) error->Release();
-        vs->Release();
-        return false;
-    }
-    if (error) {
-        error->Release();
-        error = nullptr;
-    }
+    HRESULT hr = S_OK;
 
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -1665,8 +1899,6 @@ float4 PSMain(VSOut input) : SV_Target {
         Log("xr: root signature serialize failed: %s",
             rootError ? static_cast<const char*>(rootError->GetBufferPointer()) : "?");
         if (rootError) rootError->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     if (FAILED(g_device->CreateRootSignature(0, signature->GetBufferPointer(),
@@ -1674,33 +1906,9 @@ float4 PSMain(VSOut input) : SV_Target {
                                              IID_PPV_ARGS(&g_rootSignature)))) {
         Log("xr: root signature creation failed");
         signature->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     signature->Release();
-
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
-    pso.pRootSignature = g_rootSignature;
-    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
-    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-    pso.SampleMask = UINT_MAX;
-    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-    pso.RasterizerState.DepthClipEnable = TRUE;
-    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-    pso.NumRenderTargets = 1;
-    pso.RTVFormats[0] = g_swapchainFormat;
-    pso.SampleDesc = {1, 0};
-    pso.NodeMask = 0;
-    hr = g_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_blitPso));
-    vs->Release();
-    ps->Release();
-    if (FAILED(hr)) {
-        Log("xr: blit PSO creation failed (0x%08X)", static_cast<unsigned>(hr));
-        return false;
-    }
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -1712,74 +1920,47 @@ float4 PSMain(VSOut input) : SV_Target {
     }
     g_srvSize = g_device->GetDescriptorHandleIncrementSize(
         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    Log("xr: blit pipeline ready (RTV format=%d)", static_cast<int>(g_swapchainFormat));
+    Log("xr: blit root signature and SRV heap ready (RTV format=%d); its pipeline is made "
+        "after the headset's first frames",
+        static_cast<int>(g_swapchainFormat));
+    return true;
+}
+
+// The blit's pipeline with the shaders `name`: xr_blit (the game's image, for play) or
+// xr_blit_debug (with the debug lines, debug_overlay.txt). Both use g_rootSignature. Made by
+// MakePipelines, after the headset's first frames.
+bool CreateBlitPso(const char* name, ID3D12PipelineState** out) {
+    if (!g_rootSignature) {
+        return false;
+    }
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = g_rootSignature;
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = g_swapchainFormat;
+    pso.SampleDesc = {1, 0};
+    pso.NodeMask = 0;
+    shaders::Kind kind = shaders::Kind::Dxil;
+    const HRESULT hr = shaders::CreatePipeline(g_device, pso, name, out, &kind);
+    if (FAILED(hr)) {
+        Log("xr: %s PSO creation failed (0x%08X)", name, static_cast<unsigned>(hr));
+        return false;
+    }
+    Log("xr: %s pipeline ready (RTV format=%d, shaders %s%s)", name,
+        static_cast<int>(g_swapchainFormat), shaders::KindName(kind),
+        shaders::PreferDxbc() ? ", dxbc_shaders.txt" : "");
     return true;
 }
 
 bool CreatePanelPipeline() {
-    static const char* kShader = R"(
-cbuffer PanelRay : register(b1) { float4x4 invViewProj; };
-Texture2D<float4> source : register(t0);
-SamplerState linearSampler : register(s0);
+    // The shaders: shaders/xr_panel.hlsl (render/ShaderSet.h).
 
-struct VSOut {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
-
-VSOut VSMain(uint id : SV_VertexID) {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    VSOut output;
-    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    output.uv = uv;
-    return output;
-}
-
-float4 PSMain(VSOut input) : SV_Target {
-    const float4 background = float4(0.02, 0.02, 0.03, 1.0);
-    float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-    float4 nearPoint = mul(float4(ndc, 0.0, 1.0), invViewProj);
-    float4 farPoint = mul(float4(ndc, 1.0, 1.0), invViewProj);
-    if (abs(nearPoint.w) < 1e-6 || abs(farPoint.w) < 1e-6) return background;
-    nearPoint /= nearPoint.w;
-    farPoint /= farPoint.w;
-    float3 direction = normalize(farPoint.xyz - nearPoint.xyz);
-    if (abs(direction.z) < 1e-5) return background;
-    float t = (-2.0 - nearPoint.z) / direction.z;
-    if (t <= 0.0) return background;
-    float3 hit = nearPoint.xyz + direction * t;
-    float2 panelUv = float2(hit.x / 1.6 + 0.5, 0.5 - hit.y / 0.9);
-    if (panelUv.x < 0.0 || panelUv.x > 1.0 || panelUv.y < 0.0 || panelUv.y > 1.0) {
-        return background;
-    }
-    return source.Sample(linearSampler, panelUv);
-}
-)";
-
-    ID3DBlob* vs = nullptr;
-    ID3DBlob* ps = nullptr;
-    ID3DBlob* error = nullptr;
-    HRESULT hr = D3DCompile(kShader, std::strlen(kShader), "panel", nullptr, nullptr,
-                            "VSMain", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &error);
-    if (FAILED(hr)) {
-        Log("xr: panel VS compile failed: %s",
-            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
-        if (error) error->Release();
-        return false;
-    }
-    hr = D3DCompile(kShader, std::strlen(kShader), "panel", nullptr, nullptr, "PSMain",
-                    "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &error);
-    if (FAILED(hr)) {
-        Log("xr: panel PS compile failed: %s",
-            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
-        if (error) error->Release();
-        vs->Release();
-        return false;
-    }
-    if (error) {
-        error->Release();
-        error = nullptr;
-    }
+    HRESULT hr = S_OK;
 
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -1787,10 +1968,13 @@ float4 PSMain(VSOut input) : SV_Target {
     range.BaseShaderRegister = 0;
     range.OffsetInDescriptorsFromTableStart = 0;
 
+    // The pixel shader reads the ray matrix (b0). It used to read b1, which the root
+    // signature gave only to the vertex shader, as one constant: CreateGraphicsPipelineState
+    // refused that with E_INVALIDARG ("xr: panel PSO failed (0x80070057)" in every log).
     D3D12_ROOT_PARAMETER parameters[3]{};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     parameters[0].Descriptor.ShaderRegister = 0;
-    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[1].DescriptorTable.NumDescriptorRanges = 1;
     parameters[1].DescriptorTable.pDescriptorRanges = &range;
@@ -1822,16 +2006,12 @@ float4 PSMain(VSOut input) : SV_Target {
         Log("xr: panel root signature failed: %s",
             rootError ? static_cast<const char*>(rootError->GetBufferPointer()) : "?");
         if (rootError) rootError->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     if (FAILED(g_device->CreateRootSignature(0, signature->GetBufferPointer(),
                                              signature->GetBufferSize(),
                                              IID_PPV_ARGS(&g_panelRoot)))) {
         signature->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     signature->Release();
@@ -1844,8 +2024,6 @@ float4 PSMain(VSOut input) : SV_Target {
     };
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = g_panelRoot;
-    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     pso.InputLayout = {nullptr, 0};
     pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pso.SampleMask = UINT_MAX;
@@ -1856,9 +2034,8 @@ float4 PSMain(VSOut input) : SV_Target {
     pso.NumRenderTargets = 1;
     pso.RTVFormats[0] = g_swapchainFormat;
     pso.SampleDesc = {1, 0};
-    hr = g_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_panelPso));
-    vs->Release();
-    ps->Release();
+    shaders::Kind kind = shaders::Kind::Dxil;
+    hr = shaders::CreatePipeline(g_device, pso, "xr_panel", &g_panelPso, &kind);
     if (FAILED(hr)) {
         Log("xr: panel PSO failed (0x%08X)", static_cast<unsigned>(hr));
         return false;
@@ -1920,7 +2097,7 @@ float4 PSMain(VSOut input) : SV_Target {
     g_panelIndexView.BufferLocation = g_panelIndexBuffer->GetGPUVirtualAddress();
     g_panelIndexView.SizeInBytes = sizeof(indices);
     g_panelIndexView.Format = DXGI_FORMAT_R16_UINT;
-    Log("xr: panel pipeline ready (world-space menu)");
+    Log("xr: panel pipeline ready (world-space menu, shaders %s)", shaders::KindName(kind));
     return true;
 }
 
@@ -1999,15 +2176,238 @@ bool TrainingMode() {
     return mode;
 }
 
+// --- The mod's pipelines, one at a time ----------------------------------------------------
+//
+// None is made while the OpenXR session is set up: that is where a tester's NVIDIA driver
+// (617.42, RTX 5070 Ti) crashed in its shader compiler three times (2026-12-03), and where
+// the driver, the runtime and overlay programs make theirs. On the XR thread instead:
+// - the blit, the only one that is needed, after the headset's first 3 frames;
+// - then the overlays, one by one: the scabbard's highlight 3 s after the game's image first
+//   reached the headset, the sparks 3 s later, the torso gadgets' meshes 3 s after that, and
+//   the HUD's panel (hud.txt) last. Each can be left out (crash::PipelineAllowed: safe mode,
+//   no_highlight_pipeline.txt, no_sparks_pipeline.txt, no_gadget_meshes_pipeline.txt,
+//   no_hud_pipeline.txt);
+// - the debug blit when debug_overlay.txt is first there, and the panel when it is first
+//   drawn (it is not, now);
+// - the window's copies of the sparks and the meshes (window_sparks.txt, for recordings)
+//   only after all of the headset's, on the game's thread (render/FrameCapture.cpp).
+// Each is logged as it starts and ends, and named in tsushimavr_progress.txt while it is made
+// and for 2 s after (a driver may compile on a thread of its own), so that a crash in the
+// driver's compiler says which it was; the next start leaves that one out.
+constexpr int kBlitAfterFrames = 3;
+constexpr uint64_t kOverlaysAfterMs = 3000;  // after the game's image first reached the headset
+constexpr uint64_t kOverlaysApartMs = 3000;
+constexpr uint64_t kNamedForMs = 2000;
+
+struct PipelineMaker {
+    int frames = 0;
+    bool blitTried = false;
+    bool debugTried = false;
+    int nextOverlay = 0;  // into kOverlays; its size when all were tried
+    uint64_t gameShownAt = 0;
+    uint64_t lastMadeAt = 0;
+    const char* named = nullptr;  // in the progress file until namedUntil
+    uint64_t namedUntil = 0;
+};
+PipelineMaker g_maker;  // XR thread only
+
+template <typename Make>
+bool MakeNamed(const char* name, Make&& make) {
+    if (g_maker.named) {
+        crash::EndPipeline(g_maker.named);
+    }
+    const uint64_t start = GetTickCount64();
+    Log("pipeline: making %s", name);
+    crash::BeginPipeline(name);
+    const bool made = make();
+    const uint64_t end = GetTickCount64();
+    Log("pipeline: %s %s (%llu ms)", name, made ? "made" : "NOT made",
+        static_cast<unsigned long long>(end - start));
+    g_maker.named = name;
+    g_maker.namedUntil = end + kNamedForMs;
+    g_maker.lastMadeAt = end;
+    return made;
+}
+
+bool MakeHighlight() {
+    highlight::Error error;  // the scabbard's: without it, nothing else changes
+    if (highlight::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("highlight: ready (format %d)", static_cast<int>(g_swapchainFormat));
+        return true;
+    }
+    Log("highlight: NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
+bool MakeSparks() {
+    sparks::Error error;  // the same: only the sparks of a block need it
+    if (sparks::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("sparks: ready");
+        return true;
+    }
+    Log("sparks: NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
+bool MakeGadgetMeshes() {
+    gadgetmesh::Error error;  // the torso gadgets' meshes (torso_gadgets.txt)
+    int fromGame = 0;
+    if (gadgetmesh::Initialize(g_device, g_swapchainFormat, &error, g_exeDir.c_str(),
+                               &fromGame)) {
+        Log("gadget meshes: ready (a gourd, a kunai, a sticky and a smoke bomb); %d of them the "
+            "game's own models (assets/gadget_models.bin, tools/gadget_models.py)",
+            fromGame);
+        return true;
+    }
+    Log("gadget meshes: NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
+bool CreateHudLayer();  // the HUD in VR, below
+
+// The HUD's panel has a swapchain of its own besides its pipeline (xr/HudLayer.cpp). OpenXR
+// lets a session make a swapchain at any time, so it waits here with the other overlays
+// instead of being made while the session is set up. It is drawn only while hud.txt is there.
+bool MakeHud() { return CreateHudLayer(); }
+
+// The overlays in the order they are made, with the names that crash::PipelineAllowed and
+// the progress file use (core/LaunchProgress.h, kOverlayPipelines).
+struct Overlay {
+    const char* name;
+    bool (*make)();
+};
+constexpr Overlay kOverlays[] = {
+    {"highlight", MakeHighlight},
+    {"sparks", MakeSparks},
+    {"gadget_meshes", MakeGadgetMeshes},
+    {"hud", MakeHud},
+};
+constexpr int kOverlayCount = static_cast<int>(sizeof(kOverlays) / sizeof(kOverlays[0]));
+
+// Once a frame, on the XR thread, before anything is drawn. Makes one pipeline at most.
+void MakePipelines() {
+    if (!g_device || g_swapchainFormat == DXGI_FORMAT_UNKNOWN) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (g_maker.named && now >= g_maker.namedUntil) {
+        crash::EndPipeline(g_maker.named);
+        g_maker.named = nullptr;
+    }
+    if (!g_maker.blitTried) {
+        if (++g_maker.frames > kBlitAfterFrames) {
+            g_maker.blitTried = true;
+            MakeNamed("xr_blit", [] { return CreateBlitPso("xr_blit", &g_blitPso); });
+        }
+        return;
+    }
+    if (!g_blitPso) {
+        return;
+    }
+    if (!g_maker.debugTried && DebugOverlay()) {
+        g_maker.debugTried = true;
+        MakeNamed("xr_blit_debug", [] { return CreateBlitPso("xr_blit_debug", &g_blitDebugPso); });
+        return;
+    }
+    if (g_maker.gameShownAt == 0 && g_frames[1].slot >= 0) {
+        g_maker.gameShownAt = now;
+    }
+    if (g_maker.nextOverlay >= kOverlayCount) {
+        // The window's copies (window_sparks.txt) wait for all of the headset's, and for the
+        // last one's 2 s in the progress file, so that two are never made at once.
+        if (!g_maker.named) {
+            capture::AllowWindowPainters();
+        }
+        return;
+    }
+    if (g_maker.gameShownAt == 0 || now - g_maker.gameShownAt < kOverlaysAfterMs ||
+        now - g_maker.lastMadeAt < kOverlaysApartMs) {
+        return;
+    }
+    while (g_maker.nextOverlay < kOverlayCount) {
+        const Overlay& overlay = kOverlays[g_maker.nextOverlay++];
+        if (crash::PipelineAllowed(overlay.name)) {  // or it says why not, and the next is tried
+            MakeNamed(overlay.name, overlay.make);
+            return;
+        }
+    }
+}
+
+// The scabbard's highlight as the headset was given it, for one log line a second while it
+// is there. On the 2026-12-03 NVIDIA build the owner saw no highlight while the log said
+// "highlight: ON", and its shaders draw the same as before on WARP and on his GPU
+// (tests/highlight_selftest.cpp): this line says whether the line reached the headset at
+// all, how strong, and where in the image.
+struct HighlightSeen {
+    int images = 0;          // headset images that had it
+    float strongest = 0.0f;  // its strength there (the fade, 0..1)
+    float mouth[2] = {};     // the first shown point, in the image (x: -aspect..aspect, y: -1..1)
+    int points = 0;          // of its 9, shown
+    bool pipeline = false;   // the pipeline was there to draw it
+    uint64_t since = 0;
+};
+HighlightSeen g_highlightSeen;  // XR thread only
+
+void NoteHighlight(const glow::Glow& glow) {
+    if (!(glow.strength > 0.0f)) {
+        return;
+    }
+    HighlightSeen& seen = g_highlightSeen;
+    ++seen.images;
+    seen.pipeline = highlight::Ready();
+    if (glow.strength >= seen.strongest) {
+        seen.strongest = glow.strength;
+        seen.points = 0;
+        for (int i = glow::kPoints - 1; i >= 0; --i) {
+            if (glow.point[i][3] > 0.0f) {
+                ++seen.points;
+                seen.mouth[0] = glow.point[i][0];
+                seen.mouth[1] = glow.point[i][1];
+            }
+        }
+    }
+}
+
+void LogHighlight() {
+    HighlightSeen& seen = g_highlightSeen;
+    const uint64_t now = GetTickCount64();
+    if (seen.since == 0) {
+        seen.since = now;
+    }
+    if (now - seen.since < 1000) {
+        return;
+    }
+    if (seen.images > 0) {
+        Log("highlight: in %d headset images in the last second%s, up to strength %.2f, %d of "
+            "9 points shown, the mouth at (%.2f, %.2f) of the image",
+            seen.images, seen.pipeline ? "" : " (NO pipeline to draw it)", seen.strongest,
+            seen.points, seen.mouth[0], seen.mouth[1]);
+    }
+    seen = HighlightSeen();
+    seen.since = now;
+}
+
 void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
                  D3D12_GPU_DESCRIPTOR_HANDLE srv) {
+    // Made the first time it is drawn (MakePipelines).
+    static bool tried = false;
+    if (!g_panelPso && !tried) {
+        tried = true;
+        if (crash::PipelineAllowed("panel")) {
+            MakeNamed("panel", [] { return CreatePanelPipeline(); });
+        }
+    }
+    if (!g_panelPso) {
+        return;
+    }
     constexpr float kNear = 0.05f;
     constexpr float kFar = 100.0f;
     using namespace DirectX;
     const XrPosef& pose = view.pose;
     const XrFovf& fov = view.fov;
-    const XMMATRIX world = XMMatrixScaling(1.6f, 0.9f, 1.0f) *
-                           XMMatrixTranslation(0.0f, 0.0f, -2.0f);
     const XMMATRIX camera =
         XMMatrixRotationQuaternion(
             XMVectorSet(pose.orientation.x, pose.orientation.y, pose.orientation.z,
@@ -2017,9 +2417,11 @@ void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
     const XMMATRIX projection = XMMatrixPerspectiveOffCenterRH(
         kNear * std::tan(fov.angleLeft), kNear * std::tan(fov.angleRight),
         kNear * std::tan(fov.angleDown), kNear * std::tan(fov.angleUp), kNear, kFar);
-    const XMMATRIX mvp = world * viewMatrix * projection;
+    // The shader casts a ray per pixel to the 1.6 x 0.9 m panel 2 m ahead (z = -2), so it
+    // needs the way back from the screen to the room.
+    const XMMATRIX inverseViewProjection = XMMatrixInverse(nullptr, viewMatrix * projection);
     XMStoreFloat4x4(static_cast<XMFLOAT4X4*>(g_panelConstantMapped),
-                    XMMatrixTranspose(mvp));
+                    XMMatrixTranspose(inverseViewProjection));
 
     g_list->SetGraphicsRootSignature(g_panelRoot);
     g_list->SetPipelineState(g_panelPso);
@@ -2417,17 +2819,24 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
         last = now;
     }
 
-    g_device = probe::Device();
-    g_queue = probe::Queue();
-    if (!g_device || !g_queue) {
+    // g_device and g_queue belong to the XR session (WaitForDevice), and are only read here:
+    // this used to set them to the first queue the game made, every frame, which on NVIDIA
+    // could be a COMPUTE or COPY queue.
+    ID3D12Device* device = g_device;
+    if (!device || !g_queue) {
         return;
     }
     static bool meshInitialized = false;
-    if (!meshInitialized && g_swapchainFormat != DXGI_FORMAT_UNKNOWN) {
-        meshInitialized = mesh::Initialize(g_device, g_swapchainFormat, g_exeDir);
+    if (!meshInitialized && !crash::SafeMode() && g_swapchainFormat != DXGI_FORMAT_UNKNOWN) {
+        meshInitialized = mesh::Initialize(device, g_swapchainFormat, g_exeDir);
     }
     if (!g_active.load(std::memory_order_relaxed)) {
         return;
+    }
+    static bool firstGameFrame = false;
+    if (!firstGameFrame) {
+        firstGameFrame = true;
+        crash::Mark(progress::Stage::FirstGameFrame);
     }
 
     capture::RenderedView view = camera::RenderedViewFor(probe::FrameIndex());
@@ -2438,6 +2847,45 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
                               static_cast<float>(height), &view.tanH, &view.tanV);
     capture::Submit(backbuffer, probe::PresentQueue(), view, probe::FrameIndex());
 }
+
+// --- The HUD in VR (hud.txt; src/xr/HudLayer.cpp, HudLayout.h) ---------------------------
+// The edges of the game's image, where its HUD is, on a quad of their own in front of the
+// player, which lazily follows the head. The game image itself is shown as before.
+
+bool CreateHudLayer() {
+    if (crash::SafeMode()) {
+        return false;
+    }
+    return hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
+                            g_swapchainHeight, g_exeDir);
+}
+
+// While the headset's frame is recorded: the right (or only) image's edges.
+void RecordHud(bool haveGame) {
+    if (!haveGame || !g_frames[1].view.vr || ProjectionTest() || ProjectionSliceOne() ||
+        !hudlayer::Wanted()) {
+        return;
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
+    srv.ptr += static_cast<UINT64>(g_frames[1].slot) * g_srvSize;
+    hudlayer::Record(g_list, g_srvHeap, srv);
+}
+
+// At the end of the frame: the quad, if it was drawn, at the live head.
+bool HudQuad(const XrView* views, uint32_t viewCount, XrCompositionLayerQuad* quad) {
+    if (viewCount < 2) {
+        return false;
+    }
+    const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                           (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                           (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+    const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
+                                  views[0].pose.orientation.z, views[0].pose.orientation.w};
+    return hudlayer::Layer(g_space, head, orientation, g_frames[1].view.tanH,
+                           g_frames[1].view.tanV, quad);
+}
+
+// --- end of the HUD in VR ------------------------------------------------------------------
 
 bool CreateSwapchain() {
     uint32_t viewCount = 0;
@@ -2482,22 +2930,10 @@ bool CreateSwapchain() {
         }
     }
     g_swapchainFormat = static_cast<DXGI_FORMAT>(chosen);
-    CreateBlitPipeline();
-    CreatePanelPipeline();
-    highlight::Error highlightError;  // the scabbard's: without it, nothing else changes
-    if (highlight::Initialize(g_device, g_swapchainFormat, &highlightError)) {
-        Log("highlight: ready (format %d)", static_cast<int>(g_swapchainFormat));
-    } else {
-        Log("highlight: NOT available, %s failed (0x%08X)", highlightError.step,
-            static_cast<unsigned>(highlightError.result));
-    }
-    sparks::Error sparksError;  // the same: only the sparks of a block need it
-    if (sparks::Initialize(g_device, g_swapchainFormat, &sparksError)) {
-        Log("sparks: ready");
-    } else {
-        Log("sparks: NOT available, %s failed (0x%08X)", sparksError.step,
-            static_cast<unsigned>(sparksError.result));
-    }
+    // No pipelines here: they are made one at a time after the headset's first frames
+    // (MakePipelines). In safe mode only the blit.
+    CreateBlitRoot();
+    Log("xr: creating the swapchains (%ux%u)", g_swapchainWidth, g_swapchainHeight);
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     createInfo.usageFlags =
@@ -2571,7 +3007,11 @@ bool CreateSwapchain() {
         g_swapchainHeight, static_cast<int>(g_swapchainFormat), g_eyeImages[0].size(),
         g_eyeImages[1].size());
 
-    g_readbackSize = static_cast<uint64_t>(g_swapchainWidth) * g_swapchainHeight * 4;
+    // Each row of a texture copied into a buffer starts on a 256-byte line. The width times
+    // 4 is not always one (it was for 2688, not for every headset), and a copy with a
+    // wrong pitch is undefined: it can lose the device on the first frame.
+    g_readbackPitch = crash::AlignedPitch(g_swapchainWidth, 4);
+    g_readbackSize = static_cast<uint64_t>(g_readbackPitch) * g_swapchainHeight;
     D3D12_RESOURCE_DESC bufferDesc{};
     bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     bufferDesc.Width = g_readbackSize;
@@ -2585,7 +3025,10 @@ bool CreateSwapchain() {
     readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
     readbackHeap.CreationNodeMask = 1;
     readbackHeap.VisibleNodeMask = 1;
-    for (int eye = 0; eye < 2; ++eye) {
+    const bool fourBytes = g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                           g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM ||
+                           g_swapchainFormat == DXGI_FORMAT_B8G8R8A8_UNORM;
+    for (int eye = 0; eye < 2 && fourBytes; ++eye) {
         if (FAILED(g_device->CreateCommittedResource(
                 &readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_readback[eye])))) {
@@ -2593,11 +3036,12 @@ bool CreateSwapchain() {
             g_readback[eye] = nullptr;
         }
     }
+    // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
     return true;
 }
 
 void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
-                     uint32_t height) {
+                     uint32_t height, uint32_t pitch) {
     // Letterbox detection: a cinematic has near-black bands across the top and
     // bottom of the game image. Check the full-resolution source before scaling.
     if (left) {
@@ -2605,7 +3049,7 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
         const uint32_t bottomStart = height - height / 12;
         auto darkRow = [&](uint32_t y) {
             uint32_t dark = 0;
-            const uint8_t* row = left + static_cast<size_t>(y) * width * 4;
+            const uint8_t* row = left + static_cast<size_t>(y) * pitch;
             for (uint32_t x = 0; x < width; x += 4) {
                 if (row[x * 4] < 12 && row[x * 4 + 1] < 12 && row[x * 4 + 2] < 12) {
                     ++dark;
@@ -2631,8 +3075,8 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     if (left && right) {
         uint32_t maxDiff = 0;
         for (uint32_t y = 0; y < height; y += 32) {
-            const uint8_t* l = left + static_cast<size_t>(y) * width * 4;
-            const uint8_t* r = right + static_cast<size_t>(y) * width * 4;
+            const uint8_t* l = left + static_cast<size_t>(y) * pitch;
+            const uint8_t* r = right + static_cast<size_t>(y) * pitch;
             for (uint32_t x = 0; x < width; x += 32) {
                 const uint32_t d = std::abs(l[x * 4] - r[x * 4]) +
                                    std::abs(l[x * 4 + 1] - r[x * 4 + 1]) +
@@ -2696,7 +3140,7 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     for (int y = static_cast<int>(outHeight) - 1; y >= 0; --y) {
         const size_t sourceRow = static_cast<size_t>(y * kScale);
         for (uint32_t x = 0; x < outWidth; ++x) {
-            const size_t index = (sourceRow * width + static_cast<size_t>(x * kScale)) * 4;
+            const size_t index = sourceRow * pitch + static_cast<size_t>(x * kScale) * 4;
             const uint8_t* l = left + index;
             row[x * 3 + 0] = l[2];
             row[x * 3 + 1] = l[1];
@@ -2742,7 +3186,7 @@ void CapturePreview(ID3D12Resource* const textures[2]) {
         destination.PlacedFootprint.Footprint.Width = g_swapchainWidth;
         destination.PlacedFootprint.Footprint.Height = g_swapchainHeight;
         destination.PlacedFootprint.Footprint.Depth = 1;
-        destination.PlacedFootprint.Footprint.RowPitch = g_swapchainWidth * 4;
+        destination.PlacedFootprint.Footprint.RowPitch = g_readbackPitch;
         g_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -2755,6 +3199,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         !g_list) {
         return false;
     }
+    MakePipelines();  // before the images are taken: it may take a while
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -2791,7 +3236,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     // share one thread; the game present thread only feeds the swapchain copies.
     static bool proxyInitialized = false;
     static uint64_t proxyLastAttempt = 0;
-    if (!proxyInitialized && g_swapchainFormat != DXGI_FORMAT_UNKNOWN &&
+    if (!proxyInitialized && !crash::SafeMode() && g_swapchainFormat != DXGI_FORMAT_UNKNOWN &&
         proxyrender::Enabled(g_exeDir)) {
         const uint64_t now = GetTickCount64();
         if (now - proxyLastAttempt >= 5000) {
@@ -2811,6 +3256,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_list->RSSetScissorRects(1, &scissor);
 
     const bool haveGame = g_frames[1].slot >= 0 && g_blitPso && g_srvHeap;
+    // The debug lines have a blit of their own (debug_overlay.txt, made when first asked for).
+    ID3D12PipelineState* const blit = DebugOverlay() && g_blitDebugPso ? g_blitDebugPso : g_blitPso;
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
     for (uint32_t eye = 0; eye < 2; ++eye) {
@@ -2848,7 +3295,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
-            g_list->SetPipelineState(g_blitPso);
+            g_list->SetPipelineState(blit);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(views[stereo ? eye : 1], false);
             g_list->DrawInstanced(3, 1, 0, 0);
@@ -2864,11 +3311,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
-            g_list->SetPipelineState(g_blitPso);
+            g_list->SetPipelineState(blit);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(overlayView, false);
             g_list->DrawInstanced(3, 1, 0, 0);
-            if (DebugOverlay()) {
+            if (blit == g_blitDebugPso) {
             float lowerBody[16]{};
             FillBody(overlayView, lowerBody, 1);
             g_list->SetGraphicsRoot32BitConstants(2, 16, lowerBody, 0);
@@ -2892,7 +3339,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // game image is submitted through the projection layer. Inside the
             // world-pinned quad it would be projected with the headset frustum
             // onto a narrow virtual screen (the "pancake" look), so skip it there.
-            if (proxyrender::Enabled(g_exeDir) && g_frames[1].view.vr) {
+            if (proxyInitialized && proxyrender::Enabled(g_exeDir) && g_frames[1].view.vr) {
                 const XrPosef& proxyPose = overlayView.pose;
                 const float proxyPosition[3] = {proxyPose.position.x, proxyPose.position.y,
                                                 proxyPose.position.z};
@@ -2913,7 +3360,13 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // Last, over everything. It belongs to the image that is shown in this eye.
             const capture::RenderedView& shown = g_frames[stereo ? eye : 1].view;
             if (shown.vr) {
+                NoteHighlight(shown.scabbard);
                 highlight::Draw(g_list, shown.scabbard);
+                highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
+                highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
+                // The torso gadgets, worn or held, lit by this eye's game image around them.
+                gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
+                                 capture::SlotTexture(g_frames[stereo ? eye : 1].slot));
                 sparks::Draw(g_list, shown.sparks);
             }
         } else {
@@ -2922,6 +3375,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->ClearRenderTargetView(rtv, eye == 0 ? left : right, 0, nullptr);
         }
     }
+
+    RecordHud(haveGame);  // the HUD in VR
+    LogHighlight();
 
     const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
     if (capture) {
@@ -2934,7 +3390,13 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     ++g_fenceValue;
     g_queue->Signal(g_fence, g_fenceValue);
     g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
-    WaitForSingleObject(g_fenceEvent, 1000);
+    if (WaitForSingleObject(g_fenceEvent, 1000) != WAIT_OBJECT_0) {
+        static uint32_t slow = 0;
+        if (++slow <= 3) {
+            Log("xr: the GPU did not finish the headset's frame within 1 s (%u)", slow);
+        }
+        crash::CheckDevice(g_device, S_OK, "the headset's frame");
+    }
 
     if (capture) {
         void* left = nullptr;
@@ -2943,11 +3405,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             if (g_readback[1] && SUCCEEDED(g_readback[1]->Map(0, nullptr, &right)) && right) {
                 WritePreviewBmp(static_cast<const uint8_t*>(left),
                                 static_cast<const uint8_t*>(right), g_swapchainWidth,
-                                g_swapchainHeight);
+                                g_swapchainHeight, g_readbackPitch);
                 g_readback[1]->Unmap(0, nullptr);
             } else {
                 WritePreviewBmp(static_cast<const uint8_t*>(left), nullptr,
-                                g_swapchainWidth, g_swapchainHeight);
+                                g_swapchainWidth, g_swapchainHeight, g_readbackPitch);
             }
             g_readback[0]->Unmap(0, nullptr);
         }
@@ -2957,6 +3419,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(g_eyeSwapchain[eye], &release);
     }
+    hudlayer::Release();  // the HUD in VR
     return true;
 }
 
@@ -3031,6 +3494,7 @@ bool TryCreateSession() {
     if (!Check(xrGetSystem(g_instance, &systemInfo, &g_system), "xrGetSystem")) {
         return false;
     }
+    crash::Mark(progress::Stage::Headset);
 
     ID3D12Device* device = nullptr;
     ID3D12CommandQueue* queue = nullptr;
@@ -3170,6 +3634,8 @@ void ThreadMain() {
                 sessionActive = true;
                 g_active.store(true, std::memory_order_relaxed);
                 Log("xr: session running, sampling HMD orientation");
+                crash::Mark(progress::Stage::Session);
+                crash::Reassert();
             }
         }
 
@@ -3395,14 +3861,26 @@ void ThreadMain() {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLeft),
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadRight)};
         const bool firstPerson = showVr || diagnosticView;
-        const XrCompositionLayerBaseHeader* firstPersonLayer =
-            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+        // The HUD in VR: its quad over the projection, in gameplay only.
+        XrCompositionLayerQuad hudQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const bool hud =
+            rendered && showVr && !diagnosticView && HudQuad(views, viewCount, &hudQuad);
+        const XrCompositionLayerBaseHeader* firstPersonLayers[2] = {
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection),
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuad)};
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        endInfo.layerCount = rendered ? (firstPerson ? 1u : (stereo ? 2u : 1u)) : 0u;
-        endInfo.layers = rendered ? (firstPerson ? &firstPersonLayer : layers) : nullptr;
+        endInfo.layerCount =
+            rendered ? (firstPerson ? (hud ? 2u : 1u) : (stereo ? 2u : 1u)) : 0u;
+        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : layers) : nullptr;
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
+        static bool firstFrame = false;
+        if (!firstFrame && rendered && XR_SUCCEEDED(endResult)) {
+            firstFrame = true;
+            crash::Mark(progress::Stage::FirstXrFrame);
+            crash::Reassert();
+        }
         static XrResult lastEndResult = XR_SUCCESS;
         static uint32_t lastEndLayerCount = 0xFFFFFFFFu;
         static bool lastEndProjection = false;
@@ -3525,6 +4003,18 @@ uint64_t GadgetPress(torsogadgets::Item* item) {
     const uint64_t tick = g_gadgetPressTick.load(std::memory_order_acquire);
     *item = static_cast<torsogadgets::Item>(g_gadgetPressItem.load(std::memory_order_relaxed));
     return tick;
+}
+
+torsogadgets::Item GadgetHeld(int hand) {
+    if (hand < 0 || hand > 1) {
+        return torsogadgets::Item::None;
+    }
+    return static_cast<torsogadgets::Item>(g_gadgetHeld[hand].load(std::memory_order_relaxed));
+}
+
+GadgetThrow LastGadgetThrow() {
+    std::lock_guard lock(g_gadgetMutex);
+    return g_gadgetThrow;
 }
 
 void SetBowSteer(float x, float y) {
@@ -3727,8 +4217,9 @@ bool GadgetHasGrip(int hand) {
     const uint64_t now = GetTickCount64();
     std::lock_guard lock(g_gadgetMutex);
     if (!g_gadgetConfig.on || g_gadgetReachTick == 0 || now - g_gadgetReachTick > 200 ||
-        !g_gadgetReach.known || g_gadgetReach.busy[hand]) {
-        return false;
+        !g_gadgetReach.known || g_gadgetReach.busy[hand] || g_gadgetReach.swordFirst[hand] ||
+        !g_gadgetReach.settled[hand]) {
+        return false;  // the sword's (bout 71: the hilt lost presses to the bombs)
     }
     for (int i = 0; i < tg::kItems; ++i) {
         const float d = g_gadgetReach.distance[hand][i];
@@ -3801,6 +4292,20 @@ void SetSteerTuning(const SteerTuning& tuning) {
 bool RideHeading(float* aim) {
     const uint64_t tick = g_rideAimTick.load(std::memory_order_acquire);
     *aim = g_rideAim.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+void SetReinPose(const reins::Pose& pose) {
+    std::lock_guard lock(g_reinMutex);
+    g_reinPose = pose;
+    g_reinPoseTick = GetTickCount64();
+}
+
+bool ReinHeld(int hand) {
+    if (hand < 0 || hand > 1) {
+        return false;
+    }
+    const uint64_t tick = g_reinHeldTick[hand].load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
 }
 

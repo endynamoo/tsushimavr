@@ -1,0 +1,61 @@
+// The scabbard's orange highlight over the whole image: each pixel finds its nearest place
+// on the line of 9 points.
+//
+// Written for the simplest code a driver can get, as one block of straight code: the loop is
+// unrolled, so each constant is read from a fixed place (no dynamic indexing of the root
+// constants); selects instead of branches; and no discard (alpha 0 leaves the image as it
+// was, with the blending in Highlight.cpp). A tester's NVIDIA driver (617.42, RTX 5070 Ti)
+// overflowed its shader compiler's stack while the mod made its pipelines (2026-12-03); the
+// old form had a loop over dynamically indexed constants, branches and a discard.
+//
+// dxc (HLSL 2021) has select() and and(), which never branch; the DXBC compiler at run time
+// (render/ShaderSet.h) has neither, and its ?: and && do not branch.
+#if defined(__HLSL_VERSION) && __HLSL_VERSION >= 2021
+#define PICK(c, a, b) select(c, a, b)
+#define BOTH(a, b) and(a, b)
+#else
+#define PICK(c, a, b) ((c) ? (a) : (b))
+#define BOTH(a, b) ((a) && (b))
+#endif
+
+cbuffer Constants : register(b0) {
+    float4 points[9];
+    float4 info;
+};
+struct VSOut {
+    float4 position : SV_POSITION;
+    float2 ndc : TEXCOORD0;
+};
+VSOut VSMain(uint id : SV_VertexID) {
+    VSOut o;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.ndc = uv * 2.0 - 1.0;
+    o.position = float4(o.ndc, 0.0, 1.0);
+    return o;
+}
+float4 PSMain(VSOut i) : SV_TARGET {
+    float2 p = float2(i.ndc.x * info.y, i.ndc.y);
+    float best = 1000.0;  // in radiuses: below 1 is on the scabbard
+    float bright = 0.0;
+    [unroll]
+    for (int k = 0; k < 8; ++k) {
+        float4 a = points[k];
+        float4 b = points[k + 1];
+        float2 ab = b.xy - a.xy;
+        float t = saturate(dot(p - a.xy, ab) / max(dot(ab, ab), 1e-8));
+        float radius = max(lerp(a.z, b.z, t), 1e-5);
+        float d = length(p - (a.xy + ab * t)) / radius;
+        float lit = lerp(a.w, b.w, t);
+        // A part whose two points are both shown, and nearer than the ones before.
+        bool nearer = BOTH(min(a.w, b.w) > 0.0, d < best);
+        best = PICK(nearer, d, best);
+        bright = PICK(nearer, lit, bright);
+    }
+    // Like light on something round: faint in the middle and stronger toward its sides,
+    // with a soft edge that is gone at 1.5 radiuses.
+    float side = saturate(best);
+    float round = 0.14 + 0.30 * side * side * side;
+    float soft = 1.0 - smoothstep(0.85, 1.5, best);
+    float alpha = round * soft * bright * info.x;
+    return float4(1.0, 0.42, 0.04, PICK(alpha > 0.002, alpha, 0.0));
+}

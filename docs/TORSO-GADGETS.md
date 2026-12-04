@@ -10,14 +10,15 @@ places on Jin's body in his model space, and the input thread runs a pure state 
 drives the game through the virtual pad.
 
 A first slice is built, off unless `torso_gadgets.txt` is in the game folder: the gourd
-(the game's heal) and the kunai (the game's throw). Nothing here has been seen in the game
+(the game's heal), the kunai, the sticky bomb and the smoke bomb (the game's throw, each
+selected first, §10). Nothing here has been seen in the game
 yet. Numbers are starting points for the headset.
 
 ## 1. What the game has
 
 | Tool | The game's control | In the inventory (craft item kind) | Known |
 |---|---|---|---|
-| Heal (Resolve) | D-pad up, a press | none: it spends Resolve, which is not found yet | the button is believed, not seen; the mod can send any D-pad direction (`torso_gadgets.txt`'s 4th number) |
+| Heal (Resolve) | D-pad down, a press (bout 96: the pad's D-pad down healed; up did not) | none: it spends Resolve, which is not found yet | the button is believed, not seen; the mod can send any D-pad direction (`torso_gadgets.txt`'s 4th number) |
 | Kunai | RB (R1) throws the selected ghost tool | 15 `AmmoThrowingDagger` | the throw is believed, not seen with the mod's RB |
 | Sticky bomb | the same | 17 `AmmoStickyBomb` | |
 | Smoke bomb | the same | 16 `AmmoSmokeBomb` | |
@@ -31,7 +32,7 @@ yet. Numbers are starting points for the headset.
   grip away from the sword is plain RB, so the player can already open it. The game's
   selected-tool slot is not found in memory.
 - **The counts** are craft items (RE-NOTES.md "Arrows, darts and bombs in the inventory"):
-  Jin's count of kind *k* is at bank `+8 + k*4` of the inventory at `+0x1CE05A0`, in one of
+  Jin's count of kind *k* is at bank `+8 + k*4` of the inventory at `+0x1CF52B0`, in one of
   three banks (`+0xC50`, `+0x2F40`, `+0x4AE0`); which one is Jin's depends on flags that are
   not read yet. `infinite_arrows.txt` with "all" keeps them from going down.
 - **What Jin carries** is the list of things at `[Jin + 0x9C8] + 0x40` (`FindThing`): the
@@ -73,8 +74,10 @@ Seen from the front, the player looking down:
 
 - **Kept clear:** the left hip and the front of the belt to its left (the scabbard and the
   hilt: the sword's reach is about 20 cm for the right wrist and 24 for the left), the right
-  hip a little back (the quiver, 25 cm), and behind both shoulders (the bow, 30 cm, and the
-  other quiver).
+  hip a little back (the quiver, 25 cm), and behind both shoulders (the bow, 45 cm, and the
+  other quiver). Their spots hang on the same anchors as the gadgets (`kBowSpot`,
+  `kHipQuiver` and `kShoulderQuiver` in `BowGrips.h`): the bow's and the shoulder quiver's on
+  the chest, the hip quiver's on the belt.
 - **Seated:** the built places are all in front, at the chest and the belt, where a seated
   player reaches without the chair in the way. The ones at the back are for standing play and
   can wait.
@@ -100,11 +103,15 @@ Seen from the front, the player looking down:
 
 ## 4. Using them
 
-- **Healing gourd.** Take it, bring it to the mouth (14 cm from a point 9 cm below and 7 cm
-  in front of the eyes) and hold it there for 0.5 s; small gulps are felt every 0.16 s. Then
-  the mod presses the heal (D-pad up, 150 ms) and the gourd is empty until it is let go and
-  taken again. At least 2 s between two heals, for the game's own animation. Taken away
-  sooner, nothing happens. The game refuses a heal without Resolve, as with the pad.
+- **Healing gourd** (2026-12-03, the owner: "use a resolve to heal yourself by placing it by
+  your mouth and pressing the trigger": "RG/RT or LG/LT"). Take it with either grip, bring it to
+  the mouth (14 cm from a point 9 cm below and 7 cm in front of the eyes; a light pulse says it
+  is there) and **press the trigger of that hand** (RT for the right, LT for the left): the
+  mod presses the heal (D-pad down, 150 ms), one heal per press, at least 1 s apart, with a firm
+  pulse. Holding it there alone heals nothing. While the gourd is at the mouth, that trigger
+  does not reach the game (no attack, aim or draw), and a press begun there stays held back
+  until it is let go. The bow, when it has a trigger, comes first. The game refuses a heal
+  without Resolve, as with the pad.
 - **Kunai.** Take one and throw it: let go of the grip while the hand moves at 1.8 m/s or
   more (the fastest in the last 0.12 s counts, as a throw slows at the release). Then the
   mod presses RB for 90 ms, the game's throw of the tool it has selected. Let go slower and
@@ -118,8 +125,10 @@ Seen from the front, the player looking down:
   plan is to throw from the right hand toward it (a throw whose line is within 30 degrees of
   the point presses the game's button). Needs the button and the point first.
 
-**Which tool the game throws.** RB throws the tool the game has selected, so the first slice
-relies on the player having chosen the kunai on the game's wheel. Three ways forward, in this
+**Which tool the game throws.** Done since 2026-12-03 by way 1 below (§10): the mod
+makes the thrown tool the game's selected one, then presses RB. Before that, RB threw the
+tool the game had selected, and the first slice relied on the player having chosen the
+kunai on the game's wheel. Three ways forward, in this
 order:
 
 1. **The game's selected slot**, found in memory (a write on the wheel's choice, or the
@@ -134,7 +143,7 @@ order:
 **The aim.** The game aims its throw itself, at the view's middle or a nearby enemy. In VR
 the view is the head, so a throw toward where the player looks goes the right way. The log
 gives the hand's line against the view to see how far apart they are. Later, as for the
-arrows, the launch (`+0xBA9640` and the ammo's launch, RE-NOTES.md "Arrows in flight") can be
+arrows, the launch (`+0xBA9B30` and the ammo's launch, RE-NOTES.md "Arrows in flight") can be
 given the hand's line and speed.
 
 **Cooldowns and counts.** The game's own: a throw it refuses does nothing, and the press is
@@ -157,7 +166,7 @@ lost. The mod adds only the 2 s between heals.
 ## 6. The first slice (built)
 
 - `torso_gadgets.txt` turns it on, read every poll like the other settings: "<reach cm>
-  <throw m/s> <drink s> <heal 0 D-pad up / 1 down / 2 left / 3 right> <mouth cm>", all
+  <throw m/s> <drink s> <heal 0 D-pad up / 1 down (the default) / 2 left / 3 right> <mouth cm>", all
   optional (12, 1.8, 0.5, 0, 14). Removing it turns it off.
 - The logic is in `src/game/TorsoGadgets.h` (the map, the places, the speed of the hand, the
   machine), checked by `torso_gadgets_selftest` (86 checks). The pose thread measures each
@@ -196,8 +205,11 @@ lost. The mod adds only the 2 s between heals.
   fights the mod's arms.
 - **The counts and Resolve:** not read yet, so no dry buzz for now; the game's refusal is
   silent.
-- **The quiver** at the right hip is 30 cm from the gourd: the quiver's reach (25 cm) wins
-  over the gourd's side nearest to it while the bow's grips are on.
+- **The quiver** at the right hip is 31 cm from the gourd with Jin at rest (and 28 from the
+  smoke bomb), the bow's spot 36 from the kunai. The quiver's reach (25 cm, from the wrist)
+  and the gourd's overlap; the nearer one goes first (`GourdFirst`). The kunai's place is
+  inside the bow's reach (45 cm), so a left hand at the kunai is at the bow while the bow's
+  grips are on, and the bow goes first.
 
 ## 8. Steps for the next test
 
@@ -239,3 +251,165 @@ lost. The mod adds only the 2 s between heals.
 6. The throw along the hand: the ammo's launch given the hand's line and speed, as for the
    arrows.
 7. Darts on the forearm, the wind chime, and the grappling hook thrown at its point.
+
+## 10. Bombs, the selected tool and the aim (2026-12-03)
+
+Found statically (RE-NOTES.md "The ghost tools"); not seen in the game yet.
+
+- **Places.** The sticky bomb in the chest pouch, right, high (chest 14, -9, -4) and the
+  smoke bomb right below it (chest 14, -9, -20), both built. The black powder bomb is on the
+  map at the back of the belt but not built: the game never makes it a quick-fire tool (it
+  has no unlock there), so RB cannot throw it; `gadget_probe.txt` is there to find its own
+  throw.
+- **Selecting.** The game's quick-fire tools are 18 the kunai, 19 the smoke bomb, 20 the
+  sticky bomb (21 the Way of the Flame). Jin's tool is CHero `+0x6D4`; his saved choice is a
+  dword of the inventory, which the game makes his tool every frame if he has it. On a
+  throw the mod writes the choice, waits until `+0x6D4` reads the same (a frame or two),
+  then presses RB; after 150 ms it presses anyway and says so. The game's HUD shows the
+  change, as with its own keys. Since bout 103 the player's own choice is put back after
+  the throw (see "After bout 103"); before, the thrown tool stayed, as if picked on the wheel.
+- **The aim.** Every ammo's launch ends in `+0xBA9C70`, where its velocity is already set.
+  Within 1.5 s of a throw's RB, the first ammo launched within 4 m of Jin is turned along the
+  hand's line at the let-go (the room's heading as the arms use it), at the game's own
+  speed, and its arrival is set to 0 so the game does not steer it back to its target (as
+  the bow's arrows). If the hand's line is within 12 degrees of the game's (it was thrown at
+  the game's target), the game's own line is kept. 150 ms later the log says how far it went
+  and how far from the line it was sent along.
+- **Speed.** On 2026-12-02 no throw reached 1.8 m/s (the fastest let-go was 1.8 and was put
+  back), so the default is now 1.2 m/s, with the fastest of the last 0.2 s (was 0.12 s).
+- **Settings** (`torso_gadgets.txt`): "<reach cm> <throw m/s> <drink s> <heal 0 up / 1 down
+  / 2 left / 3 right> <mouth cm> <aim 1 along the hand / 0 the game's> <keep degrees>",
+  defaults 12 1.2 0.5 0 14 1 12.
+- **`gadget_probe.txt`** (logs only): Jin's quick-fire tool and saved choice when they
+  change, his ammo counts (craft items 6 to 18 in all three banks) when they change, and
+  every ammo launched within 4 m of him (its class, the code that launched it, its line and
+  speed, its target).
+
+### Headset steps
+
+1. `torso_gadgets.txt` (empty) and `gadget_probe.txt` (empty) in the game folder. Expect at
+   start `gadgets: the ammo's launch hooked`, then in the game `gadgets: the game's
+   quick-fire tool found` and `gadget probe: Jin's quick-fire tool is ... his saved choice
+   ...`.
+2. Change the tool on the game's own wheel: a `gadget probe: Jin's quick-fire tool is ...`
+   line for each change (this proves the addresses).
+3. Kunai (chest, left): take, throw at an enemy. `gadgets: kunai thrown at N m/s`, `gadgets:
+   RB pressed for the kunai's throw after N ms: the game took the tool`, `gadget probe: an
+   ammo launched ...`, `gadgets: the kunai's launch found (...): ...`, `gadgets: the kunai
+   150 ms after its launch: ...`. Did Jin throw one?
+4. Sticky bomb (chest pouch, right, high), then smoke bomb (below it): `gadgets: asked the
+   game for StickyBomb (20) before RB`, the probe's tool line, `RB pressed ... the game took
+   the tool`. Did the HUD switch, and did that bomb fly? "did NOT take the tool in time"
+   means it is not unlocked, or the address is wrong (step 2 tells which).
+5. Throw well to the side of where you look: `... N deg apart: turned along the hand`, and
+   150 ms later a small "deg from the line" if it kept flying that way. If thrown things fly
+   badly, put `12 1.2 0.5 0 14 0` in `torso_gadgets.txt` (the game's aim).
+6. The black powder bomb with the game's own controls only (no grips): select it and throw
+   one. Say which buttons it took; the `gadget probe: craft item ...` and `gadget probe: an
+   ammo launched ...` lines show what it spent and what launched it.
+7. A slow let-go of a bomb: `put back`, nothing thrown.
+
+### After bout 66 (2026-12-03)
+
+The owner could not see or take anything: the log has 139 "near" lines (hands 4 to 12 cm
+from the sticky bomb and the kunai) and not one take, and nothing says why. Now:
+
+- **A marker.** A free hand within 30 cm of a built place shows that place as a short
+  upright orange bar (8 cm, the scabbard highlight's look, drawn over the image): faint on
+  the way, bright in reach. A hand holding a thing shows the bar at that hand. Log:
+  `gadgets: marker shown on the sticky bomb (in the chest pouch, right, high)`.
+- **A firmer tick** on coming within reach (0.35 for 25 ms; was 0.15 for 12 ms).
+- **Reach 15 cm** (was 12; hands hovered at 11 to 12).
+- **Why a press took nothing**: a grip pressed within twice the reach of a place that takes
+  nothing logs `gadgets: RG pressed N cm from the sticky bomb (...) and took nothing: <out of
+  reach / the sword has that hand / the bow is held / the hand is at the bow or the quiver,
+  which come first>`.
+- The tool selection needs no HUD: the log says which tool the game had and took.
+
+### After bout 68 (2026-12-03)
+
+The markers showed and a sticky bomb was thrown, but untargeted it floated.
+
+- **The throw's physics.** The mod had written the hand's line into the ammo's `+0x370`,
+  which is its gravity, not its velocity (RE-NOTES.md "A thrown ammo's velocity and
+  gravity"). Now the velocity goes through the game's own setter (`+0x1E0`). The gravity is
+  left alone. The speed is the game's own, its throw's (`+0x780`), or the 8th number
+  (m/s, default 14), whichever is most.
+- **On the armour.** The places moved forward, to 21 cm from the chest joint (20 for the
+  smoke bomb) and 22 from the hips: at 14 and 16 the markers were inside him.
+- **The same highlight elsewhere.** With no gadget near a free hand, the bow on his back
+  (left hand) or the quiver (right) is marked, from within 30 cm. It is bright when the
+  grips take it. A dropped sword or scabbard is lit along its length: faint within 6 m of
+  a hand, bright within the force pull's 2 m. `no_highlight.txt` turns that off.
+
+### After bout 71 (2026-12-03)
+
+- **The sword goes first.** In bout 71 the right hand took the sticky and smoke bombs (20
+  takes) on its way to the hilt. Now a gadget is not taken in either of these cases, and the
+  press goes to the draw:
+  - the hand is within the sword's grab reach (19.8 cm to the hilt from the right wrist,
+    24.2 to the scabbard from the left);
+  - the hand is nearer the sword than any gadget.
+
+  The log says `gadgets: RG N cm from the hilt, M from the nearest gadget: the sword goes
+  first`.
+- **A hand must settle.** A take needs the hand within reach for 120 ms (the 9th number),
+  so one passing by takes nothing (`took nothing: the hand only passed by`). Reach is back
+  to 12 cm.
+- **The bow and the quiver.** In bout 71 the grips refused them in three ways:
+  - out of reach: the left wrist was 50 to 75 cm from the bow (45 takes), the right 26 to
+    48 from the hip quiver's spot (25 takes);
+  - "the scabbard goes first", at 33 to 48 cm from the bow;
+  - the sword was out.
+
+  The scabbard now goes first only when the hand is nearer it than the bow. Their marker
+  is measured from the wrist, as the grips are. It is bright in their reach and wins over
+  a gadget there.
+- **The hilt** in the scabbard on his body is lit as a free right hand comes within 35 cm,
+  bright within its reach (`highlight: the hilt lit`).
+
+### After bout 103 (2026-12-03)
+
+The owner: "smoke bomb should act like black bomb where it can be thrown". The log and the
+exe (RE-NOTES.md "Where a bomb sets off") say:
+
+- **The smoke follows the bomb.** The game spawns a bomb's trigger effect, the smoke bomb's
+  smoke, where the bomb is when it sets off. It does not use the target or Jin's place. The
+  mod's smoke bomb was turned along the hand (33 degrees down, at the game's 2500 cm/s) and
+  was still moving 2.4 m out 156 ms later, so its smoke rose wherever it set off after that:
+  a few metres out at most, because the throw went down into the ground (it came down about
+  1.5 m out). Where exactly was not logged.
+- **The smoke at Jin's feet was the game's own throw.** Nine more smoke bombs fell straight
+  down at Jin's feet in the next 30 s, none thrown by the mod. Each followed a right grip
+  that took nothing: that grip is plain RB for the game. The mod had left the smoke bomb as
+  the game's choice, so every such RB threw it the game's way.
+- **Now the player's own choice is put back** after a throw: 300 ms after its launch is
+  found, or 2.5 s after its RB if none is. A grip that takes nothing then does what it did
+  before the throw (the kunai in bout 103). A choice changed in the meantime (on the wheel)
+  is left as it is. Log: `gadgets: asked the game for SmokeBomb (19) before RB; ... its saved
+  choice ThrowingDagger (18)`, then `gadgets: the game's quick-fire choice put back to
+  ThrowingDagger (18), the player's own, after the throw ...`, or `... changed after the
+  throw ...: left as it is`.
+- **Where each bomb sets off is logged.** At the launch: `gadgets: the smoke bomb's smoke is
+  set to appear where the bomb sets off ...: on the line it was sent along it first comes
+  down to his feet's height N m from him at (x, y, z), T s after the launch ...; its
+  triggers: on impact ON/off (+0x7AC, s), when stuck ..., on damage ..., when stopped ...,
+  sticks ...; a fuse in N s / no fuse (+0x7B0)`. The bomb is then followed until it sets off:
+  `gadgets: the smoke bomb set off N ms after its launch at (x, y, z): its smoke is there, N m
+  from Jin ... and N m from where it was set to come down; the touch that set it off at (...)
+  / no touch recorded; its triggers: ...`. If it goes before it is seen to set off: `... gone
+  ... last seen at ...`. The landing point ignores drag and bounces (`LandingPoint`,
+  `torso_gadgets_selftest` 219 checks).
+
+**Next bout.** Throw the smoke bomb overarm, well ahead and a little up, then once down at
+the ground. Then squeeze the right grip away from everything a few times.
+
+- The `set off` line should be metres out for the overarm throw. `its triggers` says how the
+  game sets it off: on impact, when stopped, or a fuse.
+- If the smoke still shows at Jin, compare the time of the smoke in the video with the
+  `set off` line and any `gadget probe: an ammo launched ... pitch -90.0` (the game's drop,
+  with `gadget_probe.txt`).
+- After `quick-fire choice put back`, a grip that takes nothing should drop no smoke bomb.
+- The choice is part of the inventory, which the game saves. If the first `asked the game`
+  line says `its saved choice SmokeBomb (19)`, bout 103's choice was probably saved, and
+  that is what gets put back. Pick the kunai on the game's wheel once to clear it.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "xr/ViGEmGamepad.h"
 
 // What the game gets from the buttons that the sword uses (see game/NativeDraw.h). Pure
@@ -9,7 +11,10 @@
 //   moving in or out  RB does not reach it either
 //   a grip that took hold of something stays away from the game until it is let go
 //   scabbard held     the left stick click does not reach the game
+//   asked to draw     LB, or the button in `drawWith` (horse_sword.txt, HorseSword.h)
 namespace tsv::xr {
+
+enum class DrawButton : uint8_t { LB, X, Y, RB };
 
 struct SwordState {
     bool known = false;   // false when off, or when the pose stopped: changes nothing
@@ -18,7 +23,8 @@ struct SwordState {
     bool scabbard = false;  // the left hand holds it
     bool handle = false;    // the right hand holds it, until the blade is out
     bool inReach[2] = {};
-    bool draw = false;  // press LB
+    bool draw = false;  // press LB, or `drawWith`
+    DrawButton drawWith = DrawButton::LB;
 };
 
 class SwordButtons {
@@ -49,7 +55,20 @@ public:
             pad->leftThumb = false;
         }
         if (sword.draw) {
-            pad->leftShoulder = true;
+            switch (sword.drawWith) {
+            case DrawButton::LB:
+                pad->leftShoulder = true;
+                break;
+            case DrawButton::X:
+                pad->x = true;
+                break;
+            case DrawButton::Y:
+                pad->y = true;
+                break;
+            case DrawButton::RB:
+                pad->rightShoulder = true;
+                break;
+            }
         }
     }
 

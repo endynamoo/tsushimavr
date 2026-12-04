@@ -18,7 +18,7 @@
 
 namespace tsv::launcher {
 
-enum class Tab { Sword, Combat, Hands, Body, Movement, Picture, Count };
+enum class Tab { Sword, Combat, Hands, Body, Movement, Picture, Debug, Count };
 
 inline const wchar_t* TabName(Tab tab) {
     switch (tab) {
@@ -28,6 +28,7 @@ inline const wchar_t* TabName(Tab tab) {
         case Tab::Body: return L"Body";
         case Tab::Movement: return L"Movement";
         case Tab::Picture: return L"Picture";
+        case Tab::Debug: return L"Debug";
         default: return L"";
     }
 }
@@ -61,9 +62,134 @@ struct Setting {
     const char* content = nullptr;
 };
 
-// The order is the order on the screen.
+// --- Debug switches ----------------------------------------------------------------------
+
+// The mod's diagnostics: each one only logs (or records to a file next to the log), and none
+// changes how the game plays. They are never in the tested settings, and all are off by
+// default. docs/DEBUG-TOOLS.md says which to use for a bout, and how to read what they write.
+enum class DebugGroup { Combat, Enemies, Body, Markers, Rendering, Count };
+
+inline const wchar_t* DebugGroupName(DebugGroup group) {
+    switch (group) {
+        case DebugGroup::Combat: return L"Combat";
+        case DebugGroup::Enemies: return L"Enemy AI and directors";
+        case DebugGroup::Body: return L"Body, hand-overs and IK";
+        case DebugGroup::Markers: return L"Input and markers";
+        case DebugGroup::Rendering: return L"Rendering, audio and crashes";
+        default: return L"";
+    }
+}
+
+struct DebugSwitch {
+    const wchar_t* file;
+    DebugGroup group;
+    const wchar_t* what;  // what it logs, in one line
+};
+
+// In the order of the Debug tab. Development switches that change how the game plays (the
+// camera_*, proj_*, react_* files, pose_latency.txt ...) are not diagnostics: they are in
+// DevSwitches(), and only in docs/DEBUG-TOOLS.md.
+inline const std::vector<DebugSwitch>& DebugSwitches() {
+    static const std::vector<DebugSwitch> all = {
+        // Combat
+        {L"hit_log.txt", DebugGroup::Combat, L"Every hit that reaches a person or Jin: its flags and amounts (snapshots in hit_snaps.bin)"},
+        {L"melee_tags.txt", DebugGroup::Combat, L"The reaction tags of the game's melee hits, the last foe's tags, and where each holds the other"},
+        {L"pair_trace.txt", DebugGroup::Combat, L"How an enemy's move makes its target guard: move states, plans and pair rows"},
+        {L"plan_probe.txt", DebugGroup::Combat, L"Every plan the game weighs for Jin (X, Y, abilities) with its rows: thousands of lines"},
+        {L"combat_trace.txt", DebugGroup::Combat, L"The combat arbiter's decisions, swing by swing (CombatArbiter)"},
+        {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
+        {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
+        {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
+        // Enemy AI and directors
+        {L"wave_trace.txt", DebugGroup::Enemies, L"The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot)"},
+        {L"enemy_census.txt", DebugGroup::Enemies, L"Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance"},
+        {L"enemy_scan.txt", DebugGroup::Enemies, L"One search of memory for characters near the view (used up; results in enemy_scan_<tick>.txt)"},
+        // Body, hand-overs and IK
+        {L"jin_states.txt", DebugGroup::Body, L"Jin's move, pair, partner, action, health and horse as they change: who has his body"},
+        {L"pose_trace.txt", DebugGroup::Body, L"20 s of camera updates and presents to pose_trace.bin: the pose's latency (used up)"},
+        {L"rig_scan.txt", DebugGroup::Body, L"Searches once a second for camera and rig objects near the head"},
+        {L"bone_parent_probe.txt", DebugGroup::Body, L"The bone parents of each new pose job"},
+        // Input and markers
+        {L"sync_marks.txt", DebugGroup::Markers, L"A 'mark: N' line every second, and one when a switch file comes or goes, to line a video up with the log"},
+        {L"miss_mark.txt", DebugGroup::Markers, L"L3 after a swing that should have hit: the last 1.5 s of the blade, the nearest enemy, and why no hit"},
+        // Rendering, audio and crashes
+        {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
+        {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
+        {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
+        {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
+    };
+    return all;
+}
+
+inline const DebugSwitch* FindDebug(const wchar_t* file) {
+    for (const DebugSwitch& d : DebugSwitches()) {
+        if (std::wcscmp(d.file, file) == 0) return &d;
+    }
+    return nullptr;
+}
+
+// A preset sets the whole Debug tab: its files on, every other debug file off.
+struct DebugPreset {
+    const wchar_t* name;
+    const wchar_t* what;
+    std::vector<const wchar_t*> files;
+};
+
+// sync_marks.txt is in each, so that the video of the bout lines up with its log.
+inline const std::vector<DebugPreset>& DebugPresets() {
+    static const std::vector<DebugPreset> all = {
+        {L"Combat bout", L"Hits and misses, the enemies' guards and plans, the directors' waves",
+         {L"hit_log.txt", L"melee_tags.txt", L"pair_trace.txt", L"plan_probe.txt", L"wave_trace.txt",
+          L"combat_trace.txt", L"miss_mark.txt", L"enemy_census.txt", L"sync_marks.txt"}},
+        {L"AI bout", L"What the enemies are told and do: waves, plans, pairs, who is near",
+         {L"wave_trace.txt", L"pair_trace.txt", L"plan_probe.txt", L"enemy_census.txt", L"sync_marks.txt"}},
+        // Not pose_latency.txt: it is a delay (frames) to try, not a log, and empty it is 0.
+        // pose_trace.txt is the measurement of the pose's latency.
+        {L"Body bout", L"Who has Jin's body, his states, and the pose's latency",
+         {L"record_states.txt", L"combat_trace.txt", L"jin_states.txt", L"pose_trace.txt", L"sync_marks.txt"}},
+        {L"All debug off", L"No diagnostics, as a player has it", {}},
+    };
+    return all;
+}
+
+inline bool PresetHas(const DebugPreset& preset, const wchar_t* file) {
+    for (const wchar_t* f : preset.files) {
+        if (std::wcscmp(f, file) == 0) return true;
+    }
+    return false;
+}
+
+// Switch files the mod reads that are neither settings nor diagnostics: experiments and
+// development knobs, which change how the game plays (docs/DEBUG-TOOLS.md lists them). The
+// launcher never writes them; launcher_selftest checks that every switch the mod reads is
+// in one of the three lists.
+inline const std::vector<const wchar_t*>& DevSwitches() {
+    static const std::vector<const wchar_t*> all = {
+        L"aim_target.txt", L"auto_center.txt", L"body_test.txt", L"body_yaw.txt",
+        L"bow_grips.txt", L"camera_boom.txt", L"camera_eye.txt", L"camera_pitch.txt",
+        L"camera_reset.txt", L"camera_target.txt", L"camera_up.txt", L"camera_yaw.txt",
+        L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
+        L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
+        L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
+        L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",
+        L"legacy_camera_hooks.txt", L"neck_offset.txt", L"no_horse_hold.txt", L"no_horse_straight.txt",
+        L"no_horse_turn.txt", L"no_move_view.txt", L"no_pair_hold.txt", L"no_square.txt",
+        L"no_thatch_hide.txt", L"pair_react.txt", L"parry_swing.txt", L"parry_timing.txt",
+        L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
+        L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
+        L"bow_bend.txt",
+        L"eye_tag.txt",
+        L"react_solo.txt", L"recenter.txt", L"ride_camera.txt", L"ride_steer.txt",
+        L"riding_hide.txt", L"stereo_ipd.txt", L"stereo_toe.txt", L"training_mode.txt",
+        L"unsupported_build.txt", L"view_patch.txt",
+    };
+    return all;
+}
+
+// The order is the order on the screen. The Debug tab's rows come last, from DebugSwitches().
 inline const std::vector<Setting>& Settings() {
-    static const std::vector<Setting> all = {
+    static const std::vector<Setting> all = [] {
+    std::vector<Setting> list = {
         // Sword and scabbard
         {Tab::Sword, L"no_sword_draw.txt", Kind::Off, L"Draw, put away and drop the katana by hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"realistic_grab.txt", Kind::On, L"Realistic grab (within 45 cm) instead of force pull", 0, {}, {}, {}, Rule::None, false, false},
@@ -73,6 +199,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"no_blade_stick.txt", Kind::Off, L"The katana can stick in the ground", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"physical_sword.txt", Kind::On, L"The drawn katana stops at solid things", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Sword, L"no_highlight.txt", Kind::Off, L"Highlight on the scabbard", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Combat, L"no_arrow_assist.txt", Kind::Off, L"An arrow near an enemy is helped onto him a little", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Sword, L"no_heavy_swing.txt", Kind::Off, L"A big, hard swing is Jin's heavy attack (Y)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_sword_hold.txt", Kind::Off, L"Keep the sword in the moved hand", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Sword, L"no_sword_turn.txt", Kind::Off, L"Turn the sword and scabbard half way", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Sword, L"sword_curve.txt", Kind::Numbers, L"Blade curve: radius, and where it is level (cm)", 2, {600.0f, 16.0f}, {-10000.0f, -50.0f}, {10000.0f, 100.0f}, Rule::Curve, true, false},
@@ -88,18 +216,28 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"no_block_effects.txt", Kind::Off, L"Sparks and a push when the blade blocks", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Combat, L"sparks.txt", Kind::On, L"Sparks where the blade meets something solid", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"recoil.txt", Kind::On, L"Blocks push the blade and hand back by the enemy's weapon", 0, {}, {}, {}, Rule::None, true, true},
-        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 1 1 8 3\n"},
+        // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
+        // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
+        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 1\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world", 0, {}, {}, {}, Rule::None, false, true, "16 8 4\n"},
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, true, "all\n"},
+        // Enemies and VR swings (2026-12-03; on by default: the owner's tailored setup).
+        {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies use their own evades against VR swings: chance, cooldown (ms), rule type", 0, {}, {}, {}, Rule::None, true, true, "1 1200 1\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
         // Hands
         {Tab::Hands, L"anchors.txt", Kind::On, L"Hands use the game's grips on the hilt and scabbard", 0, {}, {}, {}, Rule::None, false, true},
+        // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
+        {Tab::Hands, L"no_rein_anchors.txt", Kind::Off, L"Hands go onto the reins that a grip holds (with the reins)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"hand_touch.txt", Kind::On, L"Hands stop at solid things", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd and kunai from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
         // Body
         {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"Jin's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},
@@ -118,15 +256,24 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_upright.txt", Kind::Off, L"Keep him upright, with auto-centre", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep him upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has his arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Picture, L"hud.txt", Kind::On, L"The HUD's edges on a panel in front of you (follows the head)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
     };
+    for (const DebugSwitch& d : DebugSwitches()) {
+        list.push_back({Tab::Debug, d.file, Kind::On, d.what, 0, {}, {}, {}, Rule::None, false, false});
+    }
+    return list;
+    }();
     return all;
 }
 
@@ -313,7 +460,7 @@ inline const std::vector<const wchar_t*>& GraphicsKeys() {
         L"Fullscreen", L"ExclusiveFullscreen", L"FullscreenWidth", L"FullscreenHeight",
         L"WindowWidth", L"WindowHeight", L"UserWindowWidth", L"UserWindowHeight",
         L"WindowMaximized", L"VSync", L"DynamicResolutionTargetFPS", L"UpscaleMethod",
-        L"UpscaleQuality", L"AA", L"FrameGen", L"DLSSG",
+        L"UpscaleQuality", L"AA", L"FrameGen", L"DLSSG", L"ReflexMode",
         L"TextureQuality", L"TextureFiltering", L"ShadowQuality", L"AmbientOcclusionQuality",
         L"LevelOfDetail", L"TerrainDetail", L"HairQuality", L"ScreenSpaceReflections",
         L"ParticleLighting", L"VolumetricFogQuality", L"ScreenSpaceShadows", L"Bloom",
@@ -326,8 +473,10 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 
 // What to write for a profile (not for `own`, which puts the kept values back). In VR,
 // dynamic resolution and frame generation are always off: one blurs the picture in the
-// headset, and the other makes frames that the mod cannot pair.
-inline Values GraphicsValues(const Profile& p, bool vr) {
+// headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
+// turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
+// that the mod hooks, and the mod had never been run with it.
+inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false) {
     Values v;
     switch (p.display) {
         case Display::Borderless:
@@ -353,6 +502,9 @@ inline Values GraphicsValues(const Profile& p, bool vr) {
     v.push_back({L"DLSSG", frameGen && p.upscaler == 1 ? 1u : 0u});
     if (vr) {
         v.push_back({L"DynamicResolutionTargetFPS", 0});
+    }
+    if (vr && nvidia) {
+        v.push_back({L"ReflexMode", 0});
     }
     if (p.quality != Quality::Keep) {
         // The game's own Very High preset (tools/vr_graphics.ps1).
@@ -411,6 +563,51 @@ inline Profile ProfileFrom(const std::wstring& text, const Profile& fallback) {
     p.frameGen = frameGen == 1;
     p.lensOff = lensOff == 1;
     return p;
+}
+
+// --- Safe mode ------------------------------------------------------------------------
+
+// The switches that safe mode sets aside for one start (as name.off): every extra that is
+// turned on by a file. The core of the mod (the view in the headset, the hands and Jin's
+// body) has no such file, so it stays.
+inline std::vector<std::wstring> SafeModeAside() {
+    std::vector<std::wstring> files;
+    for (const Setting& s : Settings()) {
+        if (s.kind == Kind::On) files.push_back(s.file);
+    }
+    return files;
+}
+
+// safe_mode.txt holds the files that were set aside, one a line, so that they can be put
+// back. Only names from SafeModeAside() are taken from it.
+inline std::vector<std::wstring> SafeModeList(const std::string& text) {
+    std::vector<std::wstring> files;
+    const std::vector<std::wstring> allowed = SafeModeAside();
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        const std::wstring name(line.begin(), line.end());
+        for (const std::wstring& ok : allowed) {
+            if (name == ok) {
+                files.push_back(name);
+                break;
+            }
+        }
+    }
+    return files;
+}
+
+inline std::string SafeModeText(const std::vector<std::wstring>& files) {
+    std::string text = "# TsushimaVR safe mode: these switches were set aside as .off for one start.\n";
+    for (const std::wstring& file : files) {
+        for (const wchar_t c : file) text += static_cast<char>(c);  // the names are ASCII
+        text += "\n";
+    }
+    return text;
 }
 
 }  // namespace tsv::launcher

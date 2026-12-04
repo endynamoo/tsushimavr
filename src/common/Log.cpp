@@ -54,7 +54,15 @@ void LogInit(HMODULE self) {
     WideCharToMultiByte(CP_UTF8, 0, g_path.c_str(), -1, narrow, sizeof(narrow), nullptr, nullptr);
 
     std::lock_guard lock(g_mutex);
-    g_file = _fsopen(narrow, rotated ? "w" : "a", _SH_DENYNO);
+    // Always appending: the crash handler writes its lines at the end through its own handle
+    // (LogRaw), and a "w" stream kept its own position and wrote over them (a tester's log,
+    // 2026-12-03: the crash's first 19 frames lost). A rotated log is emptied first.
+    if (rotated) {
+        if (FILE* fresh = _fsopen(narrow, "w", _SH_DENYNO)) {
+            std::fclose(fresh);
+        }
+    }
+    g_file = _fsopen(narrow, "a", _SH_DENYNO);
     if (g_file) {
         SYSTEMTIME st{};
         GetLocalTime(&st);
@@ -94,6 +102,33 @@ void Log(const char* fmt, ...) {
     std::fflush(g_file);
     OutputDebugStringA(line);
     OutputDebugStringA("\n");
+}
+
+void LogRaw(const char* text, size_t length) {
+    if (g_path.empty() || !text || !length) {
+        return;
+    }
+    HANDLE file = CreateFileW(g_path.c_str(), FILE_APPEND_DATA,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    // The log is a text-mode file: its lines end in \r\n.
+    char line[1024];
+    size_t used = 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (text[i] == '\n') {
+            line[used++] = '\r';
+        }
+        line[used++] = text[i];
+        if (used + 2 >= sizeof(line) || i + 1 == length) {
+            DWORD written = 0;
+            WriteFile(file, line, static_cast<DWORD>(used), &written, nullptr);
+            used = 0;
+        }
+    }
+    CloseHandle(file);
 }
 
 void LogFlush() {

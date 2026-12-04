@@ -1,0 +1,49 @@
+#pragma once
+
+// The mod's newer diagnostics, each behind a switch file of the launcher's Debug tab
+// (docs/DEBUG-TOOLS.md). They only read the game, from a thread of their own, and log plain
+// lines, rate-limited:
+//   sync_marks.txt   "mark: N" every second (with the frames presented), and a line whenever a
+//                    switch file in the game folder comes or goes: to line a video up with the log.
+//   enemy_census.txt every second, the enemies near Jin: class, health, guard points, life, move
+//                    and pair state, the wave's role and order, distance, whether he is in Jin's
+//                    ring of incoming attacks or his attack target; a count line, and a row for
+//                    each one whose row changed.
+//   jin_states.txt   Jin's move, pair and partner, life, horse, and whether an enemy's pair holds
+//                    him, as they change, with his health, action, speed and target: who has his
+//                    body in a fight, on foot or riding.
+//   miss_mark.txt    L3 after a swing that should have hit: the last 1.5 s of the blade (images,
+//                    tip speed, rays, refusals), the nearest enemy, and a verdict.
+// The enemies come from the directors' waves (NoteDirector), Jin's ring of incoming attacks,
+// his attack target and his pair partner: those in a fight with him.
+
+#include <cstdint>
+#include <string>
+
+namespace tsv::debugtools {
+
+// After the game's other probes (supported build only); Stop before they go.
+void Start(const std::wstring& dir);
+void Stop();
+
+// From MoreAttackers' wave hooks (the game thread): a director that started a wave.
+void NoteDirector(uintptr_t director);
+
+// From the virtual pad (ViGEmGamepad.cpp), as L3 goes down: a miss mark, if miss_mark.txt is on.
+void OnMissButton();
+
+// The miss marker's feed, from realhit::Update (the camera thread). Cheap when miss_mark.txt is
+// off. One call a blade image, then the rays cast for it and any refusal in it.
+// `tipSpeed`: the swing's own tip speed (Jin's space); `run`: Jin's speed (cm/s).
+void SwingImage(const float hilt[3], const float tip[3], float tipSpeed, bool active, bool spent,
+                uint32_t swing, float run);
+void SwingRays(int rays, bool hit);
+// `why` must be a string literal (it is kept, not copied).
+void SwingRefused(const char* why, uintptr_t target);
+
+// The living enemies near Jin (the wave directors' members and his attack ring, as the census
+// finds them, whether or not its switches are on): their places (feet, the game's space), at
+// most `most`. For the arrow's aim help (ArrowAssist.h).
+int EnemyPlaces(float (*out)[3], int most);
+
+}  // namespace tsv::debugtools

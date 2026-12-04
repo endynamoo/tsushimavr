@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "game/BladeBlock.h"
+#include "game/Swing.h"
 #include "render/SparkMath.h"
 
 namespace tsv::blockhit {
@@ -72,9 +73,19 @@ bool GameParry();
 // (seconds, 0 to 1). parry_timing.txt.
 void SetParryLeads(float perfect, float soft, float block);
 
-// Jin guarded (LB, or the blade met an attack) in the last 0.6 s: his blade does not hit
-// then, so a parry does not also cut the enemy down.
-bool Guarding();
+// Whether Jin guarded in the last kGuardingMs (Swing.h GuardingFoes: the mod's soft or
+// perfect parry, an attack the blade met, or the window of an attack LB was pressed for
+// opening), and whom against, when the blade meets `target`: his blade does not hit that
+// one then, so a parry does not also cut the enemy down; another enemy only by a clearly
+// meant cut (Swing.h MayHitWhileGuarding). Any thread.
+swing::Guarding GuardingFor(uintptr_t target);
+
+// game_parry.txt: whom LB going down at `press` (input::LastGuardPress) was for, when the
+// blade meets `target` (Swing.h GuardFoes): the attacks the mod pressed it for. Unknown when
+// the mod did not put it down (the player's own LB, or LB for an arrow). `foe`, if not null:
+// the attacker it was for, or 0. Any thread.
+swing::GuardFor GuardWasFor(uintptr_t target, unsigned long long press,
+                            uintptr_t* foe = nullptr);
 
 // The game's own slow motion after a perfect parry or a perfect dodge (SlowMotion.h): a
 // swing then is the game's counter or dash strike (RealHit.h); once.
@@ -88,7 +99,7 @@ bool CounterIsDodge();
 // The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
 void SetParrySwing(float soft, float perfect);
 
-// Any thread: a weapon's hit window opened or closed (+0x87C000), enemies' too.
+// Any thread: a weapon's hit window opened or closed (+0x87C470), enemies' too.
 void WindowChanged(uintptr_t weapon, bool open);
 
 // Any thread: the drawn sword left Jin's hand (`why` must stay valid: a literal). Within

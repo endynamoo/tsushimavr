@@ -4,6 +4,7 @@
 
 #include "game/BowGrips.h"
 #include "game/CameraMath.h"
+#include "game/Reins.h"
 #include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
 #include "xr/RideSteer.h"
@@ -70,6 +71,19 @@ void SetGadgetReach(const torsogadgets::Reaches& reach);
 // The last press made for a gadget (a heal, or RB for a throw): when (GetTickCount64, 0
 // never) and for what.
 uint64_t GadgetPress(torsogadgets::Item* item);
+// The last throw of a gadget, for its launch: when RB went down for it (GetTickCount64, 0
+// never), what was thrown, its quick-fire tool, and the hand's line in the room (OpenXR
+// stage, a unit vector) and speed (m/s) at the let-go.
+struct GadgetThrow {
+    uint64_t tick = 0;
+    torsogadgets::Item item = torsogadgets::Item::None;
+    int ammo = -1;
+    float dir[3] = {};
+    float speed = 0.0f;
+};
+GadgetThrow LastGadgetThrow();
+// What that hand holds (TorsoGadgets.h), for the marker drawn on it.
+torsogadgets::Item GadgetHeld(int hand);
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);
@@ -115,6 +129,14 @@ void SetRide(bool riding, float speed);
 // stick alone (RideSteer.h); NAN when not riding. It counts for 0.2 s. `byStick` false
 // steers by the view, as the game does (horse_gaze_steer.txt).
 void SetRideSteer(float horse, float view, bool byStick);
+
+// Where the hands are on the horse, from the pose, for the reins (reins.txt, Reins.h). It
+// counts for 0.3 s.
+void SetReinPose(const reins::Pose& pose);
+
+// True while that grip (0 left, 1 right) holds the reins, for his hand on them
+// (ReinAnchor.h). False if that is old.
+bool ReinHeld(int hand);
 
 // How the left stick holds and turns the horse's heading (ride_steer.txt, RideSteer.h).
 void SetSteerTuning(const SteerTuning& tuning);

@@ -16,9 +16,9 @@ namespace tsv::grass {
 
 // Each is after its function loads the values, and before its loop, so they are
 // multiplied once for each call. Nothing else uses those registers for anything else.
-inline constexpr uintptr_t kTileOffset = 0x798863;  // xmm13 = 1250^2
+inline constexpr uintptr_t kTileOffset = 0x798903;  // xmm13 = 1250^2
 inline constexpr uint8_t kTileBytes[9] = {0x44, 0x0F, 0x29, 0xB4, 0x24, 0xE0, 0x00, 0x00, 0x00};
-inline constexpr uintptr_t kDrawOffset = 0x79A0C2;  // xmm13 = 1250, xmm14 = 1000
+inline constexpr uintptr_t kDrawOffset = 0x79A162;  // xmm13 = 1250, xmm14 = 1000
 inline constexpr uint8_t kDrawBytes[8] = {0x89, 0x7C, 0x24, 0x7C, 0x89, 0x5C, 0x24, 0x78};
 
 inline constexpr float kFadeStart = 1000.0f;  // cm

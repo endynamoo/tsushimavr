@@ -1,0 +1,607 @@
+#include "render/GadgetMesh.h"
+#include "render/ShaderSet.h"
+
+#include <cstddef>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace tsv::gadgetmesh {
+namespace {
+
+constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;
+// The textures' bytes reach the shader as they are stored: sRGB-encoded, as the image they are
+// drawn into and as the vertices' colours are (an _SRGB view would decode them, and the colour
+// would then have to be encoded again). Their mip levels were averaged in linear light when
+// they were made (tools/gadget_models.py), which is where the encoding matters most.
+constexpr DXGI_FORMAT kTextureFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+D3D12_RESOURCE_DESC BufferDesc(UINT64 bytes) {
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = bytes;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc = {1, 0};
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    return desc;
+}
+
+template <class T>
+void Release(T*& p) {
+    if (p) {
+        p->Release();
+        p = nullptr;
+    }
+}
+
+}  // namespace
+
+// The depth buffer for targets of this size, made (again) when the size changes.
+bool Painter::Depth(uint32_t width, uint32_t height) {
+    if (depth_ && depthWidth_ == width && depthHeight_ == height) {
+        return true;
+    }
+    if (depth_) {
+        depth_->Release();
+        depth_ = nullptr;
+    }
+    if (!device_ || width == 0 || height == 0) {
+        return false;
+    }
+    if (!dsvHeap_) {
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
+        if (FAILED(device_->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&dsvHeap_)))) {
+            return false;
+        }
+    }
+    D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = kDepthFormat;
+    desc.SampleDesc = {1, 0};
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = kDepthFormat;
+    clear.DepthStencil.Depth = 1.0f;
+    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                 D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear,
+                                                 IID_PPV_ARGS(&depth_)))) {
+        depth_ = nullptr;
+        return false;
+    }
+    device_->CreateDepthStencilView(depth_, nullptr,
+                                     dsvHeap_->GetCPUDescriptorHandleForHeapStart());
+    depthWidth_ = width;
+    depthHeight_ = height;
+    return true;
+}
+
+// Four rows, the eye, the light and the tint (one shape), then the paint (one part of it).
+struct Constants {
+    float row[4][4];
+    float eye[4];
+    float light[4];
+    float tint[4];
+    float paint[4];  // x: 1 where the part's texture is drawn, 0 for its vertices' colours
+};
+constexpr UINT kValues = sizeof(Constants) / sizeof(float);
+constexpr UINT kPaintAt = offsetof(Constants, paint) / sizeof(float);
+static_assert(kValues == 32 && kPaintAt == 28);
+
+bool Painter::Fail(Error* error, const char* step, HRESULT result) {
+    if (error) {
+        error->step = step;
+        error->result = result;
+    }
+    Stop();
+    return false;
+}
+
+bool Painter::Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
+                         const wchar_t* directory, int* fromGame) {
+    if (fromGame) {
+        *fromGame = 0;
+    }
+    // The game's own models, where assets\gadget_models.bin has them.
+    Models models;
+    bool read = false;
+    if (directory && *directory) {
+        std::ifstream file(std::wstring(directory) + L"assets\\gadget_models.bin",
+                           std::ios::binary | std::ios::ate);
+        const std::streamoff size = file ? static_cast<std::streamoff>(file.tellg()) : 0;
+        if (size > 0 && size < (256 << 20)) {
+            std::vector<uint8_t> bytes(static_cast<size_t>(size));
+            file.seekg(0);
+            read = file.read(reinterpret_cast<char*>(bytes.data()), size) &&
+                   ParseModels(bytes.data(), bytes.size(), &models);
+        }
+    }
+    if (read && fromGame) {
+        for (bool g : models.got) {
+            *fromGame += g ? 1 : 0;
+        }
+    }
+    return InitializeWith(device, format, read ? &models : nullptr, error);
+}
+
+bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Models* models,
+                             Error* error) {
+    Stop();
+    if (!device || format == DXGI_FORMAT_UNKNOWN) {
+        return Fail(error, "device or format", E_INVALIDARG);
+    }
+    device_ = device;
+    // The meshes, once, in memory the CPU writes and the GPU reads (small, and never changed):
+    // ours, and the game's own where the models have them.
+    std::vector<Vertex> built;
+    Range builtRanges[kShapes];
+    Build(&built, builtRanges);
+    static const Models kNone;
+    Composed composed;
+    Compose(built, builtRanges, models ? *models : kNone, &composed);
+    std::memcpy(ranges_, composed.ranges, sizeof(ranges_));
+    std::memcpy(partRanges_, composed.partRanges, sizeof(partRanges_));
+    parts_ = composed.parts;
+    const UINT64 bytes = composed.vertices.size() * sizeof(Vertex);
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    const D3D12_RESOURCE_DESC desc = BufferDesc(bytes);
+    HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                 IID_PPV_ARGS(&vertices_));
+    if (FAILED(hr)) {
+        return Fail(error, "vertex buffer", hr);
+    }
+    void* mapped = nullptr;
+    const D3D12_RANGE none{0, 0};
+    hr = vertices_->Map(0, &none, &mapped);
+    if (FAILED(hr)) {
+        return Fail(error, "vertex buffer map", hr);
+    }
+    std::memcpy(mapped, composed.vertices.data(), static_cast<size_t>(bytes));
+    vertices_->Unmap(0, nullptr);
+    view_.BufferLocation = vertices_->GetGPUVirtualAddress();
+    view_.SizeInBytes = static_cast<UINT>(bytes);
+    view_.StrideInBytes = sizeof(Vertex);
+
+    // The textures' views: first a null one, which a part with no texture is drawn with (its
+    // colour does not use what it samples, but the table has to point at a view).
+    const std::vector<Texture> noTextures;
+    const std::vector<Texture>& textures = models ? models->textures : noTextures;
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    heapDesc.NumDescriptors = 1 + static_cast<UINT>(textures.size()) + kSceneViews;
+    sceneBase_ = 1 + static_cast<UINT>(textures.size());
+    heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    hr = device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&srvHeap_));
+    if (FAILED(hr)) {
+        return Fail(error, "texture views", hr);
+    }
+    srvSize_ = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_SHADER_RESOURCE_VIEW_DESC nullView{};
+    nullView.Format = kTextureFormat;
+    nullView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    nullView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    nullView.Texture2D.MipLevels = 1;
+    device->CreateShaderResourceView(nullptr, &nullView,
+                                     srvHeap_->GetCPUDescriptorHandleForHeapStart());
+    // Textures that cannot be made leave their parts in their vertices' colours; the meshes
+    // are still drawn.
+    if (!textures.empty()) {
+        const char* step = "";
+        if (FAILED(MakeTextures(textures, &step))) {
+            EndUpload(true);  // nothing was sent to the GPU
+            for (ID3D12Resource*& texture : textures_) {
+                texture->Release();
+            }
+            textures_.clear();
+        }
+    }
+
+    // The root: the constants, and a table of one texture, sampled wrapping (the rope's UVs
+    // run over many repeats) and anisotropically (the meshes are often seen at a slant).
+    D3D12_DESCRIPTOR_RANGE range{};
+    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    range.NumDescriptors = 1;
+    range.BaseShaderRegister = 0;
+    range.OffsetInDescriptorsFromTableStart = 0;
+    D3D12_DESCRIPTOR_RANGE sceneRange = range;
+    sceneRange.BaseShaderRegister = 1;  // the scene's image (t1)
+    D3D12_ROOT_PARAMETER parameters[3] = {};
+    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[2].DescriptorTable.NumDescriptorRanges = 1;
+    parameters[2].DescriptorTable.pDescriptorRanges = &sceneRange;
+    parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameters[0].Constants.ShaderRegister = 0;
+    parameters[0].Constants.Num32BitValues = kValues;
+    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[1].DescriptorTable.NumDescriptorRanges = 1;
+    parameters[1].DescriptorTable.pDescriptorRanges = &range;
+    parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    D3D12_STATIC_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_ANISOTROPIC;
+    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sampler.MaxAnisotropy = 16;
+    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    sampler.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
+    sampler.MinLOD = 0.0f;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    sampler.ShaderRegister = 0;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.NumParameters = 3;
+    rootDesc.pParameters = parameters;
+    rootDesc.NumStaticSamplers = 1;
+    rootDesc.pStaticSamplers = &sampler;
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    ID3DBlob* signature = nullptr;
+    hr = D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature,
+                                     nullptr);
+    if (FAILED(hr)) {
+        return Fail(error, "root signature description", hr);
+    }
+    hr = device->CreateRootSignature(0, signature->GetBufferPointer(),
+                                     signature->GetBufferSize(), IID_PPV_ARGS(&root_));
+    signature->Release();
+    if (FAILED(hr)) {
+        return Fail(error, "root signature", hr);
+    }
+
+    static const D3D12_INPUT_ELEMENT_DESC kLayout[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, p),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, n),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, c),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = root_;
+    pso.InputLayout = {kLayout, 4};
+    // A face turned away from the eye has alpha 0 and leaves what is under it.
+    D3D12_RENDER_TARGET_BLEND_DESC& blend = pso.BlendState.RenderTarget[0];
+    blend.BlendEnable = TRUE;
+    blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    blend.BlendOp = D3D12_BLEND_OP_ADD;
+    blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    blend.DestBlendAlpha = D3D12_BLEND_ONE;
+    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blend.LogicOp = D3D12_LOGIC_OP_NOOP;
+    blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    // Their own depth: nearer is less (render/GadgetMeshData.h Project: z / w = 1 - near / d).
+    pso.DepthStencilState.DepthEnable = TRUE;
+    pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+    pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+    pso.DSVFormat = kDepthFormat;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = format;
+    pso.SampleDesc = {1, 0};
+    const char* step = "pipeline";
+    hr = onlyOne_ ? shaders::CreatePipelineAs(device, pso, "gadget_mesh", onlyKind_, &pso_, &step)
+                  : shaders::CreatePipeline(device, pso, "gadget_mesh", &pso_, nullptr, &step);
+    if (FAILED(hr)) {
+        return Fail(error, step, hr);
+    }
+    if (error) {
+        *error = Error();
+    }
+    return true;
+}
+
+// Each texture in memory the GPU reads fast, filled by a copy from an upload buffer on a
+// queue of our own. The copy is sent here and not waited for (TexturesReady): this runs on
+// the headset's thread or the game's present thread, which should not stall on it. All that
+// can fail does so before anything is sent, so a failure leaves nothing on the GPU.
+HRESULT Painter::MakeTextures(const std::vector<Texture>& textures, const char** step) {
+    ID3D12Device* device = device_;
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts;
+    std::vector<UINT> rows;
+    std::vector<UINT64> rowBytes;
+    UINT64 total = 0;
+    for (const Texture& texture : textures) {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = texture.width;
+        desc.Height = texture.height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = static_cast<UINT16>(texture.levels);
+        desc.Format = kTextureFormat;
+        desc.SampleDesc = {1, 0};
+        ID3D12Resource* resource = nullptr;
+        HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                     D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                     IID_PPV_ARGS(&resource));
+        if (FAILED(hr)) {
+            *step = "texture";
+            return hr;
+        }
+        textures_.push_back(resource);
+        const size_t base = layouts.size();
+        layouts.resize(base + texture.levels);
+        rows.resize(base + texture.levels);
+        rowBytes.resize(base + texture.levels);
+        const UINT64 align = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        UINT64 bytes = 0;
+        device->GetCopyableFootprints(&desc, 0, texture.levels, (total + align - 1) / align * align,
+                                      &layouts[base], &rows[base], &rowBytes[base], &bytes);
+        total = layouts[base].Offset + bytes;
+    }
+    D3D12_HEAP_PROPERTIES uploadHeap{};
+    uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    const D3D12_RESOURCE_DESC bufferDesc = BufferDesc(total);
+    HRESULT hr = device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                 IID_PPV_ARGS(&upload_.buffer));
+    if (FAILED(hr)) {
+        *step = "texture upload buffer";
+        return hr;
+    }
+    uint8_t* mapped = nullptr;
+    const D3D12_RANGE none{0, 0};
+    hr = upload_.buffer->Map(0, &none, reinterpret_cast<void**>(&mapped));
+    if (FAILED(hr)) {
+        *step = "texture upload map";
+        return hr;
+    }
+    size_t at = 0;
+    for (const Texture& texture : textures) {
+        for (uint32_t level = 0; level < texture.levels; ++level, ++at) {
+            const uint8_t* from = texture.texels.data() + LevelOffset(texture, level);
+            const size_t rowSize = static_cast<size_t>(LevelSize(texture.width, level)) * 4;
+            const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout = layouts[at];
+            for (uint32_t row = 0; row < LevelSize(texture.height, level); ++row) {
+                std::memcpy(mapped + layout.Offset +
+                                static_cast<size_t>(row) * layout.Footprint.RowPitch,
+                            from + row * rowSize, rowSize);
+            }
+        }
+    }
+    upload_.buffer->Unmap(0, nullptr);
+
+    D3D12_COMMAND_QUEUE_DESC queueDesc{};
+    queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    hr = device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&upload_.queue));
+    if (SUCCEEDED(hr)) {
+        hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                            IID_PPV_ARGS(&upload_.allocator));
+    }
+    if (SUCCEEDED(hr)) {
+        hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, upload_.allocator,
+                                       nullptr, IID_PPV_ARGS(&upload_.list));
+    }
+    if (SUCCEEDED(hr)) {
+        hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&upload_.fence));
+    }
+    if (SUCCEEDED(hr)) {
+        upload_.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        hr = upload_.event ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+    }
+    if (FAILED(hr)) {
+        *step = "texture copy";
+        return hr;
+    }
+    at = 0;
+    std::vector<D3D12_RESOURCE_BARRIER> barriers;
+    for (size_t t = 0; t < textures.size(); ++t) {
+        for (uint32_t level = 0; level < textures[t].levels; ++level, ++at) {
+            D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+            to.pResource = textures_[t];
+            to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            to.SubresourceIndex = level;
+            from.pResource = upload_.buffer;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            from.PlacedFootprint = layouts[at];
+            upload_.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        }
+        // Left as the pixel shader reads them, for good: no other queue ever writes them.
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = textures_[t];
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        barriers.push_back(barrier);
+    }
+    upload_.list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+    hr = upload_.list->Close();
+    if (FAILED(hr)) {
+        *step = "texture copy";
+        return hr;
+    }
+    for (size_t t = 0; t < textures.size(); ++t) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = kTextureFormat;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MipLevels = textures[t].levels;
+        D3D12_CPU_DESCRIPTOR_HANDLE slot = srvHeap_->GetCPUDescriptorHandleForHeapStart();
+        slot.ptr += static_cast<SIZE_T>(1 + t) * srvSize_;
+        device->CreateShaderResourceView(textures_[t], &view, slot);
+    }
+    ID3D12CommandList* lists[] = {upload_.list};
+    upload_.queue->ExecuteCommandLists(1, lists);
+    if (FAILED(upload_.queue->Signal(upload_.fence, 1))) {
+        // Sent, but with no way to know when it is done: the textures are not used, and
+        // nothing the copy touches is released.
+        EndUpload(false);
+        textures_.clear();
+    }
+    return S_OK;
+}
+
+// After the copy: its queue, list and buffer released (`done`), or only let go of (the GPU
+// may still be using them).
+void Painter::EndUpload(bool done) {
+    if (done) {
+        Release(upload_.list);
+        Release(upload_.allocator);
+        Release(upload_.queue);
+        Release(upload_.fence);
+        Release(upload_.buffer);
+        if (upload_.event) {
+            CloseHandle(upload_.event);
+        }
+    }
+    upload_ = Upload();
+}
+
+bool Painter::TexturesReady(uint32_t waitMs) {
+    if (upload_.fence) {
+        UINT64 done = upload_.fence->GetCompletedValue();
+        if (done < 1 && waitMs > 0 &&
+            SUCCEEDED(upload_.fence->SetEventOnCompletion(1, upload_.event))) {
+            WaitForSingleObject(upload_.event, waitMs);
+            done = upload_.fence->GetCompletedValue();
+        }
+        if (done >= 1) {  // also a lost device's, which reads all ones
+            EndUpload(true);
+            texturesReady_ = !textures_.empty();
+        }
+    }
+    return texturesReady_;
+}
+
+void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
+                   D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height,
+                   ID3D12Resource* scene) {
+    if (!list || !pso_ || !srvHeap_ || shown.count <= 0 || !Depth(width, height)) {
+        return;
+    }
+    const bool textured = TexturesReady(0);
+    const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
+    list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    list->OMSetRenderTargets(1, &target, FALSE, &dsv);
+    list->SetGraphicsRootSignature(root_);
+    ID3D12DescriptorHeap* heaps[] = {srvHeap_};
+    list->SetDescriptorHeaps(1, heaps);
+    list->SetPipelineState(pso_);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->IASetVertexBuffers(0, 1, &view_);
+    const D3D12_GPU_DESCRIPTOR_HANDLE views = srvHeap_->GetGPUDescriptorHandleForHeapStart();
+    const int textureCount = static_cast<int>(textures_.size());
+    // The scene's image in the next view of the ring (the null view, slot 0, without it).
+    D3D12_GPU_DESCRIPTOR_HANDLE sceneTable = views;
+    bool lit = false;
+    if (scene && device_ && width > 0 && height > 0) {
+        D3D12_RESOURCE_DESC desc = scene->GetDesc();
+        DXGI_FORMAT format = desc.Format;
+        if (format == DXGI_FORMAT_R8G8B8A8_TYPELESS) format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (format == DXGI_FORMAT_B8G8R8A8_TYPELESS) format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (format == DXGI_FORMAT_R10G10B10A2_TYPELESS) format = DXGI_FORMAT_R10G10B10A2_UNORM;
+        if (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
+            const UINT index = sceneBase_ + (sceneNext_++ % kSceneViews);
+            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+            view.Format = format;
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            view.Texture2D.MipLevels = 1;
+            D3D12_CPU_DESCRIPTOR_HANDLE slot = srvHeap_->GetCPUDescriptorHandleForHeapStart();
+            slot.ptr += static_cast<SIZE_T>(index) * srvSize_;
+            device_->CreateShaderResourceView(scene, &view, slot);
+            sceneTable.ptr += static_cast<UINT64>(index) * srvSize_;
+            lit = true;
+        }
+    }
+    list->SetGraphicsRootDescriptorTable(2, sceneTable);
+    const int count = shown.count < kMostShown ? shown.count : kMostShown;
+    for (int i = 0; i < count; ++i) {
+        const Instance& item = shown.item[i];
+        if (item.shape < 0 || item.shape >= kShapes) {
+            continue;
+        }
+        Constants constants{};
+        std::memcpy(constants.row, item.row, sizeof(constants.row));
+        std::memcpy(constants.eye, item.eye, sizeof(constants.eye));
+        std::memcpy(constants.light, item.light, sizeof(constants.light));
+        std::memcpy(constants.tint, item.tint, sizeof(constants.tint));
+        list->SetGraphicsRoot32BitConstants(0, kPaintAt, &constants, 0);
+        const Range drawn = partRanges_[item.shape];
+        for (uint32_t p = drawn.first; p < drawn.first + drawn.count; ++p) {
+            const Part& part = parts_[p];
+            const bool own = textured && part.texture >= 0 && part.texture < textureCount;
+            const float paint[4] = {own ? 1.0f : 0.0f, lit ? 1.0f : 0.0f,
+                                    1.0f / static_cast<float>(width),
+                                    1.0f / static_cast<float>(height)};
+            list->SetGraphicsRoot32BitConstants(0, 4, paint, kPaintAt);
+            D3D12_GPU_DESCRIPTOR_HANDLE table = views;
+            table.ptr += static_cast<UINT64>(own ? 1 + part.texture : 0) * srvSize_;
+            list->SetGraphicsRootDescriptorTable(1, table);
+            list->DrawInstanced(part.count, 1, part.first, 0);
+        }
+    }
+    list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+}
+
+void Painter::Stop() {
+    // A copy still going (Stop right after Initialize) is waited for; one that never ends
+    // leaves what it touches alone.
+    if (upload_.fence) {
+        TexturesReady(2000);
+        if (upload_.fence) {
+            EndUpload(false);
+            textures_.clear();  // let go of, not released
+        }
+    }
+    for (ID3D12Resource*& texture : textures_) {
+        texture->Release();
+    }
+    textures_.clear();
+    texturesReady_ = false;
+    Release(srvHeap_);
+    srvSize_ = 0;
+    Release(pso_);
+    Release(root_);
+    Release(vertices_);
+    Release(depth_);
+    Release(dsvHeap_);
+    depthWidth_ = depthHeight_ = 0;
+    device_ = nullptr;
+    view_ = {};
+    parts_.clear();
+    for (int s = 0; s < kShapes; ++s) {
+        ranges_[s] = Range();
+        partRanges_[s] = Range();
+    }
+}
+
+Painter& Headset() {
+    static Painter* painter = new Painter;  // never destroyed: not from DllMain
+    return *painter;
+}
+
+bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error, const wchar_t* directory,
+                int* fromGame) {
+    return Headset().Initialize(device, format, error, directory, fromGame);
+}
+
+bool Ready() { return Headset().Ready(); }
+
+void Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_CPU_DESCRIPTOR_HANDLE target,
+          uint32_t width, uint32_t height, ID3D12Resource* scene) {
+    Headset().Draw(list, shown, target, width, height, scene);
+}
+
+void Stop() { Headset().Stop(); }
+
+}  // namespace tsv::gadgetmesh

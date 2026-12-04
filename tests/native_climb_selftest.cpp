@@ -247,6 +247,11 @@ void TestGameMove() {
         far.Start(Kind::EndSuffering, 1000, 1.0f);
         Check("suffering: X too far from him misses",
               far.Update(1000 + end.landMs + 1, 1.0f) == Event::Missed);
+        GameMove refused;
+        refused.Start(Kind::EndSuffering, 1000, 1.0f);
+        refused.Cancel();
+        Check("suffering: a refused X ends it at once, with no event",
+              !refused.running() && refused.Update(1100, 1.0f) == Event::Nothing);
     }
 }
 
@@ -380,10 +385,127 @@ void TestFinisher() {
         tsv::nativefinisher::FinisherGate plain;
         Check("finisher: all of it otherwise", plain.turn() == 1.0f);
     }
+    // The smooth ease (bout 65): no jump at its start, all the game's by the landing.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        FinisherGate gate;
+        gate.SetSmooth(true);
+        gate.Update(true, false, dt);
+        Check("finisher smooth: the first image barely moves", gate.control() > 0.97f,
+              gate.control());
+        float last = gate.control();
+        bool falls = true;
+        for (int i = 0; i < static_cast<int>(0.25f * fps) + 1; ++i) {
+            gate.Update(true, false, dt);
+            falls = falls && gate.control() <= last;
+            last = gate.control();
+        }
+        Check("finisher smooth: the game's by 0.25 s", falls && gate.control() == 0.0f,
+              gate.control());
+        Check("finisher smooth: the player keeps none of his hands' turn", gate.turn() == 0.0f,
+              gate.turn());
+        gate.Update(false, false, dt);
+        Check("finisher smooth: it ends with the sign, and eases back",
+              !gate.finishing() && gate.control() < 0.01f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: half back at 0.45 s", std::fabs(gate.control() - 0.5f) < 0.08f,
+              gate.control());
+        for (int i = 0; i < static_cast<int>(0.5f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: all back by 0.95 s", gate.control() == 1.0f, gate.control());
+        gate.Update(true, false, dt);
+        gate.Update(true, true, dt);
+        Check("finisher smooth: riding ends it at once", gate.control() == 1.0f);
+    }
+    // A pair of ours (CombatArbiter.h): the game gets his body faster, and gives it back as
+    // after a finisher.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        FinisherGate gate;
+        gate.SetSmooth(true);
+        gate.SetQuickLetGo(true);
+        gate.Update(true, false, dt);
+        Check("finisher pair: no jump at its start either", gate.control() > 0.9f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.15f * fps) + 1; ++i) gate.Update(true, false, dt);
+        Check("finisher pair: the game's by 0.15 s", gate.control() == 0.0f, gate.control());
+        FinisherGate slow;
+        slow.SetSmooth(true);
+        for (int i = 0; i < static_cast<int>(0.15f * fps) + 2; ++i) slow.Update(true, false, dt);
+        Check("finisher pair: faster than a finisher", slow.control() > 0.05f, slow.control());
+        gate.SetQuickLetGo(false);  // the arbiter gives the body back
+        gate.Update(false, false, dt);
+        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher pair: the same take-back, half at 0.45 s",
+              std::fabs(gate.control() - 0.5f) < 0.08f, gate.control());
+        // The player's new swing broke out of the pair: his arms back by 0.2 s.
+        FinisherGate broke;
+        broke.SetSmooth(true);
+        broke.SetQuickLetGo(true);
+        for (int i = 0; i < static_cast<int>(fps); ++i) broke.Update(true, false, dt);
+        broke.SetQuickLetGo(false);
+        broke.SetQuickTakeBack(true);
+        broke.Update(false, false, dt);
+        Check("finisher pair: a break-out eases too (no jump)", broke.control() < 0.2f,
+              broke.control());
+        for (int i = 0; i < static_cast<int>(0.2f * fps); ++i) broke.Update(false, false, dt);
+        Check("finisher pair: a break-out gives the arms back by 0.2 s",
+              broke.control() == 1.0f, broke.control());
+        FinisherGate old;
+        old.SetQuickLetGo(true);  // the old feel has its own let-go
+        for (int i = 0; i < static_cast<int>(fps); ++i) old.Update(true, false, dt);
+        Check("finisher pair: the old feel is as it was", old.control() == 0.0f &&
+                                                             std::fabs(old.turn() - FinisherGate::kKeepTurn) < 0.01f);
+    }
+}
+
+// The game's move ends by Jin's action after it lands (SetEndByAction, bout 65).
+void TestEndByAction() {
+    using namespace tsv::gamemove;
+    const Profile finisher = ProfileOf(Kind::Finisher);
+    Check("end: no sooner than before less 0.7 s, no later than 0.8 s more (bouts 68, 69: 1.5 to 1.7 s)",
+          finisher.endMinMs + 700 >= finisher.afterMs &&
+              finisher.endMaxMs <= finisher.afterMs + 800 &&
+              finisher.endMinMs < finisher.endMaxMs);
+    {
+        GameMove m;
+        m.SetEndByAction(true);
+        m.Start(Kind::Finisher, 1000, 10.0f, 0x100);
+        m.Update(1020, 10.0f, 0x101);
+        Check("end: lands", m.Update(1250, 0.0f, 0x101) == Event::Landed);
+        Check("end: the move's own actions before endMinMs",
+              m.Update(1500, 0.0f, 0x102) == Event::Nothing &&
+                  m.Update(1250 + finisher.endMinMs - 1, 0.0f, 0x103) == Event::Nothing);
+        Check("end: the same action holds", m.Update(1250 + finisher.endMinMs + 100, 0.0f, 0x103) ==
+                                                Event::Nothing);
+        Check("end: a new one hands back",
+              m.Update(1250 + finisher.endMinMs + 120, 0.0f, 0x104) == Event::Done &&
+                  m.endedByAction() && !m.running());
+    }
+    {
+        GameMove m;
+        m.SetEndByAction(true);
+        m.Start(Kind::Finisher, 1000, 10.0f, 0x100);
+        m.Update(1020, 10.0f, 0x101);
+        m.Update(1250, 0.0f, 0x101);
+        Check("end: no change holds until endMaxMs",
+              m.Update(1250 + finisher.endMaxMs, 0.0f, 0x101) == Event::Nothing);
+        Check("end: then ends by its time",
+              m.Update(1250 + finisher.endMaxMs + 1, 0.0f, 0x101) == Event::Done &&
+                  !m.endedByAction());
+    }
+    {
+        GameMove m;
+        m.SetEndByAction(true);
+        m.Start(Kind::Finisher, 1000, 10.0f);
+        m.Update(1250, 0.0f);
+        Check("end: an action that cannot be read waits for endMaxMs",
+              m.Update(1250 + finisher.endMaxMs, 0.0f) == Event::Nothing &&
+                  m.Update(1250 + finisher.endMaxMs + 1, 0.0f) == Event::Done);
+    }
 }
 
 int main() {
     TestFinisher();
+    TestEndByAction();
     TestGameMove();
     TestBroken();
     for (const float fps : {60.0f, 72.0f, 144.0f}) {

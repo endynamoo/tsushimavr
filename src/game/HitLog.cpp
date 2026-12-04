@@ -20,73 +20,86 @@ namespace tsv::hitlog {
 namespace {
 
 // (target, hit): the damage function of people and Jin. See "Real hits" in RE-NOTES.md.
-constexpr uintptr_t kDamage = 0x694080;
+constexpr uintptr_t kDamage = 0x694180;
 constexpr uint8_t kDamageBytes[12] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41,
                                       0x55, 0x41, 0x56, 0x48, 0x8D, 0x6C};
-constexpr uintptr_t kHeroVtable = 0x1202ED0;
+constexpr uintptr_t kHeroVtable = 0x1214EF0;
 // Where the game's own melee hit adds its move's reaction tag (RE-NOTES.md "Tag ..."):
-// at +0x870FC8 rdx is the tag (-1 none), rdi the hit (+0x48 attacker, +0x58 target, +0x80
+// at +0x871438 rdx is the tag (-1 none), rdi the hit (+0x48 attacker, +0x58 target, +0x80
 // the key of the attacker's move-table row). melee_tags.txt logs each new one, to learn
 // which tags the game's attacks carry and try them on the player's hits.
-constexpr uintptr_t kMeleeTag = 0x870FC8;
+constexpr uintptr_t kMeleeTag = 0x871438;
 constexpr uint8_t kMeleeTagBytes[12] = {0x48, 0x83, 0xFA, 0xFF, 0x74, 0x09,
                                         0x48, 0x8D, 0x4F, 0x30, 0xE8, 0x59};
-constexpr uint32_t kEnemyVtable = 0x112DBC0;
-// +0x6A36A0(source, at): the game's only maker of blocked hits (a pooled hit, `Blocked` set
+constexpr uint32_t kEnemyVtable = 0x113FB70;
+// +0x6A37A0(source, at): the game's only maker of blocked hits (a pooled hit, `Blocked` set
 // with the point, submitted). Bout 35: a gamepad attack an enemy blocked made no hit at the
 // damage step, so the block is decided before it; melee_tags.txt logs each call and caller.
-constexpr uintptr_t kBlockedMaker = 0x6A36A0;
+constexpr uintptr_t kBlockedMaker = 0x6A37A0;
 constexpr uint8_t kBlockedMakerBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x57,
                                             0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B};
 safetyhook::MidHook g_blockedHook;
-// +0x8504D0(request, seen): where every queued melee request, the game's and the mod's
-// (+0x85A5D0 queues them), becomes a hit record and goes to the script (event 0x15), which
+// +0x850940(request, seen): where every queued melee request, the game's and the mod's
+// (+0x85AA40 queues them), becomes a hit record and goes to the script (event 0x15), which
 // decides hit or block (bouts 39-40). melee_tags.txt dumps Jin's first requests in full,
 // to compare the game's attacks with the mod's.
-constexpr uintptr_t kContact = 0x8504D0;
+constexpr uintptr_t kContact = 0x850940;
 constexpr uint8_t kContactBytes[12] = {0x48, 0x89, 0x7C, 0x24, 0x18, 0x41,
                                        0x56, 0x48, 0x83, 0xEC, 0x20, 0x48};
 safetyhook::MidHook g_contactHook;
-// +0x846700(component, a, b): fires event 0x15 (the script's hit event) with a and b.
-constexpr uintptr_t kHitEvent = 0x846700;
+// +0x846B70(component, a, b): fires event 0x15 (the script's hit event) with a and b.
+constexpr uintptr_t kHitEvent = 0x846B70;
 constexpr uint8_t kHitEventBytes[12] = {0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43,
                                         0x18, 0x49, 0x89, 0x53, 0x10, 0x48};
-constexpr uint32_t kRecordVtable = 0x11F3B70;
+constexpr uint32_t kRecordVtable = 0x1205B90;
 safetyhook::MidHook g_eventHook;
-// +0x84CC90(pooled request): `mov byte [rcx+0x110], 1; ret`, cancels a request before it
-// becomes a hit (static: how the game's blocks happen, +0x870CE0). The request body is at
+// +0x84D100(pooled request): `mov byte [rcx+0x110], 1; ret`, cancels a request before it
+// becomes a hit (static: how the game's blocks happen, +0x871150). The request body is at
 // +0x30: target +0x48, attacker +0x58.
-constexpr uintptr_t kCancel = 0x84CC90;
+constexpr uintptr_t kCancel = 0x84D100;
 constexpr uint8_t kCancelBytes[8] = {0xC6, 0x81, 0x10, 0x01, 0x00, 0x00, 0x01, 0xC3};
 safetyhook::MidHook g_cancelHook;
-// The incoming-attack path (static, bout 46): +0xB14AA0(holder, kind) announces an attack,
-// +0xB20A40(defender's holder, attacker, descriptor) asks whether he reacts, +0xB0BEF0(holder,
+// The incoming-attack path (static, bout 46): +0xB14F90(holder, kind) announces an attack,
+// +0xB20F30(defender's holder, attacker, descriptor) asks whether he reacts, +0xB0C3E0(holder,
 // reaction) starts the reaction.
 struct Probe {
     uintptr_t offset;
     uint8_t bytes[12];
 };
-constexpr Probe kAnnounce{0xB14AA0, {0x4C, 0x8B, 0xDC, 0x55, 0x41, 0x54, 0x41, 0x57, 0x49, 0x8D, 0x6B, 0xA1}};
-constexpr Probe kAsk{0xB20A40, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x6C, 0x24, 0xC9}};
-constexpr Probe kReactStart{0xB0BEF0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
+constexpr Probe kAnnounce{0xB14F90, {0x4C, 0x8B, 0xDC, 0x55, 0x41, 0x54, 0x41, 0x57, 0x49, 0x8D, 0x6B, 0xA1}};
+constexpr Probe kAsk{0xB20F30, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x6C, 0x24, 0xC9}};
+constexpr Probe kReactStart{0xB0C3E0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
 safetyhook::MidHook g_announceHook, g_askHook, g_reactHook;
-// Moves (static, bout 49): +0xB1F130 SetMoveState(comp, state, params): state 0 starts a move,
-// params +0 target spec, +8 weapon gadget, +0x10 key pointer, +0x20 clip. +0xB1E980
-// SetPairState(comp, state, pair) links two movers. +0xB15FB0 RingPush(attacker, target,
+// Moves (static, bout 49): +0xB1F620 SetMoveState(comp, state, params): state 0 starts a move,
+// params +0 target spec, +8 weapon gadget, +0x10 key pointer, +0x20 clip. +0xB1EE70
+// SetPairState(comp, state, pair) links two movers. +0xB164A0 RingPush(attacker, target,
 // {weapon, key*}*, ring) adds an incoming attack to a defender's ring (comp+0x18B0).
-constexpr Probe kMoveState{0xB1F130, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x49, 0x8D, 0xAB}};
-constexpr Probe kPairState{0xB1E980, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
-constexpr Probe kRingPush{0xB15FB0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
+constexpr Probe kMoveState{0xB1F620, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x49, 0x8D, 0xAB}};
+constexpr Probe kPairState{0xB1EE70, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C}};
+constexpr Probe kRingPush{0xB164A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}};
 safetyhook::MidHook g_moveHook, g_pairHook, g_ringHook;
-// +0xB12140(comp, gadget, reason, {keys, n}*, 1, target spec*, -1): an ability request.
-constexpr Probe kAbility{0xB12140, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41}};
+// pair_trace.txt: how one enemy's attack makes another enemy guard (infighting, bout 69).
+// +0xB212F0 CommitPlan(comp, plan): a plan's rows started on `comp`'s owner; SetMoveState
+// state 2 calls it on the TARGET's comp with params +0x988 (and sets the attacker's comp
+// +0x1CC0 to it meanwhile); during it the comp's +0x1CB8 is the plan.
+constexpr Probe kCommit{0xB212F0, {0x4C, 0x8B, 0xDC, 0x55, 0x57, 0x41, 0x54, 0x49, 0x8D, 0xAB, 0x88, 0xFC}};
+safetyhook::MidHook g_commitHook;
+std::atomic<bool> g_traceOn{false};
+std::atomic<int> g_traceLines{0};  // CommitPlan lines
+std::atomic<int> g_traceMoves{0};
+std::atomic<int> g_tracePairs{0};
+constexpr int kMostTraceLines = 70;
+constexpr int kMostTraceMoves = 40;
+constexpr int kMostTracePairs = 70;
+// +0xB12630(comp, gadget, reason, {keys, n}*, 1, target spec*, -1): an ability request.
+constexpr Probe kAbility{0xB12630, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41}};
 safetyhook::MidHook g_abilityHook;
 std::atomic<int> g_moveLines{0};
 std::atomic<int> g_incomingLines{0};
 
-// +0x8E8330(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
+// +0x8E87A0(person, tag): does he have this behaviour tag (0 to 0x116; the names are the
 // enum slice from name 2183, `BlockNone` 181 to `BlockBoth` 184). Watched on the last foe.
-constexpr uintptr_t kHasTag = 0x8E8330;
+constexpr uintptr_t kHasTag = 0x8E87A0;
 constexpr uint8_t kHasTagBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57,
                                       0x48, 0x83, 0xEC, 0x20, 0x8B, 0xFA};
 constexpr int kTags = 0x117;
@@ -733,7 +746,7 @@ void OnReactStart(safetyhook::Context& ctx) {
         static_cast<int>(ctx.rdx));
 }
 
-// The person a target spec points at (+0x8846B0: +0x38 when the kind at +0x30 is 0, 1 or 7).
+// The person a target spec points at (+0x884B20: +0x38 when the kind at +0x30 is 0, 1 or 7).
 uintptr_t SpecTarget(uintptr_t spec) {
     int kind = -1;
     uintptr_t person = 0;
@@ -744,8 +757,219 @@ uintptr_t SpecTarget(uintptr_t spec) {
     return person;
 }
 
-void OnMoveState(safetyhook::Context& ctx) {
+// --- pair_trace.txt --------------------------------------------------------------------------
+bool TraceLine(std::atomic<int>& counter = g_traceLines, int most = kMostTraceLines) {
+    return g_traceOn.load(std::memory_order_relaxed) &&
+           counter.fetch_add(1, std::memory_order_relaxed) < most;
+}
+
+// Does the plan start a pair (a type-1 row, subtype 0, flag 8)? Then it is worth a trace.
+bool StartsPair(uintptr_t plan) {
+    int32_t count = -1;
+    if (!plan || !Read(plan + 0x1D18, &count, 4) || count <= 0 || count > 32) {
+        return false;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        const uintptr_t r = plan + 0x18 + static_cast<uintptr_t>(i) * 0xE8;
+        int32_t type = -1, subtype = -1;
+        uint32_t flags = 0;
+        if (Read(r, &type, 4) && type == 1 && Read(r + 0x10, &subtype, 4) && subtype == 0 &&
+            Read(r + 0x18, &flags, 4) && (flags & 8)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The first return addresses on the stack (at a function's first instruction, [rsp] is its
+// caller), as module offsets. Values that only look like code addresses can be among them.
+void Callers(uintptr_t rsp, unsigned long long out[5]) {
+    int n = 0;
+    for (uintptr_t off = 0; off < 0x800 && n < 5; off += 8) {
+        uintptr_t v = 0;
+        if (Read(rsp + off, &v, 8) && v > g_base + 0x1000 && v < g_base + 0x10FC000) {
+            out[n++] = static_cast<unsigned long long>(v - g_base);
+        }
+    }
+    for (; n < 5; ++n) {
+        out[n] = 0;
+    }
+}
+
+// A plan's rows (0xE8 each from +0x18, count at +0x1D18), marking the rows on `defenderComp`.
+void TraceRows(uintptr_t plan, uintptr_t defenderComp, std::atomic<int>& counter = g_traceLines,
+               int most = kMostTraceLines) {
+    int32_t count = -1;
+    if (!plan || !Read(plan + 0x1D18, &count, 4) || count <= 0 || count > 32) {
+        return;
+    }
+    for (int32_t i = 0; i < count && i < 12; ++i) {
+        const uintptr_t r = plan + 0x18 + static_cast<uintptr_t>(i) * 0xE8;
+        int32_t type = -1, subtype = -1, id = 0;
+        uint32_t flags = 0;
+        uintptr_t object = 0, attacker = 0;
+        Read(r, &type, 4);
+        Read(r + 8, &object, 8);
+        Read(r + 0x10, &subtype, 4);
+        Read(r + 0x18, &flags, 4);
+        Read(r + 0x30, &id, 4);
+        Read(r + 0x70, &attacker, 8);
+        if (!TraceLine(counter, most)) {
+            return;
+        }
+        Log("pairtrace:   row %d: type %d on %llX%s, subtype %d, flags %X, id %d, attacker %llX", i, type,
+            static_cast<unsigned long long>(object), object == defenderComp ? " (THE DEFENDER)" : "",
+            subtype, flags, id, static_cast<unsigned long long>(attacker));
+    }
+}
+
+void OnCommit(safetyhook::Context& ctx) {
     uintptr_t owner = 0;
+    if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8)) {
+        return;
+    }
+    int32_t count = -1;
+    Read(ctx.rdx + 0x1D18, &count, 4);
+    // Bout 70: plans that only end pairs (type 1, subtype 3) came in dozens at spawn; only
+    // plans that start a pair are traced, Jin's (an enemy's attack he blocks) included.
+    if (count <= 0 || !StartsPair(ctx.rdx) || !TraceLine()) {
+        return;
+    }
+    unsigned long long from[5];
+    Callers(ctx.rsp, from);
+    Log("pairtrace: CommitPlan on %s %llX's comp, plan %llX (%d rows), from +%llX +%llX +%llX +%llX +%llX",
+        WhoIs(owner), static_cast<unsigned long long>(owner), static_cast<unsigned long long>(ctx.rdx),
+        count, from[0], from[1], from[2], from[3], from[4]);
+    TraceRows(ctx.rdx, ctx.rcx);
+}
+
+// SetMoveState of a non-Jin mover: state 0 (params +0x980 outcome, +0x988 the target's plan)
+// and state 2 (when the target's plan is committed).
+void TraceMove(safetyhook::Context& ctx, uintptr_t owner, int state) {
+    if (!g_traceOn.load(std::memory_order_relaxed) || VtableOf(owner) == kHeroVtable ||
+        (state != 0 && state != 2) || !ctx.r8) {
+        return;
+    }
+    uintptr_t outcome = 0, plan = 0, spec = 0, target = 0;
+    int32_t result = -99, rows = -1, kind = -1;
+    Read(ctx.r8 + 0x980, &outcome, 8);
+    Read(ctx.r8 + 0x988, &plan, 8);
+    Read(outcome + 0x28, &result, 4);
+    Read(plan + 0x1D18, &rows, 4);
+    Read(ctx.r8, &spec, 8);
+    if (state == 2) {
+        Read(ctx.rcx + 0x510, &spec, 8);
+    }
+    Read(spec + 0x30, &kind, 4);
+    if (kind == 0 || kind == 1 || kind == 7) {
+        Read(spec + 0x38, &target, 8);
+    }
+    // Moves at Jin are many; those at other people (infighting) are what we trace.
+    // Bout 70: an enemy's move at JIN is the same structure (Jin's block is that move's row).
+    if ((state == 0 && rows <= 0) || !TraceLine(g_traceMoves, kMostTraceMoves)) {
+        return;
+    }
+    unsigned long long from[5];
+    Callers(ctx.rsp, from);
+    Log("pairtrace: %s %llX move state %d at %s %llX: params %llX, outcome %d, target's plan %llX (%d rows), "
+        "from +%llX +%llX +%llX +%llX +%llX",
+        WhoIs(owner), static_cast<unsigned long long>(owner), state, WhoIs(target),
+        static_cast<unsigned long long>(target), static_cast<unsigned long long>(ctx.r8), result,
+        static_cast<unsigned long long>(plan), rows, from[0], from[1], from[2], from[3], from[4]);
+    if (state == 0) {
+        uintptr_t targetComp = 0;
+        Read(target + 0x9C8, &targetComp, 8);
+        TraceRows(plan, targetComp, g_traceMoves, kMostTraceMoves);
+    }
+}
+
+// SetPairState(comp, 0, info) of a pair whose attacker is not Jin.
+void TracePair(safetyhook::Context& ctx) {
+    uintptr_t info[15] = {};
+    if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.r8, info, sizeof(info)) ||
+        VtableOf(info[0]) == kHeroVtable || !info[0] || !TraceLine(g_tracePairs, kMostTracePairs)) {
+        return;
+    }
+    uintptr_t defender = 0, attackerComp = 0, weapon = 0, outcome = 0, plan1 = 0, plan2 = 0;
+    int32_t state = -99, result = -99;
+    Read(ctx.rcx + 0x28, &defender, 8);
+    Read(info[0] + 0x9C8, &attackerComp, 8);
+    Read(attackerComp + 0x500, &state, 4);
+    Read(attackerComp + 0x570, &weapon, 8);
+    Read(weapon + 0x678, &outcome, 8);
+    Read(outcome + 0x28, &result, 4);
+    Read(attackerComp + 0x1CC0, &plan1, 8);
+    Read(ctx.rcx + 0x1CB8, &plan2, 8);
+    unsigned long long from[5];
+    Callers(ctx.rsp, from);
+    Log("pairtrace: PAIR %s %llX meets %s %llX: attacker's move state %d, his weapon %llX outcome %d, "
+        "attacker comp +0x1CC0 plan %llX, defender comp +0x1CB8 plan %llX, from +%llX +%llX +%llX +%llX +%llX",
+        WhoIs(defender), static_cast<unsigned long long>(defender), WhoIs(info[0]),
+        static_cast<unsigned long long>(info[0]), state, static_cast<unsigned long long>(weapon), result,
+        static_cast<unsigned long long>(plan1), static_cast<unsigned long long>(plan2), from[0], from[1],
+        from[2], from[3], from[4]);
+    if (TraceLine(g_tracePairs, kMostTracePairs)) {
+        Log("pairtrace:   info %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX",
+            static_cast<unsigned long long>(info[0]), static_cast<unsigned long long>(info[1]),
+            static_cast<unsigned long long>(info[2]), static_cast<unsigned long long>(info[3]),
+            static_cast<unsigned long long>(info[4]), static_cast<unsigned long long>(info[5]),
+            static_cast<unsigned long long>(info[6]), static_cast<unsigned long long>(info[7]),
+            static_cast<unsigned long long>(info[8]), static_cast<unsigned long long>(info[9]),
+            static_cast<unsigned long long>(info[10]), static_cast<unsigned long long>(info[11]),
+            static_cast<unsigned long long>(info[12]), static_cast<unsigned long long>(info[13]),
+            static_cast<unsigned long long>(info[14]));
+    }
+    TraceRows(plan2 ? plan2 : plan1, ctx.rcx, g_tracePairs, kMostTracePairs);
+}
+
+// PersonOf(spec) (+0x884B20, old +0x8846B0), or 0.
+uintptr_t PersonOfSpec(uintptr_t spec) {
+    using Fn = uintptr_t (*)(uintptr_t);
+    __try {
+        return reinterpret_cast<Fn>(g_base + 0x884B20)(spec);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool ClearPair(uintptr_t comp) {
+    __try {
+        *reinterpret_cast<volatile uintptr_t*>(comp + 0xEA8) = 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Bout 90 crashed at +0xB205B8 (reading 0x9C8): an enemy's plan reset Jin's move
+// (SetMoveState(comp, -1) from +0x87B3DE, in CommitPlan) while his comp was still marked paired
+// (+0xEA8) and his target spec (+0x510, the one a fake attack lends him) had no person: the
+// pair branch reads [PersonOf(spec)+0x9C8] (+0xB1FC10 .. +0xB205B8). With no person there is
+// nobody to unpair, so the stale mark is cleared first and the game skips that branch.
+void GuardPairReset(uintptr_t comp, int state) {
+    uintptr_t pair = 0, spec = 0;
+    if (state != -1 || !Read(comp + 0xEA8, &pair, 8) || !pair || !Read(comp + 0x510, &spec, 8)) {
+        return;
+    }
+    if (spec && PersonOfSpec(spec)) {
+        return;
+    }
+    if (ClearPair(comp)) {
+        static int logged = 0;
+        if (logged++ < 20) {
+            Log("guard: a move reset on %llX with a pair but no target person: the pair mark "
+                "cleared (it would crash, +0xB205B8)",
+                static_cast<unsigned long long>(comp));
+        }
+    }
+}
+
+void OnMoveState(safetyhook::Context& ctx) {
+    GuardPairReset(ctx.rcx, static_cast<int>(ctx.rdx));
+    uintptr_t owner = 0;
+    if (g_traceOn.load(std::memory_order_relaxed) && Read(ctx.rcx + 0x28, &owner, 8)) {
+        TraceMove(ctx, owner, static_cast<int>(ctx.rdx));
+    }
     if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8)) {
         return;
     }
@@ -791,6 +1015,7 @@ void OnMoveState(safetyhook::Context& ctx) {
 void OnPairState(safetyhook::Context& ctx) {
     if (static_cast<int>(ctx.rdx) == 0) {
         realhit::OnPairStart(ctx.rcx, ctx.r8);
+        TracePair(ctx);
     }
     uintptr_t owner = 0;
     if (!g_stateOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8) ||
@@ -986,6 +1211,12 @@ void Install(uintptr_t base) {
             }
         }
         Log("incoming: %d of 7 probes ready (melee_tags.txt turns them on)", ready);
+        if (std::memcmp(reinterpret_cast<const void*>(base + kCommit.offset), kCommit.bytes,
+                        sizeof(kCommit.bytes)) == 0) {
+            g_commitHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCommit.offset), &OnCommit);
+        }
+        Log("pairtrace: %s (pair_trace.txt turns it on)",
+            g_commitHook && g_pairHook && g_moveHook ? "ready" : "NOT ready");
     }
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
@@ -1007,6 +1238,7 @@ void Remove() {
     g_reactHook = {};
     g_moveHook = {};
     g_pairHook = {};
+    g_commitHook = {};
     g_ringHook = {};
     g_abilityHook = {};
     g_hook = {};
@@ -1088,7 +1320,7 @@ void Sample(uintptr_t jin) {
         static int lastAttack = -2;
         const int attack = Attacking(foe);
         // His holder's active weapon and its move, and the pair move he is in (the game's
-        // melee hit +0x870CE0 reads these; a block may be one of them), as they change.
+        // melee hit +0x871150 reads these; a block may be one of them), as they change.
         static uintptr_t moveFoe = 0;
         static uint64_t lastMove = ~0ULL;
         uintptr_t holder = 0, active = 0, move = 0, with = 0;
@@ -1157,6 +1389,16 @@ void Sample(uintptr_t jin) {
 void SetStateLog(bool on) {
     if (g_stateOn.exchange(on) != on) {
         Log("meleetag: the tags of the game's melee hits are logged: %s", on ? "ON" : "off");
+    }
+}
+
+void SetPairTrace(bool on) {
+    if (g_traceOn.exchange(on) != on) {
+        g_traceLines.store(0);
+        g_traceMoves.store(0);
+        g_tracePairs.store(0);
+        Log("pairtrace: pair_trace.txt: trace pairs, plans and moves of other attackers: %s",
+            on ? "ON" : "off");
     }
 }
 

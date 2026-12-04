@@ -6,6 +6,106 @@ has releases.
 
 ## [Unreleased]
 
+### The smoke bomb where it is thrown (after bout 103)
+
+- **The smoke at Jin's feet was the game's own throw.** The game puts a bomb's smoke where
+  the bomb sets off (RE-NOTES "Where a bomb sets off"), so the smoke bomb turned along the
+  hand already takes its smoke with it. The smoke at Jin came from nine more smoke bombs
+  the game dropped at his feet: each right grip that took nothing reached the game as RB,
+  and the mod had left the smoke bomb as the game's quick-fire choice. Now
+  `torso_gadgets.txt` puts the player's own choice back after each throw (300 ms after its
+  launch is found, or 2.5 s after its RB), unless it was changed on the wheel meanwhile.
+- **Where each thrown bomb sets off is logged**: where it should first come down on its line,
+  its trigger settings (on impact, when stuck or stopped, on damage, a fuse), then where it
+  was when it set off. Not yet tried in the headset.
+- `torso_gadgets_selftest` 219 checks (was 191). TORSO-GADGETS "After bout 103".
+### The arrow locks in between the fingers
+
+- **The nocked arrow locks onto its line** (the owner after bout 103: "lock it in and pull it
+  through motion controls ... Tip of the arrow should sit between top 2 fingers on the
+  opposite hand. Arrow straight with some pivot. Aim from arrow head so pivot counts as
+  well"). At the nock the arrow leaves the game's grip in the right hand and swings in 0.25
+  s, eased, onto a straight line from the right index knuckle (the nock) through the rest
+  between the left index and middle fingers, halfway along their first bones. It may pivot
+  there at most 12 degrees off the bow's own line, the last quarter eased; further out it
+  stays at the limit and the nock is shown where the hand is along that line.
+- **The draw plays as far as the hand pulls**: the string's middle eases onto the nock and
+  follows it, and the bow's own skeleton goes from its pose at rest to its pose at the
+  game's full draw as far as the string is pulled (the game's draw itself is only RT, held
+  past 28 cm as before). After a shot the string goes back in 40 ms, after a let-down in
+  150 ms.
+- **The aim is the arrow's line**, so the draw hand counts as well as the bow hand, and the
+  arrow is launched from the rest along it.
+- Which way the arrow (joint 637) and the bow's line (joint 639) point in their joints is
+  learned from the game's own pose during the first draw of a session (the arrow lies from
+  the right hand to the bow then); until then the arrow is not laid and the pivot is free.
+- `vr_bow.txt`'s 7th number 3 is all this, and the new default (2 is the old knuckles'
+  line); `bow_grips.txt`'s 9th number is the pivot in degrees (0 keeps the arrow on the
+  bow's line, 90 lets it go anywhere). Not yet tried in the headset.
+- `arrow_nock_selftest` (new, 115 checks): the rest, the pivot, the aim, the arrow laid, the
+  lock-in, the draw's range with no jump at the nock or the loose, the learned axes and the
+  bow's bend. `vr_bow_selftest` 94, `bow_grips_selftest` 113.
+
+### Archers one after another
+
+- **An arrow wave's archers loosed a volley** (bout 90: "they attack at the same time"):
+  the wave's update tells every archer who has not shot to shoot in the same update, with
+  no cap and no gap (the melee wave has both). `more_attackers.txt`'s ninth number (default
+  0.75 s, 0 is the game's volley, up to 5) puts the mod's function in the arrow wave's "not
+  before" slot (vtable `+0x12A78D0` `+0x60`, the game's is `+0x999890`): an archer is told
+  only when no other told archer is still to begin drawing, that many seconds after the
+  last one was told or began, and, while others draw, not in the wave's last 2 s (its end
+  would drop his draw). Checked byte for byte before it is written; the game's pointer is
+  put back when the number is 0 or the file goes. Not yet tried in the headset.
+- `more_attackers_selftest` 155 checks (was 118). RE-NOTES "Archers one after another".
+
+### Several melee enemies attack at once
+
+- **The game let one melee attacker swing at a time**, on every difficulty: the melee
+  wave's update tells a role-0 enemy to attack only while fewer than its record's "at once"
+  (1 in all 24 records) are attacking. `more_attackers.txt`'s seventh number sets it
+  (default 3, 1 to 8; 1 is the game's), and two more close in. The eighth (default 1, up to
+  4) shortens each enemy's own wait between attacks and the wave's gap.
+- **Archers with melee (third number) is now off by default**: the mixed wave is an arrow
+  wave, and an arrow wave tells every non-archer to wait, so its melee attackers never
+  attacked (bouts 79 and 81).
+- `wave_trace.txt` shows what the wave tells each member (`i3` attack, `i4` attacking) and a
+  melee wave's attackers at once. RE-NOTES "Attackers at once".
+
+### Dependencies checked before Play
+
+- **No Visual C++ runtime needed**: `tsushimavr.asi` (with ViGEmClient and the OpenXR loader)
+  links the static C runtime, as the launcher did. On a PC without it the mod failed to load
+  with no message. The ASI grows from 2.2 to 2.6 MB.
+- **The launcher checks what VR needs**: ViGEmBus installed and running, and an OpenXR
+  runtime whose `.json` and `.dll` are there (both block Play in VR, with "fix it first" or
+  "play anyway"); the game version, the ASI loader, a writable game folder and other D3D
+  hooks warn. The System tab lists them, with **Get ViGEmBus...** (opens its official
+  release page; no driver is installed by the launcher) and **Set up OpenXR...**.
+- The mod's log says plainly when ViGEmBus is missing, too old or cannot be opened.
+
+### NVIDIA crash at launch (first alpha report)
+
+- **OpenXR and the mod's draws get a DIRECT queue.** The mod took the first queue the game
+  made, of any type, and gave it to OpenXR and its own DIRECT command lists. On AMD that
+  queue is DIRECT; with NVIDIA Streamline (DLSS, Reflex) or async compute, a COMPUTE or COPY
+  queue can come first, which crashes or loses the device. Now the swapchain's present
+  queue (or the first DIRECT one) and that queue's own device are used; a Streamline proxy
+  queue is swapped for the native one.
+- The headset preview copy uses a 256-byte aligned row pitch; the world-space panel's PSO no
+  longer fails (`0x80070057`: its pixel shader read a register the root signature gave only
+  to the vertex shader).
+- **Crash handler**: a crash is logged with its code, module+offset, registers and stack,
+  and `tsushimavr_crash.dmp` (a small minidump) is written; a lost GPU device is logged with
+  its reason and, after a failed start, D3D12's breadcrumbs (DRED; `dred.txt` forces them).
+- **Launch progress and safe mode**: `tsushimavr_progress.txt` says how far a start got. If
+  the last one never showed the headset a frame, Play offers safe mode: the extras are set
+  aside for one start (`safe_mode.txt`), and come back when the launcher opens again.
+- **Launcher System tab**: GPU, driver (NVIDIA's own number too), VRAM, Windows, the OpenXR
+  runtime, programs that clash (RivaTuner, MSI Afterburner and other overlays; Play warns),
+  other D3D hooks in the game folder, and **Copy report** (a zip on the desktop for Discord).
+- On NVIDIA, the VR graphics settings also turn Reflex off (frame generation was already).
+
 ### After bout 32
 
 - **The horse call only at the mouth, and never with a grip held**: the hand must be within

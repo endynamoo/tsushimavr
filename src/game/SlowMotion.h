@@ -6,8 +6,8 @@
 // The game's own slow motion after a perfect parry or a perfect dodge. Pure logic, tested
 // in tests/block_selftest.cpp.
 //
-// The game's clock has a time scale: a float at +0x1489E00, the field 0xC after the clock
-// itself (+0x1489DF4). After a perfect parry (LB) or a perfect dodge (B) it is 0.1 for
+// The game's clock has a time scale: a float at +0x149EE00, the field 0xC after the clock
+// itself (+0x149EDF4). After a perfect parry (LB) or a perfect dodge (B) it is 0.1 for
 // about 1 s, then climbs back to 1 over about 0.45 s. It starts 90 to 300 ms after the
 // press. A pause reads 0 (from the recordings of 2026-12-02, in 8 of them).
 //
@@ -16,7 +16,7 @@
 // is not the game's: a block it called perfect did not slow the game, and X then missed.
 namespace tsv::slowmotion {
 
-inline constexpr uintptr_t kTimeScale = 0x1489E00;
+inline constexpr uintptr_t kTimeScale = 0x149EE00;
 inline constexpr float kSlow = 0.95f;          // below: slowed
 inline constexpr uint64_t kAfterPressMs = 400;  // from the press to the start, at most
 

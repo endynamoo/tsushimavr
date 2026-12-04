@@ -25,8 +25,9 @@
 // measured on the scabbard, so it can be at any angle. (It used to follow only where the
 // hand was, with the hand pulled onto it, and seemed to float.) The pull is how far the
 // right hand really moves from there. While any of the blade is inside, it never turns
-// from the scabbard: the player found that any pivot there clips. Once free, the rest of it slides out before it turns to the
-// hand. On its way in, it lines up outside the mouth first. (It used to turn to the hand
+// from the scabbard: the player found that any pivot there clips. Once free, the rest of it
+// slides out before it turns to the hand, on from the speed that the hand gave it (see kExit).
+// On its way in, it lines up outside the mouth first. (It used to turn to the hand
 // and back inside the scabbard, and went through its side.) In the first headset test only the part along the scabbard counted: a 96 cm pull
 // with one hand counted as 64, and nobody could reach the end.
 
@@ -59,17 +60,45 @@ inline constexpr float kAimTime = 0.12f;    // s to start turning a held scabbar
 inline constexpr float kPullBack = 15.0f;   // pulled back out this far, it can come free
 inline constexpr float kOutside = kClear + 2.0f;  // the whole blade is out
 inline constexpr float kLineUp = 0.3f;      // s to line up before it goes in
-inline constexpr float kLeave = 0.36f;      // s from free to in his hand
-inline constexpr float kSlideOut = 0.58f;   // of that, for the rest of the blade to come out
+inline constexpr float kLetGo = 0.36f;      // s for his hand to leave a handle that is let go
 inline constexpr float kDeep = 0.4f * kClear;  // at most this much out: let go to sheathe
 
+// Once it is free, the rest of the blade (36 cm after a 60% pull) comes out by itself, on
+// the scabbard's line. It used to stop dead there and then shoot out along a fixed curve in
+// 0.21 s, up to 265 cm/s whatever the hand did: a 50 cm/s pull was overtaken by 26 cm, and
+// a 400 cm/s one was slowed to nothing first (2026-12-03, "like butter"). Now it starts
+// from the speed the hand gave it and goes at least as fast as the hand still pulls, and
+// speeds up evenly only as much as it needs to leave the mouth at kExit. 270 cm/s is about
+// the old top speed, which the player knows; from a standing start that takes 0.27 s, and
+// from a usual 100 cm/s pull 0.20 s. A hand that was faster keeps its own speed.
+inline constexpr float kExit = 270.0f;      // cm/s at the mouth, at least
+// The fastest that a hand is taken to slide it. In 39 logged sessions no pull was faster than
+// 280 cm/s over a tenth of a second, and one image of the hands (72 a second) moved it 7 cm
+// at most. More than this in one image is a jump, such as the 11 to 29 cm when the game drew
+// it (2026-12-03): that part is caught up over a few images, as it was before, and is not
+// carried on once it is free.
+inline constexpr float kQuickest = 500.0f;  // cm/s
+inline constexpr float kHandRate = 72.0f;   // the fewest images of the hands a second
+// Out of the mouth it keeps going along the line, slowing, while it turns to the hand: it
+// used to stop there for an image or two first. At 270 cm/s this carries it 8 cm further,
+// mostly while the turn has hardly begun. Longer would take his hand further from the
+// player's, and it already leads a hand that has stopped by the rest of the blade.
+inline constexpr float kCoast = 0.03f;      // s
+// From the scabbard's line into his hand, eased at both ends. It was 0.15 s, which turned
+// the blade through its usual 75 to 125 degrees (the logs to 2026-12-03, median 100) at up
+// to 1,240 degrees a second. A little longer softens that, without keeping it from the hand.
+inline constexpr float kTurn = 0.16f;       // s
+// How quickly the blade's own speed is measured while the hand slides it: over a few
+// images, as the hands come 72 to 90 times a second and the game runs at up to 120.
+inline constexpr float kRateTime = 0.03f;   // s
+
 // The game puts a drawn sword away by itself when it was not used for 15 s (measured: it
-// starts 15.33 s after a draw, and takes 1.75 s). The check at +0x8E7630 is given a pair of
+// starts 15.33 s after a draw, and takes 1.75 s). The check at +0x8E7AA0 is given a pair of
 // times, the clock, and that limit in xmm2. This place is after the limit is loaded and
 // before the call, so only this check changes. The limit that other code may share (at
-// +0x1122150) is not written. A write watch on a real put-away led here. The checks
+// +0x11340F0) is not written. A write watch on a real put-away led here. The checks
 // before this one can still put it away at once, and are left alone.
-inline constexpr uintptr_t kTimerOffset = 0x900F4F;  // mov edx, ebx; call +0x8E7630
+inline constexpr uintptr_t kTimerOffset = 0x9013BF;  // mov edx, ebx; call +0x8E7AA0
 inline constexpr uint8_t kTimerBytes[7] = {0x8B, 0xD3, 0xE8, 0xDA, 0x66, 0xFE, 0xFF};
 inline constexpr float kTimer = 15.0f;          // s
 inline constexpr float kNoTimer = 86400.0f;     // a day. The check works in 1/1440 s
@@ -378,6 +407,10 @@ public:
         bool canPickScabbard = false;  // the left hand can take the dropped scabbard
         bool giveBack = false;   // fast travel
         bool busy = false;       // the bow is being used: do not ask for the sword
+        // The game has Jin's body (a finisher, a counter's dash strike, a pair): its animation
+        // swings the blade, and that is never the player putting it away (bout 108: the dash
+        // strike swept the blade past the mouth with the grip held, and it was sheathed).
+        bool gameMove = false;
         float curve = kCurve;    // the blade's radius, see ValidCurve
         float level = kLevel;    // where that is level
         bool turned = false;     // the scabbard joint is turned half way (TurnHalf)
@@ -385,10 +418,17 @@ public:
         float leftToHilt = 1.0e9f;  // cm from the left hand to its place on the drawn hilt
         bool leftOnHilt = false;    // it holds that: it cannot take the scabbard
         bool anchors = false;       // the left hand holds the scabbard as in the game
+        // How many times the draw button is pressed, kRetryMs apart, before the game has
+        // refused (HorseSword.h: after a dismount, or in the saddle). 1 is once.
+        int tries = 1;
+        // Start the draw as soon as the handle is taken, not after a pull: in the saddle and
+        // in the air, where the game is slower to draw (HorseSword.h).
+        bool early = false;
     };
     struct Output {
         State state = State::Unknown;
         bool inReach[2] = {};     // a grip pressed now takes hold
+        float reach[2] = {-1.0f, -1.0f};  // cm from the hand to where it takes hold, -1 none
         bool hold[2] = {};        // left: the scabbard, right: the handle
         // How much of `anchor` his right wrist uses. The left one is free: the scabbard
         // goes with it.
@@ -411,6 +451,7 @@ public:
         bool inserting = false;
         float lined = 1.0f;    // on its way in: 1 once it is in line
         bool pressDraw = false;
+        int drawTry = 0;         // which of the `tries` that press is, from 0
         bool redrawing = false;  // the game put it away by itself
         bool scabbardDropped = false;  // with the sword, if that is in it
         bool nearMouth = false;  // in his hand, with the blade pointing at the mouth
@@ -484,33 +525,57 @@ public:
         const bool slides = state_ == State::Sliding;
         PushDown();
         const float floor = thumb_ ? lift_ : 0.0f;
-        if (slides && wasSliding && pushedAgain && anchorsOn_) {  // no jump up
+        const bool again = slides && wasSliding && pushedAgain && anchorsOn_;
+        if (again) {  // no jump up
             lag_ = travel_ - std::fmax(pull, floor);
         }
-        if (slides) {
-            if (!wasSliding && !inserting_) {  // catches up with the hands smoothly
-                lag_ = -std::fmax(pull, floor);
+        // The blade goes with a hand on the handle from the moment it takes hold, also while
+        // the game is asked to draw it. It used to wait in the scabbard until the game had
+        // drawn, and then catch up: 3 to 12 cm behind as it began to slide in the logs of
+        // 2026-12-03, and 25 cm once, where the game took 190 ms to draw just after a landing.
+        const bool before = state_ == State::Stored || state_ == State::Sheathed;
+        const bool drives = hold_[1] && !inserting_ &&
+                            (slides || state_ == State::Drawing || before);
+        if (slides || state_ == State::Drawing || (before && hold_[1])) {
+            const float want = before ? Loose(pull, in.early) : std::fmax(pull, floor);
+            if (drives && !drove_) {  // from where it is: nothing jumps, and nothing waits
+                lag_ = travel_ - want;
+            } else if (drives && !again) {  // a jump is caught up, as a gap at the start is
+                const float jump = want - wantWas_;
+                const float most = kQuickest * std::fmax(in.dt, 1.0f / kHandRate);
+                if (std::fabs(jump) > most) {
+                    lag_ -= jump - std::copysign(most, jump);
+                }
             }
-            lined_ = std::fmin(1.0f, lined_ + in.dt / kLineUp);
+            wantWas_ = want;
+            if (slides) {
+                lined_ = std::fmin(1.0f, lined_ + in.dt / kLineUp);
+            }
             if (inserting_ && lined_ < 1.0f) {
                 // Lines up with its tip at the mouth, and then catches up with the hand.
                 lag_ = std::fmax(0.0f, kOutside - pull);
             } else {
+                // Only a gap or a jump is caught up: a steady pull is followed exactly.
                 lag_ *= std::exp(-in.dt / (inserting_ ? 0.09f : 0.04f));
             }
             if (hold_[1]) {
-                travel_ = std::fmax(0.0f, std::fmax(pull, floor) + lag_);
+                const float was = travel_;
+                travel_ = std::fmax(0.0f, want + lag_);
+                if (in.dt > 1.0e-4f) {  // how fast it slides, for when it comes free
+                    rate_ += ((travel_ - was) / in.dt - rate_) *
+                             (1.0f - std::exp(-in.dt / kRateTime));
+                }
             } else {
-                lag_ = 0.0f;
+                lag_ = rate_ = 0.0f;
                 travel_ = floor + (travel_ - floor) * back;
             }
         } else if (state_ == State::Held && leave_ < 1.0f) {
-            leave_ = std::fmin(1.0f, leave_ + in.dt / kLeave);
-            travel_ = leftAt_ + (std::fmax(kOutside, leftAt_) - leftAt_) *
-                                    SmoothStep(0.0f, kSlideOut, leave_);
+            Leave(in.dt);
         } else {
-            travel_ *= back;
+            travel_ = travel_ * back < 0.01f ? 0.0f : travel_ * back;
+            rate_ = 0.0f;
         }
+        drove_ = drives;
         if (slides && pushedIn_ && travel_ < 0.5f) {
             pushedIn_ = loose_ = false;  // all the way in: it needs the thumb again
         }
@@ -521,18 +586,23 @@ public:
         } else if (state_ == State::Sheathed) {
             place_ = 1.0f;
         } else if (state_ == State::Held) {  // once it is out, and gently
-            place_ = leave_ < 1.0f ? 1.0f - SmoothStep(kSlideOut, 1.0f, leave_) : 0.0f;
+            place_ = leave_ < 1.0f ? 1.0f - SmoothStep(0.0f, 1.0f, leave_) : 0.0f;
         } else {
             // The game has it in the scabbard. Its joint in the hand is put there too: the
             // game moves the sword to that joint the moment it draws it, which would show
             // it in his hand for an image. On the ground, the caller places it.
             place_ = state_ == State::Stored || state_ == State::Drawing ? 1.0f : 0.0f;
         }
-        if (hold_[1]) {
+        // Until it turns to the player's hand, his own stays on the handle, which slides on
+        // with the rest of the blade. It used to stay where the blade came free, and to let
+        // go of it over 0.36 s, while the handle went on by up to 36 cm (without anchors.txt).
+        const bool leaving = state_ == State::Held && leave_ < 1.0f;
+        if (hold_[1] || leaving) {
             ToModel(offset_, sword_, anchor_);
         }
-        weight_ = hold_[1] ? std::fmin(1.0f, weight_ + in.dt / 0.12f)
-                           : std::fmax(0.0f, weight_ - in.dt / kLeave);
+        weight_ = hold_[1]  ? std::fmin(1.0f, weight_ + in.dt / 0.12f)
+                  : leaving ? std::fmin(weight_, place_)
+                            : std::fmax(0.0f, weight_ - in.dt / kLetGo);
 
         Output out;
         out.state = state_;
@@ -566,6 +636,7 @@ public:
             out.hold[side] = hold_[side];
             // The left grip is the game's guard except at the scabbard.
             out.inReach[side] = inReach_[side] && CanTake(side);
+            out.reach[side] = CanTake(side) ? reach_[side] : -1.0f;
         }
         out.scabbardDropped = scabDropped_;
         out.inReach[0] = out.inReach[0] || (scabDropped_ && in.canPickScabbard && known_[0]);
@@ -575,8 +646,11 @@ public:
         out.nearMouth = state_ == State::Held && nearMouth_;
         out.miss = out.nearMouth ? miss_ : 0;
         out.redrawing = redrawing_ && Out();
-        out.pressDraw = (state_ == State::Drawing && in.now - since_ < kDrawMs) ||
-                        (out.redrawing && in.now - redrawn_ < kDrawMs);
+        if (state_ == State::Drawing) {
+            out.pressDraw = Pressing(in.now - since_, in.tries, &out.drawTry);
+        } else if (out.redrawing) {
+            out.pressDraw = Pressing(in.now - redrawn_, in.tries, &out.drawTry);
+        }
         return out;
     }
 
@@ -584,6 +658,26 @@ private:
     static constexpr uint64_t kDrawMs = 120;  // LB: it drew within 1/60 s
     static constexpr uint64_t kDrawWaitMs = 800;
     static constexpr uint64_t kRedrawMs = 3000;  // twice within this: the game wins
+    // From one press to the next (`tries`), each down for kRetryDownMs: the game takes a
+    // press within 1/60 s, so a shorter gap only finds the moment it will draw sooner.
+    static constexpr uint64_t kRetryMs = 150;
+    static constexpr uint64_t kRetryDownMs = 90;
+    static constexpr int kMostTries = 16;
+
+    static int Tries(int tries) { return tries < 1 ? 1 : tries > kMostTries ? kMostTries : tries; }
+    // How long the game has to draw it: after the last press, as long as after one.
+    static uint64_t WaitMs(int tries) {
+        return kDrawWaitMs + static_cast<uint64_t>(Tries(tries) - 1) * kRetryMs;
+    }
+    // Whether the button is down `elapsed` ms after the first press, and which press it is.
+    static bool Pressing(uint64_t elapsed, int tries, int* which) {
+        const uint64_t press = elapsed / kRetryMs;
+        if (press >= static_cast<uint64_t>(Tries(tries))) {
+            return false;
+        }
+        *which = static_cast<int>(press);
+        return elapsed - press * kRetryMs < (Tries(tries) > 1 ? kRetryDownMs : kDrawMs);
+    }
     static constexpr float kLostSeconds = 0.3f;
     static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static constexpr float kPi = 3.1415927f;
@@ -779,8 +873,9 @@ private:
             aimed_ = 0.0f;
         }
         // Once it has started, at once: a delay would let the left hand shake it again.
-        // After a draw, it stays until the blade has left, as on the hip.
-        const bool keeps = state_ == State::Held && leave_ < 0.6f;
+        // After a draw, it stays until the blade is in his hand, as on the hip: the blade
+        // turns from the scabbard's line, which must not swing about meanwhile.
+        const bool keeps = state_ == State::Held && leave_ < 1.0f;
         const float share = draws ? aimed_ : keeps ? 0.0f : 1.0f - std::exp(-dt / kSwivelTime);
         for (int i = 0; i < 3; ++i) {
             aim_[i] += (goal[i] - aim_[i]) * share;
@@ -812,7 +907,7 @@ private:
     }
 
     // Which way the scabbard points on the hip: toward the hand, in the same way for a draw
-    // and for putting it away. After a draw it keeps that until the blade has left.
+    // and for putting it away. After a draw it keeps that until the blade is in his hand.
     void Swivel(float dt) {
         float goal[3] = {0.0f, 0.0f, 1.0f};
         if (state_ == State::Sliding && hold_[1]) {
@@ -830,7 +925,7 @@ private:
                 goal[1] = std::sin(angle) * away[1] / side;
                 goal[2] = std::cos(angle);
             }
-        } else if (state_ == State::Held && leave_ < 0.6f) {
+        } else if (state_ == State::Held && leave_ < 1.0f) {
             std::memcpy(goal, swivel_, sizeof(goal));
         }
         const float share = 1.0f - std::exp(-dt / kSwivelTime);
@@ -1006,6 +1101,7 @@ private:
                                               at_[side][1] - target[1],
                                               at_[side][2] - target[2]);
             inReach_[side] = known_[side] && distance <= kReach[side];
+            reach_[side] = known_[side] ? distance : -1.0f;
             if (side == 0 && state_ == State::Held &&
                 (in.leftOnHilt || in.leftToHilt < distance)) {
                 inReach_[0] = false;  // the grip is for the hilt
@@ -1019,7 +1115,7 @@ private:
     bool Enters(const Input& in) {
         nearMouth_ = false;
         miss_ = 0;
-        if (scabDropped_ || !in.bladeValid || !known_[1] ||
+        if (scabDropped_ || in.gameMove || !in.bladeValid || !known_[1] ||
             !nativesword::Carry(in.blade, base_, kIdentity, blade_)) {
             return false;
         }
@@ -1034,10 +1130,21 @@ private:
         if (off > 30.0f || along > kClear + 8.0f || z[2] < kTurned - 0.15f) {
             armed_ = true;
         }
+        // Or once it has been in the hand a while (2026-12-03: drawn, then put back along the
+        // held scabbard 2 to 8 cm off, refused as "not away yet" for 7 s).
+        if (!armed_ && state_ == State::Held) {
+            if (heldAt_ == 0) {
+                heldAt_ = in.now ? in.now : 1;
+            } else if (in.now >= heldAt_ + kArmMs) {
+                armed_ = true;
+            }
+        }
         nearMouth_ = off <= 35.0f && along >= 30.0f && along <= kClear + 40.0f;
+        // Wider than before (20 cm off, 50 in): the same day's misses were 16 to 25 cm off
+        // and up to 56 cm in.
         miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
-                (off <= 20.0f ? 0 : kTooFarOff) |
-                (along >= kClear - 50.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
+                (off <= 24.0f ? 0 : kTooFarOff) |
+                (along >= kClear - 58.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
                 (z[2] >= kTurned ? 0 : kTooTurned);
         return miss_ == 0;
     }
@@ -1049,7 +1156,7 @@ private:
             // The game may refuse for a while, such as with the bow out. That must not
             // give it back, so this asks again later, but not while the bow is used. It
             // is the same in his hand without a scabbard, as it has nowhere else to go.
-            if (redrawing_ && in.now - redrawn_ >= kDrawWaitMs) {
+            if (redrawing_ && in.now - redrawn_ >= WaitMs(in.tries)) {
                 redrawing_ = false;
             } else if (!redrawing_ && !in.busy &&
                        (redrawn_ == 0 || in.now - redrawn_ >= kRedrawMs)) {
@@ -1067,7 +1174,7 @@ private:
                 }
                 redrawing_ = true;
                 redrawn_ = in.now;
-            } else if (in.now - redrawn_ >= kDrawWaitMs) {
+            } else if (in.now - redrawn_ >= WaitMs(in.tries)) {
                 redrawing_ = false;
                 state_ = State::Stored;  // the game refused
                 Let();
@@ -1077,7 +1184,7 @@ private:
             redrawing_ = false;
         }
         const bool starts =
-            thumbed || (hold_[1] && pull >= (hold_[0] ? kStartHeld : kStartAlone));
+            thumbed || (hold_[1] && (in.early || pull >= (hold_[0] ? kStartHeld : kStartAlone)));
         switch (state_) {
         case State::Stored:
             if (in.drawn == 1) {
@@ -1097,7 +1204,7 @@ private:
         case State::Drawing:
             if (in.drawn == 1) {
                 state_ = State::Sliding;
-            } else if (in.now - since_ >= kDrawWaitMs) {
+            } else if (in.now - since_ >= WaitMs(in.tries)) {
                 state_ = State::Stored;  // the game refused: take hold again to retry
                 Let();
             }
@@ -1165,11 +1272,58 @@ private:
         // From the scabbard, it has to leave it. Picked up, it is already out.
         const bool slid = state_ == State::Sliding;
         leave_ = slid ? 0.0f : 1.0f;
-        leftAt_ = travel_;
+        clear_ = !slid || travel_ >= kOutside;
+        // It goes on at the speed it had (see kExit), and the hand that is still on it is
+        // measured from where it took hold, as in the slide: on its way in, from where it
+        // would be with the sword all the way in (see PulledBack).
+        speed_ = slid ? std::fmax(0.0f, std::fmin(kQuickest, rate_)) : 0.0f;
+        std::memcpy(pullFrom_, inserting_ ? offset_ : start_, sizeof(pullFrom_));
+        handWas_ = HandOut();
         place_ = slid ? 1.0f : 0.0f;
         state_ = State::Held;
         armed_ = false;
+        heldAt_ = 0;
         Let();
+    }
+
+    // How far out the right hand is, from `pullFrom_`, measured as a pull is.
+    float HandOut() const {
+        const float pulled[3] = {right_[0] - pullFrom_[0], right_[1] - pullFrom_[1],
+                                 right_[2] - pullFrom_[2]};
+        return Outward(pulled);
+    }
+
+    // Before the draw has started, the blade comes with the hand bit by bit: a hand that only
+    // rests on the handle hardly moves it (2 cm moves it 2.5 mm one-handed, and 17 mm with
+    // the scabbard held), and from the pull that starts the draw it follows in full, at the
+    // hand's own speed, so that there is nothing left to catch up then.
+    float Loose(float pull, bool early) const {
+        const float start = early ? 0.0f : hold_[0] ? kStartHeld : kStartAlone;
+        return start > 0.0f ? pull * SmoothStep(0.0f, start, pull) : pull;
+    }
+
+    // Free from the hand's pull, the rest of the blade comes out along the scabbard's line:
+    // as fast as the hand still pulls, and at least at its own speed, which grows evenly to
+    // kExit at the mouth. Then it turns to his hand while it coasts on out of the mouth.
+    void Leave(float dt) {
+        if (!clear_) {
+            const float hand = known_[1] ? HandOut() : handWas_;
+            const float pulled = std::fmax(0.0f, hand - handWas_);
+            handWas_ = hand;
+            // Evenly faster, so as to reach kExit at the mouth from where it is now: the
+            // hand may have taken it further than its own speed would have.
+            const float rest = kOutside - travel_;
+            if (speed_ < kExit && rest > 0.0f) {
+                const float push = (kExit * kExit - speed_ * speed_) / (2.0f * rest);
+                speed_ = std::fmin(kExit, speed_ + push * dt);
+            }
+            travel_ += std::fmax(speed_ * dt, pulled);
+            clear_ = travel_ >= kOutside;
+            return;
+        }
+        speed_ *= std::exp(-dt / kCoast);
+        travel_ += speed_ * dt;
+        leave_ = std::fmin(1.0f, leave_ + dt / kTurn);
     }
 
     // Lets go of the handle. The left hand keeps the scabbard while its grip is held.
@@ -1186,6 +1340,7 @@ private:
     bool thumbWas_ = false;
     bool known_[2] = {};
     bool inReach_[2] = {};
+    float reach_[2] = {-1.0f, -1.0f};
     bool hold_[2] = {};
     bool thumb_ = false;      // the thumb has pushed the hilt up
     bool loose_ = false;      // it has been pushed up in this draw
@@ -1213,6 +1368,8 @@ private:
     float deepestAt_[3] = {};  // and where the right hand was, on the scabbard
     bool nearMouth_ = false;
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
+    uint64_t heldAt_ = 0;     // when Enters first saw it held since it was drawn (ms), or 0
+    static constexpr uint64_t kArmMs = 700;  // in the hand this long: it may go back
     int miss_ = 0;
     float lost_[2] = {};
     float at_[2][3] = {};
@@ -1227,8 +1384,14 @@ private:
     float from_ = 0.0f;       // along the scabbard: the right hand when it entered
     float entered_ = 0.0f;    // how far out the sword was then
     float depth_ = 0.0f;      // how far out the hand has it now, on its way in
-    float leave_ = 1.0f;      // 0 when it is free, 1 when it is in his hand
-    float leftAt_ = 0.0f;     // how far out it was when it was free
+    float leave_ = 1.0f;      // how far it has turned to his hand: 0 on the line, 1 there
+    bool clear_ = true;       // free, and all of the blade out of the scabbard (see Leave)
+    float speed_ = 0.0f;      // cm/s it comes out by itself once free
+    float handWas_ = 0.0f;    // how far out the right hand was, the image before
+    float pullFrom_[3] = {};  // from where that is measured
+    float rate_ = 0.0f;       // cm/s the hand slides it, measured over a few images
+    bool drove_ = false;      // a hand on the handle moved it the image before
+    float wantWas_ = 0.0f;    // and where that hand would have had it then
     float lined_ = 1.0f;      // 0 when it enters, 1 when it is in line
     float entry_[16] = {};    // the sword in his hand when it entered
     float entryHome_[16] = {};  // the same, from the holster

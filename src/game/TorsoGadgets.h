@@ -7,9 +7,13 @@
 //   near       a hand comes within reach of a place, its grip not held: a light tick
 //   take       the grip pressed there takes the thing into that hand (a firmer pulse); the
 //              grip then does not reach the game (LB, RB) until it is let go
-//   drink      the gourd held at the mouth for 0.5 s presses the game's heal (D-pad up)
-//   throw      a kunai let go while the hand moves fast (1.8 m/s) presses RB for the game's
-//              throw of its selected tool; let go slower, it is put back
+//   drink      the gourd held at the mouth: the trigger of the hand that holds it (RG/RT or
+//              LG/LT) presses the game's heal (D-pad down), once per press, and that trigger
+//              does not reach the game while it is there
+//   throw      a kunai, a sticky bomb or a smoke bomb let go while the hand moves fast
+//              (1.2 m/s) first makes it the game's selected tool (its quick-fire ammo, the
+//              tool on its wheel) and then presses RB, the game's throw; let go slower, it is
+//              put back. The thrown thing's launch is then turned along the hand (AimThrow).
 //
 // The sword comes first (a hand in its reach takes the hilt or the scabbard), then the
 // bow (while it is held, both grips are its own; the right grip at the quiver takes an
@@ -73,21 +77,108 @@ struct Place {
 
 // Starting points, to be moved in the headset with the "gadgets: reach" lines. Kept off the
 // left hip (the scabbard and the hilt, both grips), the right hip a little back (the
-// quiver), and behind the shoulders (the bow, the other quiver).
+// quiver), and behind the shoulders (the bow, the other quiver); those spots hang on the same
+// anchors (BowGrips.h's kBowSpot, kHipQuiver). On the armour's outside:
+// in bout 68 the markers at 14 cm (chest) and 16 (belt) forward were inside his body. Bout
+// 101, with meshes on them: pushed off the armour another 2 to 4 cm (the owner: "push off the
+// torso armor").
+// Bout 106 (the owner): "the gadgets on his torso should be farther right so it rarely ever
+// or never can interact with a katana grab and interrupt it": all of them on his right side,
+// away from the hilt (which lies across his belly from the left hip), the gourd still out of
+// the hip quiver's 25 cm reach (BowGrips.h).
 inline constexpr Place kPlaces[kItems] = {
-    {Item::Gourd, Anchor::Belt, {16.0f, -9.0f, 2.0f}, true, "on the belt, right of the buckle"},
-    {Item::Kunai, Anchor::Chest, {14.0f, 9.0f, -6.0f}, true,
-     "on the chest strap, left of the breastbone"},
-    {Item::Sticky, Anchor::Chest, {14.0f, -9.0f, -4.0f}, false, "in the chest pouch, right, high"},
-    {Item::Powder, Anchor::Chest, {14.0f, -9.0f, -20.0f}, false,
-     "in the chest pouch, right, low"},
-    {Item::Smoke, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
+    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
+    // presses each, within 2 cm).
+    {Item::Gourd, Anchor::Belt, {3.7f, -23.3f, -5.7f}, true, "low on his right hip"},
+    // Bout 107 (the owner): "perhaps put kunai on a forearm": on the left forearm, taken by
+    // the right hand across the body, far from the hilt at his left hip. Bout 108: "anchored on
+    // both ends and on the left side of the left forearm"; bout 109: "lay flat, anchored
+    // completely to the arms". Bout 112, where the owner's right hand pressed to take it (six
+    // presses, "kunai spot" in the log): 8.5 cm up the forearm from the wrist, 46 to 67 deg
+    // round from the back of the hand toward his body. So flat on the forearm there (kKunaiRound
+    // round, 4.5 cm from its line), rolling with it, the pair from 1 cm behind the wrist to 21,
+    // its middle 9 cm up.
+    // Bout 114: a quarter turn round the forearm from there (kKunaiRound). Bout 116-118: it
+    // sank into his armoured forearm (sleeve and bracer, thicker than the bare arm), and 5 cm
+    // higher floated (the owner: "probably wasn't that, we need additional occluders"): on the
+    // bracer's surface, 6.5 cm from its line, with occluders as thick as the armoured arm.
+    {Item::Kunai, Anchor::Wrist, {-3.0f, 3.25f, 5.63f}, true, "on the left forearm"},
+    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
+    // presses each, within 2 cm).
+    {Item::Sticky, Anchor::Chest, {19.2f, -17.1f, 6.2f}, true, "on his right chest"},
+    // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
+    // on the map, not built, until its own throw is known (gadget_probe.txt).
+    {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
+    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
+    // presses each, within 2 cm).
+    {Item::Smoke, Anchor::Chest, {-6.6f, -12.9f, 34.4f}, true, "over his right shoulder"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };
 
 inline bool Throwable(Item item) {
     return item != Item::Gourd && item != Item::None;
+}
+
+// How near a hand must be to take a thing: the gourd a little further than the rest (bout
+// 97: the right grip 14 cm from it, on the belt by the quiver's spot, took an arrow instead).
+inline constexpr float kGourdExtraCm = 5.0f;
+struct Config;
+float ItemReach(const Config& config, Item item);
+
+// Whether the right hand at the belt is nearer the gourd than the quiver (cm, -1 not known):
+// then the gourd goes first, and the quiver takes nothing (the owner, 2026-12-03: "nearest
+// wins").
+inline bool GourdFirst(float gourdCm, float quiverCm, float reach) {
+    return gourdCm >= 0.0f && gourdCm <= reach + kGourdExtraCm &&
+           (!(quiverCm >= 0.0f) || gourdCm < quiverCm);
+}
+
+// Which hand takes a thing (0 left, 1 right). The gourd either: the hand that holds it heals
+// with its own trigger (the owner, 2026-12-03: "RG/RT or LG/LT"). The darts on the left
+// forearm only the right. The rest either.
+inline bool HandTakes(Item item, int side) {
+    switch (item) {
+        case Item::Darts: return side == 1;
+        case Item::Kunai: return side == 1;  // on the left forearm
+        case Item::None: return false;
+        default: return true;
+    }
+}
+
+// The game's quick-fire ammo (the tool RB throws, on its wheel): an enum of 31 kinds whose
+// names are at .data +0x17BC980 ("Arrow", ... "ThrowingDagger" 18, "SmokeBomb" 19,
+// "StickyBomb" 20, "FireBlade" 21, ...). The wheel holds 18 to 21 (+0x1140B98) and the
+// game's own keys select them (+0x901686). -1: not a quick-fire tool. The black powder bomb
+// (FireBombHero, 17) has no ability to unlock it as quick fire (+0x180B690), so the game
+// never takes it there.
+inline constexpr int kAmmoKunai = 18;
+inline constexpr int kAmmoSmoke = 19;
+inline constexpr int kAmmoSticky = 20;
+inline constexpr int kAmmoFireBlade = 21;
+
+inline int QuickFireAmmo(Item item) {
+    switch (item) {
+        case Item::Kunai: return kAmmoKunai;
+        case Item::Smoke: return kAmmoSmoke;
+        case Item::Sticky: return kAmmoSticky;
+        default: return -1;
+    }
+}
+
+inline const char* AmmoName(int ammo) {
+    static const char* const kNames[31] = {
+        "Arrow", "FireArrow", "FireArrowNoDamage", "PoisonArrow", "SpiritArrow",
+        "OniArrowMortar", "OniArrowMortarFragment", "HwachaArrow", "MongolFlashBomb",
+        "MongolGrenade", "FlashBomb", "FireBomb", "FireBombLethalShockwave",
+        "FireBombNoDamage", "CannonProjectile", "ThrowingDaggerMongol", "ThrowingBottleMongol",
+        "FireBombHero", "ThrowingDagger", "SmokeBomb", "StickyBomb", "FireBlade",
+        "LegendsPickup", "Caltrop", "HealingGourd", "DirtThrow", "OniShieldMolotov",
+        "WeakenBurst", "ThrowingDaggerSpirit", "ThrowingDaggerHeavy", "ThrowingDaggerFire"};
+    if (ammo == -1) {
+        return "none";
+    }
+    return ammo >= 0 && ammo < 31 ? kNames[ammo] : "?";
 }
 
 // Where the anchors are, in Jin's model space.
@@ -100,7 +191,35 @@ struct Body {
     bool wristKnown = false;
     float wrist[3] = {};     // the left wrist
     float wristForward[3] = {1.0f, 0.0f, 0.0f};  // along the left hand's fingers
+    // The left elbow as posed (joint 505): with it the forearm's own line, elbow to wrist,
+    // is the wrist anchor's forward, so a thing on the forearm is held at both ends (the
+    // owner, bout 108: "anchored on both ends").
+    bool elbowKnown = false;
+    float elbow[3] = {};
+    // The back of the left hand (out of its palm): the forearm's own top, which turns with it.
+    // With it a thing on the forearm rolls with the arm, locked to it (the owner, bout 109:
+    // "lay flat, anchored completely to the arms"); without it his up is the top.
+    bool wristUpKnown = false;
+    float wristUp[3] = {0.0f, 0.0f, 1.0f};
 };
+
+// Jin standing at rest, the player upright, as the pose thread logged it in bouts 98 to 100
+// ("gadgets: places in Jin's model space", the same in each): the chest (joint 10) 6 cm
+// forward of his root and 129 up, the hips (joint 3) 7 forward and 98 up, and the eye (the
+// view's anchor) 15 forward and 169 up. The log had them 3 to 5 cm to his right, his idle
+// sway; here they are centred so that left and right mirror, and the axes are his own.
+// The game never uses it: the bow's and the quivers' spots (BowGrips.h) were moved from the
+// eye onto the anchors with it, and the selftests measure the places on it.
+inline constexpr float kRestEye[3] = {15.0f, 0.0f, 169.0f};
+
+inline Body RestBody() {
+    Body body;
+    body.chest[0] = 6.0f;
+    body.chest[2] = 129.0f;
+    body.hips[0] = 7.0f;
+    body.hips[2] = 98.0f;
+    return body;
+}
 
 inline float Length(const float v[3]) {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -111,14 +230,38 @@ inline float Distance(const float a[3], const float b[3]) {
     return Length(d);
 }
 
-// A place in Jin's model space. False if its anchor is not known.
-inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
-    const float* o = place.offset;
-    switch (place.anchor) {
-        case Anchor::Chest:
+// A press this near a gadget's place is meant for it, however fast the hand came (cm).
+inline constexpr float kSureCm = 6.0f;
+
+// How far round the left forearm the kunai lies, from the back of the hand toward his left
+// (negative: toward his body), as its place in kPlaces: +30 deg (cos 0.866 up, sin 0.5 left).
+// Bout 112's presses were at -60; bout 114 (the owner): "-pi/2 from the z axis of the center
+// of the bone", a quarter turn round the forearm's line (elbow to wrist), to +30.
+inline constexpr float kKunaiRoundCos = 0.8660254f;
+inline constexpr float kKunaiRoundSin = 0.5f;
+
+// An elbow this near the wrist, or this far, is not his forearm (its 24 cm, NativeArms.h).
+inline constexpr float kForearmLeast = 12.0f;
+inline constexpr float kForearmMost = 40.0f;
+
+// An anchor's frame in his model space: its point and its axes. A thing worn there is its
+// child: it keeps its place and turn in this frame (the owner, 2026-12-03: "a child to an
+// anchor that drives its movement").
+struct Frame {
+    float at[3] = {};
+    float forward[3] = {1.0f, 0.0f, 0.0f};
+    float left[3] = {0.0f, 1.0f, 0.0f};
+    float up[3] = {0.0f, 0.0f, 1.0f};
+};
+
+inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
+    switch (anchor) {
+        case Anchor::Chest:  // joint 10, along its own axes (it leans and twists with him)
             for (int i = 0; i < 3; ++i) {
-                out[i] = body.chest[i] + o[0] * body.forward[i] + o[1] * body.left[i] +
-                         o[2] * body.up[i];
+                out->at[i] = body.chest[i];
+                out->forward[i] = body.forward[i];
+                out->left[i] = body.left[i];
+                out->up[i] = body.up[i];
             }
             return true;
         case Anchor::Belt: {
@@ -139,20 +282,303 @@ inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
             f[1] /= size;
             const float l[3] = {-f[1], f[0], 0.0f};
             for (int i = 0; i < 3; ++i) {
-                out[i] = body.hips[i] + o[0] * f[i] + o[1] * l[i] + (i == 2 ? o[2] : 0.0f);
+                out->at[i] = body.hips[i];
+                out->forward[i] = f[i];
+                out->left[i] = l[i];
+                out->up[i] = i == 2 ? 1.0f : 0.0f;
             }
             return true;
         }
-        case Anchor::Wrist:
+        case Anchor::Wrist: {
             if (!body.wristKnown) {
                 return false;
             }
-            for (int i = 0; i < 3; ++i) {
-                out[i] = body.wrist[i] + o[0] * body.wristForward[i];
+            // Along the forearm, elbow to wrist (along the fingers without the elbow); its up
+            // the back of the hand (as near his up as can be without it).
+            float f[3] = {body.wristForward[0], body.wristForward[1], body.wristForward[2]};
+            if (body.elbowKnown) {
+                const float arm[3] = {body.wrist[0] - body.elbow[0], body.wrist[1] - body.elbow[1],
+                                      body.wrist[2] - body.elbow[2]};
+                const float al = Length(arm);
+                if (al > kForearmLeast && al < kForearmMost) {
+                    for (int i = 0; i < 3; ++i) {
+                        f[i] = arm[i];
+                    }
+                }
             }
+            const float fl = Length(f);
+            if (!(fl > 1.0e-3f)) {
+                return false;
+            }
+            float u[3] = {0.0f, 0.0f, 1.0f};
+            if (body.wristUpKnown) {
+                for (int i = 0; i < 3; ++i) {
+                    u[i] = body.wristUp[i];
+                }
+            }
+            for (int i = 0; i < 3; ++i) {
+                f[i] /= fl;
+            }
+            const float along = u[0] * f[0] + u[1] * f[1] + u[2] * f[2];
+            for (int i = 0; i < 3; ++i) {
+                u[i] -= f[i] * along;
+            }
+            const float ul = Length(u);
+            if (!(ul > 1.0e-3f)) {
+                u[0] = 1.0f;
+                u[1] = u[2] = 0.0f;
+            } else {
+                for (float& v : u) {
+                    v /= ul;
+                }
+            }
+            for (int i = 0; i < 3; ++i) {
+                out->at[i] = body.wrist[i];
+                out->forward[i] = f[i];
+                out->up[i] = u[i];
+            }
+            out->left[0] = u[1] * f[2] - u[2] * f[1];
+            out->left[1] = u[2] * f[0] - u[0] * f[2];
+            out->left[2] = u[0] * f[1] - u[1] * f[0];
             return true;
+        }
     }
     return false;
+}
+
+// A point that is a child of an anchor: `offset` cm forward, left and up in its frame, in
+// his model space. False if the anchor is not known. Everything the grips take from his body
+// is placed this way: the gadgets here, and the bow and the quivers (BowGrips.h).
+inline bool AnchorPoint(const Body& body, Anchor anchor, const float offset[3], float out[3]) {
+    Frame frame;
+    if (!AnchorFrame(body, anchor, &frame)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = frame.at[i] + offset[0] * frame.forward[i] + offset[1] * frame.left[i] +
+                 offset[2] * frame.up[i];
+    }
+    return true;
+}
+
+// A place in Jin's model space. False if its anchor is not known.
+inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
+    return AnchorPoint(body, place.anchor, place.offset, out);
+}
+
+// A worn thing's own place and turn (its +Z, X and Y; his model space), as a child of its
+// anchor: the gourd upright with its net's loop out in front, away from the armour; the kunai
+// pair flat on the chest strap, points down and a little to his right; a bomb upright.
+struct Pose {
+    float at[3] = {};
+    float x[3] = {1.0f, 0.0f, 0.0f};
+    float y[3] = {0.0f, 1.0f, 0.0f};
+    float z[3] = {0.0f, 0.0f, 1.0f};
+};
+
+inline void Cross(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+inline bool Unit(float v[3]) {
+    const float l = Length(v);
+    if (!(l > 1.0e-4f) || !std::isfinite(l)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        v[i] /= l;
+    }
+    return true;
+}
+
+inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out) {
+    float z[3], x[3], y[3];
+    for (int i = 0; i < 3; ++i) {
+        out->at[i] = place[i];
+    }
+    if (item == Item::Kunai) {
+        // Along the left forearm, points toward the elbow, flat on it kKunaiRound round: the
+        // pair's width (its X) along the forearm's surface there.
+        for (int i = 0; i < 3; ++i) {
+            z[i] = -f.forward[i];
+            x[i] = -kKunaiRoundSin * f.up[i] + kKunaiRoundCos * f.left[i];
+        }
+        if (!Unit(z)) {
+            return false;
+        }
+        const float along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+        for (int i = 0; i < 3; ++i) {
+            x[i] -= z[i] * along;
+        }
+        if (!Unit(x)) {
+            return false;
+        }
+        Cross(z, x, y);
+    } else if (item == Item::Gourd) {
+        for (int i = 0; i < 3; ++i) {
+            z[i] = f.up[i];
+            y[i] = -f.forward[i];  // its loop is to its -Y: out in front
+        }
+        Cross(y, z, x);
+    } else {
+        for (int i = 0; i < 3; ++i) {
+            z[i] = f.up[i];
+            x[i] = f.forward[i];
+        }
+        Cross(z, x, y);
+    }
+    for (int i = 0; i < 3; ++i) {
+        out->x[i] = x[i];
+        out->y[i] = y[i];
+        out->z[i] = z[i];
+    }
+    return std::isfinite(place[0]) && std::isfinite(place[1]) && std::isfinite(place[2]);
+}
+
+// A long thing is taken anywhere along it (bout 104: the hand closed on the kunai pair 13 to
+// 15 cm from its place, on the blades hanging below the handles, and took nothing): the
+// stretch of it a hand may close on, from `pose`, or false for a small thing (its place).
+inline bool GrabStretch(Item item, const Pose& pose, float from[3], float to[3]) {
+    if (item != Item::Kunai) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        from[i] = pose.at[i] - 4.0f * pose.z[i];  // the top of the handles
+        to[i] = pose.at[i] + 15.0f * pose.z[i];   // near the points
+    }
+    return true;
+}
+
+// How far `p` is from the segment `a` to `b`.
+inline float DistanceToSegment(const float p[3], const float a[3], const float b[3]) {
+    const float ab[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float ap[3] = {p[0] - a[0], p[1] - a[1], p[2] - a[2]};
+    const float len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    float t = len2 > 1.0e-6f ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2 : 0.0f;
+    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    const float d[3] = {ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t};
+    return Length(d);
+}
+
+// Where a worn thing hangs from, above its place (cm along its anchor's up): it pivots there.
+inline float HangAbove(Item item) {
+    switch (item) {
+        case Item::Gourd: return 8.0f;  // its cord at the belt
+        case Item::Kunai: return 5.0f;  // the handles' ends, in the strap
+        default: return 3.5f;           // the pouch's mouth
+    }
+}
+
+// A worn thing gives a little to a hand that comes to it (the owner: "just slightly pivot to
+// touch to a safe amount to reduce clipping"): it turns about where it hangs toward the hand,
+// at most kPivotMost, never in toward his body, and eases there and back.
+inline constexpr float kPivotReach = 14.0f;  // cm from its place: it starts to give
+inline constexpr float kPivotMost = 0.24f;   // rad (14 degrees), with the hand on it
+inline constexpr float kPivotSeconds = 0.12f;
+
+class Pivot {
+public:
+    // `hands`: the grips (model space), `valid` which; `place` the thing's place. Returns the
+    // turn now: about `axis` (unit) by the returned angle (rad), 0 for none.
+    float Update(const Frame& f, const float place[3], const float hands[2][3],
+                 const bool valid[2], float dt, float axis[3]) {
+        // The nearest free hand, and how near.
+        float want = 0.0f, toward[3] = {0.0f, 0.0f, 0.0f};
+        float best = kPivotReach;
+        for (int s = 0; s < 2; ++s) {
+            if (!valid[s]) {
+                continue;
+            }
+            const float d[3] = {hands[s][0] - place[0], hands[s][1] - place[1],
+                                hands[s][2] - place[2]};
+            const float dist = Length(d);
+            if (!(dist < best)) {
+                continue;
+            }
+            // Level, in its frame: along its up it does not swing; never in toward him.
+            float t[3];
+            const float up = d[0] * f.up[0] + d[1] * f.up[1] + d[2] * f.up[2];
+            for (int i = 0; i < 3; ++i) {
+                t[i] = d[i] - f.up[i] * up;
+            }
+            const float in = t[0] * f.forward[0] + t[1] * f.forward[1] + t[2] * f.forward[2];
+            if (in < 0.0f) {
+                for (int i = 0; i < 3; ++i) {
+                    t[i] -= f.forward[i] * in;
+                }
+            }
+            if (!Unit(t)) {
+                continue;
+            }
+            best = dist;
+            const float share = (kPivotReach - dist) / (kPivotReach - 3.0f);
+            want = kPivotMost * (share < 0.0f ? 0.0f : (share > 1.0f ? 1.0f : share));
+            for (int i = 0; i < 3; ++i) {
+                toward[i] = t[i];
+            }
+        }
+        const float ease = dt > 0.0f && dt < 0.5f ? 1.0f - std::exp(-dt / kPivotSeconds) : 1.0f;
+        angle_ += (want - angle_) * ease;
+        if (want > 0.0f) {
+            for (int i = 0; i < 3; ++i) {
+                way_[i] += (toward[i] - way_[i]) * ease;
+            }
+        }
+        // Its bottom toward the hand: about down x toward.
+        const float down[3] = {-f.up[0], -f.up[1], -f.up[2]};
+        float w[3] = {way_[0], way_[1], way_[2]};
+        if (!Unit(w)) {
+            return 0.0f;
+        }
+        Cross(down, w, axis);
+        if (!Unit(axis) || !(angle_ > 1.0e-3f)) {
+            return 0.0f;
+        }
+        return angle_;
+    }
+    float angle() const { return angle_; }
+
+private:
+    float angle_ = 0.0f;
+    float way_[3] = {1.0f, 0.0f, 0.0f};
+};
+
+// Turns `v` about `axis` (unit) by `angle` (rad).
+inline void Turn(const float v[3], const float axis[3], float angle, float out[3]) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    float k[3];
+    Cross(axis, v, k);
+    const float d = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+    for (int i = 0; i < 3; ++i) {
+        out[i] = v[i] * c + k[i] * s + axis[i] * d * (1.0f - c);
+    }
+}
+
+// The pose turned about the point it hangs from.
+inline void PivotPose(const Frame& f, Item item, const float axis[3], float angle, Pose* pose) {
+    if (!(angle > 0.0f)) {
+        return;
+    }
+    float hang[3], rel[3], turned[3];
+    for (int i = 0; i < 3; ++i) {
+        hang[i] = pose->at[i] + f.up[i] * HangAbove(item);
+        rel[i] = pose->at[i] - hang[i];
+    }
+    Turn(rel, axis, angle, turned);
+    for (int i = 0; i < 3; ++i) {
+        pose->at[i] = hang[i] + turned[i];
+    }
+    float x[3], y[3], z[3];
+    Turn(pose->x, axis, angle, x);
+    Turn(pose->y, axis, angle, y);
+    Turn(pose->z, axis, angle, z);
+    for (int i = 0; i < 3; ++i) {
+        pose->x[i] = x[i];
+        pose->y[i] = y[i];
+        pose->z[i] = z[i];
+    }
 }
 
 // What the pose thread measured, read by the input thread.
@@ -160,6 +586,51 @@ struct Reaches {
     bool known = false;
     float distance[2][kItems] = {};  // cm from each hand's grip to each place, -1 not known
     bool busy[2] = {};               // the hand is in the sword's reach: the grip is its own
+    // The sword goes first (SwordFirst): the hilt for the right hand, the scabbard for the
+    // left, when the hand is within its grab reach or nearer it than any gadget.
+    bool swordFirst[2] = {};
+    // The hand has stayed within a gadget's reach long enough to take it (Settle), not just
+    // passed by on its way to the hilt. True when not measured.
+    bool settled[2] = {true, true};
+};
+
+// Bout 71: the right hand going for the hilt took the sticky and smoke bombs on its way.
+// The sword's grab wins when the hand is within its reach (`swordReach`, cm) or nearer it
+// than the nearest gadget. `swordCm` -1: the sword cannot be taken by that hand now.
+// Bout 103: from the chest strap the hilt was always within its reach, so the kunai could
+// never be taken: now the nearest wins when the gadget is within its own reach (the owner's
+// "nearest wins"); a hand only passing by on its way to the hilt still takes nothing (Settle).
+inline bool SwordFirst(float swordCm, float swordReach, float gadgetCm, float gadgetReach) {
+    if (!(swordCm >= 0.0f)) {
+        return false;
+    }
+    if (!(gadgetCm >= 0.0f)) {
+        return true;
+    }
+    if (gadgetCm <= gadgetReach && gadgetCm < swordCm) {
+        return false;  // the gadget is in reach and nearer
+    }
+    return swordCm <= swordReach || swordCm <= gadgetCm;
+}
+
+// How long a hand has been within a gadget's reach without a break: a take needs `ms` of
+// it, so a hand passing by on its way elsewhere takes nothing.
+class Settle {
+public:
+    bool Update(bool in, uint64_t now, uint64_t ms) {
+        if (!in) {
+            since_ = 0;
+            return false;
+        }
+        if (since_ == 0) {
+            since_ = now == 0 ? 1 : now;
+        }
+        return now >= since_ && now - since_ >= ms;
+    }
+    uint64_t For(uint64_t now) const { return since_ && now >= since_ ? now - since_ : 0; }
+
+private:
+    uint64_t since_ = 0;
 };
 
 inline void Unknown(Reaches* reach) {
@@ -187,19 +658,35 @@ inline const char* HealButtonName(HealButton button) {
 
 struct Config {
     bool on = false;
-    float reach = 12.0f;        // cm from the hand's grip to a place
-    float throwSpeed = 1.8f;    // m/s the hand must move at to throw
-    float drinkSeconds = 0.5f;  // at the mouth
-    HealButton heal = HealButton::Up;
+    float reach = 12.0f;        // cm from the hand's grip to a place (15 in bout 71 took
+                                // the bombs from a hand on its way to the hilt)
+    float throwSpeed = 1.2f;    // m/s the hand must move at to throw (at 1.8 nothing was
+                                // thrown on 2026-12-02: the fastest let-go was 1.8)
+    HealButton heal = HealButton::Down;  // the game's heal (bout 96: the pad's D-pad down
+                                         // healed 70 twice; D-pad up from the gourd, nothing)
     float mouthRadius = 14.0f;  // cm from the mouth
     uint64_t pressMs = 90;      // how long RB is pressed for a throw
     uint64_t healMs = 150;      // how long the heal button is pressed
-    uint64_t healGapMs = 2000;  // at least this between two heals
+    uint64_t healGapMs = 1000;  // at least this between two heals (an RT press sooner heals
+                                // nothing), so one press is one heal
+    bool aim = true;            // the throw's launch along the hand (false: the game's aim)
+    float keepDegrees = 12.0f;  // the game's own line is kept when the hand's is this close
+    uint64_t selectMs = 150;    // RB waits at most this for the game to take the tool
+    float leastSpeed = 1400.0f; // cm/s a thrown tool leaves at, at least (the game's own, or
+                                // its throw's, when that is more)
+    uint64_t settleMs = 120;    // ms a hand stays within reach before its grip takes one
 };
 
-// torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <drink s> <heal 0 up
-// / 1 down / 2 left / 3 right> <mouth cm>", all optional. Out-of-range numbers keep the
-// default.
+inline float ItemReach(const Config& config, Item item) {
+    return item == Item::Gourd ? config.reach + kGourdExtraCm : config.reach;
+}
+
+// torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <unused> <heal 0 up
+// / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
+// degrees> <least throw m/s> <settle ms>", all optional. Out-of-range numbers keep the
+// default. The 3rd number was the drink's seconds at the mouth (the heal by holding the
+// gourd there, replaced by RT on 2026-12-03): it is read and ignored, so the numbers after
+// it keep their places.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
     config.on = exists;
@@ -209,14 +696,23 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     if (count > 1 && numbers[1] >= 0.5f && numbers[1] <= 8.0f) {
         config.throwSpeed = numbers[1];
     }
-    if (count > 2 && numbers[2] >= 0.0f && numbers[2] <= 3.0f) {
-        config.drinkSeconds = numbers[2];
-    }
     if (count > 3 && numbers[3] >= 0.0f && numbers[3] <= 3.0f) {
         config.heal = static_cast<HealButton>(static_cast<int>(numbers[3]));
     }
     if (count > 4 && numbers[4] >= 5.0f && numbers[4] <= 40.0f) {
         config.mouthRadius = numbers[4];
+    }
+    if (count > 5 && (numbers[5] == 0.0f || numbers[5] == 1.0f)) {
+        config.aim = numbers[5] == 1.0f;
+    }
+    if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 45.0f) {
+        config.keepDegrees = numbers[6];
+    }
+    if (count > 7 && numbers[7] >= 3.0f && numbers[7] <= 40.0f) {
+        config.leastSpeed = numbers[7] * 100.0f;
+    }
+    if (count > 8 && numbers[8] >= 0.0f && numbers[8] <= 600.0f) {
+        config.settleMs = static_cast<uint64_t>(numbers[8]);
     }
     return config;
 }
@@ -246,6 +742,18 @@ inline void MouthPoint(const float head[3], const float q[4], float out[3]) {
     }
 }
 
+// The gourd stays at the mouth until this much past the mouth's radius (cm), so a hand
+// held at its edge does not come and go.
+inline constexpr float kMouthLeave = 3.0f;
+
+// The player's RT (0 to 1) for the heal: a press from kRtPress, let go below kRtLetGo, so a
+// trigger wavering at one point is one press. RT that was held back from the game at the
+// mouth stays held back until it is below kRtFree (fully let go), so taking the gourd away
+// with the trigger still down sends the game no press.
+inline constexpr float kRtPress = 0.6f;
+inline constexpr float kRtLetGo = 0.3f;
+inline constexpr float kRtFree = 0.05f;
+
 // How a throw's line lies against where the head looks: degrees to the right of it
 // (level), and up.
 inline void ThrowAngles(const float dir[3], const float viewForward[3], float* right,
@@ -266,7 +774,8 @@ class Motion {
 public:
     static constexpr int kSamples = 24;
     static constexpr uint64_t kSpan = 40;    // ms over which a speed is measured
-    static constexpr uint64_t kWindow = 120; // ms in which the fastest counts
+    static constexpr uint64_t kWindow = 200; // ms in which the fastest counts (the let-go
+                                             // often comes well after the fastest part)
 
     void Reset() { count_ = 0; }
 
@@ -326,6 +835,216 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------
+// The aim: the launch of the thrown thing, in game space (cm/s, Z up).
+
+enum class Aim {
+    Hand,      // turned along the hand, at the throw's speed (ThrowSpeed)
+    Kept,      // the hand's line is within `keepDegrees` of the game's (its target): kept
+    Unusable,  // no game speed, or no hand line: left alone
+};
+
+inline const char* AimName(Aim aim) {
+    switch (aim) {
+        case Aim::Hand: return "turned along the hand";
+        case Aim::Kept: return "the game's kept (the hand's line is close to it)";
+        case Aim::Unusable: return "left alone (no usable line)";
+    }
+    return "?";
+}
+
+// The degrees between two lines (0 if either is nothing).
+inline float DegreesBetween(const float a[3], const float b[3]) {
+    const float la = Length(a), lb = Length(b);
+    if (!(la > 1e-6f) || !(lb > 1e-6f)) {
+        return 0.0f;
+    }
+    float c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb);
+    c = c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c);
+    return std::acos(c) * 57.2957795f;
+}
+
+// `game` is the launch velocity the game chose, `hand` the hand's line (game space, any
+// length). `out` is what to launch with: the game's speed along the hand, or the game's own.
+// The speed (cm/s) a thrown tool leaves at: the game's own launch, its throw's speed (the
+// ammo's +0x780) or `least`, whichever is most. Bout 68: the sticky bomb went off at the
+// game's 980 cm/s untargeted and was seen to float.
+inline float ThrowSpeed(float game, float throwSpeed, float least) {
+    float speed = std::isfinite(least) && least > 0.0f ? least : 1400.0f;
+    if (std::isfinite(game) && game > speed && game < 1.0e5f) {
+        speed = game;
+    }
+    if (std::isfinite(throwSpeed) && throwSpeed > speed && throwSpeed < 1.0e5f) {
+        speed = throwSpeed;
+    }
+    return speed;
+}
+
+// The launch velocity of a thrown tool: along the hand's line at `speed`, or along the
+// game's own (its target) when the hand's is within `keepDegrees` of it. Without a line from
+// the game (none, or straight down: untargeted), the hand's. Nothing usable: the game's.
+inline Aim AimThrow(const float game[3], const float hand[3], float keepDegrees, float speed,
+                    float out[3], float* apart = nullptr) {
+    for (int i = 0; i < 3; ++i) {
+        out[i] = game[i];
+    }
+    const float gameSpeed = Length(game);
+    const float size = Length(hand);
+    if (apart) {
+        *apart = DegreesBetween(game, hand);
+    }
+    if (!(size > 1e-6f) || !std::isfinite(size) || !(speed > 1.0f) || !(speed < 1.0e5f)) {
+        return Aim::Unusable;
+    }
+    const bool gameLine = gameSpeed > 1.0f && gameSpeed < 1.0e6f;
+    if (gameLine && DegreesBetween(game, hand) <= keepDegrees) {
+        for (int i = 0; i < 3; ++i) {
+            out[i] = game[i] / gameSpeed * speed;
+        }
+        return Aim::Kept;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = hand[i] / size * speed;
+    }
+    return Aim::Hand;
+}
+
+// A line of the player's room (OpenXR stage: +X right, +Y up, -Z forward) in the game's
+// world, `turn` radians about +Z (the stage's heading there, as the arms use it).
+inline void RoomToGame(const float room[3], float turn, float out[3]) {
+    const float x = -room[2], y = -room[0], z = room[1];
+    const float c = std::cos(turn), s = std::sin(turn);
+    out[0] = c * x - s * y;
+    out[1] = s * x + c * y;
+    out[2] = z;
+}
+
+// Where a thrown thing first comes down to the height `groundZ` (game space, cm, Z up): from
+// `start` (cm) at `velocity` (cm/s), pulled down by `gravityZ` (cm/s per second, below 0),
+// with no drag and no bounce. A bomb that sets off at its first touch sets off there, and
+// the game puts its trigger effect (the smoke bomb's smoke) where the bomb is when it sets
+// off (RE-NOTES.md "Where a bomb sets off"). False when it does not come down to that height
+// within `most` seconds: no pull down, thrown from below it and never reaching it, or not
+// finite. `seconds` (may be null) is when.
+inline bool LandingPoint(const float start[3], const float velocity[3], float gravityZ,
+                         float groundZ, float most, float out[3], float* seconds = nullptr) {
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(start[i]) || !std::isfinite(velocity[i])) {
+            return false;
+        }
+    }
+    if (!std::isfinite(gravityZ) || !(gravityZ < -1.0f) || !std::isfinite(groundZ) ||
+        !(most > 0.0f)) {
+        return false;
+    }
+    // z(t) = start.z + vz t + g t^2 / 2 = groundZ: the later root is the way down.
+    const double g = gravityZ;
+    const double vz = velocity[2];
+    const double above = static_cast<double>(start[2]) - groundZ;
+    const double disc = vz * vz - 2.0 * g * above;
+    if (disc < 0.0) {
+        return false;
+    }
+    const double t = (-vz - std::sqrt(disc)) / g;
+    if (!(t >= 0.0) || t > most) {
+        return false;
+    }
+    out[0] = static_cast<float>(start[0] + velocity[0] * t);
+    out[1] = static_cast<float>(start[1] + velocity[1] * t);
+    out[2] = groundZ;
+    if (seconds) {
+        *seconds = static_cast<float>(t);
+    }
+    return true;
+}
+
+// The game's saved quick-fire choice around the mod's throws. A throw writes the thrown
+// tool there before RB (the game throws what it holds), and it stayed after the throw. The
+// right grip that takes nothing is plain RB for the game, so each such press threw that
+// tool again: in bout 103 the smoke bomb, left as the choice, fell at Jin's feet nine times
+// in 30 s, straight down where the game drops it, and that was the smoke seen at Jin. Now
+// the player's own choice (as it was before the mod's first write) is put back once the
+// throw's launch has been found and has had `kAfterLaunchMs` to finish, or `kAfterMs` after
+// the last write when no launch is found. If the choice has changed in the meantime (the
+// player picked another tool on the game's wheel), it is left as it is. Pure logic:
+// PlayGadgets reads and writes the game.
+class ChoiceKeeper {
+public:
+    static constexpr uint64_t kAfterLaunchMs = 300;
+    static constexpr uint64_t kAfterMs = 2500;
+
+    enum class Step {
+        None,     // nothing to do now
+        PutBack,  // write `putBack` as the game's choice
+        Theirs,   // the choice changed since the mod's write: left alone, nothing to put back
+    };
+
+    // The mod is about to write `want` (0 to 30) over the game's choice `was` (-2 not known).
+    // The first write after a put back (or ever) remembers the player's own.
+    void Asked(int was, int want, uint64_t now) {
+        if (want < 0 || want > 30) {
+            return;
+        }
+        if (!active_) {
+            own_ = was;
+            active_ = was >= 0 && was <= 30;  // nothing to put back when it is not known
+        }
+        mine_ = want;
+        since_ = now;
+        launchedAt_ = 0;
+    }
+
+    // RB went down for the throw (a write came first): the wait starts again.
+    void Pressed(uint64_t now) {
+        since_ = now;
+        launchedAt_ = 0;
+    }
+
+    // The launch of the throw last pressed for was found (in the game's launch hook).
+    void Launched(uint64_t now) {
+        if (active_ && launchedAt_ == 0) {
+            launchedAt_ = now;
+        }
+    }
+
+    // Each update. `busy`: a throw is queued, waits for its tool, or RB is down. `choice`: the
+    // game's choice now (-2 not known).
+    Step Update(bool busy, int choice, uint64_t now, int* putBack) {
+        *putBack = -1;
+        if (!active_ || busy) {
+            return Step::None;
+        }
+        if (choice == -2) {
+            return Step::None;  // not readable now (a loading screen): try again later
+        }
+        const bool launched = launchedAt_ != 0 && now >= launchedAt_ + kAfterLaunchMs;
+        const bool late = now >= since_ + kAfterMs;
+        if (!launched && !late) {
+            return Step::None;
+        }
+        active_ = false;
+        if (choice != mine_) {
+            return Step::Theirs;
+        }
+        if (own_ == mine_) {
+            return Step::None;  // the player's own was this tool: nothing to change
+        }
+        *putBack = own_;
+        return Step::PutBack;
+    }
+
+    bool active() const { return active_; }
+    int own() const { return own_; }
+    int mine() const { return mine_; }
+
+private:
+    bool active_ = false;
+    int own_ = -1;
+    int mine_ = -1;
+    uint64_t since_ = 0;
+    uint64_t launchedAt_ = 0;
+};
+
+// ---------------------------------------------------------------------------------------
 // The hands.
 
 enum class Event {
@@ -334,11 +1053,41 @@ enum class Event {
     Took,       // the grip took the thing
     Dry,        // the grip at a place with none left: taken, but empty
     AtMouth,    // the gourd came to the mouth
-    LeftMouth,  // and went away before it was drunk
-    Drank,      // held there long enough: the heal is pressed (or too soon after the last)
-    Thrown,     // let go fast: RB pressed for the game's throw
+    LeftMouth,  // and went away
+    Drank,      // RT pressed with the gourd at the mouth: the heal (or too soon after the last)
+    Thrown,     // let go fast: its tool selected, then RB pressed for the game's throw
     PutBack,    // let go slowly, or a gourd already drunk
+    Missed,     // the grip pressed near a place (within twice the reach) took nothing
 };
+
+// Why a press near a place took nothing (with Event::Missed).
+enum class Miss {
+    None,
+    Far,        // out of reach (HandOutput::distance says how far)
+    Sword,      // the hand holds the scabbard or the handle, or is in the sword's reach
+    Bow,        // the bow is held: both grips are its own
+    BowPlace,   // the hand is in reach of the bow on his back (left) or the quiver (right)
+    Holding,    // the hand already holds something, or its grip took one
+    SwordFirst, // the hilt (right) or the scabbard (left) is within reach or nearer
+    Passing,    // the hand was not within reach long enough (Config::settleMs)
+    OtherHand,  // the place in reach is the other hand's (HandTakes: the gourd is LG's); the
+                // grip is held back from the game until let go, as for a take
+};
+
+inline const char* MissName(Miss miss) {
+    switch (miss) {
+        case Miss::None: return "none";
+        case Miss::Far: return "out of reach";
+        case Miss::Sword: return "the sword has that hand";
+        case Miss::Bow: return "the bow is held";
+        case Miss::BowPlace: return "the hand is at the bow or the quiver, which come first";
+        case Miss::Holding: return "the hand already holds one";
+        case Miss::SwordFirst: return "the sword goes first (the hilt or the scabbard is in reach or nearer)";
+        case Miss::Passing: return "the hand only passed by (not long enough in reach)";
+        case Miss::OtherHand: return "it is taken with the other hand";
+    }
+    return "?";
+}
 
 inline const char* EventName(Event event) {
     switch (event) {
@@ -351,6 +1100,7 @@ inline const char* EventName(Event event) {
         case Event::Drank: return "drank";
         case Event::Thrown: return "thrown";
         case Event::PutBack: return "put back";
+        case Event::Missed: return "missed";
     }
     return "?";
 }
@@ -368,8 +1118,13 @@ struct Input {
     bool bowPlace[2] = {};    // the hand is in reach of the bow (left) or the quiver (right)
     bool mouthKnown = false;
     float mouth[3] = {};      // metres, the room
+    float trigger[2] = {};    // the player's own triggers, 0 to 1: LT (0) and RT (1)
+    bool bowTrigger[2] = {};  // the bow has that trigger now (LT: the bow is held; RT: held,
+                              // drawn or up with LT): it comes first, and the gourd neither
+                              // heals with it nor holds it back
     float viewForward[3] = {0.0f, 0.0f, -1.0f};
     int count[kItems] = {-1, -1, -1, -1, -1, -1, -1};  // how many he has, -1 not known
+    int quickFire = -2;       // the game's selected tool now (QuickFireAmmo), -2 not known
     uint64_t now = 0;         // ms
 };
 
@@ -382,16 +1137,89 @@ struct HandOutput {
     float speed = 0.0f;       // with Thrown, PutBack: m/s (the fastest just before)
     float right = 0.0f;       // with Thrown: degrees right of the view, and up
     float up = 0.0f;
+    float dir[3] = {};        // with Thrown: the hand's line in the room (a unit vector)
     float mouth = -1.0f;      // cm from the mouth, while the gourd is held
-    float drink = 0.0f;       // 0 to 1, how far through the drink
     bool pressed = false;     // with Drank: the heal was pressed (false: too soon)
     uint64_t sinceHeal = 0;   // with Drank: ms since the last heal press
+    Miss miss = Miss::None;   // with Missed: why
 };
+
+// The marker to show (MarkerFor): a built place a free hand is near, or what a hand holds.
+struct Marker {
+    Item item = Item::None;   // None: nothing to show
+    int side = -1;            // the hand it is for
+    bool held = false;        // in that hand (show it at the hand), not at its place
+    float strength = 0.0f;    // 1 in reach, less on the way to it
+};
+
+// A free hand within `show` cm of a built place shows that place (the nearest of all):
+// strong in reach, faint on the way. A hand that holds a thing shows it in that hand,
+// which comes first.
+inline Marker MarkerFor(const Reaches& reach, const Item held[2], float reachCm, float show) {
+    Marker marker;
+    for (int side = 0; side < 2; ++side) {
+        if (held[side] != Item::None) {
+            marker.item = held[side];
+            marker.side = side;
+            marker.held = true;
+            marker.strength = 0.8f;
+            return marker;
+        }
+    }
+    if (!reach.known) {
+        return marker;
+    }
+    float best = -1.0f;
+    for (int side = 0; side < 2; ++side) {
+        if (reach.busy[side] || reach.swordFirst[side]) {
+            continue;
+        }
+        for (int i = 0; i < kItems; ++i) {
+            const float d = reach.distance[side][i];
+            if (kPlaces[i].built && HandTakes(kPlaces[i].item, side) && d >= 0.0f &&
+                d <= show && (best < 0.0f || d < best)) {
+                best = d;
+                marker.item = kPlaces[i].item;
+                marker.side = side;
+            }
+        }
+    }
+    if (marker.item != Item::None) {
+        marker.strength = best <= reachCm ? 1.0f : 0.35f;
+    }
+    return marker;
+}
+
+// How a throw's RB came to be pressed, in the update it went down.
+enum class Press {
+    None,
+    AtOnce,    // nothing to select (the game's tool not known, or not a quick-fire tool)
+    Selected,  // the game took the tool
+    TimedOut,  // it did not within Config::selectMs: pressed anyway
+};
+
+inline const char* PressName(Press press) {
+    switch (press) {
+        case Press::None: return "none";
+        case Press::AtOnce: return "at once";
+        case Press::Selected: return "the game took the tool";
+        case Press::TimedOut: return "the game did NOT take the tool in time";
+    }
+    return "?";
+}
 
 struct Output {
     HandOutput hand[2];
     bool rb = false;          // the game's RB, for a throw
     bool heal = false;        // the heal button (Config::heal)
+    bool keepTrigger[2] = {};  // that trigger (LT, RT) does not reach the game: its hand's
+                               // gourd is at the mouth, or it was held back there and is not
+                               // let go yet
+    bool triggerHeldBack[2] = {};  // with keepTrigger: it is down, and kept from the game
+    int select = -1;          // the tool the game should take now (QuickFireAmmo), -1 none
+    Press press = Press::None;  // RB went down in this update
+    int pressAmmo = -1;       // with `press`: its tool
+    uint64_t waited = 0;      // with `press`: ms it waited for the tool
 };
 
 class Gadgets {
@@ -405,13 +1233,56 @@ public:
                 motion_[side].Reset();
             }
         }
+        // Each hand's trigger (LT, RT): one press, one edge.
+        for (int side = 0; side < 2; ++side) {
+            const bool was = trigDown_[side];
+            trigDown_[side] = in.trigger[side] >= (was ? kRtLetGo : kRtPress);
+            trigPressed_[side] = trigDown_[side] && !was;
+        }
         for (int side = 0; side < 2; ++side) {
             UpdateHand(config, in, side, &out.hand[side]);
         }
-        // RB for the throws: one press at a time, the next after a gap.
-        if (in.now >= rbUntil_ + kGap && rbQueued_ > 0) {
-            --rbQueued_;
-            rbUntil_ = in.now + config.pressMs;
+        // A hand's trigger is its gourd's while the gourd is at the mouth: kept from the game
+        // there (no attack, aim or draw), and once kept while touched it stays kept until
+        // fully let go. The bow, when it has that trigger, comes first.
+        for (int side = 0; side < 2; ++side) {
+            if (in.bowTrigger[side] || !(in.trigger[side] > kRtFree)) {
+                kept_[side] = false;
+            } else if (atMouth_[side]) {
+                kept_[side] = true;
+            }
+            out.keepTrigger[side] = !in.bowTrigger[side] && (atMouth_[side] || kept_[side]);
+            out.triggerHeldBack[side] = out.keepTrigger[side] && trigDown_[side];
+        }
+        // RB for the throws: one at a time, the next after a gap. Each first waits for the
+        // game to take its tool (in.quickFire), when that is known.
+        if (!waiting_ && in.now >= rbUntil_ + kGap && queued_ > 0) {
+            waiting_ = true;
+            waitAmmo_ = queue_[0];
+            waitSince_ = in.now;
+            for (int i = 1; i < queued_; ++i) {
+                queue_[i - 1] = queue_[i];
+            }
+            --queued_;
+        }
+        if (waiting_) {
+            Press press = Press::None;
+            if (waitAmmo_ < 0 || in.quickFire == -2) {
+                press = Press::AtOnce;
+            } else if (in.quickFire == waitAmmo_) {
+                press = Press::Selected;
+            } else if (in.now - waitSince_ >= config.selectMs) {
+                press = Press::TimedOut;
+            } else {
+                out.select = waitAmmo_;
+            }
+            if (press != Press::None) {
+                waiting_ = false;
+                rbUntil_ = in.now + config.pressMs;
+                out.press = press;
+                out.pressAmmo = waitAmmo_;
+                out.waited = in.now - waitSince_;
+            }
         }
         out.rb = in.now < rbUntil_;
         out.heal = in.now < healUntil_;
@@ -424,8 +1295,10 @@ public:
 private:
     static constexpr uint64_t kGap = 60;  // ms between two presses of RB
 
-    // The nearest built place in reach of a hand, or None.
-    static Item Nearest(const Config& config, const Reaches& reach, int side, float* cm) {
+    // The nearest built place in reach of a hand that it takes (HandTakes; with `anyHand`,
+    // also the other hand's), or None.
+    static Item Nearest(const Config& config, const Reaches& reach, int side, float* cm,
+                        bool anyHand = false) {
         Item best = Item::None;
         *cm = -1.0f;
         if (!reach.known) {
@@ -433,7 +1306,8 @@ private:
         }
         for (int i = 0; i < kItems; ++i) {
             const float d = reach.distance[side][i];
-            if (kPlaces[i].built && d >= 0.0f && d <= config.reach && (*cm < 0.0f || d < *cm)) {
+            if (kPlaces[i].built && (anyHand || HandTakes(kPlaces[i].item, side)) &&
+                d >= 0.0f && d <= ItemReach(config, kPlaces[i].item) && (*cm < 0.0f || d < *cm)) {
                 best = kPlaces[i].item;
                 *cm = d;
             }
@@ -441,11 +1315,10 @@ private:
         return best;
     }
 
-    void RequestRB(uint64_t now, uint64_t pressMs) {
-        if (now >= rbUntil_ + kGap && rbQueued_ == 0) {
-            rbUntil_ = now + pressMs;
-        } else if (rbQueued_ < 2) {
-            ++rbQueued_;
+    // A throw of `ammo` (QuickFireAmmo, -1 none): its tool, then RB (in Update).
+    void RequestRB(int ammo) {
+        if (queued_ < kQueue) {
+            queue_[queued_++] = ammo;
         }
     }
 
@@ -454,8 +1327,65 @@ private:
         const bool pressed = grip && !was_[side];
         const bool released = !grip && was_[side];
         was_[side] = grip;
-        const bool busy = in.bowHeld || in.reach.busy[side] || in.bowPlace[side];
+        // Bout 122 (the owner, of the smoke bomb over his shoulder: "make it easier"): pressed
+        // 2 and 3 cm from it, a hand that came fast was taken for one passing by. That close
+        // (kSureCm), a press is meant for it, settled or not.
+        float sureCm = -1.0f;
+        const bool sure = Nearest(config, in.reach, side, &sureCm) != Item::None &&
+                          sureCm >= 0.0f && sureCm <= kSureCm;
+        const bool settled = in.reach.settled[side] || sure;
+        const bool busy = in.bowHeld || in.reach.busy[side] || in.bowPlace[side] ||
+                          in.reach.swordFirst[side] || !settled;
 
+        if (pressed) {
+            // A press near a place (twice the reach) that takes nothing: why, for the log.
+            float nearCm = -1.0f;
+            Config wide = config;
+            wide.reach = 2.0f * config.reach;
+            Item nearItem = Nearest(wide, in.reach, side, &nearCm);
+            float cm = -1.0f;
+            const Item inReach = Nearest(config, in.reach, side, &cm);
+            // Nothing of this hand's in reach, but the other hand's is (RG at the gourd).
+            float otherCm = -1.0f;
+            const Item other = inReach == Item::None
+                                   ? Nearest(config, in.reach, side, &otherCm, true)
+                                   : Item::None;
+            Miss miss = Miss::None;
+            if (held_[side] != Item::None || taken_[side]) {
+                miss = Miss::Holding;
+            } else if (in.bowHeld) {
+                miss = Miss::Bow;
+            } else if (in.reach.busy[side]) {
+                miss = Miss::Sword;
+            } else if (in.reach.swordFirst[side]) {
+                miss = Miss::SwordFirst;
+            } else if (in.bowPlace[side]) {
+                miss = Miss::BowPlace;
+            } else if (inReach == Item::None && other == Item::None) {
+                miss = Miss::Far;
+            } else if (!settled) {
+                miss = Miss::Passing;
+            } else if (inReach == Item::None) {
+                miss = Miss::OtherHand;
+            }
+            if (other != Item::None && (nearItem == Item::None || miss == Miss::OtherHand)) {
+                nearItem = other;
+                nearCm = otherCm;
+            }
+            if (nearItem != Item::None && miss != Miss::None) {
+                out->event = Event::Missed;
+                out->item = nearItem;
+                out->distance = nearCm;
+                out->miss = miss;
+                // Bout 112 (the owner): a grip near a gadget that took nothing went to the game
+                // as RB, its quick-fire, and it threw the selected kunai: "a different capsule
+                // that makes me throw kunai ... we need the physical one, not that action
+                // collider". Meant for the gadget, it never reaches the game (the sword's and
+                // the bow's grips still do).
+                swallow_[side] = miss == Miss::Far || miss == Miss::Passing ||
+                                 miss == Miss::OtherHand || miss == Miss::Holding;
+            }
+        }
         if (pressed && held_[side] == Item::None && !taken_[side] && !busy) {
             float cm = -1.0f;
             const Item item = Nearest(config, in.reach, side, &cm);
@@ -467,11 +1397,14 @@ private:
                     out->event = Event::Dry;
                 } else {
                     held_[side] = item;
-                    drunk_[side] = false;
-                    mouthSince_[side] = 0;
                     atMouth_[side] = false;
                     out->event = Event::Took;
                 }
+            } else if (Nearest(config, in.reach, side, &cm, true) != Item::None) {
+                // The other hand's place (RG at the gourd): nothing is taken, but the press is
+                // held back from the game until let go, as a take's would be (Miss::OtherHand
+                // above), so reaching for the gourd with the wrong hand sends no RB.
+                taken_[side] = true;
             }
         }
 
@@ -479,6 +1412,7 @@ private:
             taken_[side] = false;
             const Item item = held_[side];
             held_[side] = Item::None;
+            atMouth_[side] = false;
             near_[side] = Item::None;  // a new tick when it comes back
             if (item != Item::None) {
                 float dir[3];
@@ -488,46 +1422,41 @@ private:
                 if (Throwable(item) && in.hand[side].tracked && speed >= config.throwSpeed) {
                     out->event = Event::Thrown;
                     ThrowAngles(dir, in.viewForward, &out->right, &out->up);
-                    RequestRB(in.now, config.pressMs);
+                    for (int i = 0; i < 3; ++i) {
+                        out->dir[i] = dir[i];
+                    }
+                    RequestRB(QuickFireAmmo(item));
                 } else {
                     out->event = Event::PutBack;
                 }
             }
         }
 
-        // The gourd at the mouth.
+        // The gourd at the mouth: RT there is the heal (Update keeps RT from the game). Held
+        // there alone, it heals nothing.
         if (held_[side] == Item::Gourd && out->event == Event::None) {
             if (in.mouthKnown && in.hand[side].tracked) {
                 out->mouth = 100.0f * Distance(in.hand[side].position, in.mouth);
             }
-            const bool at = out->mouth >= 0.0f &&
-                            out->mouth <= config.mouthRadius + (atMouth_[side] ? 3.0f : 0.0f);
-            if (at && !atMouth_[side] && !drunk_[side]) {
-                atMouth_[side] = true;
-                mouthSince_[side] = in.now;
-                out->event = Event::AtMouth;
+            const bool at =
+                out->mouth >= 0.0f &&
+                out->mouth <= config.mouthRadius + (atMouth_[side] ? kMouthLeave : 0.0f);
+            if (at != atMouth_[side]) {
+                atMouth_[side] = at;
+                out->event = at ? Event::AtMouth : Event::LeftMouth;
                 out->item = Item::Gourd;
-            } else if (!at && atMouth_[side]) {
-                atMouth_[side] = false;
-                if (!drunk_[side]) {
-                    out->event = Event::LeftMouth;
-                    out->item = Item::Gourd;
-                }
             }
-            if (atMouth_[side] && !drunk_[side]) {
-                const float need = config.drinkSeconds * 1000.0f;
-                const float heldMs = static_cast<float>(in.now - mouthSince_[side]);
-                out->drink = need > 0.0f ? std::fmin(1.0f, heldMs / need) : 1.0f;
-                if (heldMs >= need && out->event == Event::None) {
-                    drunk_[side] = true;
-                    out->event = Event::Drank;
-                    out->item = Item::Gourd;
-                    out->sinceHeal = lastHeal_ ? in.now - lastHeal_ : 0;
-                    out->pressed = !lastHeal_ || in.now - lastHeal_ >= config.healGapMs;
-                    if (out->pressed) {
-                        lastHeal_ = in.now;
-                        healUntil_ = in.now + config.healMs;
-                    }
+            // The holding hand's trigger pressed there: the game's heal, once per press and at
+            // most one per healGapMs; not while the bow has that trigger. Over AtMouth in the
+            // rare update both come.
+            if (atMouth_[side] && trigPressed_[side] && !in.bowTrigger[side]) {
+                out->event = Event::Drank;
+                out->item = Item::Gourd;
+                out->sinceHeal = lastHeal_ ? in.now - lastHeal_ : 0;
+                out->pressed = !lastHeal_ || in.now - lastHeal_ >= config.healGapMs;
+                if (out->pressed) {
+                    lastHeal_ = in.now;
+                    healUntil_ = in.now + config.healMs;
                 }
             }
         }
@@ -548,22 +1477,30 @@ private:
             near_[side] = Item::None;
         }
 
+        swallow_[side] = swallow_[side] && grip;
         out->held = held_[side];
-        out->take = taken_[side];
+        out->take = taken_[side] || swallow_[side];
     }
 
     Motion motion_[2];
     bool was_[2] = {};
     bool taken_[2] = {};
+    bool swallow_[2] = {};  // a press near a gadget that took nothing: not the game's either
     Item held_[2] = {Item::None, Item::None};
     Item near_[2] = {Item::None, Item::None};
-    bool drunk_[2] = {};
     bool atMouth_[2] = {};
-    uint64_t mouthSince_[2] = {};
+    bool trigDown_[2] = {};     // the player's LT / RT is pressed (kRtPress, kRtLetGo)
+    bool trigPressed_[2] = {};  // it went down in this update
+    bool kept_[2] = {};         // held back at the mouth and not let go yet
     uint64_t lastHeal_ = 0;
     uint64_t healUntil_ = 0;
     uint64_t rbUntil_ = 0;
-    int rbQueued_ = 0;
+    static constexpr int kQueue = 3;
+    int queue_[kQueue] = {};
+    int queued_ = 0;
+    bool waiting_ = false;
+    int waitAmmo_ = -1;
+    uint64_t waitSince_ = 0;
 };
 
 }  // namespace tsv::torsogadgets

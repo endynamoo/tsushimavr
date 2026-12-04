@@ -189,7 +189,10 @@ void TestTwoHands() {
     Check("two hands: the right wrist is anchored", p.out.weight == 1.0f);
     Check("two hands: nothing pressed yet", p.drawPresses == 0 && p.out.state == State::Stored);
     p.Move(1, -2.0f, 100);
-    Check("two hands: 2 cm is not a draw", p.drawPresses == 0 && p.out.travel == 0.0f);
+    // The blade begins to come with the hand (Loose), but nothing is asked of the game.
+    Check("two hands: 2 cm is not a draw",
+          p.drawPresses == 0 && p.out.state == State::Stored && p.out.travel > 0.5f &&
+              p.out.travel < 2.0f);
     p.Move(1, -3.0f, 100);
     Check("two hands: 5 cm starts it", p.drawPresses == 1 && p.out.state == State::Sliding);
     p.Run(300);
@@ -240,6 +243,175 @@ void TestTwoHands() {
     p.Run(300);
     Check("held: only sliding it in puts it away", p.out.state == State::Held);
     Check("held: both grips are the sword's there", p.out.inReach[0] && p.out.inReach[1]);
+}
+
+// "Like butter" (the owner, 2026-12-03): the blade follows the hand's pull, and comes to the
+// hand without stopping or jumping. One hand on the hip, pulling straight out at `speed`.
+struct Pull {
+    Player p;
+    float hand = 0.0f;  // cm the hand has pulled
+    float step = 0.0f;  // cm the blade moved in the last image
+
+    explicit Pull(int gameMs = 0) : game(gameMs) {
+        p.gameWorks = gameMs == 0;
+        p.in.grip[1] = true;
+        p.Run(50);
+    }
+    void Once(float speed) {
+        hand += speed / 72.0f;
+        p.in.at[1][2] = kGrab[1][2] - hand;
+        const float was = p.out.travel;
+        p.Once();
+        step = p.out.travel - was;
+        if (p.out.pressDraw && pressed == 0) {
+            pressed = p.in.now;
+        }
+        if (pressed != 0 && p.in.now - pressed >= static_cast<uint64_t>(game)) {
+            p.in.drawn = 1;  // a game that takes this long to draw
+        }
+    }
+
+    int game;
+    uint64_t pressed = 0;
+};
+
+float Degrees(const float a[3], const float b[3]) {
+    const float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    return std::acos(std::fmax(-1.0f, std::fmin(1.0f, dot))) * 57.2958f;
+}
+
+void TestButter() {
+    // From the first centimetre a little, and once the draw has started, exactly: also while
+    // the game is slow to draw (190 ms after a landing, 2026-12-03). It used to wait in the
+    // scabbard and catch up, 9 to 12 cm behind (40 with that game).
+    for (const float speed : {40.0f, 100.0f, 250.0f, 400.0f}) {
+        for (const int gameMs : {0, 190}) {
+            Pull d(gameMs);
+            float early = 0.0f, behind = 0.0f;
+            for (int i = 0; i < 300 && d.p.out.state != State::Held; ++i) {
+                d.Once(speed);
+                if (d.p.out.state == State::Stored || d.p.out.state == State::Sheathed) {
+                    early = std::fmax(early, d.hand - d.p.out.travel);
+                } else if (d.p.out.state != State::Held) {
+                    behind = std::fmax(behind, std::fabs(d.hand - d.p.out.travel));
+                }
+            }
+            Check("butter: drawn", d.p.out.state == State::Held && d.p.drawPresses == 1);
+            Check("butter: before the draw starts, it comes a little", early < 2.5f);
+            Check("butter: then it is never behind the hand", behind < 0.5f);
+        }
+    }
+
+    // The hand-off. The hand stops when the blade comes free, or pulls on.
+    for (const float speed : {50.0f, 120.0f, 250.0f, 400.0f}) {
+        for (const bool on : {false, true}) {
+            Pull d;
+            float last = 0.0f;  // the blade's last step while the hand slid it
+            float slowest = 1.0e9f;
+            while (d.p.out.state != State::Held && d.hand < 120.0f) {
+                d.Once(speed);
+                if (d.p.out.state != State::Held) {
+                    last = d.step;
+                } else {
+                    slowest = d.step / last;  // the image in which it came free
+                }
+            }
+            Check("butter: free at 60%", d.p.out.state == State::Held && d.p.out.place == 1.0f);
+            // His hand stays on the handle (anchor) until it turns, without anchors.txt too.
+            float onSword[3];
+            Check("butter: readable", ToLocal(d.p.out.anchor, d.p.out.sword, onSword));
+            float fastest = d.step, ahead = d.p.out.travel - d.hand, onHandle = 0.0f;
+            float lastSlide = d.step, coast = -1.0f, placeStep = 0.0f;
+            float firstPlace = -1.0f, weight = 1.0f, jump = 0.0f, swing = 0.0f;
+            int images = 0, clearAt = d.p.out.travel >= kOutside ? 0 : -1, inHandAt = -1;
+            // The sword in the player's hand, 110 degrees from the scabbard's line.
+            const float toHand[3] = {0.94f, 0.0f, -0.342f};
+            float shownWas[16], hand[16];
+            Tilted(toHand, d.p.in.at[1], hand);
+            Blend(hand, d.p.out.sword, d.p.out.place, shownWas);
+            for (int i = 0; i < 72 && d.p.out.place > 0.0f; ++i) {
+                ++images;
+                const float placeWas = d.p.out.place;
+                const bool wasClear = d.p.out.travel >= kOutside;
+                d.Once(on ? speed : 0.0f);
+                if (!wasClear) {
+                    if (images < 5) {
+                        slowest = std::fmin(slowest, d.step / last);
+                    }
+                    fastest = std::fmax(fastest, d.step);
+                    ahead = std::fmin(ahead, d.p.out.travel - d.hand);
+                    lastSlide = d.step;
+                    float now[3];
+                    ToLocal(d.p.out.anchor, d.p.out.sword, now);
+                    onHandle = std::fmax(onHandle, std::hypot(now[0] - onSword[0],
+                                                              now[1] - onSword[1],
+                                                              now[2] - onSword[2]));
+                    weight = std::fmin(weight, d.p.out.weight);
+                    if (d.p.out.travel >= kOutside) {
+                        clearAt = images;
+                    }
+                } else if (coast < 0.0f) {
+                    coast = d.step / lastSlide;
+                }
+                if (d.p.out.place < 1.0f && firstPlace < 0.0f) {
+                    firstPlace = 1.0f - d.p.out.place;
+                    Check("butter: it is out before it turns", wasClear);
+                }
+                placeStep = std::fmax(placeStep, placeWas - d.p.out.place);
+                if (d.p.out.place == 0.0f && inHandAt < 0) {
+                    inHandAt = images;
+                }
+                // What is shown, as the caller blends it.
+                float shown[16];
+                Tilted(toHand, d.p.in.at[1], hand);
+                Blend(hand, d.p.out.sword, d.p.out.place, shown);
+                jump = std::fmax(jump, std::hypot(shown[12] - shownWas[12],
+                                                  shown[13] - shownWas[13],
+                                                  shown[14] - shownWas[14]));
+                swing = std::fmax(swing, Degrees(shown + 8, shownWas + 8));
+                for (int k = 0; k < 16; ++k) {
+                    shownWas[k] = shown[k];
+                }
+            }
+            // At 72 images a second: the most it moves in one, and the most an eased turn
+            // of 0.16 s through 110 degrees, and 50 cm or so, moves what is shown in one.
+            const float top = std::fmax(speed, kExit) / 72.0f;
+            const float turnStep = 1.5f / 72.0f / kTurn;
+            Check("butter: no stop when it comes free", slowest >= 0.85f && slowest <= 2.0f);
+            Check("butter: no jump ahead of the hand", fastest <= top + 0.1f);
+            Check("butter: never behind a hand that pulls on", ahead >= -0.3f);
+            Check("butter: out of the scabbard in time", clearAt >= 0 && clearAt <= 22);
+            Check("butter: his hand stays on the handle", onHandle < 0.05f && weight >= 0.999f);
+            Check("butter: no stop at the mouth", coast >= 0.5f && coast <= 1.0f);
+            Check("butter: it turns gently",
+                  firstPlace > 0.0f && firstPlace < 0.03f && placeStep < turnStep + 0.005f);
+            Check("butter: in his hand soon",
+                  inHandAt >= 0 && inHandAt <= clearAt + static_cast<int>(kTurn * 72.0f) + 2);
+            Check("butter: what is shown never jumps",
+                  jump < std::fmax(top, speed / 72.0f) + turnStep * 55.0f &&
+                      swing < turnStep * 110.0f + 1.0f);
+            std::printf("  butter: %3.0f cm/s, %s: free -> out of the mouth in %2d images, in his "
+                        "hand in %2d; shown moved up to %.1f cm and %.1f degrees an image\n",
+                        speed, on ? "pulling on" : "stopped   ", clearAt, inHandAt, jump, swing);
+        }
+    }
+
+    // A jump of the game's while it slides (11 to 29 cm in one image, as the game drew it):
+    // caught up over a few images, as before, and then followed exactly again.
+    {
+        Pull d;
+        for (int i = 0; i < 25; ++i) {
+            d.Once(60.0f);
+        }
+        Check("butter: sliding", d.p.out.state == State::Sliding);
+        d.hand += 25.0f;
+        d.Once(60.0f);
+        Check("butter: a jump is not shown at once", d.step > 6.0f && d.step < 14.0f);
+        for (int i = 0; i < 14; ++i) {
+            d.Once(0.0f);
+        }
+        Check("butter: and caught up", std::fabs(d.p.out.travel - d.hand) < 0.5f);
+    }
 }
 
 // The sword in his hand, on a line that passes the mouth. `out` cm are still outside it.
@@ -1045,6 +1217,25 @@ void TestMiss() {
     Blade(&p, 70.0f, 0.0f, 0.0f);
     p.Run(50);
     Check("miss: none when it goes in", p.out.state == State::Sliding && p.out.miss == 0);
+}
+
+// Bout 108: in the game's dash strike its animation swept the blade past the mouth with the
+// grip held, and the katana was sheathed. While the game has his body, nothing goes in.
+void TestGameMove() {
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(50);
+    p.in.gameMove = true;
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(300);
+    Check("game move: the blade at the mouth does not go in", p.out.state == State::Held);
+    p.in.gameMove = false;
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(50);
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(50);
+    Check("game move: once it is over, it goes in", p.out.state == State::Sliding);
 }
 
 // Nothing but the player's own draw puts it in his hand, or takes it out of it.
@@ -2707,6 +2898,7 @@ int main() {
     TestLocal();
     TestBlend();
     TestTwoHands();
+    TestButter();
     TestInsert();
     TestStraight();
     TestAttached();
@@ -2722,6 +2914,7 @@ int main() {
     TestScabbard();
     TestShowTarget();
     TestMiss();
+    TestGameMove();
     TestGate();
     TestHolster();
     TestSideways();

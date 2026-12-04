@@ -5,6 +5,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <string>
 
 #include "game/BladeReach.h"
 #include "game/CombatPace.h"
@@ -137,7 +138,26 @@ void TestHit() {
     for (uintptr_t t = 20; t < 20 + kMostTargets - 1; ++t) {
         Check("hit: several", b.swing.Hit(t, kPoints - 1));
     }
-    Check("hit: not without end", !b.swing.Hit(99, kPoints - 1));
+    Check("hit: not without end", !b.swing.Hit(99, kPoints - 1) && !b.swing.MayMeet(99, kPoints - 1));
+}
+
+// MayMeet says what Hit and Guarded would, and takes nothing (the deflect at contact).
+void TestMayMeet() {
+    Blade b;
+    b.Move(0.0f, 4);
+    Check("may meet: not without a swing", !b.swing.MayMeet(7, kPoints - 1));
+    b.Move(600.0f, 10);
+    Check("may meet: not where it is slow, nor nobody",
+          !b.swing.MayMeet(7, 0) && !b.swing.MayMeet(0, kPoints - 1));
+    Check("may meet: yes, and again: it takes nothing",
+          b.swing.MayMeet(7, kPoints - 1) && b.swing.MayMeet(7, kPoints - 1));
+    Check("may meet: then Hit takes it", b.swing.Hit(7, kPoints - 1) && !b.swing.MayMeet(7, kPoints - 1));
+    Check("may meet: another one still", b.swing.MayMeet(8, kPoints - 1));
+    Check("may meet: a guard spends the stroke", b.swing.Guarded(8, kPoints - 1) &&
+                                                     !b.swing.MayMeet(9, kPoints - 1));
+    b.Move(-600.0f, 10);
+    Check("may meet: not again so soon, in the next swing either",
+          b.swing.active() && !b.swing.MayMeet(7, kPoints - 1) && b.swing.MayMeet(9, kPoints - 1));
 }
 
 void TestGuarded() {
@@ -201,12 +221,14 @@ void TestThrust() {
         Check("thrust: under 15 cm of reach and 11 of the hand is only a poke",
               b.swing.travel() <= 25.5f &&
                   b.swing.MayHit(80.0f) ==
-                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
+                      (b.swing.travel() >= kThrust &&
+                       std::fmax(b.swing.hand(), b.swing.thrustHand()) >= kThrustHand));
         b.Move(forward, 16, images);
         Check("thrust: how far it went", std::fabs(b.swing.travel() - 100.0f) < 0.5f);
         Check("thrust: far enough and deep enough", b.swing.MayHit(7.1f));
-        Check("thrust: not deep enough", !b.swing.MayHit(6.9f) && !b.swing.MayHit(-60.0f) &&
-                                             !b.swing.MayHit(kNan));
+        Check("thrust: near enough, the tip short of him", b.swing.MayHit(-29.9f));
+        Check("thrust: not further", !b.swing.MayHit(-30.1f) && !b.swing.MayHit(-60.0f) &&
+                                         !b.swing.MayHit(kNan));
         b.Move(back, 4, images);
         Check("thrust: not when it is pulled out",
               b.swing.active() && b.swing.thrust() && b.swing.travel() == 0.0f &&
@@ -215,7 +237,8 @@ void TestThrust() {
         Check("thrust: the next one starts again",
               b.swing.travel() <= 25.5f &&
                   b.swing.MayHit(80.0f) ==
-                      (b.swing.travel() >= kThrust && b.swing.hand() >= kThrustHand));
+                      (b.swing.travel() >= kThrust &&
+                       std::fmax(b.swing.hand(), b.swing.thrustHand()) >= kThrustHand));
     }
     {
         // A wobbly stab: forward, a little to the side, forward again. It adds up.
@@ -288,16 +311,118 @@ void TestThrust() {
     // After a rest, or when it is put away, the way before it does not count.
     Straightly rest;
     rest.Move(none, 4);
-    rest.Move(forward, 3);
+    rest.Move(forward, 2);
     rest.Move(none, 12);
     Check("thrust: a rest ends it", rest.swing.travel() == 0.0f && !rest.swing.thrust());
-    rest.Move(forward, 3);
-    Check("thrust: 15 and 15 cm with a rest in between are two pokes",
+    rest.Move(forward, 2);
+    Check("thrust: 10 and 10 cm with a rest in between are two pokes",
           !rest.swing.MayHit(80.0f));
     rest.Move(forward, 5);
     rest.swing.Stop();
     Check("thrust: not after it was put away",
           rest.swing.travel() == 0.0f && !rest.swing.thrust());
+}
+
+// Thrusts that did not land in bouts 80 to 104, and what must still not land (2026-12-03).
+void TestEasierThrust() {
+    const float none[3] = {}, side[3] = {0.0f, 450.0f, 0.0f};
+    const float slow[3] = {200.0f, 0.0f, 0.0f}, fast[3] = {450.0f, 0.0f, 0.0f};
+    const float back[3] = {-450.0f, 0.0f, 0.0f};
+    {
+        // Bout 84, 12:02:17: a thrust that starts below kStart, so its stroke starts late:
+        // 24 cm forward, the tip 61 cm in him, but 10 cm by the hand since the stroke began.
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(slow, 6);  // 13 cm, too slow for a swing
+        Check("easier thrust: no swing yet", !b.swing.active());
+        b.Move(fast, 2);  // 10 cm more, in a swing
+        Check("easier thrust: the stroke began late",
+              b.swing.active() && b.swing.thrust() && b.swing.travel() > 22.0f &&
+                  b.swing.hand() < kThrustHand && b.swing.thrustHand() > 22.0f);
+        const Judged in = b.swing.Judge(61.0f);
+        Check("easier thrust: the hand counts from where the thrust began",
+              in.stroke == Stroke::Thrust && in.lateStroke && !in.reach && !in.sideways);
+        // Then the hand wobbles to the side, the tip in him: before, a cut, and a flick.
+        b.Move(side, 1);
+        const Judged wobble = b.swing.Judge(61.0f);
+        Check("easier thrust: still the thrust when its tip goes sideways in him",
+              !b.swing.thrust() && b.swing.swept() < kCutRunning &&
+                  wobble.stroke == Stroke::Thrust && wobble.sideways);
+        Check("easier thrust: but only with the tip in him",
+              b.swing.Judge(kDeep - 0.1f).stroke == Stroke::None &&
+                  !b.swing.MayHit(-20.0f) && !b.swing.MayHit(kNan));
+        // Pulled out: nothing, also when the hand then goes sideways with the tip in him.
+        b.Move(back, 2);
+        b.Move(side, 1);
+        Check("easier thrust: not when it was pulled out",
+              b.swing.travel() == 0.0f && !b.swing.MayHit(61.0f));
+    }
+    {
+        // Bout 98, 15:41:13 (the bear): 17 cm forward, 8 by the hand since the stroke began,
+        // 49 cm in him, judged as a cut of 27 cm. Jin died 54 ms later.
+        const float push[3] = {400.0f, 0.0f, 0.0f};
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(slow, 4);
+        b.Move(push, 2);
+        b.Move(side, 1);
+        Check("easier thrust: the bear's",
+              b.swing.travel() > 16.0f && b.swing.hand() < kThrustHand &&
+                  b.swing.Judge(49.0f).stroke == Stroke::Thrust);
+    }
+    {
+        // Bouts 80 to 104: a thrust had to be 7 cm in him; a cut reaches 90 cm past its tip.
+        // A thrust of 20 cm now lands with its tip up to 30 cm short.
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(fast, 4);
+        const Judged shy = b.swing.Judge(-25.0f);
+        Check("easier thrust: its tip 25 cm short of him",
+              shy.stroke == Stroke::Thrust && shy.reach && !shy.lateStroke);
+        Check("easier thrust: 7 cm in him is no news", !b.swing.Judge(7.0f).reach);
+        Check("easier thrust: but not 31 cm short", !b.swing.MayHit(-31.0f));
+    }
+    {
+        // Bout 84, 12:01:55: 1 and 9 cm forward with the tip 29 and 88 cm in him. Still pokes.
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(fast, 2);
+        Check("easier thrust: a poke of 10 cm in him is still a poke",
+              b.swing.thrust() && b.swing.travel() < kThrust && !b.swing.MayHit(88.0f));
+        b.Move(side, 1);
+        Check("easier thrust: and so is its wobble", !b.swing.MayHit(88.0f));
+    }
+    {
+        // Holding the blade out while Jin walks into him: in Jin's space it hardly moves.
+        Straightly b;
+        bool may = false;
+        for (int n = 0; n < 90; ++n) {
+            const float shake = (n % 3 == 0 ? 0.03f : n % 3 == 1 ? -0.02f : -0.01f) / kDt;
+            const float jitter[3] = {shake, -shake, 0.5f * shake};
+            b.Move(jitter, 1);
+            may = may || b.swing.MayHit(80.0f) || b.swing.active();
+        }
+        Check("easier thrust: a blade held out never thrusts", !may && b.swing.travel() < 1.0f);
+    }
+    {
+        // A slow push forward, slower than the end of a swing, and then a quick jab of 10 cm:
+        // the push is a rest, and the jab only a poke.
+        const float drift[3] = {100.0f, 0.0f, 0.0f};
+        Straightly b;
+        b.Move(none, 4);
+        b.Move(drift, 45);  // 50 cm in 0.5 s
+        b.Move(fast, 2);
+        Check("easier thrust: a slow push does not add up",
+              b.swing.active() && b.swing.travel() < kThrust && !b.swing.MayHit(80.0f));
+        // A thrust, a slow stretch, and another 10 cm: two pokes.
+        Straightly c;
+        c.Move(none, 4);
+        c.Move(fast, 2);
+        c.Move(drift, 9);
+        c.Move(fast, 2);
+        Check("easier thrust: a slow stretch is a rest",
+              c.swing.travel() < kThrust && !c.swing.MayHit(80.0f));
+    }
 }
 
 // Shaking the controller, however fast and however long, is not a cut.
@@ -849,6 +974,84 @@ void TestCombatPace() {
         Pull(jin, bad, dt, true, j, f);
         Check("pull: not a number, nothing", j[0] == 0.0f && f[0] == 0.0f);
     }
+    // Bouts 95 and 96: when the game took his body the stretch eased out over half a second,
+    // and the game's paired alignment was made up to three times as long.
+    {
+        Pace pace;
+        float step[2];
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: stretched before the hand-over", pace.scale() > 2.9f);
+        step[0] = 150.0f * dt;
+        step[1] = 0.0f;
+        const float used = pace.Update(step, dt, 1.0f, true, false);
+        Check("pace: the game takes his body: its step as it is, at once",
+              used == 1.0f && pace.scale() == 1.0f && std::fabs(step[0] / dt - 150.0f) < 1e-3f);
+        bool kept = true;
+        for (int i = 0; i < 30; ++i) {  // half a second of a pair's alignment, the stick held
+            step[0] = 0.0f;
+            step[1] = 120.0f * dt;
+            pace.Update(step, dt, 1.0f, true, false);
+            kept = kept && std::fabs(step[1] / dt - 120.0f) < 1e-3f;
+        }
+        Check("pace: never stretched while the game has him", kept);
+        step[0] = 150.0f * dt;
+        step[1] = 0.0f;
+        pace.Update(step, dt, 1.0f, true, true);
+        Check("pace: free again, eased in from 1, not at once",
+              step[0] / dt > 150.0f && step[0] / dt < 300.0f);
+        for (int i = 0; i < 120; ++i) {
+            step[0] = 150.0f * dt;
+            step[1] = 0.0f;
+            pace.Update(step, dt, 1.0f, true, true);
+        }
+        Check("pace: and back to the player's pace", std::fabs(step[0] / dt - 450.0f) < 5.0f);
+    }
+    {
+        PairPause pause;
+        Check("pair pause: none at first", !pause.Update(false, false, dt) && !pause.game());
+        Check("pair pause: a pair the arbiter follows", pause.Update(true, false, dt));
+        Check("pair pause: his own pair state", pause.Update(false, true, dt));
+        Check("pair pause: both", pause.Update(true, true, dt));
+        for (int i = 0; i < 30; ++i) {
+            pause.Update(false, true, dt);
+        }
+        // From the update after the first: 32 updates of dt.
+        Check("pair pause: it counts how long the game moved him",
+              std::fabs(pause.gameTime() - 32.0f * dt) < 1e-3f);
+        Check("pair pause: let go, and the time is kept for the log",
+              !pause.Update(false, false, dt) && !pause.game() &&
+                  std::fabs(pause.gameTime() - 32.0f * dt) < 1e-3f);
+    }
+    {
+        PairPause pause;
+        bool held = true;
+        const int frames = static_cast<int>(kMostPairPause / dt) - 2;
+        for (int i = 0; i < frames; ++i) {
+            held = held && pause.Update(false, true, dt);
+        }
+        Check("pair pause: a long pair of the game's still pauses", held && !pause.stale());
+        for (int i = 0; i < 10; ++i) {
+            pause.Update(false, true, dt);
+        }
+        Check("pair pause: a pair state left set past the most is stale: his own moves again",
+              pause.stale() && !pause.game() && !pause.Update(false, true, dt));
+        Check("pair pause: a pair the arbiter follows still counts then",
+              pause.Update(true, true, dt) && pause.stale());
+        Check("pair pause: once it clears, a new pair pauses again",
+              !pause.Update(false, false, dt) && pause.Update(false, true, dt) && !pause.stale());
+    }
+    {
+        PairPause pause;
+        pause.Update(false, true, dt);
+        Check("pair pause: a gap or a load does not count toward stale",
+              pause.Update(false, true, 5.0f) && !pause.stale() && pause.gameTime() == 0.0f);
+        Check("pair pause: not a number is no time", pause.Update(false, true, kNan) &&
+                                                        !pause.stale());
+    }
 }
 
 // Which hits were meant (Swing.h Meant), from the log of 2026-12-02.
@@ -860,8 +1063,11 @@ void TestMeant() {
     Check("meant: not a drift at 400", !Meant(400.0f, false, never, false));
     Check("meant: not 372 cm/s just after a guard", !Meant(372.0f, false, 580, false) &&
                                                        !Meant(945.0f, false, 300, false));
-    Check("meant: not even a hard cut just after a guard", !Meant(3212.0f, false, 180, false) &&
-                                                        !Meant(3019.0f, true, 630, false));
+    Check("meant: not even a hard cut right after a guard", !Meant(3212.0f, false, 180, false) &&
+                                                         !Meant(3019.0f, true, 240, false));
+    Check("meant: a hard cut later in the guard's 700 ms lands (bout 81)",
+          Meant(3899.0f, false, 400, false) && Meant(5430.0f, false, 650, false) &&
+              Meant(3019.0f, true, 630, false) && !Meant(800.0f, false, 400, false));
     Check("meant: a hard cut once the guard is over", Meant(2647.0f, false, 800, false));
     Check("meant: a counter in the slow motion right after the guard",
           Meant(900.0f, false, 20, true));
@@ -870,9 +1076,159 @@ void TestMeant() {
     Check("meant: not a number is no hit", !Meant(kNan, false, never, false));
 }
 
+// A guard's no-hit time is only for the one it was for (bout 96: LB for 5C5B9455000, and a
+// cut at 4,430 cm/s into 5C5B9482000 141 ms later was dropped).
+void TestGuardFor() {
+    using tsv::swing::GuardFor;
+    using tsv::swing::GuardFoes;
+    using tsv::swing::Meant;
+    Check("guard for: the same foe, right after it, no hit",
+          !Meant(4430.0f, false, 141, false, GuardFor::This) &&
+              !Meant(4430.0f, true, 240, false, GuardFor::This));
+    Check("guard for: another foe, right after it, a clear cut lands",
+          Meant(4430.0f, false, 141, false, GuardFor::Another) &&
+              Meant(1000.0f, false, 0, false, GuardFor::Another));
+    Check("guard for: another foe, right after it, not a slow one",
+          !Meant(600.0f, false, 141, false, GuardFor::Another) &&
+              !Meant(999.0f, false, 200, false, GuardFor::Another) &&
+              !Meant(600.0f, true, 141, false, GuardFor::Another));
+    Check("guard for: nobody known, right after it, no hit",
+          !Meant(4430.0f, false, 141, false, GuardFor::Unknown) &&
+              !Meant(4430.0f, false, 141, false));
+    Check("guard for: 250 to 700 ms as before, whoever it was for",
+          Meant(3899.0f, false, 400, false, GuardFor::This) &&
+              Meant(3899.0f, false, 400, false, GuardFor::Another) &&
+              !Meant(800.0f, false, 400, false, GuardFor::This) &&
+              !Meant(800.0f, false, 400, false, GuardFor::Another) &&
+              !Meant(800.0f, false, 400, false, GuardFor::Unknown));
+    Check("guard for: after 700 ms as before, whoever it was for",
+          Meant(600.0f, false, 800, false, GuardFor::This) &&
+              Meant(600.0f, false, 800, false, GuardFor::Another) &&
+              Meant(600.0f, false, 800, false, GuardFor::Unknown) &&
+              !Meant(400.0f, false, 800, false, GuardFor::Another));
+    Check("guard for: the counter as before",
+          Meant(900.0f, false, 20, true, GuardFor::This) &&
+              Meant(900.0f, false, 20, true, GuardFor::Unknown));
+
+    const uintptr_t a = 0x5C5B9455000, b = 0x5C5B9482000, c = 0x5C5B946E000;
+    uintptr_t foe = 1;
+    GuardFoes none;
+    Check("guard foes: nothing noted, nobody known",
+          none.For(a, 79821, &foe) == GuardFor::Unknown && foe == 0);
+    GuardFoes foes;
+    foes.Note(a, 79814);  // "parry: LB for an attack by 5C5B9455000", 7 ms before the pad
+    Check("guard foes: the press was for him",
+          foes.For(a, 79821, &foe) == GuardFor::This && foe == a);
+    Check("guard foes: another enemy, with whom it was for",
+          foes.For(b, 79821, &foe) == GuardFor::Another && foe == a);
+    Check("guard foes: a block that became a parry, 40 ms later",
+          foes.For(b, 79814 + 47) == GuardFor::Another &&
+              foes.For(a, 79814 + 47) == GuardFor::This);
+    Check("guard foes: a press long before is another guard's",
+          foes.For(a, 79814 + 500, &foe) == GuardFor::Unknown && foe == 0 &&
+              foes.For(b, 79814 + 500) == GuardFor::Unknown);
+    Check("guard foes: noted after LB went down, it did not put it down",
+          foes.For(b, 79800) == GuardFor::Unknown);
+    Check("guard foes: no press, nobody known", foes.For(a, 0) == GuardFor::Unknown);
+    foes.Note(b, 79900);  // LB still down: the game's guard is for him too
+    Check("guard foes: a second attack while LB is down is his too",
+          foes.For(b, 79821) == GuardFor::This && foes.For(a, 79821) == GuardFor::This &&
+              foes.For(c, 79821, &foe) == GuardFor::Another && foe == a);
+    Check("guard foes: no target, nobody known", foes.For(0, 79821) == GuardFor::Unknown);
+    foes.Note(0, 79950);
+    Check("guard foes: nobody noted changes nothing", foes.For(c, 79821) == GuardFor::Another);
+    for (int i = 0; i < tsv::swing::kGuardFoes; ++i) {
+        foes.Note(c, 90000 + i);
+    }
+    Check("guard foes: the oldest go", foes.For(a, 79821) == GuardFor::Unknown &&
+                                           foes.For(c, 90000) == GuardFor::This);
+}
+
+// Jin's own guard keeps the blade off the one it was against for 600 ms (BlockHit.cpp), and
+// off another enemy only for a cut that is not clearly meant: for each way it starts.
+void TestGuarding() {
+    using tsv::swing::GuardFor;
+    using tsv::swing::Guarding;
+    using tsv::swing::GuardingFoes;
+    using tsv::swing::GuardingWhy;
+    using tsv::swing::MayHitWhileGuarding;
+    const uintptr_t a = 0x5C5B9455000, b = 0x5C5B9482000, c = 0x5C5B946E000;
+    const unsigned long long t = 79814;
+    Check("guarding: none, any hit", !Guarding().on() && MayHitWhileGuarding(600.0f, false, Guarding()));
+    for (const GuardingWhy why : {GuardingWhy::Parry, GuardingWhy::Met, GuardingWhy::Landed}) {
+        char name[96];
+        std::snprintf(name, sizeof(name), "guarding (%s):", tsv::swing::Name(why));
+        GuardingFoes foes;
+        foes.Start(why, a, t);
+        const Guarding other = foes.For(b, t + 141);
+        Check((std::string(name) + " another enemy, with whom it was against").c_str(),
+              other.on() && other.guardFor == GuardFor::Another && other.foe == a &&
+                  other.why == why && other.since == 141);
+        Check((std::string(name) + " another enemy, a clear cut counts").c_str(),
+              MayHitWhileGuarding(4430.0f, false, other) &&
+                  MayHitWhileGuarding(1000.0f, false, other) &&
+                  MayHitWhileGuarding(1000.0f, true, other));
+        Check((std::string(name) + " another enemy, not a slow one").c_str(),
+              !MayHitWhileGuarding(600.0f, false, other) &&
+                  !MayHitWhileGuarding(999.0f, false, other) &&
+                  !MayHitWhileGuarding(600.0f, true, other) &&
+                  !MayHitWhileGuarding(kNan, false, other));
+        const Guarding same = foes.For(a, t + 141);
+        Check((std::string(name) + " the same enemy, no hit").c_str(),
+              same.on() && same.guardFor == GuardFor::This &&
+                  !MayHitWhileGuarding(4430.0f, false, same) &&
+                  !MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)));
+        GuardingFoes nobody;
+        nobody.Start(why, 0, t);
+        const Guarding unknown = nobody.For(b, t + 141);
+        Check((std::string(name) + " nobody known, no hit").c_str(),
+              unknown.on() && unknown.guardFor == GuardFor::Unknown &&
+                  !MayHitWhileGuarding(4430.0f, false, unknown));
+        Check((std::string(name) + " over after 600 ms, for everyone").c_str(),
+              !foes.For(a, t + 600).on() && MayHitWhileGuarding(600.0f, false, foes.For(a, t + 600)) &&
+                  MayHitWhileGuarding(600.0f, false, nobody.For(b, t + 600)));
+    }
+    GuardingFoes foes;
+    foes.Start(GuardingWhy::Parry, a, t);
+    foes.Start(GuardingWhy::Met, b, t + 100);
+    const Guarding third = foes.For(c, t + 200);
+    Check("guarding: two at once, each is kept off",
+          foes.For(a, t + 200).guardFor == GuardFor::This &&
+              foes.For(b, t + 200).guardFor == GuardFor::This &&
+              foes.For(a, t + 200).since == 200 && foes.For(b, t + 200).since == 100);
+    Check("guarding: two at once, a third by the newest",
+          third.guardFor == GuardFor::Another && third.foe == b && third.why == GuardingWhy::Met &&
+              third.since == 100);
+    Check("guarding: the first is over, the second goes on",
+          foes.For(a, t + 650).guardFor == GuardFor::Another && foes.For(a, t + 650).foe == b &&
+              !foes.For(c, t + 700).on());
+    Check("guarding: no target, nobody known",
+          foes.For(0, t + 200).guardFor == GuardFor::Unknown);
+    foes.Start(GuardingWhy::Landed, 0, t + 150);
+    Check("guarding: one against nobody known keeps everyone off",
+          foes.For(c, t + 200).guardFor == GuardFor::Unknown &&
+              !MayHitWhileGuarding(4430.0f, false, foes.For(c, t + 200)) &&
+              foes.For(a, t + 200).guardFor == GuardFor::This);
+    // Bout 96 with a parry: LB for 9455 and Jin's guard against him; the cut into 9482.
+    GuardFoes pressed;
+    pressed.Note(a, t);
+    GuardingFoes parry;
+    parry.Start(GuardingWhy::Parry, a, t);
+    const unsigned long long press = t + 7, now = press + 141;
+    const GuardFor pressFor = pressed.For(b, press);
+    Check("guarding: bout 96 with a parry, the clear cut into the other counts",
+          tsv::swing::Meant(4430.0f, false, now - press, false, pressFor) &&
+              MayHitWhileGuarding(4430.0f, false, parry.For(b, now)));
+    Check("guarding: bout 96 with a parry, not into the one parried",
+          !tsv::swing::Meant(4430.0f, false, now - press, false, pressed.For(a, press)) &&
+              !MayHitWhileGuarding(4430.0f, false, parry.For(a, now)));
+}
+
 int main() {
     TestDamage();
     TestMeant();
+    TestGuardFor();
+    TestGuarding();
     Check("run: standing still needs the whole sweep", tsv::swing::CutNeeded(0.0f) == tsv::swing::kCut);
     Check("run: a sprint at 550 cm/s lets 111 cm through", tsv::swing::CutNeeded(550.0f) <= 111.0f);
     Check("run: never less than 80 cm", tsv::swing::CutNeeded(5000.0f) == tsv::swing::kCutRunning &&
@@ -881,8 +1237,10 @@ int main() {
     TestStartAndEnd();
     TestPairs();
     TestHit();
+    TestMayMeet();
     TestGuarded();
     TestThrust();
+    TestEasierThrust();
     TestShake();
     TestJumps();
     TestBad();

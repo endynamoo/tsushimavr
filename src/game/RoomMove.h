@@ -4,7 +4,7 @@
 
 // Room scale: moves Jin's real position. The logic is in RoomFollow.h.
 //
-// The game works out his next position (+0x220), and +0x93F600 copies it over his current
+// The game works out his next position (+0x220), and +0x93FA80 copies it over his current
 // one (+0x120). The move is added to the next position just before that copy. It never
 // changes his height: the game keeps him on the ground, and pushes him out of walls.
 namespace tsv::roommove {
@@ -27,6 +27,11 @@ void NoteFoe(uintptr_t person);
 // `free`: on foot, and not climbing, rolling or in a finisher. `finishing`: the enemy in a
 // finisher, or 0; the two float together until they meet.
 void SetScene(bool free, uintptr_t finishing);
+// The combat arbiter, each camera update: a pair it follows holds Jin (a pair of ours, or the
+// game's own block or parry). Then, as while he is in any pair of the game's himself (read in
+// the hook), the game's steps are left as they are: no pace and no room scale, which catches
+// up after (CombatPace.h PairPause). Without a new one, it is false after 0.1 s.
+void SetHeld(bool held);
 
 // How far he still has to go (cm in the world, X and Y), or zero. Without a new one, it
 // stops after 0.1 s.
@@ -38,6 +43,7 @@ struct State {
     float pushed;     // cm of that the game undid
     bool blocked;     // by a wall
     uint32_t thread;
+    bool game;        // a pair moves him now: room scale waits (SetHeld)
 };
 State Read();
 

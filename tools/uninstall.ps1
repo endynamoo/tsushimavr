@@ -72,14 +72,19 @@ if ((Test-Path -LiteralPath $state) -and (Test-Path -LiteralPath $key)) {
 $names = @(
     'tsushimavr.asi', 'tsushimavr.ini', 'tsushimavr_cbv.bin', 'tsushimavr_launcher.ini',
     'TsushimaVR.exe', 'TsushimaVR-INSTALL.md', 'jin_body.obj', 'pose_trace.bin',
+    # how far a start got, the crash handler's dump, safe mode and D3D12 breadcrumbs
+    'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
+    # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
+    'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
+    'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
-    'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'no_sword_hold.txt',
+    'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
     'sparks.txt',
-    'anchors.txt',
+    'anchors.txt', 'no_rein_anchors.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
     'no_touch_haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',
     'no_body_turn.txt', 'no_walk_turn.txt', 'no_reach_buffer.txt', 'show_head.txt',
@@ -88,8 +93,9 @@ $names = @(
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'more_attackers.txt',
     'more_enemies.txt', 'recoil.txt', 'vr_bow.txt', 'bow_grips.txt', 'game_parry.txt',
-    'damage_by_hit.txt', 'finishers.txt', 'combat_pace.txt', 'animal_hits.txt',
-    'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt',
+    'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt',
+    'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
+    'horse_sword.txt', 'hud.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',
@@ -107,9 +113,12 @@ $names = @(
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
     'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt',
-    'ride_steer.txt'
+    'ride_steer.txt', 'draw_trace.txt', 'standoff_probe.txt', 'reins.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt',
+    # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
+    'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
+    'hit_snaps.bin', 'state_snaps.bin', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name
@@ -123,7 +132,7 @@ foreach ($pattern in $patterns) {
     }
 }
 $assets = Join-Path $GameDir 'assets'
-foreach ($name in 'proxy_body.bin', 'proxy_body.json') {
+foreach ($name in 'proxy_body.bin', 'proxy_body.json', 'gadget_models.bin') {
     $path = Join-Path $assets $name
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
 }

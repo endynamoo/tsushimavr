@@ -21,6 +21,9 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error);
 // signature, the pipeline and the topology.
 void Draw(ID3D12GraphicsCommandList* list, const glow::Glow& glow);
 
+// Whether Initialize made the pipeline. On the thread of Initialize and Draw.
+bool Ready();
+
 void Stop();
 
 }  // namespace tsv::highlight

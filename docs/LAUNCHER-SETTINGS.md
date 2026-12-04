@@ -17,6 +17,9 @@ tests and development are not listed.
 |---|---|---|
 | Play flat: the mod does nothing at all | `flat_mode.txt` (read when the game starts) | VR |
 | The headset's OpenXR runtime, if not Windows' active one | `xr_runtime.txt`: the path of its `.json` (read when the game starts) | Windows' active runtime |
+| Safe mode for one start (offered by Play after a start that never showed the headset a frame): the extras are set aside as `.off`, the mod draws no overlays | `safe_mode.txt`: the switches set aside, one a line; the launcher puts them back when it opens | off |
+| D3D12 breadcrumbs (DRED) for a GPU fault | `dred.txt` (the mod also turns them on by itself after a failed start, and in safe mode) | off |
+| How far the last start got (written by the mod, read by the launcher) | `tsushimavr_progress.txt`; a crash also writes `tsushimavr_crash.dmp` | - |
 | The game's graphics settings for VR and for flat | the game's own, in the registry. The player's own are kept first in `tsushimavr_launcher.ini` | VR: as `tools/vr_graphics.ps1`. Flat: the player's own |
 | The tested settings for the alpha | **Use the tested settings** turns on those marked `tested` in `LauncherCore.h` | |
 
@@ -96,6 +99,10 @@ setting:
 | How near the left hand has to be to take the hilt | `LeftHold::kReach` in `HiltAnchor.h` | 20 cm | not set yet |
 | How far away the left hand lets go of it | `LeftHold::kLetGo` in `HiltAnchor.h` | 40 cm | not set yet |
 | How long the left hand takes to glide there, and back | `kTake` and `kLeave` of `LeftHold` | 0.15 s and 0.25 s | not set yet |
+| A hand whose grip holds the reins (`reins.txt`) goes onto them, where the game holds them | `no_rein_anchors.txt` turns it off | on | on or off |
+| How long a hand takes to glide onto the reins, and back | `kTake` and `kLeave` of `Hold` in `ReinAnchor.h` | 0.15 s and 0.25 s | not set yet |
+| How far past what the steering uses a controller goes before its hand lets go of the reins, and comes back to take them again | `kLetGo` and `kRetake` of `Hold` in `ReinAnchor.h` | 25 cm and 15 cm | not set yet |
+| How near the game's own fist has to be to the rein's end to be the grip (else the made one) | `kGameNear` in `ReinAnchor.h` | 12 cm | not set yet |
 | How much deeper in the palm the scabbard is than in the game | `kHoldDeeper` in `NativeDraw.h` | 2.4 cm | confirmed |
 | Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | confirmed |
 | What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |
@@ -126,9 +133,9 @@ setting:
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
 | More enemies attack at once: melee budget, archers, archers with melee | `more_attackers.txt` with "<melee> <archers> <together>" | off (3, 2, 1 when on) | 0 to 20, 0 to 6, 0 or 1; not tested in the game |
 | More enemies in the open world: how often, how many | `more_enemies.txt` with "<how often> <how many>" | off (4, 2 when on) | 1 to 20, 1 to 10; not tested in the game |
-| VR archery: the right hand nocks and draws the game's bow, and the arrows aim along the hands | `vr_bow.txt` with "<mode> <aim distance m> <full stick degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-2> <reticle 0-2>"; mode 0 only the draw, 1 the arrows launched along the hands, 2 that and the stick on the game camera (Jin's upper body follows; the view may shake), 3 the stick only. The distance and stick numbers are for the stick. With the grips (the default) LG takes the bow from Jin's back and RG an arrow from his quiver; with the triggers LT raises it and RT draws, as before. The line: 0 between the controllers, 1 along Jin's index knuckles, 2 that and the arrow starts at the left knuckle. The reticle: 0 shown, 1 the bow's hidden, 2 also the general one | off (1, 20, 12, 0, 1, 1, 2, 2 when on) | 0 to 3, 2 to 200, 2 to 90, 0 or 1, 0 or 1, 0 or 1, 0 to 2, 0 to 2; the line and the reticle not yet tested; the draw and the stick tested in bouts 17 and 19, the launch and the bow in the hand in bout 20; the grips not yet |
-| The bow with the grips: where the quiver is, how near the hands must be, the string | `bow_grips.txt` with "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm> <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1> <player's LT 0 kept / 1 passes> <with the sword 1 takes / 0 not>"; with no quiver, RG at the string nocks at once. The string joint is in the bow's own skeleton; 0 takes the one that the game's own draw moves the most. The player's LT is kept from the game while Jin's arms are posed, so only LG brings the bow out; with the sword out the grips still take the bow and an arrow, and the game puts the sword away | 0, 30, 25, 0, 70, 1, 0, 1 | 0 to 2, 5 to 80, 5 to 80, -1 to 255, 10 to 120, 0 or 1, 0 or 1, 0 or 1; nothing taken in bout 22 (the sword was out); not tested since |
-| Where the bow and the quiver are on the body, for the grips | `kBowSpot`, `kHipQuiver` and `kShoulderQuiver` in `BowGrips.h`, from the eye, cm forward, left, up; and the game's own bow (on joint 5) and quiver (type 13) | -12 16 -22, -10 -22 -68, -12 -16 -22 | estimates |
+| VR archery: the right hand nocks and draws the game's bow, and the arrows aim along the hands | `vr_bow.txt` with "<mode> <aim distance m> <full stick degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3> <reticle 0-2>"; mode 0 only the draw, 1 the arrows launched along the hands, 2 that and the stick on the game camera (Jin's upper body follows; the view may shake), 3 the stick only. The distance and stick numbers are for the stick. With the grips (the default) LG takes the bow from Jin's back and RG an arrow from his quiver; with the triggers LT raises it and RT draws, as before. The line: 0 between the controllers, 1 along Jin's index knuckles, 2 that and the arrow starts at the left knuckle, 3 (the default) the arrow locks in at the nock: from the right index knuckle through the rest between the left index and middle fingers, pivoting at most `bow_grips.txt`'s 9th number off the bow's line, laid on that line, the bow bent as far as the string is pulled, and launched from the rest along it. The reticle: 0 shown, 1 the bow's hidden, 2 also the general one | off (1, 20, 12, 0, 1, 1, 3, 2 when on) | 0 to 3, 2 to 200, 2 to 90, 0 or 1, 0 or 1, 0 or 1, 0 to 3, 0 to 2; line 3 not yet tested; the line and the reticle not yet tested; the draw and the stick tested in bouts 17 and 19, the launch and the bow in the hand in bout 20; the grips not yet |
+| The bow with the grips: where the quiver is, how near the hands must be, the string | `bow_grips.txt` with "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm> <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1> <player's LT 0 kept / 1 passes> <with the sword 1 takes / 0 not> <pivot degrees>"; with no quiver, RG at the string nocks at once. The string joint is in the bow's own skeleton; 0 takes the one that the game's own draw moves the most. The player's LT is kept from the game while Jin's arms are posed, so only LG brings the bow out; with the sword out the grips still take the bow and an arrow, and the game puts the sword away. The pivot is how far the nocked arrow may turn about its rest, off the bow's line, with `vr_bow.txt`'s line 3: 12 degrees lets the draw hand move about 13 cm to the side at a 60 cm draw; 0 keeps the arrow on the bow's line, 90 lets it go anywhere | 0, 30, 25, 0, 70, 1, 0, 1, 12 | 0 to 2, 5 to 80, 5 to 80, -1 to 255, 10 to 120, 0 or 1, 0 or 1, 0 or 1, 0 to 90; nothing taken in bout 22 (the sword was out); not tested since; the pivot not yet tested |
+| Where the bow and the quiver are on the body, for the grips | `kBowSpot`, `kHipQuiver` and `kShoulderQuiver` in `BowGrips.h`, cm forward, left, up from the chest (joint 10, its axes) or the hips (joint 3, the chest's heading made level), as the gadgets; and the game's own bow (on joint 5) and quiver (type 13) | the bow -3 16 18 and the shoulder quiver -3 -16 18 from the chest, the hip quiver -2 -22 3 from the hips (where -12 16 -22, -12 -16 -22 and -10 -22 -68 from the eye put them at rest) | estimates |
 | Gadgets taken from Jin's body with the grips: the gourd drunk at the mouth heals, a kunai thrown presses RB (docs/TORSO-GADGETS.md) | `torso_gadgets.txt` with "<reach cm> <throw m/s> <drink s> <heal 0 D-pad up / 1 down / 2 left / 3 right> <mouth cm>" | off (12, 1.8, 0.5, 0, 14 when on) | 4 to 40, 0.5 to 8, 0 to 3, 0 to 3, 5 to 40; not tested in the game |
 | Where the gadgets are on the body | `kPlaces` in `TorsoGadgets.h`, cm forward, left, up from the chest (joint 10, its axes) or the hips (joint 3, the chest's heading made level) | the gourd 16 -9 2 from the hips, a kunai 14 9 -6 from the chest | estimates |
 | How near the hands nock, where the draw starts and where it is full, and the least hold of RT | `nockRadius`, `drawStart`, `fullDraw` and `minHoldMs` in `VrBow.h` | 20, 28 and 60 cm, 0.18 s | not set yet |
@@ -202,9 +209,18 @@ turn that off.
 | Stereo in matched pairs | `stereo_on.txt` turns it on | off | on or off |
 | Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
+| The HUD's edges on a panel in front of you | `hud.txt` turns it on | off | on or off; numbers in the file (`docs/STATUS.md`) |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
 
 The launcher's Graphics page changes the game's own graphics settings, as
 `tools/vr_graphics.ps1` does, and can put the player's own back. **The values of the
 game's upscaling quality (`UpscaleQuality`) are taken from the order of its menu, and
 were not checked in the game.**
+
+## Debug
+
+The Debug tab lists the diagnostics (`DebugSwitches()` in `LauncherCore.h`): each only
+logs, all are off by default, none is tested. Its presets (Combat bout, AI bout, Body bout,
+All debug off) set the whole list. What each logs, and how to read it:
+[docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md). A new diagnostic goes in `DebugSwitches()` and
+`tools/uninstall.ps1`; a new development switch in `DevSwitches()`.

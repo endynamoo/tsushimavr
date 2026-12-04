@@ -23,8 +23,16 @@ void SetGuards(bool on);
 void SetGuardBreak(bool on);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
+// The game's moves play freely (the default; finisher_old_feel.txt turns it off): the
+// mod leaves all of Jin's body to the game's animation, eases in and out of it, pulls the
+// two together only until it lands, and hands back when Jin's action changes after it
+// (GameMove.h SetEndByAction), not at a fixed time.
+void SetMoveFeel(bool free);
+bool MovesFree();
 // damage_by_hit.txt: a real hit's damage by how hard and where it lands (Damage.h).
 void SetDamageByHit(bool on);
+// no_heavy_swing.txt turns heavy swings off (HeavySwing.h): every swing is the light attack.
+void SetHeavySwings(bool on);
 // animal_hits.txt: real swings hit animals too (deer, boars, bears, wolves, dogs, foxes,
 // horses that are not Jin's, ...), by how hard they land (AnimalKind.h). Off: the blade
 // leaves them alone, as it leaves Jin's own horse always.
@@ -47,11 +55,11 @@ void SetGaze(float heading);
 // captured per enemy class, and a VR swing plays the class's reaction on the enemies in the
 // cone; a hit on an enemy who is reacting to Jin is stamped Blocked, as the game does.
 void SetPairReact(bool on);
-// +0xB1E980 SetPairState(comp, 0, info) was called (game thread).
+// +0xB1EE70 SetPairState(comp, 0, info) was called (game thread).
 void OnPairStart(uintptr_t comp, uintptr_t info);
 // react_solo.txt: each enemy class's own reaction abilities (what his melee AI fires,
-// +0xA7ABE0) are logged and kept per class; a VR swing fires the class's last one on the
-// enemies in the cone (+0x872EB0), and hits on them for 1.2 s are stamped Blocked.
+// +0xA7B0D0) are logged and kept per class; a VR swing fires the class's last one on the
+// enemies in the cone (+0x873320), and hits on them for 1.2 s are stamped Blocked.
 void SetSoloReact(bool on);
 // react_browse.txt: each VR swing makes the nearest enemy in the cone play the next ability
 // of his own weapon (its rows: [gadget+0x28]+0x350, 0xE0 each, count +0x358), and logs it,
@@ -74,6 +82,8 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand.
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]);
+// Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
+bool BladeInHand();
 
 // The camera update only: the game makes its own hits on that thread. `ignore` is what
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.

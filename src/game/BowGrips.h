@@ -9,9 +9,12 @@
 //                  anywhere puts it away (LT up), as the right grip keeps the sword
 //   an arrow       the right grip at the quiver (the game's quiver at his right hip, or
 //                  behind the right shoulder) takes an arrow into the right hand
-//   nock           the arrow hand within 20 cm of the bow hand: a tick in the right hand
+//   nock           the arrow hand within 20 cm of the bow hand: a tick in the right hand. The
+//                  arrow then locks onto its line, between the left index and middle fingers
+//                  (ArrowNock.h, with vr_bow.txt's 7th number 3)
 //   draw           pull back: past 28 cm the mod holds RT (the game's draw), 60 cm is full;
-//                  the string's middle follows the right hand (StringFinder, PullString)
+//                  the string's middle follows the right hand (StringFinder, PullString), and
+//                  the bow bends as far as it is pulled (arrownock::BowBend)
 //   loose          let go of the right grip: past 28 cm the mod lets go of RT and the game
 //                  shoots (RT is held for at least 0.18 s); before that, the arrow is let
 //                  down and no shot is made
@@ -25,6 +28,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
 
 namespace tsv::bowgrips {
@@ -50,7 +54,9 @@ struct Config {
     // cm from the left wrist to the bow on his back, or its spot, with the sword away (bout
     // 23: four reaches over the shoulder 44 to 59 cm away were refused at 30).
     float bowReach = 45.0f;
-    float quiverReach = 25.0f;  // cm from the right wrist to the quiver, or its spot
+    // cm from the right wrist to the quiver, or its spot: 25 until bout 108 (the owner: "an
+    // easier way to pull it, as easy as the katana now").
+    float quiverReach = 30.0f;
     // The string's middle in the bow's own skeleton: 0 the joint that the game's own draw
     // moves the most (found in the first draw), N that joint, -1 the string is left alone.
     int stringJoint = 0;
@@ -63,12 +69,17 @@ struct Config {
     // bow and an arrow, and the game puts the sword away as it does for its LT; false they
     // take nothing until the sword is put away (bout 22's build).
     bool withSword = true;
+    // How far the nocked arrow may turn about its rest, off the bow's line (9th number,
+    // degrees; ArrowNock.h, with vr_bow.txt's 7th number 3). 12 lets the draw hand move about
+    // 13 cm to the side at a 60 cm draw, the spread from the chin to the ear, before the
+    // arrow stops turning; 0 keeps it on the bow's line, 90 lets it go anywhere.
+    float pivot = 12.0f;
 };
 
 // bow_grips.txt: "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm>
 // <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1> <player's LT
-// 0 kept / 1 passes> <with the sword 1 takes / 0 not>", all optional. Out-of-range numbers
-// keep the default.
+// 0 kept / 1 passes> <with the sword 1 takes / 0 not> <pivot degrees 0-90>", all optional.
+// Out-of-range numbers keep the default.
 inline Config Parse(const float* numbers, int count) {
     Config config;
     if (count > 0 && numbers[0] >= 0.0f && numbers[0] <= 2.0f) {
@@ -95,24 +106,62 @@ inline Config Parse(const float* numbers, int count) {
     if (count > 7) {
         config.withSword = numbers[7] != 0.0f;
     }
+    if (count > 8 && numbers[8] >= 0.0f && numbers[8] <= 90.0f) {
+        config.pivot = numbers[8];
+    }
     return config;
 }
 
 // ---------------------------------------------------------------------------------------
 // The places, in Jin's model space.
 
-// Spots on the body, from the eye (the player's head in Jin's model space). Jin's eye is
-// about 165 cm up and his hips about 95.
-inline constexpr float kBowSpot[3] = {-12.0f, 16.0f, -22.0f};       // behind the left shoulder
+// Spots on the body, each a child of one of the gadgets' anchors (torsogadgets::AnchorFrame):
+// cm forward, left and up in that anchor's frame. So each follows his body as the gourd and
+// the kunai do, and is grabbed from one place on him (the owner, 2026-12-03: "a child to an
+// anchor that drives its movement"). The bow and the shoulder quiver hang on the chest
+// (joint 10, leaning and twisting with it); the hip quiver on the belt (the hips, joint 3,
+// along the chest's heading made level), as the gourd does.
+//
+// Until 2026-12-03 they were offsets from the eye (the view's anchor) along his root's axes:
+// the bow's {-12, 16, -22}, the shoulder quiver's {-12, -16, -22} and the hip quiver's
+// {-10, -22, -68}. Those moved with the camera's boom to his head, but not with his lean or
+// the chest's twist. The offsets below put the spots where those were with Jin at rest
+// (torsogadgets::RestBody; tests/bow_grips_selftest.cpp checks it to 0.5 cm).
+//
+// At rest, beside the gadgets (torsogadgets::kPlaces; the gourd on the belt is 26 cm forward
+// of the hips and 9 to their right, the kunai on the chest strap 23 forward of the chest
+// joint and 9 to its left):
+//   the bow             3 cm behind the chest joint (near his back), 16 to its left and 18
+//                       above it: behind the left shoulder. 36 cm from the kunai, 26 behind
+//                       it, 24 higher and 7 further left
+//   the shoulder quiver the bow's spot on his right: 35 cm from the sticky bomb
+//   the hip quiver      2 cm behind the hips, 22 to their right and 3 above: on the right hip,
+//                       a little back. 31 cm from the gourd, 28 behind it, 13 further right,
+//                       about as high (1 cm); 28 from the smoke bomb
+// The reaches overlap there: the quiver's 25 cm (from the wrist) and the gourd's 17 (from the
+// grip), settled by torsogadgets::GourdFirst; and the kunai's place is inside the bow's 45 cm,
+// so with the bow's grips on a left hand at the kunai is at the bow first.
+struct Spot {
+    torsogadgets::Anchor anchor;
+    float offset[3];  // cm: forward, left, up from the anchor
+};
+
+inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-3.0f, 16.0f, 18.0f}};
+inline constexpr Spot kShoulderQuiver = {torsogadgets::Anchor::Chest, {-3.0f, -16.0f, 18.0f}};
+// Bout 121: where the owner's right grip pressed for it (three presses, within 2 cm).
+inline constexpr Spot kHipQuiver = {torsogadgets::Anchor::Belt, {-17.7f, -11.1f, 13.6f}};
+
 // With the sword out, the bow only from a left hand this close (cm): LG is also the guard.
 inline constexpr float kSwordOutReach = 15.0f;
-inline constexpr float kShoulderQuiver[3] = {-12.0f, -16.0f, -22.0f};
-inline constexpr float kHipQuiver[3] = {-10.0f, -22.0f, -68.0f};    // right hip, a bit back
 
-inline void FromEye(const float eye[3], const float offset[3], float out[3]) {
-    for (int i = 0; i < 3; ++i) {
-        out[i] = eye[i] + offset[i];
-    }
+// The quiver's spot for bow_grips.txt's choice (Hip or Shoulder).
+inline const Spot& QuiverSpot(Quiver quiver) {
+    return quiver == Quiver::Shoulder ? kShoulderQuiver : kHipQuiver;
+}
+
+// A spot in Jin's model space. False if its anchor is not known.
+inline bool SpotPoint(const torsogadgets::Body& body, const Spot& spot, float out[3]) {
+    return torsogadgets::AnchorPoint(body, spot.anchor, spot.offset, out);
 }
 
 inline float Distance(const float a[3], const float b[3]) {
@@ -145,10 +194,12 @@ inline Reach Measure(const float wrist[3], bool objectKnown, const float object[
 // What the pose thread measured for the grips, read by the input thread.
 struct Reaches {
     bool known = false;
-    Reach bow;       // the left wrist to the bow on his back, and to kBowSpot
+    Reach bow;       // the left wrist to the bow on his back, and to its spot (kBowSpot)
     Reach quiver;    // the right wrist to the game's quiver, and to the quiver's spot
     bool swordOut = false;  // the sword is in his hand (drawn, held or on its way out)
     bool scabbardFirst = false;  // the left hand is in reach of the scabbard: that goes first
+    bool gourdFirst = false;     // the right hand is nearer the gourd than the quiver
+                                 // (torsogadgets::GourdFirst): the gourd goes first
 };
 
 // Why a grip took nothing.
@@ -160,6 +211,7 @@ enum class Refusal {
     ScabbardFirst,  // the left hand is at the scabbard (the sword's draw goes first)
     SwordOut,       // the sword is in his hand and bow_grips.txt's 8th number is 0
     SwordOutNear,   // the sword is out and the hand is not right at the bow
+    GourdFirst,     // the right hand is nearer the gourd on the belt than the quiver
 };
 
 inline const char* RefusalName(Refusal why) {
@@ -170,6 +222,7 @@ inline const char* RefusalName(Refusal why) {
         case Refusal::OutOfReach: return "out of reach";
         case Refusal::ScabbardFirst: return "the scabbard is in reach and goes first";
         case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
+        case Refusal::GourdFirst: return "the gourd is nearer and goes first";
         case Refusal::SwordOutNear:
             return "the sword is out: the left hand must be within 15 cm of the bow";
     }
@@ -186,6 +239,9 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
     }
     if (left && r.scabbardFirst) {
         return Refusal::ScabbardFirst;
+    }
+    if (!left && r.gourdFirst) {
+        return Refusal::GourdFirst;
     }
     if (!reach.in) {
         return Refusal::OutOfReach;
@@ -342,7 +398,18 @@ public:
             } else {
                 rightTaken_ = rightTaken_ || bow_;  // with the bow out RB never reaches the game
                 out.event = Event::ArrowMissed;
+                // As the katana's grip does: closed short of it, it takes the arrow as the hand
+                // gets there, for as long as the grip is held (only with the bow out: else the
+                // grip was meant for something else).
+                reachingQuiver_ = bow_ && config.quiver != Quiver::None;
             }
+        } else if (reachingQuiver_ && in.grip[1] && !arrow_ && bow_ &&
+                   Take(in.reach, in.reach.quiver, false, config) == Refusal::None) {
+            reachingQuiver_ = false;
+            arrow_ = true;
+            rightTaken_ = true;
+            out.event = Event::TookArrow;
+            out.swordOut = in.reach.swordOut;
         }
         if (released[1] && arrow_) {
             arrow_ = false;
@@ -358,6 +425,7 @@ public:
             }
         }
         rightTaken_ = rightTaken_ && in.grip[1];
+        reachingQuiver_ = reachingQuiver_ && in.grip[1] && bow_ && !arrow_;
 
         // The stage.
         if (!bow_) {
@@ -421,6 +489,7 @@ private:
     bool leftTaken_ = false;
     bool waitSword_ = false;  // the bow taken with the sword out: LT waits for it to go
     bool rightTaken_ = false;
+    bool reachingQuiver_ = false;  // the right grip closed short of the quiver, still held
     bool rtDown_ = false;
     uint64_t rtSince_ = 0;
     uint64_t releaseAt_ = 0;

@@ -97,13 +97,13 @@ void TestDraw() {
         a.Step();
         Check("nocked near the bow", a.last.stage == Stage::Nocked && a.last.event == Event::Nocked);
         Check("no RT while nocked", !a.last.holdRT);
-        a.Pull(0.40f, 300);
+        a.Pull(0.38f, 300);
         Check("drawing past 28 cm", a.last.stage == Stage::Drawing && a.last.holdRT);
         Check("tension part way", a.last.tension > 0.3f && a.last.tension < 0.5f);
         a.Pull(0.65f, 300);
         Check("full draw", a.last.stage == Stage::Full && a.Count(Event::Full) == 1);
         Check("full tension", Near(a.last.tension, 1.0f, 1e-4f));
-        a.Pull(0.52f, 200);
+        a.Pull(0.44f, 200);  // under full draw (0.52) less 5 cm
         Check("eased off: drawing again", a.last.stage == Stage::Drawing && a.last.holdRT);
         a.Pull(0.62f, 200);
         Check("full again clicks again", a.Count(Event::Full) == 2);
@@ -221,15 +221,17 @@ void TestConfig() {
     Check("parse: out of range keeps defaults", kept.mode == 1 &&
                                                     Near(kept.aimDistance, 2000.0f, 1e-3f) &&
                                                     Near(kept.fullStick, 12.0f, 1e-3f));
-    Check("parse: the knuckle line and no reticle by default",
-          plain.line == 2 && plain.reticle == 2 && plain.grips);
+    Check("parse: the arrow locked in at the nock and no reticle by default",
+          plain.line == 3 && plain.reticle == 2 && plain.grips);
     const float eight[8] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
     const vrbow::Config lines = vrbow::Parse(true, eight, 8);
     Check("parse: 7th and 8th numbers", lines.line == 0 && lines.reticle == 1);
-    const float badEight[8] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 3.0f, -1.0f};
+    const float knuckles[7] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 2.0f};
+    Check("parse: the old knuckles' line is 2", vrbow::Parse(true, knuckles, 7).line == 2);
+    const float badEight[8] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 1.0f, 4.0f, -1.0f};
     const vrbow::Config badLines = vrbow::Parse(true, badEight, 8);
     Check("parse: 7th and 8th out of range keep defaults",
-          badLines.line == 2 && badLines.reticle == 2);
+          badLines.line == 3 && badLines.reticle == 2);
     {
         const float origin[3] = {0.0f, 0.0f, 0.0f}, dir[3] = {1.0f, 0.0f, 0.0f};
         const float point[3] = {5.0f, 3.0f, 4.0f};

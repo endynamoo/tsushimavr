@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 
+#include "core/LaunchProgress.h"
 #include "core/ModSwitches.h"
 #include "launcher/LauncherCore.h"
 
@@ -71,12 +72,102 @@ void TestTable() {
                                                      !files.count(tsv::modswitch::kRuntimeFile));
     int tested = 0;
     for (const Setting& s : Settings()) tested += s.tested ? 1 : 0;
-    Check("table: the tested settings", tested == 23);  // 9, and 14 from the fights of 2026-12-02
+    // 9, 14 from the fights of 2026-12-02, and 7 of 2026-12-03 (enemies and VR swings, horse)
+    Check("table: the tested settings", tested == 30);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
         Check("table: tested", Find(file) && Find(file)->tested);
     }
+}
+
+bool InList(const std::vector<const wchar_t*>& list, const wchar_t* file) {
+    for (const wchar_t* f : list) {
+        if (std::wcscmp(f, file) == 0) return true;
+    }
+    return false;
+}
+
+const DebugPreset* FindPreset(const wchar_t* name) {
+    for (const DebugPreset& p : DebugPresets()) {
+        if (std::wcscmp(p.name, name) == 0) return &p;
+    }
+    return nullptr;
+}
+
+// The Debug tab: diagnostics only, off by default, never tested, with presets.
+void TestDebug() {
+    std::set<std::wstring> files;
+    int groups[static_cast<int>(DebugGroup::Count)] = {};
+    for (const DebugSwitch& d : DebugSwitches()) {
+        const std::wstring file = d.file;
+        Check("debug: each file once", files.insert(file).second);
+        Check("debug: a group", d.group != DebugGroup::Count && DebugGroupName(d.group)[0] != L'\0');
+        Check("debug: says what it logs", d.what && std::wcslen(d.what) > 20);
+        Check("debug: not a development switch", !InList(DevSwitches(), d.file));
+        if (d.group != DebugGroup::Count) ++groups[static_cast<int>(d.group)];
+        const Setting* s = Find(d.file);
+        Check("debug: on the Debug tab", s && s->tab == Tab::Debug);
+        Check("debug: a switch that turns on", s && s->kind == Kind::On && s->count == 0 && !s->content);
+        Check("debug: never tested", s && !s->tested);
+        Check("debug: never advanced (always shown)", s && !s->advanced);
+        Check("debug: off by default", s && !Default(*s).on && !FileWanted(*s, Default(*s)));
+        Check("debug: the label is what it logs", s && std::wcscmp(s->label, d.what) == 0);
+    }
+    for (int g = 0; g < static_cast<int>(DebugGroup::Count); ++g) {
+        Check("debug: every group has a switch", groups[g] > 0);
+    }
+    for (const Setting& s : Settings()) {
+        Check("debug: only diagnostics on the Debug tab", (s.tab == Tab::Debug) == (FindDebug(s.file) != nullptr));
+        Check("debug: no development switch is a setting", !InList(DevSwitches(), s.file));
+    }
+    // What the bouts of 2026-12-03 used, and the new probes.
+    for (const wchar_t* file : {L"pair_trace.txt", L"plan_probe.txt", L"wave_trace.txt", L"gadget_probe.txt",
+                                L"hit_log.txt", L"melee_tags.txt", L"record_states.txt", L"rig_scan.txt",
+                                L"enemy_scan.txt", L"draw_trace.txt", L"standoff_probe.txt", L"dred.txt",
+                                L"combat_trace.txt", L"miss_mark.txt", L"sync_marks.txt", L"enemy_census.txt",
+                                L"jin_states.txt"}) {
+        Check("debug: listed", FindDebug(file) != nullptr);
+    }
+    Check("debug: a delay to try is not a diagnostic", !FindDebug(L"pose_latency.txt") &&
+                                                           InList(DevSwitches(), L"pose_latency.txt"));
+    // The presets.
+    Check("presets: four", DebugPresets().size() == 4);
+    for (const DebugPreset& p : DebugPresets()) {
+        Check("presets: a name and what it is for", p.name[0] != L'\0' && p.what[0] != L'\0');
+        std::set<std::wstring> in;
+        for (const wchar_t* f : p.files) {
+            Check("presets: only diagnostics", FindDebug(f) != nullptr);
+            Check("presets: each file once", in.insert(f).second);
+        }
+        Check("presets: the video lines up with the log", p.files.empty() || PresetHas(p, L"sync_marks.txt"));
+    }
+    const DebugPreset* combat = FindPreset(L"Combat bout");
+    const DebugPreset* ai = FindPreset(L"AI bout");
+    const DebugPreset* body = FindPreset(L"Body bout");
+    const DebugPreset* off = FindPreset(L"All debug off");
+    Check("presets: the four by name", combat && ai && body && off);
+    if (combat && ai && body && off) {
+        for (const wchar_t* f : {L"hit_log.txt", L"melee_tags.txt", L"pair_trace.txt", L"plan_probe.txt",
+                                 L"wave_trace.txt", L"combat_trace.txt"}) {
+            Check("presets: a combat bout", PresetHas(*combat, f));
+        }
+        for (const wchar_t* f : {L"wave_trace.txt", L"pair_trace.txt", L"plan_probe.txt"}) {
+            Check("presets: an AI bout", PresetHas(*ai, f));
+        }
+        for (const wchar_t* f : {L"record_states.txt", L"combat_trace.txt", L"jin_states.txt"}) {
+            Check("presets: a body bout", PresetHas(*body, f));
+        }
+        Check("presets: all off is nothing", off->files.empty() && !PresetHas(*off, L"hit_log.txt"));
+        Check("presets: a preset leaves out what it does not name", !PresetHas(*ai, L"hit_log.txt"));
+    }
+    // Safe mode sets the diagnostics aside too: a start that crashed may have been one of them.
+    const std::vector<std::wstring> aside = SafeModeAside();
+    bool hitLog = false;
+    for (const std::wstring& f : aside) hitLog = hitLog || f == L"hit_log.txt";
+    Check("debug: safe mode sets them aside", hitLog);
+    // The tab.
+    Check("debug: a tab of its own", std::wcscmp(TabName(Tab::Debug), L"Debug") == 0);
 }
 
 void TestFiles() {
@@ -97,7 +188,7 @@ void TestFiles() {
     Value tested = Default(attackers);
     tested.on = true;
     Check("files: one with tested numbers is made with them",
-          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "8 8 1 1 8 3\n");
+          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "8 8 0 1 8 3 6 1\n");
     Check("files: and is on with any numbers", FromFile(attackers, true, "4 2\n").on);
     // What Defaults shows: no file for any switch.
     Check("defaults: an On switch is off", !Default(on).on && !FileWanted(on, Default(on)));
@@ -315,10 +406,19 @@ void TestSource(const char* root) {
     }
     const std::string uninstall = ReadAll(fs::path(root) / "tools" / "uninstall.ps1");
     Check("source: found", source.size() > 100000 && !uninstall.empty());
+    // Read by code that is on another branch until it is merged: the combat arbiter's trace.
+    const std::set<std::string> pending = {"combat_trace.txt"};
     for (const Setting& s : Settings()) {
         const std::string file = Narrow(s.file);
-        const bool read = source.find("L\"" + file + "\"") != std::string::npos;
+        // A wide name, or a narrow one (WaveTrace.cpp builds its path with char).
+        bool read = source.find("L\"" + file + "\"") != std::string::npos ||
+                    source.find(" \"" + file + "\"") != std::string::npos ||
+                    source.find("(\"" + file + "\"") != std::string::npos;
         const bool removed = uninstall.find("'" + file + "'") != std::string::npos;
+        if (!read && pending.count(file)) {
+            std::printf("  note: %s is read on another branch (not merged yet)\n", file.c_str());
+            read = true;
+        }
         if (!read) std::printf("  not read by the mod: %s\n", file.c_str());
         if (!removed) std::printf("  not removed by the uninstall script: %s\n", file.c_str());
         Check("source: the mod reads it", read);
@@ -332,29 +432,51 @@ void TestSource(const char* root) {
                                      uninstall.find("'TsushimaVR.exe'") != std::string::npos &&
                                      uninstall.find("'tsushimavr.asi'") != std::string::npos);
     Check("source: it puts the kept settings back", uninstall.find("^original\\.") != std::string::npos);
-    // Every switch file the mod reads, the launcher's or not, so that an uninstall leaves none.
-    int switches = 0;
-    for (size_t at = source.find("L\""); at != std::string::npos; at = source.find("L\"", at + 2)) {
-        size_t end = at + 2;
+    // Every switch file the mod reads, the launcher's or not, wide or narrow, so that an
+    // uninstall leaves none, and so that each is a setting, a diagnostic (the Debug tab) or a
+    // development switch: a new switch has to be put in one of the three lists.
+    std::set<std::string> known = {Narrow(tsv::modswitch::kFlatFile), Narrow(tsv::modswitch::kRuntimeFile),
+                                   "safe_mode.txt", "tsushimavr_progress.txt"};
+    for (const Setting& s : Settings()) known.insert(Narrow(s.file));
+    for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
+    // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader
+    // compiler (core/LaunchProgress.h), and a player may write one by hand.
+    for (const tsv::progress::OverlayPipeline& p : tsv::progress::kOverlayPipelines) {
+        known.insert(Narrow(p.offFile));
+    }
+    std::set<std::string> found;
+    for (size_t at = source.find('"'); at != std::string::npos; at = source.find('"', at + 1)) {
+        size_t end = at + 1;
         while (end < source.size() && ((source[end] >= 'a' && source[end] <= 'z') ||
                                        (source[end] >= '0' && source[end] <= '9') || source[end] == '_')) {
             ++end;
         }
-        if (end == at + 2 || source.compare(end, 5, ".txt\"") != 0) continue;
-        const std::string file = source.substr(at + 2, end + 4 - (at + 2));
-        ++switches;
+        if (end == at + 1 || source.compare(end, 5, ".txt\"") != 0) continue;
+        const std::string file = source.substr(at + 1, end + 4 - (at + 1));
+        if (!found.insert(file).second) continue;
         if (uninstall.find("'" + file + "'") == std::string::npos) {
             std::printf("  a switch the uninstall script leaves: %s\n", file.c_str());
             Check("source: the uninstall script removes every switch", false);
         }
+        if (!known.count(file)) {
+            std::printf("  a switch in no list (a setting, Debug, or DevSwitches in LauncherCore.h): %s\n",
+                        file.c_str());
+            Check("source: every switch is a setting, a diagnostic or a development switch", false);
+        }
     }
-    Check("source: switches found", switches > 100);
+    Check("source: switches found", found.size() > 100);
+    // And every development switch is one the mod reads (a stale name is taken out).
+    for (const wchar_t* f : DevSwitches()) {
+        if (!found.count(Narrow(f))) std::printf("  a development switch the mod does not read: %s\n", Narrow(f).c_str());
+        Check("source: development switches are read", found.count(Narrow(f)) == 1);
+    }
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     TestTable();
+    TestDebug();
     TestFiles();
     TestProblems();
     TestSteam();

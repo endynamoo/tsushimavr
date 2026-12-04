@@ -7,9 +7,12 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "game/CameraMath.h"
+#include "platform/CrashGuard.h"
+#include "render/GadgetMesh.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
 
@@ -43,9 +46,15 @@ struct State {
     DXGI_FORMAT painterFormat = DXGI_FORMAT_UNKNOWN;
     bool painterReady = false;
     ComPtr<ID3D12DescriptorHeap> targets;  // one, written again for each image
+    // The torso gadgets' meshes in the window too (with the sparks' switch).
+    gadgetmesh::Painter meshes;
+    DXGI_FORMAT meshesFormat = DXGI_FORMAT_UNKNOWN;
+    bool meshesReady = false;
 };
 
 std::atomic<bool> g_windowSparks{false};
+std::atomic<bool> g_eyeTag{false};
+std::atomic<bool> g_windowPaintersAllowed{false};  // AllowWindowPainters
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
 State& GetState() {
@@ -75,6 +84,7 @@ bool UseQueue(State& s, ID3D12Device* device, ID3D12CommandQueue* queue) {
             CloseHandle(event);
         }
         if (s.fence->GetCompletedValue() < s.lastValue) {
+            crash::CheckDevice(device, S_OK, "the capture copy");
             return false;  // still busy: try again on the next frame
         }
     }
@@ -226,15 +236,26 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
 // For this device and format. A new format is never used: the old pipeline could still be
 // in use, and recordings are the only reason for this.
 bool PreparePainter(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines (HeadTracking.cpp, MakePipelines)
+    }
     if (s.painterFormat == DXGI_FORMAT_UNKNOWN) {
         s.painterDevice = device;
         s.painterFormat = format;
+        // The same shaders as the headset's sparks, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("sparks")) {
+            s.painterReady = false;
+            return false;
+        }
         sparks::Error error;
         D3D12_DESCRIPTOR_HEAP_DESC heap{};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         heap.NumDescriptors = 1;
         const HRESULT hr = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
+        Log("pipeline: making window_sparks");
+        crash::BeginPipeline("window_sparks");
         s.painterReady = SUCCEEDED(hr) && s.painter.Initialize(device, format, &error);
+        crash::EndPipeline("window_sparks");
         if (s.painterReady) {
             Log("sparks: also in the window (format %d)", static_cast<int>(format));
         } else {
@@ -263,6 +284,45 @@ void DrawWindowSparks(State& s, ID3D12Device* device, ID3D12GraphicsCommandList*
     s.painter.Draw(list, shown);
 }
 
+// The game's folder, with its last backslash.
+std::wstring ExeDirectory() {
+    wchar_t path[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir(path, n);
+    const size_t cut = dir.find_last_of(L'\\');
+    return cut == std::wstring::npos ? std::wstring() : dir.substr(0, cut + 1);
+}
+
+// The gadgets' meshes, for this format (once, as the sparks' painter).
+bool PrepareMeshes(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.meshesFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
+        s.meshesFormat = format;
+        // The same shaders as the headset's meshes, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("gadget_meshes")) {
+            s.meshesReady = false;
+            return false;
+        }
+        gadgetmesh::Error error;
+        int fromGame = 0;
+        Log("pipeline: making window_gadget_meshes");
+        crash::BeginPipeline("window_gadget_meshes");
+        s.meshesReady = s.meshes.Initialize(device, format, &error, ExeDirectory().c_str(),
+                                            &fromGame);
+        crash::EndPipeline("window_gadget_meshes");
+        if (s.meshesReady) {
+            Log("gadget meshes: also in the window (format %d; %d of the game's own)",
+                static_cast<int>(format), fromGame);
+        } else {
+            Log("gadget meshes: NOT in the window, %s failed (0x%08X)", error.step,
+                static_cast<unsigned>(error.result));
+        }
+    }
+    return s.meshesReady && s.meshesFormat == format;
+}
+
 // Whether there is anything to draw in the window, and where.
 bool WindowSparks(State& s, ID3D12Device* device, const D3D12_RESOURCE_DESC& source,
                   const RenderedView& view, float region[4]) {
@@ -284,6 +344,18 @@ bool WindowSparks(State& s, ID3D12Device* device, const D3D12_RESOURCE_DESC& sou
 void SetWindowSparks(bool on) {
     if (g_windowSparks.exchange(on) != on) {
         Log("sparks: in the window, for recordings: %s", on ? "ON" : "off");
+    }
+}
+
+void SetEyeTag(bool on) {
+    if (g_eyeTag.exchange(on) != on) {
+        Log("capture: the eye tag in the window's corner (eye_tag.txt): %s", on ? "ON" : "off");
+    }
+}
+
+void AllowWindowPainters() {
+    if (!g_windowPaintersAllowed.exchange(true, std::memory_order_acq_rel)) {
+        Log("pipeline: the window's sparks and meshes may be made now (window_sparks.txt)");
     }
 }
 
@@ -341,6 +413,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    D3D12_RESOURCE_STATES slotState = D3D12_RESOURCE_STATE_COPY_DEST;
     float region[4];
     if (WindowSparks(s, device.Get(), source, view, region)) {
         const D3D12_RESOURCE_BARRIER target =
@@ -349,10 +422,61 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         last = D3D12_RESOURCE_STATE_RENDER_TARGET;
         DrawWindowSparks(s, device.Get(), slot.list.Get(), backbuffer, region, view.sparks);
     }
+    // The gadgets' meshes too, where the 3D view is (recordings: window_sparks.txt).
+    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.meshes.count > 0 &&
+        source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+        const float width = static_cast<float>(source.Width);
+        const float height = static_cast<float>(source.Height);
+        float tanH = 0.0f, tanV = 0.0f;
+        cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
+        float place[4];
+        if (sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, place) &&
+            PreparePainter(s, device.Get(), source.Format) &&
+            PrepareMeshes(s, device.Get(), source.Format)) {
+            if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                const D3D12_RESOURCE_BARRIER target =
+                    Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                slot.list->ResourceBarrier(1, &target);
+                last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+            device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+            const D3D12_VIEWPORT viewport{place[0], place[1], place[2], place[3], 0.0f, 1.0f};
+            const D3D12_RECT scissor{static_cast<LONG>(std::floor(place[0])),
+                                     static_cast<LONG>(std::floor(place[1])),
+                                     static_cast<LONG>(std::ceil(place[0] + place[2])),
+                                     static_cast<LONG>(std::ceil(place[1] + place[3]))};
+            slot.list->RSSetViewports(1, &viewport);
+            slot.list->RSSetScissorRects(1, &scissor);
+            // Lit by the scene as in the headset: the slot holds this image without them.
+            const D3D12_RESOURCE_BARRIER read = Transition(
+                slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            slot.list->ResourceBarrier(1, &read);
+            slotState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(source.Width),
+                          static_cast<uint32_t>(source.Height), slot.texture.Get());
+        }
+    }
+    // eye_tag.txt: which eye this image is, in the window's corner (after everything else).
+    if (g_eyeTag.load(std::memory_order_relaxed) && view.vr && view.pair != 0 &&
+        (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && source.SampleDesc.Count == 1 &&
+        PreparePainter(s, device.Get(), source.Format)) {
+        if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            const D3D12_RESOURCE_BARRIER target =
+                Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            slot.list->ResourceBarrier(1, &target);
+            last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        }
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+        device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+        const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        const D3D12_RECT corner{0, 0, 16, 16};
+        slot.list->ClearRenderTargetView(rtv, view.eye == 1 ? white : black, 1, &corner);
+    }
     D3D12_RESOURCE_BARRIER end[2] = {
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
-        Transition(slot.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_COMMON)};
+        Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);
     if (FAILED(slot.list->Close())) {
         ++s.stats.skipped;
@@ -439,6 +563,15 @@ Stats GetStats() {
     State& s = GetState();
     std::lock_guard lock(s.mutex);
     return s.stats;
+}
+
+ID3D12Resource* SlotTexture(int slot) {
+    if (slot < 0 || slot >= kSlots) {
+        return nullptr;
+    }
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    return s.slots[slot].texture.Get();
 }
 
 }  // namespace tsv::capture

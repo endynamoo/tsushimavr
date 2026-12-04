@@ -105,12 +105,12 @@ void Archetypes() {
 }
 
 void Classes() {
-    Check("CStep", ClassOf(0x112DBC0) == Class::Step);
-    Check("CStepSwap", ClassOf(0x11728D0) == Class::StepSwap);
-    Check("CHorse", ClassOf(0x125E700) == Class::Horse);
-    Check("CHero", ClassOf(0x1202ED0) == Class::Hero);
-    Check("a weapon is not a character", ClassOf(0x11F6C90) == Class::Other);
-    Check("CBird is not a character", ClassOf(0x128A348) == Class::Other);
+    Check("CStep", ClassOf(0x113FB70) == Class::Step);
+    Check("CStepSwap", ClassOf(0x11849C0) == Class::StepSwap);
+    Check("CHorse", ClassOf(0x1270860) == Class::Horse);
+    Check("CHero", ClassOf(0x1214EF0) == Class::Hero);
+    Check("a weapon is not a character", ClassOf(0x1208CB0) == Class::Other);
+    Check("CBird is not a character", ClassOf(0x129C5E8) == Class::Other);
     Check("Jin is never a target", !IsCharacter(Class::Hero));
     Check("characters", IsCharacter(Class::Step) && IsCharacter(Class::StepSwap) &&
                             IsCharacter(Class::Horse) && !IsCharacter(Class::Other));

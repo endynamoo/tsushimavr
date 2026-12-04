@@ -1,0 +1,44 @@
+#pragma once
+
+#ifndef XR_USE_PLATFORM_D3D12
+#define XR_USE_PLATFORM_D3D12
+#endif
+#ifndef XR_USE_GRAPHICS_API_D3D12
+#define XR_USE_GRAPHICS_API_D3D12
+#endif
+#include <windows.h>
+#include <d3d12.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+
+#include <string>
+
+// The game's HUD on a quad of its own in front of the player (HudLayout.h says why and
+// how). Off unless hud.txt is in the game folder; its numbers are read again when it is
+// saved. All of it runs on the headset's render thread.
+namespace tsv::xr::hudlayer {
+
+// After the session and the eye swapchains: a swapchain of its own and a pipeline. Safe to
+// call once; false (and the HUD stays off) if anything fails.
+bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_t eyeWidth,
+            uint32_t eyeHeight, const std::wstring& dir);
+
+// Whether hud.txt is there (looked at once a second; the numbers are read again when it
+// changes).
+bool Wanted();
+
+// Draws the edges of the game's image (an SRV in the heap that is already set on the list)
+// into the HUD's image. Call while recording the headset's frame; then Release() after the
+// list was executed, whether or not anything was drawn.
+bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
+            D3D12_GPU_DESCRIPTOR_HANDLE source);
+void Release();
+
+// The quad for this frame, if Record drew into it: head is the point between the eyes,
+// headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game image's.
+bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
+           float imageTanH, float imageTanV, XrCompositionLayerQuad* quad);
+
+void Destroy();
+
+}  // namespace tsv::xr::hudlayer

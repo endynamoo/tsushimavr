@@ -18,7 +18,7 @@
 
 namespace tsv::nativedrop {
 
-inline constexpr uintptr_t kClockOffset = 0x1489DF4;  // the game's clock, 1440 a second
+inline constexpr uintptr_t kClockOffset = 0x149EDF4;  // the game's clock, 1440 a second
 inline constexpr float kGravity = 981.0f;      // cm/s^2
 inline constexpr float kMostSpeed = 1200.0f;   // cm/s, so a bad sample cannot lose it
 inline constexpr float kThickness = 3.0f;      // cm above the floor when it lies there
@@ -60,6 +60,8 @@ inline constexpr Body kScabbard{{-15.4f, 88.5f}, 36.5f, false};
 // A point sticks in when it goes into the ground at least this fast, and within 45
 // degrees of straight in. Or when it was already in the ground, and let go slowly.
 inline constexpr float kStickCos = 0.7071f;
+// A death's drop turns point-down this often (Fallen::PointDown; the owner, 2026-12-03).
+inline constexpr float kDeathPointDownChance = 1.0f / 3.0f;
 inline constexpr float kStickSpeed = 150.0f;   // cm/s into the ground: it goes in least
 inline constexpr float kStickFast = 900.0f;    // and most
 inline constexpr float kStickLeast = 6.0f;     // cm in, along the point
@@ -77,7 +79,7 @@ inline constexpr float kRayDown = 2000.0f;   // cm down from there
 inline constexpr float kAnswerWait = 0.15f;  // s without an answer, then his feet's height
 inline constexpr float kMostRise = 1.19f;    // it lies at 50 degrees at most
 
-// The game's surface types, in the order of its table of names (+0x17A1910).
+// The game's surface types, in the order of its table of names (+0x17B6AC0).
 inline constexpr const char* kSurfaces[] = {
     "Unspecified", "Leaves", "Stone",   "SolidMetal", "Ice",   "Bamboo", "Water",
     "Wood",        "Body",   "Dirt",    "Grass",      "Gravel", "Tile",   "Fabric",
@@ -175,6 +177,46 @@ public:
     // Under its point if that was known, or else under its middle or an end.
     int surface() const { return tipKnown_ ? tipSurface_ : surface_; }
 
+    // Turns it point-down as it falls, over `seconds`, leaning by (`leanX`, `leanY`) (a
+    // share of straight down). A death's drop, now and then (the owner, 2026-12-03: "fake
+    // it and give it a predefined chance"): the point then goes in where the ground allows.
+    void PointDown(float seconds, float leanX, float leanY) {
+        if (!active_ || resting_) {
+            return;
+        }
+        std::memcpy(turnFrom_, place_, sizeof(turnFrom_));
+        std::memcpy(turnTo_, place_, sizeof(turnTo_));
+        float z[3] = {leanX, leanY, -1.0f};
+        const float zl = std::hypot(z[0], z[1], z[2]);
+        for (float& v : z) {
+            v /= zl;
+        }
+        float x[3] = {place_[0], place_[1], place_[2]};
+        const float along = Dot(x, z);
+        for (int i = 0; i < 3; ++i) {
+            x[i] -= z[i] * along;
+        }
+        float xl = std::hypot(x[0], x[1], x[2]);
+        if (!(xl > 1.0e-3f)) {
+            x[0] = 1.0f;
+            x[1] = x[2] = 0.0f;
+            xl = 1.0f;
+        }
+        for (float& v : x) {
+            v /= xl;
+        }
+        const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2],
+                            z[0] * x[1] - z[1] * x[0]};
+        for (int i = 0; i < 3; ++i) {
+            turnTo_[i] = x[i];
+            turnTo_[4 + i] = y[i];
+            turnTo_[8 + i] = z[i];
+        }
+        turn_ = 0.0f;
+        turnTime_ = std::fmax(0.05f, seconds);
+    }
+    bool turning() const { return turnTime_ > 0.0f && turn_ < 1.0f; }
+
     // False, and nothing changes, unless everything can be read. The speed is limited.
     bool Drop(const float place[16], const float velocity[3], float floor,
               const Body& body = kKatana) {
@@ -198,6 +240,8 @@ public:
         age_ = 0.0f;
         std::memcpy(start_, place_, sizeof(start_));
         slow_ = speed <= kPlantSpeed;
+        turn_ = 1.0f;
+        turnTime_ = 0.0f;
         tipKnown_ = false;
         tipSurface_ = surface_ = kNoSurface;
         tipAsked_ = false;
@@ -342,6 +386,7 @@ private:
         return true;
     }
 
+
     // Pushed into the ground by hand, and let go there: it stays exactly there.
     bool Plant() {
         float tip[3], into[3], above = 0.0f;
@@ -410,6 +455,23 @@ private:
             }
             resting_ = slide_ >= 1.0f;
             return;
+        }
+        if (turning()) {  // PointDown: its turn, the place kept
+            turn_ = std::fmin(1.0f, turn_ + dt / turnTime_);
+            const float share = 1.0f - (1.0f - turn_) * (1.0f - turn_);
+            const float at[3] = {place_[12], place_[13], place_[14]};
+            nativedraw::Blend(turnFrom_, turnTo_, share, place_);
+            place_[12] = at[0];
+            place_[13] = at[1];
+            place_[14] = at[2];
+            // Its point must not reach the ground half turned (one chance to stick): the
+            // rest of the turn then happens at once.
+            float tip[3], into[3], above = 0.0f;
+            Tip(place_, tip, into);
+            if (turn_ < 1.0f && Above(tip, &above) && above <= 2.0f) {
+                std::memcpy(place_, turnTo_, 12 * sizeof(float));
+                turn_ = 1.0f;
+            }
         }
         float flat[16];
         LieDown(flat);
@@ -488,6 +550,10 @@ private:
 
     bool active_ = false;
     bool resting_ = false;
+    float turnFrom_[16] = {};  // PointDown: from, to, how far (0 to 1) and over how long
+    float turnTo_[16] = {};
+    float turn_ = 1.0f;
+    float turnTime_ = 0.0f;
     float place_[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float landed_[16] = {};
     float flat_[16] = {};
@@ -592,7 +658,7 @@ enum class Moved {
 // clock (headset, 2026-11-30: 121 after a fast travel and 82 after what was probably a
 // death), so the player's own steps decide: START in play opens the map, and Y on it
 // travels. This is from ONE real fast travel, so it is temporary. The game has a
-// FastTravel restart flag (0x10, see 0x831C30), but where it is kept was not found.
+// FastTravel restart flag (0x10, see 0x8320A0), but where it is kept was not found.
 class TravelWatch {
 public:
     // Call it for every image in play. Times are in ms: `start` and `y` are the last

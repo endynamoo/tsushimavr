@@ -16,7 +16,7 @@ struct Snapshot {
     bool valid;
 };
 
-// Eye pose for the body anchor, taken at View::SetPose (module+0x806E50). The
+// Eye pose for the body anchor, taken at View::SetPose (module+0x8072C0). The
 // basis is level and follows the game camera's heading; the position includes the
 // first-person offset and, in VR, the head offset. This is the pose path the body anchor uses,
 // not the palette render camera. Translation is row 3 of a row-vector matrix in
@@ -35,7 +35,7 @@ struct EyePose {
 };
 
 // Hooks the transform-batch builder that writes the camera palette
-// (module+0xEDEEF0 entry, module+0xB2E1BC return on build v1053.9.0623.1807).
+// (module+0xEF1D90 entry, module+0xB2E6AC return on build v1053.9.0623.1807).
 // Logs candidate palette bases and applies a live yaw offset to a chosen base.
 void Start(const std::wstring& moduleDir);
 void Stop();
@@ -53,5 +53,25 @@ bool GetSnapshot(Snapshot* out);
 // Latest final eye pose from the pose path. Returns false until the first pose
 // copy (or while the seqlock write is in progress).
 bool GetEyePose(EyePose* out);
+
+// The game's quick-fire tool, the one RB throws (TorsoGadgets.h QuickFireAmmo: 18 the kunai,
+// 19 the smoke bomb, 20 the sticky bomb). `want` 0 to 30 makes it Jin's saved choice, which
+// the game makes his tool on its next frame if he has it; -1 only reads. Returns Jin's tool
+// now, or -2 if it cannot be read (not in the game, or another build).
+int QuickFireTool(int want);
+
+// infinite_arrows.txt "all": a gadget taken from Jin's body with none left gets one, so RB can
+// throw it (bout 104: the kunai count was 0, and the game never took the tool). Only when
+// Jin's count reads 0 in every bank (RE-NOTES.md "Arrows, darts and bombs in the inventory"),
+// so a bank the game might be using instead is never written. `item`: TorsoGadgets.h Item.
+bool TopUpGadget(int item);
+
+// Jin's saved quick-fire choice as it is (the tool the game makes his and RB throws), or -2
+// if it cannot be read. `want` 0 to 30 then writes it over; -1 only reads.
+int QuickFireChoice(int want);
+
+// The RB press (xr::GadgetThrow::tick) whose thrown tool's launch was last found in the
+// game's launch hook (and turned along the hand), 0 none yet.
+uint64_t GadgetLaunchFound();
 
 }  // namespace tsv::camera

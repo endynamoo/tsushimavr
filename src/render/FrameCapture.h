@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/CameraMath.h"
+#include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
 #include "render/SparkMath.h"
 
@@ -24,6 +25,9 @@ struct RenderedView {
     uint64_t pair = 0;    // stereo pair number, 0 = mono
     int eye = 0;          // 0 left, 1 right; only meaningful when pair != 0
     glow::Glow scabbard;  // its highlight, where it is in this image
+    glow::Glow gadget;    // the torso gadget a hand is near or holds (torso_gadgets.txt)
+    glow::Glow dropped;   // the dropped sword or scabbard (no_highlight.txt turns it off)
+    gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
 };
 
@@ -46,6 +50,15 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
 // Any thread. On, Submit also draws the sparks of a block in the window itself, after the
 // copy, so that recordings of the window have them, and the headset has them only once.
 void SetWindowSparks(bool on);
+// eye_tag.txt: a 16 px square in the window's top left corner says which eye each image is
+// (black the left, white the right), so a recording can be cut to one eye exactly (the game
+// draws the eyes on alternate images: AER).
+void SetEyeTag(bool on);
+
+// Any thread (the XR thread's MakePipelines, after the headset's own overlays). Until then
+// the window's sparks and meshes are not made: their pipelines would otherwise be compiled on
+// the game's thread before the headset's, or while one of those is made.
+void AllowWindowPainters();
 
 // XR thread. Returns the newest finished image for each eye (0 left, 1 right) and
 // holds those slots until the next call. A mono image fills both entries. A stereo
@@ -54,6 +67,10 @@ void SetWindowSparks(bool on);
 // slots must be complete. Repeats the held images when nothing newer is ready.
 bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,
              Frame out[2]);
+
+// The image in a slot Acquire returned (held until its next call), or null: shader-readable,
+// for the gadget meshes' light (gadgetmesh::Draw).
+ID3D12Resource* SlotTexture(int slot);
 
 struct Stats {
     uint64_t submitted = 0;

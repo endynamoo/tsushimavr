@@ -82,6 +82,126 @@ a hard freeze feels better in VR.
   line is rewarded with a counter window.
 - No auto-rotation: the player's body faces where it faces.
 
+### 2.6 The combat arbiter (as built, 2026-12-03)
+
+Bouts 91 and 92 showed the swing systems acting on the same VR swing each on their own: 23
+swings became fake attacks, 9 paired reactions started, and 6 of them held Jin's body for 1.0
+to 2.3 s each (9 s of a 2-minute fight); each swing into the guard started the pair again, and
+the bow came out while a pair held him. The owner chose **"short pull, then me"**: the game
+plays the hit and the bounce, then the player's arms come straight back. One place now decides
+(`src/game/CombatArbiter.h`, pure and tested in `combat_arbiter_selftest`;
+`CombatArbiter.cpp` ties it to `RealHit.cpp`, `FakeAttack.cpp` and `CameraProbe.cpp`).
+
+**1. What is in the hands gates combat.** A swing makes enemies react only when the katana is
+drawn and held in the right hand, no bow is out (on joint 639) or held (the left trigger or
+grip), the right hand holds no torso gadget, and Jin is alive; and only when Jin's body is the
+player's (in the game's move or a pair's hold the blade moves with the game's animation, and
+its "swings" are not his). Gated: the captured and solo reactions (`pair_react.txt`,
+`react_solo.txt`), the warning and the aim (`aim_target.txt`), the evade (`enemy_dodge.txt`),
+the browse (`react_browse.txt`), the fake attack (`fake_attack.txt`), its pair
+(`fake_guard.txt`) and its events at the end (`fake_events.txt`). Real hits, blocks and their
+damage keep their own rules. With the blade out of the hand, a running fake attack winds down.
+
+**2. Telling, then the deflect at contact** (bout 93: the fake attack went out at the swing's
+start, the wind-up crossing the start speed; with his guard window open the game chose 9
+Blocked and our pair started then, so the deflect pulled Jin exactly while the player swung
+forward, and the cut still landed for damage; 38 fake attacks, 10 of 37 gaps under 0.5 s, 20
+pairs, 16 handovers for 15.8 s, 9 hits):
+
+- Enemies are **told** of a swing once, at the first moment its tip comes toward a living foe
+  in reach and in the cone where the player looks, at `kApproachSpeed` = 150 cm/s or more
+  toward his chest (110 cm above his feet), not at the swing's start; and not within
+  `kAnnounceGapMs` = 400 ms of the last swing told, unless that one met somebody. Telling is
+  only the warning: the reactions and evade, the aim, and the fake attack's ring entries with
+  no outcome, its impact predicted from the approach (0.15 to 0.4 s). No plan, no outcome, no
+  pair.
+- The **deflect starts at contact**: when the blade meets a foe whose guard window is open
+  (or was, within 300 ms), from in front, in a swing that would count as a hit, and the
+  arbiter allows a pair, the game's evaluator plans Jin's attack at him (Blocked, his guard
+  window being open) and his paired deflect starts there (`fakeattack::DeflectAtContact`).
+  That contact is then **his block**: no damage, the sparks and recoil of a weapon guard, as
+  with `guard_window_block.txt`. So the animation and the result agree. The same when his own
+  weapon or shield stops the blade while his window is open (that was a block already; now
+  his deflect plays with it). Without a deflect (the cooldown, no plan), the contact is as
+  before.
+
+**3. Who drives Jin's body** (`Owner`):
+
+| Owner | When | Body |
+|---|---|---|
+| Player | otherwise | the player's arms and body |
+| GameMove | the game's own move runs (`realhit::Finishing`: finishers, executions, X moves) | the game's, eased as before (let-go 0.25 s, take-back 0.9 s) |
+| Pair | a pair of ours holds Jin (the foe's pair state is not -1, his partner is Jin) and its outcome is 9 Blocked or 10 Reversed | the game's, let go in 0.15 s (`kPairLetGoTime`) |
+
+- **Limit:** a pair has his body for at most `kPairHoldMs` = 800 ms from its start; then the
+  mod ends it (`SetPairState(his comp, -1)`, as the old 1.5 s clean-up did), even if the
+  game's pair would go on, and the arms glide back (0.9 s).
+- **Break-out:** the player's own new swing during the hold ends the pair at once, and his
+  arms come back in 0.2 s (`kBreakOutTakeBackTime`) so that swing is his. During a hold the
+  blade is the game's, so its hit and bounce would look like a swing to `RealHit`; the
+  break-out applies `Swing.h`'s start and end to the player's tracked right hand in the room
+  instead: a stroke starts at 200 cm/s and ends below 100 cm/s or when it turns back
+  (`kHandStart`, `kHandEnd`). A stroke in the first 250 ms (`kBreakOutGraceMs`) is still the
+  swing that met the guard.
+- **Cooldown:** after a pair of ours stops holding Jin (its limit, a break-out, or the game),
+  no new pair starts for `kPairCooldownMs` = 1000 ms, nor while the game has his body, so
+  swings into a guard cannot chain holds. The fake attack itself still runs (its ring entries,
+  its events); only the pair is refused.
+- Any other pair of ours (not 9 or 10) ends by the same rules, but the body stays the player's.
+
+**4. One line for each swing**, when it is over (after a pair's hold has ended, at most 3 s):
+
+```
+combat: swing 12: sword, told +120 ms, foes 1, outcome 9 Blocked, pair started, body pair 800 ms (limit), hits 0
+combat: swing 13: sword, told +60 ms, foes 1, outcome 0 Damage, pair none, body player, hits 1
+combat: swing 14: sword, told no (no approach), foes 0, outcome none, pair none, body player, hits 0
+combat: swing 15: shut (the bow is out), told no, foes 0, outcome none, pair not allowed, body player, hits 0
+```
+
+`told` is when enemies were told, from the swing's start (`no (no approach)`: a wind-up;
+`no (debounced)`: too soon after the last). The outcome is the pair's when one started (the
+game's own decision), else what the blade met first. With them: `combat: swing N told: its tip
+comes toward ...`, `fake attack: deflect: the blade met ... in his open guard: ...`, `combat:
+body: a pair of ours (...) holds Jin ...` and `combat: body: the pair of ... let go of Jin after
+N ms (limit | broken out | the game ended it) ...`.
+
+**5. The body trace** ("track my position to the VRIK body"): while the game has his body and
+for 0.5 s after, 10 times a second, `body: owner <pair|move|player> game share S, head gap H
+cm, left hand gap L cm, right hand gap R cm (right hand V cm/s)`: the distance from the
+player's view and wrists (from the controllers, as the arms are posed) to Jin's drawn head and
+wrists (joints 18, 513, 561), in his model space (the same distances as in the world). The head
+gap includes the eye's offset from his head joint: compare with the `owner player` lines after
+a hold. On always for 150 lines a run; `combat_trace.txt` lifts the limit (a diagnostic, off
+in the launcher; the uninstall script removes it).
+
+**6. The game's steps in a hold are the game's** (bouts 95 and 96: "I can feel the magnetism
+fighting with my movement, we should surrender it to the animation more"). The hook that moves
+Jin (`RoomMove.cpp`) adds two moves of the mod's to the game's step: the combat pace
+(`combat_pace.txt`, up to 3 times the game's slow combat walk with the stick) and room scale.
+When the game took his body the pace's `free` went false, but its stretch only eased out over
+0.15 s, so it stayed above 1.05 for about half a second: in all 9 seconds of bouts 95 and 96
+with a hand-over, 281 more steps were stretched than the player walked him in, by up to 3
+times, with the stick held at 0.9 to 1.0, so the pair's alignment and bounce were made up to
+three times as long. Now (`CombatPace.h` `Pace`, `PairPause`):
+
+- not free, the step is the game's at once; the stretch eases in again from 1 once he is free;
+- a pair moves him while the arbiter follows one (a pair of ours, or the game's own block or
+  parry: `roommove::SetHeld`) or while he is in any pair of the game's himself (his melee
+  component's pair state `+0x10B0` is not -1: his block, a hit that staggers him, a paired
+  move); then neither the pace nor room scale adds to the game's step, and room scale catches
+  up after. A pair state still set after `kMostPairPause` = 3 s is taken as stale.
+- Logs: `pace: a pair moves Jin (...): no pace and no room scale until it lets go`, `pace: the
+  pair let go of Jin after N ms`, the per-second `pace:` line ends with `a pair moved him in N`,
+  and `room: ... WAITING (a pair moves him)`.
+
+**7. Evades** (`enemy_dodge.txt`): bouts 95 to 98 asked 69 times and none played. The node's
+list of reactions was empty every time: the game's reaction update (`+0xA87C00`) returns at once
+then, and `+0xA88A80` fills that list only with an evade set the node's data has for his class
+and stance. A request is now tried again in each update of his node for 300 ms, and its line
+says why it did not play and whether an evade set was chosen:
+`dodge: X did not evade in 300 ms (N update(s) of his node): his node had no reactions at all
+(its list was empty); 0 reaction(s), 0 rule(s) of type 1, 0 direction(s) tried; evade set none`.
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with
@@ -105,6 +225,14 @@ Design rules:
   space, Moon breaks crowds, Ghost avoids fights.
 - Unlock pacing follows the story: Stone from the start; Water after the first shield
   encounter; Wind after the spear duel; Moon after the brute; Ghost tools throughout.
+
+**The game's own pairs (bout 95).** A block of an enemy's attack with LB (or a parry) is the
+game's own pair on Jin, with Jin the defender: it pulled his body while the player's arms held
+the sword, and the owner saw his hands mangled ("surrender it to the animation more"). The
+arbiter now follows it as it follows ours (`fakeattack::GamePairOnJin`: Jin's comp +0x10B0
+not -1, the partner attacking Jin with outcome 9 or 10 on his weapon): the game has the body
+with the same let-go, limit and break-out, but we never end it (the game ends it, after 0.4 to
+0.55 s in bout 95). A hit on Jin (outcome 0) stays the player's.
 
 ### 3.1 Style switching
 
@@ -159,16 +287,16 @@ also where the game puts the scabbard during a draw.
 sword's code leaves 639 (the bow) and 637 (the arrow in the right hand) alone, and
 `HoldProps` keeps both in the hands as the game holds them. The arrow is aimed where the
 game launches it, as the Cyberpunk 2077 VR port aims its bullets at the one place the shot's
-ray is made: the launch `+0x873070` reads the main view's final pose (`+0x140` forward,
-`+0x170` place) to turn the new arrow, then asks the aim (`+0x8726F0`) for its velocity.
-The mod gives the turn the bow's line from the arrow itself (`+0x873209`), and the velocity
-the bow's line at the game's speed (`+0x873335`). Only Jin's arrows, within 0.4 s of a
+ray is made: the launch `+0x8734E0` reads the main view's final pose (`+0x140` forward,
+`+0x170` place) to turn the new arrow, then asks the aim (`+0x872B60`) for its velocity.
+The mod gives the turn the bow's line from the arrow itself (`+0x873679`), and the velocity
+the bow's line at the game's speed (`+0x8737A5`). Only Jin's arrows, within 0.4 s of a
 drawn image. The stick is off unless the mode is 2 or 3.
 
 Steps for the next test:
 
 1. `vr_bow.txt` empty (mode 1), or tick "VR archery" on the launcher's Combat tab. Expect
-   `bow: the arrow's launch hooked (+0x873209, +0x873335)` once, and
+   `bow: the arrow's launch hooked (+0x873679, +0x8737A5)` once, and
    `bow: vr_bow.txt ON: mode 1 (arrows launched along the hands yes, stick on the game
    camera no), ... bow in the left hand yes; launch hooks in`.
 2. **The bow in the hand.** Raise the bow (LT) and move the left hand around: the bow should
@@ -207,15 +335,16 @@ default; `vr_bow.txt`'s 6th number at 0 brings back the triggers above.
 
 - **Take the bow:** the left grip where Jin carries it takes it into the left hand. Two
   places count, whichever is nearer the left wrist: the game's bow on his back (type 10 on
-  joint 5, read live) and a spot behind the left shoulder (`kBowSpot`, from the eye), within
-  30 cm. The mod then holds LT for as long as the grip is held, the game's way to bring the
+  joint 5, read live) and a spot behind the left shoulder (`kBowSpot`, a child of the chest,
+  joint 10, as the gadgets are), within 45 cm. The mod then holds LT for as long as the grip is held, the game's way to bring the
   bow out. Letting go of the left grip anywhere puts it away (LT up), as letting go of the
   right grip lets go of the sword; the bow is not dropped. The left grip near the scabbard
   is still the sword's. With the sword in the right hand the bow is taken all the same,
   and the game puts the sword away for it (after bout 22).
 - **An arrow:** the right grip at the quiver takes one: the game's quiver (type 13 in Jin's
   things, on joint 5, at his hips; taken to be the quiver) or a spot at the right hip
-  (`kHipQuiver`), within 25 cm; or a spot behind the right shoulder (`bow_grips.txt` 1). With
+  (`kHipQuiver`, a child of the belt), within 25 cm; or a spot behind the right shoulder
+  (`bow_grips.txt` 1, a child of the chest). With
   no quiver (2), the right grip at the string takes and nocks an arrow at once. Until it is
   taken, the arrow that the game puts in the right hand (joint 637) is shown at the quiver.
 - **Nock, draw, loose:** the arrow within 20 cm of the bow hand is nocked (a tick in the
@@ -319,8 +448,8 @@ Steps for the next test (expected lines):
    arrow's line from the index knuckles, starting at the left one, the game's reticle hidden
    (the bow's and the general one); launch hooks in`, `bow: grips: ..., the player's LT kept
    from the game, with the sword out the grips still take (the game puts it away) ...`, and
-   `bow: the game's HUD maps found: the aiming reticle can be hidden (+0x347AAF8, hide
-   +0x6F9120)`. If it says `NOT found`, the reticle stays.
+   `bow: the game's HUD maps found: the aiming reticle can be hidden (+0x348F7F8, hide
+   +0x6F9220)`. If it says `NOT found`, the reticle stays.
 2. **LT alone.** Press LT on foot: `bow: LT pressed: kept from the game ...`, and the bow
    does not come out.
 3. **The bow with the sword drawn.** Draw the sword, then reach over the left shoulder and
@@ -342,13 +471,97 @@ Steps for the next test (expected lines):
    M from the left knuckle ...` and `bow: ARROW X lines: the controllers' ..., the knuckles'
    ..., D deg apart; its start N cm off the knuckles' line`. On the next image: `bow: ARROW X
    on the next image (T ms): at (...) (+0x120 ...), free; launched from +0x630 (...) and
-   +0x640 (...); flies H/P at V cm/s (+0x370): A deg from the knuckles' line and B from the
+   +0x640 (...); flies H/P at V cm/s (+0x1E0), its gravity (+0x370) X Y Z: A deg from the knuckles' line and B from the
    controllers'; C cm off the knuckles' line ...; MOVED onto it` and `bow: ARROW X moved N
    cm, to start on the line through the left knuckle`; 120 ms later `bow: ARROW X 120 ms
    later: flew N cm, H/P: A deg from the knuckles' line ...`. A near 0 both times means the
    arrow leaves along the knuckles; say whether it looks lined up with the left index
    knuckle. `STILL ATTACHED` or `not moved` means the start could not be moved.
 7. Send the log and a clip.
+
+### The arrow locked in (after bout 103, `vr_bow.txt`'s 7th number 3)
+
+The owner: "Arrow needs an animation like we did for the sheathe, we lock it in and pull it
+through motion controls and a animation plays to represent the range. Tip of the arrow
+should sit between top 2 fingers on the opposite hand. Arrow straight with some pivot. Aim
+from arrow head so pivot counts as well." Built as the sword's sheathe is
+(`src/game/ArrowNock.h`, `NockArrow` and `BendBow` in `CameraProbe.cpp`):
+
+- **Lock-in.** At the nock (the hands within 20 cm, as before) the arrow on joint 637 leaves
+  the game's grip in the right hand and swings onto its line in 0.25 s, eased at both ends,
+  as the blade lines up with the scabbard's mouth. The string's middle eases onto the nock
+  in the same time, so neither jumps.
+- **The line.** From the nock (the right index knuckle, as the knuckles' line had it)
+  through the rest: between the left index and middle fingers, halfway along their first
+  bones, read after the fingers are posed. The arrow (its joint turned the short way, its
+  roll kept) lies on it with the point the hand holds at the nock, so it passes between
+  those two fingers and its head is ahead of them.
+- **The pivot.** The line may turn about the rest away from the bow's own line by at most
+  12 degrees (`bow_grips.txt`'s 9th number), and the last quarter of that is eased, so the
+  aim has no corner. 12 lets the draw hand move about 13 cm to the side at a 60 cm draw, the
+  spread from anchoring at the chin to the ear, which is about as far as a real arrow turns
+  on the hand before it leaves it. Past that, the arrow stays at the limit, the bow hand
+  alone turns it, and the nock is shown where the hand is along the limited line.
+- **The pull.** The game's draw is RT and only knows drawn or not, so the range is shown
+  by what follows the hand: the string's middle on the nock, the arrow sliding back with
+  it, and the bow's own skeleton, which goes from its pose at rest to its pose at the
+  game's full draw as far as the string is pulled of the game's own full draw (eased at
+  both ends). Both poses are taken from the game's own pose: at rest after 0.8 s without a
+  draw, and the most drawn image of a draw. Joints that the game's draw moves at least 80%
+  as far as the string's middle (the string's other half) go with the nock. After a shot
+  the string goes back in 40 ms, after a let-down in 150 ms. RT and the tension in the hands
+  are as before (28 and 60 cm between the controllers).
+- **The aim** is the arrow's line, smoothed as before, so the pivot counts; the arrow is
+  launched from the rest along it (the 7th number 2's move of its start, from the rest).
+- **Learned, not known.** Which way the arrow points in joint 637, and the bow's line in
+  joint 639, are not in the game's files we know. Both are learned from the game's own pose
+  while it draws (RT down 0.3 s, its right hand's arrow at least 35 cm from the bow): the
+  arrow lies from the right hand to the bow then. After 20 such images each is the nearest
+  of its joint's axes, if within 15 degrees, or the average. So the first draw of a session
+  teaches them: until then the arrow is not laid and the pivot is free. The same draw shows
+  the bow's full draw, so the bow bends from the second draw on.
+
+Not known: whether the arrow (type 25 on 637) and the bow's line are along an axis of their
+joints; whether the bow's skeleton bends its limbs in the game's draw or only moves the
+string; whether the bow's line as the game holds it is where the player holds the draw (the
+log says how far off, as a pitch and a heading); whether 12 degrees feels like "some pivot".
+
+Steps for the next test (expected lines):
+
+1. Start: `bow: vr_bow.txt ON: ..., the arrow's line LOCKED IN at the nock: ...` and
+   `bow: grips: ..., the nocked arrow pivots at most 12 deg off the bow's line (...)`.
+2. **The first draw** (it teaches): take the bow and an arrow, nock, draw past 28 cm and hold
+   a second, loose. Expect `bow: the arrow locks in: it rests between the left index and
+   middle fingers, N cm from the nock; the bow's line is not known yet (the game's first draw
+   teaches it): it pivots freely`, then while held `bow: learned from the game's own draw (20
+   images): the arrow points along its joint's +X (the game's line A deg off it), the bow's
+   line along its joint's +X (B deg off): ...` (the axes may be others) and, after the loose,
+   `bow: the game's full draw learned: it moves the string's middle (joint K) D cm; each
+   joint (cm): ...`. A and B under 10 are good; `no axis within 15 deg` means the average is
+   used: send the log.
+3. **The second draw.** Nock slowly: the arrow should swing from the right hand's grip onto
+   the line between the left index and middle fingers in a quarter of a second, and the
+   string onto the right hand. `bow: the arrow is on its line: the hand's line N deg off the
+   bow's (U up, L left), the arrow M deg off it (limit 12)`. Say whether the arrow passes
+   between the two fingers and looks straight from hand to hand.
+4. **The pull.** Draw slowly to full and back a little, twice. Twice a second: `bow: arrow:
+   drawn N cm along its line, ...` and `bow: the string (joint K, found) on the nock: pulled
+   N cm (at most 70) of the game's full draw's D, the bow P% bent, on the nock 100%`. Say
+   whether the bow bends with the hand and whether anything jumps at the nock, at RT down
+   (28 cm) or at the loose.
+5. **The pivot.** At full draw, move the right hand slowly 15 cm to the side and back, then
+   up and down. The arrow should turn about the fingers and stop turning at about 13 cm;
+   past that `LIMITED` in the lines. Then keep the right hand still and turn the bow hand:
+   the arrow should follow it. Say whether the limit feels too tight or too loose (write
+   `0 45 25 0 70 1 0 1 20` in `bow_grips.txt` for 20 degrees, or 90 for no limit).
+6. **The aim.** Shoot at a mark 15 to 30 m away three times, once with the draw hand at the
+   chin, once at the ear, once with the hand far to the side. At each loose: `bow: at the
+   loose the arrow's line ... ran from the right index knuckle through the rest between the
+   left index and middle fingers, N cm along it; the hand's line A deg off the bow's and the
+   arrow B (limit 12)`, then the `ARROW ... launched along the knuckles` lines as before, now
+   from the rest. Say where each landed against where the arrow pointed.
+7. To compare with the old line, write `1 20 12 0 1 1 2 2` in `vr_bow.txt`.
+8. Send the log and a clip.
 
 ## 5. Ghost tools and traversal
 

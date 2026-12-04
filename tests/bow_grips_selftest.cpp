@@ -282,6 +282,41 @@ void TestMisses() {
         Check("an empty hand does not nock", a.Count(Event::Nocked) == 0);
     }
     {
+        // Bout 108, "as easy as the katana": closed short of the quiver and held, the grip takes
+        // the arrow as the hand gets there.
+        Archer a;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        a.grip[1] = true;
+        a.Step();
+        Check("reaching: missed at first", a.last.event == Event::ArrowMissed && !a.last.arrow);
+        a.Step();
+        a.quiverInReach = true;
+        a.Step();
+        Check("reaching: taken as it gets there",
+              a.last.event == Event::TookArrow && a.last.arrow && a.Count(Event::TookArrow) == 1);
+        // Let go and closed again away from it: armed again, but not once let go.
+        Archer b;
+        b.bowInReach = true;
+        b.grip[0] = true;
+        b.Step();
+        b.grip[1] = true;
+        b.Step();
+        b.grip[1] = false;
+        b.Step();
+        b.quiverInReach = true;
+        b.Step();
+        Check("reaching: not once the grip is let go", !b.last.arrow && b.Count(Event::TookArrow) == 0);
+        // Without the bow: a grip away from the quiver is the game's, never armed.
+        Archer c;
+        c.grip[1] = true;
+        c.Step();
+        c.quiverInReach = true;
+        c.Step();
+        Check("reaching: not without the bow", c.Count(Event::TookArrow) == 0);
+    }
+    {
         Archer a;
         a.grip[1] = true;
         a.Step();
@@ -350,14 +385,115 @@ void TestUntracked() {
                                           Near(a.last.apart, 0.5f, 0.01f));
 }
 
+float Apart(const float a[3], const float b[3]) {
+    return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) +
+                     (a[2] - b[2]) * (a[2] - b[2]));
+}
+
+// The spots are children of the gadgets' anchors: at rest where the old offsets from the eye
+// put them, and from there they follow the chest and the belt.
+void TestSpots() {
+    namespace tg = tsv::torsogadgets;
+    const tg::Body rest = tg::RestBody();
+    // The offsets from the eye they had before (cm forward, left, up along his root's axes).
+    struct Old {
+        const grips::Spot* spot;
+        float fromEye[3];
+    };
+    // (The hip quiver moved in bout 121 to where the owner reaches for it.)
+    const Old old[2] = {{&grips::kBowSpot, {-12.0f, 16.0f, -22.0f}},
+                        {&grips::kShoulderQuiver, {-12.0f, -16.0f, -22.0f}}};
+    for (const Old& o : old) {
+        float was[3], now[3];
+        for (int i = 0; i < 3; ++i) {
+            was[i] = tg::kRestEye[i] + o.fromEye[i];
+        }
+        Check("spots: anchored", grips::SpotPoint(rest, *o.spot, now));
+        Check("spots: at rest where the eye put them (0.5 cm)", Apart(was, now) <= 0.5f);
+    }
+    Check("spots: the bow and the shoulder quiver on the chest, the hip quiver on the belt",
+          grips::kBowSpot.anchor == tg::Anchor::Chest &&
+              grips::kShoulderQuiver.anchor == tg::Anchor::Chest &&
+              grips::kHipQuiver.anchor == tg::Anchor::Belt);
+    Check("spots: the quiver for each choice",
+          &grips::QuiverSpot(grips::Quiver::Hip) == &grips::kHipQuiver &&
+              &grips::QuiverSpot(grips::Quiver::Shoulder) == &grips::kShoulderQuiver);
+
+    // Beside the gadgets at rest (BowGrips.h's comment): the hip quiver 31 cm from the gourd
+    // and 28 from the smoke bomb, the bow 36 from the kunai, the shoulder quiver 35 from the
+    // sticky bomb.
+    float bow[3], hip[3], shoulder[3], gourd[3], kunai[3], sticky[3], smoke[3];
+    grips::SpotPoint(rest, grips::kBowSpot, bow);
+    grips::SpotPoint(rest, grips::kHipQuiver, hip);
+    grips::SpotPoint(rest, grips::kShoulderQuiver, shoulder);
+    tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Gourd)], gourd);
+    tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Kunai)], kunai);
+    tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], sticky);
+    tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], smoke);
+    // Bout 106: the gadgets moved to his right, away from the hilt (TorsoGadgets.h kPlaces).
+    // Bout 121: the gourd low on the right hip, the quiver behind it, higher.
+    Check("spots: the hip quiver over 25 cm from the gourd", Apart(hip, gourd) > 25.0f);
+    Check("spots: the hip quiver behind the gourd and higher",
+          gourd[0] - hip[0] > 15.0f && hip[2] - gourd[2] > 15.0f);
+    Check("spots: the hip quiver over 25 cm from the smoke bomb", Apart(hip, smoke) > 25.0f);
+    // The kunai is on the left forearm (bout 107): it moves with the arm, not near the bow's spot.
+    (void)kunai;
+    // Bout 121: the smoke bomb is over his right shoulder now; the shoulder quiver (not the
+    // default) shares that place with it.
+    Check("spots: the shoulder quiver over 25 cm from the sticky bomb",
+          Apart(shoulder, sticky) > 25.0f);
+    Check("spots: the shoulder quiver mirrors the bow",
+          Near(shoulder[0], bow[0], 1e-4f) && Near(shoulder[1], -bow[1], 1e-4f) &&
+              Near(shoulder[2], bow[2], 1e-4f));
+    // No gadget place is inside the quiver's reach (30 cm from the wrist since bout 108) but
+    // the gourd, 27 cm away: between those two the nearer goes first (tg::GourdFirst).
+    for (int i = 0; i < tg::kItems; ++i) {
+        float place[3];
+        if (tg::kPlaces[i].built && tg::kPlaces[i].item != tg::Item::Gourd &&
+            tg::PlacePoint(rest, tg::kPlaces[i], place)) {
+            Check("spots: no gadget but the gourd inside the hip quiver's reach",
+                  Apart(place, hip) > grips::Config().quiverReach);
+        }
+    }
+
+    // Crouched 20 cm: every spot comes down with the joints it hangs on.
+    tg::Body low = rest;
+    low.chest[2] -= 20.0f;
+    low.hips[2] -= 20.0f;
+    float at[3];
+    grips::SpotPoint(low, grips::kBowSpot, at);
+    Check("spots: crouched, the bow 20 cm lower", Near(at[2], bow[2] - 20.0f, 1e-3f));
+    grips::SpotPoint(low, grips::kHipQuiver, at);
+    Check("spots: crouched, the quiver 20 cm lower", Near(at[2], hip[2] - 20.0f, 1e-3f));
+
+    // Turned 90 degrees to his left: they turn with him. His left (+Y) is now forward.
+    tg::Body turned = rest;
+    turned.forward[0] = 0.0f;
+    turned.forward[1] = 1.0f;
+    turned.left[0] = -1.0f;
+    turned.left[1] = 0.0f;
+    grips::SpotPoint(turned, grips::kBowSpot, at);
+    Check("spots: turned, the bow still on his left (now -X)",
+          Near(at[0], rest.chest[0] - 16.0f, 1e-3f) && Near(at[1], -3.0f, 1e-3f));
+    grips::SpotPoint(turned, grips::kHipQuiver, at);
+    Check("spots: turned, the quiver still on his right (now +X)",
+          Near(at[0], rest.hips[0] + 11.1f, 1e-3f) && Near(at[1], -17.7f, 1e-3f));
+
+    // Leaning forward 30 degrees: the bow leans with the chest, the quiver stays level.
+    const float s = std::sin(0.5236f), c = std::cos(0.5236f);
+    tg::Body lean = rest;
+    lean.forward[0] = c;
+    lean.forward[2] = -s;
+    lean.up[0] = s;
+    lean.up[2] = c;
+    grips::SpotPoint(lean, grips::kBowSpot, at);
+    Check("spots: leaning, the bow tips forward with the chest",
+          at[0] > bow[0] + 5.0f && at[2] < bow[2]);
+    grips::SpotPoint(lean, grips::kHipQuiver, at);
+    Check("spots: leaning, the quiver stays level", Apart(at, hip) < 1e-3f);
+}
+
 void TestPlaces() {
-    const float eye[3] = {5.0f, 0.0f, 165.0f};
-    float spot[3];
-    grips::FromEye(eye, grips::kBowSpot, spot);
-    Check("bow spot: behind, left, below the eye",
-          spot[0] < eye[0] && spot[1] > 0.0f && spot[2] < eye[2] && spot[2] > 120.0f);
-    grips::FromEye(eye, grips::kHipQuiver, spot);
-    Check("hip quiver: right, at the hips", spot[1] < 0.0f && spot[2] > 80.0f && spot[2] < 110.0f);
     const float wrist[3] = {0.0f, 0.0f, 100.0f};
     const float object[3] = {0.0f, 0.0f, 130.0f};
     const float near[3] = {0.0f, 10.0f, 100.0f};
@@ -374,7 +510,7 @@ void TestConfig() {
     const grips::Config plain = grips::Parse(nullptr, 0);
     Check("parse: defaults", plain.quiver == grips::Quiver::Hip &&
                                  Near(plain.bowReach, 45.0f, 1e-4f) &&
-                                 Near(plain.quiverReach, 25.0f, 1e-4f) &&
+                                 Near(plain.quiverReach, 30.0f, 1e-4f) &&
                                  plain.stringJoint == 0 && Near(plain.maxDraw, 70.0f, 1e-4f) &&
                                  plain.arrowInQuiver);
     const float numbers[6] = {1.0f, 40.0f, 20.0f, 3.0f, 60.0f, 0.0f};
@@ -387,12 +523,20 @@ void TestConfig() {
     const grips::Config kept = grips::Parse(wild, 5);
     Check("parse: out of range keeps defaults",
           kept.quiver == grips::Quiver::Hip && Near(kept.bowReach, 45.0f, 1e-4f) &&
-              Near(kept.quiverReach, 25.0f, 1e-4f) && kept.stringJoint == 0 &&
+              Near(kept.quiverReach, 30.0f, 1e-4f) && kept.stringJoint == 0 &&
               Near(kept.maxDraw, 70.0f, 1e-4f));
     const float off[4] = {2.0f, 30.0f, 25.0f, -1.0f};
     const grips::Config none = grips::Parse(off, 4);
     Check("parse: no quiver, string off", none.quiver == grips::Quiver::None &&
                                               none.stringJoint == -1);
+    Check("parse: the arrow pivots 12 degrees by default", Near(plain.pivot, 12.0f, 1e-4f));
+    const float nine[9] = {0.0f, 45.0f, 25.0f, 0.0f, 70.0f, 1.0f, 0.0f, 1.0f, 20.0f};
+    Check("parse: 9th number, the pivot", Near(grips::Parse(nine, 9).pivot, 20.0f, 1e-4f));
+    const float locked[9] = {0.0f, 45.0f, 25.0f, 0.0f, 70.0f, 1.0f, 0.0f, 1.0f, 0.0f};
+    Check("parse: a pivot of 0 keeps the arrow on the bow's line",
+          grips::Parse(locked, 9).pivot == 0.0f);
+    const float wide[9] = {0.0f, 45.0f, 25.0f, 0.0f, 70.0f, 1.0f, 0.0f, 1.0f, 120.0f};
+    Check("parse: a pivot past 90 keeps the default", Near(grips::Parse(wide, 9).pivot, 12.0f, 1e-4f));
     const float bowNumbers[6] = {1.0f, 20.0f, 12.0f, 0.0f, 1.0f, 0.0f};
     Check("vr_bow.txt: grips by default", tsv::vrbow::Parse(true, bowNumbers, 5).grips);
     Check("vr_bow.txt: 6th number 0 is the triggers",
@@ -535,6 +679,7 @@ int main() {
     TestOrder();
     TestNoQuiver();
     TestUntracked();
+    TestSpots();
     TestPlaces();
     TestConfig();
     TestString();

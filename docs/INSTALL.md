@@ -5,23 +5,34 @@ development release: expect problems, and keep your saves backed up.
 
 ## What you need
 
-- **The Steam version of the game, version v1053.9.0623.1807.** Other versions are not
-  supported: the launcher says so on its Play page, and the mod stays off there, so the
-  game is played flat.
+- **The Steam version of the game, version v1053.9.1110.1020** (Steam's update of
+  2026-12-03: update the game in Steam first). Other versions are not supported: the
+  launcher says so on its Play page, and the mod stays off there, so the game is played
+  flat.
 - **A PC VR headset with Meta Quest Touch controllers** (Quest 2, 3, 3S or Pro), and the
   PC software it connects through: Virtual Desktop, Meta Quest Link or SteamVR. It was
   tested with Virtual Desktop.
 - **ViGEmBus**, which lets the VR controllers act as a game controller. Install it from
-  <https://github.com/nefarius/ViGEmBus/releases> (the `.exe` of the latest release).
-- **The Visual C++ 2015-2022 runtime (x64).** Most PCs have it already. If not, install it
-  from <https://aka.ms/vs/17/release/vc_redist.x64.exe>.
+  <https://github.com/nefarius/ViGEmBus/releases> (the `.exe` of the latest release). The
+  launcher's **System** tab checks it and has a **Get ViGEmBus...** button that opens that
+  page; it never installs a driver by itself.
+- **An OpenXR runtime set as Windows' active one**: your headset's PC software does it
+  (Virtual Desktop's Streamer, the Meta Quest Link app, SteamVR's settings, or Windows Mixed
+  Reality). The **System** tab's **Set up OpenXR...** says how for each.
+
+The Visual C++ runtime is no longer needed: the mod and the launcher carry their own.
+
+The launcher checks all of this before **Play**. Without ViGEmBus or an OpenXR runtime, Play
+in VR says what is missing and offers to fix it first, or to play anyway. A game version
+that is not supported, a missing ASI loader, a game folder that cannot be written, and other
+D3D hooks in the game folder (ReShade and the like) are warnings.
 
 ## Install
 
 1. Close the game.
 2. Unzip everything in the zip into the game's folder, next to `GhostOfTsushima.exe`. In
    Steam: right-click the game, **Manage**, **Browse local files**.
-3. Open `TsushimaVR.exe` in that folder. Its **Play** page shows whether everything above
+3. Open `TsushimaVR.exe` in that folder. Its **Play** and **System** pages show whether everything above
    is there.
 4. Choose **In VR**, and your headset's software under **Headset**, then press **Play**.
    The game starts through Steam.
@@ -40,12 +51,47 @@ back, and so does uninstalling.
 
 Choose **Flat** on the launcher's Play page. The mod then does nothing at all.
 
+## Troubleshooting
+
+### The game closes by itself a few seconds after it starts (NVIDIA)
+
+On some NVIDIA cards and drivers (seen with an RTX 5070 Ti and driver 617.42) the driver's
+shader compiler can crash while the mod gets its own drawing ready. The mod's log,
+`tsushimavr.log` in the game folder, then has a line with `CRASH` and `nvgpucomp64.dll`.
+
+The mod makes its drawing pipelines one at a time, a few seconds after the headset shows
+the game, and the log says which one it is making (`pipeline: making ...`). After a crash
+like this, the next start leaves that one out by itself, and writes a file for it in the
+game folder: `no_highlight_pipeline.txt` (the scabbard's highlight),
+`no_sparks_pipeline.txt` (the sparks of a block), `no_gadget_meshes_pipeline.txt` (the
+gourd, kunai and bombs worn on Jin) or `no_hud_pipeline.txt` (the HUD's panel in front of
+you). The game plays the same without them,
+without that effect. Delete the file to try again, for example after a driver update. You
+can also make these files yourself (empty text files) to leave an effect out.
+
+If the game still closes, try these in order, and start the game after each one:
+
+1. **Safe mode.** Open `TsushimaVR.exe` and press **Play**: after a crash like this it
+   offers safe mode. Choose **Yes**. The headset shows the game, and the mod's extras are off
+   for that one start; your settings come back the next time you open the launcher.
+2. **Close the programs that draw over games**: RivaTuner Statistics Server (it comes with
+   MSI Afterburner: right-click its icon by the clock and exit it), the Steam overlay (Steam,
+   **Settings**, **In Game**, turn off the Steam Overlay while in-game), and other overlays
+   (the NVIDIA app's overlay, Discord's). The launcher's **System** tab lists the ones it
+   finds running.
+3. **A different NVIDIA driver.** Install the newest one from NVIDIA, or, if the crashes
+   began with a driver update, the one before it. Choose a clean installation when the
+   installer offers one.
+
+Then send `tsushimavr.log`, `tsushimavr_crash.dmp` and `tsushimavr_progress.txt` from the
+game folder, and the launcher's report (**System** tab, **Copy report**).
+
 ## Uninstall
 
 Close the game, then press **Uninstall...** in the launcher, or double-click
 `TsushimaVR-uninstall.bat` in the game folder. It puts back your own graphics settings and
 removes the mod's files. The ASI loader (`d3d12.dll`) is removed too, unless another mod
-still needs it. ViGEmBus and the Visual C++ runtime stay installed, as other programs use
+still needs it. ViGEmBus stays installed, as other programs use
 them: remove them in Windows' **Installed apps** if nothing else needs them.
 
 ## What is in the zip

@@ -33,6 +33,7 @@
 #include "core/ModSwitches.h"
 #include "common/Log.h"
 #include "core/GameBuild.h"
+#include "debug/DebugTools.h"
 #include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
@@ -40,8 +41,11 @@
 #include "game/ProxyInput.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
+#include "platform/CrashFormat.h"
+#include "platform/CrashGuard.h"
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
+#include "platform/DrawTrace.h"
 #include "platform/FocusGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
@@ -1107,6 +1111,7 @@ void STDMETHODCALLTYPE HookExecuteCommandLists(ID3D12CommandQueue* self, UINT co
     }
     SweepUploadsForCamera();
     ApplyViewPatch();
+    drawtrace::OnExecute(self, count, lists);
     g_executeCommandLists(self, count, lists);
 }
 
@@ -1424,15 +1429,15 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandQueue(ID3D12Device* self,
     const HRESULT hr = g_createCommandQueue(self, desc, riid, out);
     if (SUCCEEDED(hr) && out && *out) {
         ++g_queueCount;
-        g_gameDevice.store(self, std::memory_order_relaxed);
         if (desc) {
-            Log("queue: created type=%d priority=%d flags=0x%X", desc->Type, desc->Priority,
-                desc->Flags);
+            Log("queue: created type=%d priority=%d flags=0x%X node=0x%X", desc->Type,
+                desc->Priority, desc->Flags, desc->NodeMask);
         }
-        if (!g_queueVtablePatched) {
-            ID3D12CommandQueue* queue = nullptr;
-            if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&queue))) &&
-                queue) {
+        ID3D12CommandQueue* queue = nullptr;
+        if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&queue))) &&
+            queue) {
+            if (!g_queueVtablePatched) {
+                // Every queue type shares this vtable.
                 if (g_queueEclPatch.Install(*reinterpret_cast<void***>(queue), 10,
                                             reinterpret_cast<void*>(&HookExecuteCommandLists))) {
                     g_executeCommandLists =
@@ -1440,9 +1445,21 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandQueue(ID3D12Device* self,
                     g_queueVtablePatched = true;
                     Log("queue: ExecuteCommandLists hooked (slot 10)");
                 }
-                g_gameQueue.store(queue, std::memory_order_relaxed);
-                queue->Release();
             }
+            // Only a DIRECT queue can run the mod's draws and be given to OpenXR. The first
+            // queue made is not always one: NVIDIA Streamline (DLSS, Reflex) and async
+            // compute make COMPUTE and COPY queues as well, and on NVIDIA one of those can
+            // come first. That queue then ran the mod's DIRECT command lists, which is
+            // undefined in D3D12 (a crash or a lost device on NVIDIA).
+            ID3D12CommandQueue* expected = nullptr;
+            if (desc && desc->Type == D3D12_COMMAND_LIST_TYPE_DIRECT &&
+                g_gameQueue.compare_exchange_strong(expected, queue)) {
+                queue->AddRef();  // kept: the XR thread may use it until the game exits
+                g_gameDevice.store(self, std::memory_order_release);
+                Log("queue: %p is the first DIRECT queue (the mod's fallback for VR)",
+                    static_cast<void*>(queue));
+            }
+            queue->Release();
         }
     }
     return hr;
@@ -1507,6 +1524,7 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandList(ID3D12Device* self, UINT nodeMas
         g_createCommandList(self, nodeMask, type, allocator, initialState, riid, out);
     if (SUCCEEDED(hr) && out && *out) {
         InstallCommandListVtable(static_cast<IUnknown*>(*out));
+        drawtrace::HookList(static_cast<IUnknown*>(*out));
     }
     return hr;
 }
@@ -1589,6 +1607,7 @@ void InstallDeviceVtable(ID3D12Device* device) {
             reinterpret_cast<PFN_CreatePlacedResource>(g_devicePlacedPatch.original());
         Log("device: CreatePlacedResource hooked (slot 29)");
     }
+    drawtrace::HookDevice(device);
 
     patched = true;
 }
@@ -1604,7 +1623,11 @@ HRESULT WINAPI HookD3D12CreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL minimu
             Log("device: D3D12CreateDevice succeeded (level=0x%X)", minimumLevel);
             LogAdapter(device);
             InstallDeviceVtable(device);
-            g_gameDevice.store(device, std::memory_order_relaxed);
+            // The first; the device of the first DIRECT queue replaces it (a later device
+            // can be another adapter's, made only to look at it, and released).
+            ID3D12Device* none = nullptr;
+            g_gameDevice.compare_exchange_strong(none, device, std::memory_order_acq_rel);
+            crash::Mark(progress::Stage::Device);
             device->Release();
         }
     }
@@ -1656,6 +1679,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) {
         return;
     }
+    drawtrace::OnPresent();
     ++g_presents;
     ++g_frame;
     if (g_cfg.statsEveryPresents > 0 &&
@@ -1683,6 +1707,20 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     }
 }
 
+// A lost device shows first as Present's result: say why, once, with the breadcrumbs.
+void CheckPresentResult(IDXGISwapChain* self, HRESULT hr) {
+    if (!crash::IsDeviceLost(static_cast<uint32_t>(hr))) {
+        return;
+    }
+    ID3D12Device* device = nullptr;
+    if (SUCCEEDED(self->GetDevice(IID_PPV_ARGS(&device))) && device) {
+        crash::CheckDevice(device, hr, "Present");
+        device->Release();
+    } else {
+        crash::CheckDevice(g_gameDevice.load(std::memory_order_acquire), hr, "Present");
+    }
+}
+
 HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flags) {
     const auto call = WaitForTrampoline(g_present);
     PresentScope scope;
@@ -1690,7 +1728,9 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flag
         return S_OK;
     }
     OnPresent(self, flags);
-    return call(self, sync, flags);
+    const HRESULT hr = call(self, sync, flags);
+    CheckPresentResult(self, hr);
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT flags,
@@ -1701,14 +1741,48 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
         return S_OK;
     }
     OnPresent(self, flags);
-    return call(self, sync, flags, params);
+    const HRESULT hr = call(self, sync, flags, params);
+    CheckPresentResult(self, hr);
+    return hr;
+}
+
+// NVIDIA Streamline (sl.interposer.dll, loaded by the game on every GPU) can hand out
+// proxy objects in place of the D3D12 ones. A proxy queue must not run the mod's command
+// lists, which are not proxies: ask Streamline for the native one. Returns the queue
+// itself when it is not a proxy, or Streamline is not there. The result is referenced.
+ID3D12CommandQueue* NativeQueue(ID3D12CommandQueue* queue) {
+    HMODULE streamline = GetModuleHandleW(L"sl.interposer.dll");
+    using GetNativeFn = int(__cdecl*)(void*, void**);
+    const auto getNative = streamline ? reinterpret_cast<GetNativeFn>(
+                                            GetProcAddress(streamline, "slGetNativeInterface"))
+                                      : nullptr;
+    void* native = nullptr;
+    if (getNative && getNative(queue, &native) == 0 && native && native != queue) {
+        ID3D12CommandQueue* nativeQueue = nullptr;
+        if (SUCCEEDED(static_cast<IUnknown*>(native)->QueryInterface(IID_PPV_ARGS(&nativeQueue))) &&
+            nativeQueue) {
+            Log("streamline: present queue %p is a proxy; the native queue %p is used",
+                static_cast<void*>(queue), static_cast<void*>(nativeQueue));
+            return nativeQueue;
+        }
+    }
+    queue->AddRef();
+    return queue;
 }
 
 // D3D12 swapchains are created from the queue they present on.
 void RememberPresentQueue(IUnknown* device) {
-    ID3D12CommandQueue* queue = nullptr;
-    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&queue))) || !queue) {
+    ID3D12CommandQueue* given = nullptr;
+    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&given))) || !given) {
         Log("swapchain: created without a D3D12 queue");
+        return;
+    }
+    ID3D12CommandQueue* queue = NativeQueue(given);
+    given->Release();
+    if (queue->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT) {
+        Log("swapchain: present queue %p is not a DIRECT queue (type %d): not used",
+            static_cast<void*>(queue), static_cast<int>(queue->GetDesc().Type));
+        queue->Release();
         return;
     }
     // Keeps the reference on purpose: the capture path may still use the old one.
@@ -1947,6 +2021,7 @@ bool Start() {
         g_flat = true;
         Log("probe: %ls is there: the mod stays off, and the game is played flat",
             modswitch::kFlatFile);
+        crash::Mark(progress::Stage::Flat);
         return true;
     }
 
@@ -1963,9 +2038,13 @@ bool Start() {
         g_flat = true;
         Log("probe: not the supported build (%s): the mod stays off, and the game is played flat",
             build::PinnedLabel());
+        crash::Mark(progress::Stage::Flat);
         return true;
     }
     OpenCbvFile();
+    if (!crash::SafeMode()) {
+        drawtrace::Init(g_dir);
+    }
 
     HMODULE systemD3D12 = LoadLibraryExW(L"C:\\Windows\\System32\\d3d12.dll", nullptr,
                                         LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -1973,6 +2052,7 @@ bool Start() {
         Log("probe: FATAL cannot load system d3d12.dll (err=%lu)", GetLastError());
         return false;
     }
+    crash::EnableDred(systemD3D12);  // before the game makes its device
     void* createDevice = reinterpret_cast<void*>(GetProcAddress(systemD3D12, "D3D12CreateDevice"));
     if (!createDevice) {
         Log("probe: FATAL no D3D12CreateDevice export");
@@ -1994,6 +2074,7 @@ bool Start() {
         guard::Start(g_dir);
         camera::Start(g_dir);
         audio::Start(g_dir);
+        debugtools::Start(g_dir);  // the Debug tab's newer diagnostics (src/debug/DebugTools.h)
     } else {
         Log("probe: unsupported build — pattern, page-guard and camera hooks skipped");
     }
@@ -2018,10 +2099,12 @@ void Shutdown() {
     }
     xr::Stop();
     enemy::Stop();
+    debugtools::Stop();
     audio::Stop();
     camera::Stop();
     guard::Stop();
     scan::Stop();
+    drawtrace::Stop();
     if (g_deviceExportHooked) {
         g_createDeviceHook = {};
         g_deviceExportHooked = false;

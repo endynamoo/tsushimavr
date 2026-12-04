@@ -34,6 +34,8 @@ void PressA();
 void PressB();
 // Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
 void PressAttack(unsigned ms);
+// Lets go of X now (a held X whose move the mod refused).
+void ReleaseAttack();
 // LB forced up for `letGoMs` (the player's and the mod's), and X held for `ms` from `gapMs`
 // on: the game's finisher from a guard.
 void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs);

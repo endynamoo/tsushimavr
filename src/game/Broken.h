@@ -18,9 +18,9 @@
 // do not fight have no block points at all: neither is broken.
 //
 // When a hit's block damage reaches what is left of them, the game's damage step
-// (+0x850880, at +0x8549C7) takes its own guard-break branch: for people (type 14 to 17)
+// (+0x850CF0, at +0x854E37) takes its own guard-break branch: for people (type 14 to 17)
 // who are not dead, it clears hit flag 0x20000000 and adds a tag that it then sends with
-// event 0x7B (+0x85AB00) [static]. So a hit made by the mod with enough block damage
+// event 0x7B (+0x85AF70) [static]. So a hit made by the mod with enough block damage
 // should get the game's own guard break; that the stagger shows is not seen yet.
 //
 // Pure logic, tested in tests/native_climb_selftest.cpp.
@@ -55,7 +55,7 @@ inline bool IsBroken(const Guard& guard) {
 // hilt. A swing that leaves less than kBreakBelow of them breaks it.
 //
 // A swing that only wears the guard sets his block points through the game's own setter
-// (+0x69DF00), with no hit: a hit with no health damage still played his hit reaction (bout
+// (+0x69E000), with no hit: a hit with no health damage still played his hit reaction (bout
 // 19), not a block. The swing that breaks it is a hit with block damage enough for the
 // game's own guard-break branch (BreakingBlock).
 inline constexpr float kWearSlow = 1000.0f;  // cm/s where the blade meets, and slower
@@ -85,7 +85,7 @@ inline float Wear(float most, float speed, bool thrust, bool twoHands, bool mean
     return most * share;
 }
 
-// What the game's damage function leaves (+0x694080: block + damage, kept in 0..most).
+// What the game's damage function leaves (+0x694180: block + damage, kept in 0..most).
 inline float Left(const Guard& guard, float wear) {
     if (!std::isfinite(guard.left) || !std::isfinite(wear)) {
         return guard.left;
@@ -101,7 +101,7 @@ inline bool Breaks(const Guard& guard, float wear) {
 }
 
 // The block damage of the hit that breaks it: at least what is left, as the game's guard
-// break wants (+0x8549C7), and at least the wear.
+// break wants (+0x854E37), and at least the wear.
 inline float BreakingBlock(const Guard& guard, float wear) {
     const float enough = guard.left + kBreakBelow * guard.most;
     return wear > enough ? wear : enough;

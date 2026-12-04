@@ -10,7 +10,7 @@
 //
 //   nock   press the right trigger with the right hand near the left one (20 cm)
 //   draw   pull back: past 28 cm the mod holds RT, which is the game's draw
-//   full   at 60 cm, a click in both hands
+//   full   at 52 cm, a click in both hands
 //   loose  let go of the right trigger: the mod lets go of RT, and the game shoots. RT is
 //          held for at least 0.18 s, so a quick shot still reaches the game as a draw
 //
@@ -21,7 +21,7 @@
 // the Cyberpunk 2077 VR port's muzzle ray): the line from the drawing hand through the bow
 // hand is the arrow, whatever the head does. The Cyberpunk port finds the one place where the
 // game makes a shot's ray from its camera and gives it the muzzle's instead. Here that place
-// is the arrow's launch (+0x873070, found on 2026-12-02 from the arrow's class): for the
+// is the arrow's launch (+0x8734E0, found on 2026-12-02 from the arrow's class): for the
 // player it reads the main view's final pose (+0x140 forward, +0x170 place) to turn the new
 // arrow, then asks the aim for its velocity. The mod gives it the bow's line in both places
 // and keeps the game's speed (LaunchVelocity), so the arrow leaves along the hands and drops
@@ -60,21 +60,26 @@ struct Config {
     bool grips = true;
     // The arrow's line (7th number): 0 from the right controller through the left one (the
     // first builds), 1 from the right index knuckle (the nock) through the left one (the
-    // arrow rest) of Jin's drawn hands, 2 that, and the arrow starts at the left knuckle (the
-    // default; after bout 21).
-    int line = 2;
+    // arrow rest) of Jin's drawn hands, 2 that, and the arrow starts at the left knuckle
+    // (after bout 21). 3, the default (after bout 103): the arrow locks in at the nock and
+    // rests between the left index and middle fingers, pivots there at most bow_grips.txt's
+    // 9th number of degrees off the bow's line, is laid on that line, and the bow bends as far
+    // as the hand pulls the string; the aim and the launch are that line (ArrowNock.h).
+    int line = 3;
     // The game's aiming reticle while the bow is out (8th number): 0 shown, 1 the bow's
     // ("ReticleBow") hidden, 2 that and the general one ("Reticle") hidden (the default).
     int reticle = 2;
     // Metres between the hands.
     float nockRadius = 0.20f;
     float drawStart = 0.28f;
-    float fullDraw = 0.60f;
+    // Full draw with the hands this far apart: 0.60 until bout 108 (the owner: "the bowstring
+    // less resistance ... easier to pull").
+    float fullDraw = 0.52f;
     uint32_t minHoldMs = 180;
 };
 
 // vr_bow.txt: "<mode 0-3> <aim distance m> <full stick degrees> <invert pitch 0/1>
-// <bow in hand 0/1> <grips 1 / triggers 0> <line 0-2> <reticle 0-2>", all optional.
+// <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3> <reticle 0-2>", all optional.
 // Out-of-range numbers keep the default.
 inline Config Parse(bool exists, const float* numbers, int count) {
     Config config;
@@ -99,7 +104,7 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     if (count > 5) {
         config.grips = numbers[5] != 0.0f;
     }
-    if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 2.0f) {
+    if (count > 6 && numbers[6] >= 0.0f && numbers[6] <= 3.0f) {
         config.line = static_cast<int>(numbers[6]);
     }
     if (count > 7 && numbers[7] >= 0.0f && numbers[7] <= 2.0f) {

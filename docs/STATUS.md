@@ -144,8 +144,9 @@ runtimes are untested):
 - It can be hard to start sliding the blade in. In a sideways pull with the scabbard
   held, Jin's right hand can be far from yours until the blade is free.
 - **The VR bow is unfinished** (`vr_bow.txt`, `infinite_arrows.txt`): the left grip takes the
-  bow from Jin's back, the right grip an arrow from the quiver, the string follows the
-  hand and letting go shoots along the index knuckles. Not yet right in the headset.
+  bow from Jin's back, the right grip an arrow from the quiver, the arrow locks in at the
+  nock between the left index and middle fingers and pivots a little, the string and the
+  bow follow the pull, and letting go shoots along the arrow. Not yet right in the headset.
 - **The gadgets are unfinished** (`torso_gadgets.txt`): the healing gourd on the belt
   (held at the mouth) and a kunai on the chest strap (thrown) press the game's own heal
   and throw. Bombs and the rest are not done.
@@ -246,11 +247,13 @@ second, with no restart. Delete a file to return to the default.
 | `physical_sword.txt` | The drawn katana stops at solid things |
 | `animal_hits.txt` | Real swings hit animals |
 | `arrow_deflect.txt` | Swat arrows away with the blade |
-| `more_attackers.txt` | `<melee> <archers> <together> <free archers> <crowd> <attacks>` (tested: `8 8 1 1 8 3`) |
+| `more_attackers.txt` | `<melee> <archers> <together> <free archers> <crowd> <attacks> <at once> <often> <archer gap>` (tested: `8 8 1 1 8 3`; to test: `8 8 0 1 8 3 3 1`, `together` 1 holds the melee back; `<archer gap>` seconds between archers, default 0.75, 0 the game's volleys, untested) |
 | `more_enemies.txt` | `<how often> <how many> <groups>` (tested: `16 8 4`) |
 | `vr_bow.txt` | Unfinished: the bow with the hands |
 | `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
 | `torso_gadgets.txt` | Unfinished: the gourd and kunai from Jin's body |
+| `dismount_draw.txt` | A draw in the air or right after the horse works as on foot: the scabbard's place in the saddle is kept apart from its place on foot; in the air the draw starts as the hand takes the handle and presses `X`, then `LB` every 150 ms until the game draws it (it ignored `LB` in the air in bout 65); for 3 s after landing `LB` is pressed every 150 ms. The file may name the buttons for the air (`X LB` by default) |
+| `horse_sword.txt` | The sword drawn in the saddle, and real swings from it: the draw starts as the hand takes the handle and presses `X` (the game's attack from the saddle; `LB` did nothing there in bout 65) every 150 ms until the game draws it. The file may name other buttons (`LB`, `X`, `Y`, `RB`) |
 | `self_touch.txt` | Stop empty hands at Jin's body, each other, the hilt and the scabbard |
 | `no_touch_haptics.txt` | No buzz when a hand is near or touches something |
 | `open_hand.txt` | Open Jin's empty hands |
@@ -286,6 +289,7 @@ second, with no restart. Delete a file to return to the default.
 | `ride_steer.txt` | `<straight band> <turn rate> <lead>` for the left stick on the horse: how close to straight ahead holds its heading (degrees, `0` to `45`, default `20`), how fast a push fully to the side turns it (degrees a second, `10` to `360`, default `90`; `0` steers from the horse's own heading, as before), and how far the held heading may run ahead of the horse (degrees, `5` to `90`, default `30`) |
 | `shadow_distance.txt` | How many times further the sun's shadows reach, `0.5` to `4` (default `2`; `1` is the game's own) |
 | `grass_detail.txt` | How many times further the detailed grass reaches, `1` to `4` (default `4`; `1` is the game's own) |
+| `hud.txt` | The game's HUD in VR: the edges of the image (where the HUD is) on a quad in front of you, clear in the middle, which follows the head lazily. `name = number` lines, all optional: `distance` (m, `1.4`), `size` (degrees wide, `46`; or `scale`, times that), `band` (part of each side kept, `0.24`), `opacity` (`0.95`), `key` (`0` off; up to `0.9` drops darker pixels), `reanchor` (seconds looking elsewhere before it comes back, `3`; `0` only by angle), `threshold` (degrees turned before it comes back at once, `30`), `smooth` (seconds, `0.35`), `tilt` (degrees below the eyes, `-6`), `follow_pitch` (`1`). Read again when saved |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
 | `no_sword_draw.txt` | Give the sword and its buttons back to the game |
 | `no_sword_hold.txt` | Leave what he holds where the game puts it |
@@ -301,7 +305,9 @@ second, with no restart. Delete a file to return to the default.
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
 
-Other trigger files in the source are diagnostics.
+Other trigger files in the source are diagnostics: the launcher's Debug tab lists them, and
+[docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md) says how to run a debug bout and read its log, crash
+dump and video with `tools/debug/`.
 The launcher, `TsushimaVR.exe`, changes the settings in this table, and those in
 [docs/LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md).
 
@@ -382,6 +388,8 @@ sending a PR. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Proxy body plan](PROXY-BODY-PLAN.md) / [IK body design](IK-BODY-DESIGN.md)
 - [Research](RESEARCH.md) — game facts, reference projects, licenses
 - [RE notes](RE-NOTES.md) — signatures, offsets, structures (per game build)
+- [Debug tools](DEBUG-TOOLS.md) — the launcher's Debug tab, a debug bout step by step, and
+  the scripts that read its log, crash dump and video (`tools/debug/`)
 - [Builds](BUILDS.md) — pinned game builds and compatibility
 - [Signatures](SIGNATURES.md) / [Pointer chains](POINTER-CHAINS.md) — finding every
   offset again after a game update

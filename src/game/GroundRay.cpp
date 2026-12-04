@@ -17,24 +17,24 @@ namespace {
 
 // bool Ray(world, start, end, filter, hit, normal, object, part, fraction)
 // hit = start + fraction * (end - start). A fraction of 2 is a miss. Any output can be null.
-constexpr uintptr_t kRay = 0x594F80;
+constexpr uintptr_t kRay = 0x5950E0;
 constexpr uint8_t kRayBytes[12] = {0x4C, 0x8B, 0xDC, 0x55, 0x53, 0x57,
                                    0x41, 0x55, 0x49, 0x8D, 0xAB, 0xA8};
 // The filter of the game's own ground check for Jin.
-constexpr uintptr_t kFilter = 0x594DC0;
+constexpr uintptr_t kFilter = 0x594F20;
 constexpr uint8_t kFilterBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57,
                                       0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B};
-constexpr uintptr_t kWorld = 0x1EDDCC0;
+constexpr uintptr_t kWorld = 0x1EF29D0;
 // int SurfaceOf(object, part, hit), with what a ray gave. For the terrain it goes on to
 // kTerrain. The game calls it straight after a ray, and so does the mod.
-constexpr uintptr_t kSurface = 0x9E4510;
+constexpr uintptr_t kSurface = 0x9E4A00;
 constexpr uint8_t kSurfaceBytes[16] = {0x4D, 0x8B, 0xC8, 0x4C, 0x8B, 0x01, 0x41, 0x0F,
                                        0xBF, 0x80, 0xA0, 0x00, 0x00, 0x00, 0x66, 0x83};
-constexpr uintptr_t kTerrain = 0x62FCF0;
+constexpr uintptr_t kTerrain = 0x62FDF0;
 constexpr uint8_t kTerrainBytes[16] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x56, 0x48, 0x83,
                                        0xEC, 0x30, 0x8B, 0xDA, 0x48, 0x8B, 0xF1, 0x49};
 // Inside Ray, after its last object. Every ray gets here.
-constexpr uintptr_t kInside = 0x5953A5;
+constexpr uintptr_t kInside = 0x595505;
 constexpr uint8_t kInsideBytes[5] = {0x48, 0x8B, 0x44, 0x24, 0x70};  // mov rax, [rsp+70h]
 
 struct Filter {
@@ -101,7 +101,7 @@ bool Cast(const float from[3], uintptr_t ignore, float* height, float normal[3],
 // The hands' own filter. The game calls it for each object near the ray, as it
 // calls its own. An entry points to the object's data, which has its flags.
 constexpr uint32_t kFlags = 0x68;
-constexpr uintptr_t kCarriedVtable = 0x11F6C90;  // Jin's sword, scabbard and so on
+constexpr uintptr_t kCarriedVtable = 0x1208CB0;  // Jin's sword, scabbard and so on
 // Measured on 2026-11-30 (RE-NOTES.md): walls, rocks, trees, posts, people and horses have
 // it. Grass, water, and the place of one invisible wall did not.
 constexpr uint32_t kTouchFlag = 0x2;
@@ -114,10 +114,10 @@ struct TouchFilter {
     bool noPawns = false;  // not people, horses or other animals either
 };
 
-// Pawns: people (+0x112DBC0), Jin (+0x1202ED0), the others whose type getter returns 14 to
-// 17 (EnemyScan.cpp), and horses (+0x125E700).
-constexpr uintptr_t kPawnVtables[] = {0x112DBC0, 0x11728D0, 0x1202ED0, 0x1295C88,
-                                      0x1295D48, 0x1295E08, 0x125E700};
+// Pawns: people (+0x113FB70), Jin (+0x1214EF0), the others whose type getter returns 14 to
+// 17 (EnemyScan.cpp), and horses (+0x1270860).
+constexpr uintptr_t kPawnVtables[] = {0x113FB70, 0x11849C0, 0x1214EF0, 0x12A82A8,
+                                      0x12A8368, 0x12A8428, 0x1270860};
 
 uintptr_t At(uintptr_t address) { return *reinterpret_cast<const uintptr_t*>(address); }
 
