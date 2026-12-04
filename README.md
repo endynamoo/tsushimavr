@@ -173,7 +173,7 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | **2026-12-03** | **The Alpha v0.1 release candidate:** enemies that work together, evade and guard against the real sword (not all wired yet), overrun invasions, heavy attacks and thrusts, the VR bow with a quiver and a little aim help, and gadgets by hand (kunai, gourd, sticky and smoke bombs) on the game's own models, hidden behind Jin's arms and lit by the scene. An NVIDIA fix. 56 self-tests |
 | **Next** | Finishing the jank, standoffs, the enemies' guard all the way wired, Jin's head in his shadow, three hand problems with surfaces, VR interactions, cutscenes, the intro mission and the open world, and a new player's install of the zip |
 | **2026-12-04** | **Open alpha:** a zip with the tested settings on. Whether there is also an installer is decided on the day |
-| **After** | The beta, with polish for the hands |
+| **About a week later (2026-12-11)** | **The beta:** no jank. Parity with Cyberpunk 2077's PCVR mod: its rendering and VR menus. Physical horse reins, a dismemberment framework, and something about an invasion... |
 
 The gates for the alpha are in [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md).
 
