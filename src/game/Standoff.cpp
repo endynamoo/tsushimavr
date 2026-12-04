@@ -423,7 +423,7 @@ void Drive(uintptr_t base, const Hands& hands) {
         if (c.strength > 0.0f) {
             // No telegraphs in VR (the owner, 2026-12-04: "take all telegraphs out ... guess where
             // the enemy's going to swing from"): the attack is still noted, but never buzzed.
-            if (kTelegraphHaptics) xr::CuePulse(c.strength, c.ms);
+            if (kTelegraphHaptics) xr::CuePulse(c.strength, c.ms, haptics::Category::Telegraph);
             if (c.attack) {
                 attackNow = true;
                 Log("standoff: cue: an enemy attacks (%d in Jin's ring), phase %d for %llu ms, %s, "

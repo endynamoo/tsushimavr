@@ -8,6 +8,7 @@
 #include "game/Reins.h"
 #include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
+#include "xr/Haptics.h"
 #include "xr/RideSteer.h"
 #include "xr/SwordButtons.h"
 
@@ -20,18 +21,38 @@ namespace tsv::xr {
 // Starts a headless OpenXR session on a background thread and exposes the HMD
 // orientation. Requires the game's D3D12 device/queue (probe::Device/Queue).
 void Start();
+// Every pulse goes through one policy (xr/Haptics.h, docs/HAPTICS.md): its category says
+// whether and how strongly it is felt. Telegraphs never are.
+//
 // What the controllers do when the blade meets an attack (Clash.h): the right one, and with
-// both hands on the hilt the left one too. `scale`: how much harder it is felt (recoil.txt).
+// both hands on the hilt the left one too. `scale`: how heavy the attack was (1 a sword's
+// cut). Only the grade is known here: ClashFelt is better.
 void Clash(blade::Guard guard, bool twoHands, float scale = 1.0f);
-// One pulse for the right hand, when its blade hits somebody, 0 to 1.
+// The same by what the block code knows: the worse the guard and the heavier the attack, the
+// stronger and longer the shake (haptics::ImpactRing). Impact.
+void ClashFelt(const haptics::GuardFeel& guard, const haptics::Attack& attack);
+// Any thread (the game's damage function): the game's block damage of a hit on Jin that his
+// guard stopped. A clash just begun, or the next one, is felt as heavy as it.
+void NoteBlockDamage(float amount);
+// Any thread: Jin took `amount` of damage, of `most` health. A short heavy thud in both hands.
+void DamageTaken(float amount, float most);
+// One pulse for the right hand, when its blade hits somebody, 0 to 1. Impact.
 void HitPulse(float strength);
-// One pulse in both hands, 0 to 1, for `ms`: a standoff's cue (StandoffInput.h Cue).
-void CuePulse(float strength, unsigned ms);
-// A short tick for the right hand, when its blade meets something solid (sparks.txt), 0 to 1.
-void TickPulse(float strength);
+// A hit landed: `share` of the target's health it took (below 0: not known), and whether it
+// killed (a longer tail). Impact.
+void HitLanded(float share, bool kill);
+// One pulse in both hands, 0 to 1, for `ms`: a standoff's or the focus's cue. A Telegraph
+// category is never felt.
+void CuePulse(float strength, unsigned ms,
+              haptics::Category category = haptics::Category::Interaction);
+// A short tick for the right hand, 0 to 1: a tanto's take (Interaction), or the blade meeting
+// something solid (sparks.txt; Contact).
+void TickPulse(float strength, haptics::Category category = haptics::Category::Interaction);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each
-// image: it stops by itself.
+// image: it stops by itself. Contact.
 void TouchBuzz(int hand, float strength);
+// haptics.txt (the camera update reads it once a second).
+void SetHaptics(const haptics::Settings& settings);
 void Stop();
 
 bool Active();

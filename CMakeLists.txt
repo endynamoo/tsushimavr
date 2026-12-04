@@ -869,6 +869,17 @@ set_target_properties(recoil_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the one haptics policy (src/xr/Haptics.h, docs/HAPTICS.md). Run:
+#   build\bin\haptics_selftest.exe
+add_executable(haptics_selftest tests/haptics_selftest.cpp)
+target_include_directories(haptics_selftest PRIVATE src)
+target_compile_options(haptics_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(haptics_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for infinite_arrows.txt: which arrow counts are kept. Run:
 #   build\bin\infinite_arrows_selftest.exe
 add_executable(infinite_arrows_selftest tests/infinite_arrows_selftest.cpp)

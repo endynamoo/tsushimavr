@@ -350,74 +350,185 @@ void DestroyFloor() {
     g_floorHeight.store(NAN, std::memory_order_relaxed);
 }
 
-void PulseHand(int hand, float amplitude, uint64_t durationNs) {
-    KeepPulse(hand, durationNs);
-    Vibrate(hand, amplitude, durationNs);
+// haptics.txt (xr/Haptics.h): read by the camera update, used by every pulse.
+std::atomic<bool> g_hapticsOn{true};
+std::atomic<float> g_hapticsGain[3] = {1.0f, 1.0f, 1.0f};  // contact, impact, damage
+
+haptics::Settings HapticSettings() {
+    haptics::Settings s;
+    s.on = g_hapticsOn.load(std::memory_order_relaxed);
+    s.contact = g_hapticsGain[0].load(std::memory_order_relaxed);
+    s.impact = g_hapticsGain[1].load(std::memory_order_relaxed);
+    s.damage = g_hapticsGain[2].load(std::memory_order_relaxed);
+    return s;
+}
+
+// Every pulse goes through the policy (Haptics.h Shape): the category says whether it is
+// felt and how strongly. `taken`: an Impact of damage Jin took (haptics.txt `damage`).
+void PulseHand(int hand, float amplitude, uint64_t durationNs,
+               haptics::Category category = haptics::Category::Interaction, bool taken = false) {
+    const haptics::Pulse p =
+        haptics::Shape(category, amplitude, durationNs, HapticSettings(), taken);
+    if (!(p.amplitude > 0.0f)) {
+        return;
+    }
+    KeepPulse(hand, p.ns);
+    Vibrate(hand, p.amplitude, p.ns);
 }
 
 std::mutex g_clashMutex;
-blade::Guard g_clashGuard = blade::Guard::None;
-bool g_clashBoth = false;
-float g_clashScale = 1.0f;
+haptics::GuardFeel g_clashGuard;
+haptics::Attack g_clashAttack;
+clash::Ring g_clashRing{0.0f, 1.0f, 0.0f};
 LARGE_INTEGER g_clashStart{};  // 0: none
+float g_blockDamage = -1.0f;  // the game's, of the last blocked hit on Jin (NoteBlockDamage)
+uint64_t g_blockDamageTick = 0;
+constexpr uint64_t kBlockDamageMs = 250;  // it goes with a clash this near it
+
+float ClashAge() {
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    return static_cast<float>(static_cast<double>(time.QuadPart - g_clashStart.QuadPart) /
+                              static_cast<double>(frequency.QuadPart));
+}
 
 std::atomic<float> g_hitPulse{0.0f};
-std::atomic<float> g_tickPulse{0.0f};
+std::atomic<float> g_hitTail{0.0f};      // a kill's tail after the hit (HitLanded)
+std::atomic<float> g_tickPulse{0.0f};    // Interaction
+std::atomic<float> g_contactTick{0.0f};  // Contact
 std::atomic<float> g_cuePulse{0.0f};  // both hands (CuePulse), with its length
 std::atomic<unsigned> g_cueMs{0};
+std::atomic<int> g_cueCategory{static_cast<int>(haptics::Category::Interaction)};
+std::atomic<float> g_damageAmount{0.0f};  // DamageTaken, summed until the hands buzz
+std::atomic<float> g_damageMost{0.0f};
 std::atomic<float> g_touchBuzz[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
+
+// The drawn katana in the right hand (Haptics.h TwistFeel): from the controller's turn
+// between two updates.
+haptics::TwistFeel g_twistFeel;
+LARGE_INTEGER g_twistTime{};
+float g_twistTurn[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+float g_twistPlace[3] = {};
+
+bool SwordInRightHand() {
+    std::lock_guard lock(g_swordMutex);
+    return g_swordTick != 0 && GetTickCount64() - g_swordTick <= 200 && g_sword.known &&
+           !g_sword.stored && !g_sword.moving && !g_sword.handle &&
+           g_gadgetHeld[1].load(std::memory_order_relaxed) ==
+               static_cast<int>(torsogadgets::Item::None);
+}
+
+void RotateVector(const float q[4], const float v[3], float out[3]);
+
+void FeelTwist() {
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt =
+        g_twistTime.QuadPart == 0
+            ? 0.0f
+            : static_cast<float>(static_cast<double>(time.QuadPart - g_twistTime.QuadPart) /
+                                 static_cast<double>(frequency.QuadPart));
+    g_twistTime = time;
+    const bool fresh = g_handPoseValid[1].load(std::memory_order_relaxed) &&
+                       GetTickCount64() - g_handPoseTick[1].load(std::memory_order_relaxed) <= 100;
+    float turn[4], place[3];
+    for (int k = 0; k < 4; ++k) turn[k] = g_handOrientation[1][k].load(std::memory_order_relaxed);
+    for (int k = 0; k < 3; ++k) place[k] = g_handRaw[1][k].load(std::memory_order_relaxed);
+    const bool feel = fresh && SwordInRightHand() && HapticSettings().on;
+    float spin[3];
+    if (!feel || !haptics::SpinOf(g_twistTurn, turn, dt, spin)) {
+        g_twistFeel.Reset();
+    } else {
+        // The grip pose's -Z goes out of the fist, along a held blade.
+        const float out[3] = {0.0f, 0.0f, -1.0f};
+        float axis[3];
+        RotateVector(turn, out, axis);
+        float move[3];
+        for (int k = 0; k < 3; ++k) move[k] = (place[k] - g_twistPlace[k]) * 100.0f / dt;
+        const haptics::Pulse p = g_twistFeel.Update(dt, spin, axis, move);
+        if (p.amplitude > 0.0f && GetTickCount64() >= g_pulseEnd[1]) {
+            PulseHand(1, p.amplitude, p.ns, haptics::Category::Contact);
+        }
+    }
+    std::memcpy(g_twistTurn, turn, sizeof(turn));
+    std::memcpy(g_twistPlace, place, sizeof(place));
+}
 
 // Short enough to stop by itself, and long enough to last until the next one.
 void BuzzHands() {
     const float cue = g_cueStrength.exchange(0.0f, std::memory_order_relaxed);
     if (cue > 0.0f) {
         const uint64_t length = g_cueNs.load(std::memory_order_relaxed);
-        PulseHand(0, std::min(1.0f, cue), length);
-        PulseHand(1, std::min(1.0f, cue), length);
+        PulseHand(0, std::min(1.0f, cue), length, haptics::Category::Interaction);
+        PulseHand(1, std::min(1.0f, cue), length, haptics::Category::Interaction);
+    }
+    const float damage = g_damageAmount.exchange(0.0f, std::memory_order_relaxed);
+    if (damage > 0.0f) {
+        const haptics::Pulse thud =
+            haptics::DamageThud(damage, g_damageMost.load(std::memory_order_relaxed));
+        PulseHand(0, thud.amplitude, thud.ns, haptics::Category::Impact, true);
+        PulseHand(1, thud.amplitude, thud.ns, haptics::Category::Impact, true);
     }
     const float hit = g_hitPulse.exchange(0.0f, std::memory_order_relaxed);
+    static uint64_t tailAt = 0;
+    static float tail = 0.0f;
     if (hit > 0.0f) {
-        PulseHand(1, std::min(1.0f, hit), 60000000);
+        PulseHand(1, std::min(1.0f, hit), haptics::kHitNs, haptics::Category::Impact);
+        tail = g_hitTail.exchange(0.0f, std::memory_order_relaxed);
+        tailAt = tail > 0.0f ? GetTickCount64() + haptics::kHitNs / 1000000 : 0;
+    }
+    if (tailAt != 0 && GetTickCount64() >= tailAt) {
+        const haptics::Pulse t = haptics::Landed(1.0f, true).tail;
+        PulseHand(1, std::min(1.0f, tail), t.ns, haptics::Category::Impact);
+        tailAt = 0;
     }
     const float standoffCue = g_cuePulse.exchange(0.0f, std::memory_order_relaxed);
     if (standoffCue > 0.0f) {
         const uint64_t ns = static_cast<uint64_t>(g_cueMs.load(std::memory_order_relaxed)) * 1000000u;
-        PulseHand(0, std::min(1.0f, standoffCue), ns);
-        PulseHand(1, std::min(1.0f, standoffCue), ns);
+        const auto category =
+            static_cast<haptics::Category>(g_cueCategory.load(std::memory_order_relaxed));
+        PulseHand(0, std::min(1.0f, standoffCue), ns, category);
+        PulseHand(1, std::min(1.0f, standoffCue), ns, category);
     }
     const float tick = g_tickPulse.exchange(0.0f, std::memory_order_relaxed);
     if (tick > 0.0f && !(hit > 0.0f)) {
-        PulseHand(1, std::min(1.0f, tick), 15000000);
+        PulseHand(1, std::min(1.0f, tick), 15000000, haptics::Category::Interaction);
+    }
+    const float contact = g_contactTick.exchange(0.0f, std::memory_order_relaxed);
+    if (contact > 0.0f && !(hit > 0.0f) && !(tick > 0.0f)) {
+        PulseHand(1, std::min(1.0f, contact), 15000000, haptics::Category::Contact);
     }
     {
         // Over everything else in the hands that hold the hilt. Each part lasts until after
         // the next update, and keeps the touches waiting.
         std::lock_guard lock(g_clashMutex);
         if (g_clashStart.QuadPart != 0) {
-            LARGE_INTEGER time{}, frequency{};
-            QueryPerformanceCounter(&time);
-            QueryPerformanceFrequency(&frequency);
-            const float age =
-                static_cast<float>(static_cast<double>(time.QuadPart - g_clashStart.QuadPart) /
-                                   static_cast<double>(frequency.QuadPart));
-            const float strength = clash::Scaled(age, g_clashGuard, g_clashScale);
+            const float strength = clash::StrengthOf(ClashAge(), g_clashRing);
             if (strength > 0.0f) {
-                PulseHand(1, strength, 25000000);
-                if (g_clashBoth) {
-                    PulseHand(0, strength * clash::kLeft, 25000000);
-                }
+                PulseHand(1, strength, 25000000, haptics::Category::Impact);
+                PulseHand(0, strength * haptics::OtherHand(g_clashGuard.twoHands), 25000000,
+                          haptics::Category::Impact);
             } else {
                 g_clashStart.QuadPart = 0;
             }
         }
     }
+    FeelTwist();  // under the others: it waits while they last
     const uint64_t now = GetTickCount64();
     for (int hand = 0; hand < 2; ++hand) {
         const float strength = g_touchBuzz[hand].load(std::memory_order_relaxed);
         const uint64_t tick = g_touchBuzzTick[hand].load(std::memory_order_relaxed);
         if (strength > 0.0f && now - tick <= 60 && now >= g_pulseEnd[hand]) {
-            Vibrate(hand, std::min(1.0f, strength), 30000000);
+            // Not PulseHand: a touch does not keep the others waiting.
+            const haptics::Pulse p = haptics::Shape(haptics::Category::Contact,
+                                                    std::min(1.0f, strength), 30000000,
+                                                    HapticSettings());
+            if (p.amplitude > 0.0f) {
+                Vibrate(hand, p.amplitude, p.ns);
+            }
         }
     }
 }
@@ -2302,15 +2413,15 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
     switch (out.event) {
         case vrmenu::Event::Opened:
             g_vrMenuWanted = true;
-            PulseHand(0, 0.5f, 40000000);
-            PulseHand(1, 0.5f, 40000000);
+            PulseHand(0, 0.5f, 40000000, haptics::Category::Menu);
+            PulseHand(1, 0.5f, 40000000, haptics::Category::Menu);
             Log("vr menu: OPEN on tab %d (prayer clap)%s", g_vrMenu.tab(),
                 vrmenupanel::Ready() ? "" : "; its panel is being made");
             break;
         case vrmenu::Event::Closed:
             if (out.clickHand < 0) {  // a click buzzes its own hand, below
-                PulseHand(0, 0.35f, 30000000);
-                PulseHand(1, 0.35f, 30000000);
+                PulseHand(0, 0.35f, 30000000, haptics::Category::Menu);
+                PulseHand(1, 0.35f, 30000000, haptics::Category::Menu);
             }
             Log("vr menu: closed (%s)",
                 out.closedBy == vrmenu::CloseBy::Clap      ? "prayer clap"
@@ -2323,7 +2434,7 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
             break;
         case vrmenu::Event::Tab:
             if (out.clickHand < 0) {
-                PulseHand(1, 0.25f, 15000000);
+                PulseHand(1, 0.25f, 15000000, haptics::Category::Menu);
             }
             Log("vr menu: tab %d%s", g_vrMenu.tab(),
                 out.clickHand == 0   ? " (pointed, left hand)"
@@ -2336,9 +2447,9 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
     // Pointing: a firm tick on a click, a light one when a ray comes onto a tab or button.
     for (int hand = 0; hand < 2; ++hand) {
         if (out.clickHand == hand) {
-            PulseHand(hand, 0.6f, 30000000);
+            PulseHand(hand, 0.6f, 30000000, haptics::Category::Menu);
         } else if (out.hoverTick[hand]) {
-            PulseHand(hand, 0.15f, 10000000);
+            PulseHand(hand, 0.15f, 10000000, haptics::Category::Menu);
         }
     }
     static bool pointed[2] = {false, false};
@@ -2537,16 +2648,7 @@ void PollActions(XrTime time) {
                           GetTickCount64());
     if (shift.recenter) {
         RequestRecenter();
-        KeepPulse(1, 120000000);
-        XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
-        vibration.duration = 120000000;  // 120 ms
-        vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
-        vibration.amplitude = 0.6f;
-        XrHapticActionInfo haptic{XR_TYPE_HAPTIC_ACTION_INFO};
-        haptic.action = g_hapticAction;
-        haptic.subactionPath = g_handPaths[1];
-        xrApplyHapticFeedback(g_session, &haptic,
-                              reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
+        PulseHand(1, 0.6f, 120000000, haptics::Category::Menu);  // 120 ms
     }
     if (shift.blockMove) {
         pad.leftStickX = 0.0f;
@@ -5289,25 +5391,111 @@ void ThreadMain() {
 }  // namespace
 
 void Clash(blade::Guard guard, bool twoHands, float scale) {
-    std::lock_guard lock(g_clashMutex);
-    g_clashGuard = guard;
-    g_clashBoth = twoHands;
-    g_clashScale = scale;
-    QueryPerformanceCounter(&g_clashStart);
+    haptics::GuardFeel feel;
+    feel.guard = guard;
+    feel.twoHands = twoHands;
+    haptics::Attack attack;
+    attack.mass = std::isfinite(scale) && scale > 0.0f ? scale : 1.0f;
+    ClashFelt(feel, attack);
 }
 
-void HitPulse(float strength) { g_hitPulse.store(strength, std::memory_order_relaxed); }
+void ClashFelt(const haptics::GuardFeel& guard, const haptics::Attack& attack) {
+    if (guard.guard == blade::Guard::None) {
+        return;
+    }
+    std::lock_guard lock(g_clashMutex);
+    g_clashGuard = guard;
+    g_clashAttack = attack;
+    if (g_clashAttack.blockDamage < 0.0f && g_blockDamageTick != 0 &&
+        GetTickCount64() - g_blockDamageTick <= kBlockDamageMs) {
+        g_clashAttack.blockDamage = g_blockDamage;  // the game's, just before
+    }
+    const float weight = haptics::Weight(g_clashAttack);
+    g_clashRing = haptics::ImpactRing(guard, weight);
+    QueryPerformanceCounter(&g_clashStart);
+    static uint64_t logged = 0;
+    if (GetTickCount64() - logged >= 250) {
+        logged = GetTickCount64();
+        Log("haptics: clash, %s, %.0f deg off, %.2f along, swing %.0f cm/s, %s: badness %.2f, "
+            "weight %.2f (block damage %.1f): hit %.2f, ring %.2f for %.0f ms",
+            blade::Name(guard.guard), guard.off, guard.along, guard.swing,
+            guard.twoHands ? "both hands" : "one hand", haptics::Badness(guard), weight,
+            g_clashAttack.blockDamage, g_clashRing.hit, g_clashRing.strength,
+            g_clashRing.length * 1000.0f);
+    }
+}
 
-void CuePulse(float strength, unsigned ms) {
+void NoteBlockDamage(float amount) {
+    if (!(amount >= 0.0f) || !std::isfinite(amount)) {
+        return;
+    }
+    std::lock_guard lock(g_clashMutex);
+    g_blockDamage = amount;
+    g_blockDamageTick = GetTickCount64();
+    // A clash that began just now, without it: as heavy as the game says, if heavier.
+    if (g_clashStart.QuadPart != 0 && g_clashAttack.blockDamage < 0.0f &&
+        ClashAge() * 1000.0f <= static_cast<float>(kBlockDamageMs)) {
+        const float was = haptics::Weight(g_clashAttack);
+        g_clashAttack.blockDamage = amount;
+        const float weight = haptics::Weight(g_clashAttack);
+        if (weight > was) {
+            const clash::Ring ring = haptics::ImpactRing(g_clashGuard, weight);
+            g_clashRing.strength = ring.strength;
+            g_clashRing.fade = ring.fade;
+            g_clashRing.length = ring.length;  // the hit is already felt
+        }
+    }
+}
+
+void DamageTaken(float amount, float most) {
+    if (!(amount > 0.0f) || !std::isfinite(amount)) {
+        return;
+    }
+    g_damageMost.store(most, std::memory_order_relaxed);
+    float was = g_damageAmount.load(std::memory_order_relaxed);
+    while (!g_damageAmount.compare_exchange_weak(was, was + amount, std::memory_order_relaxed)) {
+    }
+}
+
+void HitPulse(float strength) {
+    g_hitTail.store(0.0f, std::memory_order_relaxed);
+    g_hitPulse.store(strength, std::memory_order_relaxed);
+}
+
+void HitLanded(float share, bool kill) {
+    const haptics::HitFeel feel = haptics::Landed(share, kill);
+    g_hitTail.store(feel.tail.amplitude, std::memory_order_relaxed);
+    g_hitPulse.store(feel.hit.amplitude, std::memory_order_relaxed);
+}
+
+void CuePulse(float strength, unsigned ms, haptics::Category category) {
     g_cueMs.store(ms, std::memory_order_relaxed);
+    g_cueCategory.store(static_cast<int>(category), std::memory_order_relaxed);
     g_cuePulse.store(strength, std::memory_order_relaxed);
 }
 
-void TickPulse(float strength) {
+void TickPulse(float strength, haptics::Category category) {
     // The strongest of those since the hands last buzzed.
-    float was = g_tickPulse.load(std::memory_order_relaxed);
+    std::atomic<float>& tick =
+        category == haptics::Category::Contact ? g_contactTick : g_tickPulse;
+    float was = tick.load(std::memory_order_relaxed);
     while (strength > was &&
-           !g_tickPulse.compare_exchange_weak(was, strength, std::memory_order_relaxed)) {
+           !tick.compare_exchange_weak(was, strength, std::memory_order_relaxed)) {
+    }
+}
+
+void SetHaptics(const haptics::Settings& settings) {
+    const haptics::Settings was = HapticSettings();
+    g_hapticsOn.store(settings.on, std::memory_order_relaxed);
+    g_hapticsGain[0].store(haptics::ValidGain(settings.contact), std::memory_order_relaxed);
+    g_hapticsGain[1].store(haptics::ValidGain(settings.impact), std::memory_order_relaxed);
+    g_hapticsGain[2].store(haptics::ValidGain(settings.damage), std::memory_order_relaxed);
+    const haptics::Settings now = HapticSettings();
+    if (was.on != now.on || was.contact != now.contact || was.impact != now.impact ||
+        was.damage != now.damage) {
+        Log("haptics: combat %s: contact %.2f, impact %.2f, damage %.2f (haptics.txt); "
+            "telegraphs never",
+            now.on ? "ON" : "off", now.contact, now.impact, now.damage);
     }
 }
 

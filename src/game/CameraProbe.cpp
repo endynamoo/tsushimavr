@@ -7962,7 +7962,7 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
         if (stream.Update(touch, dt, &made)) {
             blockhit::Contact(&made.burst, touch.surface, false);
             if (g_touchHaptics.load(std::memory_order_relaxed)) {
-                xr::TickPulse(made.tick);
+                xr::TickPulse(made.tick, haptics::Category::Contact);
             }
         } else if (touch.on) {
             blockhit::Contact(nullptr, touch.surface, false);
@@ -13704,6 +13704,16 @@ void ControlThread() {
         g_touchHaptics.store(GetFileAttributesW((g_dir + L"no_touch_haptics.txt").c_str()) ==
                                  INVALID_FILE_ATTRIBUTES,
                              std::memory_order_relaxed);
+        // haptics.txt: the combat haptics' words (xr/Haptics.h, docs/HAPTICS.md). No file:
+        // all on at 1.
+        {
+            std::string text;
+            std::ifstream file(g_dir + L"haptics.txt");
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            xr::SetHaptics(haptics::Parse(text));
+        }
         // physical_blocks.txt makes the real blade block.
         blockhit::SetOn(GetFileAttributesW((g_dir + L"physical_blocks.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);

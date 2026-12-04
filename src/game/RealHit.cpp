@@ -409,6 +409,13 @@ float Health(uintptr_t target) {
     return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
 }
 
+// The hit pulse of a hit landed (xr/Haptics.h Landed): by the share of his health it took,
+// `before` the hit, with a tail if it killed him.
+void FeelHit(float amount, float before) {
+    const bool known = before > 0.0f && std::isfinite(before) && std::isfinite(amount);
+    xr::HitLanded(known ? amount / before : -1.0f, known && amount >= before);
+}
+
 // Lowers his health to `to` (never raises it, never to 0: the game's own hit kills him).
 void LowerHealth(uintptr_t target, float to) {
     const float now = Health(target);
@@ -1759,7 +1766,7 @@ void PersonSparks(uintptr_t target, const groundray::BladeHit& ray, const float 
     burst.power = 0.8f;
     burst.seed = 0x85EBCA6Bu * ++count;
     blockhit::Contact(&burst, ray.surface, true);
-    xr::TickPulse(0.5f);
+    xr::TickPulse(0.5f, haptics::Category::Contact);
 }
 
 // prop_hits.txt: a breakable prop (PropKind.h) in the blade's way at `point`. It gets the
@@ -2237,7 +2244,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             return false;
         }
         arbiter::NoteHit();
-        xr::HitPulse(1.0f);
+        FeelHit(hit.amount, g_before);
         return true;
     }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
@@ -2430,7 +2437,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 g_before, lbState);
         }
         arbiter::NoteHit();  // handed to the game's X
-        xr::HitPulse(1.0f);
+        xr::HitLanded(1.0f, gameKills || !counter || suffering);
         return true;
     }
     if (!MakeHit(hit)) {
@@ -2438,7 +2445,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     arbiter::NoteHit();
     Remember(landed);
-    xr::HitPulse(1.0f);
+    FeelHit(hit.amount, g_before);
     return true;
 }
 
@@ -2460,7 +2467,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
                 mushin::kName, how, static_cast<unsigned long long>(target), plan.amount, health,
                 made ? "" : ": FAILED");
             arbiter::NoteHit();
-            xr::HitPulse(1.0f);
+            FeelHit(plan.amount, health);
         }
         return;
     }
@@ -2491,7 +2498,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
         fallback ? "; the player's hit if X misses" : "; NO fallback hit (no ray reached him)",
         letGo ? "; LB let go first" : "");
     arbiter::NoteHit();
-    xr::HitPulse(1.0f);
+    xr::HitLanded(1.0f, plan.kills);
 }
 
 // A hit on `target` from a ray from Jin's chest to his (not touched by the blade): Mushin's dash
@@ -2654,7 +2661,7 @@ void ChainDashHit(uintptr_t jin, uintptr_t ignore, ChainDash& d, ULONGLONG now, 
         kills ? "killed" : "NOT killed", Health(target), made ? "" : ": the hit FAILED");
     if (made) {
         arbiter::NoteHit();
-        xr::HitPulse(1.0f);
+        xr::HitLanded(health > 0.0f ? hit.amount / health : -1.0f, kills);
     }
 }
 
@@ -2886,7 +2893,7 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
         tanto::ButtonName(feed.config.button));
     StartMove(gamemove::Kind::Assassination, target, nullptr);
     arbiter::NoteHit();
-    xr::HitPulse(1.0f);
+    xr::HitLanded(1.0f, true);
 }
 
 }  // namespace
