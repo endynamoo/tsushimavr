@@ -14,7 +14,7 @@
 | 8 | Crouch button view (eye anchor) | stays up, should follow | — | next restart: follows Jin down in ~0.25 s, auto-centre stays on; `camera_legacy.txt` = old camera |
 | 9 | Mushin (left stick click) | didn't trigger (that build used a stick push) | BEGINS by L3 in bout 156, but 0 enemies seen | partly: slow-mo works; enemy finding being built |
 | 10 | Mushin parry sound | — | not run yet | next restart |
-| 11 | Standoff dash chain (up to 5) | — | not run: the game refused the standoff (2 archers + a brute) | ghost standoff being built |
+| 11 | Standoff dash chain (up to 5) + GHOST standoff when the game refuses (archers too) | — | not run: the game refused (2 archers + a brute) | next restart: ghost standoff in; the mod now sees unaware enemies |
 | 12 | HUD area crossing (no flicker, aligned) | — | not run yet | next restart |
 | 13 | Cutscene skip: hold A, the screen goes black at 50x to the next scene; B or the menu button stops it | "too slow", ring stuck on pause | ran at 6x (bout 146) | next restart: blink + cancel. A true skip is still research |
 | 14 | Guard: only the blade blocks | — | no blocks logged yet | needs a sword fight |
@@ -24,14 +24,15 @@
 | 18 | Reins probe (ride, off, on, off) | — | — | open |
 | 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
 | 23 | Tanto physics: walls, trees, ground, body; blocks with its own blade; drops and sticks; hand nearer the guard | — | — | next restart |
+| 25 | One stab kills one body (no kill behind him) | "stabbed 2 at once" | — | next restart: fixed |
 | 24 | Katana on an unaware enemy: a plain hit, never an assassination | — | — | live in bout 158 |
 | 22 | VR menu: point with either index finger (dot + ray), trigger clicks tabs and Close | — | — | next restart |
 | 21 | Glints and red-attack sound gone in VR | glints gone (you) | eyes get the world without UI 116/116 | glints **verified**; sound: needs a probe bout (sound_probe.txt, say "now" at a red attack) |
 | 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
 ## Being built
-- Ghost standoff: when the game refuses, the mod runs its own (slow-mo, dash through up to 5, archers too); the mod sees unaware enemies.
-- True cutscene skip: record the game's own skip once, then call it (waiting for a free agent).
+- Combat haptics: feel, not warnings (worse guard = bigger shake, big blocked hits = big shake).
+- True cutscene skip: a probe that records the game's own skip, then call it.
 
 ## Beta
 - Hand-to-hand combat.
