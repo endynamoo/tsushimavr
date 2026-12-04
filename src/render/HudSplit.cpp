@@ -18,7 +18,8 @@ using Microsoft::WRL::ComPtr;
 using List = ID3D12GraphicsCommandList;
 
 bool g_enabled = false;
-std::atomic<ID3D12Device*> g_device{nullptr};
+// Set when a copy faulted (Guarded): the split stays off for the session.
+std::atomic<bool> g_broken{false};
 
 // ---------------------------------------------------------------- views
 
@@ -107,6 +108,7 @@ Entry g_ring[kRing];
 ComPtr<ID3D12Resource> g_ringBefore[kRing];
 ComPtr<ID3D12Resource> g_ringAfter[kRing];
 uint64_t g_ringNumber = 0;
+uintptr_t g_ringDevice = 0;  // the device the ring's textures are on (only compared)
 
 // The lists waiting for their "after" copy (HudSplitRules.h Pending). g_waiting lets the
 // barrier hook, called very often, skip the lock while none waits.
@@ -209,19 +211,41 @@ void CopyInto(List* list, ID3D12Resource* target, D3D12_RESOURCE_STATES state,
     t_inside = false;
 }
 
+// The device the target was made on (the game makes two devices and drops the first: bout 130
+// crashed on the first one's stale pointer), or null. The ring's textures belong to one
+// device; a target of another one drops them (kept, not released: a copy may be in flight)
+// and starts the ring again. Under g_ringMutex.
+ComPtr<ID3D12Device> DeviceFor(ID3D12Resource* target) {
+    ComPtr<ID3D12Device> device;
+    if (!target || FAILED(target->GetDevice(IID_PPV_ARGS(&device))) || !device) return nullptr;
+    if (!SameDevice(g_ringDevice, reinterpret_cast<uintptr_t>(device.Get()))) {
+        if (g_ringDevice) {
+            Log("hud split: the UI target is on another device now: the copies start again");
+        }
+        for (int i = 0; i < kRing; ++i) {
+            g_ringBefore[i].Detach();
+            g_ringAfter[i].Detach();
+            g_ring[i] = Entry{};
+        }
+        g_ringDevice = reinterpret_cast<uintptr_t>(device.Get());
+    }
+    return device;
+}
+
 // Before the UI pass's first draw: its target, which is a render target there (the draw that
 // follows needs it so), into the ring; the list then waits for the "after" copy.
 void CopyBeforeUi(List* list, ID3D12Resource* target) {
-    ID3D12Device* device = g_device.load(std::memory_order_acquire);
-    if (!device) return;
+    if (!MayCopy(list, target, g_broken.load(std::memory_order_acquire))) return;
     const uint64_t frame = probe::FrameIndex();
     const uintptr_t key = reinterpret_cast<uintptr_t>(target);
     Pending wait;
     {
         std::lock_guard lock(g_ringMutex);
         if (AlreadyCopied(g_ring, kRing, key, frame)) return;
+        const ComPtr<ID3D12Device> device = DeviceFor(target);
+        if (!device) return;
         const int at = static_cast<int>(g_ringNumber % kRing);
-        if (!Ensure(device, g_ringBefore[at], target->GetDesc(), at, "before-UI")) return;
+        if (!Ensure(device.Get(), g_ringBefore[at], target->GetDesc(), at, "before-UI")) return;
         CopyInto(list, target, D3D12_RESOURCE_STATE_RENDER_TARGET, g_ringBefore[at].Get());
         g_ring[at] = Entry{frame, key, ++g_ringNumber, false};
         wait = Pending{reinterpret_cast<uintptr_t>(list), key, at, g_ring[at].number};
@@ -235,19 +259,88 @@ void CopyBeforeUi(List* list, ID3D12Resource* target) {
 // At the end of the UI pass (a barrier on its target, or the list's Close): the target, in
 // `state`, into the ring next to its "before" copy; the pair is then complete.
 void CopyAfterUi(List* list, const Pending& wait, D3D12_RESOURCE_STATES state) {
-    ID3D12Device* device = g_device.load(std::memory_order_acquire);
-    if (!device) return;
     ID3D12Resource* target = reinterpret_cast<ID3D12Resource*>(wait.target);
+    if (!MayCopy(list, target, g_broken.load(std::memory_order_acquire))) return;
     std::lock_guard lock(g_ringMutex);
     if (wait.at < 0 || wait.at >= kRing || g_ring[wait.at].number != wait.number) return;
-    if (!Ensure(device, g_ringAfter[wait.at], target->GetDesc(), wait.at, "after-UI")) return;
+    const ComPtr<ID3D12Device> device = DeviceFor(target);
+    if (!device || !g_ringBefore[wait.at]) return;
+    if (!Ensure(device.Get(), g_ringAfter[wait.at], target->GetDesc(), wait.at, "after-UI")) {
+        return;
+    }
     CopyInto(list, target, state, g_ringAfter[wait.at].Get());
     Finish(g_ring, kRing, wait.at, wait.number);
 }
 
+// The copies run under a structured-exception guard: anything that faults in them turns the
+// split off for the rest of the session (the HUD then uses the key) instead of taking the game
+// down. No lock is touched again after that (one may be held by the faulted call).
+struct BeforeCall {
+    List* list;
+    ID3D12Resource* target;
+};
+struct AfterCall {
+    List* list;
+    const Pending* wait;
+    D3D12_RESOURCE_STATES state;
+};
+
+void RunBefore(void* context) {
+    const BeforeCall* call = static_cast<const BeforeCall*>(context);
+    CopyBeforeUi(call->list, call->target);
+}
+
+void RunAfter(void* context) {
+    const AfterCall* call = static_cast<const AfterCall*>(context);
+    CopyAfterUi(call->list, *call->wait, call->state);
+}
+
+void TurnOff(DWORD code) {
+    if (!g_broken.exchange(true, std::memory_order_acq_rel)) {
+        Log("hud split: a fault (0x%08X) in its copies: the split is off for this session, "
+            "the HUD uses the key",
+            static_cast<unsigned>(code));
+    }
+}
+
+void Guarded(void (*run)(void*), void* context) {
+    DWORD code = 0;
+    __try {
+        run(context);
+    } __except (code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        t_inside = false;
+        TurnOff(code);
+    }
+}
+
+void GuardedBefore(List* list, ID3D12Resource* target) {
+    if (g_broken.load(std::memory_order_acquire)) return;
+    BeforeCall call{list, target};
+    Guarded(&RunBefore, &call);
+}
+
+void GuardedAfter(List* list, const Pending& wait, D3D12_RESOURCE_STATES state) {
+    if (g_broken.load(std::memory_order_acquire)) return;
+    AfterCall call{list, &wait, state};
+    Guarded(&RunAfter, &call);
+}
+
+// A resource's description, or false if reading it faults (a view whose resource is gone).
+bool SafeDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC* out) {
+    if (!resource || !out) return false;
+    __try {
+        *out = resource->GetDesc();
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // Takes this list's wait (for `target`, or any with 0), if it has one.
 bool TakeWait(List* list, uintptr_t target, Pending* out) {
-    if (g_waiting.load(std::memory_order_acquire) == 0) return false;
+    if (g_broken.load(std::memory_order_acquire) || g_waiting.load(std::memory_order_acquire) == 0) {
+        return false;
+    }
     std::lock_guard lock(g_pendingMutex);
     const bool had = Take(g_pending, kPending, reinterpret_cast<uintptr_t>(list), target, out);
     if (had) CountWaiting();
@@ -322,7 +415,7 @@ void BeforeDraw(List* self) {
     if (r.target) {
         ID3D12Resource* target = r.target;
         r.target = nullptr;
-        CopyBeforeUi(self, target);
+        GuardedBefore(self, target);
     }
 }
 
@@ -339,7 +432,7 @@ HRESULT STDMETHODCALLTYPE HookClose(List* self) {
     // The UI pass's list ends with its target still a render target (no barrier moved it).
     Pending wait;
     if (TakeWait(self, 0, &wait)) {
-        CopyAfterUi(self, wait, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        GuardedAfter(self, wait, D3D12_RESOURCE_STATE_RENDER_TARGET);
         g_afterByClose.fetch_add(1, std::memory_order_relaxed);
     }
     return Original<HRESULT(STDMETHODCALLTYPE*)(List*)>(self, kClose)(self);
@@ -349,7 +442,7 @@ void STDMETHODCALLTYPE HookBarrier(List* self, UINT count,
                                    const D3D12_RESOURCE_BARRIER* barriers) {
     // A transition of the UI pass's target ends the pass: the copy goes before it, from the
     // state the barrier says the target is in.
-    if (!t_inside && barriers && g_waiting.load(std::memory_order_acquire) != 0) {
+    if (!t_inside && barriers && count && g_waiting.load(std::memory_order_acquire) != 0) {
         for (UINT i = 0; i < count; ++i) {
             const D3D12_RESOURCE_BARRIER& b = barriers[i];
             if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || !b.Transition.pResource) {
@@ -360,7 +453,7 @@ void STDMETHODCALLTYPE HookBarrier(List* self, UINT count,
                 // The end of a split barrier: the target is between states and may not be
                 // copied. That frame has no pair (the HUD uses the key for it).
                 if (!(b.Flags & D3D12_RESOURCE_BARRIER_FLAG_END_ONLY)) {
-                    CopyAfterUi(self, wait, b.Transition.StateBefore);
+                    GuardedAfter(self, wait, b.Transition.StateBefore);
                     g_afterByBarrier.fetch_add(1, std::memory_order_relaxed);
                 }
                 break;
@@ -401,15 +494,15 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
         self, count, rtvs, single, dsv);
     Recording& r = RecordingOf(self);
     r.target = nullptr;
-    if (!count || !rtvs || !dsv) return;
+    if (!count || !rtvs || !dsv || g_broken.load(std::memory_order_acquire)) return;
     // The cheap test first: the depth must be the UI pass's.
     const uintptr_t uiDepth = g_uiDepth.load(std::memory_order_relaxed);
     if (!uiDepth) return;
     ID3D12Resource* depth = FindView(dsv->ptr);
     if (reinterpret_cast<uintptr_t>(depth) != uiDepth) return;
     ID3D12Resource* first = FindView(rtvs[0].ptr);
-    if (!first) return;
-    const D3D12_RESOURCE_DESC desc = first->GetDesc();
+    D3D12_RESOURCE_DESC desc{};
+    if (!SafeDesc(first, &desc)) return;
     const Size target{desc.Width, desc.Height, static_cast<uint32_t>(desc.Format),
                       desc.SampleDesc.Count};
     const Size backbuffer{g_backbufferWidth.load(std::memory_order_relaxed),
@@ -434,8 +527,8 @@ void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE ds
         self, dsv, flags, depth, stencil, rects, rectList);
     if (flags != D3D12_CLEAR_FLAG_DEPTH) return;  // the cheap test first: most are not
     ID3D12Resource* resource = FindView(dsv.ptr);
-    if (!resource) return;
-    const D3D12_RESOURCE_DESC desc = resource->GetDesc();
+    D3D12_RESOURCE_DESC desc{};
+    if (!SafeDesc(resource, &desc)) return;
     Size depthSize{desc.Width, desc.Height, static_cast<uint32_t>(desc.Format),
                    desc.SampleDesc.Count};
     Size backbuffer{g_backbufferWidth.load(std::memory_order_relaxed),
@@ -480,7 +573,6 @@ void HookDevice(ID3D12Device* device) {
     static bool patched = false;
     if (patched) return;
     patched = true;
-    g_device.store(device, std::memory_order_release);
     void** vtable = *reinterpret_cast<void***>(device);
     if (g_rtvPatch.Install(vtable, 20, reinterpret_cast<void*>(&HookCreateRtv))) {
         g_createRtv = reinterpret_cast<PFN_CreateRtv>(g_rtvPatch.original());
@@ -545,8 +637,12 @@ void NoteBackbuffer(ID3D12Resource* backbuffer) {
 }
 
 Pair Find(ID3D12Resource* backbuffer, uint64_t presentFrame) {
-    if (!g_enabled || !backbuffer) return {};
+    if (!g_enabled || !backbuffer || g_broken.load(std::memory_order_acquire)) return {};
+    ComPtr<ID3D12Device> device;
+    if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device))) || !device) return {};
     std::lock_guard lock(g_ringMutex);
+    // Copies on another device than the one presenting cannot be read there.
+    if (!SameDevice(g_ringDevice, reinterpret_cast<uintptr_t>(device.Get()))) return {};
     const int at = Pick(g_ring, kRing, presentFrame);
     if (at < 0) return {};
     ID3D12Resource* before = g_ringBefore[at].Get();

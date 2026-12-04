@@ -98,6 +98,19 @@ inline bool Finish(Entry* ring, int count, int at, uint64_t number) {
     return true;
 }
 
+// Whether a copy may be recorded at all: a list and a target, and the split not turned off by
+// a fault. Anything missing skips that frame's copy (its pair stays unfinished, the HUD uses
+// the key for it); nothing is assumed set up.
+inline bool MayCopy(const void* list, const void* target, bool broken) {
+    return list != nullptr && target != nullptr && !broken;
+}
+
+// The device the copies are made on must be the one the target is on, and for reading them at
+// present the one presenting. The game makes two devices and drops the first (bout 130: the
+// mod kept the first one's pointer from the device hook and crashed on its first copy), so the
+// device is taken from the target each time, never kept from the device hook. 0 is no device.
+inline bool SameDevice(uintptr_t have, uintptr_t want) { return have != 0 && have == want; }
+
 // The lists whose UI pass has its "before" copy and waits for its "after" one. The list is
 // recorded on one thread at a time but may move between threads (the trace: Reset and the
 // clear on one, the UI's draws on another, Close on the first), so this is by list, not by
