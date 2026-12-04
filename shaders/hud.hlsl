@@ -6,10 +6,10 @@
 // HudLayout.h Parts(), each with a soft rim (PartAlpha); the runtime shows each on a quad of
 // its own.
 //
-// What: with a copy of the image from before the game's UI pass (t1, render/HudSplit.h;
-// mask.x = 1), only what the UI pass changed (HudLayout.h MaskPixel), so the scene behind the
-// HUD is not shown. Without one (mask.x = 0), the whole image there, less its darker pixels
-// with the key.
+// What: with the game's UI target from before its UI pass (t1) and from after it (t0, then not
+// the presented image: render/HudSplit.h; mask.x = 1), only what the UI pass changed
+// (HudLayout.h MaskPixel), so the scene behind the HUD is not shown. Without them (mask.x = 0),
+// t0 is the presented image: the whole image there, less its darker pixels with the key.
 //
 // Straight code for the NVIDIA driver (render/ShaderSet.h): no loops, no indexing, no
 // branches and no discard. Selects are made with lerp and step, which never branch.
