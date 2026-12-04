@@ -22,9 +22,11 @@ using namespace tsv::reinmount;
 
 void TestParse() {
     const Config d = Parse(true, nullptr);
-    Check("defaults: on, Y and Y, 1 s, 25 cm, 3 s",
+    Check("defaults: on, Y and Y, 1 s, 35 cm, 3 s, no dismount by letting go (bout 134)",
           d.on && d.mount == Button::Y && d.dismount == Button::Y && d.letGo == 1.0f &&
-              d.reach == 25.0f && d.afterWeapon == 3.0f);
+              d.reach == 35.0f && d.afterWeapon == 3.0f && !d.letGoDismount);
+    Check("letgo: letting go gets him off", Parse(true, "Y LetGo 2").letGoDismount &&
+                                                Near(Parse(true, "Y letgo 2").letGo, 2.0f));
     Check("off", !Parse(false, "Y B 2").on);
     const Config b = Parse(true, "y b 1.5 30 4");
     Check("two buttons and three numbers", b.mount == Button::Y && b.dismount == Button::B &&
@@ -34,7 +36,7 @@ void TestParse() {
     Check("one button: both", one.mount == Button::A && one.dismount == Button::A);
     const Config wild = Parse(true, "Q 99 2 -1 hello 7");
     Check("an unknown word and out-of-range numbers keep the defaults",
-          wild.mount == Button::Y && wild.letGo == 1.0f && wild.reach == 25.0f &&
+          wild.mount == Button::Y && wild.letGo == 1.0f && wild.reach == 35.0f &&
               wild.afterWeapon == 7.0f);
 }
 
@@ -64,9 +66,16 @@ Input OnFoot(uint64_t now) {
     return in;
 }
 
+Config LetGo() {
+    Config c;
+    c.letGoDismount = true;
+    return c;
+}
+
 void TestMount() {
     const Config c;
     {
+        const Config c = LetGo();
         Mount m;
         Input in = OnFoot(1000);
         Output o = m.Update(c, in);
@@ -191,7 +200,7 @@ void TestMount() {
 }
 
 void TestRide() {
-    const Config c;
+    const Config c = LetGo();
     {
         Mount m;  // on with Y (never held the reins): never pressed off
         Input in;
@@ -262,6 +271,77 @@ void TestRide() {
     }
 }
 
+// Bout 134: the grab to get on is lit, tried again while held, and letting go in the saddle
+// no longer gets him off.
+void TestBout134() {
+    Check("glow: bright within the reach", MountGlow(20.0f, 35.0f) == 1.0f &&
+                                               MountGlow(35.0f, 35.0f) == 1.0f);
+    Check("glow: faint within 1.5 m", MountGlow(80.0f, 35.0f) > 0.0f &&
+                                          MountGlow(80.0f, 35.0f) < 1.0f);
+    Check("glow: none further, or not known", MountGlow(200.0f, 35.0f) == 0.0f &&
+                                                  MountGlow(-1.0f, 35.0f) == 0.0f &&
+                                                  MountGlow(NAN, 35.0f) == 0.0f);
+    const Config c;
+    {
+        Mount m;  // held on foot and the game missed it: pressed again, three times in all
+        Input in = OnFoot(1000);
+        in.grip[1] = true;
+        Output o = m.Update(c, in);
+        Check("the first press", o.event == Event::Mount && o.press && o.tries == 1);
+        int presses = 1;
+        int retries = 0;
+        bool pressing = true;
+        for (uint64_t t = 1050; t <= 8000; t += 50) {
+            in.now = t;
+            o = m.Update(c, in);
+            if (o.press && !pressing) {
+                ++presses;
+            }
+            retries += o.event == Event::Retry ? 1 : 0;
+            pressing = o.press;
+        }
+        Check("still on foot: pressed again, 3 presses in all", presses == 3 && retries == 2 &&
+                                                                    o.tries == 3);
+        Mount r;  // in the saddle after the first: no more
+        Input on = OnFoot(1000);
+        on.grip[1] = true;
+        r.Update(c, on);
+        on.riding = 1;
+        bool again = false;
+        for (uint64_t t = 1500; t <= 6000; t += 50) {
+            on.now = t;
+            again = again || r.Update(c, on).event == Event::Retry;
+        }
+        Check("on the horse: no retry", !again);
+        Mount w;  // walked away holding the grip: no retry
+        Input away = OnFoot(1000);
+        away.grip[1] = true;
+        w.Update(c, away);
+        away.foot[1] = 200.0f;
+        bool far = false;
+        for (uint64_t t = 1500; t <= 6000; t += 50) {
+            away.now = t;
+            far = far || w.Update(c, away).event == Event::Retry;
+        }
+        Check("walked away: no retry", !far);
+    }
+    {
+        Mount m;  // the default: letting go of the reins in the saddle never gets him off
+        Input in;
+        in.riding = 1;
+        in.now = 1000;
+        in.reinsHeld = true;
+        m.Update(c, in);
+        in.reinsHeld = false;
+        bool pressed = false;
+        for (uint64_t t = 1100; t <= 20000; t += 100) {
+            in.now = t;
+            pressed = pressed || m.Update(c, in).press;
+        }
+        Check("let go in the saddle: he stays on (the horse stands)", !pressed && m.armed());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -269,6 +349,7 @@ int main() {
     TestFoot();
     TestMount();
     TestRide();
+    TestBout134();
     std::printf("rein_mount_selftest: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

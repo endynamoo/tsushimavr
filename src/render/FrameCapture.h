@@ -31,6 +31,7 @@ struct RenderedView {
     glow::Glow scabbard;  // its highlight, where it is in this image
     glow::Glow gadget;    // the torso gadget a hand is near or holds (torso_gadgets.txt)
     glow::Glow dropped;   // the dropped sword or scabbard (no_highlight.txt turns it off)
+    glow::Glow mount;     // his horse's reins at the saddle, on foot: grab there to get on
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
 };

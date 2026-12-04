@@ -185,3 +185,11 @@ where the ends were sent, and the hands still follow the player.
 - Other horses (not his last) cannot be mounted by grabbing them.
 - No retry when the game ignores a mount or dismount press. The player presses again or
   takes the reins again.
+
+## Where this stands (bout 134 fixes, 2026-12-04, WIP)
+
+- Done in code: a highlight on the reins at the saddle on foot (`LightMount`, `RenderedView::mount`), grab reach 35 cm, the mount press retried up to 3 times (`Event::Retry`), press 250 ms; letting go in the saddle no longer dismounts (`letgo` in rein_mount.txt brings it back); `GripLatch` lets go when the squeeze drops 0.3 below its peak; pulled past the stop for 0.5 s (or 8 cm further) backs up (`Mode::Back`, the stick straight back); a flick of the reins (7 cm in 0.15 s) or a 18 cm push is a spur with a buzz, and it clicks L3 only below 650 cm/s, because a second click stopped the sprint; `kFar` 120 -> 180 (the log often said "0 moved").
+- Built once; reins 103/0, rein_hands, rein_mount 45/0 passed. The last rebuild, after the GripLatch/Flick tests, was cut off: rerun all selftests and check_formats.
+- Log findings (bout134_log.txt): Y in the saddle (11:18:16, 11:18:33) did not dismount, and A (11:16:28) did. Y on foot 24 cm from the reins (11:16:38) did not mount. The mount at 11:17:01 had no logged button. So Y may not be the mount: watch the `Retry` lines; try A or X in rein_mount.txt.
+- At 11:18:10 the grips still read held (grips=11) until LetGo at 11:18:15, so a half-open grip kept the reins. GripLatch is the fix.
+- Not done: docs and headset steps for these changes. Headset test: walk to the horse, see the bar lit, grip it (get on?), take both reins, let go (the horse stands, draw the sword), pull back and hold (backs up), flick the reins (gallop and a buzz), flick again (no stop).

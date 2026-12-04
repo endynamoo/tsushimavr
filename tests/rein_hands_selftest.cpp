@@ -84,6 +84,57 @@ void TestSpur() {
     Check("spur: not a number", !Spur(true, kNan, 12.0f));
 }
 
+void TestFlick() {
+    reinsteer::Flick f;
+    const float dt = 1.0f / 90.0f;
+    bool any = false;
+    for (int i = 0; i < 90; ++i) {
+        any = any || f.Update(0.1f * i, 0.0f, dt, 7.0f);  // 9 cm/s: a slow lean
+    }
+    Check("flick: a slow move is none", !any);
+    int hits = 0;
+    float x = 9.0f;
+    for (int i = 0; i < 10; ++i) {
+        x += 1.0f;  // 90 cm/s for 0.11 s
+        hits += f.Update(x, 0.0f, dt, 7.0f) ? 1 : 0;
+    }
+    Check("flick: a snap forward is one", hits == 1);
+    reinsteer::Flick d;
+    hits = 0;
+    for (int i = 0; i < 10; ++i) {  // 5 cm forward and 6 down in 0.11 s: 5 + 3 = 8
+        hits += d.Update(0.5f * i, -0.6f * i, dt, 7.0f) ? 1 : 0;
+    }
+    Check("flick: down counts half", hits == 1);
+    reinsteer::Flick b;
+    hits = 0;
+    for (int i = 0; i < 10; ++i) {
+        hits += b.Update(-1.0f * i, 0.0f, dt, 7.0f) ? 1 : 0;
+    }
+    Check("flick: a pull back is none", hits == 0);
+    reinsteer::Flick o;
+    hits = 0;
+    for (int i = 0; i < 10; ++i) {
+        hits += o.Update(1.0f * i, 0.0f, dt, 0.0f) ? 1 : 0;
+    }
+    Check("flick: 0 is off", hits == 0);
+    Check("flick: no time, no flick", !o.Update(100.0f, 0.0f, 0.0f, 7.0f));
+}
+
+void TestGripLatch() {
+    reinsteer::GripLatch g;
+    Check("grip: a light touch is none", !g.Update(0.3f));
+    Check("grip: half is a press", g.Update(0.55f));
+    g.Update(1.0f);
+    Check("grip: still held at 0.8", g.Update(0.8f));
+    Check("grip: opened to 0.65 from 1.0: let go (bout 134)", !g.Update(0.65f));
+    Check("grip: and stays let go at 0.7", !g.Update(0.7f));
+    Check("grip: squeezed hard again: held", g.Update(0.9f));
+    Check("grip: below half: let go", !g.Update(0.4f));
+    Check("grip: a new press from below half", g.Update(0.65f));
+    reinsteer::GripLatch n;
+    Check("grip: not a number is open", !n.Update(NAN));
+}
+
 void TestClamp() {
     const reinfollow::Reach r;
     const float rest[3] = {20.0f, 12.0f, 90.0f};
@@ -217,6 +268,8 @@ int main() {
     TestCurve();
     TestRecentre();
     TestSpur();
+    TestFlick();
+    TestGripLatch();
     TestClamp();
     TestEndTargets();
     TestPin();
