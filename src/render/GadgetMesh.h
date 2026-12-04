@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "render/GadgetMeshData.h"
+#include "render/GameDepth.h"
 #include "render/ShaderSet.h"
 
 // Draws the torso gadgets' meshes (render/GadgetMeshData.h) over an image, like the scabbard's
@@ -15,6 +16,14 @@ namespace tsv::gadgetmesh {
 struct Error {
     const char* step = "";
     HRESULT result = S_OK;
+};
+
+// The game's depth for the image the meshes are drawn over (docs/GAME-DEPTH-PLAN.md): a
+// shader-readable R32 texture (R32_TYPELESS or R32_FLOAT) of the game's reverse-Z depth, and
+// how to read it (render/GameDepth.h). A mesh's pixel behind the game's surface is not drawn.
+struct GameDepthInput {
+    ID3D12Resource* texture = nullptr;
+    gamedepth::Params params;
 };
 
 // One set of meshes and a pipeline, for render targets of one format: the headset's (the free
@@ -57,10 +66,11 @@ public:
     // descriptor heaps (its own textures'): a draw after it that samples from a heap of its
     // own has to set that heap again.
     // `scene`: the game's image the target was blitted from (shader-readable), to light the
-    // gadgets by; null for the old light.
+    // gadgets by; null for the old light. `gameDepth`: the game's depth for that image (null,
+    // or params.w = kOff: not used, the meshes are over all of the game's image).
     void Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
               D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height,
-              ID3D12Resource* scene = nullptr);
+              ID3D12Resource* scene = nullptr, const GameDepthInput* gameDepth = nullptr);
 
     // The GPU must not be using it.
     void Stop();
@@ -92,6 +102,9 @@ private:
     static constexpr UINT kSceneViews = 8;
     UINT sceneBase_ = 0;
     UINT sceneNext_ = 0;
+    // Views of the game's depth, after the scene's: first a null one (no depth), then a ring.
+    UINT depthBase_ = 0;
+    UINT depthNext_ = 0;
     std::vector<ID3D12Resource*> textures_;
     bool texturesReady_ = false;
     // The copy to them, until it is done.
@@ -113,7 +126,8 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
                 const wchar_t* directory = nullptr, int* fromGame = nullptr);
 bool Ready();
 void Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_CPU_DESCRIPTOR_HANDLE target,
-          uint32_t width, uint32_t height, ID3D12Resource* scene = nullptr);
+          uint32_t width, uint32_t height, ID3D12Resource* scene = nullptr,
+          const GameDepthInput* gameDepth = nullptr);
 void Stop();
 
 }  // namespace tsv::gadgetmesh
