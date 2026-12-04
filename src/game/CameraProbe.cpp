@@ -1202,6 +1202,15 @@ bool HipsHighSafely(const float* joints, const float up[3]) {
     }
 }
 
+// His hips' height over his root (cm), NAN if it cannot be read.
+float HipsHeightSafely(const float* joints, const float up[3]) {
+    __try {
+        return nativearms::Dot(joints + nativelegs::kHips * 16 + 12, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NAN;
+    }
+}
+
 bool StraightenSafely(float* joints, uint32_t count, float turn, float amount,
                       const float up[3]) {
     __try {
@@ -1559,8 +1568,13 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             }
             const bool uprightOn = g_uprightOn.load(std::memory_order_relaxed) &&
                                    !g_bodyTest.load(std::memory_order_relaxed);
+            // Also in the game's crouch (its button): upright, and with it the auto-centre,
+            // used to need standing hips (NativePosture.h UprightAllowed).
             const float onFoot = posture.Update(
-                (walk.following() || standing) && HipsHighSafely(matrices, up) && uprightOn,
+                (walk.following() || standing) &&
+                    nativeposture::UprightAllowed(HipsHeightSafely(matrices, up), up[2],
+                                                  roll.rolling()) &&
+                    uprightOn,
                 riding != 0, dt);
             const float inSaddle =
                 seat.Update(uprightOn && g_seatOn.load(std::memory_order_relaxed),
@@ -4843,6 +4857,42 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
                                upright);
     float head[3];
     nativeturn::TurnedPoint(hips, upright, turn, head);
+    // The game's crouch (its button) does not take the view down with his head: the player's
+    // own head decides (NativePosture.h StandingHead). On foot only.
+    {
+        static std::mutex standingMutex;
+        static nativeposture::StandingHead standing;
+        static LARGE_INTEGER standingTime{};
+        static int said = -1;
+        std::lock_guard lock(standingMutex);
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = static_cast<float>(static_cast<double>(time.QuadPart - standingTime.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        standingTime = time;
+        const bool onFoot = HeroRiding() == 0 && !HeroAirborne() && !HeroInFinisher() &&
+                            g_control.load(std::memory_order_relaxed) >= 1.0f;
+        const float hipsUp = nativearms::Dot(hips, up);
+        const float headUp = nativearms::Dot(head, up);
+        const float used = standing.Update(hipsUp, headUp, onFoot, dt);
+        if (std::isfinite(used) && used != headUp) {
+            for (int i = 0; i < 3; ++i) {
+                head[i] += up[i] * (used - headUp);
+            }
+        }
+        const int now = standing.crouched() ? 1 : 0;
+        if (now != said) {
+            said = now;
+            if (now) {
+                Log("view: the game crouches Jin (hips %.0f cm up): the view stays at his "
+                    "standing height (%.0f cm, his head %.0f cm lower); the player's head "
+                    "decides", hipsUp, standing.standing(), standing.standing() - headUp);
+            } else {
+                Log("view: the view follows his head again (hips %.0f cm up)", hipsUp);
+            }
+        }
+    }
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t logNow = GetTickCount64();
     uint64_t logged = lastLog.load(std::memory_order_relaxed);

@@ -88,7 +88,32 @@ float Apart(const float* a, const float* b) {
 
 }  // namespace
 
+// The game's crouch (its button): the view keeps the standing height, upright stays on.
+void TestGameCrouch() {
+    Check("crouch: upright standing", UprightAllowed(95.0f, 1.0f, false));
+    Check("crouch: upright in the game's crouch", UprightAllowed(55.0f, 1.0f, false));
+    Check("crouch: not in a roll", !UprightAllowed(30.0f, 1.0f, false) && !UprightAllowed(60.0f, 1.0f, true));
+    Check("crouch: not tilted", !UprightAllowed(95.0f, 0.9f, false));
+    Check("crouch: not NAN", !UprightAllowed(NAN, 1.0f, false));
+    StandingHead s;
+    Check("view: nothing learnt, the head as it is", s.Update(55.0f, 120.0f, true, 0.01f) == 120.0f);
+    Check("view: standing, the head as it is", s.Update(95.0f, 165.0f, true, 0.01f) == 165.0f && s.known());
+    for (int i = 0; i < 200; ++i) {
+        s.Update(95.0f, 168.0f, true, 0.02f);
+    }
+    Check("view: standing learnt", std::fabs(s.standing() - 168.0f) < 0.5f, s.standing());
+    float h = s.Update(55.0f, 120.0f, true, 0.01f);
+    Check("view: the game's crouch keeps the standing height", std::fabs(h - s.standing()) < 1e-3f && s.crouched(), h);
+    Check("view: or drops at most maxDrop", std::fabs(s.Update(55.0f, 120.0f, true, 0.01f, 20.0f) - (s.standing() - 20.0f)) < 1e-3f);
+    Check("view: a crouch that drops less is its own", s.Update(65.0f, 160.0f, true, 0.01f, 20.0f) == 160.0f);
+    Check("view: a roll is the game's", s.Update(30.0f, 60.0f, true, 0.01f) == 60.0f && !s.crouched());
+    Check("view: not on foot (riding, climbing, a move)", s.Update(55.0f, 120.0f, false, 0.01f) == 120.0f);
+    Check("view: the standing height is not learnt in a crouch", std::fabs(s.standing() - 168.0f) < 0.5f);
+    Check("view: NAN is passed on", std::isnan(s.Update(55.0f, NAN, true, 0.01f)));
+}
+
 int main() {
+    TestGameCrouch();
     const float up[3] = {0.0f, 0.0f, 1.0f};
 
     // The camera's head and the drawn head must agree, for every lean and body turn.
