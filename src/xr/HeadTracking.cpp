@@ -53,6 +53,7 @@
 #include "game/ReinMount.h"
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
+#include "render/ControllerOverlay.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
 #include "render/SkipRing.h"
@@ -593,6 +594,8 @@ bool CreateActions() {
         {g_leftStickClickAction, Path("/user/hand/left/input/thumbstick/click")},
         {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
         {g_leftStickTouchAction, Path("/user/hand/left/input/thumbstick/touch")},
+        // the controller overlay (controller_overlay.txt); every read names its hand
+        {g_leftStickTouchAction, Path("/user/hand/right/input/thumbstick/touch")},
         {g_leftRestTouchAction, Path("/user/hand/left/input/thumbrest/touch")},
         {g_leftRestTouchAction, Path("/user/hand/right/input/thumbrest/touch")},  // horse call
         {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
@@ -2024,6 +2027,33 @@ vignette::Frustum ShownFrustum(const XrView* views, uint32_t eye, bool stereo) {
     return frustum;
 }
 
+// The controller overlay (controller_overlay.txt, render/ControllerOverlay.h): the player's
+// own presses on both controllers, before anything here takes or adds one, for the window.
+void ReadControllerOverlay() {
+    if (!capture::ControllerOverlayOn()) {
+        return;
+    }
+    controlleroverlay::Inputs inputs;
+    inputs.valid = true;
+    for (int side = 0; side < 2; ++side) {
+        const XrPath hand = g_handPaths[side];
+        controlleroverlay::Hand& h = inputs.hands[side];
+        h.primary = BoolState(side == 0 ? g_xAction : g_aAction, hand);
+        h.secondary = BoolState(side == 0 ? g_yAction : g_bAction, hand);
+        h.menu = side == 0 && BoolState(g_menuAction, hand);
+        h.stickClick =
+            BoolState(side == 0 ? g_leftStickClickAction : g_rightStickClickAction, hand);
+        h.stickTouch = BoolState(g_leftStickTouchAction, hand);  // bound on both hands
+        h.restTouch = BoolState(g_leftRestTouchAction, hand);    // bound on both hands
+        h.trigger = FloatState(g_triggerAction, hand);
+        h.grip = FloatState(g_gripAction, hand);
+        const XrVector2f stick = VectorState(g_stickAction, hand);
+        h.stickX = stick.x;
+        h.stickY = stick.y;
+    }
+    capture::SetControllerInputs(controlleroverlay::Pack(inputs));
+}
+
 void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
@@ -2035,6 +2065,7 @@ void PollActions(XrTime time) {
     if (XR_FAILED(xrSyncActions(g_session, &sync))) {
         return;
     }
+    ReadControllerOverlay();
 
     input::GamepadState pad{};
     pad.a = BoolState(g_aAction, g_handPaths[1]);

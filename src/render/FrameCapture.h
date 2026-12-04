@@ -66,6 +66,14 @@ void SetWindowSparks(bool on);
 // (black the left, white the right), so a recording can be cut to one eye exactly (the game
 // draws the eyes on alternate images: AER).
 void SetEyeTag(bool on);
+// controller_overlay.txt: a Touch controller in each lower corner of the window, with what the
+// player presses filled in (render/ControllerOverlay.h, docs/CONTROLLER-OVERLAY.md). Never in
+// the headset: drawn after the copy for the eyes, the same on every image.
+void SetControllerOverlay(bool on);
+bool ControllerOverlayOn();
+// XR thread: the controllers as it read them (controlleroverlay::Pack); older than 250 ms is
+// shown as nothing read (outlines only).
+void SetControllerInputs(uint64_t packed);
 
 // Any thread (the XR thread's MakePipelines, after the headset's own overlays). Until then
 // the window's sparks and meshes are not made: their pipelines would otherwise be compiled on

@@ -165,6 +165,8 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"vignette", L"no_vignette_pipeline.txt"},    // the comfort vignette (comfort_vignette.txt)
     // the cutscene skip's ring (game/CutsceneSkip.h); without it, holding A still skips
     {"skip_ring", L"no_skip_ring_pipeline.txt"},
+    // the controller overlay in the window, for recordings (controller_overlay.txt)
+    {"controller_overlay", L"no_controller_overlay_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

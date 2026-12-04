@@ -201,6 +201,14 @@ Each returns at once while `miss_mark.txt` is off.
   (the NVIDIA driver's threads keep the 64 KB stacks it asks for;
   `src/platform/DriverStack.h`). `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
+- **Recording switches**, for videos of the game's window: the development switches
+  `eye_tag.txt` (a 16 px square in the top left corner says which eye each image is, black
+  left and white right, to cut an AER recording per eye) and `controller_overlay.txt` (a
+  Touch controller in each lower corner with what the player presses filled in, the thumb
+  rest too; [CONTROLLER-OVERLAY.md](CONTROLLER-OVERLAY.md)), and the setting
+  `window_sparks.txt` (the sparks and gadget meshes in the window too). All three draw only
+  in the window, after the image was copied for the headset. Read once a second; off
+  without the file.
 - **Triggers** for the tools: `scan.trigger` (one memory scan), `hw.trigger`, `hw.stop` and
   `guard.trigger` (hardware and page-guard watches, [HW-WATCH.md](HW-WATCH.md)). They hold
   addresses, so they are made by the tools, not the launcher.

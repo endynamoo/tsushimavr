@@ -12,6 +12,8 @@
 #include "common/Log.h"
 #include "game/CameraMath.h"
 #include "platform/CrashGuard.h"
+#include "render/ControllerOverlay.h"
+#include "render/ControllerPainter.h"
 #include "render/GadgetMesh.h"
 #include "render/HudSplit.h"
 #include "render/HudSplitRules.h"
@@ -55,11 +57,20 @@ struct State {
     gadgetmesh::Painter meshes;
     DXGI_FORMAT meshesFormat = DXGI_FORMAT_UNKNOWN;
     bool meshesReady = false;
+    // The controller overlay (controller_overlay.txt), in the window only.
+    controlleroverlay::Painter controllers;
+    DXGI_FORMAT controllersFormat = DXGI_FORMAT_UNKNOWN;
+    bool controllersReady = false;
 };
 
 std::atomic<bool> g_windowSparks{false};
 std::atomic<bool> g_eyeTag{false};
 std::atomic<bool> g_windowPaintersAllowed{false};  // AllowWindowPainters
+std::atomic<bool> g_controllerOverlay{false};
+// The XR thread's last reading of the controllers (ControllerOverlay.h Pack), and when.
+std::atomic<uint64_t> g_controllerInputs{0};
+std::atomic<uint64_t> g_controllerInputsTick{0};
+constexpr uint64_t kControllerInputsFreshMs = 250;
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
 State& GetState() {
@@ -303,7 +314,8 @@ bool PreparePainter(State& s, ID3D12Device* device, DXGI_FORMAT format) {
         D3D12_DESCRIPTOR_HEAP_DESC heap{};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         heap.NumDescriptors = 1;
-        const HRESULT hr = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
+        const HRESULT hr =
+            s.targets ? S_OK : device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
         Log("pipeline: making window_sparks");
         crash::BeginPipeline("window_sparks");
         s.painterReady = SUCCEEDED(hr) && s.painter.Initialize(device, format, &error);
@@ -375,6 +387,41 @@ bool PrepareMeshes(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     return s.meshesReady && s.meshesFormat == format;
 }
 
+// The controller overlay's pipeline, for this format (once, as the sparks' painter), and the
+// one render target view the window's painters share.
+bool PrepareControllers(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.controllersFormat == DXGI_FORMAT_UNKNOWN) {
+        s.controllersFormat = format;
+        if (!crash::PipelineAllowed("controller_overlay")) {
+            s.controllersReady = false;
+            return false;
+        }
+        HRESULT hr = S_OK;
+        if (!s.targets) {
+            D3D12_DESCRIPTOR_HEAP_DESC heap{};
+            heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            heap.NumDescriptors = 1;
+            hr = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
+        }
+        controlleroverlay::Error error;
+        Log("pipeline: making controller_overlay");
+        crash::BeginPipeline("controller_overlay");
+        s.controllersReady = SUCCEEDED(hr) && s.controllers.Initialize(device, format, &error);
+        crash::EndPipeline("controller_overlay");
+        if (s.controllersReady) {
+            Log("controller overlay: in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("controller overlay: NOT made, %s failed (0x%08X)",
+                FAILED(hr) ? "the descriptor heap" : error.step,
+                static_cast<unsigned>(FAILED(hr) ? hr : error.result));
+        }
+    }
+    return s.controllersReady && s.controllersFormat == format;
+}
+
 // Whether there is anything to draw in the window, and where.
 bool WindowSparks(State& s, ID3D12Device* device, const D3D12_RESOURCE_DESC& source,
                   const RenderedView& view, float region[4]) {
@@ -403,6 +450,22 @@ void SetEyeTag(bool on) {
     if (g_eyeTag.exchange(on) != on) {
         Log("capture: the eye tag in the window's corner (eye_tag.txt): %s", on ? "ON" : "off");
     }
+}
+
+void SetControllerOverlay(bool on) {
+    if (g_controllerOverlay.exchange(on) != on) {
+        Log("controller overlay: in the window, for recordings (controller_overlay.txt): %s",
+            on ? "ON" : "off");
+    }
+}
+
+bool ControllerOverlayOn() {
+    return g_controllerOverlay.load(std::memory_order_relaxed);
+}
+
+void SetControllerInputs(uint64_t packed) {
+    g_controllerInputs.store(packed, std::memory_order_relaxed);
+    g_controllerInputsTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
 void AllowWindowPainters() {
@@ -544,6 +607,35 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                           static_cast<uint32_t>(source.Height), slot.texture.Get());
         }
     }
+    // controller_overlay.txt: the Touch controllers in the lower corners, the same on every
+    // image (both eyes'), and never over the eye tag's corner (ControllerOverlay.h Place).
+    if (g_controllerOverlay.load(std::memory_order_relaxed) &&
+        (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && source.SampleDesc.Count == 1) {
+        const uint32_t width = static_cast<uint32_t>(source.Width);
+        const controlleroverlay::Placement place = controlleroverlay::Place(width, source.Height);
+        if (place.draw && PrepareControllers(s, device.Get(), source.Format)) {
+            if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                const D3D12_RESOURCE_BARRIER target =
+                    Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                slot.list->ResourceBarrier(1, &target);
+                last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            }
+            const uint64_t tick = g_controllerInputsTick.load(std::memory_order_relaxed);
+            const bool fresh = tick != 0 && GetTickCount64() - tick <= kControllerInputsFreshMs;
+            const controlleroverlay::Inputs inputs = controlleroverlay::Unpack(
+                fresh ? g_controllerInputs.load(std::memory_order_relaxed) : 0);
+            controlleroverlay::Shape shapes[2 * controlleroverlay::kMaxShapes];
+            int count = 0;
+            for (int side = 0; side < 2; ++side) {
+                count += controlleroverlay::Build(inputs.hands[side], side, place.boxes[side],
+                                                  inputs.valid, shapes + count);
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+            device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+            slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            s.controllers.Draw(slot.list.Get(), shapes, count, width, source.Height);
+        }
+    }
     // eye_tag.txt: which eye this image is, in the window's corner (after everything else).
     if (g_eyeTag.load(std::memory_order_relaxed) && view.vr && view.pair != 0 &&
         (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && source.SampleDesc.Count == 1 &&
@@ -558,7 +650,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         device->CreateRenderTargetView(backbuffer, nullptr, rtv);
         const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
         const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-        const D3D12_RECT corner{0, 0, 16, 16};
+        const D3D12_RECT corner{0, 0, controlleroverlay::kEyeTagPx, controlleroverlay::kEyeTagPx};
         slot.list->ClearRenderTargetView(rtv, view.eye == 1 ? white : black, 1, &corner);
     }
     D3D12_RESOURCE_BARRIER end[2] = {
