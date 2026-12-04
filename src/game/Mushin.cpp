@@ -231,7 +231,8 @@ void Drive(uintptr_t base, const Hands& hands) {
         ProbeResolve(jin, now);
     }
 
-    const bool standoff = standoff::Running();
+    // The standoff's dash chain outlives the game's standoff: its kick is still the focus then.
+    const bool standoff = standoff::Running() || standoff::DashChainOn();
 
     FocusInput in;
     in.now = now;

@@ -74,4 +74,21 @@ bool KeepView();
 // not Mushin's (MushinGame.h).
 bool Running();
 
+// The dash chain (StandoffDash.h): a strike the pose job asked for, for RealHit's camera update
+// (the rays, the pull, the hit). Taken once.
+struct ChainStrike {
+    uintptr_t target = 0;
+    int number = 0;          // 1 to `most`
+    int most = 0;
+    float apart = 0.0f;      // cm, when picked
+    bool dismember = false;  // the roll says this kill dismembers
+    float drawn = 0.0f;      // the roll's draw
+    float chance = 0.0f;     // standoffs.txt "dismember"
+};
+bool TakeChainStrike(ChainStrike* out);
+// Any thread: the dash chain lives (the time slowed for it). The blade's own hits then do
+// Mushin's damage, and no game move (finisher, counter) is started: its real-ms times would cut
+// it short in the slowed time.
+bool DashChainOn();
+
 }  // namespace tsv::standoff

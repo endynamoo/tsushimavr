@@ -31,6 +31,7 @@
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
 #include "game/Standoff.h"
+#include "game/StandoffDash.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
 
@@ -2287,7 +2288,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             }
         }
         // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount).
-        if (mushin::Active()) {
+        if (mushin::Active() || standoff::DashChainOn()) {
             const float was = hit.amount;
             hit.amount = mushin::FocusAmount(hit.amount, true, mushin::Damage());
             Log("damage: %s's focus: %.1f (was %.1f)", mushin::kName, hit.amount, was);
@@ -2352,7 +2353,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // The tanto has no finishers, counters or executions (the owner): its own hit.
     // In Mushin's focus after its strike, the game's moves would time out in the slowed time
     // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead.
-    const bool inFocus = mushin::Active() && !suffering;
+    const bool inFocus = (mushin::Active() || standoff::DashChainOn()) && !suffering;
     bool chosen = !inFocus && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(TantoInHand()) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
@@ -2485,77 +2486,211 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
     xr::HitPulse(1.0f);
 }
 
-// Mushin's dash on `target`, an enemy in front that the draw-cut chose (not touched by the
-// blade): the fallback hit from a ray from Jin's chest to his.
-void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
-    uintptr_t vt = 0;
-    if (!mushin::StrikeArmed() || !ReadValue(target, &vt) || vt != g_base + kPersonVtable ||
-        !(Health(target) > 0.0f) || IsAlly(target)) {
-        Log("%s: the dash's target %llX is gone, not a person, dead or an ally: no strike",
-            mushin::kName, static_cast<unsigned long long>(target));
-        return;
-    }
+// A hit on `target` from a ray from Jin's chest to his (not touched by the blade): Mushin's dash
+// and the standoff's dash chain. `plain`: the weapon's damage (a katana's 25 if it is not read).
+// Null when `hit` is ready, else why not.
+const char* RayHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain) {
+    *plain = 25.0f;  // a katana's, as logged (RE-NOTES "Real hits"), if the weapon's is not read
     float from[3] = {}, there[3] = {};
     if (!Read(jin + 0x180, from, sizeof(from)) || !Read(target + 0x180, there, sizeof(there))) {
-        return;
+        return "the two cannot be read";
     }
     from[2] += 130.0f;  // the chest
     there[2] += 110.0f;
     float dir[3] = {there[0] - from[0], there[1] - from[1], there[2] - from[2]};
     const float length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     if (!(length > 1.0f) || !std::isfinite(length)) {
-        return;
+        return "the two are at one place";
     }
     float to[3];
     for (int k = 0; k < 3; ++k) {
         dir[k] /= length;
         to[k] = there[k] + dir[k] * 40.0f;
     }
-    Hit hit;
-    bool known = false;
-    float plain = 25.0f;  // a katana's, as logged (RE-NOTES "Real hits"), if the weapon's is not read
     uintptr_t weapon = FindKatana(jin);
     if (!weapon) {
         weapon = g_seen.load(std::memory_order_relaxed);
         if (weapon && OwnerOfWeapon(weapon) != jin) weapon = 0;
     }
-    const char* why = weapon ? ReadWeapon(weapon, &hit) : "Jin's katana is not known";
+    const char* why = weapon ? ReadWeapon(weapon, hit) : "Jin's katana is not known";
+    if (why) {
+        return why;
+    }
+    *plain = hit->amount;
     groundray::BladeHit ray;
     uintptr_t parts = 0;
     bool may = false;
-    if (!why) {
-        plain = hit.amount;
-        if (!groundray::CastBlade(from, to, ignore, &ray)) {
-            why = "no ray reached him";
-        } else if (CharacterIn(jin, ray, &parts) != target || parts != target + kPartsOf) {
-            why = "something else is in between";
-        } else if (!MayHit(weapon, target, &may) || !may) {
-            why = "the game does not allow the hit";
-        } else {
-            float normal = 0.0f;
-            for (int k = 0; k < 3; ++k) {
-                hit.at[k] = ray.at[k];
-                hit.speed[k] = dir[k] * 800.0f;  // a fast cut, along the dash
-                normal += ray.normal[k] * ray.normal[k];
-            }
-            normal = std::sqrt(normal);
-            for (int k = 0; k < 3; ++k) {
-                hit.out[k] = normal > 0.5f ? ray.normal[k] / normal : -dir[k];
-            }
-            hit.at[3] = 1.0f;
-            hit.speed[3] = 3.0f;
-            hit.target = target;
-            hit.targetPart = ray.part;
-            hit.id = Function<NewIdFn>(kNewId)();
-            known = true;
-        }
+    if (!groundray::CastBlade(from, to, ignore, &ray)) {
+        return "no ray reached him";
     }
+    if (CharacterIn(jin, ray, &parts) != target || parts != target + kPartsOf) {
+        return "something else is in between";
+    }
+    if (!MayHit(weapon, target, &may) || !may) {
+        return "the game does not allow the hit";
+    }
+    float normal = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        hit->at[k] = ray.at[k];
+        hit->speed[k] = dir[k] * 800.0f;  // a fast cut, along the dash
+        normal += ray.normal[k] * ray.normal[k];
+    }
+    normal = std::sqrt(normal);
+    for (int k = 0; k < 3; ++k) {
+        hit->out[k] = normal > 0.5f ? ray.normal[k] / normal : -dir[k];
+    }
+    hit->at[3] = 1.0f;
+    hit->speed[3] = 3.0f;
+    hit->target = target;
+    hit->targetPart = ray.part;
+    hit->id = Function<NewIdFn>(kNewId)();
+    return nullptr;
+}
+
+// A person who may be struck: a person on foot, alive, not an ally.
+bool Strikable(uintptr_t target) {
+    uintptr_t vt = 0;
+    return ReadValue(target, &vt) && vt == g_base + kPersonVtable && Health(target) > 0.0f &&
+           !IsAlly(target);
+}
+
+// Mushin's dash on `target`, an enemy in front that the draw-cut chose (not touched by the
+// blade): the fallback hit from a ray from Jin's chest to his.
+void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
+    if (!mushin::StrikeArmed() || !Strikable(target)) {
+        Log("%s: the dash's target %llX is gone, not a person, dead or an ally: no strike",
+            mushin::kName, static_cast<unsigned long long>(target));
+        return;
+    }
+    Hit hit;
+    float plain = 25.0f;
+    const char* why = RayHitOn(jin, ignore, target, &hit, &plain);
+    const bool known = why == nullptr;
     if (!known) {
         Log("%s: the dash's fallback hit on %llX: %s (X still goes)", mushin::kName,
             static_cast<unsigned long long>(target), why);
     }
     roommove::NoteFoe(target);
     MushinStrike(target, known ? &hit : nullptr, plain, "the draw-cut's dash");
+}
+
+// The standoff's dash chain (StandoffDash.h), the camera update only: the strike the pose job
+// asked for, Jin pulled to him fast (roommove::SetDash), and the mod's own hit made as he
+// arrives (or from kDashHitMs), at Mushin's damage, through his guard. No X: the game's attack
+// would play slowed (GameMove.h's Mushin waits 2 s for it), and the player's swing is the
+// swing. A hit is never made into a game's move (bout 23): it waits, and misses at the end.
+struct ChainDash {
+    standoff::ChainStrike strike;
+    ULONGLONG at = 0;
+    bool live = false;
+    bool done = false;  // hit, or no longer to be hit
+    const char* why = nullptr;
+};
+ChainDash g_chainDash;  // the camera update's own
+
+float ApartOnGround(uintptr_t jin, uintptr_t target) {
+    float a[3] = {}, b[3] = {};
+    if (!Read(jin + 0x180, a, sizeof(a)) || !Read(target + 0x180, b, sizeof(b))) {
+        return -1.0f;
+    }
+    return std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
+}
+
+void ChainDashHit(uintptr_t jin, uintptr_t ignore, ChainDash& d, ULONGLONG now, const char* when) {
+    const uintptr_t target = d.strike.target;
+    if (!Strikable(target)) {
+        d.done = true;
+        Log("standoff chain: STRIKE %d of %d on %llX: he is already dead, gone or an ally: no "
+            "hit (killed)",
+            d.strike.number, d.strike.most, static_cast<unsigned long long>(target));
+        return;
+    }
+    if (g_moving.load(std::memory_order_relaxed)) {
+        d.why = "a game's move is playing (no hit into it)";
+        return;
+    }
+    Hit hit;
+    float plain = 25.0f;
+    d.why = RayHitOn(jin, ignore, target, &hit, &plain);
+    if (d.why) {
+        return;  // again on the next update, until the strike's time is over
+    }
+    const float health = Health(target);
+    const float damage = mushin::Damage();
+    const mushin::StrikePlan plan = mushin::PlanStrike(plain, health, damage);
+    hit.amount = plan.kills && !(plan.amount > health) ? health + 1.0f : plan.amount;
+    hit.throughGuard = true;
+    const bool kills = !(health > hit.amount);
+    // Dismemberment (standoffs.txt "dismember"): the roll was made with the strike.
+    if (kills) {
+        if (d.strike.dismember) {
+            Log("dismember: rolled %.2f under %.2f on %llX (chain strike %d): would dismember, "
+                "but the game's mechanism is unknown: nothing sent (docs/STANDOFF-STATUS.md has "
+                "the probe plan)",
+                d.strike.drawn, d.strike.chance, static_cast<unsigned long long>(target),
+                d.strike.number);
+        } else {
+            Log("dismember: rolled %.2f, not under %.2f on %llX (chain strike %d): a plain kill",
+                d.strike.drawn, d.strike.chance, static_cast<unsigned long long>(target),
+                d.strike.number);
+        }
+    }
+    const float apart = ApartOnGround(jin, target);
+    const bool made = MakeHit(hit);
+    d.done = true;
+    Log("standoff chain: STRIKE %d of %d on %llX %.1f m: hit %s %llu ms after the swing, %.1f "
+        "damage (%.1f times the weapon's %.1f) into %.2f health through his guard: %s (%.2f "
+        "left)%s",
+        d.strike.number, d.strike.most, static_cast<unsigned long long>(target), apart / 100.0f,
+        when, static_cast<unsigned long long>(now - d.at), hit.amount, damage, plain, health,
+        kills ? "killed" : "NOT killed", Health(target), made ? "" : ": the hit FAILED");
+    if (made) {
+        arbiter::NoteHit();
+        xr::HitPulse(1.0f);
+    }
+}
+
+void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
+    standoff::ChainStrike next;
+    if (standoff::TakeChainStrike(&next)) {
+        ChainDash& was = g_chainDash;
+        if (was.live && !was.done && jin && ignore && !dead) {
+            ChainDashHit(jin, ignore, was, now, "as the next strike began");
+        }
+        if (was.live && !was.done) {
+            Log("standoff chain: STRIKE %d of %d on %llX: MISSED, the next strike began (%s)",
+                was.strike.number, was.strike.most,
+                static_cast<unsigned long long>(was.strike.target),
+                was.why ? was.why : "not there yet");
+        }
+        g_chainDash = ChainDash{};
+        g_chainDash.strike = next;
+        g_chainDash.at = now;
+        g_chainDash.live = true;
+        roommove::SetDash(next.target);
+        roommove::NoteFoe(next.target);
+    }
+    ChainDash& d = g_chainDash;
+    if (!d.live) {
+        return;
+    }
+    const uint64_t since = now - d.at;
+    if (!d.done && jin && ignore && !dead) {
+        const float apart = ApartOnGround(jin, d.strike.target);
+        const bool arrived = apart >= 0.0f && apart <= standoff::kDashArrive;
+        if (arrived || since >= standoff::kDashHitMs) {
+            ChainDashHit(jin, ignore, d, now, arrived ? "on arrival" : "at the dash's time");
+        }
+    }
+    if (since >= standoff::kDashStrikeMs || dead) {
+        if (!d.done) {
+            Log("standoff chain: STRIKE %d of %d on %llX: MISSED after %llu ms (%s)",
+                d.strike.number, d.strike.most, static_cast<unsigned long long>(d.strike.target),
+                static_cast<unsigned long long>(since), dead ? "Jin died" : d.why ? d.why : "?");
+        }
+        roommove::SetDash(0);
+        d.live = false;
+    }
 }
 
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb) {
@@ -3295,6 +3430,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         g_ready.load(std::memory_order_relaxed) && !g_failed.load() &&
         !g_moving.load(std::memory_order_relaxed)) {
         DashStrike(jin, ignore, target);
+    }
+    // The standoff's dash chain (StandoffDash.h): its strikes, the pull and the hits.
+    if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
+        ChainDashStep(jin, ignore, dead, now);
     }
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;

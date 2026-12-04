@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 #include "common/Log.h"
 #include "game/CutsceneSkipGame.h"
@@ -13,6 +14,7 @@
 #include "game/RealHit.h"
 #include "game/SlowMotion.h"
 #include "game/StandoffChain.h"
+#include "game/StandoffDash.h"
 #include "game/StandoffInput.h"
 #include "game/StandoffKick.h"
 #include "game/StandoffWatch.h"
@@ -45,6 +47,13 @@ std::atomic<bool> g_stickStart{false};
 std::atomic<bool> g_chainTap{true};
 std::atomic<int> g_chainMost{kChainMostDefault};
 std::atomic<bool> g_slowOnly{false};
+std::atomic<bool> g_chainDash{true};
+std::atomic<float> g_dismember{kDismemberDefault};
+std::atomic<bool> g_dashOn{false};  // DashChainOn
+// TakeChainStrike: the pose job's strike, for RealHit's camera update.
+std::mutex g_strikeLock;
+ChainStrike g_strike;
+bool g_strikePending = false;
 std::atomic<uint64_t> g_kickWindow{kKickWindowDefaultMs};
 std::atomic<float> g_slowScale{kSlowDefault};
 std::atomic<uint64_t> g_cutWait{kCutWaitDefaultMs};
@@ -105,6 +114,8 @@ void SetVr(bool exists, const std::string& text) {
     const bool tapWas = g_chainTap.exchange(c.chainTap, std::memory_order_relaxed);
     const int mostWas = g_chainMost.exchange(c.chainMost, std::memory_order_relaxed);
     const bool slowWas = g_slowOnly.exchange(c.slowOnly, std::memory_order_relaxed);
+    const bool dashWas = g_chainDash.exchange(c.chainDash, std::memory_order_relaxed);
+    const float dismemberWas = g_dismember.exchange(c.dismember, std::memory_order_relaxed);
     const uint64_t windowWas = g_kickWindow.exchange(c.kickWindowMs, std::memory_order_relaxed);
     const float scaleWas = g_slowScale.exchange(c.slow, std::memory_order_relaxed);
     const uint64_t cutWaitWas = g_cutWait.exchange(c.cutWaitMs, std::memory_order_relaxed);
@@ -113,7 +124,8 @@ void SetVr(bool exists, const std::string& text) {
         (c.on && (phasesWas != c.phases || firstWas != c.firstPerson || anyWas != c.anyStart ||
                   stickWas != c.stickStart || tapWas != c.chainTap || mostWas != c.chainMost ||
                   slowWas != c.slowOnly || windowWas != c.kickWindowMs || scaleWas != c.slow ||
-                  cutWaitWas != c.cutWaitMs))) {
+                  cutWaitWas != c.cutWaitMs || dashWas != c.chainDash ||
+                  dismemberWas != c.dismember))) {
         char list[32];
         PhaseList(c.phases, list, sizeof(list));
         Log("standoff: standoffs.txt: start with the thumb on the thumb rest, hold the hilt, "
@@ -123,12 +135,21 @@ void SetVr(bool exists, const std::string& text) {
             c.firstPerson ? "in Jin's eyes" : "on the screen",
             c.anyStart ? "on any thumb beat (any)" : "facing enemies who allow it",
             c.stickStart ? "the left stick's touch (stick)" : "the thumb rest (the stick's touch without one)",
-            c.chainMost, c.chainTap ? "a swing taps Y" : "hold and release Y (hold)",
+            c.chainMost,
+            c.chainDash ? "each hard swing a dash strike to the next nearest enemy (the dash chain)"
+            : c.chainTap ? "a swing taps Y (gamechain)" : "hold and release Y (gamechain hold)",
             c.slowOnly ? ", only in the game's slow motion (slowonly)" : "");
         Log("standoff: standoffs.txt: the kick (L3 or the left stick pushed up, the scabbard "
             "held): perfect within %llu ms of the enemy's attack (kick window), then time x%.2f "
             "(slow) for the draw-cut, up to %.1f s (cut wait); the chain only after a perfect kill",
             static_cast<unsigned long long>(c.kickWindowMs), c.slow, c.cutWaitMs / 1000.0);
+        if (c.chainDash) {
+            Log("standoff chain: up to %d dash strikes after a perfect kill (chain), each to the "
+                "next nearest living enemy within %.0f m in front (+-90 deg), %.0f ms each, the "
+                "chain closing %.0f s after its last strike; dismember chance %.2f (dismember)",
+                c.chainMost, kDashReach / 100.0f, static_cast<double>(kDashStrikeMs),
+                kDashIdleMs / 1000.0, c.dismember);
+        }
     }
 }
 
@@ -145,6 +166,18 @@ bool KickTakesL3() { return g_kickArmed.load(std::memory_order_relaxed) && Fresh
 bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
 
 bool Running() { return g_runningAny.load(std::memory_order_relaxed) && Fresh(); }
+
+bool DashChainOn() { return g_dashOn.load(std::memory_order_relaxed) && Fresh(); }
+
+bool TakeChainStrike(ChainStrike* out) {
+    std::lock_guard lock(g_strikeLock);
+    if (!g_strikePending) {
+        return false;
+    }
+    g_strikePending = false;
+    *out = g_strike;
+    return true;
+}
 
 bool ThumbRest(bool scabbard, bool stored, bool click) {
     if (!g_on.load(std::memory_order_relaxed)) {
@@ -227,6 +260,8 @@ void Drive(uintptr_t base, const Hands& hands) {
     static Hold hold;
     static Kick kick;
     static Chain chain;
+    static DashChain dash;
+    static DismemberRoll roll;
     static SwingWatch swings;
     static bool struck = false;  // the first strike's Y went up in this standoff
     static uint64_t firstRead = 0;
@@ -248,6 +283,15 @@ void Drive(uintptr_t base, const Hands& hands) {
         g_kickArmed.store(false, std::memory_order_relaxed);
         hold = Hold();
         chain = Chain();
+        if (dash.active()) {
+            Log("standoff chain: over after %d strike(s): standoffs.txt removed", dash.count());
+        }
+        dash = DashChain();
+        g_dashOn.store(false, std::memory_order_relaxed);
+        {
+            std::lock_guard lock(g_strikeLock);
+            g_strikePending = false;
+        }
         swings = SwingWatch();
         struck = false;
         g_starter = Starter();
@@ -438,7 +482,106 @@ void Drive(uintptr_t base, const Hands& hands) {
         Log("standoff: time restored (%s), phase %d, clock %d", RestoreName(ko.restored), phase,
             clock);
     }
-    clockslot::WantStandoff(ko.scale);
+    // The dash chain (StandoffDash.h): after the perfect kick's kill, each hard swing dashes to
+    // the next nearest enemy. It outlives the game's standoff, and keeps the time slowed.
+    const bool chainDash = g_chainDash.load(std::memory_order_relaxed);
+    {
+        DashInput di;
+        di.now = now;
+        di.released = released && chainDash && kick.perfect();
+        di.gameBody = out.gameBody;
+        di.abort = clockslot::CutsceneNow(now) || clockslot::MenuNow(now) || realhit::JinIsDead();
+        di.most = g_chainMost.load(std::memory_order_relaxed);
+        di.swing = swing;
+        static debugtools::NearFoe listed[kMostFoes];
+        static DashFoe foes[kMostFoes];
+        int living = 0;
+        int everyone = 0;
+        float heading = 0.0f;
+        const bool headingKnown = realhit::Gaze(&heading);
+        if (dash.WantsTarget(now, swing, di.most)) {
+            living = debugtools::NearFoes(listed, kMostFoes, &everyone);
+            for (int i = 0; i < living; ++i) {
+                foes[i].who = listed[i].who;
+                foes[i].dx = listed[i].dx;
+                foes[i].dy = listed[i].dy;
+            }
+            float apart = 0.0f;
+            const int pick = PickNext(foes, living, headingKnown, heading, kDashReach,
+                                      dash.struck(), dash.struckCount(), &apart);
+            if (pick >= 0) {
+                di.target = foes[pick].who;
+                di.apart = apart;
+            }
+        }
+        const DashOutput dout = dash.Update(di);
+        switch (dout.event) {
+        case DashEvent::Armed: {
+            const uint32_t seed = static_cast<uint32_t>(now * 2654435761ULL) | 1u;
+            roll.Seed(seed);
+            Log("standoff chain: ARMED by the perfect kick's kill: up to %d dash strikes (the "
+                "game's one-by-one chain is not asked for: no Y taps), the time stays x%.2f; "
+                "dismember roll seeded %08X",
+                di.most, ki.slow, seed);
+            break;
+        }
+        case DashEvent::Opened:
+            Log("standoff chain: OPEN: each hard swing (%.0f cm/s, a cut) dashes to the next "
+                "nearest enemy within %.0f m in front, phase %d, clock %d",
+                kChainHand, kDashReach / 100.0f, phase, clock);
+            break;
+        case DashEvent::Strike: {
+            ChainStrike strike;
+            strike.target = dout.target;
+            strike.number = dout.count;
+            strike.most = di.most;
+            strike.apart = dout.apart;
+            strike.chance = g_dismember.load(std::memory_order_relaxed);
+            strike.dismember = roll.Roll(strike.chance, &strike.drawn);
+            {
+                std::lock_guard lock(g_strikeLock);
+                g_strike = strike;
+                g_strikePending = true;
+            }
+            Log("standoff chain: STRIKE %d of %d on %llX, %.1f m away: the dash (a swing %s at "
+                "%.0f cm/s over %.0f cm; %d living of %d in the roster, %s), phase %d, clock %d",
+                dout.count, di.most, static_cast<unsigned long long>(dout.target),
+                dout.apart / 100.0f, swingaim::Name(swing.way), swing.speed, swing.travel, living,
+                everyone, headingKnown ? "in front of the head" : "the gaze not known", phase,
+                clock);
+            break;
+        }
+        case DashEvent::NoTarget:
+            Log("standoff chain: a swing at %.0f cm/s, but no living enemy not yet struck within "
+                "%.0f m in front (%d living of %d in the roster): no strike",
+                swing.speed, kDashReach / 100.0f, living, everyone);
+            break;
+        case DashEvent::Thrust:
+            Log("standoff chain: a fast %s at %.0f cm/s is not a cut: no strike",
+                swingaim::Name(swing.way), swing.speed);
+            break;
+        case DashEvent::Closed:
+            Log("standoff chain: over after %d strike(s): %s, clock %d", dout.count,
+                DashEndName(dout.end), clock);
+            break;
+        case DashEvent::None:
+            break;
+        }
+        g_dashOn.store(dash.active(), std::memory_order_relaxed);
+        // The kick's slow motion ends with its strike; the chain keeps it while it lives.
+        float scale = ko.scale;
+        if (dout.slow && ki.slow < scale) {
+            scale = ki.slow;
+        }
+        static bool heldWas = false;
+        const bool held = dout.slow && !(ko.scale < 1.0f);
+        if (held != heldWas) {
+            Log("standoff chain: %s", held ? "the chain keeps the time slowed"
+                                           : "the chain lets the time go");
+        }
+        heldWas = held;
+        clockslot::WantStandoff(scale);
+    }
 
     // The game's time scale (SlowMotion.h), read only: the mod has no slow motion of its own.
     float scale = NAN;
@@ -458,7 +601,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     ci.now = now;
     ci.running = w.running;
     // The chain follows only a perfect kick's kill (the owner's design, StandoffKick.h).
-    ci.released = released && chainTap && kick.perfect();
+    ci.released = released && chainTap && !chainDash && kick.perfect();
     ci.swing = swing;
     ci.slow = slow;
     ci.most = g_chainMost.load(std::memory_order_relaxed);
@@ -467,7 +610,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     if (co.tapY) {
         input::HoldY(kChainTapMs);  // a lease that is never renewed: a tap
     }
-    if (!w.running && !chain.active() && hold.step() == Step::Off) {
+    if (!w.running && !chain.active() && !dash.active() && hold.step() == Step::Off) {
         struck = false;
     }
 

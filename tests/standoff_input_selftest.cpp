@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "game/StandoffChain.h"
+#include "game/StandoffDash.h"
 #include "game/StandoffInput.h"
 
 using namespace tsv::standoff;
@@ -440,8 +441,8 @@ void TestView() {
 // The words of 2026-12-04: the start's sensor and the chain.
 void TestChainConfig() {
     Config c = ParseConfig(true, "");
-    Check("config: by default the thumb rest, a chain of 3 by taps, any time",
-          !c.stickStart && c.chainTap && c.chainMost == 3 && !c.slowOnly);
+    Check("config: by default the thumb rest, a dash chain of 5, any time",
+          !c.stickStart && c.chainTap && c.chainMost == 5 && !c.slowOnly && c.chainDash);
     c = ParseConfig(true, "stick\nhold chain 2, slowonly");
     Check("config: stick, hold, chain 2, slowonly",
           c.stickStart && !c.chainTap && c.chainMost == 2 && c.slowOnly);
@@ -660,6 +661,7 @@ void TestChain() {
     ChainInput in;
     in.now = 10000;
     in.running = true;
+    in.most = 3;  // the game's chain (gamechain), as first written
     Chain c;
     in.swing = ACut();
     ChainOutput o = c.Update(in);
@@ -1077,7 +1079,283 @@ void TestKickUngraded() {
                                                               b.lastGrade == KickGrade::Perfect);
 }
 
+// The dash chain (StandoffDash.h), after bout 153.
+void TestDashConfig() {
+    Config c = ParseConfig(true, "");
+    Check("dash config: the dash chain, 5, dismember 0.35",
+          c.chainDash && c.chainMost == 5 && c.dismember > 0.349f && c.dismember < 0.351f);
+    c = ParseConfig(true, "gamechain\nchain 3 dismember 0.8");
+    Check("dash config: gamechain, chain 3, dismember 0.8",
+          !c.chainDash && c.chainMost == 3 && c.dismember > 0.79f && c.dismember < 0.81f);
+    c = ParseConfig(true, "dismember 0");
+    Check("dash config: dismember 0", c.dismember == 0.0f);
+    c = ParseConfig(true, "dismember 1.5 screen");
+    Check("dash config: dismember 1.5 is out of range: the default, the next word still read",
+          c.dismember > 0.349f && c.dismember < 0.351f && !c.firstPerson);
+    c = ParseConfig(true, "dismember");
+    Check("dash config: dismember with no number: the default", c.dismember > 0.349f && c.dismember < 0.351f);
+}
+
+void TestDashPick() {
+    const uintptr_t none[1] = {0};
+    // Jin looks along +x (heading 0).
+    DashFoe f[6];
+    f[0] = {0xA, 500.0f, 0.0f};     // 5 m ahead
+    f[1] = {0xB, 300.0f, 100.0f};   // 3.2 m ahead, a little left
+    f[2] = {0xC, -200.0f, 0.0f};    // 2 m behind: out of the cone
+    f[3] = {0xD, 0.0f, 250.0f};     // 2.5 m to the side, exactly 90 degrees: in
+    f[4] = {0xE, 900.0f, 0.0f};     // 9 m: out of reach
+    f[5] = {0, 100.0f, 0.0f};       // nobody
+    float apart = 0.0f;
+    int i = PickNext(f, 6, true, 0.0f, kDashReach, none, 0, &apart);
+    Check("dash pick: the nearest in front (90 degrees to the side counts)", i == 3 && apart > 249.0f && apart < 251.0f);
+    const uintptr_t struck1[1] = {0xD};
+    i = PickNext(f, 6, true, 0.0f, kDashReach, struck1, 1);
+    Check("dash pick: no repeat: the next nearest", i == 1);
+    const uintptr_t struck2[2] = {0xD, 0xB};
+    i = PickNext(f, 6, true, 0.0f, kDashReach, struck2, 2);
+    Check("dash pick: then the one 5 m ahead", i == 0);
+    const uintptr_t struck3[3] = {0xD, 0xB, 0xA};
+    i = PickNext(f, 6, true, 0.0f, kDashReach, struck3, 3);
+    Check("dash pick: behind and out of reach are never picked: none", i == -1);
+    i = PickNext(f, 6, false, 0.0f, kDashReach, struck3, 3);
+    Check("dash pick: with no heading, the one behind is the nearest", i == 2);
+    i = PickNext(f, 6, true, 3.14159265f, kDashReach, none, 0);
+    Check("dash pick: turned around: the one behind is in front now", i == 2);
+    i = PickNext(f, 6, true, 0.0f, 1000.0f, struck3, 3);
+    Check("dash pick: a longer reach finds the one 9 m away", i == 4);
+    i = PickNext(f, 0, true, 0.0f, kDashReach, none, 0);
+    Check("dash pick: nobody", i == -1);
+}
+
+void TestDashPull() {
+    float jin[2] = {0.0f, 0.0f};
+    const float foe[2] = {800.0f, 0.0f};
+    float t = 0.0f;
+    float out[2];
+    int frames = 0;
+    while (frames < 200) {
+        DashPull(jin, foe, 1.0f / 90.0f, out);
+        jin[0] += out[0];
+        jin[1] += out[1];
+        t += 1.0f / 90.0f;
+        ++frames;
+        if (foe[0] - jin[0] <= kDashArrive) {
+            break;
+        }
+    }
+    Check("dash pull: 8 m to arrival in 0.3 to 0.5 s real", t >= 0.3f && t <= 0.5f && out[1] == 0.0f);
+    float near[2] = {foe[0] - 100.0f, 0.0f};
+    DashPull(near, foe, 0.011f, out);
+    Check("dash pull: no closer than contact", out[0] == 0.0f && out[1] == 0.0f);
+    DashPull(jin, foe, 0.5f, out);
+    Check("dash pull: a long frame (a hitch) moves nothing", out[0] == 0.0f);
+}
+
+SwingSeen Cut() {
+    SwingSeen s;
+    s.swing = true;
+    s.cut = true;
+    s.speed = 900.0f;
+    return s;
+}
+
+void TestDashLife() {
+    DashChain d;
+    DashInput in;
+    in.now = 5000;
+    in.most = 3;
+    in.swing = Cut();
+    DashOutput o = d.Update(in);
+    Check("dash life: off before the perfect kill: a swing does nothing", o.event == DashEvent::None && !o.slow && !d.active());
+    in.swing = SwingSeen();
+    in.released = true;
+    in.gameBody = true;
+    o = d.Update(in);
+    Check("dash life: armed by the perfect kill, the time kept slowed", o.event == DashEvent::Armed && o.slow);
+    in.released = false;
+    in.now = 5000 + kDashGapMs;
+    o = d.Update(in);
+    Check("dash life: not open while the game's strike has his body", d.step() == DashStep::Armed);
+    in.gameBody = false;
+    in.now += 10;
+    o = d.Update(in);
+    Check("dash life: open after the gap and the body back", o.event == DashEvent::Opened && d.step() == DashStep::Open);
+    // A swing with nobody to go to.
+    in.now += 100;
+    in.swing = Cut();
+    Check("dash life: a cut wants a target", d.WantsTarget(in.now, in.swing, in.most));
+    o = d.Update(in);
+    Check("dash life: no target: no strike", o.event == DashEvent::NoTarget && o.count == 0);
+    // A thrust.
+    in.now += 100;
+    in.swing.cut = false;
+    Check("dash life: a thrust wants no target", !d.WantsTarget(in.now, in.swing, in.most));
+    o = d.Update(in);
+    Check("dash life: a thrust is no strike", o.event == DashEvent::Thrust && o.count == 0);
+    // The first strike.
+    in.now += 100;
+    in.swing = Cut();
+    in.target = 0xA;
+    in.apart = 500.0f;
+    o = d.Update(in);
+    Check("dash life: strike 1", o.event == DashEvent::Strike && o.count == 1 && o.target == 0xA &&
+                                 d.step() == DashStep::Strike && o.slow);
+    const uint64_t s1 = in.now;
+    in.swing = SwingSeen();
+    in.target = 0;
+    in.now = s1 + kDashNextMs - 1;
+    o = d.Update(in);
+    in.swing = Cut();
+    Check("dash life: not the next before kDashNextMs", !d.WantsTarget(in.now, in.swing, in.most));
+    in.now = s1 + kDashNextMs;
+    Check("dash life: a quick next strike from kDashNextMs", d.WantsTarget(in.now, in.swing, in.most));
+    in.target = 0xB;
+    o = d.Update(in);
+    Check("dash life: strike 2, quick", o.event == DashEvent::Strike && o.count == 2 && o.target == 0xB);
+    Check("dash life: the struck are remembered", d.struckCount() == 2 && d.struck()[0] == 0xA && d.struck()[1] == 0xB);
+    const uint64_t s2 = in.now;
+    in.swing = SwingSeen();
+    in.target = 0;
+    in.now = s2 + kDashStrikeMs;
+    o = d.Update(in);
+    Check("dash life: the strike over: open again", d.step() == DashStep::Open && o.slow);
+    in.now = s2 + kDashIdleMs - 1;
+    o = d.Update(in);
+    Check("dash life: still open just under 3 s", d.step() == DashStep::Open);
+    // The idle counts from the last strike: a swing just under 3 s after it still strikes.
+    in.swing = Cut();
+    in.target = 0xC;
+    o = d.Update(in);
+    Check("dash life: strike 3 just in time", o.event == DashEvent::Strike && o.count == 3);
+    const uint64_t s3 = in.now;
+    in.now = s3 + kDashNextMs + 10;
+    Check("dash life: all struck: no more targets wanted", !d.WantsTarget(in.now, in.swing, in.most));
+    in.target = 0;
+    o = d.Update(in);
+    Check("dash life: all struck: the last strike plays", d.step() == DashStep::Strike && o.event == DashEvent::None);
+    in.swing = SwingSeen();
+    in.now = s3 + kDashStrikeMs;
+    o = d.Update(in);
+    Check("dash life: closed once all were struck, the time let go",
+          o.event == DashEvent::Closed && o.end == DashEnd::AllStruck && !o.slow && !d.active());
+    {
+        DashChain e;  // idle: no strike for 3 s after the opening
+        DashInput i;
+        i.most = 5;
+        i.now = 100;
+        i.released = true;
+        e.Update(i);
+        i.released = false;
+        i.now += kDashGapMs;
+        e.Update(i);
+        i.now += kDashIdleMs - 1;
+        Check("dash idle: open just under 3 s", e.Update(i).event == DashEvent::None && e.active());
+        i.now += 1;
+        const DashOutput c = e.Update(i);
+        Check("dash idle: closed 3 s after the opening", c.event == DashEvent::Closed && c.end == DashEnd::Idle && !c.slow);
+    }
+    {
+        DashChain e;  // a swing with no target does not keep it alive
+        DashInput i;
+        i.most = 5;
+        i.now = 100;
+        i.released = true;
+        e.Update(i);
+        i.released = false;
+        i.now += kDashGapMs;
+        e.Update(i);
+        const uint64_t open = i.now;
+        i.now = open + 2000;
+        i.swing = Cut();
+        Check("dash idle: a swing at nobody", e.Update(i).event == DashEvent::NoTarget);
+        i.swing = SwingSeen();
+        i.now = open + kDashIdleMs;
+        Check("dash idle: a swing at nobody does not keep it open", e.Update(i).end == DashEnd::Idle);
+    }
+    {
+        DashChain e;  // aborted (Jin died, a menu, a cutscene)
+        DashInput i;
+        i.most = 5;
+        i.now = 100;
+        i.released = true;
+        e.Update(i);
+        i.released = false;
+        i.abort = true;
+        i.now += 10;
+        const DashOutput c = e.Update(i);
+        Check("dash abort: closed at once", c.end == DashEnd::Aborted && !e.active());
+        i.released = true;
+        i.now += 10;
+        Check("dash abort: not armed while aborting", e.Update(i).event == DashEvent::None && !e.active());
+    }
+    {
+        DashChain e;  // chain 0: never armed
+        DashInput i;
+        i.most = 0;
+        i.released = true;
+        i.now = 100;
+        Check("dash: chain 0 never arms", e.Update(i).event == DashEvent::None && !e.active());
+    }
+    {
+        DashChain e;  // the cap
+        DashInput i;
+        i.most = 5;
+        i.now = 100;
+        i.released = true;
+        e.Update(i);
+        i.released = false;
+        i.gameBody = true;  // a body never given back
+        i.now = 100 + kDashCapMs;
+        Check("dash: the cap closes it", e.Update(i).end == DashEnd::Cap);
+    }
+}
+
+void TestDismemberRoll() {
+    DismemberRoll a(12345u), b(12345u), c(54321u);
+    bool same = true, differs = false;
+    int under = 0;
+    float lo = 1.0f, hi = 0.0f;
+    for (int i = 0; i < 2000; ++i) {
+        float da = 0.0f, db = 0.0f, dc = 0.0f;
+        const bool ra = a.Roll(0.35f, &da);
+        const bool rb = b.Roll(0.35f, &db);
+        c.Roll(0.35f, &dc);
+        same = same && ra == rb && da == db;
+        differs = differs || da != dc;
+        under += ra ? 1 : 0;
+        lo = da < lo ? da : lo;
+        hi = da > hi ? da : hi;
+    }
+    Check("dismember: one seed, one sequence", same);
+    Check("dismember: another seed, another", differs);
+    Check("dismember: about 35% under 0.35", under > 600 && under < 800);
+    Check("dismember: draws in [0, 1)", lo >= 0.0f && hi < 1.0f);
+    DismemberRoll z(0u);
+    float dz = -1.0f;
+    z.Roll(0.5f, &dz);
+    Check("dismember: seed 0 still rolls", dz >= 0.0f && dz < 1.0f);
+    DismemberRoll never(7u), always(7u);
+    bool n = false, al = true;
+    for (int i = 0; i < 200; ++i) {
+        n = n || never.Roll(0.0f);
+        al = al && always.Roll(1.0f);
+    }
+    Check("dismember: chance 0 never, chance 1 always", !n && al);
+    DismemberRoll r(99u);
+    float first = 0.0f, again = 0.0f;
+    r.Roll(0.35f, &first);
+    r.Seed(99u);
+    r.Roll(0.35f, &again);
+    Check("dismember: reseeding repeats it", first == again);
+}
+
 int main() {
+    TestDashConfig();
+    TestDashPick();
+    TestDashPull();
+    TestDashLife();
+    TestDismemberRoll();
     TestKickUngraded();
     TestKickConfig();
     TestKickGrades();
