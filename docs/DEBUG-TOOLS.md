@@ -102,6 +102,7 @@ that `tools/uninstall.ps1` removes it.
 | | `debug_overlay.txt` | The body's debug lines over the view in the headset |
 | | `audio_probe.txt` | The game's audio listener and the sounds around it, once a second (read at start) |
 | | `sound_probe.txt` | The game's Wwise events, RTPCs and states within 0.5 s of each slow motion (a perfect parry or dodge), and a summary line: the IDs for `mushin_sound.txt` (read at start; [GAME-SOUND.md](GAME-SOUND.md)) |
+| Fallbacks to old code (these change how it plays) | `camera_legacy.txt` | Not a log: the old camera, as before the eye anchor (no crouch follow, the whole head hidden; [EYE-ANCHOR.md](EYE-ANCHOR.md)), for a ship that cannot wait for a fix |
 
 ### The newer probes (`src/debug/DebugTools.cpp`)
 
