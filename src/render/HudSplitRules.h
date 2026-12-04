@@ -61,6 +61,9 @@ struct Entry {
     uint64_t number = 0;  // 0: never written
     bool done = false;    // the copy from after the UI pass is recorded too
     uint64_t afterFrame = 0;  // probe::FrameIndex() when the "after" copy was recorded
+    // A pass that bound the UI target but drew nothing (EmptyPassPair): before and after are
+    // the same image, the world without the UI.
+    bool empty = false;
 };
 
 // The pair for the image presented as presentFrame (probe::FrameIndex() at that present,
@@ -81,14 +84,36 @@ inline int Pick(const Entry* ring, int count, uint64_t presentFrame) {
     return best;
 }
 
-// One pair a frame and target: the UI pass may bind its targets more than once.
+// One pair a frame and target: the UI pass may bind its targets more than once. An empty pair
+// (EmptyPassPair) does not count: a pass that draws later in the same frame gets its own pair,
+// which is newer, so Pick takes it.
 inline bool AlreadyCopied(const Entry* ring, int count, uintptr_t target, uint64_t frame) {
     for (int i = 0; i < count; ++i) {
-        if (ring[i].number && ring[i].target == target && ring[i].frame == frame) {
+        if (ring[i].number && !ring[i].empty && ring[i].target == target &&
+            ring[i].frame == frame) {
             return true;
         }
     }
     return false;
+}
+
+// The owner, 2026-12-04 (bouts 152 and 153): "it almost ping-pongs in your vision and brightens
+// everything up". The eyes get the world without the UI only from an image with a pair; a UI
+// pass that bound its target and drew nothing (the HUD faded out, between the area banner's
+// draws) made no copy, so that image had no pair and the eyes got the presented image, with
+// the UI and after the game's last full-screen pass. As the HUD fades in and out, images with
+// and without a pair alternate, and with alternate-eye rendering each eye's image flips between
+// the two: a flicker in the eyes. Bout 153's log: "61 of 115 images had the pair" in the
+// seconds the owner marked. So a UI pass that ends (its list's Close, or a barrier on its
+// target) without a draw gives a pair too, its before and after both the target at that end:
+// the eyes get the world without the UI every image, and the HUD's quads nothing. Only when no
+// pair of that frame and target was made at all.
+inline bool EmptyPassPair(const Entry* ring, int count, uintptr_t target, uint64_t frame) {
+    if (!target) return false;
+    for (int i = 0; i < count; ++i) {
+        if (ring[i].number && ring[i].target == target && ring[i].frame == frame) return false;
+    }
+    return true;
 }
 
 // The "after" copy finishes ring[at] only if that entry is still the one its "before" copy
@@ -174,6 +199,71 @@ inline bool Take(Pending* table, int count, uintptr_t list, uintptr_t target, Pe
         }
     }
     return false;
+}
+
+// ---------------------------------------------------------------- hud_trace.txt
+//
+// The owner, 2026-12-04: "When we cross areas, there's a HUD layer that makes this opaque." The
+// once-a-second line cannot say what the game drew for the area banner, so hud_trace.txt (read
+// at start) keeps the passes of the last seconds, and L3 writes them to hud_trace_<n>.log: from
+// kTraceBeforeMs before the press to kTraceAfterMs after it (the owner presses when he sees it).
+inline constexpr uint64_t kTraceBeforeMs = 3000;
+inline constexpr uint64_t kTraceAfterMs = 5000;
+inline constexpr uint64_t kTraceGapMs = 6000;  // one trace at a time
+
+// A press starts a trace unless one is still being taken.
+inline bool MayTrigger(uint64_t nowMs, uint64_t lastMs) {
+    return lastMs == 0 || nowMs - lastMs >= kTraceGapMs;
+}
+
+// Whether an event at `atMs` goes in the trace of a press at `pressMs`.
+inline bool InTraceWindow(uint64_t atMs, uint64_t pressMs) {
+    return atMs + kTraceBeforeMs >= pressMs && atMs <= pressMs + kTraceAfterMs;
+}
+
+// A bind whose draws the trace keeps: the UI pass's (its depth, or its target with any depth),
+// or a target of the backbuffer's size with no depth (a full-screen pass: the post-processing,
+// or a layer drawn outside the UI pass). The scene's own passes (their depth) only as binds:
+// their thousands of draws would fill the trace.
+inline bool TraceDraws(bool uiDepth, bool uiTarget, bool backbufferSized, bool hasDepth) {
+    return uiDepth || uiTarget || (backbufferSized && !hasDepth);
+}
+
+// A viewport over the whole target (to a pixel).
+inline bool ViewportCovers(float x, float y, float w, float h, uint64_t width, uint32_t height) {
+    return width != 0 && height != 0 && x <= 0.5f && y <= 0.5f &&
+           x + w >= static_cast<float>(width) - 0.5f && y + h >= static_cast<float>(height) - 0.5f;
+}
+
+// The full-screen triangle (three vertices, one instance, not indexed) over the whole target.
+inline bool FullscreenDraw(bool indexed, uint32_t count, uint32_t instances, bool covers) {
+    return covers && !indexed && count == 3 && instances == 1;
+}
+
+// The first render target's blend, packed for the trace: D3D12_RENDER_TARGET_BLEND_DESC's
+// numbers (blend on, source, destination, operation, alpha's three, write mask).
+struct Blend {
+    bool on = false;
+    uint32_t src = 0, dst = 0, op = 0, srcAlpha = 0, dstAlpha = 0, opAlpha = 0, mask = 0;
+};
+
+inline uint32_t PackBlend(const Blend& b) {
+    return (b.on ? 1u : 0u) | (b.src & 31u) << 1 | (b.dst & 31u) << 6 | (b.op & 7u) << 11 |
+           (b.srcAlpha & 31u) << 14 | (b.dstAlpha & 31u) << 19 | (b.opAlpha & 7u) << 24 |
+           (b.mask & 15u) << 27 | 1u << 31;  // the top bit: known
+}
+
+inline bool UnpackBlend(uint32_t v, Blend* out) {
+    if (!(v >> 31) || !out) return false;
+    out->on = (v & 1u) != 0;
+    out->src = v >> 1 & 31u;
+    out->dst = v >> 6 & 31u;
+    out->op = v >> 11 & 7u;
+    out->srcAlpha = v >> 14 & 31u;
+    out->dstAlpha = v >> 19 & 31u;
+    out->opAlpha = v >> 24 & 7u;
+    out->mask = v >> 27 & 15u;
+    return true;
 }
 
 }  // namespace tsv::hudsplit

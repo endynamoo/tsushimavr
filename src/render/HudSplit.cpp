@@ -4,6 +4,9 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <cstdio>
+#include <new>
+#include <string>
 #include <mutex>
 
 #include "common/Log.h"
@@ -103,6 +106,269 @@ std::atomic<uint32_t> g_copies{0};
 std::atomic<uint32_t> g_afterByBarrier{0};
 std::atomic<uint32_t> g_afterByClose{0};
 std::atomic<uint32_t> g_failures{0};
+std::atomic<uint32_t> g_empties{0};  // pairs of a UI pass that drew nothing (EmptyPassPair)
+
+// ---------------------------------------------------------------- hud_trace.txt
+//
+// HudSplitRules.h says why. Off (no file at start): one bool read in the hooks, nothing else.
+// On: the events below go into a ring (overwritten after kTraceEvents, about 8 s of play), and
+// L3 writes the window around the press to hud_trace_<n>.log from a thread of its own.
+
+bool g_traceOn = false;
+std::wstring g_dir;
+
+enum class Ev : uint8_t {
+    Bind,        // a: first target, b: depth, c: w | h << 32, d: format, e: targets, f: flags
+    Draw,        // c: count, d: instances, e: pso's blend (PackBlend), f: flags, b: pso
+    ClearDepth,  // a: depth, f: flags
+    ClearRtv,    // a: target, c: w | h << 32
+    Barrier,     // a: resource, d: state before, e: state after, f: flags
+    Close,
+    Reset,
+    CopyBefore,  // a: target, c: ring number
+    CopyAfter,   // a: target, c: ring number, d: state
+    Present,     // c: ring number of the pair (0: none), d: before's frame, e: after's frame
+    World,       // f: 1 when the eyes got the world without the UI
+};
+
+// Flags.
+constexpr uint32_t kFUiDepth = 1, kFUiTarget = 2, kFBackbufferSized = 4, kFNoDepth = 8,
+                   kFUiBind = 16, kFIndexed = 32, kFIndirect = 64, kFCovers = 128,
+                   kFFullscreen = 256, kFBackbuffer = 512;
+
+struct TraceEvent {
+    int64_t qpc = 0;
+    uint64_t frame = 0;
+    uintptr_t list = 0;
+    uintptr_t a = 0;
+    uintptr_t b = 0;
+    uint64_t c = 0;
+    uint32_t d = 0;
+    uint32_t e = 0;
+    uint32_t f = 0;
+    uint32_t thread = 0;
+    float vp[4] = {};
+    Ev kind = Ev::Bind;
+};
+
+constexpr uint32_t kTraceEvents = 1u << 18;
+TraceEvent* g_trace = nullptr;  // kTraceEvents, made at Init when hud_trace.txt is there
+std::atomic<uint64_t> g_traceHead{0};
+std::atomic<uint64_t> g_traceLast{0};  // GetTickCount64 of the last press
+int64_t g_qpcPerMs = 1;
+
+void Trace(Ev kind, const void* list, uintptr_t a = 0, uintptr_t b = 0, uint64_t c = 0,
+           uint32_t d = 0, uint32_t e = 0, uint32_t f = 0, const float* vp = nullptr) {
+    if (!g_trace) return;
+    const uint64_t at = g_traceHead.fetch_add(1, std::memory_order_relaxed);
+    TraceEvent& ev = g_trace[at & (kTraceEvents - 1)];
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    ev.qpc = now.QuadPart;
+    ev.frame = probe::FrameIndex();
+    ev.list = reinterpret_cast<uintptr_t>(list);
+    ev.a = a;
+    ev.b = b;
+    ev.c = c;
+    ev.d = d;
+    ev.e = e;
+    ev.f = f;
+    ev.thread = GetCurrentThreadId();
+    for (int i = 0; i < 4; ++i) ev.vp[i] = vp ? vp[i] : 0.0f;
+    ev.kind = kind;
+}
+
+// The pipelines' blend, by pipeline (CreateGraphicsPipelineState), as the views are kept.
+constexpr uint32_t kPsoSlots = 1u << 15;
+struct PsoSlot {
+    std::atomic<uint64_t> key{0};
+    std::atomic<uint32_t> blend{0};
+    std::atomic<uint32_t> format{0};
+};
+PsoSlot* g_psos = nullptr;  // kPsoSlots, with the trace
+
+void NotePso(uint64_t pso, uint32_t blend, uint32_t format) {
+    if (!g_psos || !pso) return;
+    uint32_t at = ViewHash(pso) & (kPsoSlots - 1);
+    for (uint32_t i = 0; i < kViewProbe; ++i, at = (at + 1) & (kPsoSlots - 1)) {
+        PsoSlot& slot = g_psos[at];
+        uint64_t key = slot.key.load(std::memory_order_acquire);
+        if (key == 0) {
+            uint64_t expected = 0;
+            key = slot.key.compare_exchange_strong(expected, pso, std::memory_order_acq_rel)
+                      ? pso
+                      : expected;
+        }
+        if (key == pso) {
+            slot.blend.store(blend, std::memory_order_relaxed);
+            slot.format.store(format, std::memory_order_relaxed);
+            return;
+        }
+    }
+}
+
+uint32_t PsoBlend(uint64_t pso) {
+    if (!g_psos || !pso) return 0;
+    uint32_t at = ViewHash(pso) & (kPsoSlots - 1);
+    for (uint32_t i = 0; i < kViewProbe; ++i, at = (at + 1) & (kPsoSlots - 1)) {
+        const uint64_t key = g_psos[at].key.load(std::memory_order_acquire);
+        if (key == 0) return 0;
+        if (key == pso) return g_psos[at].blend.load(std::memory_order_relaxed);
+    }
+    return 0;
+}
+
+// Each list's state for the trace, on the thread recording it (a table of its own, so the
+// split's own Recording is never pushed out by the trace).
+struct TraceList {
+    const void* list = nullptr;
+    bool draws = false;  // TraceDraws for its last bind
+    uint64_t width = 0;  // its first target's size
+    uint32_t height = 0;
+    uintptr_t pso = 0;
+    float vp[4] = {};
+};
+thread_local TraceList t_trace[8];
+thread_local int t_nextTrace = 0;
+
+TraceList& TraceOf(const void* list) {
+    for (TraceList& t : t_trace) {
+        if (t.list == list) return t;
+    }
+    TraceList& t = t_trace[t_nextTrace];
+    t_nextTrace = (t_nextTrace + 1) % 8;
+    t = TraceList{};
+    t.list = list;
+    return t;
+}
+
+void TraceDraw(const void* list, bool indexed, bool indirect, uint32_t count, uint32_t instances) {
+    if (!g_trace) return;
+    const TraceList& t = TraceOf(list);
+    if (!t.draws) return;
+    const bool covers = ViewportCovers(t.vp[0], t.vp[1], t.vp[2], t.vp[3], t.width, t.height);
+    uint32_t flags = (indexed ? kFIndexed : 0) | (indirect ? kFIndirect : 0) |
+                     (covers ? kFCovers : 0);
+    if (FullscreenDraw(indexed || indirect, count, instances, covers)) flags |= kFFullscreen;
+    Trace(Ev::Draw, list, 0, t.pso, count, instances, PsoBlend(t.pso), flags, t.vp);
+}
+
+const char* EvName(Ev kind) {
+    switch (kind) {
+        case Ev::Bind: return "BIND";
+        case Ev::Draw: return "DRAW";
+        case Ev::ClearDepth: return "CLEAR_DEPTH";
+        case Ev::ClearRtv: return "CLEAR_RTV";
+        case Ev::Barrier: return "BARRIER";
+        case Ev::Close: return "CLOSE";
+        case Ev::Reset: return "RESET";
+        case Ev::CopyBefore: return "COPY_BEFORE";
+        case Ev::CopyAfter: return "COPY_AFTER";
+        case Ev::Present: return "PRESENT";
+        case Ev::World: return "EYES";
+    }
+    return "?";
+}
+
+void WriteTrace(int64_t pressQpc, uint64_t pressMs) {
+    // The window's events, oldest first: those still in the ring.
+    const uint64_t head = g_traceHead.load(std::memory_order_acquire);
+    const uint64_t first = head > kTraceEvents ? head - kTraceEvents : 0;
+    const std::wstring path = g_dir + L"hud_trace_" + std::to_wstring(pressMs) + L".log";
+    FILE* file = _wfopen(path.c_str(), L"wb");
+    if (!file) {
+        Log("hud split: hud_trace: could not write %ls", path.c_str());
+        return;
+    }
+    std::fprintf(file,
+                 "# hud_trace.txt: the passes around an L3 press (docs/FLOATING-UI.md, \"The area "
+                 "banner\").\n# Times in ms from the press; f = probe::FrameIndex(); t = thread; "
+                 "list = command list.\n# UI depth %p, UI target %p, backbuffer %llux%u.\n"
+                 "# BIND: first target, its size and format, targets, depth; ui-depth = the UI "
+                 "pass's depth, ui-target = its target, ui-bind = the split's rule matched.\n"
+                 "# DRAW: count x instances, pso and its first target's blend (on src dst op / "
+                 "alpha src dst op / mask), viewport; covers = the viewport is the whole target, "
+                 "FULLSCREEN = one triangle over it.\n",
+                 reinterpret_cast<void*>(g_uiDepth.load()), reinterpret_cast<void*>(g_uiTarget.load()),
+                 static_cast<unsigned long long>(g_backbufferWidth.load()),
+                 g_backbufferHeight.load());
+    uint64_t written = 0, skipped = 0;
+    for (uint64_t i = first; i < head; ++i) {
+        const TraceEvent ev = g_trace[i & (kTraceEvents - 1)];
+        const double ms = static_cast<double>(ev.qpc - pressQpc) / static_cast<double>(g_qpcPerMs);
+        const uint64_t atMs = static_cast<uint64_t>(
+            static_cast<int64_t>(pressMs) + static_cast<int64_t>(ms));
+        if (ms < -static_cast<double>(kTraceBeforeMs) || !InTraceWindow(atMs, pressMs)) {
+            ++skipped;
+            continue;
+        }
+        ++written;
+        std::fprintf(file, "%+10.3f f=%llu t=%u list=%p %s", ms,
+                     static_cast<unsigned long long>(ev.frame), ev.thread,
+                     reinterpret_cast<void*>(ev.list), EvName(ev.kind));
+        switch (ev.kind) {
+            case Ev::Bind:
+                std::fprintf(file, " rt=%p %llux%llu fmt=%u n=%u depth=%p%s%s%s%s%s%s",
+                             reinterpret_cast<void*>(ev.a),
+                             static_cast<unsigned long long>(ev.c & 0xFFFFFFFFull),
+                             static_cast<unsigned long long>(ev.c >> 32), ev.d, ev.e,
+                             reinterpret_cast<void*>(ev.b), ev.f & kFUiDepth ? " ui-depth" : "",
+                             ev.f & kFUiTarget ? " ui-target" : "",
+                             ev.f & kFBackbufferSized ? " backbuffer-sized" : "",
+                             ev.f & kFBackbuffer ? " BACKBUFFER" : "",
+                             ev.f & kFNoDepth ? " no-depth" : "", ev.f & kFUiBind ? " ui-bind" : "");
+                break;
+            case Ev::Draw: {
+                Blend blend;
+                char blendText[80] = "blend ?";
+                if (UnpackBlend(ev.e, &blend)) {
+                    std::snprintf(blendText, sizeof(blendText), "blend %d %u %u %u / %u %u %u / %X",
+                                  blend.on ? 1 : 0, blend.src, blend.dst, blend.op, blend.srcAlpha,
+                                  blend.dstAlpha, blend.opAlpha, blend.mask);
+                }
+                std::fprintf(file, " %s%llu x %u pso=%p %s vp=%.0f,%.0f %.0fx%.0f%s%s",
+                             ev.f & kFIndirect ? "indirect " : (ev.f & kFIndexed ? "indexed " : ""),
+                             static_cast<unsigned long long>(ev.c), ev.d,
+                             reinterpret_cast<void*>(ev.b), blendText, ev.vp[0], ev.vp[1], ev.vp[2],
+                             ev.vp[3], ev.f & kFCovers ? " covers" : "",
+                             ev.f & kFFullscreen ? " FULLSCREEN" : "");
+                break;
+            }
+            case Ev::ClearDepth:
+                std::fprintf(file, " depth=%p%s", reinterpret_cast<void*>(ev.a),
+                             ev.f & kFUiDepth ? " ui-depth" : "");
+                break;
+            case Ev::ClearRtv:
+                std::fprintf(file, " rt=%p %llux%llu%s", reinterpret_cast<void*>(ev.a),
+                             static_cast<unsigned long long>(ev.c & 0xFFFFFFFFull),
+                             static_cast<unsigned long long>(ev.c >> 32),
+                             ev.f & kFUiTarget ? " ui-target" : "");
+                break;
+            case Ev::Barrier:
+                std::fprintf(file, " res=%p 0x%X -> 0x%X%s", reinterpret_cast<void*>(ev.a), ev.d,
+                             ev.e, ev.f & kFUiTarget ? " ui-target" : "");
+                break;
+            case Ev::CopyBefore:
+            case Ev::CopyAfter:
+                std::fprintf(file, " rt=%p entry=%llu state=0x%X", reinterpret_cast<void*>(ev.a),
+                             static_cast<unsigned long long>(ev.c), ev.d);
+                break;
+            case Ev::Present:
+                std::fprintf(file, " image=%u pair entry=%llu (0: none) before f=%u after f=%u",
+                             ev.f, static_cast<unsigned long long>(ev.c), ev.d, ev.e);
+                break;
+            case Ev::World:
+                std::fprintf(file, " %s", ev.f ? "the world without the UI" : "the presented image");
+                break;
+            default:
+                break;
+        }
+        std::fputc('\n', file);
+    }
+    std::fclose(file);
+    Log("hud split: hud_trace: %ls written, %llu events (%llu outside the window)", path.c_str(),
+        static_cast<unsigned long long>(written), static_cast<unsigned long long>(skipped));
+}
 
 // The copies, a ring: the target before the UI pass and after it.
 std::mutex g_ringMutex;
@@ -251,6 +517,7 @@ void CopyBeforeUi(List* list, ID3D12Resource* target) {
         CopyInto(list, target, D3D12_RESOURCE_STATE_RENDER_TARGET, g_ringBefore[at].Get());
         g_ring[at] = Entry{frame, key, ++g_ringNumber, false};
         wait = Pending{reinterpret_cast<uintptr_t>(list), key, at, g_ring[at].number};
+        Trace(Ev::CopyBefore, list, key, 0, wait.number, D3D12_RESOURCE_STATE_RENDER_TARGET);
     }
     g_copies.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(g_pendingMutex);
@@ -272,6 +539,7 @@ void CopyAfterUi(List* list, const Pending& wait, D3D12_RESOURCE_STATES state) {
     }
     CopyInto(list, target, state, g_ringAfter[wait.at].Get());
     Finish(g_ring, kRing, wait.at, wait.number, probe::FrameIndex());
+    Trace(Ev::CopyAfter, list, wait.target, 0, wait.number, static_cast<uint32_t>(state));
 }
 
 // The copies run under a structured-exception guard: anything that faults in them turns the
@@ -327,6 +595,76 @@ void GuardedAfter(List* list, const Pending& wait, D3D12_RESOURCE_STATES state) 
     Guarded(&RunAfter, &call);
 }
 
+// The lists that bound the UI target with the UI depth, and the frame of that bind
+// (Pending::number), until their pass ends (HudSplitRules.h EmptyPassPair).
+std::mutex g_boundMutex;
+Pending g_bound[kPending];
+std::atomic<int> g_boundCount{0};
+
+void CountBound() {  // under g_boundMutex
+    int n = 0;
+    for (const Pending& p : g_bound) n += p.list ? 1 : 0;
+    g_boundCount.store(n, std::memory_order_release);
+}
+
+void NoteBound(List* list, uintptr_t target, uint64_t frame) {
+    std::lock_guard lock(g_boundMutex);
+    Wait(g_bound, kPending, Pending{reinterpret_cast<uintptr_t>(list), target, -1, frame});
+    CountBound();
+}
+
+bool TakeBound(List* list, uintptr_t target, Pending* out) {
+    if (g_broken.load(std::memory_order_acquire) || g_boundCount.load(std::memory_order_acquire) == 0) {
+        return false;
+    }
+    std::lock_guard lock(g_boundMutex);
+    const bool had = Take(g_bound, kPending, reinterpret_cast<uintptr_t>(list), target, out);
+    if (had) CountBound();
+    return had;
+}
+
+// The end of a UI pass that drew nothing: the target, in `state`, as both copies of a pair
+// (the world without the UI), unless that frame and target have a pair already.
+void CopyEmptyPass(List* list, const Pending& bound, D3D12_RESOURCE_STATES state) {
+    ID3D12Resource* target = reinterpret_cast<ID3D12Resource*>(bound.target);
+    if (!MayCopy(list, target, g_broken.load(std::memory_order_acquire))) return;
+    const uint64_t frame = bound.number;
+    std::lock_guard lock(g_ringMutex);
+    if (!EmptyPassPair(g_ring, kRing, bound.target, frame)) return;
+    const ComPtr<ID3D12Device> device = DeviceFor(target);
+    if (!device) return;
+    const int at = static_cast<int>(g_ringNumber % kRing);
+    const D3D12_RESOURCE_DESC desc = target->GetDesc();
+    if (!Ensure(device.Get(), g_ringBefore[at], desc, at, "before-UI") ||
+        !Ensure(device.Get(), g_ringAfter[at], desc, at, "after-UI")) {
+        return;
+    }
+    CopyInto(list, target, state, g_ringBefore[at].Get());
+    CopyInto(list, target, state, g_ringAfter[at].Get());
+    Entry entry{frame, bound.target, ++g_ringNumber, true, probe::FrameIndex()};
+    entry.empty = true;
+    g_ring[at] = entry;
+    g_empties.fetch_add(1, std::memory_order_relaxed);
+    Trace(Ev::CopyBefore, list, bound.target, 0, entry.number, static_cast<uint32_t>(state));
+}
+
+struct EmptyCall {
+    List* list;
+    const Pending* bound;
+    D3D12_RESOURCE_STATES state;
+};
+
+void RunEmpty(void* context) {
+    const EmptyCall* call = static_cast<const EmptyCall*>(context);
+    CopyEmptyPass(call->list, *call->bound, call->state);
+}
+
+void GuardedEmpty(List* list, const Pending& bound, D3D12_RESOURCE_STATES state) {
+    if (g_broken.load(std::memory_order_acquire)) return;
+    EmptyCall call{list, &bound, state};
+    Guarded(&RunEmpty, &call);
+}
+
 // A resource's description, or false if reading it faults (a view whose resource is gone).
 bool SafeDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC* out) {
     if (!resource || !out) return false;
@@ -376,6 +714,34 @@ void STDMETHODCALLTYPE HookCreateDsv(ID3D12Device* self, ID3D12Resource* resourc
     NoteView(handle.ptr, resource);
 }
 
+// Only with hud_trace.txt: each pipeline's first target's blend, for the trace's draws.
+using PFN_CreateGraphicsPso = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*,
+                                                          const D3D12_GRAPHICS_PIPELINE_STATE_DESC*,
+                                                          REFIID, void**);
+VTablePatch g_psoPatch;  // ID3D12Device::CreateGraphicsPipelineState (10)
+PFN_CreateGraphicsPso g_createPso = nullptr;
+
+HRESULT STDMETHODCALLTYPE HookCreateGraphicsPso(ID3D12Device* self,
+                                                const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
+                                                REFIID riid, void** out) {
+    const HRESULT hr = g_createPso(self, desc, riid, out);
+    if (SUCCEEDED(hr) && desc && out && *out) {
+        const D3D12_RENDER_TARGET_BLEND_DESC& rt = desc->BlendState.RenderTarget[0];
+        Blend blend;
+        blend.on = rt.BlendEnable != FALSE;
+        blend.src = static_cast<uint32_t>(rt.SrcBlend);
+        blend.dst = static_cast<uint32_t>(rt.DestBlend);
+        blend.op = static_cast<uint32_t>(rt.BlendOp);
+        blend.srcAlpha = static_cast<uint32_t>(rt.SrcBlendAlpha);
+        blend.dstAlpha = static_cast<uint32_t>(rt.DestBlendAlpha);
+        blend.opAlpha = static_cast<uint32_t>(rt.BlendOpAlpha);
+        blend.mask = rt.RenderTargetWriteMask;
+        NotePso(reinterpret_cast<uint64_t>(*out), PackBlend(blend),
+                static_cast<uint32_t>(desc->RTVFormats[0]));
+    }
+    return hr;
+}
+
 enum Slot : int {
     kReset,
     kDraw,
@@ -385,15 +751,20 @@ enum Slot : int {
     kIndirect,
     kClose,
     kBarrier,
-    kSlotCount
+    kSlotCount,
+    // Only with hud_trace.txt: the viewport, the pipeline and colour clears, for the trace.
+    kViewports = kSlotCount,
+    kPso,
+    kClearRtv,
+    kAllSlots
 };
 // ID3D12GraphicsCommandList vtable indices of the slots above.
-constexpr size_t kSlotIndex[kSlotCount] = {10, 12, 13, 46, 47, 59, 9, 26};
+constexpr size_t kSlotIndex[kAllSlots] = {10, 12, 13, 46, 47, 59, 9, 26, 21, 25, 48};
 
 struct ListHooks {
     std::atomic<void**> vtable{nullptr};
-    std::atomic<void*> original[kSlotCount] = {};
-    VTablePatch patch[kSlotCount];
+    std::atomic<void*> original[kAllSlots] = {};
+    VTablePatch patch[kAllSlots];
 };
 constexpr uint32_t kMaxVtables = 8;
 ListHooks g_lists[kMaxVtables];
@@ -412,6 +783,42 @@ template <typename Fn> Fn Original(const void* self, int slot) {
     return reinterpret_cast<Fn>(g_lists[0].original[slot].load(std::memory_order_relaxed));
 }
 
+// hud_trace.txt: every bind of a target of the backbuffer's size, or with the UI pass's depth
+// or target; whether its draws go in the trace (TraceDraws).
+void TraceBind(List* self, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
+               const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
+    TraceList& t = TraceOf(self);
+    t.draws = false;
+    if (!count || !rtvs) return;
+    ID3D12Resource* first = FindView(rtvs[0].ptr);
+    D3D12_RESOURCE_DESC desc{};
+    if (!SafeDesc(first, &desc)) return;
+    const bool hasDepth = dsv && dsv->ptr;
+    ID3D12Resource* depth = hasDepth ? FindView(dsv->ptr) : nullptr;
+    const uintptr_t uiDepth = g_uiDepth.load(std::memory_order_relaxed);
+    const uintptr_t uiTarget = g_uiTarget.load(std::memory_order_relaxed);
+    const uint64_t width = g_backbufferWidth.load(std::memory_order_relaxed);
+    const uint32_t height = g_backbufferHeight.load(std::memory_order_relaxed);
+    const uintptr_t key = reinterpret_cast<uintptr_t>(first);
+    const bool isUiDepth = depth && reinterpret_cast<uintptr_t>(depth) == uiDepth;
+    const bool isUiTarget = uiTarget && key == uiTarget;
+    const bool sized = width && desc.Width == width && desc.Height == height;
+    t.width = desc.Width;
+    t.height = desc.Height;
+    t.draws = TraceDraws(isUiDepth, isUiTarget, sized, hasDepth);
+    if (!sized && !isUiDepth && !isUiTarget) return;
+    const Size target{desc.Width, desc.Height, static_cast<uint32_t>(desc.Format),
+                      desc.SampleDesc.Count};
+    const bool uiBind = UiPassBind(target, Size{width, height, 0, 1},
+                                   reinterpret_cast<uintptr_t>(depth), uiDepth);
+    const uint32_t flags = (isUiDepth ? kFUiDepth : 0) | (isUiTarget ? kFUiTarget : 0) |
+                           (sized ? kFBackbufferSized : 0) | (hasDepth ? 0 : kFNoDepth) |
+                           (uiBind ? kFUiBind : 0) | (IsBackbuffer(key) ? kFBackbuffer : 0);
+    Trace(Ev::Bind, self, key, reinterpret_cast<uintptr_t>(depth),
+          desc.Width | static_cast<uint64_t>(desc.Height) << 32,
+          static_cast<uint32_t>(desc.Format), count, flags);
+}
+
 void BeforeDraw(List* self) {
     Recording& r = RecordingOf(self);
     if (r.target) {
@@ -424,7 +831,13 @@ void BeforeDraw(List* self) {
 HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocator,
                                     ID3D12PipelineState* pso) {
     RecordingOf(self).target = nullptr;
+    if (g_trace) {
+        TraceList& t = TraceOf(self);
+        if (t.draws) Trace(Ev::Reset, self);
+        t.draws = false;
+    }
     TakeWait(self, 0, nullptr);  // reset without its Close: that pair stays unfinished
+    TakeBound(self, 0, nullptr);
     return Original<HRESULT(STDMETHODCALLTYPE*)(List*, ID3D12CommandAllocator*,
                                                 ID3D12PipelineState*)>(self, kReset)(
         self, allocator, pso);
@@ -432,16 +845,35 @@ HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocato
 
 HRESULT STDMETHODCALLTYPE HookClose(List* self) {
     // The UI pass's list ends with its target still a render target (no barrier moved it).
+    if (g_trace) {
+        TraceList& t = TraceOf(self);
+        if (t.draws) Trace(Ev::Close, self);
+        t.draws = false;
+    }
     Pending wait;
     if (TakeWait(self, 0, &wait)) {
         GuardedAfter(self, wait, D3D12_RESOURCE_STATE_RENDER_TARGET);
         g_afterByClose.fetch_add(1, std::memory_order_relaxed);
     }
+    // A UI pass that drew nothing ends here too (EmptyPassPair).
+    Pending bound;
+    if (TakeBound(self, 0, &bound)) GuardedEmpty(self, bound, D3D12_RESOURCE_STATE_RENDER_TARGET);
     return Original<HRESULT(STDMETHODCALLTYPE*)(List*)>(self, kClose)(self);
 }
 
 void STDMETHODCALLTYPE HookBarrier(List* self, UINT count,
                                    const D3D12_RESOURCE_BARRIER* barriers) {
+    if (g_trace && barriers && !t_inside) {
+        const uintptr_t ui = g_uiTarget.load(std::memory_order_relaxed);
+        for (UINT i = 0; i < count; ++i) {
+            const D3D12_RESOURCE_BARRIER& b = barriers[i];
+            if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+                reinterpret_cast<uintptr_t>(b.Transition.pResource) == ui && ui) {
+                Trace(Ev::Barrier, self, ui, 0, 0, b.Transition.StateBefore,
+                      b.Transition.StateAfter, kFUiTarget | (static_cast<uint32_t>(b.Flags) << 16));
+            }
+        }
+    }
     // A transition of the UI pass's target ends the pass: the copy goes before it, from the
     // state the barrier says the target is in.
     if (!t_inside && barriers && count && g_waiting.load(std::memory_order_acquire) != 0) {
@@ -462,12 +894,29 @@ void STDMETHODCALLTYPE HookBarrier(List* self, UINT count,
             }
         }
     }
+    // A UI pass that drew nothing ends at such a barrier too (EmptyPassPair).
+    if (!t_inside && barriers && count && g_boundCount.load(std::memory_order_acquire) != 0) {
+        for (UINT i = 0; i < count; ++i) {
+            const D3D12_RESOURCE_BARRIER& b = barriers[i];
+            if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || !b.Transition.pResource) {
+                continue;
+            }
+            Pending bound;
+            if (TakeBound(self, reinterpret_cast<uintptr_t>(b.Transition.pResource), &bound)) {
+                if (!(b.Flags & D3D12_RESOURCE_BARRIER_FLAG_END_ONLY)) {
+                    GuardedEmpty(self, bound, b.Transition.StateBefore);
+                }
+                break;
+            }
+        }
+    }
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_RESOURCE_BARRIER*)>(
         self, kBarrier)(self, count, barriers);
 }
 
 void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT firstVertex,
                                 UINT firstInstance) {
+    if (g_trace) TraceDraw(self, false, false, vertices, instances);
     BeforeDraw(self);
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, UINT)>(self, kDraw)(
         self, vertices, instances, firstVertex, firstInstance);
@@ -475,6 +924,7 @@ void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT 
 
 void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances, UINT firstIndex,
                                        INT baseVertex, UINT firstInstance) {
+    if (g_trace) TraceDraw(self, true, false, indices, instances);
     BeforeDraw(self);
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, INT, UINT)>(self, kDrawIndexed)(
         self, indices, instances, firstIndex, baseVertex, firstInstance);
@@ -483,6 +933,7 @@ void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances,
 void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signature, UINT maxCount,
                                     ID3D12Resource* arguments, UINT64 argumentOffset,
                                     ID3D12Resource* countBuffer, UINT64 countOffset) {
+    if (g_trace) TraceDraw(self, false, true, maxCount, 1);
     BeforeDraw(self);
     Original<void(STDMETHODCALLTYPE*)(List*, ID3D12CommandSignature*, UINT, ID3D12Resource*, UINT64,
                                       ID3D12Resource*, UINT64)>(self, kIndirect)(
@@ -494,6 +945,7 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL,
                                       const D3D12_CPU_DESCRIPTOR_HANDLE*)>(self, kTargets)(
         self, count, rtvs, single, dsv);
+    if (g_trace) TraceBind(self, count, rtvs, dsv);
     Recording& r = RecordingOf(self);
     r.target = nullptr;
     if (!count || !rtvs || !dsv || g_broken.load(std::memory_order_acquire)) return;
@@ -511,6 +963,7 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
                           g_backbufferHeight.load(std::memory_order_relaxed), 0, 1};
     if (!UiPassBind(target, backbuffer, reinterpret_cast<uintptr_t>(depth), uiDepth)) return;
     g_uiBinds.fetch_add(1, std::memory_order_relaxed);
+    NoteBound(self, reinterpret_cast<uintptr_t>(first), probe::FrameIndex());
     r.target = first;
     const uintptr_t key = reinterpret_cast<uintptr_t>(first);
     if (g_uiTarget.exchange(key, std::memory_order_relaxed) != key) {
@@ -537,6 +990,7 @@ void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE ds
                     g_backbufferHeight.load(std::memory_order_relaxed), 0, 1};
     if (UiDepthClear(static_cast<uint32_t>(flags), depthSize, backbuffer)) {
         g_clears.fetch_add(1, std::memory_order_relaxed);
+        if (g_trace) Trace(Ev::ClearDepth, self, reinterpret_cast<uintptr_t>(resource), 0, 0, 0, 0, kFUiDepth);
         const uintptr_t was =
             g_uiDepth.exchange(reinterpret_cast<uintptr_t>(resource), std::memory_order_relaxed);
         if (was != reinterpret_cast<uintptr_t>(resource)) {
@@ -547,11 +1001,48 @@ void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE ds
     }
 }
 
-void* const kDetours[kSlotCount] = {
+void STDMETHODCALLTYPE HookViewports(List* self, UINT count, const D3D12_VIEWPORT* viewports) {
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_VIEWPORT*)>(self, kViewports)(
+        self, count, viewports);
+    if (g_trace && count && viewports) {
+        TraceList& t = TraceOf(self);
+        t.vp[0] = viewports[0].TopLeftX;
+        t.vp[1] = viewports[0].TopLeftY;
+        t.vp[2] = viewports[0].Width;
+        t.vp[3] = viewports[0].Height;
+    }
+}
+
+void STDMETHODCALLTYPE HookPso(List* self, ID3D12PipelineState* pso) {
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12PipelineState*)>(self, kPso)(self, pso);
+    if (g_trace) TraceOf(self).pso = reinterpret_cast<uintptr_t>(pso);
+}
+
+void STDMETHODCALLTYPE HookClearRtv(List* self, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
+                                    const FLOAT color[4], UINT rects, const D3D12_RECT* rectList) {
+    Original<void(STDMETHODCALLTYPE*)(List*, D3D12_CPU_DESCRIPTOR_HANDLE, const FLOAT*, UINT,
+                                      const D3D12_RECT*)>(self, kClearRtv)(self, rtv, color, rects,
+                                                                           rectList);
+    if (!g_trace) return;
+    ID3D12Resource* resource = FindView(rtv.ptr);
+    D3D12_RESOURCE_DESC desc{};
+    if (!SafeDesc(resource, &desc)) return;
+    if (desc.Width != g_backbufferWidth.load(std::memory_order_relaxed) ||
+        desc.Height != g_backbufferHeight.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const uintptr_t key = reinterpret_cast<uintptr_t>(resource);
+    Trace(Ev::ClearRtv, self, key, 0, desc.Width | static_cast<uint64_t>(desc.Height) << 32, 0, 0,
+          key == g_uiTarget.load(std::memory_order_relaxed) ? kFUiTarget : 0);
+}
+
+void* const kDetours[kAllSlots] = {
     reinterpret_cast<void*>(&HookReset),       reinterpret_cast<void*>(&HookDraw),
     reinterpret_cast<void*>(&HookDrawIndexed), reinterpret_cast<void*>(&HookTargets),
     reinterpret_cast<void*>(&HookClearDepth),  reinterpret_cast<void*>(&HookIndirect),
     reinterpret_cast<void*>(&HookClose),       reinterpret_cast<void*>(&HookBarrier),
+    reinterpret_cast<void*>(&HookViewports),   reinterpret_cast<void*>(&HookPso),
+    reinterpret_cast<void*>(&HookClearRtv),
 };
 
 }  // namespace
@@ -573,6 +1064,65 @@ void Init(const std::wstring& dir) {
             g_worldWithoutUi ? "ON (no_clean_world.txt turns it off)"
                              : "off (no_clean_world.txt): the eyes keep the UI");
     }
+    // hud_trace.txt (HudSplitRules.h): read at start, as the hooks it needs are put in then.
+    g_dir = dir;
+    g_traceOn = g_enabled &&
+                GetFileAttributesW((dir + L"hud_trace.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (g_traceOn) {
+        LARGE_INTEGER frequency;
+        QueryPerformanceFrequency(&frequency);
+        g_qpcPerMs = frequency.QuadPart / 1000 > 0 ? frequency.QuadPart / 1000 : 1;
+        g_trace = new (std::nothrow) TraceEvent[kTraceEvents];
+        g_psos = new (std::nothrow) PsoSlot[kPsoSlots];
+        if (!g_trace || !g_psos) {
+            delete[] g_trace;
+            delete[] g_psos;
+            g_trace = nullptr;
+            g_psos = nullptr;
+            g_traceOn = false;
+            Log("hud split: hud_trace.txt: no memory for the trace");
+        } else {
+            Log("hud split: hud_trace.txt ON: L3 writes the UI passes from %llu s before the press "
+                "to %llu s after it to hud_trace_<n>.log",
+                static_cast<unsigned long long>(kTraceBeforeMs / 1000),
+                static_cast<unsigned long long>(kTraceAfterMs / 1000));
+        }
+    }
+}
+
+void OnTraceButton() {
+    if (!g_trace) return;
+    const uint64_t now = GetTickCount64();
+    const uint64_t last = g_traceLast.load(std::memory_order_relaxed);
+    if (!MayTrigger(now, last)) return;
+    uint64_t expected = last;
+    if (!g_traceLast.compare_exchange_strong(expected, now)) return;
+    LARGE_INTEGER press;
+    QueryPerformanceCounter(&press);
+    Log("hud split: hud_trace: L3, the trace is written in %llu s",
+        static_cast<unsigned long long>(kTraceAfterMs / 1000));
+    // A thread of its own waits for the rest of the window, then writes it.
+    struct Job {
+        int64_t qpc;
+        uint64_t ms;
+    };
+    Job* job = new (std::nothrow) Job{press.QuadPart, now};
+    if (!job) return;
+    HANDLE thread = CreateThread(
+        nullptr, 0,
+        [](void* context) -> DWORD {
+            Job* j = static_cast<Job*>(context);
+            Sleep(static_cast<DWORD>(kTraceAfterMs + 100));
+            WriteTrace(j->qpc, j->ms);
+            delete j;
+            return 0;
+        },
+        job, 0, nullptr);
+    if (thread) {
+        CloseHandle(thread);
+    } else {
+        delete job;
+    }
 }
 
 bool Enabled() { return g_enabled; }
@@ -581,6 +1131,7 @@ bool WorldWithoutUi() { return g_enabled && g_worldWithoutUi; }
 
 void NoteWorld(bool clean) {
     if (clean) g_cleanImages.fetch_add(1, std::memory_order_relaxed);
+    if (g_trace) Trace(Ev::World, nullptr, 0, 0, 0, 0, 0, clean ? 1u : 0u);
 }
 
 bool Working() { return g_enabled && !g_broken.load(std::memory_order_acquire); }
@@ -597,8 +1148,12 @@ void HookDevice(ID3D12Device* device) {
     if (g_dsvPatch.Install(vtable, 21, reinterpret_cast<void*>(&HookCreateDsv))) {
         g_createDsv = reinterpret_cast<PFN_CreateDsv>(g_dsvPatch.original());
     }
-    Log("hud split: device hooks rtv=%d dsv=%d", g_rtvPatch.installed() ? 1 : 0,
-        g_dsvPatch.installed() ? 1 : 0);
+    if (g_trace && g_psoPatch.Install(vtable, 10, reinterpret_cast<void*>(&HookCreateGraphicsPso))) {
+        g_createPso = reinterpret_cast<PFN_CreateGraphicsPso>(g_psoPatch.original());
+    }
+    Log("hud split: device hooks rtv=%d dsv=%d%s", g_rtvPatch.installed() ? 1 : 0,
+        g_dsvPatch.installed() ? 1 : 0,
+        !g_trace ? "" : g_psoPatch.installed() ? " pipelines=1 (hud_trace.txt)" : " pipelines=0");
 }
 
 void HookList(IUnknown* object) {
@@ -621,20 +1176,21 @@ void HookList(IUnknown* object) {
     // Originals first, published before any slot points at a hook, so a hook always finds
     // its own vtable's original.
     ListHooks& entry = g_lists[n];
-    for (int s = 0; s < kSlotCount; ++s) {
+    const int slots = g_trace ? kAllSlots : kSlotCount;
+    for (int s = 0; s < slots; ++s) {
         entry.original[s].store(vtable[kSlotIndex[s]], std::memory_order_relaxed);
     }
     entry.vtable.store(vtable, std::memory_order_relaxed);
     g_listCount.store(n + 1, std::memory_order_release);
     int hooked = 0;
-    for (int s = 0; s < kSlotCount; ++s) {
+    for (int s = 0; s < slots; ++s) {
         if (entry.patch[s].Install(vtable, kSlotIndex[s], kDetours[s])) {
             entry.original[s].store(entry.patch[s].original(), std::memory_order_relaxed);
             ++hooked;
         }
     }
     Log("hud split: command list vtable %p hooked (%d of %d)", static_cast<void*>(vtable),
-        hooked, static_cast<int>(kSlotCount));
+        hooked, slots);
     list->Release();
 }
 
@@ -677,6 +1233,11 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
     static uint64_t last = 0;
     static uint32_t presents = 0;
     static uint32_t withCopy = 0;
+    if (g_trace) {
+        Trace(Ev::Present, nullptr, 0, 0, pair ? pair.number : 0,
+              static_cast<uint32_t>(pair.beforeFrame), static_cast<uint32_t>(pair.afterFrame),
+              static_cast<uint32_t>(presentFrame));
+    }
     ++presents;
     withCopy += pair ? 1 : 0;
     const uint64_t now = GetTickCount64();
@@ -687,10 +1248,12 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
     const bool working = Working();
     Log("hud split: in the last second %u UI depth clears, %u binds of a target with the UI "
         "depth, %u copies before the UI and %u after it (%u at a barrier, %u at the list's "
-        "end); %u of %u images had the pair%s; %u gave the eyes the world without the UI%s",
+        "end), %u passes that drew nothing (both copies the world); %u of %u images had the "
+        "pair%s; %u gave the eyes the world without the UI%s",
         g_clears.exchange(0, std::memory_order_relaxed),
         g_uiBinds.exchange(0, std::memory_order_relaxed),
         g_copies.exchange(0, std::memory_order_relaxed), byBarrier + byClose, byBarrier, byClose,
+        g_empties.exchange(0, std::memory_order_relaxed),
         withCopy, presents,
         withCopy == presents ? ""
         : working            ? " (the others show nothing: no UI drawn, or a copy missed)"

@@ -59,6 +59,11 @@ Pair Find(ID3D12Resource* backbuffer, uint64_t presentFrame);
 bool WorldWithoutUi();
 void NoteWorld(bool clean);
 
+// hud_trace.txt (HudSplitRules.h, read at start): from the virtual pad as L3 goes down
+// (ViGEmGamepad.cpp). Writes the UI passes from 3 s before the press to 5 s after it to
+// hud_trace_<n>.log, from a thread of its own. Nothing without the file.
+void OnTraceButton();
+
 // Each image, from the present thread: what the hooks saw, once a second in the log, with the
 // pairing of that image's copies.
 void LogSecond(const Pair& pair, uint64_t presentFrame);

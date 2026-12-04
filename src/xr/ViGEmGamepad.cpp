@@ -16,6 +16,7 @@
 #include "game/MushinGame.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
+#include "render/HudSplit.h"
 #include "xr/PadHold.h"
 
 namespace tsv::input {
@@ -342,6 +343,7 @@ void Update(const GamepadState& state) {
     g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
     if (effective.leftThumb && !previous.leftThumb) {
         Log("input: L3 pressed");
+        hudsplit::OnTraceButton();  // hud_trace.txt (src/render/HudSplit.h)
         // In a standoff's wait with the scabbard held, L3 is the kick (StandoffKick.h), not
         // the test marker: no miss mark then.
         if (standoff::KickTakesL3()) {

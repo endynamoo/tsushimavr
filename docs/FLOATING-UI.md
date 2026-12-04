@@ -72,11 +72,19 @@ on quads in front of the player:
 
 | Part | From the image | Where it floats (from the HUD's anchor, the head's direction) |
 |---|---|---|
-| Bottom left: health, resolve, the tools | left 32 %, bottom 30 % | 17 degrees left, 27 below |
-| Bottom right: prompts, arrows, the tool's count | right 32 %, bottom 30 % | 17 degrees right, 27 below |
-| Top left: the objective, notices | left 32 %, top 25 % | 17 degrees left, 2 above |
-| Top right: pick-ups, the wind's prompts | right 32 %, top 25 % | 17 degrees right, 2 above |
-| Subtitles | the middle 36 %, bottom 20 % | 29 degrees below |
+| Bottom left: health, resolve, the tools | left 32 %, bottom 30 % | 15.6 degrees left, 27 below |
+| Bottom right: prompts, arrows, the tool's count | right 32 %, bottom 30 % | 15.6 degrees right, 27 below |
+| Top left: the objective, notices | left 32 %, top 25 % | 15.6 degrees left, 2 above |
+| Top right: pick-ups, the wind's prompts | right 32 %, top 25 % | 15.6 degrees right, 2 above |
+| Subtitles | the middle 36 %, bottom 20 % | 28.3 degrees below |
+
+- Where each part is follows from where it is in the image (`HudLayout.h PartYaw`,
+  `PartPitch`; the numbers above are for `size = 46` and a 16:9 image): the bottom row's three
+  parts meet edge to edge, as in the image, so what the game draws across them (the area's
+  name) lines up. Until 2026-12-04 they were placed by hand (17 degrees out, the subtitles 29
+  below) and the area's name broke at the seams (the owner, bout 153: "three quads wrapped into
+  each other ... the area name isn't aligned perfectly"). `spread` other than 1 opens the
+  seams again.
 
 - Lower since bout 126 (the owner: "UI layout needs to be lower"): the bottom row was 21
   degrees below the head, the top row 5 above. The bottom row is now where the eyes glance
@@ -248,6 +256,78 @@ rectangles around it; and the eyes still showed the subtitles and the cutscene's
   with the split than without, and could change when the HUD appears or goes (an image
   without UI has no pair and takes the presented one). `no_clean_world.txt` compares.
 
+### The area banner (2026-12-04)
+
+The owner, 2026-12-04: "When we cross areas, there's a HUD layer that makes this opaque. It
+just messes up the view." And after bouts 152 and 153 (L3 pressed at the moments): "it almost
+ping-pongs in your vision and brightens everything up ... I guess it's not truly see-through",
+and "the HUD can never interrupt what the VR user sees, in a way where we still see the HUD
+elements".
+
+*What the logs say.* Bouts 140 to 151: the UI pass is always the same target and depth; in
+play it binds its target with the UI depth twice a frame (three times for a few seconds after
+each load, when the area's name shows, and in some fights), and every image had its pair
+while the HUD was up. Bout 153, in the seconds the owner marked: `61 of 115 images had the
+pair`, `25 of 117`, `71 of 115`: as the HUD faded in and out (and the area's name came and went)
+half the images had no pair. An image without a pair gave **the eyes the presented image** (with
+the UI, and after the game's last full-screen pass) and the next one, with a pair, the world
+without the UI. With alternate-eye rendering each eye's images flipped between the two: the
+ping-pong, and the UI's layer (the name, its backdrop) in the eyes on every other image. A UI
+pass made no copy when it bound its target and drew nothing, so its image had no pair.
+
+*The fixes* (confidence: the ping-pong, high, from the log; the opaque quads, medium, from the
+code; `hud_trace.txt` below pins what the game draws):
+
+- **Every UI pass gives a pair** (`HudSplitRules.h EmptyPassPair`, `HudSplit.cpp
+  CopyEmptyPass`): a pass that bound the UI target with the UI depth and drew nothing is
+  copied at its end (its list's `Close`, or a barrier that moves the target), into both halves
+  of a pair (the world without the UI), unless its frame and target have a pair already. So
+  the eyes get the world without the UI on every image in play, and the HUD's quads nothing
+  for that image. A pass that draws later in the same frame still gets its own pair, which is
+  newer, and `Pick` takes it. The log's line counts them: `E passes that drew nothing (both
+  copies the world)`.
+- **A layer over the whole image is not HUD** (`HudLayout.h FitFullLayer`, `MaskPixelLayer`;
+  `shaders/hud.hlsl`): a veil, fade or tint drawn in the UI pass changes every pixel of the
+  pair, and the mask took the whole of the five quads for HUD (opaque, or a bright sheet). In
+  play the middle of the image has no HUD, so 16 points around it (not at its very middle,
+  where the bow's reticle is) tell a layer: when most changed, the shader fits the layer as
+  `post = gain * pre + offset` in each channel and masks against the scene under it, so the
+  layer is clear and the HUD and the name's letters over it stay. A layer that is no such
+  line (a blur, a picture: the fit's error over 3 times `mask`) empties the quads while it is
+  up: nothing, never a sheet. `full_layer = 0` in `hud.txt` turns this off. A small marker or
+  the reticle in the middle is not a layer (3 of 16 points).
+- **The bottom row lines up** (above).
+
+What is left: a backdrop drawn only behind the name (not over the whole image), if it is light,
+is kept on the quads as the game draws it, translucent as in the game; a dark one is dropped
+(the black UI rule). The trace says which it is.
+
+### hud_trace.txt: what the game drew, around an L3 press
+
+`hud_trace.txt` in the game folder when the game starts (the launcher's Debug tab, Rendering)
+keeps the last seconds of the passes in memory, and **L3** writes those from 3 s before the
+press to 5 s after it to `hud_trace_<n>.log` in the game folder (5 s later, from a thread of
+its own; one at a time, 6 s apart). The owner presses L3 when the view goes wrong (the area's
+name). Lines, in time from the press, with the game frame, the thread and the list:
+
+- `BIND`: every bind of a target of the backbuffer's size, or with the UI pass's depth or
+  target: the target, its size and format, the depth, and `ui-depth`, `ui-target`,
+  `ui-bind` (the split's rule matched), `no-depth`, `BACKBUFFER`.
+- `DRAW`: the draws after a UI bind, a bind of the UI target, or a full-size bind with no
+  depth (not the scene's thousands): count x instances, `indexed` or `indirect`, the pipeline
+  and its first target's blend (`on src dst op / alpha's / mask`, D3D12's numbers; `?` for a
+  pipeline made another way), the viewport, `covers` (the whole target) and `FULLSCREEN` (one
+  triangle over it).
+- `CLEAR_DEPTH` (the UI depth), `CLEAR_RTV` (full-size targets), `BARRIER` (the UI target's,
+  states before and after), `CLOSE`, `RESET`, `COPY_BEFORE`, `COPY_AFTER` (the split's copies,
+  with the ring entry), `PRESENT` (each image and the entry of its pair, 0 for none), `EYES`
+  (what the eyes got).
+
+With the file the split also hooks the command lists' viewport, pipeline and colour-clear
+calls and the device's `CreateGraphicsPipelineState`; without it none of that is installed.
+The trace takes about 30 MB while on. The log says `hud split: hud_trace.txt ON ...` at start,
+`hud split: hud_trace: L3 ...` at a press and `... written, N events` when it is written.
+
 ## When it switches, and the log
 
 Each game image carries the reason it is not shown from the head (`floatui::Why`,
@@ -283,8 +363,8 @@ Log lines (all start with `floating ui:`):
   depth is ...` when the clear is first seen; `hud split: the UI pass draws into ...` when its
   target is first seen; `hud split: before-UI texture N made` and `after-UI texture N made`.
 - Once a second: `hud split: in the last second N UI depth clears, B binds of a target with
-  the UI depth, C copies before the UI and A after it (x at a barrier, y at the list's end);
-  X of Y images had the pair`. This line says whether the rules found the pass: if the clears
+  the UI depth, C copies before the UI and A after it (x at a barrier, y at the list's end),
+  E passes that drew nothing (both copies the world); X of Y images had the pair`. This line says whether the rules found the pass: if the clears
   are 0 the pass's depth is not the one the trace saw; if B is 0 the UI's target is not of the
   backbuffer's size; if A is below C the pass's end was missed (a split barrier, or the list
   reset without `Close`); X near Y is the goal while the game shows its HUD (with the HUD
@@ -298,6 +378,12 @@ Log lines (all start with `floating ui:`):
   eyes, the curved mapping's middle, ends and top, and that the two agree near the middle),
   the settings file, the stale-camera rule and the log's flicker count:
   `floating_ui_selftest` (104 checks).
+- The layer over the whole image (none, a few markers, a veil, a fade, an even scene, a
+  picture that is no line), the bottom row edge to edge, and that the shader has the same
+  probes and numbers: `hud_layout_selftest`.
+- The empty pass's pair (one a frame, never over a real pair, a later real pair still made and
+  taken), and hud_trace's rules (the window, one at a time, which draws, full-screen, the
+  blend's packing): `hud_split_selftest`.
 - The HUD's parts (inside the image, none over its middle, no two overlapping, each at the
   HUD's distance facing the eyes, the same size as in the band, the image's shape kept, the
   spread, following the anchor), the soft rim, and that `shaders/hud.hlsl` has the same
@@ -305,11 +391,11 @@ Log lines (all start with `floating ui:`):
   settings, and the mask (the scene alone is clear, noise is clear, an opaque HUD pixel is
   kept in its own colour, a blended one without the scene's part, black bars and black or
   translucent black boxes dropped while the text on them stays, soft rims stay
-  premultiplied): `hud_layout_selftest` (180 checks).
+  premultiplied): `hud_layout_selftest` (235 checks).
 - The HUD split's rules (which clear and which binding start the UI pass, against the
   trace's other depth buffers and the binds of one traced frame; which pair belongs to which
   presented image, only finished pairs, one pair a frame; the lists' waits for the "after"
-  copy; nothing assumed set up; no pair is nothing, never the key; when the eyes get the world without the UI): `hud_split_selftest` (75 checks).
+  copy; nothing assumed set up; no pair is nothing, never the key; when the eyes get the world without the UI): `hud_split_selftest` (111 checks).
 - The HUD shader (now with the copy at t1) makes a pipeline as DXIL and as DXBC on the
   software device: `highlight_selftest`.
 - The launcher's table, and that the uninstall script removes `no_floating_ui.txt`,
@@ -320,6 +406,18 @@ Log lines (all start with `floating ui:`):
 Bout 126 saw the first version: the layout too high, and the scene showing on the HUD's
 parts. Nothing since then has been seen in a headset. In particular:
 
+00. **The area banner (2026-12-04).** Put `hud_trace.txt` in the game folder (launcher, Debug,
+   Rendering) before starting the game, with the recording on. Load a save and ride across an
+   area's border (or fast-travel) so the area's name shows, in daylight. Pass: no flicker
+   between the eyes and no brightening when the name or the HUD comes and goes; the eyes never
+   show the HUD or the name over the world; the HUD's quads show the name's letters lined up
+   across the three bottom parts (no step at the seams) with no opaque or bright sheet; the
+   HUD's own elements still show. The log once a second: `X of Y images had the pair` with X
+   equal to Y in play, and `N gave the eyes the world without the UI` the same. Press L3 once
+   while the name is up (and again if anything still looks wrong): `hud_trace_<n>.log` appears
+   in the game folder 5 s later; send it with the log. Then remove `hud_trace.txt`.
+   If the eyes look darker or brighter than before in play, try `no_clean_world.txt` once to
+   compare; if the quads go empty while the name is up, try `full_layer = 0` in `hud.txt`.
 0. **The HUD split** (the riskiest part; bout 128 showed clouds through the HUD because no
    copy was ever made, fixed since: "Clouds through the HUD" above). Test: start the game
    with the recording on, play outdoors under a bright, cloudy sky with the health bar and

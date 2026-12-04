@@ -255,7 +255,8 @@ void TestParts() {
         Check("parts: the bottom row well below the eyes",
               !p.below || (row <= -25.0f && row >= -31.0f));
         Check("parts: the top row near the eyes", p.below || (row >= -5.0f && row <= 5.0f));
-        Check("parts: left ones on the left", p.u1 <= 0.5f ? p.yaw > 0.0f : p.yaw <= 0.0f);
+        const float yaw = PartYaw(Valid(Settings{}), p);
+        Check("parts: left ones on the left", p.u1 <= 0.5f ? yaw > 0.0f : yaw <= 0.0f);
     }
     // No two overlap in the image (each pixel belongs to one quad).
     for (int i = 0; i < kParts; ++i) {
@@ -283,7 +284,7 @@ void TestParts() {
         Near("parts: at the HUD's distance", d, s.distance);
         float yaw = 0, pitch = 0;
         YawPitch(q.orientation, &yaw, &pitch);
-        Near("parts: facing the eyes (yaw)", yaw, p.yaw * kDeg);
+        Near("parts: facing the eyes (yaw)", yaw, PartYaw(s, p) * kDeg);
         Near("parts: facing the eyes (pitch)", pitch, PartPitch(s, p) * kDeg);
         // As big as in the band's quad, to within its curve: the same text size.
         Near("parts: about as wide as in the band", q.width / band.width, p.u1 - p.u0, 0.02f);
@@ -306,7 +307,31 @@ void TestParts() {
     const Quad q3 = PlacePart(s, turned, head, 1.0f, 0.5625f, parts[0]);
     float y3 = 0, p3 = 0;
     YawPitch(q3.orientation, &y3, &p3);
-    Near("parts: turn with the anchor", y3, 1.0f + parts[0].yaw * kDeg);
+    Near("parts: turn with the anchor", y3, 1.0f + PartYaw(s, parts[0]) * kDeg);
+
+    // The bottom row lines up as in the image (bout 153: the area's name broke at the seams):
+    // the subtitles' quad meets each bottom corner edge to edge, and sits as far under the
+    // corners' middle as in the image.
+    const Part& left = parts[0];
+    const Part& right = parts[1];
+    const Part& middle = parts[4];
+    const float halfLeft = 0.5f * (left.u1 - left.u0) * s.size;
+    const float halfMiddle = 0.5f * (middle.u1 - middle.u0) * s.size;
+    Near("row: left corner meets the subtitles",
+         PartYaw(s, left) - halfLeft - (PartYaw(s, middle) + halfMiddle), 0.0f);
+    const float halfRight = 0.5f * (right.u1 - right.u0) * s.size;
+    Near("row: right corner meets the subtitles",
+         (PartYaw(s, middle) - halfMiddle) - (PartYaw(s, right) + halfRight), 0.0f);
+    Near("row: the default corners at 15.6 degrees", PartYaw(s, left), 0.34f * 46.0f);
+    // A line of text across the row at v = 0.9: the same pitch in the corner and the middle.
+    const float cornerTop = PartPitch(s, left) + 0.5f * (left.v1 - left.v0) * s.size * 0.5625f;
+    const float middleTop =
+        PartPitch(s, middle) + 0.5f * (middle.v1 - middle.v0) * s.size * 0.5625f;
+    Near("row: the subtitles' top edge where it is in the corners",
+         cornerTop - middleTop, (middle.v0 - left.v0) * s.size * 0.5625f);
+    Near("row: the bottom edges meet", (PartPitch(s, left) - 0.5f * (left.v1 - left.v0) * s.size * 0.5625f) -
+                                       (PartPitch(s, middle) - 0.5f * (middle.v1 - middle.v0) * s.size * 0.5625f),
+         0.0f);
 
     // The soft rim: 1 inside, 0 at and past the edge.
     const Part& p = parts[0];
@@ -315,6 +340,103 @@ void TestParts() {
     Near("part alpha: outside", PartAlpha(0.5f, 0.5f, p, kPartFeather), 0.0f);
     Near("part alpha: half in the rim",
          PartAlpha(p.u1 - 0.5f * kPartFeather, 0.85f, p, kPartFeather), 0.5f);
+}
+
+// A layer over the whole image in the UI pass (FitFullLayer, the area banner of 2026-12-04).
+// A scene with some spread at the probes (kLayerU x kLayerV, row by row).
+void ProbeScene(float (*pre)[3]) {
+    for (int p = 0; p < kLayerProbes; ++p) {
+        const float t = static_cast<float>(p) / static_cast<float>(kLayerProbes - 1);
+        pre[p][0] = 0.15f + 0.7f * t;
+        pre[p][1] = 0.85f - 0.6f * t;
+        pre[p][2] = 0.3f + 0.4f * static_cast<float>(p % 3) / 2.0f;
+    }
+}
+
+void TestFullLayer() {
+    float pre[kLayerProbes][3], post[kLayerProbes][3];
+    ProbeScene(pre);
+    const float m = 0.03f;
+
+    // No layer: the middle unchanged; the mask is MaskPixel's.
+    for (int p = 0; p < kLayerProbes; ++p)
+        for (int c = 0; c < 3; ++c) post[p][c] = pre[p][c];
+    FullLayer none = FitFullLayer(post, pre, kLayerProbes, m);
+    Near("layer: none, no cover", none.cover, 0.0f);
+    Near("layer: none, not full", none.full, 0.0f);
+    Near("layer: none, keeps the quads", LayerKeep(none), 1.0f);
+    const float scene[3] = {0.4f, 0.5f, 0.6f}, white[3] = {1.0f, 1.0f, 1.0f};
+    float out[3], ref[3];
+    Near("layer: none, the HUD as before", MaskPixelLayer(white, scene, m, none, out),
+         MaskPixel(white, scene, m, ref));
+    Near("layer: none, the scene clear", MaskPixelLayer(scene, scene, m, none, out), 0.0f);
+
+    // A few markers in the middle (3 of 16 probes: an enemy's marker, the bow's reticle): no
+    // layer.
+    for (int p : {1, 6, 11}) post[p][0] = post[p][1] = post[p][2] = 1.0f;
+    FullLayer markers = FitFullLayer(post, pre, kLayerProbes, m);
+    Near("layer: markers are not a layer", markers.full, 0.0f);
+    Near("layer: markers keep the quads", LayerKeep(markers), 1.0f);
+
+    // A grey veil at 50 % over the whole image (the banner's backdrop): a straight line.
+    for (int p = 0; p < kLayerProbes; ++p)
+        for (int c = 0; c < 3; ++c) post[p][c] = 0.5f * pre[p][c] + 0.5f * 0.35f;
+    FullLayer veil = FitFullLayer(post, pre, kLayerProbes, m);
+    Near("layer: a veil covers the middle", veil.cover, 1.0f, 0.01f);
+    Near("layer: a veil is full", veil.full, 1.0f);
+    Near("layer: a veil's gain", veil.gain[0], 0.5f, 1.0e-3f);
+    Near("layer: a veil's offset", veil.offset[1], 0.175f, 1.0e-3f);
+    Near("layer: a veil fits", veil.fit, 1.0f);
+    Near("layer: a veil keeps the quads", LayerKeep(veil), 1.0f);
+    // The scene under the veil is clear (through MaskPixel alone it was a grey sheet).
+    float veiled[3];
+    for (int c = 0; c < 3; ++c) veiled[c] = 0.5f * scene[c] + 0.175f;
+    Check("layer: without the fix the veil is HUD", MaskPixel(veiled, scene, m, ref) > 0.5f);
+    Near("layer: the veil itself is clear", MaskPixelLayer(veiled, scene, m, veil, out), 0.0f);
+    // The health bar's white over the veil stays.
+    Near("layer: the HUD over the veil stays", MaskPixelLayer(white, scene, m, veil, out), 1.0f);
+    Check("layer: premultiplied", out[0] <= 1.0f && out[1] <= 1.0f && out[2] <= 1.0f);
+
+    // A fade to black (the screen going dark): a line too.
+    for (int p = 0; p < kLayerProbes; ++p)
+        for (int c = 0; c < 3; ++c) post[p][c] = 0.3f * pre[p][c];
+    FullLayer fade = FitFullLayer(post, pre, kLayerProbes, m);
+    Near("layer: a fade is full", fade.full, 1.0f);
+    Near("layer: a fade fits", fade.fit, 1.0f);
+    float faded[3];
+    for (int c = 0; c < 3; ++c) faded[c] = 0.3f * scene[c];
+    Near("layer: the faded scene is clear", MaskPixelLayer(faded, scene, m, fade, out), 0.0f);
+
+    // An even scene (fog, night): no spread in pre, so the change is an offset alone.
+    float flat[kLayerProbes][3];
+    for (int p = 0; p < kLayerProbes; ++p)
+        for (int c = 0; c < 3; ++c) {
+            flat[p][c] = 0.2f;
+            post[p][c] = 0.2f + 0.25f;
+        }
+    FullLayer even = FitFullLayer(post, flat, kLayerProbes, m);
+    Near("layer: even scene, full", even.full, 1.0f);
+    Near("layer: even scene, gain 1", even.gain[0], 1.0f);
+    Near("layer: even scene, the offset", even.offset[2], 0.25f, 1.0e-3f);
+    Near("layer: even scene, fits", even.fit, 1.0f);
+
+    // A layer that is no straight line (a blurred picture, a gradient): the quads are empty
+    // while it is up, never opaque.
+    for (int p = 0; p < kLayerProbes; ++p)
+        for (int c = 0; c < 3; ++c) post[p][c] = (p % 2) ? 0.95f : 0.05f;
+    FullLayer picture = FitFullLayer(post, pre, kLayerProbes, m);
+    Near("layer: a picture is full", picture.full, 1.0f);
+    Near("layer: a picture does not fit", picture.fit, 0.0f);
+    Near("layer: a picture empties the quads", LayerKeep(picture), 0.0f);
+    Near("layer: nothing under a picture", MaskPixelLayer(white, scene, m, picture, out), 0.0f);
+    Check("layer: nothing, premultiplied", out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f);
+
+    // No probes.
+    Near("layer: no probes", FitFullLayer(post, pre, 0, m).full, 0.0f);
+
+    // hud.txt: on by default, full_layer = 0 turns it off.
+    Check("layer: on by default", Parse("").fullLayer);
+    Check("layer: full_layer = 0", !Parse("full_layer = 0").fullLayer);
 }
 
 // shaders/hud.hlsl has the same rectangles as Parts(): a change to one alone would show the
@@ -336,6 +458,24 @@ void TestShaderRects() {
     char feather[32];
     std::snprintf(feather, sizeof(feather), "smoothstep(0.0, %.3f,", kPartFeather);
     Check("shader: the same rim", text.find(feather) != std::string::npos);
+    // The same probes as FitFullLayer, and its numbers.
+    for (int j = 0; j < kLayerSide; ++j) {
+        for (int i = 0; i < kLayerSide; ++i) {
+            char probe[64];
+            std::snprintf(probe, sizeof(probe), "Probe(float2(%.2f, %.2f)", kLayerU[i], kLayerV[j]);
+            char label[96];
+            std::snprintf(label, sizeof(label), "shader: has the probe %s", probe);
+            Check(label, text.find(probe) != std::string::npos);
+        }
+    }
+    char cover[64];
+    std::snprintf(cover, sizeof(cover), "smoothstep(%.2f, %.2f, s.cover / %d.0)", kLayerCover,
+                  kLayerCoverFull, kLayerProbes);
+    Check("shader: the same cover", text.find(cover) != std::string::npos);
+    char spread[64];
+    std::snprintf(spread, sizeof(spread), "smoothstep(%.4f, %.3f, vxx)", kLayerSpread,
+                  kLayerSpreadFull);
+    Check("shader: the same spread", text.find(spread) != std::string::npos);
     // The NVIDIA rule (render/ShaderSet.h): straight code.
     Check("shader: no loops", text.find("for (") == std::string::npos &&
                                   text.find("while") == std::string::npos);
@@ -356,6 +496,7 @@ int main() {
     TestParts();
     TestShaderRects();
     TestMask();
+    TestFullLayer();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }
