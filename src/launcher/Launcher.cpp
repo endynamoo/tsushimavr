@@ -600,13 +600,19 @@ constexpr int kModPage = static_cast<int>(Page::Mod);
 constexpr int kHelpPage = static_cast<int>(Page::Help);
 constexpr int kSystemPage = static_cast<int>(Page::System);
 constexpr int kDebugPage = static_cast<int>(Page::Debug);
+constexpr int kComfortPage = static_cast<int>(Page::Comfort);
 constexpr int kStatusRows = 8;
 constexpr int kBeforeRows = 6;  // the System page's "Before Play" card
 
+// A setting's controls. A setting may have two rows (Comfort's are on the Comfort page and on
+// Mod settings): they show the same value (MirrorRow).
 struct Row {
     size_t setting = 0;
     HWND check = nullptr, label = nullptr, range = nullptr;
     HWND edit[2] = {};
+    HWND combo = nullptr;  // a Choice
+    std::string own;       // a Choice's file that holds none of its lines, kept as it is
+    bool comfort = false;  // on the Comfort page, not laid out with Mod settings
 };
 
 struct StatusRow {
@@ -1008,16 +1014,17 @@ void LayoutRows() {
         at += 56;
         for (Row& row : g_rows) {
             const Setting& s = Settings()[row.setting];
-            if (static_cast<int>(s.tab) != t) continue;
+            if (static_cast<int>(s.tab) != t || row.comfort) continue;
             const bool show = !s.advanced || g_state.advanced;
-            for (HWND control : {row.check, row.label, row.range, row.edit[0], row.edit[1]}) {
+            for (HWND control : {row.check, row.label, row.range, row.edit[0], row.edit[1], row.combo}) {
                 if (!control) continue;
                 ShowWindow(control, show ? SW_SHOW : SW_HIDE);
                 if (!show) continue;
                 RECT rect;
                 GetWindowRect(control, &rect);
                 MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&rect), 2);
-                SetWindowPos(control, nullptr, rect.left, S(at) + (control == row.check ? 0 : S(2)), 0, 0,
+                const bool top = control == row.check || control == row.combo;
+                SetWindowPos(control, nullptr, rect.left, S(at) + (top ? 0 : S(2)), 0, 0,
                              SWP_NOSIZE | SWP_NOZORDER);
             }
             if (show) at += 32;
@@ -1074,8 +1081,30 @@ void ShowFocused(HWND control) {
     else if (rect.bottom > s->scroll + view.bottom) ScrollTo(*s, rect.bottom - view.bottom + S(16));
 }
 
-void ShowValue(const Row& row, const Value& v) {
+// A Choice's line, for the item that keeps a file the launcher did not write.
+std::wstring OwnLine(const std::string& own) {
+    std::wstring line;
+    for (const char c : ChoiceKey(own)) line += static_cast<wchar_t>(static_cast<unsigned char>(c));
+    return L"As in the file: " + line;
+}
+
+void ShowValue(Row& row, const Value& v) {
     const Setting& s = Settings()[row.setting];
+    if (s.kind == Kind::Choice) {
+        // The choices, and the player's own line after them when the file holds another.
+        SendMessageW(row.combo, CB_RESETCONTENT, 0, 0);
+        const size_t count = s.choices ? s.choices->size() : 0;
+        for (size_t i = 0; i < count; ++i) {
+            SendMessageW(row.combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>((*s.choices)[i].label));
+        }
+        row.own = v.choice < 0 ? v.own : std::string();
+        if (v.choice < 0) {
+            const std::wstring line = OwnLine(row.own);
+            SendMessageW(row.combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+        }
+        Pick(row.combo, v.choice < 0 ? static_cast<int>(count) : v.choice);
+        return;
+    }
     if (s.kind != Kind::Numbers) {
         Check(row.check, v.on);
         InvalidateRect(row.check, nullptr, TRUE);
@@ -1088,18 +1117,53 @@ void ShowValue(const Row& row, const Value& v) {
     }
 }
 
+// What a row of a switch or a Choice shows (numbers are read in CollectSettings).
+Value ReadRow(const Row& row) {
+    const Setting& s = Settings()[row.setting];
+    Value v = Default(s);
+    if (s.kind == Kind::Choice) {
+        const int count = s.choices ? static_cast<int>(s.choices->size()) : 0;
+        const int picked = Picked(row.combo);
+        if (picked >= count && !row.own.empty()) {
+            v.choice = -1;
+            v.own = row.own;
+        } else {
+            v.choice = std::clamp(picked, 0, std::max(0, count - 1));
+        }
+    } else if (s.kind != Kind::Numbers) {
+        v.on = Checked(row.check);
+    }
+    return v;
+}
+
 void ShowDebugNote();
+void ShowComfort();
+
+// The setting's other row shows what this control now says (Comfort's are on two pages).
+void MirrorRow(HWND control) {
+    const Row* from = nullptr;
+    for (const Row& row : g_rows) {
+        if (control && (row.check == control || row.combo == control)) from = &row;
+    }
+    if (!from || Settings()[from->setting].kind == Kind::Numbers) return;
+    const Value v = ReadRow(*from);
+    for (Row& row : g_rows) {
+        if (&row != from && row.setting == from->setting) ShowValue(row, v);
+    }
+    ShowComfort();
+}
 
 // What the files say. Before the launcher has ever saved in this folder (no
 // tsushimavr_launcher.ini), the defaults, so that every player starts the same.
 void LoadSettings() {
     const bool fresh = g_state.game.empty() || !Exists(g_state.game + kStateFile);
-    for (const Row& row : g_rows) {
+    for (Row& row : g_rows) {
         const Setting& s = Settings()[row.setting];
         const std::wstring path = g_state.game + s.file;
         ShowValue(row, fresh ? Default(s) : FromFile(s, Exists(path), ReadText(path)));
     }
     ShowDebugNote();
+    ShowComfort();
 }
 
 // A view with a scroll bar from `top` to the page's bottom, and the content in it.
@@ -1146,6 +1210,9 @@ void BuildModPage(HWND page) {
             if (s.count == 1) std::swprintf(range, 80, L"%g to %g", s.low[0], s.high[0]);
             else std::swprintf(range, 80, L"%g to %g, %g to %g", s.low[0], s.high[0], s.low[1], s.high[1]);
             row.range = Text(content, range, 566, 0, 180, 20, nullptr, color::kDim);
+        } else if (s.kind == Kind::Choice) {
+            row.label = Text(content, label.c_str(), 40, 0, 360);
+            row.combo = Combo(content, id, 410, 0, 336, {});
         } else {
             row.check = Make(content, L"BUTTON", label.c_str(), BS_AUTOCHECKBOX | BS_NOTIFY | WS_TABSTOP, 40, 0,
                              700, 24, id);
@@ -1186,7 +1253,7 @@ void ShowDebugNote() {
 // A preset's files on, every other debug file off (written at Save or Play).
 void ApplyDebugPreset(size_t index) {
     const DebugPreset& preset = DebugPresets()[index];
-    for (const Row& row : g_rows) {
+    for (Row& row : g_rows) {
         const Setting& s = Settings()[row.setting];
         if (s.tab != Tab::Debug) continue;
         Value v = Default(s);
@@ -1232,6 +1299,78 @@ void BuildDebugPage(HWND page) {
     SetContentHeight(g_debug, S(at + 8));
 }
 
+// --- Comfort page ----------------------------------------------------------------------------
+//
+// Turning and the vignette (docs/COMFORT.md). Players see this page: comfort is accessibility,
+// not a mod setting. Its rows are the Movement tab's own settings (turn_mode.txt, snap_fade.txt,
+// comfort_vignette.txt), shown here too; Save or Play writes them, as on Mod settings.
+HWND g_comfortFade = nullptr;  // the snap's fade: only with snap turn
+size_t g_turnSetting = 0;
+
+// A row of the Comfort page for the setting in `file`, at (x, y).
+Row* ComfortRow(HWND page, const wchar_t* file, const wchar_t* check, int x, int y, int w) {
+    const auto& all = Settings();
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (std::wcscmp(all[i].file, file) != 0) continue;
+        Row row;
+        row.setting = i;
+        row.comfort = true;
+        const int id = kIdSettingBase + static_cast<int>(i) * 4;
+        if (all[i].kind == Kind::Choice) {
+            row.combo = Combo(page, id, x, y, w, {});
+        } else {
+            row.check = Make(page, L"BUTTON", check, BS_AUTOCHECKBOX | BS_NOTIFY | WS_TABSTOP, x, y, w, 24, id);
+        }
+        g_rows.push_back(row);
+        return &g_rows.back();
+    }
+    return nullptr;
+}
+
+void BuildComfortPage(HWND page) {
+    Text(page, L"Comfort", 24, 18, 600, 28, g_title);
+    Text(page,
+         L"Ways to make moving in VR easier on you. They change how the view turns and moves, nothing in a fight. "
+         L"Off is how the mod has always played.",
+         24, 50, 728, 40, nullptr, color::kDim);
+
+    Text(page, L"Turning", 24, 100, 600, 24, g_bold);
+    Text(page,
+         L"Smooth turn is the game's own: the right stick turns you. Snap turn turns you by a fixed step at once, "
+         L"each time you flick the right stick to a side, which many players find easier. Your head always turns "
+         L"you freely, and on the horse the left stick still steers it.",
+         24, 126, 728, 60, nullptr, color::kDim);
+    Text(page, L"Right stick", 24, 197, 180);
+    if (Row* row = ComfortRow(page, L"turn_mode.txt", nullptr, 220, 194, 340)) g_turnSetting = row->setting;
+    if (Row* row = ComfortRow(page, L"snap_fade.txt", L"A quick fade to black at each snap turn", 24, 232, 600)) {
+        g_comfortFade = row->check;
+    }
+
+    Text(page, L"Vignette", 24, 282, 600, 24, g_bold);
+    Text(page,
+         L"Darkens the edges of the view while the sticks move or turn you, and clears again when you stop, so "
+         L"there is less motion at the sides. On the horse it follows the horse's speed. Moving your head never "
+         L"darkens it.",
+         24, 308, 728, 60, nullptr, color::kDim);
+    Text(page, L"Strength", 24, 379, 180);
+    ComfortRow(page, L"comfort_vignette.txt", nullptr, 220, 376, 340);
+
+    Text(page,
+         L"Save or Play writes these. While the game runs, a change is taken within a second.",
+         24, 430, 728, 20, nullptr, color::kDim);
+}
+
+// The fade only means something with snap turn.
+void ShowComfort() {
+    if (!g_comfortFade) return;
+    bool snap = false;
+    for (const Row& row : g_rows) {
+        if (row.comfort && row.setting == g_turnSetting && row.combo) snap = ReadRow(row).choice != 0;
+    }
+    EnableWindow(g_comfortFade, snap);
+    InvalidateRect(g_comfortFade, nullptr, TRUE);
+}
+
 // Reads every row. False, with the problems listed, if a number is not right.
 bool CollectSettings(std::vector<Value>* values, std::wstring* problems) {
     values->assign(Settings().size(), Value{});
@@ -1240,7 +1379,7 @@ bool CollectSettings(std::vector<Value>* values, std::wstring* problems) {
         Value& v = (*values)[row.setting];
         v = Default(s);
         if (s.kind != Kind::Numbers) {
-            v.on = Checked(row.check);
+            v = ReadRow(row);
             continue;
         }
         for (int i = 0; i < s.count; ++i) {
@@ -1839,10 +1978,11 @@ void Play() {
 // Default: every mod setting as it was tested for the release. Graphics are not changed,
 // nor the Debug page's switches (its own "All debug off" preset clears them).
 void ResetSettings() {
-    for (const Row& row : g_rows) {
+    for (Row& row : g_rows) {
         const Setting& s = Settings()[row.setting];
         if (s.tab != Tab::Debug) ShowValue(row, Default(s));
     }
+    ShowComfort();
 }
 
 void Uninstall() {
@@ -2028,7 +2168,7 @@ void BuildWindow(HWND window) {
     g_dev = DevLauncher();
     g_nav.assign(kPageCount, nullptr);
     const struct { Page page; int y; } places[] = {
-        {Page::Play, 92}, {Page::Graphics, 128}, {Page::Mod, 164}, {Page::Debug, 200},
+        {Page::Play, 92}, {Page::Graphics, 128}, {Page::Comfort, 164}, {Page::Mod, 200}, {Page::Debug, 236},
         {Page::System, 396}, {Page::Help, 432},
     };
     for (const auto& place : places) {
@@ -2050,6 +2190,7 @@ void BuildWindow(HWND window) {
     BuildHelpPage(g_pages[kHelpPage]);
     BuildSystemPage(g_pages[kSystemPage]);
     BuildDebugPage(g_pages[kDebugPage]);  // built for players too: Save writes its switches as they are
+    BuildComfortPage(g_pages[kComfortPage]);  // players see it: turning and the vignette
 
     // The bottom bar.
     const int y = kHeight - kBarHeight + 12;
@@ -2076,7 +2217,7 @@ void BuildWindow(HWND window) {
     SetWindowTextW(g_release, release.empty() ? L"alpha, development build" : (L"alpha, " + release).c_str());
     CheckGame();
     // TsushimaVR.exe --page N opens on that page (0 Play, 1 Graphics, 2 Mod settings, 3 Help,
-    // 4 System, 5 Debug), as for pictures of each. Players get Play for 2 and 5 (OpenPage).
+    // 4 System, 5 Debug, 6 Comfort), as for pictures of each. Players get Play for 2 and 5 (OpenPage).
     int first = 0;
     int count = 0;
     if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count)) {
@@ -2123,11 +2264,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 ChoosePreset(static_cast<Preset>(id - kIdCardBase));
                 return 0;
             }
-            if (id >= kIdSettingBase && (code == BN_SETFOCUS || code == EN_SETFOCUS)) {
+            if (id >= kIdSettingBase && (code == BN_SETFOCUS || code == EN_SETFOCUS || code == CBN_SETFOCUS)) {
                 ShowFocused(reinterpret_cast<HWND>(l));
                 return 0;
             }
-            if (id >= kIdSettingBase && code == BN_CLICKED) {
+            if (id >= kIdSettingBase && (code == BN_CLICKED || code == CBN_SELCHANGE)) {
+                MirrorRow(reinterpret_cast<HWND>(l));  // Comfort's rows are on two pages
                 ShowDebugNote();  // a Debug box may now match a preset, or no longer
                 return 0;
             }
