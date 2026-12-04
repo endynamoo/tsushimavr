@@ -21,7 +21,16 @@ namespace tsv::gadgetmesh {
 
 // kKunaiWorn: the kunai on his chest strap (the game's bound pair when it is loaded; else the
 // one kunai, as kKunai).
-enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kShapes };
+//
+// kOccluderBall and kOccluderTube (a ball of radius 1, a closed tube of radius 1 from Z 0 to 1,
+// scaled by a Placed's axes) are never seen: Jin's own arms, hands and body, drawn first with
+// alpha 0 into the meshes' depth, so his body hides a gadget behind it (the owner, bout 115:
+// "it needs to draw itself with the correct Z-depth"; the game's own depth is for the beta).
+// They are always the ones built here: a file's shapes of those ids are skipped.
+enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kOccluderBall, kOccluderTube,
+             kShapes };
+inline constexpr int kFirstOccluder = kOccluderBall;
+inline bool IsOccluder(int shape) { return shape >= kFirstOccluder && shape < kShapes; }
 
 struct Vertex {
     float p[3];   // cm
@@ -308,6 +317,18 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         }
         ranges[kKunaiWorn].count = kunai.count;
     }
+    // The occluders: never seen, only their depth.
+    {
+        const float none[3] = {0.0f, 0.0f, 0.0f};
+        ranges[kOccluderBall].first = static_cast<uint32_t>(out->size());
+        Sphere(1.0f, 0.0f, 12, 8, none, out);
+        ranges[kOccluderBall].count =
+            static_cast<uint32_t>(out->size()) - ranges[kOccluderBall].first;
+        ranges[kOccluderTube].first = static_cast<uint32_t>(out->size());
+        Cylinder(1.0f, 0.0f, 1.0f, 12, none, out);
+        ranges[kOccluderTube].count =
+            static_cast<uint32_t>(out->size()) - ranges[kOccluderTube].first;
+    }
 }
 
 // The game's own models (assets/gadget_models.bin, made by tools/gadget_models.py from the
@@ -425,7 +446,7 @@ inline bool ParseModels(const uint8_t* data, size_t size, Models* out) {
                                              parts > static_cast<uint32_t>(kMostParts)))) {
             return false;
         }
-        const bool known = id < static_cast<uint32_t>(kShapes);
+        const bool known = id < static_cast<uint32_t>(kFirstOccluder);
         std::vector<Vertex> vertices;
         std::vector<Part> list;
         uint32_t total = 0;
@@ -524,7 +545,8 @@ struct Instance {
     float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 };
 
-inline constexpr int kMostShown = 6;
+// Up to 6 gadgets and 14 of his body's occluders.
+inline constexpr int kMostShown = 20;
 struct Shown {
     int count = 0;
     Instance item[kMostShown];
@@ -586,7 +608,7 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
     out->light[3] = 0.45f;
     const float bright = std::fmax(0.2f, std::fmin(1.2f, brightness));
     out->tint[0] = out->tint[1] = out->tint[2] = bright;
-    out->tint[3] = 1.0f;
+    out->tint[3] = IsOccluder(placed.shape) ? 0.0f : 1.0f;  // depth only: the image stays
     out->shape = placed.shape;
     return true;
 }

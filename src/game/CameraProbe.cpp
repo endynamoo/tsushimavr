@@ -842,19 +842,40 @@ void KeepLeftElbow(const float elbow[3]) {
     g_leftElbowTick = GetTickCount64();
 }
 
+// Both arms as last posed (model space): the shoulder, elbow and wrist, and the fingers' way,
+// for the occluders that hide a gadget mesh behind his arm (gadgetmesh::kOccluderTube).
+struct PosedArm {
+    float shoulder[3] = {}, elbow[3] = {}, wrist[3] = {}, fingers[3] = {1.0f, 0.0f, 0.0f};
+    uint64_t tick = 0;
+};
+PosedArm g_posedArm[2];  // under g_leftElbowMutex
+
+void KeepArm(int side, const float shoulder[3], const float elbow[3], const float wrist[3],
+             const float fingers[3]) {
+    std::lock_guard lock(g_leftElbowMutex);
+    PosedArm& a = g_posedArm[side];
+    std::memcpy(a.shoulder, shoulder, sizeof(a.shoulder));
+    std::memcpy(a.elbow, elbow, sizeof(a.elbow));
+    std::memcpy(a.wrist, wrist, sizeof(a.wrist));
+    std::memcpy(a.fingers, fingers, sizeof(a.fingers));
+    a.tick = GetTickCount64();
+}
+
 bool PoseArmSafely(float* joints, uint32_t count, int side,
                    const nativearms::HandTarget& target,
                    const nativearms::ElbowGuide& guide, float wrist[3], float* lift) {
-    float elbow[3];
+    float elbow[3], shoulder[3];
     __try {
         if (!nativearms::PoseArm(joints, count, side, target, guide, lift)) {
             return false;
         }
         const float* hand = joints + nativearms::kArms[side].hand * 16;
         const float* fore = joints + nativearms::kArms[side].forearm * 16;
+        const float* upper = joints + nativearms::kArms[side].upper * 16;
         for (int i = 0; i < 3; ++i) {
             wrist[i] = hand[12 + i];
             elbow[i] = fore[12 + i];
+            shoulder[i] = upper[12 + i];
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -862,6 +883,7 @@ bool PoseArmSafely(float* joints, uint32_t count, int side,
     if (side == 0) {
         KeepLeftElbow(elbow);
     }
+    KeepArm(side, shoulder, elbow, wrist, target.fingers);
     return true;
 }
 
@@ -6662,6 +6684,77 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         lastMeshTick = meshTick;
         const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
         const bool meshes = g_gadgetMeshes.load(std::memory_order_relaxed);
+        // First his own arms, hands and body, never seen: their depth hides what is behind
+        // them (gadgetmesh::kOccluderBall, kOccluderTube; bout 115, "the correct Z-depth").
+        if (meshes) {
+            PosedArm arms[2];
+            {
+                std::lock_guard lock(g_leftElbowMutex);
+                arms[0] = g_posedArm[0];
+                arms[1] = g_posedArm[1];
+            }
+            const auto tube = [&](const float a[3], const float b[3], float r) {
+                gadgetmesh::Placed p;
+                p.shape = gadgetmesh::kOccluderTube;
+                float z[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+                const float len = tg::Length(z);
+                if (!(len > 1.0f) || count >= gadgetmesh::kMostShown) {
+                    return;
+                }
+                float u[3] = {z[0] / len, z[1] / len, z[2] / len};
+                float h[3] = {0.0f, 0.0f, 1.0f};
+                if (std::fabs(u[2]) > 0.9f) {
+                    h[0] = 1.0f;
+                    h[2] = 0.0f;
+                }
+                float x[3], y[3];
+                tg::Cross(h, u, x);
+                const float xl = tg::Length(x);
+                tg::Cross(u, x, y);
+                for (int k = 0; k < 3; ++k) {
+                    p.origin[k] = a[k];
+                    p.z[k] = z[k];
+                    p.x[k] = x[k] / xl * r;
+                    p.y[k] = y[k] / xl * r;
+                }
+                PlacedToWorld(world, &p);
+                shown[count++] = p;
+            };
+            const auto ball = [&](const float c[3], float r) {
+                if (count >= gadgetmesh::kMostShown) {
+                    return;
+                }
+                gadgetmesh::Placed p;
+                p.shape = gadgetmesh::kOccluderBall;
+                for (int k = 0; k < 3; ++k) {
+                    p.origin[k] = c[k];
+                    p.x[k] = p.y[k] = p.z[k] = 0.0f;
+                }
+                p.x[0] = p.y[1] = p.z[2] = r;
+                PlacedToWorld(world, &p);
+                shown[count++] = p;
+            };
+            const uint64_t now = GetTickCount64();
+            for (int side = 0; side < 2; ++side) {
+                const PosedArm& a = arms[side];
+                if (a.tick == 0 || now - a.tick > 200) {
+                    continue;
+                }
+                // A little thinner than his arm, so what lies on it is not covered by it.
+                tube(a.shoulder, a.elbow, 4.5f);
+                tube(a.elbow, a.wrist, 3.3f);
+                ball(a.elbow, 3.3f);
+                if (held[side] == tg::Item::None) {  // a held gadget is in that fist
+                    float palm[3];
+                    for (int k = 0; k < 3; ++k) {
+                        palm[k] = a.wrist[k] + 7.0f * a.fingers[k];
+                    }
+                    ball(palm, 4.0f);
+                }
+            }
+            tube(body.hips, body.chest, 11.0f);
+        }
+        const int occluders = count;
         for (int i = 0; meshes && i < tg::kItems && count < gadgetmesh::kMostShown; ++i) {
             const int shape = MeshShape(tg::kPlaces[i].item);
             if (shape < 0 || !tg::kPlaces[i].built) {
@@ -6711,7 +6804,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         }
         if (count != lastCount || static_cast<int>(held[0]) != lastHeld[0] ||
             static_cast<int>(held[1]) != lastHeld[1]) {
-            Log("gadget meshes: %d shown%s%s%s", count, meshes ? "" : " (no_gadget_meshes.txt)",
+            Log("gadget meshes: %d shown (and %d of his body's occluders)%s%s%s",
+                count - occluders, occluders, meshes ? "" : " (no_gadget_meshes.txt)",
                 held[0] != tg::Item::None ? ", one in the left hand" : "",
                 held[1] != tg::Item::None ? ", one in the right hand" : "");
             lastCount = count;
