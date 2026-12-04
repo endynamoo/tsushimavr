@@ -9783,6 +9783,9 @@ void OnSetPose(SafetyHookContext& ctx) {
         blockhit::LogSparks();
         FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
+        // intro_horde.txt: more Mongols in the big story battles, where the head does not look
+        // (MoreEnemies.cpp).
+        enemies::HordeTick(centre + 12, gaze, onHero);
         {
             // The left stick steers the horse from its own heading, not from the view.
             const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
@@ -12106,6 +12109,19 @@ void ControlThread() {
                 text.assign(std::istreambuf_iterator<char>(file), {});
             }
             enemies::Set(on, enemies::Parse(text.c_str()));
+        }
+        // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
+        // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as
+        // the intro's beach, the Mongol rosters get more members, in waves, out of view, and
+        // the Mongols' hits on the allies do more damage: no ally is added (IntroHorde.h).
+        {
+            std::ifstream file(g_dir + L"intro_horde.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            enemies::SetHorde(on, horde::Parse(text.c_str()));
         }
         // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
         {

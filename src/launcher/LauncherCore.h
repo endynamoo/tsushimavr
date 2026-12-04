@@ -268,6 +268,11 @@ inline const std::vector<Setting>& Settings() {
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world", 0, {}, {}, {}, Rule::None, false, true, "16 8 4\n"},
+        // On by default (the owner's rule of 2026-12-03); not headset-tested yet
+        // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
+        // enemies, no extra allies, the allies there dying, the player outnumbered.
+        // "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>".
+        {Tab::Combat, L"intro_horde.txt", Kind::On, L"Story battles: more enemies, the allies fall", 0, {}, {}, {}, Rule::None, false, true, "16 24 2 60 3 4 6 60 3 1\n"},
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03: every gameplay feature ships on); not
         // headset-tested yet (docs/STANDOFF-STATUS.md).
