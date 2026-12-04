@@ -39,6 +39,13 @@ enum class Kind {
     On,       // the file turns it on
     Off,      // the file (no_...) turns it off
     Numbers,  // the file holds one or two numbers
+    Choice,   // the file holds one of a few lines (Setting::choices); no file is the first
+};
+
+// One choice of a Choice setting: what the player sees, and the file's text (nullptr: no file).
+struct Choice {
+    const wchar_t* label;
+    const char* text;
 };
 
 enum class Rule {
@@ -62,7 +69,35 @@ struct Setting {
     // An On file's text when the launcher makes it: the tested numbers (more_attackers.txt).
     // A file that is already there keeps the player's own.
     const char* content = nullptr;
+    // A Choice setting's choices, the first one with no file.
+    const std::vector<Choice>* choices = nullptr;
 };
+
+// --- Comfort (docs/COMFORT.md, src/xr/Comfort.h) ------------------------------------------
+//
+// Turning and the vignette are accessibility, not mod settings: players see them on the
+// Comfort page, and the Movement tab has them too. Off by default: smooth turn and no
+// vignette are how the mod played before.
+inline const std::vector<Choice>& TurnChoices() {
+    static const std::vector<Choice> all = {
+        {L"Smooth turn (the right stick turns you)", nullptr},
+        {L"Snap turn, 30 degrees a flick", "snap 30\n"},
+        {L"Snap turn, 45 degrees a flick", "snap 45\n"},
+        {L"Snap turn, 60 degrees a flick", "snap 60\n"},
+        {L"Snap turn, 90 degrees a flick", "snap 90\n"},
+    };
+    return all;
+}
+
+inline const std::vector<Choice>& VignetteChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"Low", "low\n"},
+        {L"Medium", "medium\n"},
+        {L"High", "high\n"},
+    };
+    return all;
+}
 
 // --- Debug switches ----------------------------------------------------------------------
 
@@ -282,6 +317,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has his arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
+        // Comfort (also on the Comfort page, which players see): off by default.
+        {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning with the right stick", 0, {}, {}, {}, Rule::None, false, false, nullptr, &TurnChoices()},
+        {Tab::Movement, L"snap_fade.txt", Kind::On, L"A quick fade to black at each snap turn", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Comfort vignette: darker edges while the sticks move or turn you", 0, {}, {}, {}, Rule::None, false, false, nullptr, &VignetteChoices()},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
@@ -303,11 +342,31 @@ inline const std::vector<Setting>& Settings() {
     return all;
 }
 
-// What a setting is set to. For On and Off, `on` is what the player sees ticked.
+// What a setting is set to. For On and Off, `on` is what the player sees ticked. For a
+// Choice, `choice` is its index, or -1 when the file holds something else (`own`, kept as it
+// is: a player's "snap 40").
 struct Value {
     bool on = false;
     float numbers[2] = {};
+    int choice = 0;
+    std::string own;
 };
+
+// A file's text as a Choice compares it: lower case, one space between words, none at the ends.
+inline std::string ChoiceKey(const std::string& text) {
+    std::string key;
+    bool space = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            space = !key.empty();
+            continue;
+        }
+        if (space) key += ' ';
+        space = false;
+        key += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    }
+    return key;
+}
 
 // The launcher's default: the settings that were tested for the release, so that every
 // player starts the same. An Off file is for something that is on without it; a `tested`
@@ -328,6 +387,17 @@ inline Value FromFile(const Setting& s, bool exists, const std::string& text) {
         v.on = exists;
     } else if (s.kind == Kind::Off) {
         v.on = !exists;
+    } else if (s.kind == Kind::Choice) {
+        if (exists && s.choices) {
+            v.choice = -1;
+            v.own = text;
+            for (size_t i = 1; i < s.choices->size(); ++i) {
+                if (ChoiceKey((*s.choices)[i].text) == ChoiceKey(text)) {
+                    v.choice = static_cast<int>(i);
+                    v.own.clear();
+                }
+            }
+        }
     } else if (exists) {
         std::istringstream in(text);
         for (int i = 0; i < s.count; ++i) {
@@ -349,6 +419,9 @@ inline bool FileWanted(const Setting& s, const Value& v) {
     if (s.kind == Kind::Off) {
         return !v.on;
     }
+    if (s.kind == Kind::Choice) {
+        return v.choice != 0;  // the first is no file; -1 keeps the player's own
+    }
     for (int i = 0; i < s.count; ++i) {
         if (v.numbers[i] != s.def[i]) {
             return true;
@@ -358,6 +431,12 @@ inline bool FileWanted(const Setting& s, const Value& v) {
 }
 
 inline std::string FileText(const Setting& s, const Value& v) {
+    if (s.kind == Kind::Choice) {
+        if (v.choice < 0) return v.own;
+        if (!s.choices || v.choice >= static_cast<int>(s.choices->size())) return {};
+        const char* text = (*s.choices)[static_cast<size_t>(v.choice)].text;
+        return text ? text : std::string();
+    }
     if (s.kind != Kind::Numbers) {
         return s.kind == Kind::On && s.content ? s.content : std::string();
     }
@@ -656,8 +735,8 @@ inline const wchar_t* TabHint(Tab tab) {
 }
 
 // The side bar's pages. The numbers are TsushimaVR.exe --page N's, and stay as they were
-// (System and Debug came after). Players (no launcher_dev.txt) never see Mod settings or Debug.
-enum class Page { Play, Graphics, Mod, Help, System, Debug, Count };
+// (System, Debug and Comfort came after). Players (no launcher_dev.txt) never see Mod settings or Debug.
+enum class Page { Play, Graphics, Mod, Help, System, Debug, Comfort, Count };
 
 inline const wchar_t* PageName(Page page) {
     switch (page) {
@@ -667,6 +746,7 @@ inline const wchar_t* PageName(Page page) {
         case Page::Help: return L"Help and logs";
         case Page::System: return L"System";
         case Page::Debug: return L"Debug";
+        case Page::Comfort: return L"Comfort";
         default: return L"";
     }
 }

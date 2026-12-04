@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "xr/Comfort.h"
 #include "xr/FloatingUi.h"
 #include "xr/HorseBack.h"
 #include "xr/HudLayer.h"
@@ -51,6 +52,7 @@
 #include "render/Highlight.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
+#include "render/Vignette.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
 #include "platform/PatternScan.h"
@@ -157,6 +159,11 @@ std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
 std::atomic<uint64_t> g_moveTick{0};  // GetTickCount64 of the last left-stick push
 std::atomic<float> g_moveAngle{0.0f};  // of that push, radians
 std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick turn
+// Snap turn (turn_mode.txt, xr/Comfort.h): the turns the camera hook has not taken yet
+// (radians, the game's heading), when the last one was asked for, and when it was.
+std::atomic<float> g_snapPending{0.0f};
+std::atomic<uint64_t> g_snapPendingTick{0};
+std::atomic<uint64_t> g_snapTick{0};  // GetTickCount64 of the last snap
 std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
 std::atomic<float> g_needTanV{0.0f};
@@ -1650,6 +1657,167 @@ void SteerByReins(input::GamepadState* pad) {
     }
 }
 
+// --- Comfort (docs/COMFORT.md, xr/Comfort.h) -----------------------------------------------
+//
+// turn_mode.txt: smooth turn (no file, as before) or snap turn; snap_fade.txt (or "fade" in
+// turn_mode.txt): a quick fade at each snap; comfort_vignette.txt: the vignette's strength.
+// Read once a second on the XR thread; everything here is XR thread only.
+comfort::TurnMode g_turnMode;
+comfort::Strength g_vignetteStrength = comfort::Strength::Off;
+comfort::VignetteAmount g_vignetteAmount;
+
+std::string ReadSmallFile(const std::wstring& path, bool* exists) {
+    *exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    char text[256] = {};
+    if (*exists) {
+        std::ifstream file(path, std::ios::binary);
+        file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
+    }
+    return text;
+}
+
+void ReadComfort() {
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 1000) {
+        return;
+    }
+    const bool first = read == 0;
+    read = now;
+    bool exists = false;
+    const std::string turnText = ReadSmallFile(g_exeDir + L"turn_mode.txt", &exists);
+    comfort::TurnMode mode = comfort::ParseTurnMode(exists, turnText);
+    bool fadeFile = false;
+    ReadSmallFile(g_exeDir + L"snap_fade.txt", &fadeFile);
+    mode.fade = mode.fade || fadeFile;
+    if (first || !comfort::Same(mode, g_turnMode)) {
+        if (!mode.known) {
+            Log("comfort: turn_mode.txt says neither \"smooth\" nor \"snap <degrees>\": smooth "
+                "turn");
+        } else if (mode.snap) {
+            Log("comfort: SNAP turn, %.0f degrees a flick of the right stick (0.25 s apart)%s",
+                mode.degrees, mode.fade ? ", with a quick fade" : "");
+        } else {
+            Log("comfort: smooth turn (the right stick turns the game's camera)");
+        }
+    }
+    g_turnMode = mode;
+    const std::string vignetteText = ReadSmallFile(g_exeDir + L"comfort_vignette.txt", &exists);
+    const comfort::Strength strength = comfort::ParseVignette(exists, vignetteText);
+    if (first || strength != g_vignetteStrength) {
+        Log("comfort: vignette %s%s", comfort::StrengthName(strength),
+            strength == comfort::Strength::Off
+                ? ""
+                : " (the view's edges darken while the sticks move or turn Jin)");
+    }
+    g_vignetteStrength = strength;
+}
+
+// Whether the image in the headset is gameplay from the head (not a menu, map or cutscene).
+bool ShowingGameplay() {
+    return g_frames[1].slot >= 0 && g_frames[1].view.vr;
+}
+
+// Whether the vignette's pipeline is needed: the vignette is on, or the snap's fade.
+bool VignetteWanted() {
+    return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade);
+}
+
+// Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
+// takes it, TakeSnapTurn), and the game never sees the stick's X, so its camera does not turn.
+// Only in gameplay: in menus, the map and cutscenes the stick goes to the game as it is.
+// Returns whether the stick's X is the snap's (not to be sent).
+bool SnapTurnStick(float x, float y, bool gameplay, uint64_t now) {
+    static comfort::SnapTurn snap;
+    static bool wasActive = false;
+    const bool active = g_turnMode.snap && gameplay;
+    if (active && !wasActive) {
+        snap.Reset();  // a stick still held from a menu must come back first
+    }
+    wasActive = active;
+    if (!active) {
+        return false;
+    }
+    const int direction = snap.Update(x, y, now);
+    if (direction != 0) {
+        g_snapPending.fetch_add(comfort::SnapRadians(direction, g_turnMode.degrees),
+                                std::memory_order_relaxed);
+        g_snapPendingTick.store(now, std::memory_order_relaxed);
+        g_snapTick.store(now, std::memory_order_relaxed);
+        PulseHand(1, 0.25f, 15000000);  // a light tick, felt with the turn
+        static uint64_t lastLog = 0;
+        if (now - lastLog >= 1000) {
+            lastLog = now;
+            Log("comfort: snap %s %.0f degrees", direction > 0 ? "right" : "left",
+                g_turnMode.degrees);
+        }
+    }
+    return true;
+}
+
+// The vignette's amount from the sticks (never the head), once a poll.
+void UpdateVignette(float leftLength, float rightX, bool gameplay, uint64_t now) {
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    if (!gameplay || g_vignetteStrength == comfort::Strength::Off) {
+        g_vignetteAmount.Reset();
+        return;
+    }
+    comfort::Motion motion;
+    motion.move = comfort::StickMotion(leftLength);
+    const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+    if (rideTick != 0 && now - rideTick <= 200) {
+        motion.move = std::fmax(motion.move,
+                                comfort::RideMotion(g_rideSpeed.load(std::memory_order_relaxed)));
+    }
+    if (g_turnMode.snap) {
+        const uint64_t snapped = g_snapTick.load(std::memory_order_relaxed);
+        motion.turn = snapped != 0 && static_cast<float>(now - snapped) < comfort::kSnapTurnMs
+                          ? 1.0f
+                          : 0.0f;
+    } else {
+        motion.turn = comfort::TurnMotion(rightX);
+    }
+    g_vignetteAmount.Update(motion, dt);
+}
+
+// What the vignette pass draws this frame.
+comfort::Shape VignetteShape() {
+    float fade = 0.0f;
+    if (g_turnMode.snap && g_turnMode.fade) {
+        const uint64_t snapped = g_snapTick.load(std::memory_order_relaxed);
+        if (snapped != 0) {
+            fade = comfort::SnapFade(static_cast<float>(GetTickCount64() - snapped));
+        }
+    }
+    return comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
+}
+
+// The frustum an eye's image is shown with, as the projection layer is given it (the frame
+// loop): its own eye's in stereo, and in mono the union of both eyes' for the one image.
+vignette::Frustum ShownFrustum(const XrView* views, uint32_t eye, bool stereo) {
+    XrFovf fov = views[eye].fov;
+    if (!stereo) {
+        fov.angleLeft = std::min(views[0].fov.angleLeft, views[1].fov.angleLeft);
+        fov.angleRight = std::max(views[0].fov.angleRight, views[1].fov.angleRight);
+        fov.angleDown = std::min(views[0].fov.angleDown, views[1].fov.angleDown);
+        fov.angleUp = std::max(views[0].fov.angleUp, views[1].fov.angleUp);
+    }
+    vignette::Frustum frustum;
+    frustum.left = std::tan(fov.angleLeft);
+    frustum.right = std::tan(fov.angleRight);
+    frustum.up = std::tan(fov.angleUp);
+    frustum.down = std::tan(fov.angleDown);
+    return frustum;
+}
+
 void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
@@ -1712,11 +1880,15 @@ void PollActions(XrTime time) {
         Log("input: move stick=(%.2f,%.2f) angle=%.1f deg (counter-clockwise from forward)",
             left.x, left.y, std::atan2(-left.x, left.y) * 57.2957795f);
     }
-    if (std::fabs(right.x) > 0.15f) {
-        g_turnTick.store(GetTickCount64(), std::memory_order_relaxed);
-    }
+    ReadComfort();
+    const bool gameplay = ShowingGameplay();
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;
+    if (SnapTurnStick(right.x, right.y, gameplay, stickNow)) {
+        pad.rightStickX = 0.0f;  // snap turn: the view turns by itself, not the game's camera
+    } else if (std::fabs(right.x) > 0.15f) {
+        g_turnTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     // Right stick click: tap for R3, hold to recenter, or hold and push the left
     // stick for the D-pad (see StickShift.h).
     static StickShift stickShift;
@@ -1740,6 +1912,9 @@ void PollActions(XrTime time) {
         pad.leftStickX = 0.0f;
         pad.leftStickY = 0.0f;
     }
+    // The comfort vignette follows the sticks that move and turn Jin (comfort_vignette.txt).
+    UpdateVignette(shift.blockMove ? 0.0f : std::hypot(left.x, left.y), right.x, gameplay,
+                   stickNow);
     SteerByReins(&pad);  // reins.txt: held, the hands give the stick, steered as the player's
     // Pulling back on the horse (see HorseBack.h). After the D-pad, which comes first.
     {
@@ -2350,6 +2525,8 @@ bool TrainingMode() {
 //   (crash::PipelineAllowed: safe mode,
 //   no_highlight_pipeline.txt, no_sparks_pipeline.txt, no_gadget_meshes_pipeline.txt,
 //   no_hud_pipeline.txt);
+// - the comfort vignette after them, only when comfort_vignette.txt or the snap's fade asks for
+//   it (no_vignette_pipeline.txt);
 // - the debug blit when debug_overlay.txt is first there, and the panel when it is first
 //   drawn (it is not, now);
 // - the window's copies of the sparks and the meshes (window_sparks.txt, for recordings)
@@ -2367,6 +2544,7 @@ struct PipelineMaker {
     bool blitTried = false;
     bool debugTried = false;
     int nextOverlay = 0;  // into kOverlays; its size when all were tried
+    bool vignetteTried = false;  // made after them, and only once a comfort file asks for it
     uint64_t gameShownAt = 0;
     uint64_t lastMadeAt = 0;
     const char* named = nullptr;  // in the progress file until namedUntil
@@ -2437,6 +2615,20 @@ bool CreateHudLayer();  // the HUD in VR, below
 // is on (no_floating_ui.txt turns it off) or hud.txt is there.
 bool MakeHud() { return CreateHudLayer(); }
 
+// The comfort vignette (comfort_vignette.txt, and the snap's fade; render/Vignette.h). Not in
+// kOverlays: it is made after them, and only when comfort asks for it, so that a player who
+// does not use it never has its shaders compiled.
+bool MakeVignette() {
+    vignette::Error error;
+    if (vignette::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("vignette: ready");
+        return true;
+    }
+    Log("vignette: NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 // The overlays in the order they are made, with the names that crash::PipelineAllowed and
 // the progress file use (core/LaunchProgress.h, kOverlayPipelines).
 struct Overlay {
@@ -2480,6 +2672,16 @@ void MakePipelines() {
         g_maker.gameShownAt = now;
     }
     if (g_maker.nextOverlay >= kOverlayCount) {
+        // The comfort vignette, after all of the others, 3 s after the last one (or at once
+        // when a comfort file asks for it later); no_vignette_pipeline.txt leaves it out.
+        if (!g_maker.vignetteTried && VignetteWanted() && !g_maker.named &&
+            now - g_maker.lastMadeAt >= kOverlaysApartMs) {
+            g_maker.vignetteTried = true;
+            if (crash::PipelineAllowed("vignette")) {
+                MakeNamed("vignette", MakeVignette);
+            }
+            return;
+        }
         // The window's copies (window_sparks.txt) wait for all of the headset's, and for the
         // last one's 2 s in the progress file, so that two are never made at once.
         if (!g_maker.named) {
@@ -3679,6 +3881,12 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  capture::SlotTexture(g_frames[stereo ? eye : 1].slot));
                 sparks::Draw(g_list, shown.sparks);
+                // The comfort vignette, over the world and before the HUD's quads, round
+                // about where this image is looked at from (comfort_vignette.txt).
+                if (vignette::Ready()) {
+                    vignette::Draw(g_list, ShownFrustum(views, stereo ? eye : 1u, stereo),
+                                   VignetteShape());
+                }
             }
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
@@ -4657,9 +4865,21 @@ bool PlayerDodged() {
     return tick != 0 && GetTickCount64() - tick <= 1500;
 }
 
-bool PlayerTurning() {
+bool SmoothTurning() {
     const uint64_t tick = g_turnTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 250;
+}
+
+bool PlayerTurning() {
+    const uint64_t snapped = g_snapTick.load(std::memory_order_relaxed);
+    return SmoothTurning() || (snapped != 0 && GetTickCount64() - snapped <= 250);
+}
+
+float TakeSnapTurn() {
+    const float turn = g_snapPending.exchange(0.0f, std::memory_order_relaxed);
+    const uint64_t tick = g_snapPendingTick.load(std::memory_order_relaxed);
+    // A snap the camera hook did not take soon (a menu opened at once) is dropped.
+    return tick != 0 && GetTickCount64() - tick <= 500 ? turn : 0.0f;
 }
 
 float HalfIpdMetres() {

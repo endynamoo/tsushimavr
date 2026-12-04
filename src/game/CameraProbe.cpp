@@ -8889,7 +8889,12 @@ void OnSetPose(SafetyHookContext& ctx) {
                     recenter.yaw * 57.2957795f, front * 57.2957795f,
                     heading * 57.2957795f);
             }
-            facing = viewHeading.Update(heading, xr::PlayerTurning(), front);
+            // Smooth turn: the view follows the game camera's turn. Snap turn: the view turns
+            // by the step at once, and the game camera is not turned (turn_mode.txt).
+            facing = viewHeading.Update(heading, xr::SmoothTurning(), front);
+            if (const float snap = xr::TakeSnapTurn(); snap != 0.0f) {
+                facing = viewHeading.Turn(snap);
+            }
             // Jin was moved toward the player, and the camera hangs on him. The room's
             // centre moves as far, so the view stays where it is.
             static double roomTotal[2] = {};
