@@ -51,6 +51,8 @@ bool LeftStickTouched();
 // controller has no such sensor (or nothing fresh was read), else 0 or 1; and how far the
 // left stick is pushed, 0 to 1. Returns false when the reading is old (all -1 then).
 bool LeftThumbSensors(int* rest, int* stickTouch, float* stick);
+// The left stick's push up, -1 to 1 (0 when the reading is old): the standoff's kick.
+float LeftStickUp();
 // True for 6 s after the player presses D-pad right, the game's way to put a weapon away.
 bool StowAsked();
 // GetTickCount64 when START or Y was last pressed, or 0.

@@ -9,9 +9,11 @@
 // with the thumb resting on the thumb rest for a beat, facing enemies, starts the game's
 // standoff (the left stick click never does); its cameras stay in Jin's eyes; the controllers
 // buzz on its steps and on the enemy's attack. While the game's CStandoffHelper says a
-// standoff waits, the right hand held still on the sheathed hilt (or a still drawn blade)
-// holds Y for the player, and a real fast draw-cut lets Y go: the game's own standoff strike,
-// judged by the game. The strike then has Jin's body, as the game's finishers do. After it,
+// standoff waits, Y is held for the player and the hilt stays seated. The kick (L3, or a firm
+// push up on the left stick, StandoffKick.h) pushes the hilt up: right after the enemy's
+// attack begins it slows the game's time, and a real fast draw-cut lets Y go (the game's own
+// standoff strike); too early or on a feint, Y goes up at once and the game judges it. The
+// strike then has Jin's body, as the game's finishers do. After it,
 // the chain: each real swing of the right hand taps Y for the game's next chained kill, which
 // has his body the same way.
 //
@@ -33,6 +35,9 @@ struct Hands {
     bool held = false;       // drawn, in the right hand
     float pull = 0.0f;       // cm the hand has pulled the hilt away (NativeDraw out.pull)
     float handSpeed = 0.0f;  // the right wrist, cm/s; large when it is not tracked
+    bool scabbard = false;   // the left grip holds the scabbard (the kick: StandoffKick.h)
+    bool click = false;      // the left stick click (L3) is down
+    float stickUp = 0.0f;    // the left stick's push up, -1 to 1
 };
 
 // The pose job, each image: reads the helper's phase (image base `base`), holds or lets go of
@@ -52,6 +57,14 @@ bool StrikeHasBody();
 // (L3) is down, which never starts one. Returns true on the image D-pad up goes out:
 // NativeDraw then shows the thumb pushing the hilt up (the koiguchi), and no draw starts.
 bool ThumbRest(bool scabbard, bool stored, bool click);
+
+// The pose job, each image before the draw by hand: a kick (StandoffKick.h) went out on the
+// last image, so NativeDraw shows the thumb pushing the hilt up (the koiguchi). Once a kick.
+bool TakeKickPush();
+
+// The pad's thread, as L3 goes down: L3 is the standoff's kick now (a standoff's wait, the
+// scabbard held, no kick yet), not the test marker (miss_mark.txt).
+bool KickTakesL3();
 
 // The camera's thread (KindOf): while the game starts or runs a standoff, its own cameras are
 // the player's, so the view stays in Jin's eyes ("screen" in standoffs.txt: not).

@@ -130,23 +130,38 @@ Settings CurrentSettings() {
     return g_settings;
 }
 
-// Picks a slot that the game does not use (exactly 1, with no callback). Under g_slotMutex.
-bool PickSlot() {
-    if (g_slot >= 0) return true;
-    if (g_slotRefused) return false;
+// The standoff's slow motion (clockslot::WantStandoff): a slot of its own, never the skip's.
+std::atomic<float> g_standoffWant{1.0f};
+int g_standoffSlot = -1;
+float g_standoffApplied = 1.0f;
+bool g_standoffRefused = false;
+constexpr int kStandoffSlots[] = {3, 1, 5};  // the skip looks at 5 first
+
+// Picks a slot that the game does not use (exactly 1, with no callback) and that is not
+// `other` (the other user's slot). Under g_slotMutex. `who`: "skip" or "standoff".
+bool PickFree(const int* candidates, int n, int other, int* slot, bool* refused, const char* who) {
+    if (*slot >= 0) return true;
+    if (*refused) return false;
     const float* scales = SlotScales();
     void* const* calls = SlotCalls();
-    for (const int slot : kCandidateSlots) {
-        if (slot < kSlotCount && scales[slot] == 1.0f && calls[slot] == nullptr) {
-            g_slot = slot;
-            Log("skip: using the game's clock slot %d (scale %.2f now)", slot, ClockScale());
+    for (int i = 0; i < n; ++i) {
+        const int s = candidates[i];
+        if (s != other && s < kSlotCount && scales[s] == 1.0f && calls[s] == nullptr) {
+            *slot = s;
+            Log("%s: using the game's clock slot %d (scale %.2f now)", who, s, ClockScale());
             return true;
         }
     }
-    g_slotRefused = true;
-    Log("skip: NOT available: no free clock slot (slots 5, 3, 1 = %.2f, %.2f, %.2f)", scales[5],
-        scales[3], scales[1]);
+    *refused = true;
+    Log("%s: NOT available: no free clock slot (slots 5, 3, 1 = %.2f, %.2f, %.2f; %d is the "
+        "other's)",
+        who, scales[5], scales[3], scales[1], other);
     return false;
+}
+
+bool PickSlot() {
+    return PickFree(kCandidateSlots, static_cast<int>(std::size(kCandidateSlots)), g_standoffSlot,
+                    &g_slot, &g_slotRefused, "skip");
 }
 
 // Puts `scale` in the slot through the game's own function (it recomputes the clock's
@@ -163,6 +178,23 @@ void PutScale(float scale, const char* who) {
             g_slot, before, scale, who, ClockScale());
     }
     g_applied = scale;
+}
+
+// The same for the standoff's slot. Under g_slotMutex.
+void PutStandoff(float scale, const char* who) {
+    if (!CheckCode()) return;
+    if (!PickFree(kStandoffSlots, static_cast<int>(std::size(kStandoffSlots)), g_slot,
+                  &g_standoffSlot, &g_standoffRefused, "standoff")) {
+        return;
+    }
+    float* scales = SlotScales();
+    const float before = scales[g_standoffSlot];
+    if (before == scale && g_standoffApplied == scale) return;
+    const auto set = reinterpret_cast<SetTimeScaleSlotFn>(Base() + kSetTimeScaleSlot);
+    set(reinterpret_cast<void*>(Base() + kClock), g_standoffSlot, scale);
+    Log("standoff: the game's clock slot %d %.2f -> %.2f (%s); the game's time scale now %.2f",
+        g_standoffSlot, before, scale, who, ClockScale());
+    g_standoffApplied = scale;
 }
 
 // --- The game's sound while skipping (cutscene_skip.txt "mute 0" keeps it) -----------------------
@@ -304,6 +336,12 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     std::lock_guard lock(g_slotMutex);
     if (want != g_applied || (g_slot >= 0 && want != 1.0f && SlotScales()[g_slot] != want)) {
         PutScale(want, "the game's thread");
+    }
+    // The standoff's slow motion (Standoff.cpp), also put back if the game reset it.
+    const float standoff = g_standoffWant.load(std::memory_order_relaxed);
+    if (standoff != g_standoffApplied ||
+        (g_standoffSlot >= 0 && standoff != 1.0f && SlotScales()[g_standoffSlot] != standoff)) {
+        PutStandoff(standoff, "the game's thread");
     }
 }
 
@@ -457,3 +495,21 @@ void ReadSettings(const std::wstring& dir) {
 }
 
 }  // namespace tsv::cutsceneskip
+
+namespace tsv::clockslot {
+
+void WantStandoff(float scale) {
+    using namespace cutsceneskip;
+    g_standoffWant.store(scale, std::memory_order_relaxed);
+    // If the game's thread has not looked for a second (a loading screen), the end of the slow
+    // motion is put back from here.
+    if (scale == 1.0f &&
+        GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
+        std::lock_guard lock(g_slotMutex);
+        if (g_standoffApplied != 1.0f) {
+            PutStandoff(1.0f, "the pose job, the game's thread was quiet");
+        }
+    }
+}
+
+}  // namespace tsv::clockslot

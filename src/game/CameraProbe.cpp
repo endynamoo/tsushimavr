@@ -2037,11 +2037,14 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // game draws for its strike (Standoff.h). From the last image's step. The left thumb
     // resting on the thumb rest for a beat with the scabbard held, facing enemies who allow it,
     // starts the game's standoff (ThumbRest); the left stick click (L3) never does, and stays
-    // the draw's thumb push as before. When the start goes out, the thumb is shown pushing the
-    // hilt up (NativeDraw's koiguchi), with no draw behind it.
+    // the draw's thumb push as before. The start does NOT push the hilt up (the owner,
+    // 2026-12-04: "The blade should NOT kick up automatically"): in the standoff's wait the
+    // kick does (L3 or the left stick pushed up, StandoffKick.h), shown as the thumb's push
+    // (NativeDraw's koiguchi) with no draw behind it.
+    const bool click = in.thumb;
     const bool standoffStart = standoff::ThumbRest(
-        last.hold[0], last.state == State::Stored || last.state == State::Sheathed, in.thumb);
-    in.thumb = in.thumb || standoffStart;
+        last.hold[0], last.state == State::Stored || last.state == State::Sheathed, click);
+    in.thumb = in.thumb || standoff::TakeKickPush();
     in.standoff = standoff::FreezeDraw() || standoffStart;
     nativedraw::SwordDraw::Output out = sword.Update(in);
     {
@@ -2056,6 +2059,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         const float* v = speed.velocity();
         // An untracked hand is never still, so it can never be taken as ready.
         hands.handSpeed = valid[1] ? std::hypot(v[0], v[1], v[2]) : 1.0e9f;
+        hands.scabbard = out.hold[0];
+        hands.click = click;
+        hands.stickUp = xr::LeftStickUp();
         standoff::Drive(g_mainImageBase, hands);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {

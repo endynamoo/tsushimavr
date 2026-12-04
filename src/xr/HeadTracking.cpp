@@ -166,6 +166,7 @@ std::atomic<uint64_t> g_stickTouchTick{0};
 std::atomic<int> g_leftRestSensor{-1};
 std::atomic<int> g_leftStickSensor{-1};
 std::atomic<float> g_leftStickAmount{0.0f};
+std::atomic<float> g_leftStickUp{0.0f};  // its push up, -1 to 1 (the standoff's kick)
 std::atomic<uint64_t> g_thumbSensorTick{0};
 std::atomic<uint64_t> g_stowTick{0};
 std::atomic<uint64_t> g_startPress{0};
@@ -2087,6 +2088,7 @@ void PollActions(XrTime time) {
     pad.leftStickY = left.y;
     roommove::SetStick(std::sqrt(left.x * left.x + left.y * left.y));
     g_leftStickAmount.store(std::sqrt(left.x * left.x + left.y * left.y), std::memory_order_relaxed);
+    g_leftStickUp.store(left.y, std::memory_order_relaxed);
     // The stick goes through unrotated. The game moves Jin relative to the main
     // view, which already faces where the player looks (measured 2026-11-29: with
     // a gaze correction here, travel was off by exactly that correction).
@@ -5212,6 +5214,11 @@ bool LeftThumbSensors(int* rest, int* stickTouch, float* stick) {
     *stickTouch = fresh ? g_leftStickSensor.load(std::memory_order_relaxed) : -1;
     *stick = fresh ? g_leftStickAmount.load(std::memory_order_relaxed) : 0.0f;
     return fresh;
+}
+
+float LeftStickUp() {
+    const uint64_t tick = g_thumbSensorTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200 ? g_leftStickUp.load(std::memory_order_relaxed) : 0.0f;
 }
 
 bool StowAsked() {
