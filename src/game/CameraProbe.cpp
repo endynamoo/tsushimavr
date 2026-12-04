@@ -88,6 +88,7 @@
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
+#include "game/ReinAttachProbe.h"
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
@@ -3339,6 +3340,493 @@ void ReinBisect(uintptr_t joints, uint32_t count, bool horse) {
         }
     }
 }
+// The rein attach probe (rein_attach_probe.txt, ReinAttachProbe.h): what holds the rein's hand
+// end in his palm, and what the game changes when he gets off (the reins then rest on the neck).
+// Every second, while riding or on foot by his last horse, it logs: the things Jin and the horse
+// carry (each one's joint, parent and distance to his posed hands), the skeleton jobs near the
+// horse that are neither the horse's nor his (and their joints nearest his posed hands), and,
+// at each mount and dismount, the fields of the horse (and the blocks it points to) and of Jin
+// that keep one value riding and another on foot. A "try" in the file writes one candidate, 4 s
+// on and 4 s off.
+std::atomic<bool> g_reinAttach{false};
+std::mutex g_reinAttachMutex;
+reinattach::Plan g_reinAttachPlan;  // under g_reinAttachMutex, as the rest
+uint64_t g_reinAttachStart = 0;
+float g_attachHands[2][3] = {};  // his posed hands (joints 513 and 561), world cm
+float g_attachHorse[3] = {};     // the horse's root, world cm
+uint64_t g_attachTick = 0;       // 0: none yet
+struct AttachJob {
+    uintptr_t job = 0;
+    uint32_t count = 0;
+    float apart = 0.0f;  // its root from the horse's root, cm
+    int nearest[2] = {-1, -1};
+    float nearestCm[2] = {0.0f, 0.0f};
+    uint64_t tick = 0;
+};
+AttachJob g_attachJobs[16];
+// A Field try's write, to put back.
+uintptr_t g_attachWritten = 0;
+uint8_t g_attachOriginal[4] = {};
+uint8_t g_attachValue[4] = {};
+size_t g_attachSize = 0;
+
+bool WriteBytesSafe(uintptr_t address, const void* bytes, size_t size) {
+    __try {
+        std::memcpy(reinterpret_cast<void*>(address), bytes, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool InMainImage(uintptr_t v) {
+    return g_mainImageBase && v >= g_mainImageBase && v < g_mainImageBase + 0x4000000;
+}
+
+bool HeapLike(uint64_t v) {
+    return v >= 0x10000 && v < 0x7FFFFFFFFFFFull && (v & 7) == 0 && !InMainImage(v);
+}
+
+// The validated pawns: his last horse and Jin.
+uintptr_t AttachHorse() {
+    const uintptr_t horse = g_lastHorse.load(std::memory_order_relaxed);
+    uintptr_t vtable = 0;
+    return horse && ReadPointer(horse, &vtable) && vtable == g_mainImageBase + kHorseVtable
+               ? horse
+               : 0;
+}
+uintptr_t AttachJin() {
+    const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
+    uintptr_t vtable = 0;
+    return pawn && ReadPointer(pawn, &vtable) && vtable == g_mainImageBase + kHeroVtable ? pawn
+                                                                                          : 0;
+}
+
+// The `index`th thing a pawn carries (its +0x9C8 holder, as LogCarried), with a vtable in the
+// game's image; 0 if none.
+uintptr_t AttachThing(uintptr_t pawn, int index, int32_t* count = nullptr) {
+    constexpr uintptr_t kHolder = 0x9C8, kItems = 0x40, kItemCount = 0x48;
+    uintptr_t holder = 0, items = 0, item = 0, vtable = 0;
+    int32_t n = 0;
+    if (!pawn || !ReadPointer(pawn + kHolder, &holder) || !HeapLike(holder) ||
+        !ReadPointer(holder + kItems, &items) || !HeapLike(items) ||
+        !ReadBytes(holder + kItemCount, &n, 4) || n <= 0 || n > 64) {
+        return 0;
+    }
+    if (count) {
+        *count = n;
+    }
+    if (index < 0 || index >= n || !ReadPointer(items + index * sizeof(uintptr_t), &item) ||
+        !HeapLike(item) || !ReadPointer(item, &vtable) || !InMainImage(vtable)) {
+        return 0;
+    }
+    return item;
+}
+
+// Where a Field plan writes, or 0.
+uintptr_t AttachAddress(const reinattach::Plan& plan) {
+    uintptr_t at = 0;
+    switch (plan.base) {
+        case reinattach::Base::Horse: at = AttachHorse(); break;
+        case reinattach::Base::Jin: at = AttachJin(); break;
+        case reinattach::Base::JinThing: at = AttachThing(AttachJin(), plan.thing); break;
+        case reinattach::Base::HorseThing: at = AttachThing(AttachHorse(), plan.thing); break;
+    }
+    for (int i = 0; at && i + 1 < plan.steps; ++i) {
+        uintptr_t next = 0;
+        at = ReadPointer(at + plan.path[i], &next) && HeapLike(next) ? next : 0;
+    }
+    return at && plan.steps > 0 ? at + plan.path[plan.steps - 1] : 0;
+}
+
+// Puts back what a Field try wrote, if it is still what was written. Under the mutex.
+void AttachPutBack(const char* why) {
+    if (!g_attachWritten) {
+        return;
+    }
+    uint8_t now[4] = {};
+    const bool same = ReadBytes(g_attachWritten, now, g_attachSize) &&
+                      std::memcmp(now, g_attachValue, g_attachSize) == 0;
+    const bool back = same && WriteBytesSafe(g_attachWritten, g_attachOriginal, g_attachSize);
+    uint32_t original = 0;
+    std::memcpy(&original, g_attachOriginal, g_attachSize);
+    Log("rein attach probe: OFF (%s): %llX back to 0x%X%s", why,
+        static_cast<unsigned long long>(g_attachWritten), original,
+        back ? "" : same ? " (NOT WRITTEN)" : " (the game changed it: left alone)");
+    g_attachWritten = 0;
+}
+
+void PollReinAttachProbe() {
+    std::string text;
+    bool on = false;
+    {
+        std::ifstream file(g_dir + L"rein_attach_probe.txt");
+        if (file) {
+            on = true;
+            text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+    }
+    std::lock_guard lock(g_reinAttachMutex);
+    static std::string lastText;
+    static bool wasOn = false;
+    if (on == wasOn && text == lastText) {
+        return;
+    }
+    wasOn = on;
+    lastText = text;
+    AttachPutBack("the file changed");
+    reinattach::Plan plan;
+    const bool understood = reinattach::Parse(text, &plan);
+    g_reinAttachPlan = plan;
+    g_reinAttachStart = GetTickCount64();
+    g_reinAttach.store(on, std::memory_order_relaxed);
+    if (!on) {
+        Log("rein attach probe: off");
+    } else {
+        Log("rein attach probe: ON, %s%s", plan.what.c_str(),
+            understood ? "" : " (the file was not understood: log only)");
+    }
+}
+
+void ModelToWorld(const float world[16], const float p[3], float out[3]) {
+    for (int i = 0; i < 3; ++i) {
+        out[i] = p[0] * world[i] + p[1] * world[4 + i] + p[2] * world[8 + i] + world[12 + i];
+    }
+}
+
+float Apart3(const float a[3], const float b[3]) {
+    return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+// Every skeleton job but Jin's and a known horse's (OnModelPoseDone).
+void ReinAttachJob(uintptr_t job, uintptr_t joints) {
+    if (!g_reinAttach.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t countField = 0;
+    float world[16]{};
+    if (!ReadPointer(job + kJobCount, &countField) || !ReadFloats(job, world, 16)) {
+        return;
+    }
+    const uint32_t count = static_cast<uint32_t>(countField);
+    if (count < 1 || count > 512) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_reinAttachMutex);
+    if (!g_attachTick || now - g_attachTick > 500) {
+        return;
+    }
+    const float apart = Apart3(world + 12, g_attachHorse);
+    if (!(apart < 400.0f)) {
+        return;
+    }
+    static std::vector<float> m;
+    m.resize(static_cast<size_t>(count) * 16);
+    if (!ReadFloats(joints, m.data(), m.size())) {
+        return;
+    }
+    AttachJob seen;
+    seen.job = job;
+    seen.count = count;
+    seen.apart = apart;
+    seen.tick = now;
+    for (uint32_t j = 0; j < count; ++j) {
+        float p[3];
+        ModelToWorld(world, m.data() + j * 16 + 12, p);
+        for (int side = 0; side < 2; ++side) {
+            const float d = Apart3(p, g_attachHands[side]);
+            if (seen.nearest[side] < 0 || d < seen.nearestCm[side]) {
+                seen.nearest[side] = static_cast<int>(j);
+                seen.nearestCm[side] = d;
+            }
+        }
+    }
+    AttachJob* slot = &g_attachJobs[0];
+    for (AttachJob& known : g_attachJobs) {
+        if (known.job == job) {
+            slot = &known;
+            break;
+        }
+        if (known.tick < slot->tick) {
+            slot = &known;
+        }
+    }
+    *slot = seen;
+    const reinattach::Plan& plan = g_reinAttachPlan;
+    if (plan.mode == reinattach::Mode::LiftJob && count == plan.jobJoints &&
+        reinattach::TryOn(now - g_reinAttachStart)) {
+        static uint64_t logged = 0;
+        for (uint32_t j = 0; j < count; ++j) {
+            float* p = m.data() + j * 16;
+            p[14] += reinattach::kLiftCm;
+            WriteJoint(joints, j, p);
+        }
+        if (now - logged >= reinattach::kCycleMs - 1000) {
+            logged = now;
+            Log("rein attach probe: TRY %s: job %llX, %.0f cm from the horse",
+                plan.what.c_str(), static_cast<unsigned long long>(job), apart);
+        }
+    }
+}
+
+// The things a pawn carries, on one line: index, vtable, type, joint, parent, attached, and cm
+// to his posed hands.
+void LogAttachThings(uintptr_t pawn, const char* who, uintptr_t jin, uintptr_t horse) {
+    int32_t count = 0;
+    AttachThing(pawn, -1, &count);
+    char text[1600] = {};
+    int at = 0;
+    for (int32_t i = 0; i < count && at < 1450; ++i) {
+        const uintptr_t item = AttachThing(pawn, i);
+        if (!item) {
+            continue;
+        }
+        uintptr_t vtable = 0, data = 0, parent = 0;
+        int32_t type = -1;
+        uint32_t joint = 0;
+        uint8_t attached = 0;
+        float place[3] = {};
+        ReadPointer(item, &vtable);
+        if (ReadPointer(item + 0x28, &data) && HeapLike(data)) {
+            ReadBytes(data + 0x330, &type, 4);
+        }
+        ReadBytes(item + 0xF0, &joint, 4);
+        ReadPointer(item + 0x38, &parent);
+        ReadBytes(item + 0xF4, &attached, 1);
+        ReadFloats(item + 0x150 + 0x30, place, 3);
+        at += std::snprintf(text + at, sizeof(text) - at,
+                            " [%d vt+%llX type %d joint %u on %s%s L%.0f R%.0f]", i,
+                            static_cast<unsigned long long>(vtable - g_mainImageBase), type,
+                            joint,
+                            parent == jin     ? "jin"
+                            : parent == horse ? "horse"
+                            : parent          ? "other"
+                                              : "none",
+                            attached ? "" : " loose", Apart3(place, g_attachHands[0]),
+                            Apart3(place, g_attachHands[1]));
+    }
+    Log("rein attach probe: %s carries %d:%s", who, count, text);
+}
+
+// The fields that keep one value riding and another on foot, for one block.
+struct AttachDiff {
+    uintptr_t base = 0;
+    reinattach::FieldDiff diff;
+};
+
+void LogAttachDiff(const char* who, uint32_t parent, const AttachDiff& d, uintptr_t jin,
+                   int* budget) {
+    const std::vector<reinattach::FieldDiff::Entry> entries = d.diff.Report();
+    for (const auto& e : entries) {
+        if (--*budget < 0) {
+            return;
+        }
+        char where[48];
+        if (parent != 0xFFFFFFFF) {
+            std::snprintf(where, sizeof(where), "+0x%X>+0x%X", parent, e.offset);
+        } else {
+            std::snprintf(where, sizeof(where), "+0x%X", e.offset);
+        }
+        const bool rider = e.riding == jin || e.foot == jin;
+        Log("rein attach probe: diff %s %s riding=%016llX on foot=%016llX%s%s", who, where,
+            static_cast<unsigned long long>(e.riding), static_cast<unsigned long long>(e.foot),
+            rider ? " (Jin's pawn)" : "",
+            reinattach::TackLike(e.riding) || reinattach::TackLike(e.foot) ? " (tack-like)"
+                                                                            : "");
+    }
+}
+
+// Reads `size` bytes in 0x200-byte pieces; past the first piece that cannot be read, zeros
+// (a block may end before `size`). False if not even the first piece can be read.
+bool ReadPrefix(uintptr_t address, void* out, size_t size) {
+    uint8_t* bytes = static_cast<uint8_t*>(out);
+    for (size_t at = 0; at < size; at += 0x200) {
+        const size_t piece = size - at < 0x200 ? size - at : 0x200;
+        if (!ReadBytes(address + at, bytes + at, piece)) {
+            std::memset(bytes + at, 0, size - at);
+            return at > 0;
+        }
+    }
+    return true;
+}
+
+// The 1 s part: diffs, things and jobs. Under the mutex.
+void ReinAttachSecond(uintptr_t jin, uintptr_t horse, int riding, uint64_t now) {
+    constexpr size_t kPawnBytes = 0x1800, kChildBytes = 0x400;
+    constexpr int kChildren = 48;
+    static uintptr_t diffHorse = 0;
+    static AttachDiff horseDiff, jinDiff;
+    static uint32_t childAt[kChildren];
+    static AttachDiff children[kChildren];
+    static int childCount = 0;
+    static int lastRiding = -1;
+    if (horse != diffHorse) {
+        diffHorse = horse;
+        horseDiff.diff.Resize(kPawnBytes / 8);
+        jinDiff.diff.Resize(kPawnBytes / 8);
+        childCount = 0;
+        lastRiding = -1;
+    }
+    static std::vector<uint64_t> words(kPawnBytes / 8);
+    const bool ride = riding == 1;
+    if (ReadPrefix(horse, words.data(), kPawnBytes)) {
+        horseDiff.diff.Sample(words.data(), words.size(), ride);
+        if (childCount == 0) {
+            for (size_t i = 1; i < words.size() && childCount < kChildren; ++i) {
+                if (HeapLike(words[i]) && words[i] != jin && words[i] != horse) {
+                    childAt[childCount] = static_cast<uint32_t>(i * 8);
+                    children[childCount].base = 0;
+                    ++childCount;
+                }
+            }
+        }
+        uint64_t child[kChildBytes / 8];
+        for (int c = 0; c < childCount; ++c) {
+            const uintptr_t base = words[childAt[c] / 8];
+            if (base != children[c].base) {
+                children[c].base = base;
+                children[c].diff.Resize(kChildBytes / 8);
+            }
+            if (HeapLike(base) && ReadPrefix(base, child, kChildBytes)) {
+                children[c].diff.Sample(child, kChildBytes / 8, ride);
+            }
+        }
+    }
+    if (jin && ReadPrefix(jin, words.data(), kPawnBytes)) {
+        jinDiff.diff.Sample(words.data(), words.size(), ride);
+    }
+    if (lastRiding != riding) {
+        if (lastRiding != -1 && horseDiff.diff.Ready()) {
+            int budget = 160;
+            Log("rein attach probe: %s; fields that kept one value riding and another on foot "
+                "(horse %llX, Jin %llX):",
+                ride ? "he got on" : "he got off", static_cast<unsigned long long>(horse),
+                static_cast<unsigned long long>(jin));
+            LogAttachDiff("horse", 0xFFFFFFFF, horseDiff, jin, &budget);
+            for (int c = 0; c < childCount; ++c) {
+                if (children[c].diff.Ready()) {
+                    LogAttachDiff("horse", childAt[c], children[c], jin, &budget);
+                }
+            }
+            int jinBudget = 60;
+            LogAttachDiff("jin", 0xFFFFFFFF, jinDiff, jin, &jinBudget);
+            if (budget < 0 || jinBudget < 0) {
+                Log("rein attach probe: (more fields than the log takes)");
+            }
+        }
+        lastRiding = riding;
+    }
+    static uint64_t thingsLog = 0;
+    if (now - thingsLog >= 2000) {
+        thingsLog = now;
+        Log("rein attach probe: riding=%d, his posed hands L(%.0f %.0f %.0f) R(%.0f %.0f %.0f), "
+            "the horse at (%.0f %.0f %.0f)",
+            riding, g_attachHands[0][0], g_attachHands[0][1], g_attachHands[0][2],
+            g_attachHands[1][0], g_attachHands[1][1], g_attachHands[1][2], g_attachHorse[0],
+            g_attachHorse[1], g_attachHorse[2]);
+        LogAttachThings(jin, "Jin", jin, horse);
+        LogAttachThings(horse, "the horse", jin, horse);
+        char text[1200] = {};
+        int at = 0;
+        int n = 0;
+        for (const AttachJob& j : g_attachJobs) {
+            if (j.job && now - j.tick <= 1000 && at < 1100) {
+                ++n;
+                at += std::snprintf(text + at, sizeof(text) - at,
+                                    " [%llX %u joints %.0f cm: L j%d %.1f cm, R j%d %.1f cm]",
+                                    static_cast<unsigned long long>(j.job), j.count, j.apart,
+                                    j.nearest[0], j.nearestCm[0], j.nearest[1], j.nearestCm[1]);
+            }
+        }
+        Log("rein attach probe: %d other skeleton jobs within 4 m of the horse:%s", n, text);
+    }
+}
+
+// Jin's pose, after his arms are posed (PoseJinArms).
+void ReinAttachJin(uintptr_t job, uintptr_t joints, uint32_t count) {
+    if (!g_reinAttach.load(std::memory_order_relaxed)) {
+        if (g_attachWritten) {
+            std::lock_guard lock(g_reinAttachMutex);
+            AttachPutBack("the probe is off");
+        }
+        return;
+    }
+    if (count != kHeroJoints) {
+        return;
+    }
+    const uintptr_t jin = AttachJin();
+    const uintptr_t horse = AttachHorse();
+    const int riding = HeroRiding();
+    float world[16]{}, hand[2][16]{}, horseAt[3]{};
+    if (!jin || !horse || riding < 0 || !ReadFloats(job, world, 16) ||
+        !ReadFloats(joints + 513 * 64, hand[0], 16) ||
+        !ReadFloats(joints + 561 * 64, hand[1], 16) ||
+        !ReadFloats(horse + kPawnPosition, horseAt, 3)) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_reinAttachMutex);
+    for (int side = 0; side < 2; ++side) {
+        ModelToWorld(world, hand[side] + 12, g_attachHands[side]);
+    }
+    std::memcpy(g_attachHorse, horseAt, sizeof(horseAt));
+    g_attachTick = now;
+    // Only while riding, or on foot within 5 m of the horse.
+    if (riding != 1 && !(Apart3(world + 12, horseAt) < 500.0f)) {
+        AttachPutBack("away from the horse");
+        return;
+    }
+    const reinattach::Plan& plan = g_reinAttachPlan;
+    const bool on = reinattach::TryOn(now - g_reinAttachStart);
+    static bool wasOn = false;
+    if (plan.mode == reinattach::Mode::LiftJin && on) {
+        for (int i = 0; i < plan.jointCount; ++i) {
+            float m[16];
+            const uint32_t j = static_cast<uint32_t>(plan.joints[i]);
+            if (ReadFloats(joints + j * 64, m, 16)) {
+                m[14] += reinattach::kLiftCm;
+                WriteJoint(joints, j, m);
+            }
+        }
+    }
+    if (plan.mode == reinattach::Mode::Field) {
+        if (on) {
+            const uintptr_t at = AttachAddress(plan);
+            if (at != g_attachWritten) {
+                AttachPutBack("its place moved");
+            }
+            uint8_t value[4];
+            const size_t size = reinattach::Encode(plan, value);
+            if (at && !g_attachWritten && ReadBytes(at, g_attachOriginal, size)) {
+                g_attachWritten = at;
+                g_attachSize = size;
+                std::memcpy(g_attachValue, value, size);
+                uint32_t original = 0;
+                std::memcpy(&original, g_attachOriginal, size);
+                Log("rein attach probe: TRY %s: at %llX, it was 0x%X", plan.what.c_str(),
+                    static_cast<unsigned long long>(at), original);
+            } else if (!at && !wasOn) {
+                Log("rein attach probe: TRY %s: its place cannot be read", plan.what.c_str());
+            }
+            if (g_attachWritten) {
+                WriteBytesSafe(g_attachWritten, g_attachValue, g_attachSize);
+            }
+        } else {
+            AttachPutBack("4 s off");
+        }
+    }
+    if (plan.mode == reinattach::Mode::LiftJin && on != wasOn) {
+        Log("rein attach probe: %s %s", on ? "TRY" : "OFF:", plan.what.c_str());
+    }
+    wasOn = on;
+    static uint64_t second = 0;
+    if (now - second >= 1000) {
+        second = now;
+        ReinAttachSecond(jin, horse, riding, now);
+    }
+}
+
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 // `before` is his own pose, before any edit (for his hands on the reins).
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -3646,6 +4134,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     ProbeReinJoints(joints, count, true);
     ReinBisect(joints, count, false);
+    ReinAttachJin(job, joints, count);  // rein_attach_probe.txt
 
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
@@ -5460,6 +5949,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;
     }
     if (!IsHeroOutput(output)) {
+        ReinAttachJob(job, joints);  // rein_attach_probe.txt
         WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out
         return;
     }
@@ -11923,6 +12413,8 @@ void ControlThread() {
         if (g_reinBisect.exchange(bisect) != bisect) {
             Log("rein bisect: %s", bisect ? "ON (one group lifted 25 cm at a time, 4 s each)" : "off");
         }
+        // rein_attach_probe.txt: what holds the rein's hand end (ReinAttachProbe.h).
+        PollReinAttachProbe();
         // open_hand.txt opens his empty hands.
         const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES;

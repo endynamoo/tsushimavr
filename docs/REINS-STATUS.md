@@ -237,3 +237,39 @@ where the ends were sent, and the hands still follow the player.
 2. Then hold the right hand still 30 cm to the right of it for 10 s.
 3. Grip the left rein where you see it, hold it 5 s, then let go. Do this 3 times.
 4. Send the log. The joint that stays near the posed right hand in step 2 carries the rein's end.
+
+## Rein attach probe (2026-12-04, after bouts 141 to 143)
+
+Bouts 141 to 143 lifted horse joints 10/11, 46/47 and 59 to 90, and Jin's 501 to 512, 645 to
+647 and 652 to 654: none is the rein's hand end. So the end is held some other way.
+
+**What the exe says** (static, build v1053.9.1110.1020, offsets from the image base):
+
+- A flags enum of tack parts a rider drives (its to-string is `+0x82CAD3`): LBridle 0x1,
+  RBridle 0x2, LStirrupBar 0x4, RStirrupBar 0x8, **LRein 0x10, RRein 0x20**, LStirrup 0x40,
+  RStirrup 0x80, **AllRiderDriven 0xFF**, Generic1 to 8 0x100 to 0x8000, All 0xFFFF, None 0.
+- An animation event type **`HorseTackDrivenByRider`**, number 55 of the 59 event types
+  (names `+0x17CB1D0` to `+0x17CB3A8`, matched by name at `+0x817550`).
+- Names `CHorseTack`, `SHorseTackData`, `HorseSaddleSkin`, `CRope`, `SRopeData`.
+- The generic "thing on a joint" transform `+0x93B370`: thing `+0x38` is its parent,
+  `+0xF4` (byte) says it is attached and `+0xF0` is the joint in the parent's palette
+  (`+0x278`), as for the sword.
+
+So the game most likely has the rider's hands drive the reins (a mask with LRein and RRein,
+switched by that animation event) and lets them rest when nobody drives them. Where the mask
+and the event state are kept at run time was not found statically: the probe looks live.
+
+**The probe** (`rein_attach_probe.txt`, `src/game/ReinAttachProbe.h`, `ReinAttach*` in
+CameraProbe.cpp). Only while riding, or on foot within 5 m of his last horse. Every 2 s:
+`rein attach probe: riding=...` (his posed hands and the horse), `Jin carries` and `the horse
+carries` (each thing: vtable, type, joint, parent, cm to his posed hands), and `other
+skeleton jobs within 4 m of the horse` (each job's joint count and its joints nearest his
+posed hands). At each mount and dismount, `diff horse +0x...`, `diff horse +0xA>+0xB ...` (a
+block the horse points to) and `diff jin +0x...`: fields that kept one value riding and
+another on foot, tagged `(Jin's pawn)` or `(tack-like)` (0x10, 0x20, 0x30, 0xFF, 0xFFFF).
+
+Tries, 4 s on and 4 s off, each logged `rein attach probe: TRY ...` and `OFF ...`:
+- `try lift 637 639`: lifts Jin's joints 25 cm (637 and 639 are where his hands hold things).
+- `try job <joints>`: lifts the skeleton job with that many joints near the horse.
+- `try <horse|jin|jin.thingN|horse.thingN> <0xA>0xB> <u8|u16|u32|f32> <value>`: writes a field
+  and puts back what was there.
