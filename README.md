@@ -47,6 +47,34 @@ Newest first, all recorded from the game window. The clips of 2026-12-03 show th
 window, brightened; the older ones show one eye's view, slightly brightened and corrected
 to the headset's shape.
 
+### Gadgets by hand (2026-12-03)
+
+Recorded in the right eye only: the mod tags each image with its eye, so the alternating eyes
+never mix. The gadgets are the game's own models, worn on Jin's body where the hand reaches
+for them, hidden behind his arms and lit by the scene around them.
+
+![The right hand takes a kunai from the left forearm and throws it](assets/gadget-kunai.gif)
+
+*A kunai taken from the left forearm and thrown.*
+
+![In the middle of a fight, the right hand takes the gourd from the hip and lifts it to drink](assets/gadget-gourd-heal.gif)
+
+*The gourd from the hip, a drink to heal mid-fight.*
+
+![After an arrow, the right hand takes a sticky bomb from the chest and throws it, and the blast takes the enemy down](assets/gadget-sticky-bomb.gif)
+
+*A sticky bomb from the chest, thrown at an enemy.*
+
+![The right hand reaches over the shoulder for a smoke bomb and throws it, and smoke blooms](assets/gadget-smoke-bomb.gif)
+
+*A smoke bomb from over the shoulder.*
+
+![The bow is drawn and an arrow flies into an enemy](assets/bow-assisted-shot.gif)
+
+*A bow shot, helped a little onto the enemy (at most 4 degrees, sideways only).*
+
+### Combat
+
 ![A spearman's thrust slides past at arm's length as Jin dodges by him, then the view rushes at the next enemy in a red blur](assets/perfect-dodge-dash-strike.gif)
 
 *A perfect dodge of a spearman's thrust, in the game's slow motion, then the dash strike
