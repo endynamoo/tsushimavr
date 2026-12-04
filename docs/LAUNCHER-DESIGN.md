@@ -64,7 +64,7 @@ a fake game folder: `build\shots\*.png` (not committed; see "Testing").
 - **The name and version**, centred at the top: "Alpha 0.1.0 RC1 · build 4f29bcb" from the
   release in the game folder (its tag and commit), or this launcher's own build
   (`TSUSHIMAVR_VERSION` and `TSUSHIMAVR_COMMIT`, set by CMake from git; `VersionLine`).
-- **Headset** and **Skip launcher**, in a quiet card as wide as Play. Headset lists plain
+- **Headset**, **Skip launcher** and **Auto update (recommended)**, in a quiet card as wide as Play. Headset lists plain
   names only (`HeadsetList`): the runtimes the mod supports today (Virtual Desktop, SteamVR,
   Meta Quest Link) that are installed, and Windows' active one by name if it is another;
   Windows' active one is shown unless the player chose another. Paths are only in the report.
@@ -342,7 +342,7 @@ the zip's own SHA-256 (the asset's `digest`). So the launcher installs releases:
    installed, Up to date, Update available, Newer than the latest (nothing: **never a
    downgrade**), a development build (no manifest), or an unknown build. Offline or
    GitHub's hourly limit: a quiet line on Help and logs, nothing else.
-3. **Install / Update** only from the player's button, never by itself. First the
+3. **Install / Update** from the player's button, or by itself only with Auto update (9). First the
    **dependency check** (`DependencyCheck`): Windows 10 or 11, the graphics card, the game
    (and that it is closed), its version (the pinned build v1053.9.1110.1020: another only
    warns, the mod stays off), ViGEmBus, an OpenXR runtime, whether the folder can be written
@@ -377,6 +377,36 @@ the zip's own SHA-256 (the asset's `digest`). So the launcher installs releases:
    that has none (as a first start), and the launcher restarts if it replaced itself (the
    running exe is renamed into the backup, which Windows allows). From outside the game
    folder, the launcher in the folder is the zip's own copy (the one its manifest names).
+9. **Auto update (built, 2026-12-04)**. The owner: "Alpha users get a tick on the launcher
+   that says Auto update. It pulls the latest release, does security checks on it, extracts
+   and installs it, and automatically restarts the launcher." A check box **Auto update
+   (recommended)** in the home card under Skip launcher (tooltip: "Join the rolling alpha:
+   get the newest bug fixes and features as they ship."), saved as `auto_update=0/1` in
+   `tsushimavr_launcher.ini`, **off by default**: the label does the recommending.
+   - Same source and setting as the Update button: `CheckForUpdate` with
+     `kIncludePrereleases` (one constant, true while in alpha, so the alpha pre-releases
+     count); drafts and releases without a zip or a digest are skipped as before.
+   - `MaybeAutoUpdate` runs after each update check, when Skip launcher's countdown ends
+     without playing or is stopped, and when the tick is turned on. `DecideAuto` installs only
+     when the tick is on, the state is Update available (never Install over nothing, a dev
+     build or an unknown build), no `launcher_dev.txt` (next to the launcher or in the game
+     folder: the update is only shown), no install running, this release not yet tried in this
+     run (Check updates resets it), no countdown, the game not running, the folder writable (no
+     administrator prompt by itself), and the dependency check not blocking.
+   - Then the same download (`DownloadRelease`: host allow-list, HTTPS, size, the asset's
+     SHA-256) and `InstallZip` with **`onlyNewer`**: refused unless the installed tag is a
+     known version and the release's (the manifest's `tag:` if any, which must equal the
+     release's) is newer by `CompareTags` (`NotNewerError`: no downgrade, no same version).
+     The manifest must match the zip both ways (a listed file missing, or a file not listed,
+     refuses). No message boxes: the banner line shows the progress, then "Updated to <tag>"
+     or "Auto update <tag> failed: <why>" (the old install untouched or rolled back).
+   - **Self-update**: as for the button, the installer moves the running exe into the dated
+     backup (a rename, which Windows allows) only after every file matched the manifest, and
+     moves the zip's TsushimaVR.exe in. `RestartAsNew` hashes the exe now on disk against the
+     installed manifest's line for it before starting it with `--updated <tag>`; the new
+     launcher shows "Updated to <tag>" on the mode line for that start only. On each start it
+     deletes `TsushimaVR.exe.old` / `.new` next to it (`SelfUpdateLeftovers`), leftovers of
+     any other way of swapping the exe. Tests: installer_selftest `TestAutoUpdate`.
 
 **Administrator rights**: if the game folder cannot be written, the launcher keeps the
 verified zip in `%LOCALAPPDATA%\TsushimaVR\download\` and starts itself again with

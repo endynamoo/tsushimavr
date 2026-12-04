@@ -546,6 +546,109 @@ inline std::wstring UpdateLine(UpdateState s, const Local& local, const std::str
     }
 }
 
+// --- Auto update (the home screen's tick) ----------------------------------------------------------
+//
+// A tick that alpha testers turn on: a newer release is downloaded, checked and installed
+// without a question, and the launcher starts again as the new version. It uses the same
+// check as the Update button (kIncludePrereleases: one setting, so alpha pre-releases count),
+// the same download checks and the same installer, plus Request::onlyNewer.
+
+// The launcher's tsushimavr_launcher.ini line. Off unless the line says 1.
+inline constexpr const char* kAutoUpdateKey = "auto_update";
+inline std::string AutoUpdateLine(bool on) { return std::string(kAutoUpdateKey) + "=" + (on ? "1" : "0") + "\n"; }
+// True if `line` is the auto update line; `on` is then its value.
+inline bool AutoUpdateFromLine(std::string line, bool* on) {
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+    const std::string key = std::string(kAutoUpdateKey) + "=";
+    if (line.compare(0, key.size(), key) != 0) return false;
+    *on = line.substr(key.size()) == "1";
+    return true;
+}
+
+enum class AutoWhy {
+    Install,      // go
+    Off,          // the tick is off
+    NoUpdate,     // nothing newer (or not a release install: Install stays the player's button)
+    DevFolder,    // launcher_dev.txt: a developer's folder is never changed by itself
+    GameRunning,
+    Counting,     // Skip launcher is counting down
+    Busy,         // an install is running, or this release was already tried in this run
+    NeedsAdmin,   // the folder needs administrator rights: only from the player's button
+};
+
+struct AutoInput {
+    bool ticked = false;
+    UpdateState state = UpdateState::Off;
+    bool dev = false;
+    bool gameRunning = false;
+    bool counting = false;
+    bool installing = false;
+    bool triedThisTag = false;
+    bool writable = true;
+};
+
+inline AutoWhy DecideAuto(const AutoInput& in) {
+    if (!in.ticked) return AutoWhy::Off;
+    if (in.state != UpdateState::Available) return AutoWhy::NoUpdate;
+    if (in.dev) return AutoWhy::DevFolder;
+    if (in.installing || in.triedThisTag) return AutoWhy::Busy;
+    if (in.counting) return AutoWhy::Counting;
+    if (in.gameRunning) return AutoWhy::GameRunning;
+    if (!in.writable) return AutoWhy::NeedsAdmin;
+    return AutoWhy::Install;
+}
+
+// The line shown when the tick is on and the update waits (empty: nothing to say).
+inline std::wstring AutoNote(AutoWhy why, const std::string& tag) {
+    const std::wstring t = WidenAscii(tag);
+    switch (why) {
+        case AutoWhy::DevFolder: return L"Update " + t + L": a dev setup is never updated by itself";
+        case AutoWhy::GameRunning: return L"Update " + t + L" waits: the game is running";
+        case AutoWhy::NeedsAdmin: return L"Update " + t + L": needs administrator rights, press Update";
+        default: return {};
+    }
+}
+
+// Empty if `releaseTag` may replace `installedTag`; otherwise why not. Never a downgrade or
+// the same version again, and never over a version that is not known.
+inline std::string NotNewerError(const std::string& installedTag, const std::string& releaseTag) {
+    if (!ParseVersion(releaseTag).ok) return "the release's tag is not a version: " + releaseTag;
+    if (!ParseVersion(installedTag).ok) return "the installed version is not known, so the update cannot be checked as newer";
+    if (CompareTags(releaseTag, installedTag) <= 0) {
+        return releaseTag + " is not newer than the installed " + installedTag + " (no downgrade)";
+    }
+    return {};
+}
+
+// The launcher's own update: the installer moves the running TsushimaVR.exe aside into the
+// dated backup (Windows allows renaming a running exe) after every file matched the
+// manifest, and puts the release's in. Leftovers of a self-update by another way (.old /
+// .new next to the exe) are removed on start.
+inline std::vector<std::wstring> SelfUpdateLeftovers(const std::wstring& exeDir) {
+    return {exeDir + L"TsushimaVR.exe.old", exeDir + L"TsushimaVR.exe.new"};
+}
+inline constexpr const wchar_t* kUpdatedArg = L"--updated";
+// The tag after --updated, if it is a version tag; otherwise empty.
+inline std::string UpdatedTag(const std::vector<std::wstring>& args) {
+    for (size_t i = 0; i + 1 < args.size(); ++i) {
+        if (args[i] != kUpdatedArg) continue;
+        const std::wstring& w = args[i + 1];
+        if (w.size() > 64 || !std::all_of(w.begin(), w.end(), [](wchar_t c) { return c > 32 && c < 127; })) return {};
+        std::string tag;
+        for (wchar_t c : w) tag += static_cast<char>(c);
+        return SafeName(tag, 64) && ParseVersion(tag).ok ? tag : std::string{};
+    }
+    return {};
+}
+
+// The SHA-256 a manifest gives a path, or empty.
+inline std::string ManifestSha(const Manifest& m, const std::wstring& path) {
+    for (const ManifestFile& f : m.files) {
+        if (LowerW(f.path) == LowerW(path)) return f.sha256;
+    }
+    return {};
+}
+
 // --- The dependency check before an install --------------------------------------------------------
 
 enum class DepLevel { Ok, Warn, Block };
@@ -772,6 +875,7 @@ struct Request {
     std::vector<std::wstring> oldFiles;  // more names of older installs (the dev switches)
     std::vector<std::wstring> keep;      // the player's settings: never moved, never written
     std::string loaderSha256 = kLoaderSha256;  // the pinned ASI loader (another only in tests)
+    bool onlyNewer = false;     // an update: refused unless the release is newer than what is there
 };
 
 struct Result {
@@ -862,6 +966,15 @@ inline Result InstallZip(Files& fs, Log& log, const std::string& zipBytes, const
                    : local.mod   ? "development build"
                                  : "nothing";
     log.Line("found: " + r.oldInstall + " in the game folder");
+    if (req.onlyNewer) {
+        const std::string newTag = !manifest.tag.empty() ? manifest.tag : req.tag;
+        if (!manifest.tag.empty() && !req.tag.empty() && manifest.tag != req.tag) {
+            return fail("the zip's manifest is for " + manifest.tag + ", not " + req.tag);
+        }
+        const std::string why = NotNewerError(local.tag, newTag);
+        if (!why.empty()) return fail(why);
+        log.Line("check: " + newTag + " is newer than " + local.tag);
+    }
 
     // 3. The plan: the new files, and the old ones that go.
     std::vector<std::wstring> install;  // relative paths, as written
