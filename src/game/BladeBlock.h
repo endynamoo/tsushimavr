@@ -298,6 +298,22 @@ inline bool ThrustTiming(float linesApart, float pointEta) {
            pointEta < Approach::kNever;
 }
 
+// Whether LB may go down for this guard yet (game_parry.txt). A block waits for the attack's
+// hit window. Bout 133 (the intro's beach fight, many allies and Mongols): 66 of the mod's 69
+// presses came before their attack's window opened, and only 2 of those windows ever opened
+// after. What closed in on the blade was an enemy walking or running up with his blade out
+// (21 presses from over 3 m), the player's own swing toward a held blade, or an ally's swing
+// at a Mongol beside Jin; each held LB 1.6 s, so it was down for up to 7.7 s at a time: Jin
+// guarded by himself, the game's two-handed guard took his arms, a killing swing had to let
+// go of LB first, and the player's own cuts were kept off as "just after a guard". The two
+// real ones opened their windows 150 to 390 ms after the early press, still in time for the
+// game's block, and an attack whose LB is late is met by the blade itself as before. A
+// parry needs the player's own swing into the attack, and a pole's thrust (timed by its
+// point) has no window early enough, so neither waits.
+inline bool MayPressBeforeWindow(Guard guard, bool windowOpen, bool byPoint) {
+    return guard != Guard::Block || windowOpen || byPoint;
+}
+
 // How one enemy's blade and the player's have been just now.
 class Recent {
 public:

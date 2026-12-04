@@ -628,6 +628,9 @@ std::atomic<bool> g_anchors{false};        // anchors.txt turns it on
 std::atomic<float> g_hiltSlide{0.0f};      // cm along the hilt (see HiltAnchor.h)
 std::atomic<float> g_leftToHilt{hilt::LeftHold::kNone};  // cm, one image ago
 std::atomic<bool> g_leftOnHilt{false};
+// How much of the left arm the player has (NativeArms.h LeftArmKeep): g_control, or more in
+// a pair while one hand holds the sword.
+std::atomic<float> g_leftControl{1.0f};
 std::atomic<float> g_leftShare{0.0f};  // how far it is on the hilt: 0 to 1
 // blade_wipe.txt (BladeWipe.h): its settings, and what the last image's wipe did. The game's
 // share of each arm (0 left, 1 right) is used by PoseOneArm in the next image; the pinch is
@@ -2890,6 +2893,9 @@ bool PoseOneArm(uintptr_t joints, uint32_t count, int side, float control,
     // flick turns the blade). Only the arms: the legs and the walk stay the player's.
     const float wipe = g_wipeShare[side].load(std::memory_order_relaxed);
     float turn = g_turnShare.load(std::memory_order_relaxed);
+    if (side == 0 && control > g_control.load(std::memory_order_relaxed)) {
+        turn = std::fmax(turn, control);  // kept in a pair (LeftArmKeep): the hand's turn too
+    }
     if (wipe > 0.0f) {
         control = bladewipe::ArmControl(control, wipe);
         turn = std::fmin(turn, control);
@@ -3169,7 +3175,41 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         return {};
     }
     const float control = g_control.load(std::memory_order_relaxed);
-    if (!(control > 0.0f)) {
+    // The one-hand guard (NativeArms.h LeftArmKeep): in a pair the left arm stays the
+    // player's unless his left hand held the hilt.
+    float leftControl = control;
+    {
+        static std::mutex keepMutex;
+        static nativearms::LeftArmKeep keep;
+        static LARGE_INTEGER keepTime{};
+        static int kept = 0;
+        std::lock_guard lock(keepMutex);
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt =
+            keepTime.QuadPart != 0
+                ? static_cast<float>(static_cast<double>(time.QuadPart - keepTime.QuadPart) /
+                                     static_cast<double>(frequency.QuadPart))
+                : 0.0f;
+        keepTime = time;
+        const bool pairHolds = arbiter::CurrentOwner() == arbiter::Owner::Pair;
+        leftControl = keep.Update(control, pairHolds,
+                                  g_leftOnHilt.load(std::memory_order_relaxed),
+                                  dt > 0.0f && dt < 0.5f ? dt : 0.0f);
+        const int state = !pairHolds ? 0 : keep.twoHands() ? 2 : 1;
+        if (state != kept) {
+            kept = state;
+            Log("arms: %s",
+                state == 1   ? "a pair has his body: the left arm stays the player's (one hand on "
+                               "the sword)"
+                : state == 2 ? "a pair has his body: both arms are the game's (both hands on "
+                               "the hilt)"
+                             : "the pair let go: the arms are as before");
+        }
+    }
+    g_leftControl.store(leftControl, std::memory_order_relaxed);
+    if (!(control > 0.0f) && !(leftControl > 0.0f)) {
         return {};  // climbing or rolling: the game has his arms
     }
     nativearms::HandTarget targets[2]{};
@@ -3208,7 +3248,18 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             g_palmLength.load(std::memory_order_relaxed),
             g_palmDepth.load(std::memory_order_relaxed));
         std::memcpy(wrists[side], targets[side].wrist, sizeof(wrists[side]));
-        tracked[side] = control >= 1.0f;  // not while the game has some of his arms
+        // Not while the game has some of his arms.
+        tracked[side] = (side == 0 ? leftControl : control) >= 1.0f;
+    }
+    if (!(control > 0.0f)) {
+        // A pair has his body, the right arm too, and the sword: only the player's left arm
+        // is posed (LeftArmKeep), on the game's torso. Nothing else of the draw or the
+        // hands' touches runs, as before.
+        if (frame.valid[0]) {
+            float error = 0.0f, lift = 0.0f;
+            PoseOneArm(joints, count, 0, leftControl, torso, targets[0], &error, &lift);
+        }
+        return {};
     }
     // The left hand as it will be drawn, like joint 513: X along the fingers, Z away from
     // the thumb.
@@ -3298,7 +3349,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         if (side == 0 && late->waits) {
             late->seen = true;
             late->real = targets[0];
-            late->control = control;
+            late->control = leftControl;
             std::memcpy(late->world, world, sizeof(late->world));
             late->torso = torso;
             late->target = target;
@@ -3377,16 +3428,17 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         }
         // Only the drawn hand stops. The sword has used the player's own above. A hand on
         // the reins stays on them.
+        const float armControl = side == 0 ? leftControl : control;
         const float selfBuzz = StopAtSelf(
-            side, joints, control,
+            side, joints, armControl,
             std::fmax(side == 0 ? draw.leftShare : anchored ? 1.0f : draw.weight,
                       rein.weight[side]),
             &target);
-        const float buzz = TouchHand(side, world, control >= 1.0f && !(side == 0 && draw.hold[0]) &&
+        const float buzz = TouchHand(side, world, armControl >= 1.0f && !(side == 0 && draw.hold[0]) &&
                                    !(side == 1 && (anchored || draw.weight > 0.0f)) &&
                                    !(rein.weight[side] > 0.0f), &target);
         FeelTouch(side, selfBuzz, std::fmax(buzz, swordBuzz));
-        posed[side] = PoseOneArm(joints, count, side, control, torso, target, &error[side],
+        posed[side] = PoseOneArm(joints, count, side, armControl, torso, target, &error[side],
                                  &lift[side])
                           ? 1
                           : 0;
