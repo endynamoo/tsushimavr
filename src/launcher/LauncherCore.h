@@ -332,7 +332,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
-        {Tab::Movement, L"no_rein_mount.txt", Kind::Off, L"Grab the reins to get on the horse, let go of them to get off", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_rein_mount.txt", Kind::Off, L"Grab the reins to get on the horse; Y gets off", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
@@ -862,9 +862,9 @@ inline const wchar_t* TabHint(Tab tab) {
 
 // The launcher's views: Play is the home screen (the big Play button); every other page is a
 // section of Settings. The numbers are TsushimaVR.exe --page N's, and stay as they were
-// (System and Debug came after, then Comfort). Players (no launcher_dev.txt) never see Mod
-// settings or Debug.
-enum class Page { Play, Graphics, Mod, Help, System, Debug, Comfort, Count };
+// (System and Debug came after, then Comfort, then Controls). Players (no launcher_dev.txt)
+// never see Mod settings or Debug.
+enum class Page { Play, Graphics, Mod, Help, System, Debug, Comfort, Controls, Count };
 
 inline const wchar_t* PageName(Page page) {
     switch (page) {
@@ -875,6 +875,7 @@ inline const wchar_t* PageName(Page page) {
         case Page::System: return L"System";
         case Page::Debug: return L"Debug";
         case Page::Comfort: return L"Comfort";
+        case Page::Controls: return L"Controls";
         default: return L"";
     }
 }
@@ -888,7 +889,7 @@ inline bool PageShown(Page page, bool dev) {
 // what helps when something is wrong, then the developers' pages.
 inline std::vector<Page> SettingsPages(bool dev) {
     std::vector<Page> pages;
-    for (Page p : {Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug}) {
+    for (Page p : {Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug}) {
         if (PageShown(p, dev)) pages.push_back(p);
     }
     return pages;

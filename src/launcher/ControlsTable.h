@@ -1,0 +1,305 @@
+#pragma once
+
+// Every control of the mod, for the launcher's Controls page (Launcher.cpp BuildControlsPage).
+// Written by hand from docs/CONTROLS.md, which is the source of truth: a row here is a row
+// there, with the same label. Pure data, no Windows code, so tests/controls_guide_selftest.cpp
+// checks it: no label twice, every row in a context and with a gesture, every label a word or
+// three, and no line too long for its column.
+//
+// Each control: what it does (`label`, 1 to 3 words), how on a Quest 3 / Touch controller
+// (`how`, one short line), and the game's own control it replaces (`replaces`, the Xbox pad
+// the mod drives through ViGEmBus; "None" when the game has no button for it). `file` is the
+// setting that turns it on or off (LauncherCore.h Settings()), or none for the plain buttons.
+
+#include <cstdint>
+#include <string>
+
+namespace tsv::controls {
+
+enum class Group : uint8_t { Basics, Sword, Defence, Bow, Gadgets, Horse, Standoffs, Comfort, Menus, Count };
+
+inline const wchar_t* GroupName(Group g) {
+    switch (g) {
+        case Group::Basics: return L"Basics";
+        case Group::Sword: return L"Sword";
+        case Group::Defence: return L"Defence";
+        case Group::Bow: return L"Bow";
+        case Group::Gadgets: return L"Gadgets";
+        case Group::Horse: return L"Horse";
+        case Group::Standoffs: return L"Standoffs";
+        case Group::Comfort: return L"Comfort";
+        case Group::Menus: return L"Menus";
+        default: return L"";
+    }
+}
+
+// The launcher's Controls page shows the groups in five contexts, one tab each: where the
+// player is, not what the code calls it.
+enum class Context : uint8_t { OnFoot, Sword, Riding, BowGadgets, Menus, Count };
+
+inline Context ContextOf(Group g) {
+    switch (g) {
+        case Group::Basics:
+        case Group::Comfort: return Context::OnFoot;
+        case Group::Sword:
+        case Group::Defence:
+        case Group::Standoffs: return Context::Sword;
+        case Group::Horse: return Context::Riding;
+        case Group::Bow:
+        case Group::Gadgets: return Context::BowGadgets;
+        case Group::Menus: return Context::Menus;
+        default: return Context::Count;
+    }
+}
+
+inline const wchar_t* ContextName(Context c) {
+    switch (c) {
+        case Context::OnFoot: return L"On foot";
+        case Context::Sword: return L"Sword";
+        case Context::Riding: return L"Riding";
+        case Context::BowGadgets: return L"Bow, gadgets";
+        case Context::Menus: return L"Menus";
+        default: return L"";
+    }
+}
+
+// Which controller: the icon draws the left, the right, or both.
+enum class Hand : uint8_t { None, Left, Right, Both, Either };
+
+// The part of the controller that the icon lights up.
+enum class Part : uint8_t { None, Grip, Trigger, Stick, StickClick, ThumbRest, A, B, X, Y, Menu };
+
+// Where on Jin's body (or near it) the hand goes: the small body icon marks it. Seen from
+// behind, so the player's left is on the left.
+enum class Spot : uint8_t {
+    None, Mouth, Hilt, LeftHip, RightHip, LeftShoulder, RightShoulder, LeftForearm, RightChest,
+    Blade, Reins
+};
+
+// The motion, when there is no body spot to show.
+enum class Motion : uint8_t {
+    None, Pull, Push, Back, Side, Swing, Thrust, Throw, Still, Slide, TPose, Walk, Crouch, Look,
+    Drop
+};
+
+// Tested: seen working in the headset. New: built and on, but not confirmed in the headset
+// yet; the guide marks it, so it promises nothing. Changing: the owner has decided a new
+// gesture or spot that is being built (the standoff's start, the gourd and the quiver); the
+// row says the new one when it is decided, and the guide marks it.
+enum class Status : uint8_t { Tested, New, Changing };
+
+// On: works with the launcher's default settings. Option: off until the player turns it on.
+enum class Default : uint8_t { On, Option };
+
+struct Control {
+    Group group;
+    const wchar_t* label;
+    const wchar_t* how;
+    const wchar_t* replaces;
+    Hand hand;
+    Part part;
+    Spot spot;
+    Motion motion;
+    const wchar_t* file;  // the setting behind it, or nullptr
+    Status status;
+    Default def;
+};
+
+// The order is the guide's: by context (ContextOf), then by group. Keep it in step with
+// docs/CONTROLS.md.
+inline constexpr Control kControls[] = {
+    // --- Basics ------------------------------------------------------------------------------
+    {Group::Basics, L"Move", L"Left stick, where you look", L"Left stick",
+     Hand::Left, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Basics, L"Walk", L"Step in your room", L"Left stick",
+     Hand::None, Part::None, Spot::None, Motion::Walk, L"room_scale.txt", Status::Tested, Default::On},
+    {Group::Basics, L"Turn", L"Right stick", L"Right stick",
+     Hand::Right, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Basics, L"Look", L"Turn your head", L"Camera",
+     Hand::None, Part::None, Spot::None, Motion::Look, nullptr, Status::Tested, Default::On},
+    {Group::Basics, L"Run", L"Click left stick", L"L3",
+     Hand::Left, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Basics, L"Jump, climb", L"A button", L"A",
+     Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Basics, L"Interact", L"Y button", L"Y",
+     Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Basics, L"Crouch", L"Crouch for real", L"None, looks only",
+     Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::Tested, Default::On},
+    {Group::Basics, L"D-pad", L"Right click held, left stick", L"D-pad",
+     Hand::Both, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Basics, L"R3", L"Tap right stick click", L"R3",
+     Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    // --- Comfort -----------------------------------------------------------------------------
+    {Group::Comfort, L"Recenter", L"Hold right stick click", L"None",
+     Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Comfort, L"Calibrate", L"Arms out in a T at start", L"None",
+     Hand::None, Part::None, Spot::None, Motion::TPose, L"no_calibration_prompt.txt", Status::New, Default::On},
+    {Group::Comfort, L"Skip calibration", L"B button", L"None",
+     Hand::Right, Part::B, Spot::None, Motion::None, L"no_calibration_prompt.txt", Status::New, Default::On},
+    {Group::Comfort, L"Snap turn", L"Flick right stick", L"Right stick",
+     Hand::Right, Part::Stick, Spot::None, Motion::Side, L"turn_mode.txt", Status::New, Default::Option},
+    {Group::Comfort, L"Calibrate anytime", L"Hold a T for 3 s", L"None",
+     Hand::None, Part::None, Spot::None, Motion::TPose, L"auto_calibrate.txt", Status::New, Default::Option},
+    // --- Sword -------------------------------------------------------------------------------
+    {Group::Sword, L"Draw sword", L"Grip the hilt, pull", L"LB",
+     Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Hold scabbard", L"Left grip on the scabbard", L"None",
+     Hand::Left, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Thumb push", L"Left stick click on scabbard", L"None",
+     Hand::Left, Part::StickClick, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Sheathe", L"Slide the blade in, let go", L"D-pad right",
+     Hand::Right, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Light attack", L"Swing", L"X",
+     Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"real_hits.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Stab", L"Thrust the point", L"X",
+     Hand::Right, Part::Grip, Spot::None, Motion::Thrust, L"real_hits.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Heavy attack", L"Big two-hand swing", L"Y",
+     Hand::Both, Part::Grip, Spot::None, Motion::Swing, L"no_heavy_swing.txt", Status::New, Default::On},
+    {Group::Sword, L"Two hands", L"Left grip on the hilt too", L"None",
+     Hand::Both, Part::Grip, Spot::None, Motion::None, L"anchors.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Finisher", L"Killing swing", L"X",
+     Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"finishers.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Drop sword", L"Let go", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"no_sword_draw.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Throw sword", L"Swing and let go", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::Throw, L"no_sword_draw.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Force pull", L"Grip, sword within 2 m", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::Pull, L"realistic_grab.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Plant sword", L"Drop it point first", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"no_blade_stick.txt", Status::Tested, Default::On},
+    {Group::Sword, L"Wipe blade", L"Left grip on the blade, slide", L"D-pad right",
+     Hand::Left, Part::Grip, Spot::Blade, Motion::Slide, L"blade_wipe.txt", Status::New, Default::On},
+    // --- Defence -----------------------------------------------------------------------------
+    {Group::Defence, L"Block", L"Blade across the attack", L"LB",
+     Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On},
+    {Group::Defence, L"Parry", L"Swing into the attack", L"LB, timed",
+     Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"game_parry.txt", Status::Tested, Default::On},
+    {Group::Defence, L"Perfect parry", L"Two hands, at the last moment", L"LB, last moment",
+     Hand::Both, Part::Grip, Spot::None, Motion::Swing, L"game_parry.txt", Status::Tested, Default::On},
+    {Group::Defence, L"Deflect arrows", L"Swat them with the blade", L"LB",
+     Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"arrow_deflect.txt", Status::Tested, Default::On},
+    {Group::Defence, L"Dodge, roll", L"B button", L"B",
+     Hand::Right, Part::B, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    // --- Standoffs ---------------------------------------------------------------------------
+    {Group::Standoffs, L"Start standoff", L"Grip scabbard, left thumb rest", L"D-pad up",
+     Hand::Left, Part::ThumbRest, Spot::LeftHip, Motion::None, L"standoffs.txt", Status::Changing, Default::On},
+    {Group::Standoffs, L"Wait", L"Right hand still on the hilt", L"Hold Y",
+     Hand::Right, Part::Grip, Spot::Hilt, Motion::Still, L"standoffs.txt", Status::Changing, Default::On},
+    {Group::Standoffs, L"Strike", L"Draw-cut as he attacks", L"Release Y",
+     Hand::Right, Part::Grip, Spot::Hilt, Motion::Pull, L"standoffs.txt", Status::Changing, Default::On},
+    // --- Horse -------------------------------------------------------------------------------
+    {Group::Horse, L"Call horse", L"Thumb rest, hand at mouth", L"D-pad left",
+     Hand::Either, Part::ThumbRest, Spot::Mouth, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Horse, L"Mount", L"Grab the lit reins", L"Y",
+     Hand::Either, Part::Grip, Spot::Reins, Motion::None, L"no_rein_mount.txt", Status::New, Default::On},
+    {Group::Horse, L"Ride on", L"Hold the reins", L"Left stick",
+     Hand::Either, Part::Grip, Spot::Reins, Motion::None, L"reins.txt", Status::New, Default::On},
+    {Group::Horse, L"Steer", L"Rein hand to a side", L"Left stick",
+     Hand::Either, Part::Grip, Spot::None, Motion::Side, L"reins.txt", Status::New, Default::On},
+    {Group::Horse, L"Slow, stop", L"Pull the reins back", L"Left stick",
+     Hand::Either, Part::Grip, Spot::None, Motion::Back, L"reins.txt", Status::New, Default::On},
+    {Group::Horse, L"Back up", L"Keep pulling back", L"Left stick",
+     Hand::Either, Part::Grip, Spot::None, Motion::Back, L"reins.txt", Status::New, Default::On},
+    {Group::Horse, L"Gallop", L"Flick the reins", L"L3",
+     Hand::Both, Part::Grip, Spot::None, Motion::Push, L"reins.txt", Status::New, Default::On},
+    {Group::Horse, L"Let go", L"Reins drop, horse stops", L"None",
+     Hand::Either, Part::Grip, Spot::None, Motion::Drop, L"reins.txt", Status::New, Default::On},
+    {Group::Horse, L"Dismount", L"Y button", L"Y",
+     Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Horse, L"Stick steer", L"Left stick, it always wins", L"Left stick",
+     Hand::Left, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Horse, L"Stick back up", L"Left stick straight back", L"None",
+     Hand::Left, Part::Stick, Spot::None, Motion::Back, L"no_horse_back.txt", Status::Tested, Default::On},
+    {Group::Horse, L"Saddle draw", L"Grip the hilt, pull", L"X",
+     Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"horse_sword.txt", Status::Tested, Default::On},
+    {Group::Horse, L"Air draw", L"Draw while jumping off", L"X, LB",
+     Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"dismount_draw.txt", Status::Tested, Default::On},
+    // --- Bow ---------------------------------------------------------------------------------
+    {Group::Bow, L"Take bow", L"Left grip behind left shoulder", L"LT",
+     Hand::Left, Part::Grip, Spot::LeftShoulder, Motion::None, L"vr_bow.txt", Status::New, Default::On},
+    {Group::Bow, L"Take arrow", L"Right grip at right hip", L"None",
+     Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"vr_bow.txt", Status::Changing, Default::On},
+    {Group::Bow, L"Draw", L"Arrow to the string, pull", L"RT",
+     Hand::Right, Part::Grip, Spot::None, Motion::Back, L"vr_bow.txt", Status::New, Default::On},
+    {Group::Bow, L"Aim", L"Point the bow", L"Right stick",
+     Hand::Left, Part::Grip, Spot::None, Motion::Push, L"vr_bow.txt", Status::New, Default::On},
+    {Group::Bow, L"Shoot", L"Let go of the arrow", L"RT release",
+     Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"vr_bow.txt", Status::New, Default::On},
+    {Group::Bow, L"Put bow away", L"Let go of the bow", L"LT release",
+     Hand::Left, Part::Grip, Spot::None, Motion::Drop, L"vr_bow.txt", Status::New, Default::On},
+    // --- Gadgets -----------------------------------------------------------------------------
+    {Group::Gadgets, L"Kunai", L"Grip left forearm, throw", L"RB",
+     Hand::Right, Part::Grip, Spot::LeftForearm, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On},
+    {Group::Gadgets, L"Sticky bomb", L"Grip right chest, throw", L"RB",
+     Hand::Right, Part::Grip, Spot::RightChest, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On},
+    {Group::Gadgets, L"Smoke bomb", L"Grip right shoulder, throw", L"RB",
+     Hand::Right, Part::Grip, Spot::RightShoulder, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On},
+    {Group::Gadgets, L"Take gourd", L"Grip low on right hip", L"None",
+     Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"torso_gadgets.txt", Status::Changing, Default::On},
+    {Group::Gadgets, L"Heal", L"Gourd at mouth, trigger", L"D-pad down",
+     Hand::Right, Part::Trigger, Spot::Mouth, Motion::None, L"torso_gadgets.txt", Status::Tested, Default::On},
+    {Group::Gadgets, L"Put back", L"Let go slowly", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"torso_gadgets.txt", Status::Tested, Default::On},
+    {Group::Gadgets, L"Chosen tool", L"Empty right grip", L"RB",
+     Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    // --- Menus -------------------------------------------------------------------------------
+    {Group::Menus, L"Pause, map", L"Left menu button", L"Start",
+     Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Menus, L"Choose", L"A button", L"A",
+     Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Menus, L"Back", L"B button", L"B",
+     Hand::Right, Part::B, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Menus, L"X, Y", L"X and Y buttons", L"X, Y",
+     Hand::Left, Part::X, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Menus, L"Tabs", L"Grips", L"LB, RB",
+     Hand::Both, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Menus, L"Triggers", L"Triggers", L"LT, RT",
+     Hand::Both, Part::Trigger, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+    {Group::Menus, L"Cursor", L"Left stick", L"Left stick",
+     Hand::Left, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On},
+};
+
+inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof(kControls[0]));
+
+// --- The first launch ------------------------------------------------------------------------
+//
+// The Controls page opens by itself once, before the first Play: at the start of a launcher
+// whose State has no controls_seen=1 (tsushimavr_launcher.ini in the game folder), unless Skip
+// launcher is counting down to start the game (then it opens the next time the launcher stays
+// open). Showing the page sets the flag. --page 7 opens it whatever the flag says.
+inline constexpr const char* kSeenKey = "controls_seen";
+
+inline bool ShowOnStart(bool seen, bool forced, bool skipping) {
+    return forced || (!seen && !skipping);
+}
+
+// The flag's line in the State file, as SaveState writes it.
+inline std::string SeenLine(bool seen) {
+    return std::string(kSeenKey) + (seen ? "=1\n" : "=0\n");
+}
+
+// The flag from one line of the State file ("key=value", a '\r' or '\n' at the end allowed);
+// false for any other line.
+inline bool SeenFromLine(const char* line) {
+    const char* key = kSeenKey;
+    while (*key && *line == *key) {
+        ++key;
+        ++line;
+    }
+    return *key == '\0' && line[0] == '=' && line[1] == '1' &&
+           (line[2] == '\0' || line[2] == '\r' || line[2] == '\n');
+}
+
+// The flag from the whole State file: false when no line sets it.
+inline bool SeenFromText(const std::string& text) {
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        if (SeenFromLine(text.substr(start, end - start).c_str())) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+}  // namespace tsv::controls

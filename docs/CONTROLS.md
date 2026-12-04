@@ -1,0 +1,162 @@
+# Controls (Quest 3 / Touch)
+
+The source of truth for the launcher's Controls page (`src/launcher/ControlsTable.h` holds the same rows, same labels, same order; `controls_guide_selftest` checks the table). Read from the code on 2026-12-04 (HeadTracking.cpp input mapping, SwordButtons.h, StickShift.h, HorseCall.h, TorsoGadgets.h, BowGrips.h, Reins.h, ReinSteer.h, ReinMount.h, StandoffInput.h, BladeWipe.h, HeavySwing.h, CalibrationPrompt.h, Comfort.h, LauncherCore.h defaults), and brought up to date with `feat/alpha-next` at ddf670e (the guard by the sword's pose only, the reins of bouts 134 to 139, `intro_horde.txt`).
+
+- **Replaces**: the Xbox pad button the mod presses through ViGEmBus. None: the game has no button for it.
+- **Default**: On = works with the launcher's default (tested) settings; Option = off until turned on.
+- **Status**: Tested = seen working in the headset; New = built and on, not confirmed in the headset yet (the page marks it "Not tested yet", so it promises nothing); Changing = the owner has decided a new gesture or spot that is being built (the page marks it "Changing soon").
+- **Tabs** of the launcher's page (`controls::Context`): On foot = Basics and Comfort; Sword = Sword, Defence and Standoffs; Riding = Horse; Bow, gadgets = Bow and Gadgets; Menus = Menus.
+
+## Basics
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Move | Left stick, where you look | Left stick | Left, Stick | - | On | Tested |
+| Walk | Step in your room | Left stick | None, None | `room_scale.txt` | On | Tested |
+| Turn | Right stick | Right stick | Right, Stick | - | On | Tested |
+| Look | Turn your head | Camera | None, None | - | On | Tested |
+| Run | Click left stick | L3 | Left, StickClick | - | On | Tested |
+| Jump, climb | A button | A | Right, A | - | On | Tested |
+| Interact | Y button | Y | Left, Y | - | On | Tested |
+| Crouch | Crouch for real | None, looks only | None, None | `no_leg_follow.txt` | On | Tested |
+| D-pad | Right click held, left stick | D-pad | Both, StickClick | - | On | Tested |
+| R3 | Tap right stick click | R3 | Right, StickClick | - | On | Tested |
+
+## Comfort
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Recenter | Hold right stick click | None | Right, StickClick | - | On | Tested |
+| Calibrate | Arms out in a T at start | None | None, None | `no_calibration_prompt.txt` | On | New |
+| Skip calibration | B button | None | Right, B | `no_calibration_prompt.txt` | On | New |
+| Snap turn | Flick right stick | Right stick | Right, Stick | `turn_mode.txt` | Option | New |
+| Calibrate anytime | Hold a T for 3 s | None | None, None | `auto_calibrate.txt` | Option | New |
+
+## Sword
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Draw sword | Grip the hilt, pull | LB | Right, Grip | `no_sword_draw.txt` | On | Tested |
+| Hold scabbard | Left grip on the scabbard | None | Left, Grip | `no_sword_draw.txt` | On | Tested |
+| Thumb push | Left stick click on scabbard | None | Left, StickClick | `no_sword_draw.txt` | On | Tested |
+| Sheathe | Slide the blade in, let go | D-pad right | Right, Grip | `no_sword_draw.txt` | On | Tested |
+| Light attack | Swing | X | Right, Grip | `real_hits.txt` | On | Tested |
+| Stab | Thrust the point | X | Right, Grip | `real_hits.txt` | On | Tested |
+| Heavy attack | Big two-hand swing | Y | Both, Grip | `no_heavy_swing.txt` | On | New |
+| Two hands | Left grip on the hilt too | None | Both, Grip | `anchors.txt` | On | Tested |
+| Finisher | Killing swing | X | Right, Grip | `finishers.txt` | On | Tested |
+| Drop sword | Let go | None | Right, Grip | `no_sword_draw.txt` | On | Tested |
+| Throw sword | Swing and let go | None | Right, Grip | `no_sword_draw.txt` | On | Tested |
+| Force pull | Grip, sword within 2 m | None | Right, Grip | `realistic_grab.txt` | On | Tested |
+| Plant sword | Drop it point first | None | Right, Grip | `no_blade_stick.txt` | On | Tested |
+| Wipe blade | Left grip on the blade, slide | D-pad right | Left, Grip | `blade_wipe.txt` | On | New |
+
+## Defence
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Block | Blade across the attack | LB | Right, Grip | `game_parry.txt` | On | Tested |
+| Parry | Swing into the attack | LB, timed | Right, Grip | `game_parry.txt` | On | Tested |
+| Perfect parry | Two hands, at the last moment | LB, last moment | Both, Grip | `game_parry.txt` | On | Tested |
+| Deflect arrows | Swat them with the blade | LB | Right, Grip | `arrow_deflect.txt` | On | Tested |
+| Dodge, roll | B button | B | Right, B | - | On | Tested |
+
+## Standoffs
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Start standoff | Grip scabbard, left thumb rest | D-pad up | Left, ThumbRest | `standoffs.txt` | On | Changing |
+| Wait | Right hand still on the hilt | Hold Y | Right, Grip | `standoffs.txt` | On | Changing |
+| Strike | Draw-cut as he attacks | Release Y | Right, Grip | `standoffs.txt` | On | Changing |
+
+## Horse
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Call horse | Thumb rest, hand at mouth | D-pad left | Either, ThumbRest | - | On | Tested |
+| Mount | Grab the lit reins | Y | Either, Grip | `no_rein_mount.txt` | On | New |
+| Ride on | Hold the reins | Left stick | Either, Grip | `reins.txt` | On | New |
+| Steer | Rein hand to a side | Left stick | Either, Grip | `reins.txt` | On | New |
+| Slow, stop | Pull the reins back | Left stick | Either, Grip | `reins.txt` | On | New |
+| Back up | Keep pulling back | Left stick | Either, Grip | `reins.txt` | On | New |
+| Gallop | Flick the reins | L3 | Both, Grip | `reins.txt` | On | New |
+| Let go | Reins drop, horse stops | None | Either, Grip | `reins.txt` | On | New |
+| Dismount | Y button | Y | Left, Y | - | On | Tested |
+| Stick steer | Left stick, it always wins | Left stick | Left, Stick | - | On | Tested |
+| Stick back up | Left stick straight back | None | Left, Stick | `no_horse_back.txt` | On | Tested |
+| Saddle draw | Grip the hilt, pull | X | Right, Grip | `horse_sword.txt` | On | Tested |
+| Air draw | Draw while jumping off | X, LB | Right, Grip | `dismount_draw.txt` | On | Tested |
+
+## Bow
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Take bow | Left grip behind left shoulder | LT | Left, Grip | `vr_bow.txt` | On | New |
+| Take arrow | Right grip at right hip | None | Right, Grip | `vr_bow.txt` | On | Changing |
+| Draw | Arrow to the string, pull | RT | Right, Grip | `vr_bow.txt` | On | New |
+| Aim | Point the bow | Right stick | Left, Grip | `vr_bow.txt` | On | New |
+| Shoot | Let go of the arrow | RT release | Right, Grip | `vr_bow.txt` | On | New |
+| Put bow away | Let go of the bow | LT release | Left, Grip | `vr_bow.txt` | On | New |
+
+## Gadgets
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Sticky bomb | Grip right chest, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Smoke bomb | Grip right shoulder, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
+| Heal | Gourd at mouth, trigger | D-pad down | Right, Trigger | `torso_gadgets.txt` | On | Tested |
+| Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Chosen tool | Empty right grip | RB | Right, Grip | - | On | Tested |
+
+## Menus
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Pause, map | Left menu button | Start | Left, Menu | - | On | Tested |
+| Choose | A button | A | Right, A | - | On | Tested |
+| Back | B button | B | Right, B | - | On | Tested |
+| X, Y | X and Y buttons | X, Y | Left, X | - | On | Tested |
+| Tabs | Grips | LB, RB | Both, Grip | - | On | Tested |
+| Triggers | Triggers | LT, RT | Both, Trigger | - | On | Tested |
+| Cursor | Left stick | Left stick | Left, Stick | - | On | Tested |
+
+## The launcher's page (built 2026-12-04, `feat/controls-guide-2`)
+
+**Controls** is a section of Settings (`Page::Controls`, `--page 7`, first in the side bar, players see it) and a button next to Settings on the home screen. Five tabs (On foot, Sword, Riding, Bow, gadgets, Menus) over two columns of rows: the name in bold, how in one short dim line, a thin heading where a tab has more than one group. A filled amber dot marks "Not tested yet", an amber ring "Changing soon", and "Off" at the end of a row an option that is off by default; the marks a tab uses are named once at its bottom. Nothing else: what a row replaces and its setting are only here.
+
+It opens by itself once, before the first Play: a launcher start whose State (`tsushimavr_launcher.ini`) has no `controls_seen=1` opens on it, unless Skip launcher is counting down or `--page` was given. Showing the page sets `controls_seen=1` and saves the State (only with a game folder). `--controls-tab N` picks the tab, for pictures. Code: `BuildControlsPage`, `PaintControls` in Launcher.cpp; `ShowOnStart`, `SeenLine`, `SeenFromLine`, `SeenFromText` in ControlsTable.h, checked by `controls_guide_selftest` (with the table: each label once, a context, a gesture, short lines, the setting one of the launcher's).
+
+Not done: the controller drawings and body icons planned first (`Hand`, `Part`, `Spot`, `Motion` are in the table for them), and screenshots in `build\shots`.
+
+## Changed in the code since this list was first written
+
+- **Guard** (7c7a592, COMBAT-DESIGN.md 2.8): the left grip is never the game's LB while the mod knows the sword. The guard is only the blade held across the attack (Block, Parry, Perfect parry, Deflect arrows press LB for it). The row "Guard: empty left grip, sword out" is gone.
+- **Reins** (bouts 134 to 139, Reins.h, ReinSteer.h, ReinMount.h): either hand alone holds the reins and steers; whichever hand holds them steers. The steer is the held hands' move to a side, measured in the room about the way the head faced at the take (a stick's feel, 2 to 13 cm). Mount: a grip at the lit bar of his horse's reins (MountGlow, 35 cm, retried while held). Letting go no longer dismounts (`letgo` is off since bout 134): the reins drop, the horse stops, and Y gets off as in the game. Pulling back slows and stops, and kept pulled back (0.5 s, or 8 cm further) backs up. The gallop is a flick of the reins (both hands, 12 cm in 0.15 s) or both pushed forward; a second spur never stops it. The launcher's label for `no_rein_mount.txt` now says "Grab the reins to get on the horse; Y gets off".
+- **Intro fight** (7628ee8, `intro_horde.txt`, INTRO-HORDE.md): merged, on by default, launcher default "16 24 2 60 3 4 6 60 3 1" (`<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>`). It adds Mongols to the story's rosters while samurai allies fight near Jin (at least 16 near him, at most 24, 60 added per fight, only with frame rate to spare), adds no allies, and the Mongols' hits on the allies do 3 times the damage until one is left. No control: nothing on the page. Not tested in the game yet.
+
+## Unclear, for the owner
+
+1. **View/Back is never sent** (`pad.back` is never set in HeadTracking.cpp). The game's map/touchpad button has no control; START opens the menus. Decided: the map gesture below (not built).
+2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
+3. **Right trigger and R3 pass through**: what they do in the game (stance? focused hearing?) is not in the code; the guide just says RT, R3.
+4. **An empty right grip is still RB** (throws the game's chosen tool, "Chosen tool" on the page). The guard decision removed the left grip's LB only. Should the right grip's RB go too ("empty grips must not press LB/RB")?
+5. **Gourd and quiver are both at the right hip** in the code (GourdFirst decides by distance). Decided: gourd at the right thigh, quiver at the lower back; not built, so the page marks Take gourd and Take arrow "Changing soon".
+6. **Heavy swing (Y), blade wipe, bow, reins mount/steer/gallop/let go, calibration prompt** are on by default but not confirmed in the headset: marked New.
+7. **Y still mounts** as in the game, besides the reins.
+8. Crouching only lowers Jin's body (no game crouch/stealth): is that the wanted message?
+9. Sheathe 'replaces D-pad right' only in effect: the mod never asks the game to put the sword away.
+10. Physical dodge (COMBAT-DESIGN 2.5) is not built: dodge is still B.
+11. **Menu tabs with the sword known**: the left grip is kept from the game while the mod knows the sword (drawn or put away), so L1 may not change tabs in the pause menu then (COMBAT-DESIGN.md 2.8 test 6). The page still says "Tabs: Grips".
+
+## Owner decisions (2026-12-04, after reading the open points)
+
+- **Motion only is fine.** In VR some game buttons are replaced by a motion and have no button at all.
+- **Map:** right hand up to the right ear, plus a touch on the right thumb rest (sends the pad's View/Back). New, to build; not on the page until it is.
+- **Wind call (guiding wind):** both hands idle and both thumb rests touched (believed to be D-pad up on the pad; check). New, to build; not on the page until it is.
+- **Guard:** only the physical guard (the blade meeting the attack) guards. Empty grips must not press LB/RB or any guard; no buttons guard. **Merged** for the left grip (7c7a592); see open point 4 for the right.
+- **Gourd:** at the right thigh. **Quiver:** at the lower back (motion-wise, for now). The code's anchors still say the right hip; the page marks both "Changing soon" and shows today's spot.
+- **Reins:** whichever hand holds the reins steers. **Built** (Reins.h, either hand alone).
+- **Standoffs:** being reworked on another branch: the start becomes the left grip on the scabbard plus the left thumb on the thumb rest (no L3; today's code still starts one with the left stick click while the scabbard is held). The page shows the new start, and all three standoff rows "Changing soon".
+- **Intro fight (INTRO-HORDE):** no extra allies; allies should die; Jin's side outnumbered, barely making it out of the opening fights (the boss fight is still lost, as in the game). **Merged** as `intro_horde.txt` (above).

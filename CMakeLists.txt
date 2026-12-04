@@ -1164,3 +1164,16 @@ set_target_properties(launcher_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the launcher's Controls page (src/launcher/ControlsTable.h): no label twice,
+# every row in a context and with a gesture, its setting one of the launcher's, the lines short,
+# and the controls_seen flag's round trip through the State file. Run:
+#   build\bin\controls_guide_selftest.exe
+add_executable(controls_guide_selftest tests/controls_guide_selftest.cpp)
+target_include_directories(controls_guide_selftest PRIVATE src)
+target_compile_options(controls_guide_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(controls_guide_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
