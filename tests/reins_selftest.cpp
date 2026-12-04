@@ -116,10 +116,10 @@ void TestTake() {
     // Too far.
     Reins far;
     Input off = OnReins(c);
-    off.pose.hand[1][0] += c.reach + 1.0f;
+    off.pose.hand[1][0] += c.guard + 1.0f;
     off.grip[1] = true;
     o = far.Update(c, off);
-    Check("a press out of reach: nothing", !o.any() && o.event[1] == Event::None);
+    Check("a press past the guard: nothing", !o.any() && o.event[1] == Event::None);
 
     // Busy hands (the sword, a gadget, the bow) keep what they hold.
     Reins busy;
@@ -361,6 +361,103 @@ void TestTuning() {
     }
 }
 
+// Bouts 106 to 108: the left grip at the reins takes them, not the scabbard; a gadget near
+// the reins does not take a press there; the grip that got him on holds them.
+void TestPriority() {
+    const Config c = Parse(true, nullptr, 0);
+    {
+        const float n[12] = {30, 10, 10, 18, 15, 20, 8, 20, 1, 0, 0, 40};
+        Check("the guard read", c.guard == 26.0f && Parse(true, n, 12).guard == 40.0f);
+    }
+    {
+        const float n[12] = {36, 24, 12, 20, 25, 30, 10, 22, 1, 3, 0.2f, 10};
+        Check("a guard under the reach is the reach", Parse(true, n, 12).guard == 20.0f);
+    }
+    {
+        Reins r;  // the left hand 8 cm from the bar and 3 from the scabbard's anchor
+        Input in = OnReins(c);
+        in.pose.hand[0][2] += 8.0f;
+        in.pose.other[0] = 3.0f;
+        in.grip[0] = true;
+        const Output o = r.Update(c, in);
+        Check("the left grip at the reins takes them, not the scabbard",
+              o.held[0] && o.event[0] == Event::Took);
+    }
+    {
+        Reins r;  // within reach, a kunai nearer: the reins all the same
+        Input in = OnReins(c);
+        in.pose.hand[1][2] += 12.0f;
+        in.pose.gadget[1] = 4.0f;
+        in.grip[1] = true;
+        const Output o = r.Update(c, in);
+        Check("within reach: the reins, though a gadget is nearer",
+              o.held[1] && o.event[1] == Event::Took);
+    }
+    {
+        Reins r;  // past the reach, within the guard, nothing nearer: the reins
+        Input in = OnReins(c);
+        in.pose.hand[1][2] += 22.0f;
+        in.pose.gadget[1] = 30.0f;
+        in.grip[1] = true;
+        Output o = r.Update(c, in);
+        Check("in the guard, the reins nearest: taken", o.held[1] && o.event[1] == Event::Took);
+        Reins g;
+        in.pose.gadget[1] = 6.0f;
+        o = g.Update(c, in);
+        Check("in the guard, a gadget nearer: the gadget's", !o.held[1] &&
+                                                               o.event[1] == Event::Gadget);
+        Reins h;
+        in.pose.gadget[1] = -1.0f;
+        in.pose.other[1] = 10.0f;
+        o = h.Update(c, in);
+        Check("in the guard, the hilt nearer: the hilt's", !o.held[1] &&
+                                                             o.event[1] == Event::Nearer);
+        Reins f;
+        in.pose.other[1] = -1.0f;
+        in.pose.hand[1][2] += 10.0f;  // 32 cm: past the guard
+        o = f.Update(c, in);
+        Check("past the guard: nothing", !o.held[1] && o.event[1] == Event::None);
+    }
+    {
+        Reins r;  // the grip that got him on, held, the hand far from the bar
+        Input in = OnReins(c);
+        in.pose.hand[1][2] += 60.0f;
+        in.grip[1] = true;
+        in.carry[1] = true;
+        Output o = r.Update(c, in);
+        Check("carried from getting on: held without a press",
+              o.held[1] && o.event[1] == Event::Carried);
+        Check("carried: it steers from where it is", Near(o.steer, 0.0f) && o.mode == Mode::Go);
+        Reins b;
+        in.busy[1] = true;
+        o = b.Update(c, in);
+        Check("carried, but the hand holds something: not held", !o.held[1]);
+        Reins u;
+        in.busy[1] = false;
+        in.pose.valid[1] = false;
+        o = u.Update(c, in);
+        Check("carried, the hand not tracked: not yet", !o.held[1]);
+        in.pose.valid[1] = true;
+        o = u.Update(c, in);
+        Check("and once it is", o.held[1] && o.event[1] == Event::Carried);
+        Reins w;
+        Input foot = OnReins(c);
+        foot.pose.riding = false;
+        foot.grip[0] = foot.carry[0] = true;
+        o = w.Update(c, foot);
+        Check("carried on foot: nothing", !o.any());
+    }
+    {
+        Reins r;  // either hand alone holds and steers them (one grip, either or)
+        Input in = OnReins(c);
+        in.grip[1] = true;
+        r.Update(c, in);
+        in.pose.hand[1][1] += 18.0f;  // the right hand 18 cm left: half a left turn
+        const Output o = r.Update(c, in);
+        Check("the right hand alone steers", o.held[1] && !o.held[0] && Near(o.steer, 0.5f));
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -372,6 +469,7 @@ int main() {
     TestPlace();
     TestNearer();
     TestTuning();
+    TestPriority();
     std::printf("reins_selftest: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

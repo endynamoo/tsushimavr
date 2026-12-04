@@ -833,6 +833,18 @@ set_target_properties(reins_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for getting on and off the horse with the reins: the mount press on foot,
+# the grip carried into the saddle, and the dismount after letting go (header only). Run:
+#   buildinein_mount_selftest.exe
+add_executable(rein_mount_selftest tests/rein_mount_selftest.cpp)
+target_include_directories(rein_mount_selftest PRIVATE src)
+target_compile_options(rein_mount_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_mount_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Jin's hands on the reins: the reins' ends from the horse's joints, the
 # fist, the game's hand and the made one, and the hold's easing and letting go (header only).
 # Run:

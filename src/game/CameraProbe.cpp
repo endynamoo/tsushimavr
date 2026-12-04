@@ -80,6 +80,7 @@
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
+#include "game/ReinMount.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
@@ -591,6 +592,9 @@ std::mutex g_reinEndsMutex;
 float g_reinEnds[2][3] = {};  // under g_reinEndsMutex, as the rest
 float g_reinSeat[3] = {};
 uint64_t g_reinEndsTick = 0;  // 0: never
+// The horse Jin rode last (a known horse, kHorseVtable), for getting on it by its reins
+// (ReinMount.h). Checked again before each read: it may be gone.
+std::atomic<uintptr_t> g_lastHorse{0};
 
 // Reads a switch file that may name the buttons that draw the sword (HorseSword.h).
 void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::Plan& fallback,
@@ -2682,11 +2686,50 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
 // with his hips (joint 3). `world` is his root, `joints` joints 0 to 10 as posed.
+// The reins' ends of the horse Jin rode last, in the world (its palette: joints 10 and 11,
+// ReinAnchor.h), while he is on foot. False when it is gone or not the known horse.
+bool LastHorseReins(float out[2][3]) {
+    const uintptr_t horse = g_lastHorse.load(std::memory_order_relaxed);
+    uintptr_t vtable = 0, palette = 0;
+    if (!horse || !ReadPointer(horse, &vtable) || vtable != g_mainImageBase + kHorseVtable ||
+        !ReadPointer(horse + kPawnPalette, &palette) || !palette) {
+        return false;
+    }
+    for (int side = 0; side < 2; ++side) {
+        if (!ReadFloats(palette + (reinanchor::kEnds[side] + 1) * 0x40 + 0x30, out[side], 3) ||
+            !std::isfinite(out[side][0]) || !std::isfinite(out[side][1]) ||
+            !std::isfinite(out[side][2])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void MeasureReins(const float world[16], const float* joints, const float grips[2][3],
                   const bool valid[2]) {
     reins::Pose pose;
-    pose.known = true;
-    pose.riding = HeroRiding() == 1;
+    const int ride = HeroRiding();
+    pose.known = ride != -1;
+    pose.riding = ride == 1;
+    // On foot: how far each hand is from his horse's reins, to get on by them (ReinMount.h).
+    float ends[2][3];
+    if (ride == 0 && LastHorseReins(ends)) {
+        for (int side = 0; side < 2; ++side) {
+            if (valid[side]) {
+                pose.foot[side] = reinmount::FootDistance(ends, world, grips[side]);
+            }
+        }
+        static uint64_t lastFootLog = 0;
+        const uint64_t now = GetTickCount64();
+        const float nearest = pose.foot[0] < 0.0f   ? pose.foot[1]
+                              : pose.foot[1] < 0.0f ? pose.foot[0]
+                                                    : std::fmin(pose.foot[0], pose.foot[1]);
+        if (nearest >= 0.0f && nearest <= 80.0f && now - lastFootLog >= 1000) {
+            lastFootLog = now;
+            Log("reins: on foot by his horse; LG %.0f cm and RG %.0f cm from its reins",
+                pose.foot[0], pose.foot[1]);
+        }
+    }
     const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
     const float jin = std::atan2(world[1], world[0]);
     const float horse = horseTick != 0 && GetTickCount64() - horseTick <= 200
@@ -4719,6 +4762,9 @@ void UpdateHorse(uintptr_t pawn) {
     const bool horse = read && mount && ReadPointer(mount, &vtable) &&
                        vtable == g_mainImageBase + kHorseVtable &&
                        ReadPointer(mount + kPawnPalette, &palette) && palette;
+    if (horse) {
+        g_lastHorse.store(mount, std::memory_order_relaxed);
+    }
     if (!horse) {
         static std::atomic<uintptr_t> lastOther{0};
         if (read && mount && vtable && lastOther.exchange(vtable) != vtable) {
