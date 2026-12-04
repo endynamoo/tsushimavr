@@ -1,5 +1,7 @@
 // Offline checks for the HUD split's rules (src/render/HudSplitRules.h): which clear and which
-// binding start the game's UI pass, and which copy from before it belongs to an image.
+// binding start the game's UI pass (against one frame of the draw trace of 2026-12-03), which
+// pair of copies (before and after the UI pass) belongs to an image, and the lists that wait
+// for their "after" copy.
 //
 //   build\bin\hud_split_selftest.exe
 
@@ -43,36 +45,118 @@ void TestClear() {
 }
 
 void TestBind() {
+    const Size backbuffer{2560, 1440, 28, 1};
+    const Size image{2560, 1440, 28, 1};  // the game's own target, R8G8B8A8_UNORM
     const uintptr_t ui = 0x1000;
-    Check("bind: the backbuffer with the UI depth", UiPassBind(true, ui, ui));
-    Check("bind: not the backbuffer without a depth (post-processing)", !UiPassBind(true, 0, ui));
-    Check("bind: not with another depth", !UiPassBind(true, 0x2000, ui));
-    Check("bind: not another target with the UI depth", !UiPassBind(false, ui, ui));
-    Check("bind: nothing before the clear was seen", !UiPassBind(true, 0, 0));
+    Check("bind: a target of the backbuffer's size with the UI depth",
+          UiPassBind(image, backbuffer, ui, ui));
+    Check("bind: not without a depth (post-processing, the final blit)",
+          !UiPassBind(image, backbuffer, 0, ui));
+    Check("bind: not with another depth", !UiPassBind(image, backbuffer, 0x2000, ui));
+    Check("bind: nothing before the clear was seen", !UiPassBind(image, backbuffer, 0, 0));
+    Check("bind: nothing before a backbuffer is known", !UiPassBind(image, Size{}, ui, ui));
+    Check("bind: not a target of another size",
+          !UiPassBind(Size{1280, 720, 28, 1}, backbuffer, ui, ui));
+    Check("bind: not multisampled", !UiPassBind(Size{2560, 1440, 28, 4}, backbuffer, ui, ui));
+    Check("bind: another format of that size is still the UI's target (HDR)",
+          UiPassBind(Size{2560, 1440, 10, 1}, backbuffer, ui, ui));
+}
+
+// The binds of one frame of the draw trace of 2026-12-03 (frame 1, its lines 1758 to 3456),
+// in order: the target and the depth of each OMSetRenderTargets that matters. Bout 128's rule
+// (a swapchain buffer with the UI depth) found none of them; the UI pass is the game's own
+// 2560x1440 target (0x...A870) with the late D32S8 (0x...AB30), and a swapchain buffer
+// (0x...B370) is bound only at the end, with no depth.
+void TestTraceFrame() {
+    const Size backbuffer{2560, 1440, 28, 1};
+    const uintptr_t uiDepth = 0x15BBD97AB30, sceneDepth = 0x15B8E623E10,
+                    lateDepth = 0x15A2ADE4080;
+    struct Bind {
+        const char* what;
+        Size size;
+        uintptr_t depth;
+        bool ui;
+    };
+    const Size rgba{2560, 1440, 28, 1};
+    const Size half{2560, 1440, 10, 1};
+    const Bind binds[] = {
+        {"post-processing into the image", rgba, lateDepth, false},
+        {"the scene (R16G16B16A16)", half, sceneDepth, false},
+        {"another R8G8B8A8 target with the scene's depth", rgba, sceneDepth, false},
+        {"the image with the late depth", rgba, lateDepth, false},
+        {"the UI pass: bound, its depth cleared", rgba, uiDepth, true},
+        {"the UI pass bound again on another list", rgba, uiDepth, true},
+        {"the UI pass on the thread that draws the UI", rgba, uiDepth, true},
+        {"the image drawn into the output target", rgba, 0, false},
+        {"the output drawn into the swapchain's buffer", rgba, 0, false},
+    };
+    int found = 0;
+    for (const Bind& b : binds) {
+        const bool ui = UiPassBind(b.size, backbuffer, b.depth, uiDepth);
+        found += ui ? 1 : 0;
+        Check(b.what, ui == b.ui);
+    }
+    Check("trace: the UI pass's three binds are found", found == 3);
 }
 
 void TestPick() {
     Entry ring[kRing];
-    const uintptr_t a = 0xA0, b = 0xB0, c = 0xC0;
-    Check("pick: none in an empty ring", Pick(ring, kRing, a, 10) == -1);
-    // The game records frame 9 (FrameIndex 9) into a, then presents it as present 10.
-    ring[0] = Entry{9, a, 1};
-    ring[1] = Entry{10, b, 2};
-    ring[2] = Entry{11, c, 3};
-    Check("pick: the copy of the backbuffer presented", Pick(ring, kRing, a, 10) == 0);
-    Check("pick: not one recorded after this present", Pick(ring, kRing, c, 11) == -1);
-    Check("pick: a later present of b", Pick(ring, kRing, b, 11) == 1);
-    Check("pick: too old is none (the HUD uses the key)", Pick(ring, kRing, a, 9 + kRing) == -1);
-    // b recorded again later: the newer one.
-    ring[3] = Entry{12, b, 4};
-    Check("pick: the newest of that backbuffer", Pick(ring, kRing, b, 13) == 3);
-    Check("pick: an unknown backbuffer is none", Pick(ring, kRing, 0xD0, 13) == -1);
+    const uintptr_t a = 0xA0, b = 0xB0;
+    Check("pick: none in an empty ring", Pick(ring, kRing, 10) == -1);
+    // The game records frame 9 (FrameIndex 9) into its target, then presents it as present 10.
+    ring[0] = Entry{9, a, 1, true};
+    ring[1] = Entry{10, a, 2, true};
+    ring[2] = Entry{11, a, 3, false};  // its "after" copy not recorded yet
+    Check("pick: the pair of the frame presented", Pick(ring, kRing, 10) == 0);
+    Check("pick: the newest finished pair before the present", Pick(ring, kRing, 11) == 1);
+    Check("pick: not an unfinished pair", Pick(ring, kRing, 12) == 1);
+    Check("pick: not one recorded after this present", Pick(ring, kRing, 9) == -1);
+    Check("pick: too old is none (the HUD uses the key)", Pick(ring, kRing, 10 + kRing) == -1);
+    // Any target: the presented backbuffer is not the one the UI drew into.
+    ring[3] = Entry{12, b, 4, true};
+    Check("pick: any target, the newest", Pick(ring, kRing, 13) == 3);
 
-    Check("copied: once a frame and backbuffer", AlreadyCopied(ring, kRing, b, 12));
+    Check("copied: once a frame and target", AlreadyCopied(ring, kRing, b, 12));
     Check("copied: another frame is not", !AlreadyCopied(ring, kRing, b, 13));
-    Check("copied: another backbuffer is not", !AlreadyCopied(ring, kRing, a, 12));
+    Check("copied: another target is not", !AlreadyCopied(ring, kRing, a, 12));
     Entry empty[kRing];
     Check("copied: an empty ring has none", !AlreadyCopied(empty, kRing, 0, 0));
+
+    // Finish: only the entry its "before" copy wrote.
+    Check("finish: the entry written", Finish(ring, kRing, 2, 3) && ring[2].done);
+    Check("finish: then it is picked", Pick(ring, kRing, 12) == 2);
+    ring[1] = Entry{14, a, 5, false};  // slot 1 reused by a later frame
+    Check("finish: not a slot reused since", !Finish(ring, kRing, 1, 2) && !ring[1].done);
+    Check("finish: not outside the ring", !Finish(ring, kRing, kRing, 5));
+    Check("finish: not a never-written number", !Finish(ring, kRing, 0, 0));
+}
+
+void TestPending() {
+    Pending table[kPending];
+    const uintptr_t list = 0x10, other = 0x20, target = 0xA0;
+    Pending out;
+    Check("pending: nothing to take at first", !Take(table, kPending, list, 0, &out));
+    Check("pending: a list waits", Wait(table, kPending, Pending{list, target, 2, 7}));
+    // A barrier on another resource of that list does not end the pass.
+    Check("pending: not taken by another resource", !Take(table, kPending, list, 0xB0, &out));
+    Check("pending: not taken by another list", !Take(table, kPending, other, target, &out));
+    // The barrier on its target (or its Close, target 0) does, once.
+    Check("pending: taken by its target",
+          Take(table, kPending, list, target, &out) && out.at == 2 && out.number == 7);
+    Check("pending: only once", !Take(table, kPending, list, 0, &out));
+    Check("pending: taken at Close", Wait(table, kPending, Pending{list, target, 3, 8}) &&
+                                         Take(table, kPending, list, 0, &out) && out.number == 8);
+    // A list that waits again replaces its wait (one pass a list).
+    Wait(table, kPending, Pending{list, target, 0, 9});
+    Wait(table, kPending, Pending{list, target, 1, 10});
+    Check("pending: the newer wait", Take(table, kPending, list, 0, &out) && out.number == 10 &&
+                                         !Take(table, kPending, list, 0, &out));
+    // Full: that pass stays unfinished, so Pick never gives it.
+    for (int i = 0; i < kPending; ++i) {
+        Wait(table, kPending, Pending{static_cast<uintptr_t>(0x100 + i), target, 0, 1});
+    }
+    Check("pending: full refuses", !Wait(table, kPending, Pending{0x999, target, 0, 1}));
+    Check("pending: the null list is never taken", !Take(table, kPending, 0, 0, &out));
 }
 
 }  // namespace
@@ -80,7 +164,9 @@ void TestPick() {
 int main() {
     TestClear();
     TestBind();
+    TestTraceFrame();
     TestPick();
+    TestPending();
     std::printf("hud_split_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

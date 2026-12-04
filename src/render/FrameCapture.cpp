@@ -24,7 +24,9 @@ using Microsoft::WRL::ComPtr;
 
 struct Slot {
     ComPtr<ID3D12Resource> texture;
-    ComPtr<ID3D12Resource> beforeUi;  // render/HudSplit.h: made when first needed
+    // render/HudSplit.h: the UI target before and after the UI pass, made when first needed
+    ComPtr<ID3D12Resource> beforeUi;
+    ComPtr<ID3D12Resource> afterUi;
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     uint64_t fenceValue = 0;  // 0 = holds no image
@@ -133,6 +135,7 @@ bool PrepareSlot(Slot& slot, ID3D12Device* device, const D3D12_RESOURCE_DESC& so
         }
         slot.texture.Reset();
         slot.beforeUi.Reset();
+        slot.afterUi.Reset();
     }
     slot.fenceValue = 0;
 
@@ -234,6 +237,51 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     barrier.Transition.StateBefore = before;
     barrier.Transition.StateAfter = after;
     return barrier;
+}
+
+// One of the HUD split's images (render/HudSplit.h, in COMMON) into the slot's own texture of
+// its size and format (made, or made again, here: the slot is free, see PrepareSlot), both
+// left in COMMON. False when the texture could not be made.
+bool CopyAside(ID3D12Device* device, ID3D12GraphicsCommandList* list,
+               ComPtr<ID3D12Resource>& texture, ID3D12Resource* source) {
+    const D3D12_RESOURCE_DESC want = source->GetDesc();
+    if (texture) {
+        const D3D12_RESOURCE_DESC have = texture->GetDesc();
+        if (have.Width != want.Width || have.Height != want.Height ||
+            have.Format != want.Format) {
+            texture.Reset();
+        }
+    }
+    if (!texture) {
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = want.Width;
+        desc.Height = want.Height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = want.Format;
+        desc.SampleDesc = {1, 0};
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        const HRESULT hr = device->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+            IID_PPV_ARGS(&texture));
+        if (FAILED(hr)) {
+            static bool logged = false;
+            texture.Reset();
+            return LogOnce(&logged, "texture for the HUD split's images failed", hr);
+        }
+    }
+    const D3D12_RESOURCE_BARRIER copyIn[2] = {
+        Transition(source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
+        Transition(texture.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)};
+    list->ResourceBarrier(2, copyIn);
+    list->CopyResource(texture.Get(), source);
+    const D3D12_RESOURCE_BARRIER copyOut[2] = {
+        Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)};
+    list->ResourceBarrier(2, copyOut);
+    return true;
 }
 
 // For this device and format. A new format is never used: the old pipeline could still be
@@ -413,42 +461,13 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                    D3D12_RESOURCE_STATE_COPY_DEST)};
     slot.list->ResourceBarrier(2, begin);
     slot.list->CopyResource(slot.texture.Get(), backbuffer);
-    // The same image from before the game's UI pass, for the HUD's quads (render/HudSplit.h):
-    // its copy rests in COMMON, and so does the slot's.
+    // The game's UI target from before and after its UI pass of this same game frame, for the
+    // HUD's quads (render/HudSplit.h): the copies rest in COMMON, and so do the slot's.
     hudsplit::NoteBackbuffer(backbuffer);
-    ID3D12Resource* const beforeUi = hudsplit::Find(backbuffer, presentFrame);
-    bool haveBeforeUi = false;
-    if (beforeUi) {
-        if (!slot.beforeUi) {
-            D3D12_RESOURCE_DESC desc = slot.texture->GetDesc();
-            D3D12_HEAP_PROPERTIES heap{};
-            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-            const HRESULT hr = device->CreateCommittedResource(
-                &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                IID_PPV_ARGS(&slot.beforeUi));
-            if (FAILED(hr)) {
-                static bool logged = false;
-                LogOnce(&logged, "texture for the image before the UI failed", hr);
-                slot.beforeUi.Reset();
-            }
-        }
-        if (slot.beforeUi) {
-            const D3D12_RESOURCE_BARRIER copyIn[2] = {
-                Transition(beforeUi, D3D12_RESOURCE_STATE_COMMON,
-                           D3D12_RESOURCE_STATE_COPY_SOURCE),
-                Transition(slot.beforeUi.Get(), D3D12_RESOURCE_STATE_COMMON,
-                           D3D12_RESOURCE_STATE_COPY_DEST)};
-            slot.list->ResourceBarrier(2, copyIn);
-            slot.list->CopyResource(slot.beforeUi.Get(), beforeUi);
-            const D3D12_RESOURCE_BARRIER copyOut[2] = {
-                Transition(beforeUi, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                           D3D12_RESOURCE_STATE_COMMON),
-                Transition(slot.beforeUi.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                           D3D12_RESOURCE_STATE_COMMON)};
-            slot.list->ResourceBarrier(2, copyOut);
-            haveBeforeUi = true;
-        }
-    }
+    const hudsplit::Pair split = hudsplit::Find(backbuffer, presentFrame);
+    const bool haveBeforeUi =
+        split && CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before) &&
+        CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after);
     hudsplit::LogSecond(haveBeforeUi);
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
     // After the copy: the headset draws its own.
@@ -591,10 +610,17 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
             D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
             handle.ptr += static_cast<SIZE_T>(best[eye]) * descriptorSize;
             device->CreateShaderResourceView(s.slots[best[eye]].texture.Get(), &srv, handle);
-            // Its copy from before the UI pass, kSlots further on.
-            if (s.slots[best[eye]].frame.beforeUi && s.slots[best[eye]].beforeUi) {
-                handle.ptr += static_cast<SIZE_T>(kSlots) * descriptorSize;
-                device->CreateShaderResourceView(s.slots[best[eye]].beforeUi.Get(), &srv, handle);
+            // The UI target from before the UI pass kSlots further on, and from after it
+            // 2 * kSlots further on (render/HudSplit.h), each in its own format.
+            const Slot& slot = s.slots[best[eye]];
+            if (slot.frame.beforeUi && slot.beforeUi && slot.afterUi) {
+                ID3D12Resource* const split[2] = {slot.beforeUi.Get(), slot.afterUi.Get()};
+                for (int k = 0; k < 2; ++k) {
+                    D3D12_SHADER_RESOURCE_VIEW_DESC view = srv;
+                    view.Format = split[k]->GetDesc().Format;
+                    handle.ptr += static_cast<SIZE_T>(kSlots) * descriptorSize;
+                    device->CreateShaderResourceView(split[k], &view, handle);
+                }
             }
             s.held[eye] = best[eye];
         }

@@ -2073,8 +2073,9 @@ bool CreateBlitRoot() {
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    // The images, then their copies from before the UI pass (render/HudSplit.h).
-    heapDesc.NumDescriptors = 2 * capture::kSlots;
+    // The images, then the UI target from before and from after the UI pass
+    // (render/HudSplit.h, capture::Acquire).
+    heapDesc.NumDescriptors = 3 * capture::kSlots;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_srvHeap)))) {
         Log("xr: SRV heap creation failed");
@@ -3029,13 +3030,16 @@ void RecordHud(bool haveGame) {
     }
     D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
     srv.ptr += static_cast<UINT64>(g_frames[1].slot) * g_srvSize;
-    // Its copy from before the game's UI pass (render/HudSplit.h), when there is one: the
-    // HUD then shows only what the UI drew. Without it, the image itself is bound there too,
+    // The game's UI target from before and after its UI pass of the same game frame
+    // (render/HudSplit.h), when there are both: the HUD then shows only what the UI drew,
+    // and its colours come from the "after" image, not the presented one (the UI target is
+    // not the backbuffer: bout 128). Without them, the image itself is bound in both places,
     // and the shader uses the key.
     const bool beforeUi = g_frames[1].beforeUi;
     D3D12_GPU_DESCRIPTOR_HANDLE before = srv;
     if (beforeUi) {
         before.ptr += static_cast<UINT64>(capture::kSlots) * g_srvSize;
+        srv.ptr += static_cast<UINT64>(2 * capture::kSlots) * g_srvSize;
     }
     hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi);
 }
