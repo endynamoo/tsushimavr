@@ -418,6 +418,83 @@ int main() {
         Check("enemies: hook sites", en::kCooldownAt == 0x9FD511 && en::kSuppressAt == 0x9FA63F &&
                                          en::kUnspawnAt == 0x9FF3D1);
     }
+    {
+        // The melee wave a new one replaces: why it would be done (logging only).
+        WaveState w;
+        w.now = 10 * kTicks;
+        w.start = 9 * kTicks;
+        w.most = 27;
+        w.times[0] = 4.0f;
+        w.times[1] = 10.0f;
+        w.times[2] = 5.0f;
+        w.health = 1.0f;
+        Check("wave: 1 s old, no attack yet: still running", WhyEnded(w) == kStillRunning);
+        w.start = 5 * kTicks;
+        Check("wave: 5 s with no attack: done", WhyEnded(w) == kEndNoAttack);
+        w.first = 8 * kTicks;
+        w.last = 9 * kTicks;
+        w.attacks = 2;
+        Check("wave: attacks 2 and 1 s ago: running", WhyEnded(w) == kStillRunning);
+        w.first = -1 * kTicks;
+        Check("wave: 11 s after its first attack: done", WhyEnded(w) == kEndAfterFirst);
+        w.first = 4 * kTicks;
+        w.last = 4 * kTicks;
+        Check("wave: 6 s after its last attack: done", WhyEnded(w) == kEndAfterLast);
+        w.last = 9 * kTicks;
+        w.attacks = 27;
+        Check("wave: its most attacks: done", WhyEnded(w) == kEndMostAttacks);
+        w.attacks = 3;
+        w.mercy[1] = 0.3f;
+        w.mercy[2] = 0.3f;
+        w.health = 0.25f;
+        Check("wave: no mercy before +0x734 counts", WhyEnded(w) == kStillRunning);
+        w.mercyIndex = 1;
+        Check("wave: Jin under the mercy share: spared", WhyEnded(w) == kEndMercy);
+        w.mercyIndex = 7;
+        w.mercy[2] = 0.2f;
+        Check("wave: the mercy index is held to 2", WhyEnded(w) == kStillRunning);
+        w.health = -1.0f;
+        w.mercy[2] = 1.0f;
+        Check("wave: Jin's health not known: no mercy", WhyEnded(w) == kStillRunning);
+        w.most = 0;
+        w.attacks = 0;
+        Check("wave: no most (0) is not reached", WhyEnded(w) == kStillRunning);
+        char text[200];
+        EndText(kStillRunning, text, sizeof(text));
+        Check("wave text: running", std::strstr(text, "still running") != nullptr);
+        EndText(kEndNoAttack | kEndMercy, text, sizeof(text));
+        Check("wave text: two reasons, in order",
+              std::strstr(text, "no attack in its first seconds; spared Jin") != nullptr);
+        char tiny[8];
+        EndText(kEndMostAttacks | kEndAfterLast, tiny, sizeof(tiny));
+        Check("wave text: cut to its room", std::strlen(tiny) == sizeof(tiny) - 1);
+        EndText(kEndMercy, nullptr, 0);  // nothing to write into: nothing happens
+        Check("wave: the melee wave's vtable", kMeleeWaveVtable == 0x12A75C0);
+        Check("wave: its fields", kWaveTimes == 0x6D8 && kWaveMost == 0x6F8 &&
+                                      kWaveMercy == 0x6FC && kWaveAttacks == 0x730 &&
+                                      kWaveMercyIndex == 0x734 && kWaveFirst == 0x738 &&
+                                      kWaveLast == 0x73C && kHealth == 0x1974 &&
+                                      kMostHealth == 0x1970);
+    }
+    {
+        // Melee in ranged waves (bout 124): the setting and what a melee attacker is told.
+        Check("ranged: on by default", Parse("").ranged && Parse("8 8 0 1 8 3 6 4").ranged);
+        Check("ranged: the tenth number turns it off", !Parse("8 8 0 1 8 3 6 4 0.75 0").ranged);
+        Check("ranged: the tenth number 1 keeps it", Parse("8 8 0 1 8 3 6 4 0.75 1").ranged);
+        Check("ranged: told to attack is kept", RangedOrder(kTold, 0, 6, true) == -1);
+        Check("ranged: in an attack is kept", RangedOrder(kDrawing, 0, 6, true) == -1 &&
+                                                  RangedOrder(kOther, 0, 6, true) == -1);
+        Check("ranged: the game's 0 becomes attack when ready", RangedOrder(0, 2, 6, true) == kTold);
+        Check("ranged: after his attack (5), again when ready", RangedOrder(kShot, 0, 6, true) == kTold);
+        Check("ranged: not ready: close in", RangedOrder(0, 0, 6, false) == kCloseIn);
+        Check("ranged: at once full: close in", RangedOrder(0, 6, 6, true) == kCloseIn);
+        Check("ranged: closing in stays", RangedOrder(kCloseIn, 6, 6, true) == -1);
+        Check("ranged: closing in attacks when there is room", RangedOrder(kCloseIn, 5, 6, true) == kTold);
+        Check("ranged: at once 0 is held to 1", RangedOrder(0, 0, 0, true) == kTold &&
+                                                    RangedOrder(0, 1, 0, true) == kCloseIn);
+        Check("ranged: the sites", kRangedRoleAt == 0xCCE87B && kRangedNext == 0xCCE903 &&
+                                       kSpecialWaveVtable == 0x12A7990 && kArrowWaveVtable == 0x12A78D0);
+    }
     std::printf("more_attackers: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

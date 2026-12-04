@@ -181,6 +181,13 @@ constexpr uint8_t kArrowVtableUse[] = {0x48, 0x8D, 0x05, 0xBB, 0x40, 0x5E, 0x00}
 constexpr uint8_t kArrowEnd[] = {0x40, 0x56, 0x83, 0xB9, 0x40, 0x07, 0x00, 0x00, 0x00, 0x48, 0x8B,
                                  0xF1, 0x0F, 0x84, 0x52, 0x01, 0x00, 0x00, 0xF3, 0x0F, 0x10, 0x89,
                                  0xE8, 0x06, 0x00, 0x00, 0x66, 0x0F, 0x6E, 0x41, 0x30};  // +0xCC78C0
+// Melee in ranged waves (MoreAttackers.h): the end of the loop, `xor edx,edx; mov rcx,r14;
+// call SetInstruction; add rsi,0x20; lea rax,[rsi-0x10]; cmp rax,rdi; jne` (+0xCCE8F9).
+constexpr uint8_t kRangedTail[] = {0x33, 0xD2, 0x49, 0x8B, 0xCE, 0xE8, 0x7D, 0x59, 0xDB,
+                                   0xFF, 0x48, 0x83, 0xC6, 0x20, 0x48, 0x8D, 0x46, 0xF0,
+                                   0x48, 0x3B, 0xC7, 0x0F, 0x85, 0x4C, 0xFF, 0xFF, 0xFF};
+constexpr uintptr_t kRangedTailAt = 0xCCE8F9;
+constexpr uintptr_t kSetInstructionAt = 0xA84280, kNotBeforeAt = 0xAF4050;
 constexpr uintptr_t kArrowUpdate = 0xCD0BF0, kArrowShot = 0xCC96C0;  // vtable +0x48, +0x88
 constexpr uintptr_t kArrowDone = 0xCC78C0;                           // vtable +0x50
 
@@ -190,6 +197,8 @@ constexpr uintptr_t kLocalHero = 0x34DBC30;
 // request's kind (-1 for none) and a trainer's (-1 for none).
 constexpr uintptr_t kTarget = 0x38, kMemberCount = 0x438, kRequest = 0xAB0, kTrainer = 0xD08;
 constexpr uintptr_t kMembers = 0x430, kMemberStride = 0x90;
+// The director's ring of its last 16 waves: the newest's index, how many, the ring.
+constexpr uintptr_t kRingIndex = 0x450, kRingCount = 0x454, kRing = 0x458;
 // A member: the actor, his instruction holder (+0x50 instruction, +0x54 since), his role.
 constexpr uintptr_t kMemberHolder = 8, kMemberRole = 0x10, kInstruction = 0x50, kSince = 0x54;
 // A wave: its director, and an arrow wave's shooting role.
@@ -260,6 +269,14 @@ std::atomic<int32_t> g_archerGap{0};    // clock ticks between archers; 0: the g
 std::atomic<uint64_t> g_archerTurns{0};  // archers the slot let be told to shoot
 std::atomic<uint64_t> g_archerHeld{0};   // updates in which it held one back
 std::atomic<int32_t> g_archerLogged{INT32_MIN};  // the clock at the last line (a few a second)
+// Melee in ranged waves: the hook, whether the file asks for it, and at once.
+safetyhook::MidHook g_rangedHook;
+std::atomic<bool> g_ranged{false};
+std::atomic<int> g_rangedAtOnce{kDefaultAtOnce};
+std::atomic<uint64_t> g_rangedTold{0};  // melee told to attack in a ranged wave
+std::atomic<int> g_rangedLines{0};
+std::atomic<int> g_waveLines{0};  // "before this wave" lines, at most kMostWaveLines a run
+constexpr int kMostWaveLines = 400;
 
 bool Matches(const Code& code) {
     return std::memcmp(reinterpret_cast<const void*>(g_base + code.offset), code.bytes,
@@ -480,6 +497,95 @@ bool WriteArcherSlot(bool mod) {
     return was == expect || was == want;
 }
 
+// The other role-0 members of the director told to attack or in an attack, and whether the
+// ranged wave's own check (+0xAF4050, as +0xCCE8D2 calls it) lets this one attack now. False
+// when anything cannot be read. No C++ objects here (__try).
+using NotBeforeFn = int32_t* (*)(uintptr_t director, int32_t* out, uintptr_t actor);
+using SetInstructionFn = void (*)(uintptr_t holder, int32_t instruction);
+bool RangedState(uintptr_t wave, uintptr_t holder, uintptr_t actor, int* busy, bool* ready) {
+    __try {
+        const uintptr_t director = *reinterpret_cast<const uintptr_t*>(wave + kWaveDirector);
+        if (director < 0x10000) {
+            return false;
+        }
+        const uintptr_t members = *reinterpret_cast<const uintptr_t*>(director + kMembers);
+        const int32_t n = *reinterpret_cast<const int32_t*>(director + kMemberCount);
+        if (members < 0x10000 || n < 1 || n > kMostMembers) {
+            return false;
+        }
+        int count = 0;
+        for (int32_t i = 0; i < n; ++i) {
+            const uintptr_t m = members + static_cast<uintptr_t>(i) * kMemberStride;
+            const uintptr_t h = *reinterpret_cast<const uintptr_t*>(m + kMemberHolder);
+            if (h < 0x10000 || h == holder ||
+                *reinterpret_cast<const int32_t*>(m + kMemberRole) != 0) {
+                continue;
+            }
+            const int32_t told = *reinterpret_cast<const int32_t*>(h + kInstruction);
+            count += told == kTold || told == kDrawing;
+        }
+        *busy = count;
+        int32_t out = 0;
+        const int32_t now = *reinterpret_cast<const int32_t*>(g_base + kClock);
+        const int32_t* when =
+            reinterpret_cast<NotBeforeFn>(g_base + kNotBeforeAt)(director, &out, actor);
+        *ready = when && now >= *when;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SetInstruction(uintptr_t holder, int32_t instruction) {
+    __try {
+        reinterpret_cast<SetInstructionFn>(g_base + kSetInstructionAt)(holder, instruction);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// At +0xCCE87B in the ranged waves' loop (r15 the wave, rsi his entry's role, r14 his
+// holder, r9 the actor, r10d his instruction). A melee attacker (role 0) of a wave whose
+// shooting role is another is told here as a melee wave would, and the game's instruction 0
+// is skipped (rip to the next member). Everyone else goes on as the game has it.
+void OnRangedMember(SafetyHookContext& ctx) {
+    if (!g_ranged.load(std::memory_order_relaxed)) {
+        return;
+    }
+    int32_t role = -1, shooting = 0;
+    if (!ReadValue(ctx.rsi, &role) || role != 0 || !ReadValue(ctx.r15 + kShootingRole, &shooting) ||
+        shooting == 0 || ctx.r14 < 0x10000) {
+        return;
+    }
+    int busy = 0;
+    bool ready = false;
+    if (!RangedState(ctx.r15, ctx.r14, ctx.r9, &busy, &ready)) {
+        return;
+    }
+    const int32_t told = static_cast<int32_t>(ctx.r10);
+    const int32_t order =
+        RangedOrder(told, busy, g_rangedAtOnce.load(std::memory_order_relaxed), ready);
+    if (order >= 0 && !SetInstruction(ctx.r14, order)) {
+        return;  // the game's own path then
+    }
+    if (order == kTold) {
+        const uint64_t n = g_rangedTold.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (g_rangedLines.fetch_add(1, std::memory_order_relaxed) < 60) {
+            uintptr_t vt = 0;
+            ReadValue(ctx.r15, &vt);
+            Log("attackers: melee %llX told to attack during a %s wave (shooting role %d; %d "
+                "other(s) attacking; %llu so far)",
+                static_cast<unsigned long long>(ctx.r9 & 0xFFFFFF),
+                vt == g_base + kArrowWaveVtable     ? "arrow"
+                : vt == g_base + kSpecialWaveVtable ? "special ranged"
+                                                    : "ranged",
+                shooting, busy, static_cast<unsigned long long>(n));
+        }
+    }
+    ctx.rip = g_base + kRangedNext;
+}
+
 // The director fights Jin with no request of its own and no trainer.
 bool Ordinary(uintptr_t director, int32_t* members) {
     uintptr_t target = 0, hero = 0;
@@ -625,8 +731,97 @@ bool Crowd(uintptr_t director, const ListView* melee, uintptr_t from, uintptr_t*
     return true;
 }
 
+// The director's newest wave, if it is a melee wave against Jin: its state, and how its
+// members stood (role 0 its attackers, role 2 waiting; instruction 3 told to attack, 4 in an
+// attack). False when it is not, or anything cannot be read. No C++ objects here (__try).
+struct Standing {
+    int members, attackers, waiting, told, swinging;
+};
+bool ReadWaveBefore(uintptr_t director, WaveState* w, Standing* s) {
+    __try {
+        const uintptr_t hero = *reinterpret_cast<const uintptr_t*>(g_base + kLocalHero);
+        const uintptr_t target = *reinterpret_cast<const uintptr_t*>(director + kTarget);
+        if (!hero || target != hero) {
+            return false;
+        }
+        const int32_t count = *reinterpret_cast<const int32_t*>(director + kRingCount);
+        const int32_t index = *reinterpret_cast<const int32_t*>(director + kRingIndex);
+        if (count < 1) {
+            return false;
+        }
+        const uintptr_t wave =
+            *reinterpret_cast<const uintptr_t*>(director + kRing + (index & 15) * 8);
+        if (wave < 0x10000 ||
+            *reinterpret_cast<const uintptr_t*>(wave) != g_base + kMeleeWaveVtable) {
+            return false;
+        }
+        w->now = *reinterpret_cast<const int32_t*>(g_base + kClock);
+        w->start = *reinterpret_cast<const int32_t*>(wave + kWaveStart);
+        w->first = *reinterpret_cast<const int32_t*>(wave + kWaveFirst);
+        w->last = *reinterpret_cast<const int32_t*>(wave + kWaveLast);
+        w->attacks = *reinterpret_cast<const int32_t*>(wave + kWaveAttacks);
+        w->most = *reinterpret_cast<const int32_t*>(wave + kWaveMost);
+        w->mercyIndex = *reinterpret_cast<const int32_t*>(wave + kWaveMercyIndex);
+        std::memcpy(w->times, reinterpret_cast<const void*>(wave + kWaveTimes), sizeof(w->times));
+        std::memcpy(w->mercy, reinterpret_cast<const void*>(wave + kWaveMercy), sizeof(w->mercy));
+        const float most = *reinterpret_cast<const float*>(hero + kMostHealth);
+        const float health = *reinterpret_cast<const float*>(hero + kHealth);
+        w->health = most > 0.0f && std::isfinite(health) ? health / most : -1.0f;
+        *s = Standing{};
+        const uintptr_t members = *reinterpret_cast<const uintptr_t*>(director + kMembers);
+        const int32_t n = *reinterpret_cast<const int32_t*>(director + kMemberCount);
+        if (members < 0x10000 || n < 0 || n > kMostMembers) {
+            return false;
+        }
+        s->members = n;
+        for (int32_t i = 0; i < n; ++i) {
+            const uintptr_t m = members + static_cast<uintptr_t>(i) * kMemberStride;
+            const int32_t role = *reinterpret_cast<const int32_t*>(m + kMemberRole);
+            s->attackers += role == 0;
+            s->waiting += role == 2;
+            const uintptr_t holder = *reinterpret_cast<const uintptr_t*>(m + kMemberHolder);
+            if (holder >= 0x10000) {
+                const int32_t told = *reinterpret_cast<const int32_t*>(holder + kInstruction);
+                s->told += told == kTold;
+                s->swinging += told == kDrawing;
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// One line for each new wave against Jin: how the melee wave it replaces stood. The release
+// runs with no trace switch, so this is what a player's log says about waiting enemies.
+void NoteWaveBefore(uintptr_t director, bool arrow) {
+    if (g_waveLines.load(std::memory_order_relaxed) >= kMostWaveLines) {
+        return;
+    }
+    WaveState w;
+    Standing s{};
+    if (!ReadWaveBefore(director, &w, &s)) {
+        return;
+    }
+    if (g_waveLines.fetch_add(1, std::memory_order_relaxed) >= kMostWaveLines) {
+        return;
+    }
+    char why[200];
+    EndText(WhyEnded(w), why, sizeof(why));
+    const double ago = w.last == kNoLimit ? -1.0 : Seconds(w.last, w.now);
+    Log("attackers: before this %s wave (director %p), the melee wave ran %.1f s: %d of %d "
+        "attacks, the last %.1f s ago (-1: none); Jin's health %.0f%% (mercy under %.0f%%); "
+        "it %s. Of %d members %d were its attackers (%d told to attack, %d in an attack) and "
+        "%d waited (role 2)",
+        arrow ? "arrow" : "melee", reinterpret_cast<const void*>(director),
+        Seconds(w.start, w.now), w.attacks, w.most, ago, w.health * 100.0f,
+        w.mercyIndex > 0 ? w.mercy[w.mercyIndex < 2 ? w.mercyIndex : 2] * 100.0f : 0.0f, why,
+        s.members, s.attackers, s.told, s.swinging, s.waiting);
+}
+
 void OnSetMeleeWave(uintptr_t director, const ListView* melee) {
     const uintptr_t from = reinterpret_cast<uintptr_t>(_ReturnAddress()) - g_base;
+    NoteWaveBefore(director, false);
     int32_t given = -1;
     ReadValue(reinterpret_cast<uintptr_t>(melee) + 8, &given);
     wavetrace::OnWave(false, director, from, given, 0);
@@ -705,6 +900,7 @@ void OnSetArrowWave(uintptr_t director, const ListView* archers, const ListView*
     if (archers) {
         ReadValue(reinterpret_cast<uintptr_t>(archers) + 8, &archerCount);
     }
+    NoteWaveBefore(director, true);
     wavetrace::OnWave(true, director, from, meleeCount, archerCount);
     debugtools::NoteDirector(director);
     if (!Fill(director, archers, melee, from)) {
@@ -812,6 +1008,23 @@ void Install(uintptr_t base) {
                          slot == base + kNoWaveLimit && ReadValue(vtable + 0x88, &shot) &&
                          shot == base + kArrowShot;
     }
+    // Melee in ranged waves: the loop's role check, its end, the order it gives a shooter,
+    // and both ranged vtables' update.
+    {
+        uintptr_t arrowUpdate = 0, specialUpdate = 0;
+        const bool ranged = Matches(Bytes(0xCCE868, kArrowRole)) &&
+                            Matches(Bytes(kRangedTailAt, kRangedTail)) &&
+                            Matches(Bytes(0xCCE8D2, kArrowOrder)) &&
+                            Matches(Bytes(kSetInstructionAt, kSetInstruction)) &&
+                            ReadValue(base + kArrowWaveVtable + 0x48, &arrowUpdate) &&
+                            arrowUpdate == base + kArrowUpdate &&
+                            ReadValue(base + kSpecialWaveVtable + 0x48, &specialUpdate) &&
+                            specialUpdate == base + kArrowUpdate;
+        if (ranged) {
+            g_rangedHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kRangedRoleAt),
+                                                  &OnRangedMember);
+        }
+    }
     if (arrows) {
         g_arrowHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kSetArrowWave),
                                                 reinterpret_cast<void*>(&OnSetArrowWave));
@@ -825,6 +1038,7 @@ void Install(uintptr_t base) {
         tables ? "ready" : "NOT ready (not as expected)", g_jumpReady ? "ready" : "NOT ready",
         g_hook ? "ready" : "NOT ready", g_ruleReady ? "ready" : "NOT ready",
         g_arrowHook ? "ready" : "NOT ready");
+    Log("attackers: melee in ranged waves %s", g_rangedHook ? "ready" : "NOT ready (not as expected)");
     Log("attackers: crowds %s, most attacks a wave %s, at once %s, each enemy's waits %s, "
         "archers one after another %s",
         g_gatherReady && g_hook ? "ready" : "NOT ready",
@@ -839,6 +1053,8 @@ void Remove() {
     g_together.store(false);
     g_free.store(false);
     g_crowd.store(-1);
+    g_ranged.store(false);
+    g_rangedHook = {};
     g_hook = {};
     g_arrowHook = {};
     std::lock_guard guard(g_lock);
@@ -870,7 +1086,8 @@ void Set(bool on, const Settings& settings) {
                                  settings.attacks != g_now.attacks ||
                                  settings.atOnce != g_now.atOnce ||
                                  settings.often != g_now.often ||
-                                 settings.archerGap != g_now.archerGap));
+                                 settings.archerGap != g_now.archerGap ||
+                                 settings.ranged != g_now.ranged));
     if (!changed) {
         return;
     }
@@ -911,6 +1128,8 @@ void Set(bool on, const Settings& settings) {
     }
     g_together.store(together);
     g_free.store(free && static_cast<bool>(g_arrowHook));
+    g_rangedAtOnce.store(settings.atOnce > kGameAtOnce ? settings.atOnce : kGameAtOnce);
+    g_ranged.store(on && settings.ranged && static_cast<bool>(g_rangedHook));
     g_written = on;
     g_now = settings;
     if (!on) {
@@ -970,6 +1189,10 @@ void Set(bool on, const Settings& settings) {
                                       : "NOT changed (not ready)";
     Log("attackers: archers not counted %s: an arrow wave %s, the script's arrow waves %s",
         free ? "ON" : "off", rule, waves);
+    Log("attackers: melee in ranged waves %s: while archers or a grenadier shoot, the melee "
+        "attackers are told to attack as in a melee wave (up to %d at once), not held back",
+        !g_rangedHook ? "NOT ready" : (settings.ranged ? "ON" : "off"),
+        settings.atOnce > kGameAtOnce ? settings.atOnce : kGameAtOnce);
 }
 
 }  // namespace tsv::attackers
