@@ -109,6 +109,7 @@ enum : int {
     kIdSafeStart,     // home, in safe mode (--safe): play once with the extras off
     kIdPlayFlat,      // home, in safe mode: play flat
     kIdControls,      // home: open the Controls page
+    kIdSystemDetails, // System: show or hide the three cards (the summary by default)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdPresetBase = 360,  // the Debug page's presets
@@ -2126,8 +2127,13 @@ std::vector<InfoLine> HistoryLines() {
 struct InfoRow {
     HWND mark = nullptr, what = nullptr, text = nullptr;
 };
-std::vector<InfoRow> g_pcRows, g_beforeRows, g_historyRows;
+std::vector<InfoRow> g_pcRows, g_beforeRows, g_historyRows, g_summaryRows;
 HWND g_getViGEmBus = nullptr;
+// The owner (2026-12-04): "The system section is too busy. All that stuff needs to be
+// collapsed on default, and you can expand it." One summary card; Details shows the three.
+HWND g_summaryCard = nullptr, g_detailsButton = nullptr;
+std::vector<HWND> g_detailCards;
+bool g_systemDetails = false;
 
 // A card with a title and `count` rows; `marks`: a mark before each row instead of a name.
 HWND Card(HWND page, const wchar_t* title, int x, int y, int w, int count, bool marks, std::vector<InfoRow>* rows) {
@@ -2166,12 +2172,53 @@ void ShowLines(std::vector<InfoRow>& rows, const std::vector<InfoLine>& lines) {
     }
 }
 
+// The worst of some lines, and how many are at it.
+Level Worst(const std::vector<InfoLine>& lines, int* count) {
+    Level worst = Level::Ok;
+    *count = 0;
+    for (const InfoLine& l : lines) {
+        if (l.level == worst) ++*count;
+        if ((l.level == Level::Problem && worst != Level::Problem) ||
+            (l.level == Level::Note && worst == Level::Ok)) {
+            worst = l.level;
+            *count = 1;
+        }
+    }
+    return worst;
+}
+
+// One line a card: its worst mark and a few words.
+std::vector<InfoLine> SummaryLines(const std::vector<InfoLine>& pc, const std::vector<InfoLine>& before,
+                                   const std::vector<InfoLine>& history) {
+    std::vector<InfoLine> lines;
+    int n = 0;
+    const Level pcLevel = Worst(pc, &n);
+    lines.push_back({pcLevel, L"This PC", pc.empty() ? std::wstring(L"not read") : pc[0].text});
+    const Level checks = Worst(before, &n);
+    lines.push_back({checks, L"Checks",
+                     checks == Level::Ok ? L"All " + std::to_wstring(before.size()) + L" passed"
+                                         : std::to_wstring(n) + (checks == Level::Problem ? L" to fix" : L" to look at")});
+    const Level other = Worst(history, &n);
+    lines.push_back({other, L"Other", other == Level::Ok ? std::wstring(L"Nothing in the way")
+                                                         : std::to_wstring(n) + L" to look at"});
+    return lines;
+}
+
+void ShowSystemCards() {
+    ShowWindow(g_summaryCard, g_systemDetails ? SW_HIDE : SW_SHOW);
+    for (HWND card : g_detailCards) ShowWindow(card, g_systemDetails ? SW_SHOW : SW_HIDE);
+    SetWindowTextW(g_detailsButton, g_systemDetails ? L"Less" : L"Details");
+}
+
 void ShowSystem() {
     if (g_pcRows.empty()) return;
     const std::vector<preflight::Item> items = Preflight();
-    ShowLines(g_pcRows, PcLines());
-    ShowLines(g_beforeRows, BeforePlay(items));
-    ShowLines(g_historyRows, HistoryLines());
+    const std::vector<InfoLine> pc = PcLines(), before = BeforePlay(items), history = HistoryLines();
+    ShowLines(g_pcRows, pc);
+    ShowLines(g_beforeRows, before);
+    ShowLines(g_historyRows, history);
+    ShowLines(g_summaryRows, SummaryLines(pc, before, history));
+    ShowSystemCards();
     bool vigem = false;
     for (const preflight::Item& item : items) {
         vigem = vigem || (item.level == preflight::Level::Block && item.fix == preflight::Fix::GetViGEmBus);
@@ -2182,16 +2229,23 @@ void ShowSystem() {
 
 void BuildSystemPage(HWND page) {
     Text(page, L"System", 32, 24, 300, 36, g_title);
-    Button(page, L"Recheck", 612, 26, 140, 34, kIdRecheck);
     Text(page, L"Game", 32, 70, 100, 22, nullptr, color::kDim);
-    g_gamePath = Make(page, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS | SS_NOPREFIX, 134, 70, 470, 22, 0);
-    Button(page, L"Browse...", 612, 66, 140, 30, kIdBrowse);
-    Card(page, L"This PC", 32, 104, 720, 4, false, &g_pcRows);
-    Card(page, L"Checks", 32, 236, 720, kBeforeRows, true, &g_beforeRows);
-    Card(page, L"Other", 32, 410, 720, 4, false, &g_historyRows);
-    Button(page, L"Copy report", 32, 540, 150, 34, kIdCopyReport);
-    g_getViGEmBus = Button(page, L"Get ViGEmBus", 444, 540, 150, 34, kIdGetViGEmBus);
-    Tip(Button(page, L"OpenXR help", 602, 540, 150, 34, kIdOpenXrHelp), L"How to set your headset's software as the OpenXR runtime.");
+    g_gamePath = Make(page, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS | SS_NOPREFIX, 134, 70, 618, 22, 0);
+    g_summaryCard = Card(page, L"Status", 32, 104, 720, 3, false, &g_summaryRows);
+    g_detailCards = {Card(page, L"This PC", 32, 104, 720, 4, false, &g_pcRows),
+                     Card(page, L"Checks", 32, 236, 720, kBeforeRows, true, &g_beforeRows),
+                     Card(page, L"Other", 32, 410, 720, 4, false, &g_historyRows)};
+    // Every button in one row (the owner: "put them all in one place, all in one way").
+    constexpr int kW = 114, kGap = 7, kY = 540, kH = 34;
+    int x = 32;
+    const auto next = [&]() { const int at = x; x += kW + kGap; return at; };
+    g_detailsButton = Button(page, L"Details", next(), kY, kW, kH, kIdSystemDetails);
+    Button(page, L"Recheck", next(), kY, kW, kH, kIdRecheck);
+    Button(page, L"Browse...", next(), kY, kW, kH, kIdBrowse);
+    Button(page, L"Copy report", next(), kY, kW, kH, kIdCopyReport);
+    g_getViGEmBus = Button(page, L"Get ViGEmBus", next(), kY, kW, kH, kIdGetViGEmBus);
+    Tip(Button(page, L"OpenXR help", next(), kY, kW, kH, kIdOpenXrHelp), L"How to set your headset's software as the OpenXR runtime.");
+    ShowSystemCards();
 }
 
 // --- Help page ---------------------------------------------------------------------------
@@ -3152,6 +3206,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdDefault: ResetSettings(); break;
                 case kIdUninstall: Uninstall(); break;
                 case kIdBrowse: Browse(); break;
+                case kIdSystemDetails:
+                    g_systemDetails = !g_systemDetails;
+                    ShowSystemCards();
+                    break;
                 case kIdRecheck: {  // on the Play and System pages
                     // The headset software picked stays picked, saved or not.
                     const std::wstring saved = g_state.runtime;
