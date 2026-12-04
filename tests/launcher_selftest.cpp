@@ -72,8 +72,9 @@ void TestTable() {
                                                      !files.count(tsv::modswitch::kRuntimeFile));
     int tested = 0;
     for (const Setting& s : Settings()) tested += s.tested ? 1 : 0;
-    // 9, 14 from the fights of 2026-12-02, and 7 of 2026-12-03 (enemies and VR swings, horse)
-    Check("table: the tested settings", tested == 30);
+    // 9, 14 from the fights of 2026-12-02, and 7 of 2026-12-03 (enemies and VR swings, horse);
+    // for the alpha the owner's five camera and stereo files, and not infinite_arrows.txt.
+    Check("table: the tested settings", tested == 34);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -188,7 +189,7 @@ void TestFiles() {
     Value tested = Default(attackers);
     tested.on = true;
     Check("files: one with tested numbers is made with them",
-          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "8 8 0 1 8 3 6 1\n");
+          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "8 8 0 1 8 3 6 4\n");
     Check("files: and is on with any numbers", FromFile(attackers, true, "4 2\n").on);
     // What Defaults shows: no file for any switch.
     Check("defaults: an On switch is off", !Default(on).on && !FileWanted(on, Default(on)));

@@ -166,8 +166,8 @@ inline bool PresetHas(const DebugPreset& preset, const wchar_t* file) {
 inline const std::vector<const wchar_t*>& DevSwitches() {
     static const std::vector<const wchar_t*> all = {
         L"aim_target.txt", L"auto_center.txt", L"body_test.txt", L"body_yaw.txt",
-        L"bow_grips.txt", L"camera_boom.txt", L"camera_eye.txt", L"camera_pitch.txt",
-        L"camera_reset.txt", L"camera_target.txt", L"camera_up.txt", L"camera_yaw.txt",
+        L"bow_grips.txt", L"camera_pitch.txt",
+        L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
@@ -179,8 +179,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
         L"bow_bend.txt",
         L"eye_tag.txt",
+        L"launcher_dev.txt",
         L"react_solo.txt", L"recenter.txt", L"ride_camera.txt", L"ride_steer.txt",
-        L"riding_hide.txt", L"stereo_ipd.txt", L"stereo_toe.txt", L"training_mode.txt",
+        L"riding_hide.txt", L"training_mode.txt",
         L"unsupported_build.txt", L"view_patch.txt",
     };
     return all;
@@ -218,16 +219,25 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"recoil.txt", Kind::On, L"Blocks push the blade and hand back by the enemy's weapon", 0, {}, {}, {}, Rule::None, true, true},
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
-        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 1\n"},
+        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world", 0, {}, {}, {}, Rule::None, false, true, "16 8 4\n"},
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, true, "all\n"},
+        // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
+        {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, false, "all\n"},
         // Enemies and VR swings (2026-12-03; on by default: the owner's tailored setup).
         {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies use their own evades against VR swings: chance, cooldown (ms), rule type", 0, {}, {}, {}, Rule::None, true, true, "1 1200 1\n"},
+        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies use their own evades against VR swings: chance, cooldown (ms), rule type", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
+        // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head's
+        // anchor, the eyes' height and lift, and the stereo's half spacing and toe-in. Auto
+        // calibration is planned to replace them.
+        {Tab::Picture, L"camera_boom.txt", Kind::On, L"Head anchor forward (cm)", 0, {}, {}, {}, Rule::None, true, true, "300\n"},
+        {Tab::Picture, L"camera_eye.txt", Kind::On, L"Eye height (cm)", 0, {}, {}, {}, Rule::None, true, true, "70\n"},
+        {Tab::Picture, L"camera_up.txt", Kind::On, L"Eye lift (cm)", 0, {}, {}, {}, Rule::None, true, true, "60\n"},
+        {Tab::Picture, L"stereo_ipd.txt", Kind::On, L"Stereo half spacing (cm)", 0, {}, {}, {}, Rule::None, true, true, "0.01\n"},
+        {Tab::Picture, L"stereo_toe.txt", Kind::On, L"Stereo toe-in (degrees)", 0, {}, {}, {}, Rule::None, true, true, "0.05\n"},
         // Hands
         {Tab::Hands, L"anchors.txt", Kind::On, L"Hands use the game's grips on the hilt and scabbard", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet.

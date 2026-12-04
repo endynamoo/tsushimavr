@@ -193,7 +193,13 @@ if ($existing -and -not $Force) {
         Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $package
     }
     Copy-Item -LiteralPath $loader -Destination (Join-Path $package 'd3d12.dll')
-    $tested = Start-Process -FilePath (Join-Path $bin 'TsushimaVR.exe') -ArgumentList "--write-tested-settings `"$package`"" -Wait -PassThru
+    # No settings files in the zip (the owner, 2026-12-03: a tidy zip): the launcher writes the
+    # tested settings on its first start in a game folder that has none of them, and never
+    # touches a folder that has any. They are checked here all the same.
+    $check = Join-Path $work 'tested-check'
+    if (Test-Path -LiteralPath $check) { Remove-Item -Recurse -Force $check }
+    New-Item -ItemType Directory -Force $check | Out-Null
+    $tested = Start-Process -FilePath (Join-Path $bin 'TsushimaVR.exe') -ArgumentList "--write-tested-settings `"$check`"" -Wait -PassThru
     if ($tested.ExitCode -ne 0) { throw 'The tested settings could not be written.' }
     $docs = Join-Path $package 'TsushimaVR'
     New-Item -ItemType Directory -Force $docs | Out-Null

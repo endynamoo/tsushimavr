@@ -37,8 +37,10 @@ D3D hooks in the game folder (ReShade and the like) are warnings.
 4. Choose **In VR**, and your headset's software under **Headset**, then press **Play**.
    The game starts through Steam.
 
-The zip comes with the settings that were tested turned on. The launcher can change them,
-and **Defaults** turns them all back to the mod's own defaults.
+The first time the launcher opens in a game folder with no TsushimaVR settings, it puts in
+the tested ones: the setup the mod is developed and tested with. A folder that already has
+any of them keeps them all as they are. In the alpha the launcher shows only **Play**,
+**Graphics** and **System**: the mod's own settings are not open to change yet.
 
 ## Graphics settings
 
@@ -102,5 +104,4 @@ them: remove them in Windows' **Installed apps** if nothing else needs them.
 | `d3d12.dll` | Ultimate ASI Loader v10.0.4 (MIT), which loads the mod |
 | `TsushimaVR.exe` | The launcher |
 | `TsushimaVR-uninstall.bat`, `.ps1` | The uninstaller |
-| `*.txt` | The tested settings that are turned on |
 | `TsushimaVR\` | The licences, and `manifest.txt`: the commit, the self-tests and every file's SHA-256 |

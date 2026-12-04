@@ -32,6 +32,8 @@
 
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
+int WriteTested(const std::wstring& folder);  // below the launcher's window code
+
 namespace {
 
 using namespace tsv::launcher;
@@ -1486,7 +1488,23 @@ void Browse() {
     dialog->Release();
 }
 
-void ShowPage(int index) {
+// The page each tab shows (players see no settings tabs: g_tabPage skips them).
+std::vector<int> g_tabPage;
+
+// launcher_dev.txt next to the launcher: the mod's settings tabs and buttons are shown. Without
+// it (players), only Play, Graphics and System (the owner, 2026-12-03: "I don't want users to
+// access mod settings right now; give them the vision").
+bool DevLauncher() {
+    wchar_t path[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return false;
+    std::wstring dir(path, n);
+    dir = dir.substr(0, dir.find_last_of(L"\\/") + 1);
+    return GetFileAttributesW((dir + L"launcher_dev.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+void ShowPage(int tab) {
+    const int index = tab >= 0 && tab < static_cast<int>(g_tabPage.size()) ? g_tabPage[tab] : tab;
     for (size_t i = 0; i < g_pages.size(); ++i) {
         if (static_cast<int>(i) == index) {
             // Above the tab control, which would otherwise paint over it.
@@ -1509,10 +1527,15 @@ void Build(HWND window) {
     std::vector<std::wstring> names = {L"Play", L"Graphics"};
     for (int t = 0; t < static_cast<int>(Tab::Count); ++t) names.push_back(TabName(static_cast<Tab>(t)));
     names.push_back(L"System");
+    const bool dev = DevLauncher();
+    g_tabPage.clear();
     for (size_t i = 0; i < names.size(); ++i) {
+        const bool setting = i >= 2 && i + 1 < names.size();
+        if (setting && !dev) continue;
         TCITEMW item{TCIF_TEXT};
         item.pszText = names[i].data();
-        SendMessageW(g_tabs, TCM_INSERTITEMW, i, reinterpret_cast<LPARAM>(&item));
+        SendMessageW(g_tabs, TCM_INSERTITEMW, g_tabPage.size(), reinterpret_cast<LPARAM>(&item));
+        g_tabPage.push_back(static_cast<int>(i));
     }
     RECT area;
     GetWindowRect(g_tabs, &area);
@@ -1532,8 +1555,13 @@ void Build(HWND window) {
     const int y = (bottom + S(12)) * 96 / g_dpi;
     g_advanced = Make(window, L"BUTTON", L"Show advanced settings", BS_AUTOCHECKBOX | WS_TABSTOP, 14, y + 4, 190,
                       24, kIdAdvanced);
-    Make(window, L"BUTTON", L"Use the tested settings", BS_PUSHBUTTON | WS_TABSTOP, 210, y, 170, 30, kIdTested);
-    Make(window, L"BUTTON", L"Defaults", BS_PUSHBUTTON | WS_TABSTOP, 386, y, 80, 30, kIdDefaults);
+    HWND tested = Make(window, L"BUTTON", L"Use the tested settings", BS_PUSHBUTTON | WS_TABSTOP, 210, y, 170, 30, kIdTested);
+    HWND defaults = Make(window, L"BUTTON", L"Defaults", BS_PUSHBUTTON | WS_TABSTOP, 386, y, 80, 30, kIdDefaults);
+    if (!dev) {
+        ShowWindow(g_advanced, SW_HIDE);
+        ShowWindow(tested, SW_HIDE);
+        ShowWindow(defaults, SW_HIDE);
+    }
     Make(window, L"BUTTON", L"Uninstall...", BS_PUSHBUTTON | WS_TABSTOP, 472, y, 96, 30, kIdUninstall);
     Make(window, L"BUTTON", L"Save", BS_PUSHBUTTON | WS_TABSTOP, 610, y, 90, 30, kIdSave);
     Make(window, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 706, y, 90, 30, kIdPlay);
@@ -1541,6 +1569,16 @@ void Build(HWND window) {
     g_runtimes = FindRuntimes();
     g_state.game = FindGame();
     EndSafeMode(g_state.game);  // before the settings are read: they show as the player set them
+    // A first start in a game folder with none of the mod's settings: the tested ones (the
+    // owner's own). A folder with any of them keeps them all as they are: nothing is forced.
+    if (!g_state.game.empty()) {
+        const std::wstring dir = WithSlash(g_state.game);
+        bool any = false;
+        for (const Setting& s : Settings()) {
+            any = any || GetFileAttributesW((dir + s.file).c_str()) != INVALID_FILE_ATTRIBUTES;
+        }
+        if (!any) WriteTested(dir);
+    }
     if (!g_state.game.empty()) LoadState(&g_state);
     g_system = FindSystem(g_state.game);
     Check(g_advanced, g_state.advanced);
@@ -1562,7 +1600,7 @@ void Build(HWND window) {
         }
         LocalFree(args);
     }
-    first = std::clamp(first, 0, static_cast<int>(g_pages.size()) - 1);
+    first = std::clamp(first, 0, static_cast<int>(g_tabPage.size()) - 1);  // a tab, of those shown
     SendMessageW(g_tabs, TCM_SETCURSEL, static_cast<WPARAM>(first), 0);
     ShowPage(first);
 }
