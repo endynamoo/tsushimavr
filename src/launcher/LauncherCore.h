@@ -938,6 +938,108 @@ inline HomeStatus Home(const std::vector<StatusCheck>& checks, bool flat) {
     return h;
 }
 
+// --- Skip launcher ---------------------------------------------------------------------------
+//
+// With "Skip launcher" ticked (skip_launcher=1 in tsushimavr_launcher.ini), opening
+// TsushimaVR.exe counts down 3 seconds on the home screen and then plays as last set (the
+// settings are the files in the game folder, as the last Play wrote them). It only skips
+// after a start that went well, and never past something the player must see: a held Shift,
+// a failed last start (safe mode is offered as always), a new release (shown once), or
+// something that stops VR.
+
+enum class SkipWhy {
+    Skip,          // play now
+    Wait,          // still checking (the game's version, GitHub): ask again in a moment
+    Off,           // not ticked
+    Shift,         // Shift held while the launcher opened
+    NoGame,
+    Running,       // the game runs already
+    NoGoodStart,   // no start on record yet that reached the headset (or the screen, flat)
+    LastFailed,    // the last start failed (the launcher offers safe mode)
+    SafeMode,      // the last start was in safe mode: not the player's settings
+    Update,        // a release not shown before
+    Blocked,       // something stops the chosen mode (the home screen says what)
+};
+
+struct SkipInput {
+    bool enabled = false;
+    bool shift = false;
+    bool gameFound = false;
+    bool gameRunning = false;
+    bool flat = false;
+    bool lastFound = false;      // tsushimavr_progress.txt has a start
+    int lastStage = 0;           // progress::Stage of that start
+    bool lastFailed = false;     // progress::OfferSafeMode for it
+    bool lastSafeMode = false;
+    bool checking = false;       // the game's version or the update check not done yet
+    std::wstring offeredTag;     // a release offered (Install / Update), or empty
+    std::wstring seenTag;        // the last one the launcher showed (update_seen=)
+    std::vector<StatusCheck> checks;
+};
+
+// progress::Stage values (core/LaunchProgress.h), without including it here.
+inline constexpr int kStageFlat = 2;
+inline constexpr int kStageFirstXrFrame = 6;
+
+inline SkipWhy DecideSkip(const SkipInput& in) {
+    if (!in.enabled) return SkipWhy::Off;
+    if (in.shift) return SkipWhy::Shift;
+    if (!in.gameFound) return SkipWhy::NoGame;
+    if (in.gameRunning) return SkipWhy::Running;
+    if (in.lastFound && in.lastFailed) return SkipWhy::LastFailed;
+    if (in.lastFound && in.lastSafeMode) return SkipWhy::SafeMode;
+    // A good start: it reached the headset (VR), or the game ran flat.
+    const bool good = in.lastFound && (in.flat ? in.lastStage == kStageFlat || in.lastStage >= kStageFirstXrFrame
+                                               : in.lastStage >= kStageFirstXrFrame);
+    if (!good) return SkipWhy::NoGoodStart;
+    if (in.checking) return SkipWhy::Wait;
+    if (!in.offeredTag.empty() && in.offeredTag != in.seenTag) return SkipWhy::Update;
+    if (Blockers(in.checks, in.flat) > 0) return SkipWhy::Blocked;
+    return SkipWhy::Skip;
+}
+
+// Why the launcher opened after all, in one line (empty when it plays, waits, or is off).
+inline std::wstring SkipText(SkipWhy why) {
+    switch (why) {
+        case SkipWhy::Shift: return L"Skip launcher is on; Shift was held, so here is the launcher.";
+        case SkipWhy::NoGame: return L"Skip launcher is on, but the game was not found.";
+        case SkipWhy::Running: return L"Skip launcher is on, but the game is already running.";
+        case SkipWhy::NoGoodStart: return L"Skip launcher starts the game once a start has reached the headset.";
+        case SkipWhy::LastFailed: return L"Skip launcher is on, but the last start did not reach the headset.";
+        case SkipWhy::SafeMode: return L"Skip launcher is on, but the last start was in safe mode.";
+        case SkipWhy::Update: return L"Skip launcher is on, but there is a new release to see first.";
+        case SkipWhy::Blocked: return L"Skip launcher is on, but something stops VR: see below.";
+        default: return {};
+    }
+}
+
+// The safe mode launcher: TsushimaVR.exe --safe (TsushimaVR-safe-mode.bat), or Shift held
+// while it opens. It never plays by itself, turns Skip launcher off (saved), and offers the
+// mod's safe mode start (the extras off for one start) and Flat on the home screen: the way
+// out of a start that loops, or to play flat.
+struct StartMode {
+    bool safe = false;
+    bool shift = false;  // safe because Shift was held
+};
+
+inline StartMode StartModeFrom(const std::vector<std::wstring>& args, bool shiftHeld) {
+    StartMode m;
+    for (size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == L"--safe" || args[i] == L"/safe") m.safe = true;
+    }
+    if (shiftHeld && !m.safe) {
+        m.safe = true;
+        m.shift = true;
+    }
+    return m;
+}
+
+inline std::wstring SafeModeLine(const StartMode& m) {
+    if (!m.safe) return {};
+    return m.shift ? L"Shift was held: the safe mode launcher. Skip launcher is off."
+                   : L"The safe mode launcher. Skip launcher is off.";
+}
+
 // --- Diagnostics -------------------------------------------------------------------------
 
 inline constexpr const wchar_t* kLogFile = L"tsushimavr.log";              // the mod's, this session

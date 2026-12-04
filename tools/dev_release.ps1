@@ -199,7 +199,7 @@ if ($existing -and -not $Force) {
     Step 'Packaging'
     $package = Join-Path $work 'package'
     New-Item -ItemType Directory -Force $package | Out-Null
-    foreach ($name in 'tsushimavr.asi', 'tsushimavr.ini', 'TsushimaVR.exe', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat') {
+    foreach ($name in 'tsushimavr.asi', 'tsushimavr.ini', 'TsushimaVR.exe', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat', 'TsushimaVR-safe-mode.bat') {
         Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $package
     }
     Copy-Item -LiteralPath $loader -Destination (Join-Path $package 'd3d12.dll')

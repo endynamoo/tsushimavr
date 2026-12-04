@@ -975,6 +975,8 @@ add_custom_command(TARGET tsushimavr_launcher POST_BUILD
         "${CMAKE_SOURCE_DIR}/tools/uninstall.ps1" "${OUTPUT_DIR}/TsushimaVR-uninstall.ps1"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/tools/uninstall.bat" "${OUTPUT_DIR}/TsushimaVR-uninstall.bat"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/tools/safe_mode.bat" "${OUTPUT_DIR}/TsushimaVR-safe-mode.bat"
     COMMENT "Copying the uninstall script"
 )
 

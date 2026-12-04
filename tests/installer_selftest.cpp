@@ -950,6 +950,12 @@ void TestSource() {
     const std::string d((std::istreambuf_iterator<char>(r)), std::istreambuf_iterator<char>());
     Check("source: dev_release pins the same loader", d.find(kLoaderSha256) != std::string::npos);
     Check("source: dev_release writes the tag", d.find("\"tag: $Tag\"") != std::string::npos);
+    // The safe mode launcher ships in the zip, and the uninstall script removes it.
+    Check("source: the safe mode launcher ships", d.find("'TsushimaVR-safe-mode.bat'") != std::string::npos &&
+                                                      u.find("'TsushimaVR-safe-mode.bat'") != std::string::npos);
+    std::ifstream b(std::string(TSUSHIMAVR_SOURCE_DIR) + "/tools/safe_mode.bat", std::ios::binary);
+    const std::string bat((std::istreambuf_iterator<char>(b)), std::istreambuf_iterator<char>());
+    Check("source: it opens the launcher with --safe", bat.find("TsushimaVR.exe\" --safe") != std::string::npos);
 }
 #endif
 

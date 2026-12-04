@@ -64,6 +64,7 @@ constexpr UINT kHashed = WM_APP + 1;
 constexpr UINT kUpdateChecked = WM_APP + 2;   // lParam: a new installer::CheckResult
 constexpr UINT kInstallProgress = WM_APP + 3; // wParam: bytes so far, lParam: the total (0 unknown)
 constexpr UINT kInstallDone = WM_APP + 4;     // lParam: a new InstallOutcome
+constexpr UINT_PTR kSkipTimer = 1;            // Skip launcher's countdown, once a second
 
 enum : int {
     kIdPlay = 100,
@@ -98,6 +99,11 @@ enum : int {
     kIdHomeFix,       // home: the one fix under the status line
     kIdBanner,        // home: Install / Update
     kIdCheckUpdates,  // Help and logs
+    kIdSkipHome,      // home: Skip launcher
+    kIdSkipSettings,  // Settings' bottom bar: the same
+    kIdCancelSkip,    // home: stop the countdown and open the launcher
+    kIdSafeStart,     // home, in safe mode (--safe): play once with the extras off
+    kIdPlayFlat,      // home, in safe mode: play flat
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdPresetBase = 360,  // the Debug page's presets
@@ -481,6 +487,8 @@ struct State {
     Profile flatProfile = FlatProfile();
     std::vector<std::pair<std::wstring, uint32_t>> originals;  // the game's, before any change
     bool advanced = false;
+    bool skipLauncher = false;  // Skip launcher: play after a 3 s countdown (LauncherCore.h DecideSkip)
+    std::wstring updateSeen;    // the last release the launcher showed (an update is shown once)
 };
 
 void LoadState(State* s) {
@@ -502,6 +510,8 @@ void LoadState(State* s) {
         if (key == "vr_profile") s->vr = ProfileFrom(value, VrProfile());
         else if (key == "flat_profile") s->flatProfile = ProfileFrom(value, FlatProfile());
         else if (key == "advanced") s->advanced = value == L"1";
+        else if (key == "skip_launcher") s->skipLauncher = value == L"1";
+        else if (key == "update_seen") s->updateSeen = value;
         else if (key.rfind("original.", 0) == 0) {
             s->originals.push_back({Wide(key.substr(9)), static_cast<uint32_t>(_wtoi64(value.c_str()))});
         }
@@ -513,6 +523,8 @@ bool SaveState(const State& s) {
     text += "vr_profile=" + Utf8(ProfileText(s.vr)) + "\n";
     text += "flat_profile=" + Utf8(ProfileText(s.flatProfile)) + "\n";
     text += std::string("advanced=") + (s.advanced ? "1" : "0") + "\n";
+    text += std::string("skip_launcher=") + (s.skipLauncher ? "1" : "0") + "\n";
+    if (!s.updateSeen.empty()) text += "update_seen=" + Utf8(s.updateSeen) + "\n";
     for (const auto& [name, value] : s.originals) {
         text += "original." + Utf8(name) + "=" + std::to_string(value) + "\n";
     }
@@ -644,6 +656,11 @@ std::vector<Row> g_rows;
 HWND g_homeStatus = nullptr, g_homeFix = nullptr, g_homeRecheck = nullptr, g_modeLine = nullptr;
 HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_versionText = nullptr;
 Fix g_homeAction = Fix::None;
+HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
+int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
+int g_countdownWaits = 0; // seconds waited for the checks after the countdown
+StartMode g_startMode;    // --safe or Shift (LauncherCore.h StartModeFrom)
+std::wstring g_skipNote;  // why the launcher opened after all (SkipText)
 
 // The update check and the installer (Installer.h). The check runs once a start, in a thread.
 struct UpdateInfo {
@@ -981,9 +998,28 @@ void ShowStatus() {
     } else {
         SetWindowPos(g_homeRecheck, nullptr, S(kWidth / 2 - 70), S(buttonsTop), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     }
-    SetText(g_modeLine, flat ? std::wstring(L"Flat, on the screen: the mod stays off")
-                             : L"VR  ·  " + std::wstring(PresetText(g_preset).name) + L" graphics",
-            color::kDim);
+    const std::wstring mode = flat ? std::wstring(L"Flat, on the screen: the mod stays off")
+                                   : L"VR  ·  " + std::wstring(PresetText(g_preset).name) + L" graphics";
+    if (g_startMode.safe) {
+        SetText(g_modeLine, SafeModeLine(g_startMode) + L"  " + mode, color::kNote);
+    } else if (!g_skipNote.empty()) {
+        SetText(g_modeLine, g_skipNote, color::kNote);
+    } else {
+        SetText(g_modeLine, mode, color::kDim);
+    }
+    // Skip launcher's countdown: the line counts, and one button stops it.
+    const bool counting = g_countdown >= 0;
+    if (counting) {
+        SetText(g_homeStatus, g_countdown > 0 ? L"Starting the game in " + std::to_wstring(g_countdown) + L"...  (Skip launcher)"
+                                              : std::wstring(L"Starting the game: checking..."),
+                color::kOk);
+        ShowWindow(g_homeFix, SW_HIDE);
+        ShowWindow(g_homeRecheck, SW_HIDE);
+    }
+    ShowWindow(g_cancelSkip, counting ? SW_SHOW : SW_HIDE);
+    for (HWND b : {g_safeStart, g_playFlat}) ShowWindow(b, g_startMode.safe && !counting ? SW_SHOW : SW_HIDE);
+    Check(g_skipHome, g_state.skipLauncher);
+    Check(g_skipSettings, g_state.skipLauncher);
 
     // The banner: only when there is something to install, or an install is running.
     const bool offer = f.updateFix == Fix::Install || f.updateFix == Fix::Update;
@@ -993,6 +1029,12 @@ void ShowStatus() {
         SetText(g_bannerText, f.updateText);
         ShowWindow(g_bannerButton, offer ? SW_SHOW : SW_HIDE);
         if (offer) SetWindowTextW(g_bannerButton, installer::OfferLabel(us, g_dev));
+        // Shown once: Skip launcher stops for a release the player has not seen.
+        const std::wstring tag = Wide(g_update.result.latest.tag);
+        if (offer && !counting && !tag.empty() && g_state.updateSeen != tag) {
+            g_state.updateSeen = tag;
+            SaveState(g_state);
+        }
     }
     if (g_versionText) {
         SetText(g_versionText, f.updateShown ? f.updateText : std::wstring(L"Choose the game folder first."),
@@ -1376,6 +1418,13 @@ void BuildHomePage(HWND page) {
     g_homeFix = Button(page, L"", kWidth / 2 - 176, playTop + playHeight + 90, 200, 40, kIdHomeFix);
     g_homeRecheck = Button(page, L"Check again", kWidth / 2 + 36, playTop + playHeight + 90, 140, 40, kIdRecheck);
 
+    g_cancelSkip = Button(page, L"Open the launcher", kWidth / 2 - 100, playTop + playHeight + 90, 200, 40, kIdCancelSkip);
+    ShowWindow(g_cancelSkip, SW_HIDE);
+    // The safe mode launcher (--safe, or Shift): the mod's safe mode start, and Flat.
+    g_safeStart = Button(page, L"Safe mode start", kWidth / 2 - 210, playTop + playHeight + 142, 200, 40, kIdSafeStart);
+    g_playFlat = Button(page, L"Play flat", kWidth / 2 + 10, playTop + playHeight + 142, 200, 40, kIdPlayFlat);
+    g_skipHome = Make(page, L"BUTTON", L"Skip launcher: next time, start the game right away (hold Shift to see this)",
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 48, kHeight - 104, kWidth - 96, 26, kIdSkipHome);
     Text(page, L"Headset software", 48, kHeight - 62, 150, 22, nullptr, color::kDim);
     g_headset = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 200, kHeight - 66, 420,
                      300, kIdHeadset);
@@ -1871,7 +1920,8 @@ bool Save(bool quiet) {
     return true;
 }
 
-void Play() {
+// forceSafe: the safe mode launcher's Safe mode start (the extras off for this one start).
+void Play(bool forceSafe = false) {
     if (GameRunning()) {
         Message(L"The game is already running.");
         return;
@@ -1896,10 +1946,10 @@ void Play() {
         }
     }
     // The last start never showed the headset a frame: offer the core of the mod only.
-    bool safe = false;
+    bool safe = forceSafe && !flat;
     bool found = false;
     const progress::Progress last = LastStart(g_state.game, &found);
-    if (found && !flat && progress::OfferSafeMode(last, false)) {
+    if (!safe && found && !flat && progress::OfferSafeMode(last, false)) {
         std::wstring text = progress::StartFailed(last, false)
                                 ? L"The last start stopped before the headset showed anything"
                                 : L"The last start crashed in the NVIDIA driver's shader compiler";
@@ -2365,6 +2415,62 @@ void GetViGEmBus() {
     }
 }
 
+// What Skip launcher decides from (LauncherCore.h DecideSkip).
+SkipInput SkipNow() {
+    SkipInput in;
+    in.enabled = g_state.skipLauncher;
+    in.shift = g_startMode.safe;
+    in.gameFound = !g_state.game.empty();
+    in.gameRunning = in.gameFound && GameRunning();
+    in.flat = g_preset == Preset::Flat;
+    const progress::Progress last = LastStart(g_state.game, &in.lastFound);
+    in.lastStage = static_cast<int>(last.stage);
+    in.lastFailed = progress::OfferSafeMode(last, false);
+    in.lastSafeMode = last.safeMode;
+    in.checking = g_build == Build::Checking || g_update.state == installer::UpdateState::Checking;
+    if (installer::OfferLabel(g_update.state, g_dev)[0] != 0 && g_update.result.hasLatest) {
+        in.offeredTag = Wide(g_update.result.latest.tag);
+    }
+    in.seenTag = g_state.updateSeen;
+    in.checks = g_checks;
+    return in;
+}
+
+void Play(bool forceSafe);
+
+// Once a second while Skip launcher counts down; after it, plays, or says why not.
+void SkipTick() {
+    if (g_countdown < 0) return;
+    if (g_countdown > 0) --g_countdown;
+    if (g_countdown > 0) {
+        ShowStatus();
+        return;
+    }
+    const SkipWhy why = DecideSkip(SkipNow());
+    if (why == SkipWhy::Wait && ++g_countdownWaits < 15) {
+        ShowStatus();
+        return;
+    }
+    KillTimer(g_window, kSkipTimer);
+    g_countdown = -1;
+    if (why == SkipWhy::Skip) {
+        g_log->Line("skip launcher: playing as last set");
+        ShowStatus();
+        Play(false);
+        return;
+    }
+    g_skipNote = why == SkipWhy::Wait ? L"Skip launcher: the checks took too long, so here is the launcher." : SkipText(why);
+    g_log->Line("skip launcher: not skipped (" + std::to_string(static_cast<int>(why)) + ")");
+    ShowStatus();
+}
+
+void CancelSkip() {
+    KillTimer(g_window, kSkipTimer);
+    g_countdown = -1;
+    g_skipNote = L"Skip launcher is on: the countdown was stopped.";
+    ShowStatus();
+}
+
 // Play is the home screen, on the whole window; every other page is a section of Settings,
 // with the side bar (Back, the sections) and the bottom bar (Save).
 void ShowPage(int index) {
@@ -2443,7 +2549,9 @@ void BuildWindow(HWND window) {
                       150, 24, kIdAdvanced);
     g_settingsBar = {g_advanced, Button(window, L"Default", kSideWidth + 192, bar, 100, 36, kIdDefault)};
     for (HWND control : g_settingsBar) g_settingsChrome.push_back(control);
-    g_settingsChrome.push_back(Text(window, L"Play saves these too.", kWidth - 380, bar + 9, 160, 22, g_small, color::kDim));
+    g_skipSettings = Make(window, L"BUTTON", L"Skip launcher", BS_AUTOCHECKBOX | WS_TABSTOP, kSideWidth + 320, bar + 6,
+                          200, 24, kIdSkipSettings);
+    g_settingsChrome.push_back(g_skipSettings);
     g_settingsChrome.push_back(Button(window, L"Save", kWidth - 214, bar, 90, 36, kIdSave));
     g_settingsChrome.push_back(Button(window, L"Done", kWidth - 114, bar, 90, 36, kIdBack));
 
@@ -2477,8 +2585,26 @@ void BuildWindow(HWND window) {
         }
         LocalFree(args);
     }
+    // The safe mode launcher turns Skip launcher off, for good (saved).
+    if (g_startMode.safe && g_state.skipLauncher) {
+        g_state.skipLauncher = false;
+        if (!g_state.game.empty()) SaveState(g_state);
+        g_log->Line("safe mode launcher: Skip launcher is off");
+    }
     if (check) StartUpdateCheck();
     CheckGame();
+    // Skip launcher: count down, unless something says not to before it starts.
+    if (g_state.skipLauncher) {
+        const SkipWhy why = DecideSkip(SkipNow());
+        if (why == SkipWhy::Skip || why == SkipWhy::Wait) {
+            g_countdown = 3;
+            SetTimer(window, kSkipTimer, 1000, nullptr);
+        } else {
+            g_skipNote = SkipText(why);
+            g_log->Line("skip launcher: not skipped (" + std::to_string(static_cast<int>(why)) + ")");
+        }
+        ShowStatus();
+    }
     // TsushimaVR.exe --page N opens on that page (0 home, 1 Graphics, 2 Mod settings, 3 Help,
     // 4 System, 5 Debug, 6 Comfort), as for pictures of each. Players get home for 2 and 5.
     ShowPage(static_cast<int>(OpenPage(first, g_dev)));
@@ -2536,6 +2662,20 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdBack: ShowPage(kPlayPage); break;
                 case kIdHomeFix: RunFix(g_homeAction); break;
                 case kIdBanner: StartInstall(); break;
+                case kIdCancelSkip: CancelSkip(); break;
+                case kIdSafeStart: Play(true); break;
+                case kIdPlayFlat:
+                    ChoosePreset(Preset::Flat);
+                    Play(false);
+                    break;
+                case kIdSkipHome:
+                case kIdSkipSettings:
+                    if (code == BN_CLICKED) {
+                        g_state.skipLauncher = Checked(reinterpret_cast<HWND>(l));
+                        if (!g_state.game.empty()) SaveState(g_state);
+                        ShowStatus();
+                    }
+                    break;
                 case kIdCheckUpdates:
                     StartUpdateCheck();
                     ShowStatus();
@@ -2632,6 +2772,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
         case kInstallDone:
             InstallDone(std::unique_ptr<InstallOutcome>(reinterpret_cast<InstallOutcome*>(l)));
+            return 0;
+        case WM_TIMER:
+            if (w == kSkipTimer) SkipTick();
             return 0;
         case kHashed:
             g_build = static_cast<Build>(w);
@@ -2757,9 +2900,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         bool handled = false;
         const int code = CommandLineInstall(count, args, &handled);
         const std::wstring gameArg = ArgValue(count, args, L"--game");
+        const std::vector<std::wstring> list(args, args + count);
         LocalFree(args);
         if (handled) return code;
         if (!gameArg.empty()) g_gameOverride = WithSlash(gameArg);
+        g_startMode = StartModeFrom(list, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
     }
     installer::FileLog log;
     g_log = &log;

@@ -71,7 +71,7 @@ if ((Test-Path -LiteralPath $state) -and (Test-Path -LiteralPath $key)) {
 # 2. The mod's files. Only these names are removed: nothing of the game's own.
 $names = @(
     'tsushimavr.asi', 'tsushimavr.ini', 'tsushimavr_cbv.bin', 'tsushimavr_launcher.ini',
-    'TsushimaVR.exe', 'TsushimaVR-INSTALL.md', 'jin_body.obj', 'pose_trace.bin',
+    'TsushimaVR.exe', 'TsushimaVR-INSTALL.md', 'TsushimaVR-safe-mode.bat', 'jin_body.obj', 'pose_trace.bin',
     # how far a start got, the crash handler's dump, safe mode and D3D12 breadcrumbs
     'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)

@@ -607,6 +607,86 @@ void TestDiagnostics() {
                                   at(L"system:") < at(L"setting files:") && at(L"setting files:") < at(L"[12:00] hello"));
 }
 
+// Skip launcher: plays after a good start only, and opens the launcher for anything the
+// player must see.
+void TestSkip() {
+    namespace progress = tsv::progress;
+    Check("skip: the stage numbers", kStageFlat == static_cast<int>(progress::Stage::Flat) &&
+                                         kStageFirstXrFrame == static_cast<int>(progress::Stage::FirstXrFrame));
+    SkipInput in;
+    in.enabled = true;
+    in.gameFound = true;
+    in.lastFound = true;
+    in.lastStage = static_cast<int>(progress::Stage::FirstGameFrame);
+    in.checks = Checks(AllThere());
+    Check("skip: a good last start plays", DecideSkip(in) == SkipWhy::Skip && SkipText(SkipWhy::Skip).empty());
+    SkipInput x = in;
+    x.enabled = false;
+    Check("skip: off", DecideSkip(x) == SkipWhy::Off && SkipText(SkipWhy::Off).empty());
+    x = in;
+    x.shift = true;
+    Check("skip: Shift opens the launcher", DecideSkip(x) == SkipWhy::Shift);
+    x = in;
+    x.gameFound = false;
+    Check("skip: no game", DecideSkip(x) == SkipWhy::NoGame);
+    x = in;
+    x.gameRunning = true;
+    Check("skip: already running", DecideSkip(x) == SkipWhy::Running);
+    x = in;
+    x.lastFound = false;
+    Check("skip: no start yet", DecideSkip(x) == SkipWhy::NoGoodStart);
+    x = in;
+    x.lastStage = static_cast<int>(progress::Stage::Session);
+    Check("skip: a start that never reached the headset", DecideSkip(x) == SkipWhy::NoGoodStart);
+    x = in;
+    x.lastFailed = true;
+    Check("skip: a failed start opens (safe mode)", DecideSkip(x) == SkipWhy::LastFailed);
+    x = in;
+    x.lastSafeMode = true;
+    Check("skip: after safe mode", DecideSkip(x) == SkipWhy::SafeMode);
+    x = in;
+    x.checking = true;
+    Check("skip: waits for the checks", DecideSkip(x) == SkipWhy::Wait && SkipText(SkipWhy::Wait).empty());
+    x = in;
+    x.offeredTag = L"v0.1.1";
+    Check("skip: a new release is shown once", DecideSkip(x) == SkipWhy::Update);
+    x.seenTag = L"v0.1.1";
+    Check("skip: then it plays", DecideSkip(x) == SkipWhy::Skip);
+    x = in;
+    Facts f = AllThere();
+    f.vigem = false;
+    x.checks = Checks(f);
+    Check("skip: something stops VR", DecideSkip(x) == SkipWhy::Blocked);
+    x.flat = true;
+    Check("skip: flat does not need what VR needs", DecideSkip(x) == SkipWhy::Skip);
+    x.lastStage = static_cast<int>(progress::Stage::Flat);
+    Check("skip: a flat start counts for flat", DecideSkip(x) == SkipWhy::Skip);
+    x.flat = false;
+    x.checks = Checks(AllThere());
+    Check("skip: a flat start does not count for VR", DecideSkip(x) == SkipWhy::NoGoodStart);
+    // The safe mode launcher: --safe or Shift; the first argument is the exe's own path.
+    Check("start: normal", !StartModeFrom({L"TsushimaVR.exe"}, false).safe &&
+                               SafeModeLine(StartModeFrom({L"TsushimaVR.exe"}, false)).empty());
+    Check("start: --safe", StartModeFrom({L"TsushimaVR.exe", L"--safe"}, false).safe &&
+                               !StartModeFrom({L"TsushimaVR.exe", L"--safe"}, false).shift);
+    Check("start: /safe", StartModeFrom({L"TsushimaVR.exe", L"--page", L"1", L"/safe"}, false).safe);
+    Check("start: Shift", StartModeFrom({L"TsushimaVR.exe"}, true).safe && StartModeFrom({L"TsushimaVR.exe"}, true).shift);
+    Check("start: the exe's own path is not an argument", !StartModeFrom({L"--safe"}, false).safe);
+    Check("start: not --safer", !StartModeFrom({L"x", L"--safer"}, false).safe);
+    Check("start: says so", !SafeModeLine(StartModeFrom({L"x", L"--safe"}, false)).empty() &&
+                                SafeModeLine(StartModeFrom({L"x"}, true)).find(L"Shift") != std::wstring::npos);
+    {
+        // In the safe mode launcher Skip launcher is off before the decision.
+        SkipInput s = in;
+        s.enabled = false;
+        Check("start: safe never skips", DecideSkip(s) == SkipWhy::Off);
+    }
+    for (SkipWhy why : {SkipWhy::Shift, SkipWhy::NoGame, SkipWhy::Running, SkipWhy::NoGoodStart, SkipWhy::LastFailed,
+                        SkipWhy::SafeMode, SkipWhy::Update, SkipWhy::Blocked}) {
+        Check("skip: says why", !SkipText(why).empty());
+    }
+}
+
 // The side bar: players see Play, Graphics, System and Help and logs, never Mod settings or
 // Debug; launcher_dev.txt shows them all. --page N keeps its old numbers.
 void TestPages() {
@@ -764,6 +844,7 @@ int main(int argc, char** argv) {
     TestStatus();
     TestDiagnostics();
     TestPages();
+    TestSkip();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
