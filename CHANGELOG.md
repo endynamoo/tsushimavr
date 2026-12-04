@@ -55,7 +55,7 @@ has releases.
   69 degrees through him, it lets the body through. On by default; `no_sword_body.txt`
   turns it off. `swordbody:` log lines. `sword_body_selftest` (35 checks).
   docs/SWORD-BODY.md has the headset test.
-### The NVIDIA driver's compiler threads get a bigger stack
+### The NVIDIA driver's compiler threads get a bigger stack (PR #31, by phoennx)
 
 - **Every VR start crashed on an RTX 5070 Ti with driver 617.42**: a stack overflow
   (0xC00000FD) in `nvgpucomp64.dll`, even in safe mode. The minidump showed two of the
