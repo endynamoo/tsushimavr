@@ -23,10 +23,10 @@
 | 17 | Horse: Y or A gets you on | — | — | open |
 | 18 | Reins probe (ride, off, on, off) | — | — | open |
 | 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
+| 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
 ## Being built
 - Camera rework (eye anchor): crouch follows down smoothly; `camera_legacy.txt` switches back to the old camera.
-- Prayer animation for the VR menu.
 
 ## Still open from last night
 - Reins drop to the neck; true cutscene jump; unaware enemies invisible to the mod; Resolve and dismemberment offsets; native stereo; head and helmet check.
