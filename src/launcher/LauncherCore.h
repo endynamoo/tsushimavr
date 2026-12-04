@@ -327,9 +327,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has his arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
         // Comfort (also on the Comfort page, which players see): off by default.
-        {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning with the right stick", 0, {}, {}, {}, Rule::None, false, false, nullptr, &TurnChoices()},
+        {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning with the right stick", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
         {Tab::Movement, L"snap_fade.txt", Kind::On, L"A quick fade to black at each snap turn", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Comfort vignette: darker edges while the sticks move or turn you", 0, {}, {}, {}, Rule::None, false, false, nullptr, &VignetteChoices()},
+        {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Comfort vignette: darker edges while the sticks move or turn you", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VignetteChoices()},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
