@@ -6,6 +6,19 @@ has releases.
 
 ## [Unreleased]
 
+### The NVIDIA driver's compiler threads get a bigger stack
+
+- **Every VR start crashed on an RTX 5070 Ti with driver 617.42**: a stack overflow
+  (0xC00000FD) in `nvgpucomp64.dll`, even in safe mode. The minidump showed two of the
+  driver's own threads overflowing at once, in its disk-cache shader compiles, with neither
+  the game's nor the mod's code on their stacks. The driver starts some of its threads with
+  a 64 KB stack (`nvwgf2umx.dll+0x719BF1`: `_beginthreadex` with `0x10000` and
+  `STACK_SIZE_PARAM_IS_A_RESERVATION`), and the compiler overflowed one after ~53 KB.
+- The mod now hooks `CreateThread` and gives a thread that `nvwgf2umx*.dll` or
+  `nvgpucomp*.dll` starts with a reservation under 1 MB a 1 MB one (the game exe's default).
+  It only reserves address space. The log says `driverstack: ...` for the first eight.
+  `no_driver_stack_fix.txt` turns it off. `driver_stack_selftest` checks the rule.
+
 ### The smoke bomb where it is thrown (after bout 103)
 
 - **The smoke at Jin's feet was the game's own throw.** The game puts a bomb's smoke where

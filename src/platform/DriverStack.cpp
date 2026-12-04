@@ -1,0 +1,90 @@
+#include "platform/DriverStack.h"
+
+#include <windows.h>
+#include <intrin.h>
+
+#include <atomic>
+
+#include "common/Log.h"
+#include "safetyhook.hpp"
+
+namespace tsv::driverstack {
+namespace {
+
+safetyhook::InlineHook g_hook;
+std::atomic<int> g_grown{0};
+constexpr int kLoggedMax = 8;  // the driver makes dozens: the first few say enough
+
+// The module that holds `address`, by file name, and the address's offset in it.
+bool FromDriver(uintptr_t address, wchar_t* name, size_t nameSize, uintptr_t* offset) {
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(address), &module) ||
+        !module) {
+        return false;
+    }
+    wchar_t path[MAX_PATH]{};
+    if (!GetModuleFileNameW(module, path, MAX_PATH) || !IsNvidiaDriverModule(path)) {
+        return false;
+    }
+    const wchar_t* slash = wcsrchr(path, L'\\');
+    wcsncpy_s(name, nameSize, slash ? slash + 1 : path, _TRUNCATE);
+    *offset = address - reinterpret_cast<uintptr_t>(module);
+    return true;
+}
+
+// kernel32!CreateThread is a jump to KERNELBASE's, so the return address here is the
+// caller's: for the driver's _beginthreadex, inside nvwgf2umx.dll.
+HANDLE WINAPI OnCreateThread(LPSECURITY_ATTRIBUTES attributes, SIZE_T size,
+                             LPTHREAD_START_ROUTINE start, LPVOID parameter, DWORD flags,
+                             LPDWORD id) {
+    const auto caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
+    const ThreadStack stack = Ensure(size, flags);
+    if (stack.changed) {
+        wchar_t name[MAX_PATH]{};
+        uintptr_t offset = 0;
+        if (FromDriver(caller, name, MAX_PATH, &offset)) {
+            const int count = g_grown.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (count <= kLoggedMax) {
+                Log("driverstack: %ls+0x%llX asked for a %zu KB stack: %zu KB given%s", name,
+                    static_cast<unsigned long long>(offset), static_cast<size_t>(size) / 1024,
+                    stack.size / 1024, count == kLoggedMax ? " (no more of these lines)" : "");
+            }
+            size = stack.size;
+        }
+    }
+    // unsafe_call: no lock around thread creation, which may run under the loader lock.
+    return g_hook.unsafe_call<HANDLE>(attributes, size, start, parameter, flags, id);
+}
+
+}  // namespace
+
+void Install(const std::wstring& dir) {
+    if (GetFileAttributesW((dir + kOffFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        Log("driverstack: off (no_driver_stack_fix.txt): the NVIDIA driver's threads keep "
+            "the stacks it asks for");
+        return;
+    }
+    HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+    void* target = kernelbase ? reinterpret_cast<void*>(GetProcAddress(kernelbase, "CreateThread"))
+                              : nullptr;
+    if (!target) {
+        target = reinterpret_cast<void*>(&CreateThread);
+    }
+    g_hook = safetyhook::create_inline(target, reinterpret_cast<void*>(&OnCreateThread));
+    if (g_hook) {
+        Log("driverstack: CreateThread hooked: a thread the NVIDIA driver starts with a stack "
+            "under %zu KB gets %zu KB (no_driver_stack_fix.txt turns this off)",
+            kMinimumReserve / 1024, kMinimumReserve / 1024);
+    } else {
+        Log("driverstack: CreateThread could not be hooked: the driver's stacks stay as "
+            "they are");
+    }
+}
+
+void Remove() {
+    g_hook = {};
+}
+
+}  // namespace tsv::driverstack

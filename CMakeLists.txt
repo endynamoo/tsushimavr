@@ -45,6 +45,7 @@ add_library(tsushimavr SHARED
     src/platform/Probe.cpp
     src/debug/DebugTools.cpp
     src/platform/CrashGuard.cpp
+    src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
@@ -253,6 +254,17 @@ target_compile_options(proxy_input_selftest PRIVATE
     /W3
 )
 set_target_properties(proxy_input_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the NVIDIA driver thread stack rule (header only). Run:
+#   build\bin\driver_stack_selftest.exe
+add_executable(driver_stack_selftest tests/driver_stack_selftest.cpp)
+target_include_directories(driver_stack_selftest PRIVATE src)
+target_compile_options(driver_stack_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(driver_stack_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
