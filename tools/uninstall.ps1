@@ -106,7 +106,7 @@ $names = @(
     'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt', 'rein_attach_probe.txt',
     'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt',
     # the VR menu (docs/VR-MENU.md)
-    'no_vr_menu.txt',
+    'no_vr_menu.txt', 'no_prayer_pose.txt', 'prayer_pose.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',

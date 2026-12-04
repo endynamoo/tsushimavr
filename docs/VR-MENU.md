@@ -52,6 +52,66 @@ pad is neutral. A player who wants the game paused presses the menu button, whic
 reaches the game. A real pause (the game's clock held without its menu) is for a later
 version, once the game's pause flag is found (as the cutscene skip found its clock).
 
+### The prayer pose
+
+The owner (2026-12-04, after testing the menu): "Prayer hands: very good start. Let's get an
+animation, something we can key into in the same style. There's already a prayer animation
+somewhere, I believe. If not, we could patch it together."
+
+**Patched together** (branch `feat/prayer-anim`, `src/game/PrayerPose.h`). **Not tested in
+the headset yet.** While the menu is open, Jin's hands are held together at his chest, palms
+joined, fingers up and leaned 15 degrees forward, thumbs toward the chest (gassho), instead of
+following the controllers. The pose eases in over 0.3 s when the menu opens and back out to
+the controllers over 0.3 s when it closes (a smoothstep: the hands start and stop gently).
+
+| What | Value |
+|---|---|
+| The hands' middle | 30 cm under the eyes, 22 cm ahead of them, on the head's level heading **when the menu opened** (turning the head while reading does not swing his hands); it follows the head's position (crouching, leaning) |
+| Between the two grips | 5 cm, palms together (the clap fires at 12 cm or less) |
+| Fingers | up, leaned 15 degrees forward |
+| Ease | 0.3 s in, 0.3 s out |
+
+**How:** the hands' poses that everything on Jin's body follows (`xr::HandPose`, stage space,
+after `reach.txt`'s scale, which the pose gets too) are moved toward the pose by its share. So
+his arms are posed by the same arm IK as always (`NativeArms.h`), to targets at his chest; no
+code of the arms changes. The grips' axes follow the mod's hand mapping (`TargetFromGrip`:
+fingers are the grip's -Y, the thumb its -Z, the palm +X on the left hand and -X on the right),
+so both grips get the same turn: +X to the player's right. The clap and the menu read the real
+controllers (`g_handRaw`), so the closing clap still works where the player's hands are.
+
+**No head bow.** The view is the player's own head, and Jin's head is hidden in first person:
+a bow of his head bone would only show in his shadow. Left for later.
+
+**The game's own gesture** (what was looked for first, in the game's executable, build
+v1053.9.0623.1807):
+
+- The story game has a **bow gesture**, not a prayer: an input action named `BowGesture`
+  (in the action names next to `GuidingWind`, `SelectKunai`, ...; the keyboard binding
+  `u_action_bowgesture`, action id 0x3f in its table). On a DualSense it is the touchpad swipe
+  down; on the Xbox pad the mod sends (ViGEm) it goes through the game's touchpad emulation
+  (`ActivateTouchPadEmulation`, `TriggerTouchpadAction`), which needs View held. Not tried.
+- `RespectfulBow`, `Kneeling`, `HallucinateKneeling` are names in a big table of the game's
+  state names (shrines, the Honor the fallen moments); no ability or move id the mod could ask
+  for, as it asks for the finisher's moves, was found for them.
+- The emotes (`EmoteMeditate`, `EmoteKata1`, `EmotePlease`, ..., `HeroEmote`) are Legends'
+  (online), not the story game's.
+- Haiku and shrines are places with their own interaction scripts (`HaikuMenu`,
+  `HonorShrine`, `CompleteHaiku`), not gestures that can be started anywhere.
+
+Why not the bow gesture: it is a bow, not a prayer; a game move takes Jin's whole body (he
+bends forward, so the view's anchor moves) while the menu stands in front of the player; the
+arms are the mod's in play, so its arms would be overridden anyway; and sending View to start
+it opens the map when it is not held right. Confidence that the story game has no prayer
+gesture to start: medium (strings and tables only, nothing tried in the game). The bow gesture
+stays a candidate for a later "bow to someone" motion.
+
+**Switches:** behind the menu's own (`no_vr_menu.txt`: no menu, no pose). `no_prayer_pose.txt`
+turns the pose off only (the launcher's Hands tab: "While the motion controls guide is open,
+Jin's hands are held together in prayer", on by default); the word `off` in `prayer_pose.txt`
+does the same. `prayer_pose.txt` (a development switch) takes words, in any order: `down <cm>`
+(10 to 60; 30), `ahead <cm>` (5 to 50; 22), `apart <cm>` (0 to 20; 5), `tilt <deg>` (-30 to
+60; 15), `ease <s>` (0.05 to 2; 0.3). Both are read once a second: no restart needed.
+
 ### The panel
 
 - **Where:** world-fixed where it was opened: 0.8 m ahead of the head on its level heading,
@@ -99,19 +159,28 @@ The table has a row for the clap itself (Menus: "Motion guide", "Prayer clap at 
   Off file (read once a second: no restart needed).
 - The Controls page says under its title: "In game: prayer clap (both grips and triggers,
   hands together at your chest) opens this guide."
-- The uninstall script removes `no_vr_menu.txt` and `no_vr_menu_pipeline.txt`.
+- Settings, Hands tab: **"While the motion controls guide is open, Jin's hands are held
+  together in prayer"**, on by default. `no_prayer_pose.txt` is the Off file.
+- The uninstall script removes `no_vr_menu.txt`, `no_vr_menu_pipeline.txt`,
+  `no_prayer_pose.txt` and `prayer_pose.txt`.
 
 ### The log
 
 ```
 vr menu: ON (prayer clap: both grips and triggers, hands together at the chest, held 0.3 s)
 vr menu: all four pressed, no clap: hands apart (hands 23 cm apart)
+prayer pose: ON (patched together: Jin's hands held in prayer while the VR menu is open, 30 cm under the eyes, 22 cm ahead, 5 cm apart, fingers 15 deg forward, eased over 0.30 s; the game's own gesture is not used)
 vr menu: OPEN on tab 0 (prayer clap); its panel is being made
+prayer pose: in (0.30 s)
 pipeline: making vr_menu
 vr menu: the panel is ready
 vr menu: tab 1
 vr menu: closed (B)
+prayer pose: out, the hands follow the controllers again
 ```
+
+With the pose off: `prayer pose: OFF (no_prayer_pose.txt): his hands follow the controllers
+while the menu is open`.
 
 "all four pressed, no clap" comes once per squeeze, with the reason (`vrmenu::WhyName`): not
 tracked, hands apart, hands stacked, not at the chest, sword in hand, bow up, gadget in hand,
@@ -122,11 +191,17 @@ on the reins, standoff, cutscene skip. It is the line to read when the clap does
 | File | What |
 |---|---|
 | `src/game/VrMenu.h` | The clap, the menu's states and tabs, the panel's place (pure, tested) |
+| `src/game/PrayerPose.h` | The prayer pose: its words, its ease, where the hands go, the blend (pure, tested) |
 | `src/render/VrMenuPanel.h/.cpp`, `shaders/vr_menu.hlsl` | The panel's pipeline and drawing |
 | `src/render/VrMenuImage.h` | The pages (generated) |
 | `tools/vr_menu_image.py` | Makes the pages from `ControlsTable.h` |
 | `src/xr/HeadTracking.cpp` | `UpdateVrMenu` in `PollActions` (before the reins, the sword, the bow and the gadgets see the grips), `DrawVrMenu`, the lazy pipeline in `MakePipelines` |
 | `tests/vr_menu_selftest.cpp` | The clap's thresholds, its hold, the sword and two-handed grip, the menu, the tabs, the panel, the pages |
+| `tests/prayer_pose_selftest.cpp` | The prayer pose's words, its ease in and out (0.3 s, gentle, hitches), the hands' place and turn through the mod's hand mapping, the blend |
+
+`src/xr/HeadTracking.cpp` also has the prayer pose's glue: `ReadPrayerPose`,
+`UpdatePrayerPose` (after the menu, in `UpdateVrMenu`) and `ApplyPrayerPose` (where the hands'
+poses are stored in `PollActions`).
 
 ### Known risks for the headset test
 
@@ -200,3 +275,26 @@ Start the game from TsushimaVR.exe with the default settings (the new setting is
    menu closes ("the game left play").
 
 Send the log lines that start with `vr menu:` and `pipeline: making vr_menu`.
+
+## Headset test (the prayer pose)
+
+Start the game from TsushimaVR.exe with the default settings. Record it (the eye tag on).
+
+1. In play, empty hands: open the menu with the clap, then let go and drop both hands to your
+   sides. **Expect:** over about 0.3 s Jin's hands glide (no snap) to his chest, palms
+   together, fingers up, and stay there while yours hang. Look down at them, and at his shadow.
+2. With the menu open, turn your head 45 degrees left and right. **Expect:** his hands stay in
+   front of his chest, facing where the menu opened; they do not swing with the head.
+3. Crouch a little, and lean forward. **Expect:** the hands come along with the chest.
+4. Close the menu with B, hands at your sides. **Expect:** his hands glide back to yours over
+   about 0.3 s; nothing is grabbed on the way (bomb at the chest, sword hilt).
+5. Open it, then close it with the clap. **Expect:** the closing clap still works (it reads
+   your controllers, not his hands).
+6. Say how the pose looks: hands too high, low, near or far; palms through each other or apart;
+   fingers too straight. `prayer_pose.txt` with `down`, `ahead`, `apart`, `tilt` changes it
+   live (once a second), e.g. `down 34 ahead 18 apart 4 tilt 20`.
+7. Turn "While the motion controls guide is open, Jin's hands are held together in prayer"
+   off in the launcher (or write `no_prayer_pose.txt`), open the menu. **Expect:** his hands
+   follow yours as in v1; the log says "prayer pose: OFF".
+
+Send the log lines that start with `prayer pose:` and `vr menu:`.

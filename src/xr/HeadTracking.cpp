@@ -56,6 +56,7 @@
 #include "game/StandoffProbe.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
+#include "game/PrayerPose.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
 #include "render/SkipRing.h"
@@ -2069,6 +2070,81 @@ vrmenu::Menu g_vrMenu;
 bool g_vrMenuWanted = false;  // opened once: its pipeline is made (MakePipelines)
 bool g_vrMenuTried = false;
 
+// The prayer pose (game/PrayerPose.h): while the menu is open, Jin's hands are held together
+// at his chest instead of following the controllers. XR thread only: UpdateVrMenu eases it,
+// the hands' poses (PollActions) are moved to it, so everything that follows the hands (his
+// arms first) sees the pose. The clap and the menu read the controllers (g_handRaw).
+// no_prayer_pose.txt or the word "off" in prayer_pose.txt turns it off.
+prayerpose::Ease g_prayerEase;
+prayerpose::Config g_prayerConfig;
+float g_prayerShare = 0.0f;
+float g_prayerForward[3] = {0.0f, 0.0f, -1.0f};  // the head's level heading at the opening
+
+void ReadPrayerPose() {
+    static uint64_t last = 0;
+    static bool first = true;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool offFile = false, wordsFile = false;
+    ReadSmallFile(g_exeDir + L"no_prayer_pose.txt", &offFile);
+    const std::string words = ReadSmallFile(g_exeDir + L"prayer_pose.txt", &wordsFile);
+    const prayerpose::Config next = prayerpose::Parse(offFile, words);
+    if (first || next.on != g_prayerConfig.on || next.down != g_prayerConfig.down ||
+        next.ahead != g_prayerConfig.ahead || next.apart != g_prayerConfig.apart ||
+        next.tilt != g_prayerConfig.tilt || next.ease != g_prayerConfig.ease) {
+        if (next.on) {
+            Log("prayer pose: ON (patched together: Jin's hands held in prayer while the VR "
+                "menu is open, %.0f cm under the eyes, %.0f cm ahead, %.0f cm apart, fingers "
+                "%.0f deg forward, eased over %.2f s; the game's own gesture is not used)",
+                100.0f * next.down, 100.0f * next.ahead, 100.0f * next.apart, next.tilt,
+                next.ease);
+        } else {
+            Log("prayer pose: OFF (%s): his hands follow the controllers while the menu is open",
+                offFile ? "no_prayer_pose.txt" : "\"off\" in prayer_pose.txt");
+        }
+    }
+    first = false;
+    g_prayerConfig = next;
+}
+
+// Once an input frame, after the menu: eases the pose in while the menu is open and out
+// after it closes.
+void UpdatePrayerPose(const vrmenu::Output& out, const float headQ[4], float dt) {
+    ReadPrayerPose();
+    if (out.event == vrmenu::Event::Opened) {
+        float right[3];
+        vrmenu::Level(headQ, g_prayerForward, right);
+    }
+    const bool want = g_vrMenu.open() && g_prayerConfig.on;
+    const bool was = g_prayerEase.Active();
+    g_prayerShare = g_prayerEase.Update(want, dt, g_prayerConfig.ease);
+    if (want && out.event == vrmenu::Event::Opened) {
+        Log("prayer pose: in (%.2f s)", g_prayerConfig.ease);
+    } else if (was && !g_prayerEase.Active()) {
+        Log("prayer pose: out, the hands follow the controllers again");
+    }
+}
+
+// The hand's pose moved toward the prayer pose by its share (stage space, after reach.txt's
+// scale, which the pose gets too: it is on the player's own body, as the hands are).
+void ApplyPrayerPose(int hand, const float head[3], float reach, float position[3],
+                     float orientation[4]) {
+    if (!(g_prayerShare > 0.0f)) {
+        return;
+    }
+    float target[3], targetQ[4];
+    prayerpose::Target(hand, head, g_prayerForward, g_prayerConfig, target, targetQ);
+    float scaled[3] = {target[0], target[1], target[2]};
+    if (reach != 1.0f) {
+        autocal::ApplyReach(head, target, reach, scaled);
+    }
+    prayerpose::Blend(position, orientation, scaled, targetQ, g_prayerShare, position,
+                      orientation);
+}
+
 bool VrMenuEnabled() {
     static bool enabled = true;
     static uint64_t last = 0;
@@ -2161,6 +2237,7 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
     }
 
     const vrmenu::Output out = g_vrMenu.Update(in);
+    UpdatePrayerPose(out, hands.headQ, dt);
 
     // A clap nearly made: why not, once per squeeze (for the headset test).
     static bool squeezed = false;
@@ -2573,14 +2650,23 @@ void PollActions(XrTime time) {
                                    g_headPosition[2].load(std::memory_order_relaxed)};
             autocal::ApplyReach(head, raw, reach, scaled);
         }
+        float turn[4] = {location.pose.orientation.x, location.pose.orientation.y,
+                         location.pose.orientation.z, location.pose.orientation.w};
+        if (g_prayerShare > 0.0f && g_headPoseValid.load(std::memory_order_relaxed)) {
+            // The VR menu's prayer pose: Jin's hands, not the controllers (g_handRaw).
+            const float head[3] = {g_headPosition[0].load(std::memory_order_relaxed),
+                                   g_headPosition[1].load(std::memory_order_relaxed),
+                                   g_headPosition[2].load(std::memory_order_relaxed)};
+            ApplyPrayerPose(hand, head, reach, scaled, turn);
+        }
         for (int i = 0; i < 3; ++i) {
             g_handRaw[hand][i].store(raw[i], std::memory_order_relaxed);
             g_handPosition[hand][i].store(scaled[i], std::memory_order_relaxed);
         }
-        g_handOrientation[hand][0].store(location.pose.orientation.x, std::memory_order_relaxed);
-        g_handOrientation[hand][1].store(location.pose.orientation.y, std::memory_order_relaxed);
-        g_handOrientation[hand][2].store(location.pose.orientation.z, std::memory_order_relaxed);
-        g_handOrientation[hand][3].store(location.pose.orientation.w, std::memory_order_relaxed);
+        g_handOrientation[hand][0].store(turn[0], std::memory_order_relaxed);
+        g_handOrientation[hand][1].store(turn[1], std::memory_order_relaxed);
+        g_handOrientation[hand][2].store(turn[2], std::memory_order_relaxed);
+        g_handOrientation[hand][3].store(turn[3], std::memory_order_relaxed);
         if (logPose) {
             Log("xr: hand %d pose=(%.3f,%.3f,%.3f) q=(%.3f,%.3f,%.3f,%.3f)", hand,
                 location.pose.position.x, location.pose.position.y,
