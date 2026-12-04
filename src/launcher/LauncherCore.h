@@ -107,7 +107,9 @@ inline const std::vector<Choice>& VignetteChoices() {
 // The mod's diagnostics: each one only logs (or records to a file next to the log), and none
 // changes how the game plays. They are never in the tested settings, and all are off by
 // default. docs/DEBUG-TOOLS.md says which to use for a bout, and how to read what they write.
-enum class DebugGroup { Combat, Enemies, Body, Markers, Rendering, Count };
+// Fallback is the exception: a way back to old code that may have to ship (camera_legacy.txt,
+// the camera before the eye anchor: docs/EYE-ANCHOR.md). Off by default, like the rest.
+enum class DebugGroup { Combat, Enemies, Body, Markers, Rendering, Fallback, Count };
 
 inline const wchar_t* DebugGroupName(DebugGroup group) {
     switch (group) {
@@ -116,6 +118,7 @@ inline const wchar_t* DebugGroupName(DebugGroup group) {
         case DebugGroup::Body: return L"Body, hand-overs and IK";
         case DebugGroup::Markers: return L"Input and markers";
         case DebugGroup::Rendering: return L"Rendering, audio and crashes";
+        case DebugGroup::Fallback: return L"Fallbacks to old code (these change how it plays)";
         default: return L"";
     }
 }
@@ -160,6 +163,8 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
         {L"sound_probe.txt", DebugGroup::Rendering, L"The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt (read when the game starts)"},
+        // Fallbacks to old code
+        {L"camera_legacy.txt", DebugGroup::Fallback, L"The old camera: the view placed as before the eye anchor (no crouch follow, the whole head hidden)"},
     };
     return all;
 }
@@ -237,6 +242,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
         L"react_solo.txt", L"recenter.txt", L"rein_mount.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"training_mode.txt",
+        L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
     };
     return all;
@@ -926,7 +932,7 @@ inline const wchar_t* TabHint(Tab tab) {
         case Tab::Body: return L"How Jin's body follows yours. Turn a part off if it feels wrong.";
         case Tab::Movement: return L"Room scale, comfort, climbing and riding.";
         case Tab::Picture: return L"What the headset shows, and how far shadows and grass reach.";
-        case Tab::Debug: return L"Logging probes for bug reports. They only write logs.";
+        case Tab::Debug: return L"Logging probes for bug reports, and fallbacks to old code.";
         default: return L"";
     }
 }
