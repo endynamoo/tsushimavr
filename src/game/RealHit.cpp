@@ -2717,9 +2717,11 @@ void SetGuardBreak(bool on) {
 bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
 
 void NoteAttackerOfJin(uintptr_t attacker) {
+    // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
+    // asks IsAlly, which takes it too.
+    NoteFoe(attacker);
     const int side = SideOf(attacker);
     std::lock_guard lock(g_sidesLock);
-    NoteFoe(attacker);  // the aim and the tell know him from his first attack on Jin
     if (g_hostile.NoteAttacker(attacker, side)) {
         Log("real hit: the enemies are side %d of the game's (%d different attackers of Jin, "
             "none of side %d): side %d is Jin's, and his blade and guard leave them alone",
