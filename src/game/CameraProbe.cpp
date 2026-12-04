@@ -83,6 +83,7 @@
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
+#include "game/EyeAnchor.h"
 #include "game/EnemyDodge.h"
 #include "game/RealHit.h"
 #include "game/CombatArbiter.h"
@@ -745,9 +746,24 @@ std::atomic<uint64_t> g_headHidden{0};
 struct HeadOffset {
     uint64_t tick = 0;
     float value[3] = {};
+    // The eye anchor's (EyeAnchor.h): the same head, but in the game's crouch it follows him
+    // down (CrouchHeight) where `value` keeps the old hold (StandingHead).
+    float follow[3] = {};
+    bool crouch = false;  // the game's crouch (its button), on foot
 };
 std::mutex g_headOffsetMutex;
 HeadOffset g_headOffset;
+
+// The eye anchor (EyeAnchor.h, docs/EYE-ANCHOR.md). camera_legacy.txt gives back the old
+// camera, untouched; eye_anchor.txt tunes it; eye_sphere_hide.txt hides only what of the head
+// reaches into the anchor's sphere, instead of the whole head.
+std::atomic<bool> g_cameraLegacy{eyeanchor::kDefaultPath == eyeanchor::Path::Legacy};
+std::atomic<bool> g_sphereHide{false};
+std::mutex g_anchorSettingsMutex;
+eyeanchor::Settings g_anchorSettings;  // under g_anchorSettingsMutex
+std::atomic<bool> g_climbing{false};      // TurnJin: the game climbs with him
+std::atomic<bool> g_anchorCentre{true};   // the resolver lets the auto-centre run
+std::atomic<uint64_t> g_anchorCutscene{0};  // GetTickCount64 of the last cutscene image in his eyes
 
 // POV cutscenes (CutscenePov.h, docs/CUTSCENE-POV.md). The same head as g_headOffset, but
 // as the game animated it: no body turn or upright of ours, which are stale in a cutscene.
@@ -1582,14 +1598,20 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             }
             const bool uprightOn = g_uprightOn.load(std::memory_order_relaxed) &&
                                    !g_bodyTest.load(std::memory_order_relaxed);
+            g_climbing.store(climb.climbing(), std::memory_order_relaxed);  // the eye anchor's
             // Also in the game's crouch (its button): upright, and with it the auto-centre,
-            // used to need standing hips (NativePosture.h UprightAllowed).
+            // used to need standing hips (NativePosture.h UprightAllowed). The eye anchor's
+            // resolver also decides (EyeAnchor.h CentreAllowed: not in a climb or the game's
+            // moves); the crouch never turns it off. camera_legacy.txt: as before.
+            const bool legacyCamera = g_cameraLegacy.load(std::memory_order_relaxed);
+            const bool centreGate =
+                legacyCamera ? nativeposture::UprightAllowed(HipsHeightSafely(matrices, up),
+                                                             up[2], roll.rolling())
+                             : eyeanchor::CentreGate(HipsHeightSafely(matrices, up), up[2],
+                                                     roll.rolling()) &&
+                                   g_anchorCentre.load(std::memory_order_relaxed);
             const float onFoot = posture.Update(
-                (walk.following() || standing) &&
-                    nativeposture::UprightAllowed(HipsHeightSafely(matrices, up), up[2],
-                                                  roll.rolling()) &&
-                    uprightOn,
-                riding != 0, dt);
+                (walk.following() || standing) && centreGate && uprightOn, riding != 0, dt);
             const float inSaddle =
                 seat.Update(uprightOn && g_seatOn.load(std::memory_order_relaxed),
                             riding != 1, dt);
@@ -4922,8 +4944,12 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
                                upright);
     float head[3];
     nativeturn::TurnedPoint(hips, upright, turn, head);
+    // The eye anchor's head (EyeAnchor.h CrouchHeight): in the game's crouch it follows him
+    // down, at most the drop of eye_anchor.txt under his standing head. Set below.
+    float follow[3] = {head[0], head[1], head[2]};
+    bool gameCrouch = false;
     // The game's crouch (its button) does not take the view down with his head: the player's
-    // own head decides (NativePosture.h StandingHead). On foot only.
+    // own head decides (NativePosture.h StandingHead). On foot only. The legacy camera's.
     {
         static std::mutex standingMutex;
         static nativeposture::StandingHead standing;
@@ -4941,13 +4967,28 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
         const float hipsUp = nativearms::Dot(hips, up);
         const float headUp = nativearms::Dot(head, up);
         const float used = standing.Update(hipsUp, headUp, onFoot, dt);
+        {
+            float drop = eyeanchor::kCrouchDrop;
+            {
+                std::lock_guard settingsLock(g_anchorSettingsMutex);
+                drop = g_anchorSettings.crouchDrop;
+            }
+            gameCrouch = eyeanchor::GameCrouch(hipsUp, onFoot);
+            const float followUp = eyeanchor::CrouchHeight(
+                headUp, hipsUp, standing.standing(), standing.known(), onFoot, drop);
+            if (std::isfinite(followUp) && followUp != headUp) {
+                for (int i = 0; i < 3; ++i) {
+                    follow[i] += up[i] * (followUp - headUp);
+                }
+            }
+        }
         if (std::isfinite(used) && used != headUp) {
             for (int i = 0; i < 3; ++i) {
                 head[i] += up[i] * (used - headUp);
             }
         }
         const int now = standing.crouched() ? 1 : 0;
-        if (now != said) {
+        if (now != said && g_cameraLegacy.load(std::memory_order_relaxed)) {
             said = now;
             if (now) {
                 Log("view: the game crouches Jin (hips %.0f cm up): the view stays at his "
@@ -4956,6 +4997,14 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
             } else {
                 Log("view: the view follows his head again (hips %.0f cm up)", hipsUp);
             }
+        }
+        static int saidAnchor = -1;
+        const int crouchNow = gameCrouch ? 1 : 0;
+        if (crouchNow != saidAnchor && !g_cameraLegacy.load(std::memory_order_relaxed)) {
+            saidAnchor = crouchNow;
+            Log("anchor: the game's crouch %s (hips %.0f cm up, head %.0f cm, standing %.0f cm): "
+                "the anchor follows his head",
+                crouchNow ? "STARTS" : "ends", hipsUp, headUp, standing.standing());
         }
     }
     static std::atomic<uint64_t> lastLog{0};
@@ -4977,6 +5026,11 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
                    ReadFloats(joints + kHeadJoint * 0x40 + 0x20, raw.axes + 6, 3);
     for (int i = 0; i < 3; ++i) {
         offset.value[i] = head[0] * world[i] + head[1] * world[4 + i] + head[2] * world[8 + i];
+        offset.follow[i] =
+            follow[0] * world[i] + follow[1] * world[4 + i] + follow[2] * world[8 + i];
+        if (!std::isfinite(offset.follow[i])) {
+            offset.follow[i] = offset.value[i];
+        }
         raw.offset[i] = unturned[0] * world[i] + unturned[1] * world[4 + i] +
                         unturned[2] * world[8 + i];
         rawFine = rawFine && std::isfinite(raw.offset[i]);
@@ -4984,6 +5038,7 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
             return;
         }
     }
+    offset.crouch = gameCrouch;
     std::lock_guard lock(g_headOffsetMutex);
     g_headOffset = offset;
     if (rawFine) {
@@ -6522,6 +6577,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
 }
 
 void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
+bool HideInSphere(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
 void WatchBowJob(uintptr_t job, uintptr_t joints);
 void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
 void PublishKnuckles(uintptr_t job, uintptr_t joints);
@@ -6804,8 +6860,12 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     TraceBodyGap(job, joints, count, frame);  // the combat arbiter's 'body:' lines
     ShowBlade(job, bladeHeld ? unpushed : nullptr);
     PoseTanto(job, joints, count);  // tanto.txt: after ShowBlade, its blade instead
+    // eye_sphere_hide.txt (the eye anchor's): only what of the head reaches into its sphere.
+    const bool sphereHide = !g_cameraLegacy.load(std::memory_order_relaxed) &&
+                            g_sphereHide.load(std::memory_order_relaxed);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
-        g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
+        g_hideHead.load(std::memory_order_relaxed) &&
+        (sphereHide ? HideInSphere(job, joints, count, frame) : CollapseHead(joints, count)) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
         Log("camlock: collapsing jin's head joints in the model-space pose (check on "
             "screen)");
@@ -6817,6 +6877,51 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// eye_sphere_hide.txt: of Jin's head (the face, hair, helmet and mask: joints 17 to 493), only
+// the joints whose parts reach into the eye anchor's sphere are hidden (EyeAnchor.h
+// SphereHide), instead of the whole head (CollapseHead). The sphere is where the view is (the
+// player's head pose included), as CullNearEye has it. Falls back to the whole head when the
+// view is not known. Returns whether the head was edited.
+bool SphereHideSafely(eyeanchor::SphereHide& hide, uintptr_t joints, uint32_t count,
+                      const float centre[3], float radius, float margin) {
+    __try {
+        return hide.Apply(reinterpret_cast<float*>(joints), count, centre, radius, margin);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool HideInSphere(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    static std::mutex mutex;
+    static eyeanchor::SphereHide hide;
+    static uint64_t lastLog = 0;
+    std::lock_guard lock(mutex);
+    float world[16]{};
+    eyeanchor::Settings settings;
+    {
+        std::lock_guard settingsLock(g_anchorSettingsMutex);
+        settings = g_anchorSettings;
+    }
+    float centre[3];
+    bool known = frame.tick && GetTickCount64() - frame.tick <= 100 && ReadFloats(job, world, 16);
+    for (int row = 0; row < 3 && known; ++row) {
+        centre[row] = nativearms::Dot(frame.viewFromRoot, world + row * 4);
+    }
+    if (!known || !SphereHideSafely(hide, joints, count, centre, settings.radius, settings.margin)) {
+        hide.Clear();
+        return CollapseHead(joints, count);
+    }
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog >= 1000) {
+        lastLog = now;
+        Log("anchor: %u of %u head joints in the sphere hidden (radius %.0f cm, margin %.0f cm, "
+            "parts %.0f cm)",
+            hide.count(), eyeanchor::kHeadLast - eyeanchor::kHeadFirst + 1, settings.radius,
+            settings.margin, eyeanchor::kPart);
+    }
+    return true;
 }
 
 // In the saddle, hides what comes close to the eye (see NearCull.h). After every other
@@ -6908,9 +7013,10 @@ void UpdateHorse(uintptr_t pawn) {
 
 // Jin's newest root, and the root and head of his latest skeleton pose (game cm).
 // `front` is set to the way his drawn body faces, or left alone if that cannot be
-// read.
+// read. `follow`, if given, receives the eye anchor's head (HeadOffset::follow), or the
+// same as `head`; `crouch` whether the game crouches him.
 bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
-              float* front) {
+              float* front, float* follow = nullptr, bool* crouch = nullptr) {
     uintptr_t pawn = 0, vtable = 0, palette = 0;
     if (!ReadPointer(view + kViewPawn, &pawn) || !pawn || !ReadPointer(pawn, &vtable) ||
         vtable != g_mainImageBase + kHeroVtable ||
@@ -6938,6 +7044,12 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
         if (g_headOffset.tick && GetTickCount64() - g_headOffset.tick <= 250) {
             for (int i = 0; i < 3; ++i) {
                 head[i] = root[i] + g_headOffset.value[i];
+                if (follow) {
+                    follow[i] = root[i] + g_headOffset.follow[i];
+                }
+            }
+            if (crouch) {
+                *crouch = g_headOffset.crouch;
             }
         } else if (g_headHidden.load(std::memory_order_relaxed) != 0 &&
                    g_hideHead.load(std::memory_order_relaxed)) {
@@ -6949,6 +7061,9 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
     for (int i = 0; i < 3; ++i) {
         if (!std::isfinite(liveRoot[i]) || !std::isfinite(root[i]) || !std::isfinite(head[i])) {
             return false;
+        }
+        if (follow && !std::isfinite(follow[i])) {
+            follow[i] = head[i];  // the caller sets NAN: no fresh anchor head
         }
         headDistance += (head[i] - root[i]) * (head[i] - root[i]);
         rootDistance += (liveRoot[i] - root[i]) * (liveRoot[i] - root[i]);
@@ -6995,6 +7110,79 @@ void LogCameraSite(uintptr_t view, uint32_t site, CameraKind kind) {
         Log("camlock: active camera ret=+0x%X kind=%s fov=%.3f native=%.3f aspect=%.3f", site,
             KindName(kind), lens[0], g_nativeFov.load(std::memory_order_relaxed), lens[3]);
     }
+}
+
+// The eye anchor (EyeAnchor.h, docs/EYE-ANCHOR.md): each mode proposes where the anchor goes,
+// and the one resolver places it. `eye` has the legacy pieces' anchor on the way in (it seeds
+// the resolver when the switch comes from camera_legacy.txt) and the resolver's on the way
+// out. `head` is the eye anchor's head (it follows the game's crouch down), `root` his pose's
+// root, `liveRoot` his newest.
+void PlaceEyeAnchor(eyeanchor::Resolver& resolver, eyeanchor::CrouchGate& crouchGate,
+                    eyeanchor::Summary& summary, bool wasLegacy, double roomTotal[2],
+                    const float liveRoot[3], const float root[3], const float head[3],
+                    bool gameCrouch, bool inMove, float dt, float eye[3]) {
+    using eyeanchor::Mode;
+    using eyeanchor::Proposal;
+    eyeanchor::Settings settings;
+    {
+        std::lock_guard lock(g_anchorSettingsMutex);
+        settings = g_anchorSettings;
+    }
+    if (wasLegacy || !resolver.seeded()) {
+        resolver.Seed(eye, liveRoot);  // from where the view is: no jump
+    }
+    float offset[3];
+    for (int i = 0; i < 3; ++i) {
+        offset[i] = head[i] - root[i];
+    }
+    const int riding = HeroRiding();
+    Proposal list[8];
+    int count = 0;
+    list[count++] = Proposal::Make(Mode::OnFoot, offset);
+    // Room scale moved him under the player in this image (RoomMove.h).
+    const roommove::State room = roommove::Read();
+    const bool stepped = room.total[0] != roomTotal[0] || room.total[1] != roomTotal[1];
+    roomTotal[0] = room.total[0];
+    roomTotal[1] = room.total[1];
+    if (stepped && riding == 0) {
+        list[count++] = Proposal::Make(Mode::RoomStep, offset);
+    }
+    if (crouchGate.Update(gameCrouch && riding == 0 && !inMove, dt)) {
+        Proposal crouch = Proposal::Make(Mode::Crouch, offset);
+        crouch.vertical = settings.crouchTime;
+        list[count++] = crouch;
+    }
+    float horse[3];
+    if (riding == 1) {
+        Proposal ride = Proposal::Make(Mode::Riding, offset);
+        if (ReadMountPosition(horse)) {
+            ride.horse = horse[2];
+        }
+        list[count++] = ride;
+    }
+    if (g_climbing.load(std::memory_order_relaxed) && riding == 0) {
+        list[count++] = Proposal::Make(Mode::Climbing, offset);
+    }
+    if (standoff::Running()) {
+        list[count++] = Proposal::Make(Mode::Standoff, offset);
+    }
+    if (inMove && g_moveView.load(std::memory_order_relaxed)) {
+        list[count++] = Proposal::Make(Mode::Move, offset);
+    }
+    const eyeanchor::Result result =
+        resolver.Update(list, count, liveRoot, dt, eye, g_rideTime.load(std::memory_order_relaxed));
+    g_anchorCentre.store(!result.valid || result.centre, std::memory_order_relaxed);
+    if (riding == 1 && result.valid) {
+        const float moved = std::fabs(eye[2] - result.target[2]);
+        if (moved > g_rideSmoothed.load(std::memory_order_relaxed)) {
+            g_rideSmoothed.store(moved, std::memory_order_relaxed);
+        }
+    }
+    const uint64_t cutscene = g_anchorCutscene.load(std::memory_order_relaxed);
+    if (cutscene && GetTickCount64() - cutscene <= 1000) {
+        summary.Note(Mode::Cutscene);
+    }
+    summary.Add(result, eye);
 }
 
 // View::SetPose only copies from rdx, so it gets a private matrix. The game's own
@@ -10784,6 +10972,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     float base[16]{};
     if (kind == CameraKind::Scripted) {
         g_lockedView.store(0, std::memory_order_relaxed);
+        if (CutscenePovActive()) {
+            g_anchorCutscene.store(now, std::memory_order_relaxed);  // EyeAnchor's log
+        }
         if (!PoseCutscene(ctx, view, site, frame, now)) {
             // Not in Jin's eyes: the game's own camera, so the floating UI shows its screen.
             capture::RenderedView scripted;
@@ -10839,6 +11030,14 @@ void OnSetPose(SafetyHookContext& ctx) {
     static uint64_t lastVrTick = 0;
     static moveview::MoveAnchor headAnchor;  // HeadAnchor, and his head in the game's moves
     static cameramath::RideHeight rideHeight;
+    // The eye anchor (EyeAnchor.h): the one resolver, unless camera_legacy.txt. The legacy
+    // pieces above still run each image, so either way the switch does not jump.
+    static eyeanchor::Resolver anchorResolver;
+    static eyeanchor::CrouchGate anchorCrouch;
+    static eyeanchor::Summary anchorSummary;
+    static uint64_t anchorLogTick = 0;
+    static bool anchorWasLegacy = true;
+    static double anchorRoomTotal[2] = {};
     static LARGE_INTEGER lastAnchorTime{};
     // Matched-pair stereo: consecutive game frames render the left and right eye
     // from one frozen centre view. Only the world's own motion differs between them;
@@ -10873,7 +11072,10 @@ void OnSetPose(SafetyHookContext& ctx) {
             float front = heading;  // the game camera's, if Jin cannot be read
             PrepareHeadJoints();
             const bool inMove = HeroInFinisher();  // one of the game's own moves
-            onHero = ReadHero(view, liveRoot, root, headBone, &front);
+            float followHead[3] = {NAN, NAN, NAN};  // the eye anchor's head
+            bool gameCrouch = false;
+            onHero = ReadHero(view, liveRoot, root, headBone, &front, followHead, &gameCrouch);
+            const bool legacyCamera = g_cameraLegacy.load(std::memory_order_relaxed);
             if (onHero) {
                 jinFront = front;
                 {
@@ -10912,9 +11114,25 @@ void OnSetPose(SafetyHookContext& ctx) {
                 } else {
                     rideHeight.Reset();
                 }
+                if (!legacyCamera) {
+                    PlaceEyeAnchor(anchorResolver, anchorCrouch, anchorSummary, anchorWasLegacy,
+                                   anchorRoomTotal, liveRoot, root, followHead, gameCrouch,
+                                   inMove, dt, eye + 12);
+                }
             } else {
                 headAnchor.Lost(inMove);
                 rideHeight.Reset();
+                anchorResolver.Reset();
+            }
+            anchorWasLegacy = legacyCamera || !onHero;
+            if (!legacyCamera && now - anchorLogTick >= 1000) {
+                anchorLogTick = now;
+                char line[320];
+                if (anchorSummary.Take(line, sizeof(line))) {
+                    Log("anchor: %s; eye offset %.1f forward %.1f up cm", line,
+                        g_eyeForward.load(std::memory_order_relaxed),
+                        g_eyeUp.load(std::memory_order_relaxed));
+                }
             }
             moveview::Stats moveStats;
             if (headAnchor.Finished(inMove, &moveStats)) {
@@ -13117,6 +13335,45 @@ void ControlThread() {
                     lastBase = distance.base();
                 }
                 wroteLast = wrote;
+            }
+        }
+        // camera_legacy.txt: the old camera pieces, untouched (EyeAnchor.h Route). Without it
+        // the eye anchor places the view (docs/EYE-ANCHOR.md).
+        {
+            const bool legacy =
+                eyeanchor::Route(GetFileAttributesW((g_dir + L"camera_legacy.txt").c_str()) !=
+                                 INVALID_FILE_ATTRIBUTES) == eyeanchor::Path::Legacy;
+            static bool said = false;
+            if (g_cameraLegacy.exchange(legacy) != legacy || !said) {
+                said = true;
+                Log("anchor: the camera is the %s",
+                    eyeanchor::PathName(legacy ? eyeanchor::Path::Legacy : eyeanchor::Path::Anchor));
+            }
+            // eye_sphere_hide.txt: only what of his head reaches into the anchor's sphere is
+            // hidden, not the whole head. Not with camera_legacy.txt.
+            const bool sphere = GetFileAttributesW((g_dir + L"eye_sphere_hide.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            if (g_sphereHide.exchange(sphere) != sphere) {
+                Log("anchor: %s", sphere ? "only the head joints in the sphere are hidden"
+                                         : "the whole head is hidden");
+            }
+            // eye_anchor.txt: "<crouch time s> <crouch drop cm> <sphere radius cm> <margin cm>".
+            std::string text;
+            {
+                std::ifstream file(g_dir + L"eye_anchor.txt");
+                std::getline(file, text);
+            }
+            const eyeanchor::Settings settings = eyeanchor::ParseSettings(text.c_str());
+            bool changed = false;
+            {
+                std::lock_guard lock(g_anchorSettingsMutex);
+                changed = std::memcmp(&g_anchorSettings, &settings, sizeof(settings)) != 0;
+                g_anchorSettings = settings;
+            }
+            if (changed) {
+                Log("anchor: crouch eased over %.2f s, down to %.0f cm under standing; sphere "
+                    "%.0f cm, margin %.0f cm",
+                    settings.crouchTime, settings.crouchDrop, settings.radius, settings.margin);
             }
         }
         // eye_offset.txt: "<forward> <up>" in cm from the head joint to the eyes.

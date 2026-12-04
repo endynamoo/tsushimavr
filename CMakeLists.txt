@@ -568,6 +568,17 @@ set_target_properties(near_cull_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the eye anchor: the camera's one resolver (header only). Run:
+#   buildin\eye_anchor_selftest.exe
+add_executable(eye_anchor_selftest tests/eye_anchor_selftest.cpp)
+target_include_directories(eye_anchor_selftest PRIVATE src)
+target_compile_options(eye_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(eye_anchor_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for drawing the horse backing up (header only). Run:
 #   build\bin\native_horse_selftest.exe
 add_executable(native_horse_selftest tests/native_horse_selftest.cpp)

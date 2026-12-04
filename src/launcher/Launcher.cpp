@@ -1496,7 +1496,7 @@ void ApplyDebugPreset(size_t index) {
 void BuildDebugPage(HWND page) {
     Text(page, L"Debug", 24, 18, 600, 28, g_title);
     Text(page,
-         L"Logging only. See docs/DEBUG-TOOLS.md.",
+         L"Logging only, and fallbacks to old code (last). See docs/DEBUG-TOOLS.md.",
          24, 50, 728, 40, nullptr, color::kDim);
     const auto& presets = DebugPresets();
     for (size_t i = 0; i < presets.size(); ++i) {
