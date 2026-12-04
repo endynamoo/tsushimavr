@@ -1138,8 +1138,8 @@ void TestWorn() {
     tg::Frame wrist;
     Check("worn: wrist frame", tg::AnchorFrame(armed, tg::Anchor::Wrist, &wrist));
     Check("worn: kunai on the forearm", tg::PlacePoint(armed, tg::kPlaces[Index(Item::Kunai)], place));
-    Check("worn: the kunai behind the wrist, round the forearm toward his body",
-          place[0] < 30.0f && place[1] < 7.0f && place[2] > 111.5f);
+    Check("worn: the kunai behind the wrist, round the forearm 30 deg to his left",
+          place[0] < 30.0f && place[1] > 11.5f && place[2] > 113.5f);
     // Its flat face's normal, out of the forearm where it lies.
     const auto outward = [](const tg::Frame& fr, float n[3]) {
         for (int i = 0; i < 3; ++i) {
@@ -1166,8 +1166,8 @@ void TestWorn() {
         Check("worn: rolled with the hand",
               framed && turned.up[1] > 0.99f &&
                   tg::PlacePoint(rolled, tg::kPlaces[Index(Item::Kunai)], side) &&
-                  side[1] > 12.0f && side[2] > 113.0f &&
-                  tg::WornPose(Item::Kunai, turned, side, &flat) && along(flat.x, n) > 0.99f);
+                  side[1] > 13.5f && side[2] < 108.5f &&
+                  tg::WornPose(Item::Kunai, turned, side, &flat) && along(flat.y, n) > 0.99f);
     }
     {
         // Bout 108: "anchored on both ends": with the elbow known the forearm's own line is its
@@ -1190,7 +1190,7 @@ void TestWorn() {
                   [&] {
                       float n[3];
                       outward(line, n);
-                      return along(worn.x, n) > 0.99f;
+                      return along(worn.y, n) > 0.99f;
                   }());
         bent.elbow[0] = 29.0f;  // 1 cm from the wrist: not a forearm, the fingers again
         bent.elbow[2] = 110.0f;

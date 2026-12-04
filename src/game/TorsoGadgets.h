@@ -96,7 +96,8 @@ inline constexpr Place kPlaces[kItems] = {
     // round from the back of the hand toward his body. So flat on the forearm there (kKunaiRound
     // round, 4.5 cm from its line), rolling with it, the pair from 1 cm behind the wrist to 21,
     // its middle 9 cm up.
-    {Item::Kunai, Anchor::Wrist, {-3.0f, -3.9f, 2.25f}, true, "on the left forearm"},
+    // Bout 114: a quarter turn round the forearm from there (kKunaiRound).
+    {Item::Kunai, Anchor::Wrist, {-3.0f, 2.25f, 3.9f}, true, "on the left forearm"},
     {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
@@ -221,9 +222,11 @@ inline float Distance(const float a[3], const float b[3]) {
 }
 
 // How far round the left forearm the kunai lies, from the back of the hand toward his left
-// (negative: toward his body), as its place in kPlaces (cos -0.5 up, sin -0.866 left).
-inline constexpr float kKunaiRoundCos = 0.5f;
-inline constexpr float kKunaiRoundSin = -0.8660254f;
+// (negative: toward his body), as its place in kPlaces: +30 deg (cos 0.866 up, sin 0.5 left).
+// Bout 112's presses were at -60; bout 114 (the owner): "-pi/2 from the z axis of the center
+// of the bone", a quarter turn round the forearm's line (elbow to wrist), to +30.
+inline constexpr float kKunaiRoundCos = 0.8660254f;
+inline constexpr float kKunaiRoundSin = 0.5f;
 
 // An elbow this near the wrist, or this far, is not his forearm (its 24 cm, NativeArms.h).
 inline constexpr float kForearmLeast = 12.0f;
@@ -399,13 +402,6 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
         }
         if (!Unit(x)) {
             return false;
-        }
-        // Bout 113 (the owner): "rotate it 1/2 pi from its z axis": a quarter turn about its
-        // own length, its width now out of the forearm.
-        float turned[3];
-        Cross(z, x, turned);
-        for (int i = 0; i < 3; ++i) {
-            x[i] = turned[i];
         }
         Cross(z, x, y);
     } else if (item == Item::Gourd) {
