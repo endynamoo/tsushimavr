@@ -128,3 +128,18 @@ void Remove();
 void Set(bool on, const Settings& settings);
 
 }  // namespace tsv::enemies
+
+#include "game/IntroHorde.h"
+
+namespace tsv::enemies {
+
+// More enemies in the big story battles (intro_horde.txt, IntroHorde.h). Install() also
+// readies its two hooks (a roster starts, a roster ends), which only keep a list of rosters.
+// From the control thread: whether intro_horde.txt is there, and what it asks for.
+void SetHorde(bool on, const horde::Settings& settings);
+// The game thread, each camera update: the player's eye (world, cm) and where the head looks
+// (radians, 0 is +X), and whether Jin is played (not a cutscene or a menu). Counts the fight
+// four times a second and adds a wave when one is due.
+void HordeTick(const float eye[3], float yaw, bool playing);
+
+}  // namespace tsv::enemies

@@ -858,6 +858,17 @@ set_target_properties(more_attackers_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for more enemies in story battles, intro_horde.txt (header only). Run:
+#   build\bin\intro_horde_selftest.exe
+add_executable(intro_horde_selftest tests/intro_horde_selftest.cpp)
+target_include_directories(intro_horde_selftest PRIVATE src)
+target_compile_options(intro_horde_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(intro_horde_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for turning Jin's body (header only). Run:
 #   build\bin\native_turn_selftest.exe
 add_executable(native_turn_selftest tests/native_turn_selftest.cpp)
