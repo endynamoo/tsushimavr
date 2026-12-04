@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
@@ -232,7 +233,8 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
 
     // The standoff's dash chain outlives the game's standoff: its kick is still the focus then.
-    const bool standoff = standoff::Running() || standoff::DashChainOn();
+    // The ghost standoff (the game refused one) has its own kick and focus too.
+    const bool standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn();
 
     FocusInput in;
     in.now = now;
@@ -287,30 +289,41 @@ void Drive(uintptr_t base, const Hands& hands) {
     if (out.drawCut && s.dash && !realhit::Finishing()) {
         // The draw-cut: the nearest enemy in front within reach is the dash's target. The camera
         // update takes it (realhit), aims X at him and hands Jin to the game's move.
+        // Every enemy near, aware of Jin or not (debugtools::AllFoesNear, AllFoes.h): bout 156's
+        // archers and brute were not in the census, and every draw-cut found nobody.
         static debugtools::NearFoe listed[kMostFoes];
         static Foe foes[kMostFoes];
-        int everyone = 0;
-        const int n = debugtools::NearFoes(listed, kMostFoes, &everyone);
-        for (int i = 0; i < n; ++i) {
-            foes[i].dx = listed[i].dx;
-            foes[i].dy = listed[i].dy;
+        static uintptr_t who[kMostFoes];
+        debugtools::FoeCount counted;
+        const int listedCount =
+            debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
+        int n = 0;
+        for (int i = 0; i < listedCount; ++i) {
+            if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: no dash on the flat
+            foes[n].dx = listed[i].dx;
+            foes[n].dy = listed[i].dy;
+            who[n++] = listed[i].who;
         }
         float gaze = 0.0f;
         const bool gazeKnown = realhit::Gaze(&gaze);
         float apart = 0.0f;
         const int pick = PickDashTarget(foes, n, gazeKnown, gaze, s.reach, &apart);
-        if (pick >= 0 && listed[pick].who) {
-            if (g_dashTarget.exchange(listed[pick].who, std::memory_order_relaxed) == 0) {
-                Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX, %.1f m away (%d living "
-                    "in the roster, %s)",
-                    kName, hands.handSpeed, static_cast<unsigned long long>(listed[pick].who),
-                    apart / 100.0f, n, gazeKnown ? "in front of the head" : "the gaze not known");
+        if (pick >= 0 && who[pick]) {
+            if (g_dashTarget.exchange(who[pick], std::memory_order_relaxed) == 0) {
+                Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX, %.1f m away (%d near, %d "
+                    "for a dash: %d aware, %d unaware; %d in the world; %s)",
+                    kName, hands.handSpeed, static_cast<unsigned long long>(who[pick]),
+                    apart / 100.0f, counted.listed, n, counted.aware, counted.unaware,
+                    counted.world, gazeKnown ? "in front of the head" : "the gaze not known");
             }
         } else if (now - loggedNoTarget >= 1000) {
             loggedNoTarget = now;
-            Log("%s: a draw-cut at %.0f cm/s, but no enemy within %.1f m in front (%d living of "
-                "%d in the roster): the blade's own hit is the strike when it lands",
-                kName, hands.handSpeed, s.reach / 100.0f, n, everyone);
+            Log("%s: a draw-cut at %.0f cm/s, but no enemy within %.1f m in front (%d near, %d "
+                "for a dash: %d aware, %d unaware; %d in the world, %d in the census%s): the "
+                "blade's own hit is the strike when it lands",
+                kName, hands.handSpeed, s.reach / 100.0f, counted.listed, n, counted.aware,
+                counted.unaware, counted.world, counted.roster,
+                counted.hooked ? "" : "; the world's hooks are not in");
         }
     }
     if (out.ended != End::None) {

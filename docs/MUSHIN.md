@@ -52,6 +52,27 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
    a light buzz and no focus. **Resolve is not found yet** (below): until `resolve at <hex>` is
    set in `mushin.txt`, Mushin is free and the cooldown alone paces it. In a standoff it is free.
 
+## Every enemy near, and the ghost standoff (after bout 156, UNTESTED IN GAME)
+
+- **The dash's target is every enemy near, aware of Jin or not.** In bout 156 (17:15:47) each
+  draw-cut said `no enemy within 8.0 m in front (0 living of 0 in the roster)` with two archers
+  and a brute in front: the census only knows those who fight Jin. The draw-cut now takes its
+  target from `debugtools::AllFoesNear` (src/debug/AllFoes.h, docs/STANDOFF-STATUS.md "Every
+  enemy near"): every living hostile person the game has in its world within 20 m, from its own
+  add and take functions, the census's first. Those over 2.5 m above or below Jin (a tower's
+  archer) are not dashed to. The log: `Mushin: DRAW-CUT at N cm/s: the dash strike on X, D m away
+  (N near, K for a dash: A aware, U unaware; W in the world; ...)`.
+- **The ghost standoff** (StandoffGhost.h) is Mushin's twin for when the game refuses a
+  standoff (archers, alerted groups): its kick is the same focus (the standoff's slot, free of
+  Resolve), and its draw-cut and each hard swing after it dash-strike the nearest, then the
+  next, enemy (the standoff's dash chain, up to 5). While it runs Mushin's kick waits
+  (`standoff::GhostOn`).
+- **One stab, one body** (src/game/SecondTarget.h). "I stabbed somebody really easily twice and
+  it killed 2 people both times": a stab went on through the first enemy into the one behind
+  him by the blade's reach (90 cm past the tip), at 6 times in the focus. A bug, not the
+  intended cleave: after the first person in a swing, a thrust hits nobody else, and a cut only
+  with the drawn blade itself. The focus's cleave with the real blade stays.
+
 ## One ability with the standoff's kick
 
 The standoff's kick (StandoffKick.h) and Mushin are the same ability:
@@ -166,7 +187,8 @@ dash strike ..., 150.0 damage ...: a kill; his health lowered to ...`, `finisher
 Mushin dash strike landed N ms after X` (or `... handed back, the player's hit is made`, or `...
 it always lands: the player's hit in N ms`), `Mushin: ENDS (why) after N s: time restored`,
 `Mushin: the kick refused: (still cooling down|not enough Resolve)`, `guard: ... cuts through his
-guard (guard cut|Mushin)`, `damage: Mushin's focus: N (was M)`.
+guard (guard cut|Mushin)`, `damage: Mushin's focus: N (was M)`, `real hit: swing N at X not
+taken: it already hit 1 this swing, and a stab stays in the first body (...)`.
 
 ## Future work
 

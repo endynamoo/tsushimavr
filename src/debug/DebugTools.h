@@ -58,8 +58,26 @@ struct NearFoe {
     uint32_t flags = 0;
     bool attacking = false;
     uintptr_t who = 0;  // the person (Mushin's dash target)
+    float dz = 0.0f;       // his feet above Jin's, cm (AllFoesNear)
+    bool aware = true;     // in the census (he fights Jin); AllFoesNear: false for the others
+    int32_t archetype = -1;
 };
 int NearFoes(NearFoe* out, int most, int* everyone);
+
+// EVERY living hostile person within `radius` cm of Jin on the flat, aware of him or not:
+// archers on watch and groups that have not noticed him too (AllFoes.h has the source, the
+// rules and how sure each is). The census's people first (aware), then the others the game
+// put in the world (unaware). The standoff's start and dash chain and Mushin's dash use it.
+// Any thread; a few hundred guarded reads.
+struct FoeCount {
+    int listed = 0;     // returned
+    int aware = 0;      // of them, in the census
+    int unaware = 0;    // of them, not in the census
+    int roster = 0;     // the census had this many, dead or alive
+    int world = 0;      // characters the game has in its world now (the hooks' set)
+    bool hooked = false;  // the world's hooks are in (else only the census)
+};
+int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count);
 
 // Whether `who` is in a fight with Jin as the same roster finds it: a wave director's member,
 // in Jin's ring of incoming attacks, his attack target or his pair partner. For the tanto's

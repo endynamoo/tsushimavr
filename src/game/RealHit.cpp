@@ -30,6 +30,7 @@
 #include "game/Sides.h"
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
+#include "game/SecondTarget.h"
 #include "game/Standoff.h"
 #include "game/StandoffDash.h"
 #include "xr/ViGEmGamepad.h"
@@ -2203,8 +2204,34 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                           static_cast<unsigned long long>(after.guarding.foe), speed);
         }
     }
+    // One stab, one body (SecondTarget.h): the reach past the tip helps the first hit land, but
+    // never takes a second person behind him in the same swing; a thrust takes nobody else.
+    static uint32_t peopleSwing = 0;
+    static int people = 0;
+    if (peopleSwing != g_swing.number()) {
+        peopleSwing = g_swing.number();
+        people = 0;
+    }
+    if (!isAnimal && people > 0 && g_swing.MayMeet(target, point)) {
+        const float pastTip = PastTip(hilt, tip, ray.at);
+        if (!MayHitAnother(people, thrust, pastTip)) {
+            static ULONGLONG told = 0;
+            if (GetTickCount64() - told >= 250) {
+                told = GetTickCount64();
+                Log("real hit: swing %u at %llX not taken: it already hit %d this swing, and %s "
+                    "(%.0f cm past the drawn tip)",
+                    g_swing.number(), static_cast<unsigned long long>(target), people,
+                    thrust ? "a stab stays in the first body" : "only the blade itself cuts on",
+                    pastTip);
+            }
+            return false;
+        }
+    }
     if (!g_swing.Hit(target, point)) {  // last, so that nothing above uses it up
         return false;
+    }
+    if (!isAnimal) {
+        ++people;
     }
     g_metSwing = g_swing.number();
     char thrustNote[200];
@@ -3206,6 +3233,13 @@ bool IsEnemy(uintptr_t person) {
     const int side = SideOf(person);
     std::lock_guard lock(g_sidesLock);
     return side != 0 && side == g_hostile.hostile();
+}
+
+int SideOfPerson(uintptr_t person) { return SideOf(person); }
+
+int HostileSide() {
+    std::lock_guard lock(g_sidesLock);
+    return g_hostile.hostile();
 }
 
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]) {

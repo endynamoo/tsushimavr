@@ -90,5 +90,8 @@ bool TakeChainStrike(ChainStrike* out);
 // Mushin's damage, and no game move (finisher, counter) is started: its real-ms times would cut
 // it short in the slowed time.
 bool DashChainOn();
+// Any thread: the ghost standoff runs (StandoffGhost.h): the game refused one, and the mod's
+// own has the kick (L3), the focus and the dash strikes. Mushin's kick waits until it is over.
+bool GhostOn();
 
 }  // namespace tsv::standoff
