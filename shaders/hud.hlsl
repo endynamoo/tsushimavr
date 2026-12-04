@@ -72,6 +72,18 @@ float4 PSMain(VSOut input) : SV_Target {
     float threshold = max(mask.y, 0.001);
     float maskAlpha = smoothstep(threshold, 4.0 * threshold, changed);
     float3 maskColor = clamp(post - (1.0 - maskAlpha) * pre, 0.0, maskAlpha);
+    // Black UI (letterbox bars, subtitle boxes) is dropped: HudLayout.h DarkOwn, the UI's own
+    // colour under the least alpha that explains the change, kDarkUi (0.05) to kDarkUiFull
+    // (0.15). Of up and down only one is positive in each channel.
+    float3 up = (post - pre) / max(1.0 - pre, 0.0001);
+    float3 down = (pre - post) / max(pre, 0.0001);
+    float3 need = max(up, down);
+    float least = saturate(max(need.r, max(need.g, need.b)));
+    float3 own3 = (post - (1.0 - least) * pre) / max(least, 0.0001);
+    float own = max(own3.r, max(own3.g, own3.b));
+    float keepLight = smoothstep(0.05, 0.15, own);
+    maskAlpha = maskAlpha * keepLight;
+    maskColor = maskColor * keepLight;
 
     float useMask = saturate(mask.x);
     float a = lerp(keyAlpha, maskAlpha, useMask);

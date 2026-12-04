@@ -212,10 +212,25 @@ void TestMask() {
     const float a = MaskPixel(half, scene, 0.03f, out);
     Near("mask: a blended HUD pixel is kept", a, 1.0f);
     Near("mask: without the scene behind it (red)", out[0], half[0] - (1.0f - a) * scene[0]);
-    // A dark HUD panel over a bright sky (the key would drop it): kept.
+    // Bout 131 (subtitles on): the letterbox bars and the subtitles' dark boxes are drawn in
+    // the UI pass; black over the scene is dropped, not shown as black rectangles.
     const float sky[3] = {0.8f, 0.85f, 0.9f};
+    const float black[3] = {0.0f, 0.0f, 0.0f};
+    Near("mask: a black letterbox bar over the sky is dropped", MaskPixel(black, sky, 0.03f, out),
+         0.0f);
+    Near("mask: and adds nothing", out[0] + out[1] + out[2], 0.0f);
     const float panel[3] = {0.1f, 0.1f, 0.1f};
-    Near("mask: a dark HUD panel is kept", MaskPixel(panel, sky, 0.03f, out), 1.0f);
+    Near("mask: a near-black box is dropped", MaskPixel(panel, sky, 0.03f, out), 0.0f);
+    // A subtitle box at 60 % over the sky: darker by 60 %, its own colour black: dropped.
+    float box[3];
+    for (int i = 0; i < 3; ++i) box[i] = 0.4f * sky[i];
+    Near("mask: a translucent black box is dropped", MaskPixel(box, sky, 0.03f, out), 0.0f);
+    // The subtitle's white text on that box: kept, white.
+    Near("mask: the subtitle's text is kept", MaskPixel(white, sky, 0.03f, out), 1.0f);
+    Near("mask: in white", out[0], 1.0f);
+    // A grey HUD element (a light panel) is kept.
+    const float grey[3] = {0.5f, 0.5f, 0.5f};
+    Near("mask: a grey HUD element is kept", MaskPixel(grey, scene, 0.03f, out), 1.0f);
     // Never brighter than its alpha (premultiplied).
     const float rim[3] = {0.36f, 0.5f, 0.26f};
     const float ra = MaskPixel(rim, scene, 0.03f, out);

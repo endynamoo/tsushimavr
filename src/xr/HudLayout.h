@@ -319,6 +319,16 @@ inline float BandAlpha(float u, float v, float band) {
 //     post - (1 - a) * pre  (= a * ui when a is right)
 // so a pixel the UI did not touch is 0 (clear), and an opaque HUD pixel is its own colour. The
 // shader (shaders/hud.hlsl) does the same.
+//
+// What the UI only darkens is dropped (bout 131, subtitles on): the cinematic letterbox bars
+// and the subtitles' dark boxes are drawn in the UI pass, and through the mask they came out
+// as opaque black rectangles around the text. Whether a change is such a darkening is told by
+// the least alpha that explains it (DarkOwn): a black veil at 60 % needs alpha 0.6 and its own
+// colour is black, while white text needs alpha 1 and is white. A UI whose own colour is that
+// dark is dropped smoothly from kDarkUi to kDarkUiFull (in the brightest channel), so the text
+// and the light HUD stay and only black or near-black shapes go.
+inline constexpr float kDarkUi = 0.05f;
+inline constexpr float kDarkUiFull = 0.15f;
 
 inline float Smooth(float edge0, float edge1, float x) {
     const float t = Clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
@@ -326,13 +336,34 @@ inline float Smooth(float edge0, float edge1, float x) {
 }
 
 // Writes the premultiplied colour and returns the alpha.
+// The UI's own colour (its brightest channel) under the least alpha that explains post from
+// pre: each channel that darkened needs at least (pre - post) / pre (blended towards black),
+// each that brightened (post - pre) / (1 - pre) (towards white).
+inline float DarkOwn(const float post[3], const float pre[3]) {
+    float a = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float up = (post[i] - pre[i]) / std::fmax(1.0f - pre[i], 0.0001f);
+        const float down = (pre[i] - post[i]) / std::fmax(pre[i], 0.0001f);
+        a = std::fmax(a, std::fmax(up, down));
+    }
+    a = Clamp(a, 0.0f, 1.0f);
+    float own = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        own = std::fmax(own, (post[i] - (1.0f - a) * pre[i]) / std::fmax(a, 0.0001f));
+    }
+    return own;
+}
+
 inline float MaskPixel(const float post[3], const float pre[3], float mask, float out[3]) {
     float changed = 0.0f;
     for (int i = 0; i < 3; ++i) changed = std::fmax(changed, std::fabs(post[i] - pre[i]));
     const float a = Smooth(mask, 4.0f * mask, changed);
     // At most a: a premultiplied colour brighter than its alpha would add light to the world.
     for (int i = 0; i < 3; ++i) out[i] = Clamp(post[i] - (1.0f - a) * pre[i], 0.0f, a);
-    return a;
+    // Black UI (letterbox bars, subtitle boxes) is not HUD: dropped.
+    const float keep = Smooth(kDarkUi, kDarkUiFull, DarkOwn(post, pre));
+    for (int i = 0; i < 3; ++i) out[i] *= keep;
+    return a * keep;
 }
 
 }  // namespace tsv::hud

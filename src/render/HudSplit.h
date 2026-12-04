@@ -53,6 +53,12 @@ struct Pair {
 // be the backbuffer's; their size is the backbuffer's.
 Pair Find(ID3D12Resource* backbuffer, uint64_t presentFrame);
 
+// The headset's world without the UI (HudSplitRules.h CleanWorld): on unless
+// no_clean_world.txt was in the game folder at start. NoteWorld counts, each image, whether
+// the eyes got the image from before the UI pass, for the log.
+bool WorldWithoutUi();
+void NoteWorld(bool clean);
+
 // Each image, from the present thread: what the hooks saw, once a second in the log, with the
 // pairing of that image's copies.
 void LogSecond(const Pair& pair, uint64_t presentFrame);

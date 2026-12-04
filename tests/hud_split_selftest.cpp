@@ -203,6 +203,20 @@ void TestNoWorld() {
                                                  HudSource::Split);
 }
 
+// Bout 131 (subtitles on): the subtitles and the cutscene's letterbox bars are drawn in the UI
+// pass, and were in the eyes. The eyes get the image from before the UI pass when they can.
+void TestCleanWorld() {
+    Check("world: without the UI in the head's view with a pair", CleanWorld(true, true, true,
+                                                                             true));
+    Check("world: not with world_with_ui.txt", !CleanWorld(false, true, true, true));
+    Check("world: not on the floating screen (menus, the map need the UI)",
+          !CleanWorld(true, false, true, true));
+    Check("world: not without a pair (then the UI drew nothing anyway)",
+          !CleanWorld(true, true, false, true));
+    Check("world: not when the images differ in size or format", !CleanWorld(true, true, true,
+                                                                             false));
+}
+
 }  // namespace
 
 int main() {
@@ -213,6 +227,7 @@ int main() {
     TestPending();
     TestNothingAssumed();
     TestNoWorld();
+    TestCleanWorld();
     std::printf("hud_split_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

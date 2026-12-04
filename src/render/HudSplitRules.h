@@ -112,6 +112,15 @@ inline HudSource Choose(bool splitOn, bool havePair) {
     return havePair ? HudSource::Split : HudSource::Nothing;
 }
 
+// The world in the headset's eyes without the UI (bout 131: the subtitles and the cutscene's
+// letterbox bars are drawn in the UI pass, and were in the eyes): the "before" image instead of
+// the presented one, when the switch is on (no_clean_world.txt turns it off), the view is the
+// head's (the floating screen keeps the whole image: menus, the map), there is a pair for this
+// image, and it is alike to the presented one (size and format, for the copy).
+inline bool CleanWorld(bool on, bool headView, bool havePair, bool alike) {
+    return on && headView && havePair && alike;
+}
+
 // Whether a copy may be recorded at all: a list and a target, and the split not turned off by
 // a fault. Anything missing skips that frame's copy (its pair stays unfinished, the HUD uses
 // the key for it); nothing is assumed set up.

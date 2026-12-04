@@ -136,8 +136,9 @@ before the game's UI pass** as well, and keeps only what that pass changed
   changed by more than `mask` (3 % in the channel that changed most) is HUD, fully from 4
   times that, so antialiased text keeps soft edges; its colour, premultiplied, is
   `post - (1 - a) * pre`, which is the UI's own part. A pixel the UI did not touch is clear,
-  so the parts float with nothing around the health bar, the icons and the text. A dark HUD
-  panel over a bright sky is kept, which no brightness key can do.
+  so the parts float with nothing around the health bar, the icons and the text. What the
+  UI only darkens (black or near-black: the cutscene's letterbox bars, the subtitles' boxes,
+  dark panels) is dropped (bout 131, below), so light text over such a box floats alone.
 - **When there is no pair** with the split on (the game drew no HUD, so its UI pass had no
   draw and nothing was copied; a copy missed; the first images): **nothing** (bout 131,
   below), never the world. The log says `hud: nothing to show (the split has no pair: the
@@ -216,6 +217,37 @@ Left to watch: a full-screen effect drawn inside the UI pass (a vignette or a fa
 has one there) changes the world's pixels in the pair too, and would show through the mask
 where it is strong; the next headset test says whether any remains.
 
+**Bout 131, subtitles on: black rectangles in the HUD, and the subtitles and the letterbox in
+the eyes.** The owner: the subtitle text in the HUD was right, but with three black
+rectangles around it; and the eyes still showed the subtitles and the cutscene's black bars.
+- *Where they are drawn.* The recording (6:55 to 10:00) shows the bars, about 12 % of the
+  height each, pure black, with the subtitle line in the bottom one. The log shows the UI pass
+  drawing every frame of those cutscenes (one pair a frame), and the HUD's mask showed the
+  bars as black rectangles; a bar drawn before the UI pass would be in both copies and so
+  clear. So the bars (and any subtitle box) are drawn **in the UI pass**, over a full image of
+  the scene, not a crop of the 3D view. (Not yet confirmed with a draw trace of a cutscene:
+  `draw_trace.txt` during one would show it.) The three rectangles are the bottom bar in the
+  three lower parts (bottom left, subtitles, bottom right).
+- *The HUD* (`HudLayout.h MaskPixel`, `DarkOwn`; `shaders/hud.hlsl`): a change that only
+  darkens is dropped. The UI's own colour is taken under the least alpha that explains the
+  change (each channel that darkened needs `(pre - post) / pre`, each that brightened
+  `(post - pre) / (1 - pre)`): a black bar or a black veil at 60 % comes out black, white
+  text comes out white. Black to near-black UI (0.05 to 0.15 in the brightest channel) fades
+  out. Dark HUD panels go too; the text, the icons and light panels stay.
+- *The eyes* (`FrameCapture.cpp Submit`, `HudSplitRules.h CleanWorld`): when the view is the
+  head's (not the floating screen, which needs menus and the map) and the image has its pair,
+  the eyes get the UI target from **before** the UI pass instead of the presented image: no
+  HUD, no subtitles, no bars, the scene under them whole. The subtitles are then only on the
+  HUD's subtitle part (the lower middle quad, 29 degrees below). `no_clean_world.txt` turns
+  it off (the launcher has it under Picture; the uninstaller removes it). The log says
+  `hud split: the eyes get the world without the UI: ON` at start, and once a second
+  `N gave the eyes the world without the UI`.
+- *To watch:* the image from before the UI pass is the game's image before its last
+  full-screen pass (into another target, then the swapchain). If that pass changes the
+  colours (a brightness setting, sharpening, grain), the eyes may look a little different
+  with the split than without, and could change when the HUD appears or goes (an image
+  without UI has no pair and takes the presented one). `no_clean_world.txt` compares.
+
 ## When it switches, and the log
 
 Each game image carries the reason it is not shown from the head (`floatui::Why`,
@@ -271,12 +303,13 @@ Log lines (all start with `floating ui:`):
   spread, following the anchor), the soft rim, and that `shaders/hud.hlsl` has the same
   rectangles and is straight code (no loops, branches or discard), the lower rows and their
   settings, and the mask (the scene alone is clear, noise is clear, an opaque HUD pixel is
-  kept in its own colour, a blended one without the scene's part, a dark panel over a bright
-  sky is kept, soft rims stay premultiplied): `hud_layout_selftest` (174 checks).
+  kept in its own colour, a blended one without the scene's part, black bars and black or
+  translucent black boxes dropped while the text on them stays, soft rims stay
+  premultiplied): `hud_layout_selftest` (180 checks).
 - The HUD split's rules (which clear and which binding start the UI pass, against the
   trace's other depth buffers and the binds of one traced frame; which pair belongs to which
   presented image, only finished pairs, one pair a frame; the lists' waits for the "after"
-  copy; nothing assumed set up; no pair is nothing, never the key): `hud_split_selftest` (70 checks).
+  copy; nothing assumed set up; no pair is nothing, never the key; when the eyes get the world without the UI): `hud_split_selftest` (75 checks).
 - The HUD shader (now with the copy at t1) makes a pipeline as DXIL and as DXBC on the
   software device: `highlight_selftest`.
 - The launcher's table, and that the uninstall script removes `no_floating_ui.txt`,
@@ -301,6 +334,13 @@ parts. Nothing since then has been seen in a headset. In particular:
    behaviour in D3D12, so a crash, a GPU hang at load or a broken window image means
    `no_hud_split.txt` first, and the log's `(x at a barrier, y at the list's end)` says which
    end of the pass was used.
+   Then, with subtitles on in the game's options, play the intro's first cutscenes
+   (letterboxed, with spoken lines). Pass: the eyes show the scene whole, with no black bars
+   and no subtitles, and the log says `N gave the eyes the world without the UI` about one a
+   frame; the subtitle line floats alone on the lower middle quad, with no black rectangles
+   around it; in play the health bar and icons are on their quads and not in the eyes; the
+   eyes' brightness does not jump when the HUD appears or goes (if it does, say so, and try
+   `no_clean_world.txt` to compare).
 
 1. Whether the pause menu, the map and the inventory really stop the gameplay camera (if
    the game keeps posing it under a menu, the menu stays in the VR view with the HUD's parts,

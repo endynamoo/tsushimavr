@@ -461,11 +461,34 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         Transition(slot.texture.Get(), D3D12_RESOURCE_STATE_COMMON,
                    D3D12_RESOURCE_STATE_COPY_DEST)};
     slot.list->ResourceBarrier(2, begin);
-    slot.list->CopyResource(slot.texture.Get(), backbuffer);
     // The game's UI target from before and after its UI pass of this same game frame, for the
     // HUD's quads (render/HudSplit.h): the copies rest in COMMON, and so do the slot's.
     hudsplit::NoteBackbuffer(backbuffer);
     const hudsplit::Pair split = hudsplit::Find(backbuffer, presentFrame);
+    // The world in the headset without the UI (bout 131: the subtitles and the cutscene's
+    // letterbox bars, both drawn in the UI pass, were in the eyes): the image from before the
+    // UI pass instead of the presented one, when the view is the head's (not the floating
+    // screen, which shows menus and the map) and the two are alike (HudSplitRules.h
+    // CleanWorld). no_clean_world.txt turns it off.
+    const bool cleanWorld = split && [&] {
+        const D3D12_RESOURCE_DESC before = split.before->GetDesc();
+        return hudsplit::CleanWorld(hudsplit::WorldWithoutUi(), view.vr, true,
+                                    before.Width == source.Width &&
+                                        before.Height == source.Height &&
+                                        before.Format == source.Format);
+    }();
+    if (cleanWorld) {
+        const D3D12_RESOURCE_BARRIER in =
+            Transition(split.before, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        slot.list->ResourceBarrier(1, &in);
+        slot.list->CopyResource(slot.texture.Get(), split.before);
+        const D3D12_RESOURCE_BARRIER out =
+            Transition(split.before, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+        slot.list->ResourceBarrier(1, &out);
+    } else {
+        slot.list->CopyResource(slot.texture.Get(), backbuffer);
+    }
+    hudsplit::NoteWorld(cleanWorld);
     const bool haveBeforeUi =
         split && CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before) &&
         CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after);

@@ -18,6 +18,8 @@ using Microsoft::WRL::ComPtr;
 using List = ID3D12GraphicsCommandList;
 
 bool g_enabled = false;
+bool g_worldWithoutUi = true;  // no_clean_world.txt turns it off
+std::atomic<uint32_t> g_cleanImages{0};
 // Set when a copy faulted (Guarded): the split stays off for the session.
 std::atomic<bool> g_broken{false};
 
@@ -560,13 +562,26 @@ void Init(const std::wstring& dir) {
     const bool noFloating = GetFileAttributesW((dir + L"no_floating_ui.txt").c_str()) !=
                             INVALID_FILE_ATTRIBUTES;
     g_enabled = !off && !noFloating;
+    g_worldWithoutUi = GetFileAttributesW((dir + L"no_clean_world.txt").c_str()) ==
+                       INVALID_FILE_ATTRIBUTES;
     Log("hud split: %s", g_enabled ? "ON: the HUD's quads show only what the game's UI pass "
                                      "draws (no_hud_split.txt turns it off)"
                         : off      ? "off (no_hud_split.txt): the HUD uses the key"
                                    : "off (no_floating_ui.txt)");
+    if (g_enabled) {
+        Log("hud split: the eyes get the world without the UI: %s",
+            g_worldWithoutUi ? "ON (no_clean_world.txt turns it off)"
+                             : "off (no_clean_world.txt): the eyes keep the UI");
+    }
 }
 
 bool Enabled() { return g_enabled; }
+
+bool WorldWithoutUi() { return g_enabled && g_worldWithoutUi; }
+
+void NoteWorld(bool clean) {
+    if (clean) g_cleanImages.fetch_add(1, std::memory_order_relaxed);
+}
 
 bool Working() { return g_enabled && !g_broken.load(std::memory_order_acquire); }
 
@@ -672,14 +687,16 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
     const bool working = Working();
     Log("hud split: in the last second %u UI depth clears, %u binds of a target with the UI "
         "depth, %u copies before the UI and %u after it (%u at a barrier, %u at the list's "
-        "end); %u of %u images had the pair%s",
+        "end); %u of %u images had the pair%s; %u gave the eyes the world without the UI%s",
         g_clears.exchange(0, std::memory_order_relaxed),
         g_uiBinds.exchange(0, std::memory_order_relaxed),
         g_copies.exchange(0, std::memory_order_relaxed), byBarrier + byClose, byBarrier, byClose,
         withCopy, presents,
         withCopy == presents ? ""
         : working            ? " (the others show nothing: no UI drawn, or a copy missed)"
-                             : " (the split is off: the HUD uses the key)");
+                             : " (the split is off: the HUD uses the key)",
+        g_cleanImages.exchange(0, std::memory_order_relaxed),
+        g_worldWithoutUi ? "" : " (no_clean_world.txt)");
     // The pairing, for this image: both copies are of one UI pass (one ring entry, one list),
     // recorded at these frames, for the image presented at presentFrame.
     if (pair) {
