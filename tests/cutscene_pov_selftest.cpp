@@ -51,6 +51,15 @@ Sample Scene(float x, float y, float z, float heading) {
     return s;
 }
 
+// Without the dwell or the wait for a new shot: each rule on its own.
+Settings NoDwell() {
+    Settings s;
+    s.dwellSeconds = 0.0f;
+    s.stayShot = 0.0f;
+    s.returnSeconds = 0.4f;
+    return s;
+}
+
 void TestParse() {
     Settings s;
     Check("parse: comment", ParseLine("# a comment", &s));
@@ -59,8 +68,9 @@ void TestParse() {
     Check("parse: pov site with 0x", ParseLine("pov 0xA33899", &s) && s.povSites[1] == 0xA33899);
     Check("parse: flat site", ParseLine("flat a34c6f", &s) && s.flatSites[0] == 0xA34C6F);
     Check("parse: same site once", ParseLine("pov A3381D", &s) && s.povSites[2] == 0);
-    Check("parse: defaults leave at 12 m, back at 9 m after 0.4 s",
-          s.maxDistance == 1200.0f && s.returnDistance == 900.0f && s.returnSeconds == 0.4f);
+    Check("parse: defaults leave at 12 m, back at 9 m after 1.5 s, dwell 3 s, very far 40 m",
+          s.maxDistance == 1200.0f && s.returnDistance == 900.0f && s.returnSeconds == 1.5f &&
+              s.dwellSeconds == 3.0f && s.farNow == 4000.0f && s.stayShot == 20.0f);
     Check("parse: distance", ParseLine("distance 1500", &s) && s.maxDistance == 1500.0f &&
                                  s.returnDistance == 1125.0f);
     Check("parse: return", ParseLine("return 1000", &s) && s.returnDistance == 1000.0f);
@@ -127,7 +137,7 @@ void TestReasons() {
     Check("reason: 11.6 m is near enough", HardReason(s, settings) == Reason::Pov);
     s.head[0] = NAN;
     Check("reason: a torn read is far", HardReason(s, settings) == Reason::JinFar);
-    for (int r = 0; r <= static_cast<int>(Reason::Wild); ++r) {
+    for (int r = 0; r <= static_cast<int>(Reason::Dwell); ++r) {
         Check("reason: every one has a text", ReasonText(static_cast<Reason>(r))[0] != '?');
     }
 }
@@ -200,7 +210,7 @@ void TestCut() {
 
 void TestShake() {
     // His head thrown about (a fight, a fall): 20 cm one way and the other, ten times a second.
-    const Settings settings;
+    const Settings settings = NoDwell();
     Director director;
     director.Begin();
     int left = -1;
@@ -243,7 +253,7 @@ void TestSpin() {
 
 void TestStorm() {
     // Cuts every 0.3 s: three within two seconds are too many.
-    const Settings settings;
+    const Settings settings = NoDwell();
     Director director;
     director.Begin();
     bool left = false;
@@ -256,7 +266,7 @@ void TestStorm() {
 }
 
 void TestGrace() {
-    const Settings settings;
+    const Settings settings = NoDwell();
     Director director;
     director.Begin();
     for (int i = 0; i < 30; ++i) {
@@ -353,7 +363,7 @@ Sample ShotAt(float metres) {
 }
 
 void TestFarShot() {
-    const Settings settings;
+    const Settings settings = NoDwell();
     Director director;
     director.Begin();
     for (int i = 0; i < 30; ++i) {
@@ -379,7 +389,7 @@ void TestFarShot() {
     while (!director.Update(ShotAt(8.9f), settings).pov && images < 600) {
         ++images;
     }
-    Near("far: back after 0.4 s within 9 m", images * kDt, settings.returnSeconds, 2.0f * kDt);
+    Near("far: back after the wait within 9 m", images * kDt, settings.returnSeconds, 2.0f * kDt);
     // A shot that flickers across 9 m does not bring it back.
     director.Update(ShotAt(20.0f), settings);
     bool flicker = true;
@@ -409,6 +419,116 @@ void TestFarShot() {
     wide.Begin();
     wide.Update(ShotAt(5.0f), old);
     Check("far: distance 2500 keeps 15.6 m", wide.Update(ShotAt(15.6f), old).pov);
+}
+
+// Runs `seconds` of a shot `metres` off; returns the images that were in his eyes.
+int Run(Director& director, const Settings& settings, float metres, float seconds,
+        int* switches = nullptr) {
+    int pov = 0;
+    const int images = static_cast<int>(seconds / kDt + 0.5f);
+    for (int i = 0; i < images; ++i) {
+        const Decision d = director.Update(ShotAt(metres), settings);
+        pov += d.pov ? 1 : 0;
+        if (switches && d.changed) ++*switches;
+    }
+    return pov;
+}
+
+void TestDwell() {
+    const Settings settings;
+    // A far shot within the dwell waits it out in his eyes, then goes.
+    Director a;
+    a.Begin();
+    Run(a, settings, 5.0f, 1.0f);
+    Check("dwell: a 15.6 m shot 1 s in stays in his eyes for now",
+          Run(a, settings, 15.6f, 1.9f) == static_cast<int>(1.9f / kDt + 0.5f));
+    int switches = 0;
+    const int stayed = Run(a, settings, 15.6f, 1.0f, &switches);
+    Check("dwell: ... and leaves at 3 s", switches == 1 && stayed > 0 && stayed < 15);
+    Check("dwell: counted as delayed", a.summary().delayed == 1 && a.summary().farShots == 1);
+    // A very far shot (over 40 m) goes at once.
+    Director b;
+    b.Begin();
+    Run(b, settings, 5.0f, 1.0f);
+    Check("dwell: a 130 m shot goes at once", !b.Update(ShotAt(130.0f), settings).pov);
+    // Comfort goes at once too.
+    Director c;
+    c.Begin();
+    Run(c, settings, 3.0f, 0.5f);
+    bool shaken = false;
+    for (int i = 0; i < 60 && !shaken; ++i) {
+        Sample s = ShotAt(3.0f);
+        s.head[0] = (static_cast<int>(i * kDt * 10.0f) % 2) ? 20.0f : -20.0f;
+        shaken = !c.Update(s, settings).pov;
+    }
+    Check("dwell: a hard shake leaves within the dwell", shaken);
+    // A far shot that is over before the dwell is: never left, and counted as avoided.
+    Director d;
+    d.Begin();
+    Run(d, settings, 5.0f, 1.0f);
+    Run(d, settings, 15.0f, 1.0f);
+    Check("dwell: a short far shot is ridden out", Run(d, settings, 5.0f, 3.0f) ==
+                                                       static_cast<int>(3.0f / kDt + 0.5f));
+    Check("dwell: counted as avoided", d.summary().avoided == 1 &&
+                                           d.summary().switches == 1);
+    // Back from the screen: a near shot shorter than the wait (1 s) does not come back.
+    Director e;
+    e.Begin();
+    Run(e, settings, 5.0f, 4.0f);
+    Run(e, settings, 30.0f, 4.0f);  // left at once (4 s in: no dwell)
+    Check("dwell: a 1.4 s near shot (bout 133, 94 s) stays on the screen",
+          Run(e, settings, 2.0f, 1.4f) == 0);
+    Run(e, settings, 30.0f, 4.0f);
+    Check("dwell: a 3 s near shot comes back after the wait",
+          Run(e, settings, 2.0f, 3.0f) ==
+              static_cast<int>((3.0f - settings.returnSeconds) / kDt + 0.5f));
+    Check("dwell: no two switches closer than 3 s", e.summary().closest >= 3.0f);
+    // Left in the middle of a shot (it drifts out past 12 m): not back while the same shot
+    // drifts in again, but at the game's next shot.
+    Director f;
+    f.Begin();
+    Run(f, settings, 5.0f, 4.0f);
+    Decision last;
+    for (int i = 0; i <= 120; ++i) {  // 5 m to 15 m in 2 s
+        last = f.Update(ShotAt(5.0f + i * (10.0f / 120.0f)), settings);
+    }
+    Check("dwell: a drifting shot leaves", !last.pov && last.reason == Reason::JinFar);
+    bool held = true;
+    Reason why = Reason::Pov;
+    for (int i = 0; i <= 240; ++i) {  // back to 3 m in 2 s, then 2 s there
+        const float m = i < 120 ? 15.0f - i * (12.0f / 120.0f) : 3.0f;
+        const Decision g = f.Update(ShotAt(m), settings);
+        held = held && !g.pov;
+        why = g.reason;
+    }
+    Check("dwell: the same shot drifting back stays on the screen", held);
+    Check("dwell: its reason", why == Reason::Dwell);
+    int images = 0;
+    while (!f.Update(ShotAt(6.5f), settings).pov && images < 600) {  // a cut to a new shot
+        ++images;
+    }
+    // It has been near for over the wait already: the new shot is back in his eyes at once.
+    Check("dwell: the next shot is back in his eyes", images == 0);
+    Check("dwell: the new shot is seen", f.summary().shots >= 1);
+    // A Jin lost within the dwell keeps the last eye.
+    Director g;
+    g.Begin();
+    Run(g, settings, 3.0f, 0.5f);
+    Sample lost = ShotAt(3.0f);
+    lost.headAge = 0.4f;
+    bool kept = true;
+    for (int i = 0; i < 60; ++i) kept = kept && g.Update(lost, settings).pov;
+    Check("dwell: a lost Jin keeps the last eye through the dwell", kept);
+    Run(g, settings, 3.0f, 3.0f);
+    Decision gone;
+    for (int i = 0; i < 30; ++i) gone = g.Update(lost, settings);
+    Check("dwell: after it, a lost Jin goes to the screen", !gone.pov);
+    // dwell 0 in the file: as before.
+    Settings none;
+    Check("dwell: parse", ParseLine("dwell 0", &none) && none.dwellSeconds == 0.0f &&
+                              ParseLine("veryfar 6000", &none) && none.farNow == 6000.0f &&
+                              ParseLine("shot 0", &none) && none.stayShot == 0.0f &&
+                              !ParseLine("dwell 99", &none));
 }
 
 void TestFade() {
@@ -525,6 +645,7 @@ int main() {
     TestLean();
     TestAngle();
     TestFarShot();
+    TestDwell();
     TestFade();
     TestArmParse();
     TestArms();

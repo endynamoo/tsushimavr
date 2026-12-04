@@ -8940,10 +8940,12 @@ void EndCutsceneRun(const char* why) {
     g_povRunActive.store(false, std::memory_order_relaxed);
     const cutscenepov::Summary& sum = run.director.summary();
     Log("cutscene: ended after %.1f s (%s; camera +0x%X): in Jin's eyes %.1f s (%.0f%%), %d "
-        "switches, %d cuts, %d comfort exits, %d far shots, most shake %.0f cm/s, most turn "
+        "switches (%d avoided, %d delayed by the dwell, the closest two %.1f s apart; %d game "
+        "shots), %d cuts, %d comfort exits, %d far shots, most shake %.0f cm/s, most turn "
         "%.0f deg/s; first image: %s; last on the screen for: %s",
         sum.seconds, why, run.site, sum.povSeconds,
         sum.seconds > 0.0f ? 100.0f * sum.povSeconds / sum.seconds : 0.0f, sum.switches,
+        sum.avoided, sum.delayed, sum.closest < 1.0e8f ? sum.closest : -1.0f, sum.shots,
         sum.cuts, sum.wild, sum.farShots, sum.mostShake, sum.mostTurn / cutscenepov::kDegree,
         cutscenepov::ReasonText(sum.firstReason),
         sum.flatReason == cutscenepov::Reason::Pov ? "never"
@@ -12479,13 +12481,16 @@ void ControlThread() {
                     g_povSettings = settings;
                 }
                 Log("cutscene: settings%s: shots up to %.0f m from Jin (the game's camera "
-                    "past it, his eyes again within %.0f m for %.1f s), too hard past %.0f "
+                    "past it, his eyes again within %.0f m for %.1f s), at least %.1f s between "
+                    "two switches (at once past %.0f m or for comfort), after leaving mid-shot "
+                    "the next shot (at most %.0f s), too hard past %.0f "
                     "cm/s of shake or %.0f deg/s of turn, calm for %.1f s, the view turns with "
                     "him at %.0f deg/s, lean %.0f cm; %d more cameras in his eyes, %d never; %d "
                     "lines not understood",
                     text.empty() ? " (the defaults)" : " (cutscene_pov.txt)",
                     settings.maxDistance * 0.01f, settings.returnDistance * 0.01f,
-                    settings.returnSeconds, settings.wildShake,
+                    settings.returnSeconds, settings.dwellSeconds, settings.farNow * 0.01f,
+                    settings.stayShot, settings.wildShake,
                     settings.wildTurn / cutscenepov::kDegree, settings.calmSeconds,
                     settings.yawRate / cutscenepov::kDegree, settings.leanLimit, pov, flat, bad);
             }

@@ -12,9 +12,10 @@ log lines, and the headset test. The decisions and the smoothing are in
 [`src/game/CameraProbe.cpp`](../src/game/CameraProbe.cpp).
 
 **Status: seen in the headset on the intro (bout 131, 2026-12-04): 69% of the opening scenes
-in Jin's eyes, 0 comfort exits. Two changes from that run are built and tested offline only:
-far shots go to the game's camera from 12 m (was 25 m), and the player's arms in calm scenes
-([Far shots](#far-shots), [Arms](#arms), and the [intro test](#headset-test-the-intro)).**
+in Jin's eyes, 0 comfort exits. Bout 133 tested the far shots from 12 m and the arms: the
+arms worked (share 0.50 through calm shots) and the frame rate held, but the view
+ping-ponged between his eyes and the screen. The dwell against that
+([No ping-pong](#no-ping-pong)) is built and tested offline only.**
 
 ## What is known
 
@@ -103,7 +104,8 @@ first reason that holds sends it to the screen. The order:
 | `an unknown camera without the cutscene FOV code` | not `+0xA33664`, not a `pov <site>` line, and the cutscene FOV hook has not fired since the cutscene began |
 | `Jin cannot be read` | `View +0x808` is not his pawn, or the read failed |
 | `Jin's skeleton is not posed` | his pose job has not run for 0.15 s (a stand-in plays him, or he is hidden) |
-| `the shot is far from Jin (the game's camera shows it)` | the game's camera is over 12 m from his head; back in his eyes once it is within 9 m for 0.4 s (see [Far shots](#far-shots)) |
+| `the shot is far from Jin (the game's camera shows it)` | the game's camera is over 12 m from his head; back in his eyes once it is within 9 m for 1.5 s (see [Far shots](#far-shots)) |
+| `staying on the screen a little (no ping-pong)` | his eyes would do, but the last switch was under 3 s ago, or the view left his eyes in the middle of this shot (see [No ping-pong](#no-ping-pong)) |
 | `his head moves too hard (comfort)` | see Comfort |
 
 The cutscene FOV hook is the evidence for "a cinematic": unknown scripted cameras without it
@@ -175,14 +177,67 @@ in his eyes instead of 91, and none of the 96 to 103 s stretch that dropped the 
 
 The rule (`Director`, `cutscenepov::Settings`):
 
-- Past `distance` (12 m) from his head: the game's camera at once, on that image.
+- Past `distance` (12 m) from his head: the game's camera, on that image (unless the last
+  switch was under 3 s ago: see [No ping-pong](#no-ping-pong)).
 - Back in his eyes only once the shot is within `return` (9 m, 75% of the distance) for
-  `wait` (0.4 s). A shot that drifts back in from 15 m stays on the screen until 9 m; a shot
-  that flickers across the edge stays there too.
+  `wait` (1.5 s; 0.4 s until bout 133). A shot that drifts back in from 15 m stays on the
+  screen until 9 m; a shot that flickers across the edge stays there too.
 - A cutscene that starts with a far shot waits the same way.
 - A torn read (no number) is not a far shot: it is `Jin cannot be read`, with its grace.
 - The focus actor of the game's shot is not known (no pointer to it yet): the shot's camera
   stands in for it.
+
+### No ping-pong
+
+The owner (bout 133, the same intro with the 12 m rule): "there was a lot of ping-ponging
+because there was uncertainty about whether it should be a theatre screen or a 3D view.
+There should be a threshold where we don't let things ping-pong, so if it does switch, it's
+after like 3 seconds, so it's not jarring." Bout 133's cutscene (11:02:01 to 11:05:10, video
+3:02 to 6:11) switched 18 times; two were under 3 s apart: a 1.4 s near shot at 93.9 s
+(between far shots of 19.5 m and 16.4 m) and a 0.9 s one at 165.3 s (before a 132 m shot).
+The owner's marks (video 4:14, 4:43, 5:52) are at 71.7, 100.7 and 169.7 s in, just after
+the switches at 61 to 65 s, 88 to 103 s and 165 to 166 s.
+
+The rule (`Director`, `cutscene_pov.txt`):
+
+- **Dwell** (`dwell`, 3 s): after any switch between his eyes and the screen, the view stays
+  in its new place at least this long, for every reason that allows it:
+  - a far shot under `veryfar` (40 m) waits out the dwell in his eyes (a short cost in
+    frames), and leaves when it ends if the shot is still far; if the shot comes back near
+    first, it was ridden out and the switch never happens;
+  - a Jin who cannot be read (or whose skeleton is not posed) keeps the last eye through
+    the dwell (the 0.2 s grace before);
+  - a storm of cuts waits out the dwell;
+  - back from the screen to his eyes waits for it too.
+- **At once, dwell or not** (safety): a shot past `veryfar` (40 m: two far places loading is
+  the worst; bout 131 and 133's 130 m shots), his head shaking or turning too hard (comfort),
+  and the hard reasons (off, hold, the headset, a menu, a movie, the camera lists).
+- **The rest of the shot on the screen**: once the view left his eyes in the middle of a
+  shot (no camera jump on that image, such as a far shot that waited out the dwell, or a
+  shot drifting out past 12 m), it is not back in his eyes until the game cuts to a new
+  shot (its camera jumps over 2 m in one image), or after `shot` (20 s).
+- **Back after 1.5 s near** (`wait`): a near shot shorter than that between two far ones
+  stays on the screen.
+
+Replayed through the new `Director` (the log's cutscene lines as its inputs: the distance,
+the angle, Jin read and posed, and the shake, at 60 images a second between them; the game's
+new shots guessed from the jumps between the lines), approximate:
+
+| | Old rule (12 m, 0.4 s, no dwell) | New rule |
+|---|---|---|
+| Bout 133 | 18 switches, 2 under 3 s apart (closest 0.9 s), 38% in his eyes | **14 switches, none under 3 s apart (closest 4.1 s)**, 34% in his eyes |
+| Bout 131 | 14 switches, 1 under 3 s apart (closest 1.6 s), 51% in his eyes | **12 switches, none under 3 s apart (closest 3.0 s)**, 43% in his eyes |
+
+The old rule's replay of bout 133 gives the same 18 switches at the same seconds as the log
+(within 0.6 s), so the replay is faithful. In bout 133 the new rule drops the 1.4 s near
+shot at 94 s and the 0.9 s one at 165 s. The remaining switches follow the scene's own
+cutting between Jin (near) and the others (far), 4 to 16 s apart; the shortest stay on the
+screen is the 23.7 m shot at 61 to 66 s (5.4 s). Riding it out in his eyes would cost about
+5 s of two places loaded; `veryfar` and `dwell` can be raised in `cutscene_pov.txt` for that.
+
+The end-of-cutscene line counts the switches avoided (wanted, held back by the dwell or the
+wait for a new shot, and then no longer wanted) and delayed (made once the dwell was over),
+the closest two switches, and the game's shots seen.
 
 ### Arms
 
@@ -241,7 +296,10 @@ pov A3381D        # in his eyes without the cutscene FOV code
 flat A34C6F       # never in his eyes
 distance 1200     # cm: past it, the game's camera (sets return to 75% of it)
 return 900        # cm: his eyes again within this (at most the distance)...
-wait 0.4          # s: ...for this long
+wait 1.5          # s: ...for this long
+dwell 3           # s: the least time between two switches (0: none)
+veryfar 4000      # cm: a shot this far switches at once, dwell or not
+shot 20           # s: after leaving mid-shot, wait at most this long for the next shot (0: no wait)
 shake 150         # cm/s: too hard (calm again at 40% of it)
 turn 240          # deg/s of his body: too hard (calm again at 37.5% of it)
 calm 1.5          # s of calm before his eyes again
@@ -265,8 +323,9 @@ All start with `cutscene:`.
   deg`: once a cutscene. For later: which of the head joint's axes is its forward, to follow
   his head turns and not only his body.
 - `cutscene: N s in, the camera +0x... -> +0x...`: another owner took over mid-cutscene.
-- `cutscene: ended after N s (why; camera): in Jin's eyes N s (N%), N switches, N cuts, N
-  comfort exits, N far shots, most shake, most turn; first image: <reason>; last on the
+- `cutscene: ended after N s (why; camera): in Jin's eyes N s (N%), N switches (N avoided,
+  N delayed by the dwell, the closest two N s apart; N game shots), N cuts, N comfort exits,
+  N far shots, most shake, most turn; first image: <reason>; last on the
   screen for: <reason>`: at the end. "why" is the gameplay camera, the menu camera, or no
   scripted camera for a second.
 - `cutscene: arms (share S): the player's share up to L left, R right; the scene's wrists up
@@ -359,7 +418,8 @@ slot).
 
 1. **The opening shots.** Watch the first 20 s.
    - Expect in the log: `cutscene: settings (the defaults): shots up to 12 m from Jin (the
-     game's camera past it, his eyes again within 9 m for 0.4 s)` and `cutscene: arms (the
+     game's camera past it, his eyes again within 9 m for 1.5 s), at least 3.0 s between
+     two switches ...` and `cutscene: arms (the
      defaults): the player's share 0.50`; `cutscene: started ... -> in Jin's eyes` (bout
      131's first shot was 11.6 m off, behind him: still his eyes); `vignette: wanted for the
      fade ...` then `vignette: ready`.
@@ -402,6 +462,35 @@ head or helmet seen.
 To read the log: `Select-String -Path tsushimavr.log -Pattern 'cutscene:|vignette:|present
 fps|xr: loop frame'`.
 
+## Headset test: no ping-pong
+
+For the dwell (built 2026-12-04 after bout 133). The same intro cutscene as bouts 131 and
+133 (about 3 minutes from the boat and beach opening).
+
+Before: deploy with `cutscene_pov.txt` absent (the defaults), `sync_marks.txt` on; start the
+recording, then the game from `TsushimaVR.exe`; load the save before the intro's cutscene.
+
+1. **Watch the whole cutscene** without touching anything but your head. Press L3 (a mark)
+   at any switch that felt jarring or too soon.
+   - Expect: switches between his eyes and the screen only at the scene's own changes
+     between Jin and far shots, never two within 3 s. In bout 133 the near shots at about
+     94 s and 165 s in (1.4 s and 0.9 s long) flashed his eyes between two screens: now they
+     stay on the screen. The 61 to 66 s far shot (23.7 m) still goes to the screen for about
+     5 s.
+   - At the end: `cutscene: ended ... about 14 switches (N avoided, N delayed by the dwell,
+     the closest two 3.0 s apart or more ...)` (bout 133: 18 switches, the closest 0.9 s).
+     Per-second lines may say `staying on the screen a little (no ping-pong)`.
+2. **The frame rate** where a far shot waits out the dwell (a `delayed` count over 0): say
+   whether you felt a drop there.
+3. **Comfort still leaves at once.** The scene's last seconds (bout 133's 187.5 s: his head
+   jolted at 150 cm/s): expect `Jin's eyes -> the screen (his head moves too hard (comfort))`
+   at once, dwell or not.
+4. **Optional:** `cutscene_pov.txt` with `dwell 5`, the same scene: fewer, later switches.
+
+The form: comfort (1 to 5); any ping-pong left (yes or no, when, the L3 marks); did a far
+shot stay in his eyes too long (a frame-rate drop); did a near shot stay on the screen too
+long (you wanted his eyes); is 3 s right (shorter, longer).
+
 ## Not done yet
 
 - Jin's own head turns: only his body's heading is followed. The head joint's axes are
@@ -412,6 +501,8 @@ fps|xr: loop frame'`.
   shot's camera instead. A long lens on Jin from over 12 m goes to the screen too.
 - Arms: the fingers keep the scene's grip, and the props stay with the scene's hand.
 - Removing the letterbox in his eyes (GoTFix's `letterbox` place).
-- Remembering a cutscene's choice: today each image decides, with hysteresis.
+- Remembering a cutscene's choice: today each image decides, with hysteresis and the dwell.
+- Knowing a shot's length ahead: a far shot of a few seconds between two of Jin still goes
+  to the screen (bout 133's 61 to 66 s).
 - Dialogue cameras: their owner is not known; they go to the screen unless the cutscene FOV
   code runs or the camera is listed with `pov`.
