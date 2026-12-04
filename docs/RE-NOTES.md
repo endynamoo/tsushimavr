@@ -1918,3 +1918,23 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
 - `fake_events.txt` (with `fake_attack.txt`) sends that 0x99 at the end of a VR swing to each
   foe it met (Jin's state 4 and the katana's outcome shown only during the call);
   `plan_probe.txt` logs `guard probe:` lines (reactions played, stance changes, responses).
+
+## The script VM's natives and member lookups (2026-12-04)
+
+All [static], from the pinned exe; used by the skip probe (`skip_probe.txt`,
+[CUTSCENE-SKIP.md](CUTSCENE-SKIP.md), "The skip probe", which has the details).
+
+- **A native's descriptor** (the registrar `+0xE7070..+0x32ADF1`): `+0` name, `+8` signature
+  (`+0x11A6DB0` + 16 x n), `+0x10` id, `+0x18` -1, `+0x20` type, `+0x28` the function (0 for a
+  property, whose offset is then at `+0x38`). The function at `+0x28` is the descriptor's own:
+  `U_RAND` (two floats in, one out), `TRY_FAST_TRAVEL` `+0xCEAC60`. `FIRE_AMMO` is a property
+  (offset 0x788), so the "shift by one" read above for the craft-item and ammo natives should
+  be checked again. Ids are not name hashes (two names share `0x2C304B5EE3AA21`).
+- **The VM calls a native** through `+0x7120E0` or `+0x711EB0` (from the interpreter
+  `+0x712981`); the function pointer is inline in the compiled script (linked at load), at
+  `Align8(Align8(ip) + 4)` or `Align8(ip) + 8`, `ip` = `[vm + 0x10]`.
+- **A member by id**: `+0x8441B0(context, id, kind)` (kind 0x17), along `[ctx + 0x20]` /
+  `[ctx + 0x18]`; the VM's dynamic read returns to `+0x71370A`, the game's event posts to
+  `+0x7E0858`, `+0x7E0971` and `+0x7E0AB1` (the events' ids at `+0x1802B60`, 198 rows).
+- **Cinematic flags** (`+0x82C240` names them): 0x1 HandsOff, 0x2 NoPause, 0x4 Letterbox, 0x8
+  TakeFive, 0x10 HideHud, 0x20 DisableGlints, 0x40 DisableRumble, 0x80 SimplePauseMenu.

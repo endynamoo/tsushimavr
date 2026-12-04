@@ -51,6 +51,7 @@
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
+#include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
@@ -14709,6 +14710,7 @@ void ControlThread() {
         // on, with its defaults; "off" turns it off.
         cutsceneskip::ReadSettings(g_dir);
         skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
+        skipprobe::ReadSwitch(g_dir);  // skip_probe.txt: the game's own skip, caught (dev)
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {

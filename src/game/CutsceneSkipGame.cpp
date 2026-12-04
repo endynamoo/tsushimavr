@@ -17,6 +17,7 @@
 #include "common/Log.h"
 #include "game/CutsceneSkip.h"
 #include "game/Mushin.h"
+#include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "platform/PatternScan.h"
 #include "xr/ViGEmGamepad.h"
@@ -331,6 +332,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     if (scripted) g_seenScripted.store(now, std::memory_order_relaxed);
     if (gameplay) g_seenGameplay.store(now, std::memory_order_relaxed);
     if (menu) g_seenMenu.store(now, std::memory_order_relaxed);
+    skipprobe::NoteImage(scripted, gameplay, menu);  // skip_probe.txt (dev): its windows
     // The slot, on the game's thread. Also put back if the game reset it (an area load).
     const float want = g_wantScale.load(std::memory_order_relaxed);
     g_lastGameApply.store(now, std::memory_order_relaxed);
@@ -395,6 +397,7 @@ bool OnInput(bool a, bool* tapA, bool cancel) {
         // A true skip first, if one is known (skip_seek.txt, SkipSeekProbe.h); else the
         // fast-forward below.
         skipseek::TrySeekToEnd();
+        skipprobe::NoteHoldA();
     }
 
     const bool viaMenu = hold.fire && TrySkipCandidate(now);
