@@ -77,12 +77,13 @@ $names = @(
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt',
+    'no_controller_overlay_pipeline.txt',
     # the NVIDIA driver's threads keep their own stacks (platform/DriverStack.h)
     'no_driver_stack_fix.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
-    'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'launcher_dev.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
+    'no_ground_rays.txt', 'no_blade_stick.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'controller_overlay.txt', 'launcher_dev.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
     'no_sword_body.txt', 'blade_wipe.txt',

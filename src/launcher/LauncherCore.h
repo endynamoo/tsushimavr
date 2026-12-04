@@ -222,6 +222,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"rein_attach_probe.txt",  // what holds the rein's hand end (ReinAttachProbe.h)
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
         L"eye_tag.txt",
+        L"controller_overlay.txt",  // the Touch controllers in the window, for recordings
         L"launcher_dev.txt",
         L"cutscene_pov.txt",  // POV cutscenes: limits and camera lists (docs/CUTSCENE-POV.md)
         // The held-A cutscene skip: on with no file, "off" or its numbers (docs/CUTSCENE-SKIP.md);

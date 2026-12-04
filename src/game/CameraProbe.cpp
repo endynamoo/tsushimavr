@@ -12279,6 +12279,10 @@ void ControlThread() {
         // eye_tag.txt: which eye each window image is, in its corner (recordings, AER).
         capture::SetEyeTag(GetFileAttributesW((g_dir + L"eye_tag.txt").c_str()) !=
                            INVALID_FILE_ATTRIBUTES);
+        // controller_overlay.txt: the Touch controllers in the window's lower corners, with
+        // what is pressed (recordings; render/ControllerOverlay.h).
+        capture::SetControllerOverlay(GetFileAttributesW((g_dir + L"controller_overlay.txt").c_str()) !=
+                                      INVALID_FILE_ATTRIBUTES);
         // window_sparks.txt: the sparks are in the window too, for recordings.
         capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
                                  INVALID_FILE_ATTRIBUTES);

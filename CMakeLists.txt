@@ -60,6 +60,7 @@ add_library(tsushimavr SHARED
     src/render/GameDepthCopy.cpp
     src/render/Sparks.cpp
     src/render/Vignette.cpp
+    src/render/ControllerPainter.cpp
     src/render/ShaderSet.cpp
     src/render/PoseTrace.cpp
     src/platform/MemoryScan.cpp
@@ -82,7 +83,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -753,6 +754,23 @@ target_compile_definitions(comfort_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
 target_compile_options(comfort_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(comfort_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(comfort_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the controller overlay (src/render/ControllerOverlay.h, header only: its
+# packing, layout and fills), and the overlay drawn on the software device as the shader draws
+# it. With a path, it also writes the drawn 1920 x 1080 image there as a .bmp. Run:
+#   build\bin\controller_overlay_selftest.exe [preview.bmp]
+add_executable(controller_overlay_selftest tests/controller_overlay_selftest.cpp
+               src/render/ControllerPainter.cpp src/render/ShaderSet.cpp)
+target_include_directories(controller_overlay_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(controller_overlay_selftest tsv_shaders)
+target_compile_definitions(controller_overlay_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(controller_overlay_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(controller_overlay_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(controller_overlay_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
