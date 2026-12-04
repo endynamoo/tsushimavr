@@ -1053,7 +1053,9 @@ void TestSwordFirst() {
     player.grip[1] = false;
     player.swordFirst[1] = false;
     player.Step();
-    // Passing by: in reach, but not for long enough.
+    // Passing by: in reach, but not for long enough (9 cm: nearer than kSureCm a press always
+    // takes, bout 122).
+    player.At(1, Item::Smoke, 9.0f);
     player.settled[1] = false;
     player.Step();
     player.grip[1] = true;
@@ -1061,6 +1063,15 @@ void TestSwordFirst() {
     Check("sword: passing takes nothing (nor reaches the game)",
           player.last.hand[1].take && !player.machine.taken(1) &&
               player.last.hand[1].miss == tg::Miss::Passing);
+    player.grip[1] = false;
+    player.Step();
+    player.At(1, Item::Smoke, 3.0f);  // as bout 122's presses over the shoulder
+    player.settled[1] = false;
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    Check("sure: 3 cm away a fast hand takes it", player.last.hand[1].held == Item::Smoke ||
+                                                      player.machine.taken(1));
     player.grip[1] = false;
     player.settled[1] = true;
     player.Step();

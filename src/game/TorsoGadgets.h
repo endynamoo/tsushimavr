@@ -230,6 +230,9 @@ inline float Distance(const float a[3], const float b[3]) {
     return Length(d);
 }
 
+// A press this near a gadget's place is meant for it, however fast the hand came (cm).
+inline constexpr float kSureCm = 6.0f;
+
 // How far round the left forearm the kunai lies, from the back of the hand toward his left
 // (negative: toward his body), as its place in kPlaces: +30 deg (cos 0.866 up, sin 0.5 left).
 // Bout 112's presses were at -60; bout 114 (the owner): "-pi/2 from the z axis of the center
@@ -1324,8 +1327,15 @@ private:
         const bool pressed = grip && !was_[side];
         const bool released = !grip && was_[side];
         was_[side] = grip;
+        // Bout 122 (the owner, of the smoke bomb over his shoulder: "make it easier"): pressed
+        // 2 and 3 cm from it, a hand that came fast was taken for one passing by. That close
+        // (kSureCm), a press is meant for it, settled or not.
+        float sureCm = -1.0f;
+        const bool sure = Nearest(config, in.reach, side, &sureCm) != Item::None &&
+                          sureCm >= 0.0f && sureCm <= kSureCm;
+        const bool settled = in.reach.settled[side] || sure;
         const bool busy = in.bowHeld || in.reach.busy[side] || in.bowPlace[side] ||
-                          in.reach.swordFirst[side] || !in.reach.settled[side];
+                          in.reach.swordFirst[side] || !settled;
 
         if (pressed) {
             // A press near a place (twice the reach) that takes nothing: why, for the log.
@@ -1353,7 +1363,7 @@ private:
                 miss = Miss::BowPlace;
             } else if (inReach == Item::None && other == Item::None) {
                 miss = Miss::Far;
-            } else if (!in.reach.settled[side]) {
+            } else if (!settled) {
                 miss = Miss::Passing;
             } else if (inReach == Item::None) {
                 miss = Miss::OtherHand;
