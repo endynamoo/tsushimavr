@@ -1,6 +1,6 @@
 #pragma once
 
-// What the mod needs before Play, checked by the launcher (System tab, the Play page, and
+// What the mod needs before Play, checked by the launcher (the System page, and
 // before Play). The finding is in Launcher.cpp; the rules are here, without Windows code, so
 // diagnostics_selftest can check them.
 //

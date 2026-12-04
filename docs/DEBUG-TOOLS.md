@@ -19,7 +19,7 @@ newer; `pefile` and `capstone` for `--exe`/`--asi` and `exe_diff.py` (and `numpy
 
 ## A debug bout, step by step
 
-1. **Pick a preset** in the launcher's Debug tab (or tick the switches one by one), then
+1. **Pick a preset** on the launcher's Debug page (or tick the switches one by one), then
    **Save** or **Play**. A preset sets the whole list: its switches on, the rest off.
 
    | Preset | Switches | For |
@@ -67,7 +67,9 @@ newer; `pefile` and `capstone` for `--exe`/`--asi` and `exe_diff.py` (and `numpy
    timestamps; the report says when the one given is another build). The game's builds are
    kept in `build/gamebuilds/`.
 
-## The Debug tab
+## The Debug page
+
+Shown only when `launcher_dev.txt` sits next to `TsushimaVR.exe` (players do not see it).
 
 Every diagnostic the mod reads, off by default, never in the tested settings. Safe mode
 sets them aside with the other extras. The list is `DebugSwitches()` in
@@ -183,7 +185,7 @@ the tip to his feet. The verdicts:
 
 Each returns at once while `miss_mark.txt` is off.
 
-### Not on the Debug tab
+### Not on the Debug page
 
 - **Development switches** (`DevSwitches()` in `LauncherCore.h`): experiments and knobs that
   change how the game plays: the `camera_*`, `stereo_ipd`/`stereo_toe`, `proj_*`, `first_person*`
