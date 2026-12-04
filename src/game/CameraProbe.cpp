@@ -2163,11 +2163,11 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                      out.state == State::Dropped;
     buttons.scabbard = out.hold[0];
     buttons.handle = out.hold[1];
-    // With physical blocks, a left hand on the hilt is not the game's block. Without them,
-    // the player wants the game's there.
+    // The left grip is never the game's LB while the sword is known (SwordButtons.h): the
+    // guard is only the blade's pose (the owner, 2026-12-04), and with game_parry.txt only
+    // the blade presses LB (BlockHit.cpp Press). What is "in reach" here only says which
+    // grip the sword takes for itself (a hand on the hilt).
     const bool physicalBlocks = blockhit::On();
-    // With the game's parry, only the blade presses LB while the sword is drawn: the left
-    // grip would let the game parry for one hand (it judges only when LB goes down).
     buttons.inReach[0] = out.inReach[0] ||
                          (physicalBlocks && out.state == State::Held &&
                           (in.leftOnHilt || in.leftToHilt <= hilt::LeftHold::kReach ||

@@ -13,6 +13,7 @@
 #include "game/Recoil.h"
 #include "game/Sides.h"
 #include "xr/PadHold.h"
+#include "xr/SwordButtons.h"
 
 using namespace tsv::blade;
 
@@ -832,7 +833,77 @@ void TestSides() {
     Check("sides: nobody is nobody", !h.NoteAttacker(0, 1));
 }
 
+// The guard is only the sword's pose (the owner, 2026-12-04): no grip or button guards. The
+// player's LB (the left grip) never reaches the game while the sword is known, and the blade
+// makes a guard only where an attack meets it.
+void TestNoGuardWithoutPose() {
+    using tsv::input::GamepadState;
+    using tsv::xr::SwordButtons;
+    using tsv::xr::SwordState;
+    SwordState drawn;
+    drawn.known = true;  // in his hand: not stored, not on its way
+    for (int reach = 0; reach < 4; ++reach) {
+        SwordButtons buttons;
+        SwordState sword = drawn;
+        sword.inReach[0] = (reach & 1) != 0;
+        sword.inReach[1] = (reach & 2) != 0;
+        GamepadState pad;
+        pad.leftShoulder = pad.rightShoulder = pad.x = pad.y = pad.b = true;
+        pad.leftTrigger = pad.rightTrigger = 1.0f;
+        buttons.Update(sword, &pad);
+        Check("pose only: the left grip is no guard with the sword drawn", !pad.leftShoulder);
+        Check("pose only: the rest still reaches the game",
+              pad.rightShoulder == !sword.inReach[1] && pad.x && pad.y && pad.b);
+        pad = GamepadState();
+        pad.leftShoulder = true;
+        buttons.Update(sword, &pad);
+        Check("pose only: nor while it is held on", !pad.leftShoulder);
+    }
+    {
+        SwordButtons buttons;
+        SwordState sword = drawn;
+        sword.stored = true;
+        GamepadState pad;
+        pad.leftShoulder = true;
+        buttons.Update(sword, &pad);
+        Check("pose only: nor with the sword put away", !pad.leftShoulder);
+        sword.draw = true;  // the mod's draw (not a guard) still presses it
+        pad = GamepadState();
+        buttons.Update(sword, &pad);
+        Check("pose only: the draw still presses LB", pad.leftShoulder);
+    }
+    // The blade: an attack that never comes near it, or meets it side by side, is no guard.
+    const auto at = [](float distance, float off) {
+        Crossing c;
+        c.distance = distance;
+        c.off = off;
+        return c;
+    };
+    Crossing found;
+    float eta = 0.0f;
+    Recent none;
+    Check("pose only: no blade near, no guard",
+          Meet(none, 1.0, true, &found) == Guard::None && !none.Closing(1.0, &found, &eta));
+    Recent far;
+    for (int i = 0; i < 30; ++i) {
+        far.Add(1.0 + i / 120.0, at(150.0f, 0.0f));  // 1.5 m away, square on, not closing
+    }
+    Check("pose only: an attack that stays away is no guard",
+          Meet(far, 1.25, true, &found) == Guard::None && !(found.distance <= kNear));
+    float farEta = 0.0f;
+    Check("pose only: and it is not closing",
+          !far.Closing(1.25, &found, &farEta) || farEta > 1.0e8f);
+    Recent along;
+    for (int i = 0; i < 30; ++i) {
+        along.Add(2.0 + i / 120.0, at(2.0f, 70.0f));  // side by side, not across
+    }
+    Check("pose only: a blade along the attack is no guard",
+          Meet(along, 2.25, true, &found) == Guard::None &&
+              ClassifySwing(70.0f, 3000.0f, true) == Guard::None);
+}
+
 int main() {
+    TestNoGuardWithoutPose();
     TestSides();
     TestPadHold();
     TestSlowMotion();

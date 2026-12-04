@@ -257,6 +257,37 @@ refusal above, then six flicks.
 7. L3 at anything that feels dropped. Pass: no mark with "not meant ... after a guard" for
    a guard nobody attacked with, and no finisher handed back with its action changed.
 
+### 2.8 The guard is only the sword's pose (owner, 2026-12-04)
+
+The owner's decision: the guard is only the physical one, the sword held up to block. No
+grip or button guards. What that changed, and what stays:
+
+| LB path | Before | Now |
+|---|---|---|
+| The player's left grip as the game's LB (`HeadTracking.cpp` reads the grip into the pad's LB) | Reached the game with the sword drawn whenever the left hand was not on or near the hilt and `game_parry.txt` was off, or always with `physical_blocks.txt` off: a guard by grip | **Removed.** `SwordButtons.h` keeps the player's LB from the game whenever the mod knows the sword, drawn or put away (it already did when put away, so the grip could not draw). With the sword state unknown (the sword feature off, or no pose for 200 ms) the pad is passed as it is, as before, so the game's menus keep LB |
+| The mod's LB for an attack the blade meets (`BlockHit.cpp Press`, `game_parry.txt`) | The blade's crossing with the attack (`Recent::Closing`, `ClassifySwing`, `Against`), a block waiting for the window (2.7) | **Kept.** This is the physical block: the game blocks or parries only when LB goes down, so the mod presses it (the virtual pad, `ViGEmGamepad.cpp HoldLeftShoulder`) when, and only when, the blade is set across an attack. Without `game_parry.txt` the mod meets the attack itself, with no LB |
+| The mod's LB for an arrow (`ArrowDeflect.cpp`) | The blade swatting at, or held across, the arrow's path | **Kept**, for the same reason: the blade's pose and motion decide it |
+| The mod's LB to draw (`SwordButtons.h` draw, `HorseSword.h`, `dismount_draw.txt`) | LB pressed for the hand's draw from the scabbard | **Kept**: a draw, not a guard; only with the sword put away |
+| `LetGoOfLbThenPressAttack` (finisher from a guard, `GameMove.h`) | Lets go of LB | Kept: it only ever lets go |
+| `NativeArms.h LeftArmKeep` (one-hand guard) | Keeps the left arm the player's in the game's guard pair | Kept: an arm pose, no LB press |
+
+Tests: `block_selftest` "pose only: ..." (the left grip is no guard with the sword drawn, a
+blade away from or along an attack makes no guard, the draw still presses LB), and
+`native_draw_selftest` "grip: ... never LB".
+
+**Headset test** (`physical_blocks.txt`, `game_parry.txt` on, recorded):
+
+1. Draw the sword and squeeze the left grip, away from the hilt, near no enemy: no
+   `input: LB pressed` in the log, Jin does not guard.
+2. In a fight, hold the left grip without the blade up while an enemy attacks: no guard,
+   Jin is hit.
+3. Hold the blade across the attack (one hand, then two): `parry: LB for an attack` and the
+   game's block; a fast swing into it: a parry.
+4. Swat at an arrow: `parry: LB for an arrow` still.
+5. Sheathe, then draw by hand (and on the horse, and dismounting): the draw still works.
+6. Open the pause menu with the sword put away and drawn: note whether L1 tabs still work
+   (with the sword known they did not before either, with `game_parry.txt` on).
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with

@@ -834,7 +834,8 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
         const bool close = bowgrips::Near(at, reach);
         const bool unknown = out.refusal == bowgrips::Refusal::NotKnown ||
                              out.refusal == bowgrips::Refusal::HandLost;
-        // With the sword out LG is also the guard: a guard near the shoulder is not a miss.
+        // With the sword out LG near the shoulder is the left hand going to the hilt or the
+        // blade, not a missed bow (it is no guard: SwordButtons.h).
         if (close && out.refusal != bowgrips::Refusal::SwordOutNear) {
             PulseHand(hand, 0.5f, 25000000);
             secondBuzz[hand] = now + 90;
