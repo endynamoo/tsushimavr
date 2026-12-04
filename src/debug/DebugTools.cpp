@@ -608,6 +608,22 @@ void NoteDirector(uintptr_t director) {
     g_directors[kMostDirectors - 1] = director;
 }
 
+int EnemyPlaces(float (*out)[3], int most) {
+    static Roster roster;  // large: not on the stack of the game's thread
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    Build(&roster);
+    int n = 0;
+    for (int i = 0; i < roster.count && n < most; ++i) {
+        const Person& p = roster.people[i];
+        if (p.life == 3 || !(p.health > 0.0f)) {
+            continue;
+        }
+        std::memcpy(out[n++], roster.at[i], sizeof(out[0]));
+    }
+    return n;
+}
+
 void OnMissButton() {
     if (!g_missOn.load(std::memory_order_relaxed)) {
         return;

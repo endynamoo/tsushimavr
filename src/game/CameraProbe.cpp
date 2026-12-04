@@ -41,6 +41,8 @@
 #include "render/GadgetMeshData.h"
 #include "render/PoseTrace.h"
 #include "game/GrassDetail.h"
+#include "debug/DebugTools.h"
+#include "game/ArrowAssist.h"
 #include "game/ArrowNock.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
@@ -112,6 +114,7 @@ SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
 SafetyHookMid g_arrowTurnHook;    // the arrow's launch turns it (vr_bow.txt)
 SafetyHookMid g_arrowLaunchHook;  // the arrow's launch velocity (vr_bow.txt)
+std::atomic<bool> g_arrowAssist{true};  // no_arrow_assist.txt turns it off
 SafetyHookMid g_ammoLaunchHook;   // any ammo's launch: thrown gadgets (torso_gadgets.txt)
 std::atomic<bool> g_gadgetProbe{false};  // gadget_probe.txt: logs only
 SafetyHookMid g_arrowCountHook;    // Jin's arrow counts are set (infinite_arrows.txt)
@@ -7792,13 +7795,25 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     }
     float game[4]{}, mine[3]{}, at[3]{}, point[3]{};
     int32_t target = 0, kind = -2;
+    ReadFloats(arrow + 0x640, at, 3);  // where it was launched from
+    // A little help toward the enemy nearest its line (ArrowAssist.h, no_arrow_assist.txt).
+    if (g_arrowAssist.load(std::memory_order_relaxed)) {
+        static float places[32][3];
+        const float* start = shot.moveStart ? shot.rest : at;
+        const int count = debugtools::EnemyPlaces(places, 32);
+        const arrowassist::Pick pick = arrowassist::Assist(start, shot.dir, places, count);
+        if (pick.index >= 0) {
+            Log("bow: arrow helped %.1f deg toward an enemy %.0f m away, %.1f deg off its line "
+                "(of %d near)",
+                pick.turnDeg, pick.cm / 100.0f, pick.offDeg, count);
+        }
+    }
     if (!ReadFloats(out, game, 4) || !vrbow::LaunchVelocity(game, shot.dir, mine)) {
         Log("bow: an arrow of Jin's was launched with a velocity that cannot be read or used");
         return;
     }
     const bool wrote = WriteFloat(out, mine[0]) && WriteFloat(out + 4, mine[1]) &&
                        WriteFloat(out + 8, mine[2]);
-    ReadFloats(arrow + 0x640, at, 3);  // where it was launched from
     ReadBytes(out + 0x10, &target, 4);
     ReadFloats(out + 0x20, point, 3);
     // The game steers an aimed arrow each frame to its target until its arrival (+0x10, the
@@ -10266,6 +10281,16 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES);
+        // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
+        {
+            const bool assist =
+                GetFileAttributesW((g_dir + L"no_arrow_assist.txt").c_str()) ==
+                INVALID_FILE_ATTRIBUTES;
+            if (assist != g_arrowAssist.exchange(assist, std::memory_order_relaxed)) {
+                Log("bow: arrow aim help %s", assist ? "ON (ArrowAssist.h)"
+                                                     : "off (no_arrow_assist.txt)");
+            }
+        }
         // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
         realhit::SetHeavySwings(GetFileAttributesW((g_dir + L"no_heavy_swing.txt").c_str()) ==
                                 INVALID_FILE_ATTRIBUTES);

@@ -41,4 +41,9 @@ void SwingRays(int rays, bool hit);
 // `why` must be a string literal (it is kept, not copied).
 void SwingRefused(const char* why, uintptr_t target);
 
+// The living enemies near Jin (the wave directors' members and his attack ring, as the census
+// finds them, whether or not its switches are on): their places (feet, the game's space), at
+// most `most`. For the arrow's aim help (ArrowAssist.h).
+int EnemyPlaces(float (*out)[3], int most);
+
 }  // namespace tsv::debugtools
