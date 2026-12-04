@@ -98,7 +98,7 @@ is 32k verts and extends to y=0.
 
 ## In-game static body renderer — verified
 
-`src/game/MeshRenderer.cpp` loads `jin_body.obj` beside the game exe and draws it
+(Removed 2026-12-03: the debug overlay's static `jin_body.obj` body and its `MeshRenderer` are gone; nothing reads that file.) `src/game/MeshRenderer.cpp` loads `jin_body.obj` beside the game exe and draws it
 in the XR image with its own root signature/PSO and flat-shaded triangles.
 
 Current evidence:
