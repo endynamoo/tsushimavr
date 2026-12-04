@@ -829,21 +829,40 @@ bool RaiseJoints(uintptr_t matrices, uint32_t first, uint32_t end) {
 }
 
 
+// The left elbow where the arm was last posed (model space), for the forearm's anchor
+// (torsogadgets::Body elbow). Bout 111: the game's joint 505, read before the arm is posed,
+// is its animation's elbow, 56 cm from the player's wrist: no forearm.
+std::mutex g_leftElbowMutex;
+float g_leftElbow[3] = {};
+uint64_t g_leftElbowTick = 0;
+
+void KeepLeftElbow(const float elbow[3]) {
+    std::lock_guard lock(g_leftElbowMutex);
+    std::memcpy(g_leftElbow, elbow, sizeof(g_leftElbow));
+    g_leftElbowTick = GetTickCount64();
+}
+
 bool PoseArmSafely(float* joints, uint32_t count, int side,
                    const nativearms::HandTarget& target,
                    const nativearms::ElbowGuide& guide, float wrist[3], float* lift) {
+    float elbow[3];
     __try {
         if (!nativearms::PoseArm(joints, count, side, target, guide, lift)) {
             return false;
         }
         const float* hand = joints + nativearms::kArms[side].hand * 16;
+        const float* fore = joints + nativearms::kArms[side].forearm * 16;
         for (int i = 0; i < 3; ++i) {
             wrist[i] = hand[12 + i];
+            elbow[i] = fore[12 + i];
         }
-        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+    if (side == 0) {
+        KeepLeftElbow(elbow);
+    }
+    return true;
 }
 
 // The game builds Jin's skeleton just BEFORE the camera update of the same frame
@@ -2902,15 +2921,18 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         float eye[3];  // the view, in his model space
         toModel(frame.eyeFromRoot, eye);
         // The bow's and the quivers' spots hang on the same anchors as the gadgets.
-        // The left elbow as posed (the last image's: the arms are posed after this), so the
-        // forearm's things lie along it.
-        float elbowJoint[16];
-        const bool elbowRead =
-            ReadFloats(joints + static_cast<uintptr_t>(nativearms::kArms[0].forearm) * 64,
-                       elbowJoint, 16) &&
-            std::isfinite(elbowJoint[12]) && std::isfinite(elbowJoint[13]) &&
-            std::isfinite(elbowJoint[14]);
-        const float* elbow = elbowRead ? elbowJoint + 12 : nullptr;
+        // The left elbow as the mod last posed it (PoseArmSafely; the last image's: the arms
+        // are posed after this), so the forearm's things lie along it.
+        float elbowAt[3];
+        bool elbowRead = false;
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            elbowRead = g_leftElbowTick != 0 && GetTickCount64() - g_leftElbowTick < 200;
+            std::memcpy(elbowAt, g_leftElbow, sizeof(elbowAt));
+        }
+        elbowRead = elbowRead && std::isfinite(elbowAt[0]) && std::isfinite(elbowAt[1]) &&
+                    std::isfinite(elbowAt[2]);
+        const float* elbow = elbowRead ? elbowAt : nullptr;
         const torsogadgets::Body body = BodyAnchors(chest, torso, leftHand, tracked[0], elbow);
         MeasureBowReach(world, wrists, frame.valid, body, eye, draw);  // vr_bow.txt, the grips
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
@@ -6428,6 +6450,68 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         return;
     }
     const tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked, elbow);
+    // Bout 110 (the owner: "record where I want to grab it"): where each RG press is, around
+    // the left forearm, to put the kunai there. Along it from the wrist to the elbow, how far
+    // off its line, and how far round it: from its top (his up) and from the back of the hand.
+    {
+        static bool rgWas = false;
+        static int spotLogs = 0;
+        const bool rg = xr::GripHeld(1);
+        if (rg && !rgWas && spotLogs < 60 && !(valid[1] && body.wristKnown && body.elbowKnown)) {
+            ++spotLogs;
+            Log("kunai spot: RG pressed, not measured: the right hand %s, the left wrist %s, "
+                "the left elbow %s",
+                valid[1] ? "known" : "NOT known", body.wristKnown ? "known" : "NOT known",
+                body.elbowKnown ? "known" : "NOT known");
+        } else if (rg && !rgWas && spotLogs < 60) {
+            float f[3], d[3], u[3] = {0.0f, 0.0f, 1.0f}, b[3];
+            float length = 0.0f;
+            for (int i = 0; i < 3; ++i) {
+                f[i] = body.wrist[i] - body.elbow[i];
+                d[i] = grips[1][i] - body.wrist[i];
+                b[i] = body.wristUp[i];
+            }
+            length = tg::Length(f);
+            if (length > 1.0f) {
+                for (float& v : f) {
+                    v /= length;
+                }
+                const auto dot = [](const float* x, const float* y) {
+                    return x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+                };
+                const float along = -dot(d, f);  // + toward the elbow
+                float r[3];
+                for (int i = 0; i < 3; ++i) {
+                    r[i] = d[i] + f[i] * along;
+                }
+                // Round the arm from a reference "up": 0 on top, +90 on his left side.
+                const auto round = [&](float* up) {
+                    const float k = dot(up, f);
+                    for (int i = 0; i < 3; ++i) {
+                        up[i] -= f[i] * k;
+                    }
+                    const float n = tg::Length(up);
+                    if (!(n > 1.0e-3f)) {
+                        return 0.0f;
+                    }
+                    for (int i = 0; i < 3; ++i) {
+                        up[i] /= n;
+                    }
+                    float left[3];
+                    tg::Cross(up, f, left);
+                    return std::atan2(dot(r, left), dot(r, up)) * 57.2957795f;
+                };
+                const float fromTop = round(u);
+                const float fromBack = round(b);
+                ++spotLogs;
+                Log("kunai spot: RG pressed %.1f cm from the wrist toward the elbow (the forearm "
+                    "%.1f cm), %.1f cm off its line, %.0f deg round from its top and %.0f from the "
+                    "back of the hand (+ toward his left)",
+                    along, length, tg::Length(r), fromTop, fromBack);
+            }
+        }
+        rgWas = rg;
+    }
     tg::Reaches reach;
     reach.known = true;
     tg::Unknown(&reach);

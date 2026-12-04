@@ -91,10 +91,12 @@ inline constexpr Place kPlaces[kItems] = {
     // Bout 107 (the owner): "perhaps put kunai on a forearm": on the left forearm, taken by
     // the right hand across the body, far from the hilt at his left hip. Bout 108: "anchored on
     // both ends and on the left side of the left forearm"; bout 109: "lay flat, anchored
-    // completely to the arms": flat on the back of the forearm (its outer, left side in a
-    // handshake grip), rolling with it, the handles' ends 1 cm behind the wrist and the points
-    // 23 (the elbow is 24 back).
-    {Item::Kunai, Anchor::Wrist, {-5.0f, 0.0f, 4.0f}, true, "on the left forearm"},
+    // completely to the arms". Bout 112, where the owner's right hand pressed to take it (six
+    // presses, "kunai spot" in the log): 8.5 cm up the forearm from the wrist, 46 to 67 deg
+    // round from the back of the hand toward his body. So flat on the forearm there (kKunaiRound
+    // round, 4.5 cm from its line), rolling with it, the pair from 1 cm behind the wrist to 21,
+    // its middle 9 cm up.
+    {Item::Kunai, Anchor::Wrist, {-3.0f, -3.9f, 2.25f}, true, "on the left forearm"},
     {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
@@ -217,6 +219,11 @@ inline float Distance(const float a[3], const float b[3]) {
     const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
     return Length(d);
 }
+
+// How far round the left forearm the kunai lies, from the back of the hand toward his left
+// (negative: toward his body), as its place in kPlaces (cos -0.5 up, sin -0.866 left).
+inline constexpr float kKunaiRoundCos = 0.5f;
+inline constexpr float kKunaiRoundSin = -0.8660254f;
 
 // An elbow this near the wrist, or this far, is not his forearm (its 24 cm, NativeArms.h).
 inline constexpr float kForearmLeast = 12.0f;
@@ -377,10 +384,11 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
         out->at[i] = place[i];
     }
     if (item == Item::Kunai) {
-        // Along the left forearm, points toward the elbow, flat on its back (the frame's up).
+        // Along the left forearm, points toward the elbow, flat on it kKunaiRound round: the
+        // pair's width (its X) along the forearm's surface there.
         for (int i = 0; i < 3; ++i) {
             z[i] = -f.forward[i];
-            x[i] = f.left[i];
+            x[i] = -kKunaiRoundSin * f.up[i] + kKunaiRoundCos * f.left[i];
         }
         if (!Unit(z)) {
             return false;
@@ -1347,6 +1355,13 @@ private:
                 out->item = nearItem;
                 out->distance = nearCm;
                 out->miss = miss;
+                // Bout 112 (the owner): a grip near a gadget that took nothing went to the game
+                // as RB, its quick-fire, and it threw the selected kunai: "a different capsule
+                // that makes me throw kunai ... we need the physical one, not that action
+                // collider". Meant for the gadget, it never reaches the game (the sword's and
+                // the bow's grips still do).
+                swallow_[side] = miss == Miss::Far || miss == Miss::Passing ||
+                                 miss == Miss::OtherHand || miss == Miss::Holding;
             }
         }
         if (pressed && held_[side] == Item::None && !taken_[side] && !busy) {
@@ -1440,13 +1455,15 @@ private:
             near_[side] = Item::None;
         }
 
+        swallow_[side] = swallow_[side] && grip;
         out->held = held_[side];
-        out->take = taken_[side];
+        out->take = taken_[side] || swallow_[side];
     }
 
     Motion motion_[2];
     bool was_[2] = {};
     bool taken_[2] = {};
+    bool swallow_[2] = {};  // a press near a gadget that took nothing: not the game's either
     Item held_[2] = {Item::None, Item::None};
     Item near_[2] = {Item::None, Item::None};
     bool atMouth_[2] = {};

@@ -619,7 +619,8 @@ void TestWhoComesFirst() {
     player.At(1, Item::Kunai, 16.0f);
     player.grip[1] = true;
     player.Step();
-    Check("first: out of reach", !player.last.hand[1].take);
+    Check("first: out of reach, kept from the game (bout 112)", player.last.hand[1].take &&
+                                                                   !player.machine.taken(1));
     player.grip[1] = false;
     player.Step();
 
@@ -979,7 +980,8 @@ void TestMissed() {
                              player.last.hand[1].miss == tg::Miss::Far &&
                              player.last.hand[1].item == Item::Sticky &&
                              Near(player.last.hand[1].distance, 20.0f, 0.01f));
-    Check("missed: the grip is the game's", !player.last.hand[1].take);
+    // Bout 112: near a gadget, a grip that took nothing is not the game's RB (its quick-fire).
+    Check("missed: the grip is not the game's", player.last.hand[1].take);
     player.grip[1] = false;
     player.Step();
     // In reach but at the quiver: the bow's place comes first.
@@ -1053,8 +1055,9 @@ void TestSwordFirst() {
     player.Step();
     player.grip[1] = true;
     player.Step();
-    Check("sword: passing takes nothing", !player.last.hand[1].take &&
-                                              player.last.hand[1].miss == tg::Miss::Passing);
+    Check("sword: passing takes nothing (nor reaches the game)",
+          player.last.hand[1].take && !player.machine.taken(1) &&
+              player.last.hand[1].miss == tg::Miss::Passing);
     player.grip[1] = false;
     player.settled[1] = true;
     player.Step();
@@ -1135,8 +1138,17 @@ void TestWorn() {
     tg::Frame wrist;
     Check("worn: wrist frame", tg::AnchorFrame(armed, tg::Anchor::Wrist, &wrist));
     Check("worn: kunai on the forearm", tg::PlacePoint(armed, tg::kPlaces[Index(Item::Kunai)], place));
-    Check("worn: the kunai behind the wrist, on the back of the forearm",
-          place[0] < 30.0f && Near(place[1], 10.0f, 0.5f) && place[2] > 113.0f);
+    Check("worn: the kunai behind the wrist, round the forearm toward his body",
+          place[0] < 30.0f && place[1] < 7.0f && place[2] > 111.5f);
+    // Its flat face's normal, out of the forearm where it lies.
+    const auto outward = [](const tg::Frame& fr, float n[3]) {
+        for (int i = 0; i < 3; ++i) {
+            n[i] = tg::kKunaiRoundCos * fr.up[i] + tg::kKunaiRoundSin * fr.left[i];
+        }
+    };
+    const auto along = [](const float a[3], const float b[3]) {
+        return std::fabs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+    };
     {
         // Bout 109: "anchored completely to the arms": the hand turned thumb up (its back to
         // his left), the kunai turns with it, onto the arm's left side, still flat on it.
@@ -1148,12 +1160,14 @@ void TestWorn() {
         tg::Frame turned;
         float side[3];
         tg::Pose flat;
+        float n[3];
+        const bool framed = tg::AnchorFrame(rolled, tg::Anchor::Wrist, &turned);
+        outward(turned, n);
         Check("worn: rolled with the hand",
-              tg::AnchorFrame(rolled, tg::Anchor::Wrist, &turned) && turned.up[1] > 0.99f &&
+              framed && turned.up[1] > 0.99f &&
                   tg::PlacePoint(rolled, tg::kPlaces[Index(Item::Kunai)], side) &&
-                  side[1] > 13.0f && Near(side[2], 110.0f, 0.5f) &&
-                  tg::WornPose(Item::Kunai, turned, side, &flat) &&
-                  std::fabs(flat.y[1]) > 0.99f);
+                  side[1] > 12.0f && side[2] > 113.0f &&
+                  tg::WornPose(Item::Kunai, turned, side, &flat) && along(flat.y, n) > 0.99f);
     }
     {
         // Bout 108: "anchored on both ends": with the elbow known the forearm's own line is its
@@ -1173,8 +1187,11 @@ void TestWorn() {
         tg::Pose worn;
         Check("worn: the kunai along the forearm, both ends on it",
               tg::WornPose(Item::Kunai, line, onArm, &worn) && worn.z[0] < -0.85f &&
-                  std::fabs(worn.y[0] * line.up[0] + worn.y[1] * line.up[1] +
-                            worn.y[2] * line.up[2]) > 0.99f);
+                  [&] {
+                      float n[3];
+                      outward(line, n);
+                      return along(worn.y, n) > 0.99f;
+                  }());
         bent.elbow[0] = 29.0f;  // 1 cm from the wrist: not a forearm, the fingers again
         bent.elbow[2] = 110.0f;
         Check("worn: no forearm, the fingers",
