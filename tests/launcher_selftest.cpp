@@ -377,7 +377,7 @@ void TestGraphics() {
     Check("graphics: borderless", ValueOf(vr, L"Fullscreen") == 1 && ValueOf(vr, L"ExclusiveFullscreen") == 0);
     Check("graphics: 2560 x 1440", ValueOf(vr, L"FullscreenWidth") == 2560 &&
                                        ValueOf(vr, L"FullscreenHeight") == 1440);
-    Check("graphics: FSR native AA, no upscaling", ValueOf(vr, L"AA") == 5 && ValueOf(vr, L"UpscaleMethod") == 0);
+    Check("graphics: SMAA (not temporal), no upscaling", ValueOf(vr, L"AA") == 1 && ValueOf(vr, L"UpscaleMethod") == 0);
     Check("graphics: Very High", ValueOf(vr, L"ShadowQuality") == 3 && ValueOf(vr, L"HairQuality") == 4 &&
                                      ValueOf(vr, L"ScreenSpaceReflections") == 3 &&
                                      ValueOf(vr, L"AmbientOcclusionQuality") == 2);
@@ -485,11 +485,11 @@ void TestPresets() {
           Same(PresetProfile(Preset::Recommended), VrProfile()) && PresetText(Preset::Recommended).tested);
     Check("preset: the others are not tested yet",
           !PresetText(Preset::Performance).tested && !PresetText(Preset::Quality).tested);
-    Check("preset: performance is lighter and upscaled",
+    Check("preset: performance is lighter, 1080p, nothing temporal",
           PresetProfile(Preset::Performance).quality == Quality::Lighter &&
-              PresetProfile(Preset::Performance).upscaler == 2);
-    Check("preset: quality is 4K, upscaled",
-          PresetProfile(Preset::Quality).width == 3840 && PresetProfile(Preset::Quality).upscaler == 2);
+              PresetProfile(Preset::Performance).upscaler == 0 && PresetProfile(Preset::Performance).width == 1920);
+    Check("preset: quality is 4K, nothing temporal",
+          PresetProfile(Preset::Quality).width == 3840 && PresetProfile(Preset::Quality).upscaler == 0);
     for (Preset p : {Preset::Recommended, Preset::Performance, Preset::Quality}) {
         Check("match: each VR card finds itself", MatchPreset(PresetProfile(p), false) == p);
         Check("match: flat is flat whatever the VR graphics", MatchPreset(PresetProfile(p), true) == Preset::Flat);

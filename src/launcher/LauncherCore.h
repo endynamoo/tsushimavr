@@ -727,7 +727,9 @@ struct Profile {
     uint32_t width = 2560, height = 1440;
     uint32_t upscaler = 0;  // UpscaleMethod: 0 off, 1 DLSS, 2 FSR, 3 XeSS
     uint32_t upscale = 3;   // UpscaleQuality, in the order of the game's list (see below)
-    uint32_t aa = 5;        // AA: 0 off, 1 SMAA, 2 SMAA T2x, 3 TAA, 4 DLAA, 5 FSR, 6 XeAA
+    // SMAA, not temporal (the owner, 2026-12-04): the eyes alternate frames (AER), and temporal
+    // AA or upscaling blends one eye into the other. Until native stereo, FSR 4 or DLSS.
+    uint32_t aa = 1;        // AA: 0 off, 1 SMAA, 2 SMAA T2x, 3 TAA, 4 DLAA, 5 FSR, 6 XeAA
     Quality quality = Quality::VeryHigh;
     bool vsync = false;
     bool frameGen = false;
@@ -1010,9 +1012,9 @@ inline PresetInfo PresetText(Preset p) {
         case Preset::Recommended:
             return {L"Recommended", L"Very High, 1440p", true};
         case Preset::Performance:
-            return {L"Performance", L"Lighter, FSR", false};
+            return {L"Performance", L"Lighter, 1080p", false};
         case Preset::Quality:
-            return {L"Quality", L"4K, FSR", false};
+            return {L"Quality", L"4K", false};
         case Preset::Custom:
             return {L"Custom", L"Your choices", false};
         case Preset::Flat:
@@ -1025,15 +1027,15 @@ inline PresetInfo PresetText(Preset p) {
 // The VR graphics of a preset. Custom and Flat have none of their own: the recommended.
 inline Profile PresetProfile(Preset preset) {
     Profile p = VrProfile();
+    // Nothing temporal in VR for now (no upscaler: they all blend frames, and the eyes
+    // alternate); Performance renders fewer pixels instead, Quality more.
     if (preset == Preset::Performance) {
-        p.upscaler = 2;  // FSR, which every graphics card has
-        p.upscale = 2;   // Balanced
+        p.width = 1920;
+        p.height = 1080;
         p.quality = Quality::Lighter;
     } else if (preset == Preset::Quality) {
         p.width = 3840;
         p.height = 2160;
-        p.upscaler = 2;
-        p.upscale = 3;  // Quality
     }
     return p;
 }
