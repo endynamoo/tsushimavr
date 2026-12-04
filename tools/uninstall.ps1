@@ -100,7 +100,7 @@ $names = @(
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
-    'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt',
+    'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt',
     'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',

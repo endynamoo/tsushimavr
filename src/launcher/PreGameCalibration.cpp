@@ -748,7 +748,11 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
         c.log = nullptr;
     }
     const std::wstring runtime = runtimeJson.empty() ? ActiveRuntime() : runtimeJson;
-    g_oneApp = prompt::OneAppRuntime(runtime, Exists(gameDir + L"handover_early.txt"));
+    // handover_late.txt: hold the black until the game's first image on any runtime, Virtual
+    // Desktop included (to try whether it lets both run at once: 2026-12-04, the owner saw
+    // its own screen for 1.3 s between the launcher's black and the game's).
+    g_oneApp = !Exists(gameDir + L"handover_late.txt") &&
+               prompt::OneAppRuntime(runtime, Exists(gameDir + L"handover_early.txt"));
     Line(c, "pregame: calibration before the game (runtime %ls%ls)",
          runtime.empty() ? L"unknown" : runtime.c_str(),
          g_oneApp ? L"; it lets go when the game begins its session" : L"");
