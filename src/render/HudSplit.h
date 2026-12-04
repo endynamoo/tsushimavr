@@ -26,6 +26,9 @@ namespace tsv::hudsplit {
 // Before the game's device is made (Probe.cpp, with drawtrace::Init).
 void Init(const std::wstring& dir);
 bool Enabled();
+// On and not turned off by a fault: the HUD then shows only the pair, or nothing
+// (HudSplitRules.h Choose); otherwise the key.
+bool Working();
 
 // The device's view creation, and each command list vtable (from Probe.cpp's own hooks).
 void HookDevice(ID3D12Device* device);
@@ -38,6 +41,9 @@ void NoteBackbuffer(ID3D12Resource* backbuffer);
 struct Pair {
     ID3D12Resource* before = nullptr;
     ID3D12Resource* after = nullptr;
+    uint64_t beforeFrame = 0;  // probe::FrameIndex() when each copy was recorded (the log)
+    uint64_t afterFrame = 0;
+    uint64_t number = 0;  // the ring entry both came from
     explicit operator bool() const { return before && after; }
 };
 
@@ -47,7 +53,8 @@ struct Pair {
 // be the backbuffer's; their size is the backbuffer's.
 Pair Find(ID3D12Resource* backbuffer, uint64_t presentFrame);
 
-// Once a second at most, from the present thread: what the hooks saw, for the log.
-void LogSecond(bool found);
+// Each image, from the present thread: what the hooks saw, once a second in the log, with the
+// pairing of that image's copies.
+void LogSecond(const Pair& pair, uint64_t presentFrame);
 
 }  // namespace tsv::hudsplit

@@ -181,6 +181,28 @@ void TestNothingAssumed() {
     Check("nothing yet: no wait to take at Close", !Take(table, kPending, 0x10, 0, &out));
 }
 
+// Bout 131: while the game drew no HUD (its UI pass bound, no draw, so no copy) the HUD fell
+// back to the brightness key and showed the bright world (the sky) in its quads. With the
+// split on, no pair now means nothing; the key only with the split off.
+void TestNoWorld() {
+    Check("source: the pair when there is one", Choose(true, true) == HudSource::Split);
+    Check("source: nothing without a pair (never the world)",
+          Choose(true, false) == HudSource::Nothing);
+    Check("source: the key only with the split off", Choose(false, false) == HudSource::Key);
+    Check("source: the key with the split off, whatever is left", Choose(false, true) ==
+                                                                      HudSource::Key);
+    // Bout 131's log: one bind of the UI target a frame and no draw, so no copy: no pair.
+    Entry ring[kRing];
+    Check("no UI drawn: no pair, so nothing", Choose(true, Pick(ring, kRing, 5) >= 0) ==
+                                                  HudSource::Nothing);
+    // The pairing: both copies of one entry; the after copy's frame is kept for the log.
+    ring[0] = Entry{9, 0xA0, 1, false};
+    Check("pairing: finish keeps the after copy's frame",
+          Finish(ring, kRing, 0, 1, 9) && ring[0].afterFrame == 9 && ring[0].frame == 9);
+    Check("pairing: then the pair is given", Choose(true, Pick(ring, kRing, 10) >= 0) ==
+                                                 HudSource::Split);
+}
+
 }  // namespace
 
 int main() {
@@ -190,6 +212,7 @@ int main() {
     TestPick();
     TestPending();
     TestNothingAssumed();
+    TestNoWorld();
     std::printf("hud_split_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

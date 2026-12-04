@@ -60,6 +60,7 @@ struct Entry {
     uintptr_t target = 0;
     uint64_t number = 0;  // 0: never written
     bool done = false;    // the copy from after the UI pass is recorded too
+    uint64_t afterFrame = 0;  // probe::FrameIndex() when the "after" copy was recorded
 };
 
 // The pair for the image presented as presentFrame (probe::FrameIndex() at that present,
@@ -92,10 +93,23 @@ inline bool AlreadyCopied(const Entry* ring, int count, uintptr_t target, uint64
 
 // The "after" copy finishes ring[at] only if that entry is still the one its "before" copy
 // wrote (number): a ring slot reused in between is left alone.
-inline bool Finish(Entry* ring, int count, int at, uint64_t number) {
+inline bool Finish(Entry* ring, int count, int at, uint64_t number, uint64_t afterFrame = 0) {
     if (at < 0 || at >= count || !number || ring[at].number != number) return false;
     ring[at].done = true;
+    ring[at].afterFrame = afterFrame;
     return true;
+}
+
+// What the HUD's quads show for one image (bout 131: "We don't need any camera in the HUD").
+// With the split on, only ever what the UI pass drew: the pair of that frame, or nothing at
+// all when there is no pair (the UI pass drew nothing because the game hides its HUD, or a copy
+// was missed). The brightness key, which keeps every bright pixel of the world (the sky), only
+// when the split is off (no_hud_split.txt, or turned off by a fault).
+enum class HudSource { Key, Split, Nothing };
+
+inline HudSource Choose(bool splitOn, bool havePair) {
+    if (!splitOn) return HudSource::Key;
+    return havePair ? HudSource::Split : HudSource::Nothing;
 }
 
 // Whether a copy may be recorded at all: a list and a target, and the split not turned off by

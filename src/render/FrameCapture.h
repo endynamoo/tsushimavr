@@ -44,6 +44,9 @@ struct Frame {
     // kSlots + slot in the heap passed to Acquire, and from just after it at 2 * kSlots + slot,
     // for the HUD's quads. False when there was no such pair: the HUD then uses the key.
     bool beforeUi = false;
+    // The split is working but this image has no pair (the game drew no HUD, or a copy was
+    // missed): the HUD's quads show nothing at all, never the world through the key.
+    bool hudNothing = false;
     RenderedView view;
 };
 
