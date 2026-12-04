@@ -140,11 +140,22 @@ foreach ($name in 'proxy_body.bin', 'proxy_body.json', 'gadget_models.bin') {
 if ((Test-Path -LiteralPath $assets) -and -not (Get-ChildItem -LiteralPath $assets -Force)) {
     Remove-Item -LiteralPath $assets -Force
 }
-# The release's licences and manifest.
+# The release's licences and manifest, what the launcher's installer wrote (installed.txt),
+# its staging folder ('update') and the dated backups of earlier versions (backup-*).
 $docs = Join-Path $GameDir 'TsushimaVR'
-foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.txt') {
+foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.txt', 'installed.txt') {
     $path = Join-Path $docs $name
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
+}
+if (Test-Path -LiteralPath $docs) {
+    foreach ($folder in @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'backup-*') + @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'update')) {
+        Remove-Item -LiteralPath $folder.FullName -Recurse -Force; $removed++
+    }
+}
+# The launcher's own log and downloads (the installer's), outside the game folder.
+$launcherData = Join-Path $env:LOCALAPPDATA 'TsushimaVR'
+if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $launcherData)) {
+    Remove-Item -LiteralPath $launcherData -Recurse -Force; $removed++
 }
 if ((Test-Path -LiteralPath $docs) -and -not (Get-ChildItem -LiteralPath $docs -Force)) {
     Remove-Item -LiteralPath $docs -Force

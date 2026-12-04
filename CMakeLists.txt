@@ -1022,6 +1022,19 @@ set_target_properties(debug_tools_selftest PROPERTIES
 # removes it. Run:
 #   build\bin\launcher_selftest.exe
 add_executable(launcher_selftest tests/launcher_selftest.cpp)
+# Offline checks for the launcher's installer and update check (Installer.h, Archive.h,
+# Json.h): hashes, DEFLATE, zips, GitHub's release list, versions, and installs into a fake
+# game folder with fake network and files. With a release zip it also installs that. Run:
+#   build\bin\installer_selftest.exe [path\to\TsushimaVR-*.zip]
+add_executable(installer_selftest tests/installer_selftest.cpp)
+target_include_directories(installer_selftest PRIVATE src)
+target_compile_definitions(installer_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_options(installer_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(installer_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
 target_include_directories(launcher_selftest PRIVATE src)
 target_compile_definitions(launcher_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_options(launcher_selftest PRIVATE /permissive- /utf-8 /W3)
