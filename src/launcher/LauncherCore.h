@@ -182,6 +182,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_bend.txt",
         L"eye_tag.txt",
         L"launcher_dev.txt",
+        L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
         L"react_solo.txt", L"recenter.txt", L"rein_mount.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"training_mode.txt",
         L"unsupported_build.txt", L"view_patch.txt",
@@ -281,7 +282,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Picture, L"hud.txt", Kind::On, L"The HUD's edges on a panel in front of you (follows the head)", 0, {}, {}, {}, Rule::None, false, false},
+        // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
+        // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
+        {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},

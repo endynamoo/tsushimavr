@@ -4,6 +4,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 #include "xr/HudLayout.h"
 
@@ -157,6 +160,116 @@ void TestBand() {
     Near("band: half in the feather", mid, 0.5f);
 }
 
+void TestLayoutParse() {
+    Check("layout: the parts by default", Parse("").layout == 1);
+    Check("layout: 0 is the band", Parse("layout = 0").layout == 0);
+    Check("layout: anything else is the parts", Parse("layout = 7").layout == 1);
+    Near("spread: default", Parse("").spread, 1.0f);
+    Near("spread: read", Parse("spread=1.5").spread, 1.5f);
+    Near("spread: clamped", Parse("spread=9").spread, 2.0f);
+}
+
+void TestParts() {
+    const Part* parts = Parts();
+    // Inside the image, and none in its middle (where the world is seen).
+    for (int i = 0; i < kParts; ++i) {
+        const Part& p = parts[i];
+        Check("parts: inside the image",
+              p.u0 >= 0.0f && p.v0 >= 0.0f && p.u1 <= 1.0f && p.v1 <= 1.0f && p.u0 < p.u1 &&
+                  p.v0 < p.v1);
+        Check("parts: not over the middle of the image",
+              !(p.u0 < 0.5f && p.u1 > 0.5f && p.v0 < 0.5f && p.v1 > 0.5f));
+        Check("parts: below ones are lower than the band's place",
+              p.v1 < 0.5f ? p.pitch > 0.0f : p.pitch < 0.0f);
+        Check("parts: left ones on the left", p.u1 <= 0.5f ? p.yaw > 0.0f : p.yaw <= 0.0f);
+    }
+    // No two overlap in the image (each pixel belongs to one quad).
+    for (int i = 0; i < kParts; ++i) {
+        for (int j = i + 1; j < kParts; ++j) {
+            const Part& a = parts[i];
+            const Part& b = parts[j];
+            const bool overlap = a.u0 < b.u1 && b.u0 < a.u1 && a.v0 < b.v1 && b.v0 < a.v1;
+            Check("parts: no two overlap", !overlap);
+        }
+    }
+
+    Settings s = Valid(Settings{});
+    s.tilt = 0.0f;
+    Anchor a;
+    a.placed = true;
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    const Quad band = Place(s, a, head, 1.0f, 0.5625f);
+    for (int i = 0; i < kParts; ++i) {
+        const Part& p = parts[i];
+        const Quad q = PlacePart(s, a, head, 1.0f, 0.5625f, p);
+        // At the HUD's distance, facing the eyes.
+        const float d = std::sqrt((q.position[0] - head[0]) * (q.position[0] - head[0]) +
+                                  (q.position[1] - head[1]) * (q.position[1] - head[1]) +
+                                  (q.position[2] - head[2]) * (q.position[2] - head[2]));
+        Near("parts: at the HUD's distance", d, s.distance);
+        float yaw = 0, pitch = 0;
+        YawPitch(q.orientation, &yaw, &pitch);
+        Near("parts: facing the eyes (yaw)", yaw, p.yaw * kDeg);
+        Near("parts: facing the eyes (pitch)", pitch, p.pitch * kDeg);
+        // As big as in the band's quad, to within its curve: the same text size.
+        Near("parts: about as wide as in the band", q.width / band.width, p.u1 - p.u0, 0.02f);
+        Near("parts: the image's shape kept", q.height / q.width,
+             (p.v1 - p.v0) / (p.u1 - p.u0) * 0.5625f, 1.0e-3f);
+    }
+    // The spread moves them out, not bigger.
+    Settings wide = s;
+    wide.spread = 1.5f;
+    const Quad q1 = PlacePart(s, a, head, 1.0f, 0.5625f, parts[0]);
+    const Quad q2 = PlacePart(wide, a, head, 1.0f, 0.5625f, parts[0]);
+    Near("spread: the same size", q2.width, q1.width);
+    float y1 = 0, y2 = 0, p1 = 0, p2 = 0;
+    YawPitch(q1.orientation, &y1, &p1);
+    YawPitch(q2.orientation, &y2, &p2);
+    Near("spread: further out", y2 / y1, 1.5f, 1.0e-3f);
+    // They follow the anchor (the lazy follow is the band's).
+    Anchor turned = a;
+    turned.yaw = 1.0f;
+    const Quad q3 = PlacePart(s, turned, head, 1.0f, 0.5625f, parts[0]);
+    float y3 = 0, p3 = 0;
+    YawPitch(q3.orientation, &y3, &p3);
+    Near("parts: turn with the anchor", y3, 1.0f + parts[0].yaw * kDeg);
+
+    // The soft rim: 1 inside, 0 at and past the edge.
+    const Part& p = parts[0];
+    Near("part alpha: inside", PartAlpha(0.15f, 0.85f, p, kPartFeather), 1.0f);
+    Near("part alpha: at the edge", PartAlpha(p.u1, 0.85f, p, kPartFeather), 0.0f);
+    Near("part alpha: outside", PartAlpha(0.5f, 0.5f, p, kPartFeather), 0.0f);
+    Near("part alpha: half in the rim",
+         PartAlpha(p.u1 - 0.5f * kPartFeather, 0.85f, p, kPartFeather), 0.5f);
+}
+
+// shaders/hud.hlsl has the same rectangles as Parts(): a change to one alone would show the
+// game's world, or cut the HUD, at a part's edge.
+void TestShaderRects() {
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    Check("shader: hud.hlsl is there", !text.empty());
+    const Part* parts = Parts();
+    for (int i = 0; i < kParts; ++i) {
+        char rect[96];
+        std::snprintf(rect, sizeof(rect), "float4(%.2f, %.2f, %.2f, %.2f)", parts[i].u0,
+                      parts[i].v0, parts[i].u1, parts[i].v1);
+        char label[160];
+        std::snprintf(label, sizeof(label), "shader: has the %s part %s", parts[i].name, rect);
+        Check(label, text.find(rect) != std::string::npos);
+    }
+    char feather[32];
+    std::snprintf(feather, sizeof(feather), "smoothstep(0.0, %.3f,", kPartFeather);
+    Check("shader: the same rim", text.find(feather) != std::string::npos);
+    // The NVIDIA rule (render/ShaderSet.h): straight code.
+    Check("shader: no loops", text.find("for (") == std::string::npos &&
+                                  text.find("while") == std::string::npos);
+    Check("shader: no branches", text.find("if (") == std::string::npos &&
+                                     text.find(" ? ") == std::string::npos);
+    Check("shader: no discard", text.find("discard;") == std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -165,6 +278,9 @@ int main() {
     TestPlace();
     TestAnchor();
     TestBand();
+    TestLayoutParse();
+    TestParts();
+    TestShaderRects();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

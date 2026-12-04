@@ -214,7 +214,8 @@ turn that off.
 | Stereo in matched pairs | `stereo_on.txt` turns it on | off | on or off |
 | Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
-| The HUD's edges on a panel in front of you | `hud.txt` turns it on | off | on or off; numbers in the file (`docs/STATUS.md`) |
+| Menus, map and cutscenes on a big floating screen; the HUD floats in front of you (`docs/FLOATING-UI.md`) | `no_floating_ui.txt` turns it off | on | on or off; the screen's numbers in `floating_screen.txt` |
+| The HUD in front of you even with the floating UI off (advanced) | `hud.txt` turns it on | off | on or off; its numbers in the file, with or without the floating UI (`docs/STATUS.md`) |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
 
 The launcher's Graphics page changes the game's own graphics settings, as

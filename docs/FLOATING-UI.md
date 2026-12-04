@@ -1,0 +1,189 @@
+# The floating UI
+
+The owner, 2026-12-03: "we need that floating UI the CP2077 VR mod has". In the Cyberpunk
+2077 PC VR mods, the menus, the map, the inventory, the dialogue choices and the loading
+screens are shown on a big screen that floats in front of the player, fixed in the room and
+placed in front of the head when it opens; and in play the HUD floats at a comfortable
+depth, not glued to the eyes. It is readable and it does not make the player sick.
+
+This is that, for Ghost of Tsushima. It is **on by default** (the owner's rule: every
+gameplay feature ships on); `no_floating_ui.txt` in the game folder turns it off and gives
+back the old screen. The launcher has it on its Picture page.
+
+Code: `src/xr/FloatingUi.h` (the screen's placement, the switch's reasons, header only),
+`src/xr/HudLayout.h` (the HUD's parts, header only), `src/xr/HeadTracking.cpp` (`ScreenLayer`,
+`UpdateFloatingUi`, the frame's layers), `src/xr/HudLayer.cpp` and `shaders/hud.hlsl` (the
+HUD's image and quads), `src/game/CameraProbe.cpp` (`RenderedViewFor`, the reason each
+image carries). Tests: `build\bin\floating_ui_selftest.exe`, `build\bin\hud_layout_selftest.exe`,
+`build\bin\highlight_selftest.exe` (the HUD shader makes a pipeline as DXIL and as DXBC).
+
+## Why it is comfortable
+
+Everything the floating UI shows is an OpenXR composition layer of its own (a cylinder or a
+quad), not pixels drawn into the eye images. The runtime draws a layer at its place in the
+room for each eye at the display's own rate and pose, so the screen stays perfectly still in
+the room while the head moves, even when the game runs slower than the headset. A flat image
+that moves with the head (what a menu used to be in many VR mods) is what makes players sick;
+a still screen in a dark room is like a cinema.
+
+## What each state looks like
+
+| State | What the player sees |
+|---|---|
+| Play (the mod poses the camera from the head) | The game in VR. The HUD's five parts float 1.4 m away around the view (below), following the head lazily. |
+| Pause menu, map, inventory, loading screen (the game does not pose its gameplay camera) | Black all around, and the game's whole image on a curved screen 2.4 m wide, 2.2 m away (about 62 degrees), its middle 4 degrees below the eyes. |
+| Cutscene, dialogue, a scripted shot (the game's own camera) | The same screen, with the cutscene on it. |
+| The headset's own menu, or the headset off (no focus) | The same screen. |
+
+### The screen (menus, map, loading, cutscenes, dialogue)
+
+- **Where:** in front of the head when it opens, facing the way the head faced (yaw only: it
+  stands upright whatever the head's pitch or roll), 2.2 m away, its middle 4 degrees below
+  the eyes, where the eyes rest when reading.
+- **Fixed in the room:** while it is open it does not move with the head. Looking at a corner
+  of the image is turning the head, as at a real screen.
+- **Not lost:** turned more than 60 degrees away from it for 2 s, or walked more than 0.75 m
+  away, it glides back in front, slowly (0.45 s).
+- **No jumps:** closed for less than 1 s and opened again (the game flickers between play and
+  a menu while one opens or closes), it opens where it was. Closed for longer, it is placed
+  in front of the head again.
+- **Curved:** a part of a cylinder whose axis goes through the eyes, so every column of the
+  image is at the same distance and square to the eyes (a curved cinema screen); the corners
+  are as sharp as the middle. A runtime without `XR_KHR_composition_layer_cylinder` gets a
+  flat screen of the same size, tilted to face the eyes; near the middle the two agree to
+  0.3 % (the self-test checks it).
+- **Sharp:** its image is the eye image's (about 2000 pixels wide on current headsets): over
+  62 degrees, about 33 pixels a degree, more than the headsets show.
+- **Surround:** black. Nothing else is drawn while it is open.
+- **Its shape:** the game window's (from the copied image's size), 16:9 for 2560 x 1440.
+
+All of these are numbers in `floating_screen.txt` (`name = number` lines, read again when
+saved; `docs/STATUS.md` lists them): `distance`, `width`, `curve`, `drop`, `follow_angle`,
+`follow_after` (0: only placed when it opens), `follow_move`, `reopen_gap`, `smooth`.
+
+### The HUD in play
+
+The game draws its HUD into its image, at the edges, where a headset shows it at the rim of
+the lenses. There is no HUD-only image to take (`src/xr/HudLayout.h` says why). So the mod
+draws the image's edges into an image of its own (`shaders/hud.hlsl`) and shows parts of it
+on quads in front of the player:
+
+| Part | From the image | Where it floats (from the HUD's anchor) |
+|---|---|---|
+| Bottom left: health, resolve, the tools | left 32 %, bottom 30 % | 17 degrees left, 15 below |
+| Bottom right: prompts, arrows, the tool's count | right 32 %, bottom 30 % | 17 degrees right, 15 below |
+| Top left: the objective, notices | left 32 %, top 25 % | 17 degrees left, 11 above |
+| Top right: pick-ups, the wind's prompts | right 32 %, top 25 % | 17 degrees right, 11 above |
+| Subtitles | the middle 36 %, bottom 20 % | 17 degrees below |
+
+- 1.4 m away (a comfortable depth: not at the eyes, not lost in the world), 6 degrees below
+  the head's pitch; each part as big as in the whole image shown 46 degrees wide, and facing
+  the eyes, so its text is square to them.
+- The middle of the view has nothing in it.
+- Each part has a soft rim (1.2 % of the image), so it reads as a card, not a cut-out.
+- The anchor follows the head lazily, as before: it stays while the head looks around a
+  little, glides back when the head turns more than 30 degrees, or after 3 s looking
+  elsewhere.
+- `hud.txt` holds its numbers (`docs/STATUS.md`): `layout = 0` gives back the band (one quad
+  with the edges and a clear middle); `spread` moves the parts further from or nearer to the
+  middle. With the floating UI on, the HUD is shown whether or not `hud.txt` is there; with it
+  off, only with `hud.txt`, as before.
+- A runtime that takes fewer than 6 layers a frame gets the band (the log says how many it
+  takes).
+
+## When it switches, and the log
+
+Each game image carries the reason it is not shown from the head (`floatui::Why`,
+`capture::RenderedView::why`), set where the camera is posed:
+
+| Reason in the log | When |
+|---|---|
+| `play` | The mod posed the gameplay camera from the head. |
+| `menu, map or loading (no gameplay camera)` | No camera record at all for the image. |
+| `menu, map or loading (camera not posed for a while)` | The newest camera record is more than 30 images older than the image: the game stopped posing its camera. New with the floating UI: before, such an image was shown from the last pose the mod set, as if the head were still there. |
+| `cutscene or dialogue (the game's own camera)` | The game's main camera was set from a place that is not the gameplay camera's (`CameraKind::Scripted`). |
+| `cutscene_hold.txt` | That file is there. |
+| `the headset has no focus` | The OpenXR session lost focus. |
+| `camera or head not readable` | The gameplay camera was there but its numbers or the head could not be read. |
+
+Log lines (all start with `floating ui:`):
+
+- `floating ui: ON (no_floating_ui.txt turns it off)` and the screen's numbers, at start and
+  when `floating_screen.txt` is saved.
+- `floating ui: play -> cutscene or dialogue (the game's own camera) (after 12.3 s)`: each
+  switch, with the time in the state before it.
+- `floating ui: flickering between play and the screen (5 switches in a second; ...)`: once,
+  instead of a line a switch, while it flickers.
+- `floating ui: screen placed in front of the head (...)`, `... opened where it was ...`,
+  `... closed ...`, `... gliding back in front ...`: the screen's moves, with its yaw and
+  place.
+- `xr: cylinder layers available (the floating UI's screen is curved)` or `not offered`,
+  and `xr: the runtime takes up to N layers a frame`, at start.
+- `hud: settings ... layout=parts spread=1.00` when the HUD's numbers are read.
+
+## What was checked offline
+
+- The screen's placement (opening, keeping its place through a flicker, placing again after
+  `reopen_gap`, gliding back after a turn or a walk, never for a look at a corner, the short
+  way across the back), the flat and the curved forms (where they are, that they face the
+  eyes, the curved mapping's middle, ends and top, and that the two agree near the middle),
+  the settings file, the stale-camera rule and the log's flicker count:
+  `floating_ui_selftest` (104 checks).
+- The HUD's parts (inside the image, none over its middle, no two overlapping, each at the
+  HUD's distance facing the eyes, the same size as in the band, the image's shape kept, the
+  spread, following the anchor), the soft rim, and that `shaders/hud.hlsl` has the same
+  rectangles and is straight code (no loops, branches or discard): `hud_layout_selftest`
+  (144 checks).
+- The HUD shader makes a pipeline as DXIL and as DXBC on the software device:
+  `highlight_selftest`.
+- The launcher's table, and that the uninstall script removes `no_floating_ui.txt` and
+  `floating_screen.txt`: `launcher_selftest`.
+
+## What needs a headset test
+
+Nothing of this has been seen in a headset yet. In particular:
+
+1. Whether the pause menu, the map and the inventory really stop the gameplay camera (if
+   the game keeps posing it under a menu, the menu stays in the VR view with the HUD's parts,
+   as before; the log then says `play` while the menu is open).
+2. That the runtime draws the cylinder the right way round and at the right height (the
+   spec puts the image's middle on the pose's -Z; checked only against the spec).
+3. Whether 30 images is the right threshold for "the camera stopped" (no false screens in
+   play, and the screen soon enough when a menu opens).
+4. That the HUD's parts are where Ghost of Tsushima draws its HUD at the owner's resolution
+   and HUD scale, and readable at 1.4 m.
+5. Comfort: the screen's size, distance and drop, and the glide.
+
+### Test steps for the owner
+
+Before: deploy the build, start the recording (`record every test`), start the game with
+the headset on. Leave `no_floating_ui.txt` and `hud.txt` out of the game folder.
+
+1. **Main menu.** Before loading a save: a big curved screen in front, black around it.
+   Turn the head left and right a little: the screen stays still in the room. Look at each
+   corner: readable without leaning.
+2. **Turn away.** Turn your body about 90 degrees and wait 2 s: the screen glides back in
+   front, slowly. Turn back: after 2 s it comes back again.
+3. **Load a save.** The loading screen is on the screen; when play starts, the game is in VR.
+4. **The HUD in play.** Health and resolve are at the bottom left, below the view, readable;
+   the tools and prompts at the bottom right; the objective at the top left; the middle is
+   clear. Look around a little: the HUD stays; turn far: it glides back in front.
+5. **Subtitles.** Talk to someone or wait for a line: the subtitles are below the middle.
+6. **Pause.** Press the pause button: the menu is on the screen, in front of where you
+   looked. Unpause and pause again quickly (under a second): the screen opens where it was.
+   Wait 2 s, look somewhere else, pause again: it opens in front of the head.
+7. **Map.** Open the map: on the screen. Move the cursor to the map's corners: readable.
+8. **Inventory / gear.** Open it: on the screen.
+9. **A cutscene or dialogue.** Start one (a story mission's first talk): on the screen; back
+   in VR after it.
+10. **Off.** Put `no_floating_ui.txt` in the game folder (or untick it in the launcher) and
+    pause: the old small screen fixed where the headset was centred; no HUD in play. Remove
+    it again.
+
+Then the test form: for each step, seen as described (yes / no / what instead), and how
+comfortable the screen was (size, distance, height), and how readable the HUD's parts were.
+Send the log: the `floating ui:` lines say which reason each state had.
+
+If a step is wrong, the numbers to try first: in `floating_screen.txt`, `width` and
+`distance` (size), `drop` (height), `curve = 0` (flat); in `hud.txt`, `spread`, `size`,
+`distance`, or `layout = 0` (the band).

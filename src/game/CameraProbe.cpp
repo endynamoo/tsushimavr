@@ -8221,7 +8221,10 @@ void OnSetPose(SafetyHookContext& ctx) {
     float base[16]{};
     if (kind == CameraKind::Scripted || !ReadMatrix(static_cast<uintptr_t>(ctx.rdx), base)) {
         g_lockedView.store(0, std::memory_order_relaxed);
-        RecordView(frame, capture::RenderedView{});
+        capture::RenderedView scripted;
+        scripted.why = kind == CameraKind::Scripted ? floatui::Why::Scripted
+                                                    : floatui::Why::Unreadable;
+        RecordView(frame, scripted);
         return;
     }
 
@@ -8495,6 +8498,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         }
         ctx.rdx = reinterpret_cast<uintptr_t>(t_pose);
         rendered.vr = true;
+        rendered.why = floatui::Why::Play;
         rendered.head = head;
         rendered.tanH = tangents[0];
         rendered.tanV = tangents[1];
@@ -8590,6 +8594,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     } else {
         // Not in VR: the game's framing is left alone, but the body anchor still
         // needs the head position.
+        rendered.why = !xr::ImmersiveWanted() ? floatui::Why::Unfocused
+                       : g_cutsceneHold.load(std::memory_order_relaxed) ? floatui::Why::Hold
+                                                                        : floatui::Why::Unreadable;
         g_lockedView.store(0, std::memory_order_relaxed);
         PublishEyePose(heading, eye + 12, now);
     }
@@ -11647,6 +11654,15 @@ capture::RenderedView RenderedViewFor(uint64_t presentFrame) {
     for (uint64_t i = 0; i < available; ++i) {
         const ViewRecord& record = g_viewHistory[(g_viewCount - 1 - i) % 32];
         if (record.frame <= target) {
+            // The floating UI: an image whose newest record is long before it was not posed
+            // by the mod at all (the game stopped posing its camera: a menu, the map or a
+            // loading screen). Without it, such an image was shown from the last pose the
+            // mod set, as if the head were still there.
+            if (xr::FloatingUiOn() && floatui::Stale(record.frame, target)) {
+                capture::RenderedView stale;
+                stale.why = floatui::Why::Stale;
+                return stale;
+            }
             return record.view;
         }
     }

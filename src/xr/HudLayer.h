@@ -13,9 +13,10 @@
 
 #include <string>
 
-// The game's HUD on a quad of its own in front of the player (HudLayout.h says why and
-// how). Off unless hud.txt is in the game folder; its numbers are read again when it is
-// saved. All of it runs on the headset's render thread.
+// The game's HUD on quads of its own in front of the player (HudLayout.h says why and
+// how). On in play with the floating UI (FloatingUi.h; no_floating_ui.txt turns it off), or
+// with hud.txt; hud.txt's numbers are read again when it is saved. All of it runs on the
+// headset's render thread.
 namespace tsv::xr::hudlayer {
 
 // After the session and the eye swapchains: a swapchain of its own and a pipeline. Safe to
@@ -23,8 +24,11 @@ namespace tsv::xr::hudlayer {
 bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_t eyeWidth,
             uint32_t eyeHeight, const std::wstring& dir);
 
-// Whether hud.txt is there (looked at once a second; the numbers are read again when it
-// changes).
+// Whether the floating UI is on (the XR thread says so when no_floating_ui.txt changes).
+void SetFloating(bool on);
+
+// Whether the HUD is shown: the floating UI is on, or hud.txt is there (looked at once a
+// second; the numbers are read again when it changes).
 bool Wanted();
 
 // Draws the edges of the game's image (an SRV in the heap that is already set on the list)
@@ -34,10 +38,12 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source);
 void Release();
 
-// The quad for this frame, if Record drew into it: head is the point between the eyes,
-// headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game image's.
-bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
-           float imageTanH, float imageTanV, XrCompositionLayerQuad* quad);
+// The quads for this frame, if Record drew into the HUD's image: head is the point between
+// the eyes, headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game
+// image's. Fills up to maxQuads (hud::kParts for the parts; with fewer, the band's one) and
+// returns how many; 0 when nothing was drawn.
+int Layers(XrSpace space, const float head[3], const float headOrientation[4],
+           float imageTanH, float imageTanV, XrCompositionLayerQuad* quads, int maxQuads);
 
 void Destroy();
 

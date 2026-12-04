@@ -20,7 +20,8 @@ namespace tsv::shaders {
 enum class Kind { Dxil, Dxbc };
 const char* KindName(Kind kind);  // "DXIL (SM 6.0)" or "DXBC (SM 5.0)"
 
-// Whether the build has DXIL for `name` (xr_blit, xr_blit_debug, xr_panel, highlight, sparks).
+// Whether the build has DXIL for `name` (xr_blit, xr_blit_debug, xr_panel, highlight, sparks,
+// gadget_mesh, hud).
 bool HasDxil(const char* name);
 // Whether `name`'s DXIL is a container with a DXIL part and a validator's hash (a device
 // refuses unsigned DXIL).

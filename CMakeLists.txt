@@ -73,7 +73,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -270,12 +270,26 @@ set_target_properties(camera_math_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the floating UI's screen and its switch (src/xr/FloatingUi.h, header
+# only). Run:
+#   build\bin\floating_ui_selftest.exe
+add_executable(floating_ui_selftest tests/floating_ui_selftest.cpp)
+target_include_directories(floating_ui_selftest PRIVATE src)
+target_compile_options(floating_ui_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(floating_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(floating_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the HUD in VR (src/xr/HudLayout.h, header only). Run:
 #   build\bin\hud_layout_selftest.exe
 add_executable(hud_layout_selftest tests/hud_layout_selftest.cpp)
 target_include_directories(hud_layout_selftest PRIVATE src)
 target_compile_options(hud_layout_selftest PRIVATE /permissive- /utf-8 /W3)
-target_compile_definitions(hud_layout_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(hud_layout_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
+    TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 set_target_properties(hud_layout_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
