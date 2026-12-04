@@ -12110,9 +12110,10 @@ void ControlThread() {
             }
             enemies::Set(on, enemies::Parse(text.c_str()));
         }
-        // intro_horde.txt: "<ratio> <cap> <min fps> <min allies> <wave> <gap> <most>", each
-        // optional. In a story battle with samurai allies, such as the intro's beach, the
-        // Mongol rosters get more members, in waves, out of view (IntroHorde.h).
+        // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
+        // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as
+        // the intro's beach, the Mongol rosters get more members, in waves, out of view, and
+        // the Mongols' hits on the allies do more damage: no ally is added (IntroHorde.h).
         {
             std::ifstream file(g_dir + L"intro_horde.txt");
             const bool on = static_cast<bool>(file);

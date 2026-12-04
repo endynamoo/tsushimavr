@@ -5,13 +5,15 @@
 // samurai, then waves of 1 to 6. The story's fights are not the open world's spawn pools
 // (MoreEnemies.h), so more_enemies.txt does nothing there: their people are the members of
 // the script's rosters (CRoster). This adds members to the Mongol rosters, as the roster's own
-// start makes them, while samurai allies fight beside Jin, until the Mongols are about
-// <ratio> times the allies, never more than <cap> at once and only while the frame rate has
-// room. See "Story rosters" in docs/RE-NOTES.md and docs/INTRO-HORDE.md.
+// start makes them, in a battle where samurai allies fight beside Jin, until at least
+// <enemies> Mongols are near him (more if <ratio> asks for more), never more than <cap> at
+// once and only while the frame rate has room. The allies are not added to and get no help:
+// the Mongols' hits on them do more damage, so they fall over the fight and Jin is left
+// outnumbered (the owner's call, 2026-12-04). See docs/INTRO-HORDE.md.
 //
-// The counting, caps, waves, frame gate and the choice of spawn spot are here, with no game
-// or Windows code, so they can be tested on their own (intro_horde_selftest). The rest is in
-// MoreEnemies.cpp.
+// The counting, caps, waves, frame gate, the allies' harm and the choice of spawn spot are
+// here, with no game or Windows code, so they can be tested on their own
+// (intro_horde_selftest). The rest is in MoreEnemies.cpp.
 
 #include <cmath>
 #include <cstdint>
@@ -51,29 +53,49 @@ inline constexpr uintptr_t kRefs = 0x8, kMemberRoster = 0x28, kMemberKind = 0x40
 inline constexpr uintptr_t kHeroTeam = 0x3496774;
 inline constexpr uintptr_t kTeam = 0xB8, kTeamId = 0x4;
 inline constexpr uintptr_t kPlace = 0x180, kHealth = 0x1974, kLife = 0x3DFC,
-                           kArchetype = 0x3E84;
+                           kArchetype = 0x3E84, kMostHealth = 0x1970;
+// The damage function of people and Jin, +0x694180(target, hit) (slot +0x1D8 of their
+// vtables; HitLog.cpp hooks its start): the hit's attacker at +0x48 and its health amount at
+// +0x94 (below 0 is damage; the game's killing blow is -3.4e38). RE-NOTES "Real hits".
+inline constexpr uintptr_t kHitAttacker = 0x48, kHitAmount = 0x94;
+// If the attacker is a weapon (vtable +0x1208CB0), [[weapon + 0x5A8] + 0x28] is its owner.
+inline constexpr uintptr_t kWeaponVtable = 0x1208CB0, kWeaponHolder = 0x5A8, kHolderOwner = 0x28;
 inline constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin
 inline constexpr uintptr_t kClock = 0x149EDF4;      // 1440 a second, counts while playing
 
 // --- Settings -------------------------------------------------------------------------------
 
-// "<ratio> <cap> <min fps> <min allies> <wave> <gap> <most>", all optional.
+// The owner's call for the intro's beach (2026-12-04): more enemies, no extra allies, the
+// allies who are there should be dying, and the player should feel outnumbered. So the
+// enemies' number does not follow the allies down as they fall: once a fight is a big battle
+// it keeps at least <enemies> Mongols near Jin, and the Mongols' hits on samurai allies do
+// <ally harm> times the game's damage. No ally is ever added or made stronger.
+//
+// "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>",
+// all optional.
 struct Settings {
-    float ratio = 2.0f;   // Mongols for each ally
-    int cap = 22;         // the most enemies alive near Jin at once, with the game's own
-    float minFps = 60.0f; // no new enemies while the game makes fewer frames a second
-    int minAllies = 3;    // a big battle: at least this many allies fight near Jin
-    int wave = 4;         // the most added at once
-    float gap = 6.0f;     // seconds from one wave to the next
-    int most = 40;        // the most added in one fight
+    int enemies = 16;       // Mongols near Jin in a big battle, however many allies are left
+    int cap = 24;           // the most enemies alive near Jin at once, with the game's own
+    float ratio = 2.0f;     // and at least this many for each of Jin and his allies
+    float minFps = 60.0f;   // no new enemies while the game makes fewer frames a second
+    int minAllies = 3;      // a big battle: at least this many allies fought near Jin
+    int wave = 4;           // the most added at once
+    float gap = 6.0f;       // seconds from one wave to the next
+    int most = 60;          // the most added in one fight
+    float allyHarm = 3.0f;  // the Mongols' hits on samurai allies do this many times the damage
+    int keep = 1;           // the last this many allies near Jin take only the game's damage
 };
 
-inline constexpr float kMostRatio = 4.0f;
+inline constexpr int kMostEnemies = 40;
 inline constexpr int kMostCap = 40;
+inline constexpr float kMostRatio = 4.0f;
 inline constexpr float kMostMinFps = 144.0f;
 inline constexpr int kMostWave = 8;
 inline constexpr float kLeastGap = 2.0f, kMostGap = 120.0f;
 inline constexpr int kMostMost = 200;
+inline constexpr float kMostAllyHarm = 10.0f;
+inline constexpr int kMostKeep = 20;
+inline constexpr int kSettingCount = 10;
 
 inline float Held(float value, float fallback, float low, float high) {
     if (!std::isfinite(value)) {
@@ -95,10 +117,10 @@ inline Settings Parse(const char* text) {
     if (!text) {
         return s;
     }
-    float read[7] = {};
+    float read[kSettingCount] = {};
     int n = 0;
     const char* at = text;
-    while (n < 7 && *at) {
+    while (n < kSettingCount && *at) {
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -109,13 +131,16 @@ inline Settings Parse(const char* text) {
         at = end;
     }
     const Settings d;
-    if (n > 0) s.ratio = Held(read[0], d.ratio, 1.0f, kMostRatio);
+    if (n > 0) s.enemies = HeldInt(read[0], d.enemies, 0, kMostEnemies);
     if (n > 1) s.cap = HeldInt(read[1], d.cap, 1, kMostCap);
-    if (n > 2) s.minFps = Held(read[2], d.minFps, 0.0f, kMostMinFps);
-    if (n > 3) s.minAllies = HeldInt(read[3], d.minAllies, 1, 50);
-    if (n > 4) s.wave = HeldInt(read[4], d.wave, 1, kMostWave);
-    if (n > 5) s.gap = Held(read[5], d.gap, kLeastGap, kMostGap);
-    if (n > 6) s.most = HeldInt(read[6], d.most, 0, kMostMost);
+    if (n > 2) s.ratio = Held(read[2], d.ratio, 0.0f, kMostRatio);
+    if (n > 3) s.minFps = Held(read[3], d.minFps, 0.0f, kMostMinFps);
+    if (n > 4) s.minAllies = HeldInt(read[4], d.minAllies, 1, 50);
+    if (n > 5) s.wave = HeldInt(read[5], d.wave, 1, kMostWave);
+    if (n > 6) s.gap = Held(read[6], d.gap, kLeastGap, kMostGap);
+    if (n > 7) s.most = HeldInt(read[7], d.most, 0, kMostMost);
+    if (n > 8) s.allyHarm = Held(read[8], d.allyHarm, 1.0f, kMostAllyHarm);
+    if (n > 9) s.keep = HeldInt(read[9], d.keep, 0, kMostKeep);
     return s;
 }
 
@@ -125,25 +150,40 @@ inline Settings Parse(const char* text) {
 struct Count {
     int allies = 0;    // on the hero's team
     int enemies = 0;   // the others, the game's and ours
+    int ours = 0;      // of the enemies, the ones the mod added
     int made = 0;      // added in this fight so far
 };
 
 inline constexpr float kNearCm = 6000.0f;  // 60 m: the fight around Jin
 
-// How many enemies the fight should have: <ratio> times the allies, at most <cap>. 0 when it
-// is not a big battle (fewer than <min allies> allies).
-inline int Target(const Settings& s, int allies) {
-    if (allies < s.minAllies || allies <= 0) {
+// A fight is a big battle once at least <min allies> allies fought near Jin in it, and it
+// stays one while the allies fall (the count starts again after kFightGapMs of quiet).
+inline bool Big(const Settings& s, bool wasBig, int allies) {
+    return wasBig || (allies > 0 && allies >= s.minAllies);
+}
+
+// How many enemies a big battle should have near Jin: <enemies>, or <ratio> for each of Jin
+// and his allies if that is more, at most <cap>. 0 when it is not a big battle. Fewer allies
+// never means fewer enemies than <enemies>: the player is to be outnumbered.
+inline int Target(const Settings& s, bool big, int allies) {
+    if (!big) {
         return 0;
     }
-    const double want = std::ceil(static_cast<double>(allies) * s.ratio - 1e-6);
-    return want >= s.cap ? s.cap : static_cast<int>(want);
+    const int side = (allies > 0 ? allies : 0) + 1;  // Jin and his allies
+    const double byRatio = std::ceil(static_cast<double>(side) * s.ratio - 1e-6);
+    const int want = byRatio > static_cast<double>(s.enemies) ? static_cast<int>(byRatio) : s.enemies;
+    return want >= s.cap ? s.cap : want;
 }
 
 // How many to add in the next wave: what is missing to the target, no more than a wave, the
-// room under the cap, and what is left of the fight's most. Never negative.
-inline int Wave(const Settings& s, const Count& c) {
-    const int target = Target(s, c.allies);
+// room under the cap, and what is left of the fight's most. Never negative. None while the
+// script has no enemy of its own near Jin: between its beats, or at the fight's end, the mod
+// does not keep the fight going (a roster waits for all its members, ours too, to fall).
+inline int Wave(const Settings& s, bool big, const Count& c) {
+    if (c.enemies - c.ours <= 0) {
+        return 0;
+    }
+    const int target = Target(s, big, c.allies);
     int n = target - c.enemies;
     const int room = s.cap - c.enemies;
     const int left = s.most - c.made;
@@ -151,6 +191,91 @@ inline int Wave(const Settings& s, const Count& c) {
     if (left < n) n = left;
     if (s.wave < n) n = s.wave;
     return n > 0 ? n : 0;
+}
+
+// --- The allies fall ------------------------------------------------------------------------
+
+// The Mongols' hits on the samurai beside Jin do <ally harm> times the game's damage, in the
+// game's damage function (+0x694180(target, hit); the hit's attacker at +0x48 and its health
+// amount at +0x94, below 0 for damage; RE-NOTES "Real hits"). Only in a big battle, only on a
+// person of the hero's team whose archetype is Samurai (13) with no more than kMostAllyHealth
+// most health (so a story character with more is left alone), hit by a person who is not on
+// the hero's team (never Jin, never an ally), within kNearCm of Jin, and only while more than
+// <keep> allies are near Jin. Whether a scripted ally may die at all is still the game's.
+inline constexpr int32_t kSamurai = 13;
+inline constexpr float kMostAllyHealth = 150.0f;
+inline constexpr float kKillAmount = -1.0e6f;  // the game's killing blow is -3.4e38: kept
+
+struct AllyHit {
+    bool big = false;          // a big battle now (the game thread's last look)
+    int alliesNear = 0;        // allies near Jin, at the last look
+    bool targetAlly = false;   // a person on the hero's team
+    int32_t archetype = -1;    // the target's
+    float targetMost = 0.0f;   // the target's most health (+0x1970)
+    bool nearJin = false;      // the target is within kNearCm of Jin
+    bool byEnemy = false;      // the attacker is a person not on the hero's team (not Jin)
+};
+
+inline bool Harms(const Settings& s, const AllyHit& h) {
+    return s.allyHarm > 1.0f && h.big && h.targetAlly && h.byEnemy && h.nearJin &&
+           h.archetype == kSamurai && h.targetMost > 0.0f && h.targetMost <= kMostAllyHealth &&
+           h.alliesNear > s.keep;
+}
+
+// The allies that the Mongols hit near Jin lately. The intro's samurai may not be members of
+// the rosters the mod tracks (unknown until the headset), so they are also counted this way:
+// each samurai the damage function saw a Mongol hit within kRecentMs. Kept for the newest
+// kKept; a new one takes the oldest's place.
+inline constexpr uint64_t kRecentMs = 20000;
+
+class Recent {
+public:
+    static constexpr int kKept = 32;
+
+    void Note(uintptr_t who, uint64_t nowMs) {
+        if (!who) {
+            return;
+        }
+        int oldest = 0;
+        for (int i = 0; i < kKept; ++i) {
+            if (who_[i] == who || who_[i] == 0) {
+                who_[i] = who;
+                when_[i] = nowMs;
+                return;
+            }
+            if (when_[i] < when_[oldest]) oldest = i;
+        }
+        who_[oldest] = who;
+        when_[oldest] = nowMs;
+    }
+
+    // Those hit within kRecentMs of `nowMs`, into `out` (at most `most`); how many.
+    int Lately(uint64_t nowMs, uintptr_t* out, int most) const {
+        int n = 0;
+        for (int i = 0; i < kKept && n < most; ++i) {
+            if (who_[i] && nowMs >= when_[i] && nowMs - when_[i] <= kRecentMs) {
+                out[n++] = who_[i];
+            }
+        }
+        return n;
+    }
+
+    void Reset() { *this = Recent(); }
+
+private:
+    uintptr_t who_[kKept] = {};
+    uint64_t when_[kKept] = {};
+};
+
+// The hit's new health amount: damage (below 0) times `harm`; anything else (a heal, a block
+// with no damage, the game's killing blow, nonsense) as it was.
+inline float Harmed(float amount, float harm) {
+    if (!std::isfinite(amount) || amount >= 0.0f || amount <= kKillAmount ||
+        !std::isfinite(harm) || !(harm > 1.0f)) {
+        return amount;
+    }
+    const float out = amount * harm;
+    return std::isfinite(out) && out > kKillAmount ? out : amount;
 }
 
 // --- When -----------------------------------------------------------------------------------

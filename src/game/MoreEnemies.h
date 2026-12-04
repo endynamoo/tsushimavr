@@ -141,5 +141,9 @@ void SetHorde(bool on, const horde::Settings& settings);
 // (radians, 0 is +X), and whether Jin is played (not a cutscene or a menu). Counts the fight
 // four times a second and adds a wave when one is due.
 void HordeTick(const float eye[3], float yaw, bool playing);
+// The game's damage function (HitLog.cpp's hook at its start, any thread): in a big battle a
+// Mongol's hit on a samurai ally near Jin does <ally harm> times the damage (IntroHorde.h
+// Harms). Also notes the samurai the Mongols hit, to count the allies.
+void HordeHit(uintptr_t target, uintptr_t hit);
 
 }  // namespace tsv::enemies

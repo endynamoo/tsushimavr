@@ -1,8 +1,10 @@
 // Offline checks for intro_horde.txt (src/game/IntroHorde.h): its settings, how many enemies a
-// story battle should have, the waves, the frame-rate gate and the choice of spawn spot.
+// story battle should have (outnumbered, however many allies fall), the waves, the harder hits
+// on the allies, the frame-rate gate and the choice of spawn spot.
 
 #include "game/IntroHorde.h"
 
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -24,81 +26,208 @@ int main() {
     // Settings
     {
         const h::Settings d = h::Parse("");
-        Check("settings: defaults", d.ratio == 2.0f && d.cap == 22 && d.minFps == 60.0f &&
-                                        d.minAllies == 3 && d.wave == 4 && d.gap == 6.0f &&
-                                        d.most == 40);
-        Check("settings: null is the defaults", h::Parse(nullptr).cap == 22);
-        const h::Settings launcher = h::Parse("2 22 60 3 4 6 40\n");
+        Check("settings: defaults",
+              d.enemies == 16 && d.cap == 24 && d.ratio == 2.0f && d.minFps == 60.0f &&
+                  d.minAllies == 3 && d.wave == 4 && d.gap == 6.0f && d.most == 60 &&
+                  d.allyHarm == 3.0f && d.keep == 1);
+        Check("settings: null is the defaults", h::Parse(nullptr).cap == 24);
+        const h::Settings launcher = h::Parse("16 24 2 60 3 4 6 60 3 1\n");
         Check("settings: the launcher's text is the defaults",
-              launcher.ratio == d.ratio && launcher.cap == d.cap && launcher.minFps == d.minFps &&
-                  launcher.minAllies == d.minAllies && launcher.wave == d.wave &&
-                  launcher.gap == d.gap && launcher.most == d.most);
-        const h::Settings two = h::Parse("1.5 16");
-        Check("settings: two numbers", two.ratio == 1.5f && two.cap == 16 && two.wave == d.wave);
-        const h::Settings low = h::Parse("0.2 0 -5 0 0 0 -1");
+              launcher.enemies == d.enemies && launcher.cap == d.cap && launcher.ratio == d.ratio &&
+                  launcher.minFps == d.minFps && launcher.minAllies == d.minAllies &&
+                  launcher.wave == d.wave && launcher.gap == d.gap && launcher.most == d.most &&
+                  launcher.allyHarm == d.allyHarm && launcher.keep == d.keep);
+        const h::Settings two = h::Parse("20 30");
+        Check("settings: two numbers", two.enemies == 20 && two.cap == 30 && two.wave == d.wave &&
+                                           two.allyHarm == d.allyHarm);
+        const h::Settings low = h::Parse("-3 0 -1 -5 0 0 0 -1 0.2 -4");
         Check("settings: too little is the least",
-              low.ratio == 1.0f && low.cap == 1 && low.minFps == 0.0f && low.minAllies == 1 &&
-                  low.wave == 1 && low.gap == h::kLeastGap && low.most == 0);
-        const h::Settings high = h::Parse("99 999 1000 999 99 9999 9999");
+              low.enemies == 0 && low.cap == 1 && low.ratio == 0.0f && low.minFps == 0.0f &&
+                  low.minAllies == 1 && low.wave == 1 && low.gap == h::kLeastGap && low.most == 0 &&
+                  low.allyHarm == 1.0f && low.keep == 0);
+        const h::Settings high = h::Parse("99 999 99 1000 999 99 9999 9999 99 99");
         Check("settings: too much is the most",
-              high.ratio == h::kMostRatio && high.cap == h::kMostCap &&
-                  high.minFps == h::kMostMinFps && high.minAllies == 50 &&
-                  high.wave == h::kMostWave && high.gap == h::kMostGap && high.most == h::kMostMost);
-        Check("settings: infinity is the default", h::Parse("inf nan").ratio == d.ratio &&
+              high.enemies == h::kMostEnemies && high.cap == h::kMostCap &&
+                  high.ratio == h::kMostRatio && high.minFps == h::kMostMinFps &&
+                  high.minAllies == 50 && high.wave == h::kMostWave && high.gap == h::kMostGap &&
+                  high.most == h::kMostMost && high.allyHarm == h::kMostAllyHarm &&
+                  high.keep == h::kMostKeep);
+        Check("settings: infinity is the default", h::Parse("inf nan").enemies == d.enemies &&
                                                        h::Parse("inf nan").cap == d.cap);
-        Check("settings: whole numbers are rounded", h::Parse("2 21.6").cap == 22);
+        Check("settings: whole numbers are rounded", h::Parse("15.6 21.4").enemies == 16 &&
+                                                         h::Parse("15.6 21.4").cap == 21);
+        Check("settings: harm 1 is the game's damage", h::Parse("16 24 2 60 3 4 6 60 1").allyHarm == 1.0f);
+        Check("settings: an eleventh number is ignored",
+              h::Parse("16 24 2 60 3 4 6 60 3 1 77").keep == 1);
     }
 
-    // How many
+    // Big battles
     {
-        const h::Settings s;  // 2 for each ally, at most 22, 3 allies at least
-        Check("target: no allies is not a big battle", h::Target(s, 0) == 0);
-        Check("target: two allies is not a big battle", h::Target(s, 2) == 0);
-        Check("target: three allies, six Mongols", h::Target(s, 3) == 6);
-        Check("target: eight allies, sixteen", h::Target(s, 8) == 16);
-        Check("target: twenty allies, the cap", h::Target(s, 20) == 22);
-        h::Settings half = s;
-        half.ratio = 1.5f;
-        Check("target: 1.5 for 5 allies rounds up to 8", h::Target(half, 5) == 8,
-              h::Target(half, 5));
-        Check("target: 1.5 for 4 allies is 6 exactly", h::Target(half, 4) == 6, h::Target(half, 4));
+        const h::Settings s;  // at least 3 allies
+        Check("big: no allies, not big", !h::Big(s, false, 0));
+        Check("big: two allies, not big", !h::Big(s, false, 2));
+        Check("big: three allies, big", h::Big(s, false, 3));
+        Check("big: stays big as the allies fall", h::Big(s, true, 0) && h::Big(s, true, 1));
+    }
+
+    // How many: the player is outnumbered, the allies do not set the number
+    {
+        const h::Settings s;  // 16 at least, 2 for each of Jin and his allies, at most 24
+        Check("target: not a big battle, none", h::Target(s, false, 8) == 0);
+        Check("target: 3 allies, 16 (2 x 4 is fewer)", h::Target(s, true, 3) == 16);
+        Check("target: every ally fallen, still 16", h::Target(s, true, 0) == 16);
+        Check("target: 9 allies, 2 x 10 = 20", h::Target(s, true, 9) == 20);
+        Check("target: 20 allies, the cap", h::Target(s, true, 20) == 24);
+        Check("target: falling allies never lower it under <enemies>",
+              h::Target(s, true, 7) >= h::Target(s, true, 2) && h::Target(s, true, 2) == 16);
+        h::Settings small = s;
+        small.enemies = 30;
+        small.cap = 22;
+        Check("target: never above the cap", h::Target(small, true, 1) == 22);
+        h::Settings noRatio = s;
+        noRatio.ratio = 0.0f;
+        Check("target: ratio 0 is <enemies> alone", h::Target(noRatio, true, 15) == 16);
 
         h::Count c;
-        c.allies = 8;  // target 16
+        c.allies = 6;  // target 16
         c.enemies = 12;
-        Check("wave: 4 missing, a wave of 4", h::Wave(s, c) == 4);
+        Check("wave: 4 missing, a wave of 4", h::Wave(s, true, c) == 4);
         c.enemies = 14;
-        Check("wave: 2 missing, 2", h::Wave(s, c) == 2);
+        Check("wave: 2 missing, 2", h::Wave(s, true, c) == 2);
         c.enemies = 3;
-        Check("wave: 13 missing, no more than a wave", h::Wave(s, c) == 4);
+        Check("wave: 13 missing, no more than a wave", h::Wave(s, true, c) == 4);
         c.enemies = 16;
-        Check("wave: none missing", h::Wave(s, c) == 0);
+        Check("wave: none missing", h::Wave(s, true, c) == 0);
         c.enemies = 30;
-        Check("wave: more than the target is never negative", h::Wave(s, c) == 0);
-        c.allies = 20;  // target 22, the cap
-        c.enemies = 21;
-        Check("wave: one under the cap, one", h::Wave(s, c) == 1);
-        c.enemies = 22;
-        Check("wave: at the cap, none", h::Wave(s, c) == 0);
-        c.allies = 8;
+        Check("wave: more than the target is never negative", h::Wave(s, true, c) == 0);
+        c.allies = 20;  // target 24, the cap
+        c.enemies = 23;
+        Check("wave: one under the cap, one", h::Wave(s, true, c) == 1);
+        c.enemies = 24;
+        Check("wave: at the cap, none", h::Wave(s, true, c) == 0);
+        c.allies = 6;
         c.enemies = 4;
-        c.made = 38;
-        Check("wave: the fight's most is near: 2 left", h::Wave(s, c) == 2);
-        c.made = 40;
-        Check("wave: the fight's most was added: none", h::Wave(s, c) == 0);
+        c.made = 58;
+        Check("wave: the fight's most is near: 2 left", h::Wave(s, true, c) == 2);
+        c.made = 60;
+        Check("wave: the fight's most was added: none", h::Wave(s, true, c) == 0);
         c.made = 0;
-        c.allies = 2;
-        Check("wave: not a big battle: none", h::Wave(s, c) == 0);
+        Check("wave: not a big battle: none", h::Wave(s, false, c) == 0);
+        c.allies = 0;
+        Check("wave: every ally fallen, still waves", h::Wave(s, true, c) == 4);
+        // The script's beats: no wave while none of the script's own Mongols are near.
+        c.enemies = 5;
+        c.ours = 5;
+        Check("wave: only ours are left: none (the script may end the fight)",
+              h::Wave(s, true, c) == 0);
+        c.ours = 4;
+        Check("wave: one of the script's own is left: waves go on", h::Wave(s, true, c) == 4);
+        c.enemies = 0;
+        c.ours = 0;
+        Check("wave: no enemy at all (between beats): none", h::Wave(s, true, c) == 0);
         // Bout 133's beach: about 6 samurai seen fighting, 12 Mongols at the start, then 1 to 6.
         h::Count beach;
         beach.allies = 6;
         beach.enemies = 12;
-        Check("beach: the first wave of 12 against 6 is already 2 for each", h::Wave(s, beach) == 0);
+        Check("beach: the first 12 against 6 get 4 more", h::Wave(s, true, beach) == 4);
         beach.enemies = 3;
-        Check("beach: 3 left against 6 get a wave of 4", h::Wave(s, beach) == 4);
+        Check("beach: 3 left get a wave of 4", h::Wave(s, true, beach) == 4);
         h::Settings capped = s;
         capped.cap = 5;
-        Check("wave: a cap of 5 with 3 alive adds 2", h::Wave(capped, beach) == 2);
+        Check("wave: a cap of 5 with 3 alive adds 2", h::Wave(capped, true, beach) == 2);
+    }
+
+    // The allies fall
+    {
+        const h::Settings s;  // 3 times, keep 1
+        h::AllyHit hit;
+        hit.big = true;
+        hit.alliesNear = 5;
+        hit.targetAlly = true;
+        hit.archetype = h::kSamurai;
+        hit.targetMost = 60.0f;
+        hit.nearJin = true;
+        hit.byEnemy = true;
+        Check("harm: a Mongol's hit on a samurai in a big battle", h::Harms(s, hit));
+        h::AllyHit t = hit;
+        t.big = false;
+        Check("harm: not outside a big battle", !h::Harms(s, t));
+        t = hit;
+        t.byEnemy = false;
+        Check("harm: never by Jin or an ally", !h::Harms(s, t));
+        t = hit;
+        t.targetAlly = false;
+        Check("harm: never on a Mongol", !h::Harms(s, t));
+        t = hit;
+        t.archetype = 14;  // PedMale
+        Check("harm: never on a villager", !h::Harms(s, t));
+        t = hit;
+        t.archetype = 7;  // Khan
+        Check("harm: never on another archetype", !h::Harms(s, t));
+        t = hit;
+        t.targetMost = 400.0f;
+        Check("harm: never on one with a story character's health", !h::Harms(s, t));
+        t.targetMost = 0.0f;
+        Check("harm: never on one whose health is not known", !h::Harms(s, t));
+        t = hit;
+        t.nearJin = false;
+        Check("harm: never far from Jin", !h::Harms(s, t));
+        t = hit;
+        t.alliesNear = 1;
+        Check("harm: the last <keep> allies take the game's damage", !h::Harms(s, t));
+        t.alliesNear = 2;
+        Check("harm: one more than <keep> falls faster", h::Harms(s, t));
+        h::Settings none = s;
+        none.allyHarm = 1.0f;
+        Check("harm: 1 is off", !h::Harms(none, hit));
+        h::Settings all = s;
+        all.keep = 0;
+        t.alliesNear = 1;
+        Check("harm: keep 0, the last ally too", h::Harms(all, t));
+
+        Check("harmed: -10 three times is -30", h::Harmed(-10.0f, 3.0f) == -30.0f);
+        Check("harmed: a heal stays", h::Harmed(5.0f, 3.0f) == 5.0f);
+        Check("harmed: a block with no damage stays", h::Harmed(0.0f, 3.0f) == 0.0f);
+        Check("harmed: the killing blow stays", h::Harmed(-3.4e38f, 3.0f) == -3.4e38f);
+        Check("harmed: nonsense stays", std::isnan(h::Harmed(std::nanf(""), 3.0f)));
+        Check("harmed: harm 1 or less changes nothing",
+              h::Harmed(-10.0f, 1.0f) == -10.0f && h::Harmed(-10.0f, 0.5f) == -10.0f);
+        Check("harmed: a huge hit is never made a killing blow",
+              h::Harmed(-5.0e5f, 3.0f) == -5.0e5f);
+        // A samurai of 60 health: the game's Mongol hits of 10 to 15 take 4 to 6 of them; at
+        // 3 times, 2.
+        Check("harmed: two hits of 10 down a samurai of 60", h::Harmed(-10.0f, 3.0f) * 2.0f <= -60.0f);
+    }
+
+    // The allies the Mongols hit lately
+    {
+        h::Recent r;
+        uintptr_t out[h::Recent::kKept] = {};
+        Check("recent: none at first", r.Lately(1000, out, h::Recent::kKept) == 0);
+        r.Note(0x100, 1000);
+        r.Note(0x200, 2000);
+        r.Note(0x100, 3000);  // the same, again
+        r.Note(0, 3000);      // nobody: nothing
+        Check("recent: two, each once", r.Lately(3000, out, h::Recent::kKept) == 2);
+        Check("recent: the first is still there 20 s after its last hit",
+              r.Lately(3000 + h::kRecentMs, out, h::Recent::kKept) == 1 && out[0] == 0x100);
+        Check("recent: then gone", r.Lately(3001 + h::kRecentMs, out, h::Recent::kKept) == 0);
+        Check("recent: at most `most`", r.Lately(3000, out, 1) == 1);
+        h::Recent full;
+        for (int i = 0; i < h::Recent::kKept; ++i) {
+            full.Note(0x1000 + static_cast<uintptr_t>(i), 1000 + static_cast<uint64_t>(i));
+        }
+        full.Note(0x9999, 5000);  // takes the oldest's (0x1000) place
+        const int n = full.Lately(5000, out, h::Recent::kKept);
+        bool hasNew = false, hasOldest = false;
+        for (int i = 0; i < n; ++i) {
+            hasNew = hasNew || out[i] == 0x9999;
+            hasOldest = hasOldest || out[i] == 0x1000;
+        }
+        Check("recent: full, the newest takes the oldest's place",
+              n == h::Recent::kKept && hasNew && !hasOldest);
+        full.Reset();
+        Check("recent: reset", full.Lately(5000, out, h::Recent::kKept) == 0);
     }
 
     // When
