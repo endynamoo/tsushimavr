@@ -64,9 +64,21 @@ struct Met {
     uintptr_t entry = 0;
     int64_t flags = -1;  // -1: not known
     uintptr_t vtable = 0;
+    int type = -1;       // its owner's type number (PropKind.h), -1 if not known
 };
+// passProps: breakable props (PropKind.h) are gone through, as a cut breaks them.
 bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
-               float at[3], float normal[3], int* surface, Met* met = nullptr);
+               float at[3], float normal[3], int* surface, Met* met = nullptr,
+               bool passProps = false);
+
+// The type number of a game object (PropKind.h): what the getter at +0x20 of its vtable
+// returns, read from the getter's code and not called. -1 if it is not such a getter.
+int TypeOf(uintptr_t object);
+
+// The first breakable prop (PropKind.h Breakable) between two points, whatever its flags,
+// for prop_hits.txt: its object, and the hit as CastBlade gives it. 0 if none.
+uintptr_t CastProp(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out,
+                   int* type);
 
 // What the rays above go through, as metal ornaments (RE-NOTES.md): things with none of
 // `mask`'s flags, nor grass's (0x200) or water's (0x4), and not people, horses, Jin or what

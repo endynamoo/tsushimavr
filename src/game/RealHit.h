@@ -37,6 +37,11 @@ void SetHeavySwings(bool on);
 // horses that are not Jin's, ...), by how hard they land (AnimalKind.h). Off: the blade
 // leaves them alone, as it leaves Jin's own horse always.
 void SetAnimals(bool on);
+// prop_hits.txt: a real swing that meets a breakable prop (crates, pots, lanterns, ...:
+// PropKind.h) sends it the game's own hit, as for an enemy, so that the game breaks it. The
+// drawn blade then also cuts through breakables instead of stopping at them (BladeTouch).
+void SetProps(bool on);
+bool PropsOn();
 // hit_tag.txt: one more tag (a hash) on every hit of the player's; 0 none. An experiment.
 void SetExtraTag(uint64_t tag);
 // guard_react.txt with 0: a strong two-hand swing a guard stops is no hit either (default:

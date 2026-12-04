@@ -60,6 +60,7 @@ struct Rule {
     uint32_t extra = 0;
     uint32_t skip = 0;
     uint32_t soft = 0;
+    bool passProps = false;  // breakable props are gone through (a cut, PropKind.h)
 };
 
 inline Rule RuleOf(const Layers& layers) { return {layers.extra, layers.skip, layers.soft}; }

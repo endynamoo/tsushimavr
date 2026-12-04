@@ -25,6 +25,7 @@
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/PropKind.h"
 #include "game/RoomMove.h"
 #include "game/Standoff.h"
 #include "xr/ViGEmGamepad.h"
@@ -130,6 +131,7 @@ std::atomic<bool> g_guardBreak{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
 std::atomic<bool> g_animals{false};       // animal_hits.txt
 std::atomic<bool> g_animalsReady{false};  // the game's archetype flags are as expected
+std::atomic<bool> g_props{false};         // prop_hits.txt
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
 std::atomic<uintptr_t> g_seen{0};   // the newest weapon that Jin attacked with
@@ -1716,6 +1718,111 @@ void PersonSparks(uintptr_t target, const groundray::BladeHit& ray, const float 
     xr::TickPulse(0.5f);
 }
 
+// prop_hits.txt: a breakable prop (PropKind.h) in the blade's way at `point`. It gets the
+// game's own hit from Jin's katana, as an enemy does, once a swing, if the swing is a cut or
+// a thrust. True if it was sent. Whether the game then breaks it is told by the player.
+bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit& ray,
+              int point, const float from[3], const float to[3], const float hilt[3],
+              const float tip[3]) {
+    static propkind::SwingHits hits;
+    static ULONGLONG logged = 0;
+    uintptr_t vtable = 0;
+    ReadValue(prop, &vtable);
+    const auto why = [&](const char* text) {
+        if (GetTickCount64() - logged >= 300) {
+            logged = GetTickCount64();
+            Log("prophit: %s %llX (type %d %s, vt +0x%llX, %s) not hit: %s", "prop",
+                static_cast<unsigned long long>(prop), type, propkind::Name(type),
+                static_cast<unsigned long long>(vtable >= g_base ? vtable - g_base : 0),
+                nativedrop::SurfaceName(ray.surface), text);
+        }
+    };
+    float deep = 0.0f, length = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        deep += (tip[k] - ray.at[k]) * (tip[k] - hilt[k]);
+        length += (tip[k] - hilt[k]) * (tip[k] - hilt[k]);
+    }
+    deep /= std::fmax(1.0f, std::sqrt(length));
+    const swing::Judged stroke = g_swing.Judge(deep, g_run);
+    if (stroke.stroke == swing::Stroke::None) {
+        why("only a flick or a poke");
+        return false;
+    }
+    if (!hits.First(g_swing.number(), prop)) {
+        return false;  // this swing has hit it already
+    }
+    uintptr_t weapon = FindKatana(jin);
+    if (!weapon) {
+        weapon = g_seen.load(std::memory_order_relaxed);
+        if (!weapon || OwnerOfWeapon(weapon) != jin) {
+            why("Jin's katana is not known: attack once with a button");
+            return false;
+        }
+    }
+    Hit hit;
+    if (const char* text = ReadWeapon(weapon, &hit)) {
+        why(text);
+        return false;
+    }
+    bool may = true;
+    if (!MayHit(weapon, prop, &may)) {
+        why("asking whether it may hit FAILED (sent anyway)");
+        may = true;
+    }
+    if (!may) {
+        // The game's sides are for people; a prop may have none. Logged, and sent anyway:
+        // the game's own swings break props.
+        why("the game's side check says no (sent anyway)");
+    }
+    float normal = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        hit.at[k] = ray.at[k];
+        hit.speed[k] = (to[k] - from[k]) / std::fmax(0.002f, g_since);
+        normal += ray.normal[k] * ray.normal[k];
+    }
+    normal = std::sqrt(normal);
+    if (!(normal > 0.9f && normal < 1.1f) ||
+        !std::isfinite(hit.speed[0] + hit.speed[1] + hit.speed[2])) {
+        why("no direction");
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        hit.out[k] = ray.normal[k] / normal;
+    }
+    const float speed = std::sqrt(hit.speed[0] * hit.speed[0] + hit.speed[1] * hit.speed[1] +
+                                  hit.speed[2] * hit.speed[2]);
+    if (speed > kFastest) {
+        for (int k = 0; k < 3; ++k) {
+            hit.speed[k] *= kFastest / speed;
+        }
+    }
+    hit.at[3] = 1.0f;
+    hit.speed[3] = 3.0f;
+    hit.target = prop;
+    hit.targetPart = ray.part;
+    if (g_swingNumber != g_swing.number()) {
+        g_swingNumber = g_swing.number();
+        g_attackId = Function<NewIdFn>(kNewId)();
+    }
+    hit.id = g_attackId;
+    uintptr_t parts = 0;
+    ReadValue(ray.part + 0x10, &parts);
+    Log("prophit: swing %u id %u prop %llX (type %d %s, vt +0x%llX, %s, part %s) point %d at "
+        "%.0f cm/s, amount %.0f, %s%s",
+        g_swing.number(), hit.id, static_cast<unsigned long long>(prop), type,
+        propkind::Name(type),
+        static_cast<unsigned long long>(vtable >= g_base ? vtable - g_base : 0),
+        nativedrop::SurfaceName(ray.surface),
+        parts == prop + kPartsOf ? "at +0x300 as people's" : "NOT at +0x300", point,
+        g_swing.speed(point), hit.amount,
+        stroke.stroke == swing::Stroke::Thrust ? "thrust" : "cut", may ? "" : ", side: no");
+    if (!MakeHit(hit)) {
+        return false;
+    }
+    xr::HitPulse(0.6f);
+    return true;
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -2469,6 +2576,15 @@ void SetExtraTag(uint64_t tag) {
     }
 }
 
+void SetProps(bool on) {
+    if (g_props.exchange(on) != on) {
+        Log("prophit: real swings break breakable props (crates, pots, lanterns): %s",
+            on ? "ON" : "off");
+    }
+}
+
+bool PropsOn() { return g_props.load(std::memory_order_relaxed); }
+
 void SetAnimals(bool on) {
     if (g_animals.exchange(on) != on) {
         Log("animal hit: real swings hit animals: %s%s", on ? "ON" : "off",
@@ -2840,14 +2956,29 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         swing::Ray rays[swing::kMostRays];
         const int count = swing::Rays(g_last, world, rays);
         bool hit = false;
+        const bool props = g_props.load(std::memory_order_relaxed);
         for (int i = 0; i < count && !hit && !g_failed.load(); ++i) {
             groundray::BladeHit ray;
-            if (g_swing.speed(rays[i].point) >= swing::kTouch &&
-                groundray::CastBlade(rays[i].from, rays[i].to, ignore, &ray)) {
+            if (g_swing.speed(rays[i].point) < swing::kTouch) {
+                continue;
+            }
+            if (groundray::CastBlade(rays[i].from, rays[i].to, ignore, &ray)) {
                 const int point = i < 3 * swing::kReach ? rays[i].point
                                                         : swing::Nearest(world, ray.at);
                 hit = Meet(jin, ignore, ray, point, g_last[point], world[point], world[0],
                            world[swing::kPoints - 1]);
+            }
+            // prop_hits.txt: breakables on the way, whatever their flags (PropKind.h).
+            groundray::BladeHit propRay;
+            int type = -1;
+            if (!hit && props) {
+                if (const uintptr_t prop =
+                        groundray::CastProp(rays[i].from, rays[i].to, ignore, &propRay, &type)) {
+                    const int point = i < 3 * swing::kReach ? rays[i].point
+                                                            : swing::Nearest(world, propRay.at);
+                    MeetProp(jin, prop, type, propRay, point, g_last[point], world[point],
+                             world[0], world[swing::kPoints - 1]);
+                }
             }
         }
         debugtools::SwingRays(count, hit);  // miss_mark.txt

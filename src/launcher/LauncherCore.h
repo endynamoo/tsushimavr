@@ -219,6 +219,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"combat_pace.txt", Kind::On, L"Keep Jin's own pace in a fight", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"animal_hits.txt", Kind::On, L"Real cuts and stabs hit animals", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"prop_hits.txt", Kind::On, L"Real cuts break crates, pots and lanterns", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"arrow_deflect.txt", Kind::On, L"Swat arrows away with the blade", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"no_block_effects.txt", Kind::Off, L"Sparks and a push when the blade blocks", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Combat, L"sparks.txt", Kind::On, L"Sparks where the blade meets something solid", 0, {}, {}, {}, Rule::None, false, true},

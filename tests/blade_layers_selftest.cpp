@@ -6,6 +6,7 @@
 
 #include "game/BladeLayers.h"
 #include "game/ContactSparks.h"
+#include "game/PropKind.h"
 
 using namespace tsv::bladelayers;
 
@@ -132,9 +133,38 @@ void TestLog() {
     Check("flags: not known", std::string(text) == "?");
 }
 
+void TestProps() {
+    using namespace tsv::propkind;
+    const uint8_t breakable[] = {0xB8, 0x22, 0x00, 0x00, 0x00, 0xC3};
+    const uint8_t person[] = {0xB8, 0x0E, 0x00, 0x00, 0x00, 0xC3};
+    const uint8_t basic[] = {0x33, 0xC0, 0xC3, 0xCC, 0xCC, 0xCC};
+    const uint8_t other[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57};
+    const uint8_t huge[] = {0xB8, 0x00, 0x00, 0x01, 0x00, 0xC3};
+    Check("props: getter of a breakable", TypeFromGetter(breakable) == kBreakable);
+    Check("props: getter of a person", TypeFromGetter(person) == 14);
+    Check("props: xor getter is 0", TypeFromGetter(basic) == 0);
+    Check("props: not a getter", TypeFromGetter(other) == -1 && TypeFromGetter(nullptr) == -1);
+    Check("props: no such type", TypeFromGetter(huge) == -1);
+    Check("props: breakables and their pieces only",
+          Breakable(34) && Breakable(35) && !Breakable(14) && !Breakable(22) && !Breakable(37) &&
+              !Breakable(-1) && !Breakable(12));
+    Check("props: names", std::string(Name(34)) == "CBreakable" && std::string(Name(14)) == "CStep" &&
+                              std::string(Name(-1)) == "not known" && std::string(Name(999)) == "other");
+    SwingHits hits;
+    Check("props: once a swing", hits.First(1, 0xA0) && !hits.First(1, 0xA0) && hits.First(1, 0xB0));
+    Check("props: again next swing", hits.First(2, 0xA0));
+    Check("props: never 0", !hits.First(2, 0));
+    Check("props: a push stops at them, a cut goes through",
+          StopsAtBreakable(100.0f, true) && !StopsAtBreakable(400.0f, true) &&
+              StopsAtBreakable(-1.0f, true) && StopsAtBreakable(900.0f, false));
+    Rule rule = RuleOf(Layers());
+    Check("props: the rule passes props only when asked", !rule.passProps);
+}
+
 }  // namespace
 
 int main() {
+    TestProps();
     TestSecondKeeps();
     TestSecondStops();
     TestParse();

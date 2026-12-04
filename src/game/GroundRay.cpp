@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "game/ContactSparks.h"
+#include "game/PropKind.h"
 
 namespace tsv::groundray {
 namespace {
@@ -131,6 +132,7 @@ struct TouchFilter {
     uintptr_t jin;  // 0: nothing that anybody carries. Otherwise, only nothing of Jin's.
     bool noPawns = false;  // not people, horses or other animals either
     Kept kept;
+    bool passProps = false;  // not breakable props either (PropKind.h)
 };
 
 // Pawns: people (+0x113FB70), Jin (+0x1214EF0), the others whose type getter returns 14 to
@@ -146,9 +148,27 @@ uintptr_t OwnerOf(uintptr_t entry) {
     return part ? At(part + 0x10) : 0;
 }
 
+// An object's type number, from its vtable's getter (PropKind.h). Only an object that a
+// filter was given, and only a getter in the game's code.
+constexpr uintptr_t kImageSize = 0x4000000;
+int TypeOfOwner(uintptr_t owner) {
+    const uintptr_t vtable = At(owner);
+    if (vtable < g_base || vtable >= g_base + kImageSize) {
+        return -1;
+    }
+    const uintptr_t getter = At(vtable + 0x20);
+    if (getter < g_base || getter >= g_base + kImageSize) {
+        return -1;
+    }
+    return propkind::TypeFromGetter(reinterpret_cast<const uint8_t*>(getter));
+}
+
 bool KeepTouch(const TouchFilter* filter, uintptr_t owner) {
     if (!owner) {
         return true;
+    }
+    if (filter->passProps && propkind::Breakable(TypeOfOwner(owner))) {
+        return false;
     }
     if (At(owner) == g_base + kCarriedVtable) {
         const uintptr_t holder = filter->jin ? At(owner + 0x5A8) : 0;
@@ -192,6 +212,7 @@ void Find(const Kept& kept, void* object, Met* met) {
         if (kept.entry[i] == met->entry) {
             met->flags = kept.flags[i];
             met->vtable = kept.owner[i] ? At(kept.owner[i]) - g_base : 0;
+            met->type = kept.owner[i] ? TypeOfOwner(kept.owner[i]) : -1;
         }
     }
 }
@@ -216,6 +237,9 @@ bool OnHardFilter(const HardFilter* filter, uintptr_t entry) {
     }
     const uintptr_t owner = OwnerOf(entry);
     if (owner) {
+        if (filter->rule.passProps && propkind::Breakable(TypeOfOwner(owner))) {
+            return false;
+        }
         const uintptr_t vtable = At(owner);
         if (vtable == g_base + kCarriedVtable) {
             return false;
@@ -231,6 +255,36 @@ bool OnHardFilter(const HardFilter* filter, uintptr_t entry) {
         }
     }
     filter->kept.Note(entry, flags, owner);
+    return true;
+}
+
+// The filter of CastProp: breakable props only, whatever their flags.
+struct PropFilter {
+    uintptr_t ignore;
+    mutable uintptr_t owner[8] = {};
+    mutable uintptr_t entry[8] = {};
+    mutable int type[8] = {};
+    mutable int count = 0;
+};
+
+bool OnPropFilter(const PropFilter* filter, uintptr_t entry) {
+    if (!At(entry)) {
+        return false;
+    }
+    const uintptr_t owner = OwnerOf(entry);
+    if (!owner || owner == filter->ignore) {
+        return false;
+    }
+    const int type = TypeOfOwner(owner);
+    if (!propkind::Breakable(type)) {
+        return false;
+    }
+    if (filter->count < 8) {
+        filter->owner[filter->count] = owner;
+        filter->entry[filter->count] = entry;
+        filter->type[filter->count] = type;
+        ++filter->count;
+    }
     return true;
 }
 
@@ -425,7 +479,7 @@ bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHi
 }
 
 bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
-               float at[3], float normal[3], int* surface, Met* met) {
+               float at[3], float normal[3], int* surface, Met* met, bool passProps) {
     *surface = -1;
     if (met) {
         *met = {};
@@ -442,7 +496,8 @@ bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_
     }
     const bool surfaces = g_surfaces.load(std::memory_order_relaxed);
     for (int attempt = 0; attempt < 3; ++attempt) {
-        const TouchFilter data{mask, ignore, 0, true};
+        TouchFilter data{mask, ignore, 0, true};
+        data.passProps = passProps;
         const Filter filter{reinterpret_cast<uintptr_t>(&OnTouchFilter),
                             reinterpret_cast<uintptr_t>(&data)};
         alignas(16) const float begin[4] = {start[0], start[1], start[2], 1.0f};
@@ -582,6 +637,54 @@ bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t
     return false;
 }
 
+int TypeOf(uintptr_t object) {
+    return object && g_base ? TypeOfOwner(object) : -1;
+}
+
+uintptr_t CastProp(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out,
+                   int* type) {
+    *out = {};
+    *type = -1;
+    if (!CanCast() || !ignore) {
+        return 0;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(from[i]) || !std::isfinite(to[i])) {
+            return 0;
+        }
+    }
+    const PropFilter data{ignore};
+    const Filter filter{reinterpret_cast<uintptr_t>(&OnPropFilter),
+                        reinterpret_cast<uintptr_t>(&data)};
+    alignas(16) const float begin[4] = {from[0], from[1], from[2], 1.0f};
+    alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
+    alignas(16) float hit[4]{};
+    alignas(16) float direction[4]{};
+    void* object = nullptr;
+    int part = -1;
+    t_ours = true;
+    const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+        reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction, &object,
+        &part, nullptr);
+    out->surface = found && object && g_surfaces.load(std::memory_order_relaxed)
+                       ? reinterpret_cast<SurfaceFn>(g_base + kSurface)(object, part, hit)
+                       : -1;
+    t_ours = false;
+    if (!found) {
+        return 0;
+    }
+    std::memcpy(out->at, hit, 3 * sizeof(float));
+    std::memcpy(out->normal, direction, 3 * sizeof(float));
+    out->part = reinterpret_cast<uintptr_t>(object);
+    for (int i = 0; i < data.count; ++i) {
+        if (data.entry[i] == out->part) {
+            *type = data.type[i];
+            return data.owner[i];
+        }
+    }
+    return 0;
+}
+
 bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out) {
     *out = {};
     if (!CanCast() || !ignore) {
@@ -620,6 +723,7 @@ bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out)
             m.entry = data.kept.entry[i];
             m.flags = data.kept.flags[i];
             m.vtable = data.kept.owner[i] ? At(data.kept.owner[i]) - g_base : 0;
+            m.type = data.kept.owner[i] ? TypeOfOwner(data.kept.owner[i]) : -1;
         }
     }
     // 2. What a ray that keeps everything meets, one after the other.
