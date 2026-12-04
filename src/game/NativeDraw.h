@@ -381,7 +381,7 @@ enum class State {
 };
 
 // Why a blade near the mouth does not go in (added together).
-enum Miss { kNoGrip = 1, kNotAway = 2, kTooFarOff = 4, kTooFarOut = 8, kTooTurned = 16 };
+enum Miss { kNoGrip = 1, kNotAway = 2, kTooFarOff = 4, kTooFarOut = 8, kTooTurned = 16, kTooFast = 32 };
 
 // Whether to light up the scabbard: the player is trying to put the sword away. Not with
 // the grip let go, or while it has not left the mouth since it was drawn. Once it starts
@@ -1141,13 +1141,28 @@ private:
                 armed_ = true;
             }
         }
+        // Only a blade that was moving slowly goes in (bout 125, the owner: "biggest jank
+        // was the sword being too easy to put in when trying to swing": a swing past the hip,
+        // lined up with the mouth, was taken in at 88 cm out). Its speed against the scabbard
+        // in the image before this one: a swing is fast before it reaches the mouth, putting
+        // it away is slow.
+        const float* tip = blade_ + 12;
+        float speed = 0.0f;
+        if (tipKnown_ && in.dt > 0.0f) {
+            speed = std::hypot(tip[0] - lastTip_[0], tip[1] - lastTip_[1], tip[2] - lastTip_[2]) /
+                    in.dt;
+        }
+        std::memcpy(lastTip_, tip, sizeof(lastTip_));
+        tipKnown_ = true;
+        const bool slow = lastSpeed_ <= kSheatheSpeed;
+        lastSpeed_ = std::isfinite(speed) ? speed : 0.0f;
         nearMouth_ = off <= 35.0f && along >= 30.0f && along <= kClear + 40.0f;
         // Wider than before (20 cm off, 50 in): the same day's misses were 16 to 25 cm off
         // and up to 56 cm in.
         miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
                 (off <= 24.0f ? 0 : kTooFarOff) |
                 (along >= kClear - 58.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
-                (z[2] >= kTurned ? 0 : kTooTurned);
+                (z[2] >= kTurned ? 0 : kTooTurned) | (slow ? 0 : kTooFast);
         return miss_ == 0;
     }
 
@@ -1370,6 +1385,11 @@ private:
     float deepestAt_[3] = {};  // and where the right hand was, on the scabbard
     bool nearMouth_ = false;
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
+    // The blade's place against the scabbard one image ago, and since when it has been slow.
+    bool tipKnown_ = false;
+    float lastTip_[3] = {};
+    float lastSpeed_ = 0.0f;  // cm/s, the image before
+    static constexpr float kSheatheSpeed = 300.0f;  // cm/s against the scabbard
     uint64_t heldAt_ = 0;     // when Enters first saw it held since it was drawn (ms), or 0
     static constexpr uint64_t kArmMs = 700;  // in the hand this long: it may go back
     int miss_ = 0;

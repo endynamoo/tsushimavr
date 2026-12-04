@@ -438,7 +438,10 @@ void TestInsert() {
         p.Run(200);
         Check("insert: not from far away", p.out.state == State::Held);
         Blade(&p, 80.0f, tilt, 0.0f);
-        p.Once();
+        // Held still at the mouth until it goes in: only a slow blade does (bout 125).
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
         Check("insert: starts", p.out.state == State::Sliding && p.out.inserting);
         float start = 0.0f;
         for (int k = 0; k < 16; ++k) {
@@ -1217,6 +1220,24 @@ void TestMiss() {
     Blade(&p, 70.0f, 0.0f, 0.0f);
     p.Run(50);
     Check("miss: none when it goes in", p.out.state == State::Sliding && p.out.miss == 0);
+}
+
+// Bout 125: "the sword too easy to put in when trying to swing". A swing that sweeps past
+// the mouth, already fast before it gets there, is not taken in; a still blade there is.
+void TestSwingPastMouth() {
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(200);
+    // Fast toward the mouth: 6 cm an image (about 430 cm/s), through the place it would enter.
+    for (float out = 130.0f; out >= 70.0f; out -= 6.0f) {
+        Blade(&p, out, 0.0f, 0.0f);
+        p.Once();
+        Check("swing: a fast blade past the mouth does not go in", p.out.state == State::Held);
+    }
+    // Then held still there: it goes in.
+    p.Run(100);
+    Check("swing: a still blade at the mouth goes in", p.out.state == State::Sliding);
 }
 
 // Bout 108: in the game's dash strike its animation swept the blade past the mouth with the
@@ -2915,6 +2936,7 @@ int main() {
     TestShowTarget();
     TestMiss();
     TestGameMove();
+    TestSwingPastMouth();
     TestGate();
     TestHolster();
     TestSideways();
