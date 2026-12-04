@@ -6790,11 +6790,14 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     if (tg::kPlaces[i].anchor != tg::Anchor::Wrist) {  // no swing on a forearm
                         tg::PivotPose(frame, tg::kPlaces[i].item, axis, angle, &pose);
                     }
+                    // Bout 119 (the owner): "shrink kunai 50% and should look good": the pair
+                    // on the forearm at half size (in the hand it stays as it is).
+                    const float size = mesh.shape == gadgetmesh::kKunaiWorn ? 0.5f : 1.0f;
                     for (int k = 0; k < 3; ++k) {
                         mesh.origin[k] = pose.at[k];
-                        mesh.x[k] = pose.x[k];
-                        mesh.y[k] = pose.y[k];
-                        mesh.z[k] = pose.z[k];
+                        mesh.x[k] = pose.x[k] * size;
+                        mesh.y[k] = pose.y[k] * size;
+                        mesh.z[k] = pose.z[k] * size;
                     }
                     ok = true;
                 }
