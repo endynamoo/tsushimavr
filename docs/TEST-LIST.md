@@ -24,7 +24,7 @@ Press L3 at anything janky. Say "check notes" when you jump out.
     - Start: thumb rest.
     - Kick: click or push up the left stick (the world slows, you stay fast).
     - Strike: draw-cut.
-    - The chain rework is still being built.
+    - Then (next restart) each HARD swing dashes Jin to the next enemy and kills, up to 5; the chain ends 3 s after the last swing.
 11. **Tanto assassination**: crouched with the tanto out, put the tip at an unaware enemy's neck.
 12. **Cutscene skip**: hold A for 2 s in a cutscene (the ring fills, then 16x speed).
 13. **Guard in a real fight**: only holding the blade up blocks. The left grip does nothing.
@@ -41,8 +41,6 @@ Press L3 at anything janky. Say "check notes" when you jump out.
 
 ## Being built now
 - Camera rework (eye anchor): the crouch button follows Jin down smoothly, plus helmet/mask/hair research. Toggle back to the old camera: camera_legacy.txt.
-- Standoff chain: everyone comes at once, each hard swing dashes through the next enemy, up to 5, with a chance to dismember.
-- Perfect-parry sound on Mushin.
 
 ## Still open from last night
 - Reins drop to the neck: the probe finds where the game ties the rein to Jin's hand.
