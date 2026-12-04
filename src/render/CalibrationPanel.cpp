@@ -21,8 +21,8 @@ constexpr UINT kValues = sizeof(Constants) / sizeof(float);
 static_assert(kValues == 20);
 constexpr UINT64 kMaskBytes =
     static_cast<UINT64>(promptimage::kWidth) * static_cast<UINT64>(promptimage::kHeight);
-static_assert(promptimage::kWidth == 512 && promptimage::kHeight == 512,
-              "the shader reads a 512 x 512 mask");
+static_assert(promptimage::kWidth == 1024 && promptimage::kHeight == 1024,
+              "the shader reads a 1024 x 1024 mask");
 
 bool Fail(Error* error, const char* step, HRESULT result) {
     if (error) {

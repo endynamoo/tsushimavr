@@ -1015,13 +1015,30 @@ set_target_properties(torso_gadgets_selftest PROPERTIES
 # The launcher, TsushimaVR.exe: settings, the headset's runtime, VR or flat, the game's
 # graphics settings, and Steam. It is installed next to the game with the uninstall
 # script, which is copied here under its installed name.
-add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp src/launcher/PreGameCalibration.cpp)
+add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp src/launcher/PreGameCalibration.cpp src/launcher/Launcher.rc)
 target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/include)
+# The version the launcher shows under its name ("Alpha 0.1.0 · build <commit>"), and the
+# commit it was built from. CMake runs again after each commit (HEAD's log is a configure
+# dependency), so the hash stays current.
+set(TSUSHIMAVR_VERSION "0.1.0")
+set(TSUSHIMAVR_COMMIT "")
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=7 HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                    OUTPUT_VARIABLE TSUSHIMAVR_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --absolute-git-dir WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                    OUTPUT_VARIABLE TSV_GIT_DIR OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(TSV_GIT_DIR AND EXISTS "${TSV_GIT_DIR}/logs/HEAD")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TSV_GIT_DIR}/logs/HEAD")
+    endif()
+endif()
 target_compile_definitions(tsushimavr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE
     _UNICODE
+    TSUSHIMAVR_VERSION="${TSUSHIMAVR_VERSION}"
+    TSUSHIMAVR_COMMIT="${TSUSHIMAVR_COMMIT}"
 )
 target_compile_options(tsushimavr_launcher PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi dwmapi uxtheme winhttp d3d11 openxr_loader)

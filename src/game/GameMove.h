@@ -176,7 +176,8 @@ class GameMove {
 public:
     // `action`: Jin's (kJinAction) as X goes in, or kUnknown, and then no early check.
     // `now` may be ahead: X goes in only then (LB let go first, kLetGoForXMs). Until then
-    // nothing is timed, and Jin's action is read again then, as leaving his guard changes it.
+    // nothing is timed, and the action X must change is the last one read before X, as
+    // leaving his guard changes it.
     void Start(Kind kind, uint64_t now, float health, int64_t action = kUnknown,
                bool readActionAtStart = false) {
         rebase_ = readActionAtStart;
@@ -188,6 +189,7 @@ public:
         dead_ = 0;
         health_ = health;
         action_ = action;
+        beforeX_ = kUnknown;
         actionAt_ = 0;
         landedAction_ = kUnknown;
         byAction_ = false;
@@ -206,12 +208,24 @@ public:
     // makes the player's own hit (unless the move had started).
     Event Update(uint64_t now, float health, int64_t action = kUnknown,
                  int32_t moveState = kMoveStateUnknown) {
-        if (phase_ == Phase::None || now < started_) {
+        if (phase_ == Phase::None) {
+            return Event::Nothing;
+        }
+        if (now < started_) {
+            // Before X: his action out of the guard, kept as the one X must change.
+            if (rebase_ && action != kUnknown) {
+                beforeX_ = action;
+            }
             return Event::Nothing;
         }
         if (rebase_) {
+            // The last action read before X, not the first one after it: X and the game's
+            // reply to it can both come before the first camera update past X (bout 133: in
+            // 4 of 7 finishers from a guard Jin's action changed 7 to 12 ms after X, before
+            // that update, so the change was taken for the action before X, the move for
+            // "nothing started" at 150 ms, and the killing swings came to nothing).
             rebase_ = false;
-            action_ = action;
+            action_ = beforeX_ != kUnknown ? beforeX_ : action;
         }
         if (now - started_ > kLongestMs) {
             phase_ = Phase::None;
@@ -326,6 +340,7 @@ private:
     uint64_t dead_ = 0;
     float health_ = 0.0f;
     int64_t action_ = kUnknown;
+    int64_t beforeX_ = kUnknown;  // with rebase_: his action at the last update before X
     uint64_t actionAt_ = 0;
     int64_t landedAction_ = kUnknown;
     bool endByAction_ = false;

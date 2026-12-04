@@ -1,6 +1,6 @@
 // The calibration prompt's panel (render/CalibrationPanel.cpp, game/CalibrationPrompt.h): a
 // world-fixed quad drawn over each eye's image, white text and a T-pose figure from a coverage
-// mask (render/CalibrationPromptImage.h, 512 x 512 bytes in a raw buffer: the prompt in the
+// mask (render/CalibrationPromptImage.h, 1024 x 1024 bytes in a raw buffer: the prompt in the
 // top half, "Done" in the bottom), on a dark panel, with the hold's progress as a bar.
 //
 // The four corners come in clip space from the CPU (CalibrationPrompt.h Corners), so no matrix
@@ -34,9 +34,9 @@ VSOut VSMain(uint id : SV_VertexID) {
     return output;
 }
 
-// One byte of the mask, 0 to 1. x in 0..511, y in 0..511.
+// One byte of the mask, 0 to 1. x in 0..1023, y in 0..1023.
 float Texel(int x, int y) {
-    uint index = (uint)(y * 512 + x);
+    uint index = (uint)(y * 1024 + x);
     uint word = mask.Load((index >> 2u) << 2u);
     return (float)((word >> ((index & 3u) * 8u)) & 255u) / 255.0;
 }
@@ -46,14 +46,14 @@ float4 PSMain(VSOut input) : SV_Target {
     float done = saturate(info.y);
 
     // The mask, bilinear, inside this half only.
-    float half0 = done * 256.0;
-    float2 p = float2(uv.x * 512.0 - 0.5, uv.y * 256.0 - 0.5);
+    float half0 = done * 512.0;
+    float2 p = float2(uv.x * 1024.0 - 0.5, uv.y * 512.0 - 0.5);
     float2 base = floor(p);
     float2 f = p - base;
-    int x0 = (int)clamp(base.x, 0.0, 511.0);
-    int x1 = (int)clamp(base.x + 1.0, 0.0, 511.0);
-    int y0 = (int)(clamp(base.y, 0.0, 255.0) + half0);
-    int y1 = (int)(clamp(base.y + 1.0, 0.0, 255.0) + half0);
+    int x0 = (int)clamp(base.x, 0.0, 1023.0);
+    int x1 = (int)clamp(base.x + 1.0, 0.0, 1023.0);
+    int y0 = (int)(clamp(base.y, 0.0, 511.0) + half0);
+    int y1 = (int)(clamp(base.y + 1.0, 0.0, 511.0) + half0);
     float top = lerp(Texel(x0, y0), Texel(x1, y0), f.x);
     float bottom = lerp(Texel(x0, y1), Texel(x1, y1), f.x);
     float text = lerp(top, bottom, f.y);

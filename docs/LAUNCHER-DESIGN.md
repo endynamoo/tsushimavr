@@ -47,7 +47,7 @@ a fake game folder: `build\shots\*.png` (not committed; see "Testing").
 |                       [ Get ViGEmBus ]   [ Recheck ]                           |
 |                                                                                |
 | [x] Skip launcher: next time, start the game right away (hold Shift to see this)|
-| ( Headset  [ Windows default: Virtual Desktop  v ]   [ ] Skip launcher )      |
+|                 ( Headset [ Virtual Desktop  v ]  [ ] Skip launcher )          |
 +--------------------------------------------------------------------------------+
 ```
 
@@ -61,7 +61,13 @@ a fake game folder: `build\shots\*.png` (not committed; see "Testing").
 - **One status line and one fix** (`Home()` in `LauncherCore.h`): "Ready for VR",
   or the first thing that stops the chosen mode with its fix button (Install, Get ViGEmBus,
   Browse...) and "N more". Recheck only when there is a problem. Labels are a word or three (the owner, bout 133); longer words are hover tips (`Tip`).
-- **Headset** and **Skip launcher**, in a quiet card at the bottom.
+- **The name and version**, centred at the top: "Alpha 0.1.0 RC1 · build 4f29bcb" from the
+  release in the game folder (its tag and commit), or this launcher's own build
+  (`TSUSHIMAVR_VERSION` and `TSUSHIMAVR_COMMIT`, set by CMake from git; `VersionLine`).
+- **Headset** and **Skip launcher**, in a quiet card as wide as Play. Headset lists plain
+  names only (`HeadsetList`): the runtimes the mod supports today (Virtual Desktop, SteamVR,
+  Meta Quest Link) that are installed, and Windows' active one by name if it is another;
+  Windows' active one is shown unless the player chose another. Paths are only in the report.
 
 ### Settings (built)
 

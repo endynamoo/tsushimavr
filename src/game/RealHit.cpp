@@ -25,6 +25,7 @@
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/Sides.h"
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
 #include "game/Standoff.h"
@@ -280,6 +281,20 @@ bool MayHit(uintptr_t weapon, uintptr_t target, bool* may) {
     }
 }
 
+// The game's side of a person (Sides.h), or -1.
+int SideOf(uintptr_t person) {
+    if (!person || !g_ready.load(std::memory_order_relaxed)) {
+        return -1;
+    }
+    __try {
+        return Function<SideFn>(kSideOfTarget)(person);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+std::mutex g_sidesLock;
+sides::Hostile g_hostile;  // under g_sidesLock; reset when Jin changes (a load)
+
 bool ReactingToJin(uintptr_t foe);
 bool SoloReactingNow(uintptr_t foe);
 extern std::atomic<bool> g_pairOn;
@@ -430,7 +445,9 @@ float MoveValue(gamemove::Kind kind, uintptr_t target) {
 swing::Swing g_swing;
 
 // aim_target.txt (SetAimTarget): the enemies Jin fought lately, and the one a VR swing aims at.
-constexpr int kFoes = 8;
+// Bout 133: in the intro's beach fight some 30 Mongols came and went near Jin; 8 left the
+// newest attackers out of the aim and the fake attack's tell.
+constexpr int kFoes = 16;
 constexpr uintptr_t kAttackTarget = 0x530;  // in Jin's holder: X's target (bout 45 scan)
 constexpr float kAimReach = 450.0f;         // cm from Jin
 constexpr uint64_t kAimMs = 1500;           // how long a swing's aim stays
@@ -1039,7 +1056,7 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         float there[3] = {}, health[2] = {};
         if (!foe || !ReadValue(foe, &vt) || vt != g_base + kPersonVtable ||
             !Read(foe + 0x180, there, sizeof(there)) || !Read(foe + 0x1970, health, sizeof(health)) ||
-            !(health[1] > 0.0f)) {
+            !(health[1] > 0.0f) || IsAlly(foe)) {
             continue;
         }
         const float d[3] = {there[0] - at[0], there[1] - at[1], there[2] - at[2]};
@@ -1330,8 +1347,12 @@ void Follow(ULONGLONG now) {
                 Log("hit: animal %s %llX went from %.2f to %.2f health", g_followedKind,
                     static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
             } else {
-                Log("real hit: %llX went from %.2f to %.2f health",
-                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed));
+                // Handed to the game's move, it lands later (bout 133: 7 of the 18 'no change'
+                // lines were finishers that landed just after).
+                Log("real hit: %llX went from %.2f to %.2f health%s",
+                    static_cast<unsigned long long>(g_followed), g_before, Health(g_followed),
+                    g_moving.load(std::memory_order_relaxed) ? " (the game's move is still on)"
+                                                             : "");
             }
         }
         g_followed = 0;
@@ -1838,6 +1859,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     animal::Seen seen;
     const animal::Target judged = Judge(target, cls, &seen);
     if (judged == animal::Target::None) {
+        return false;
+    }
+    // One of Jin's own (Sides.h): the blade passes him by, and the next ray goes on.
+    if (judged == animal::Target::Person && IsAlly(target)) {
+        Why("an ally (his side is Jin's)", target, vtable);
         return false;
     }
     if (judged == animal::Target::OwnHorse) {
@@ -2539,7 +2565,7 @@ bool Gaze(float* heading) {
 }
 
 void NoteFoe(uintptr_t foe) {
-    if (!foe) {
+    if (!foe || IsAlly(foe)) {  // the damage hook sees Jin's hits on allies too (Sides.h)
         return;
     }
     for (auto& f : g_foes) {
@@ -2690,6 +2716,32 @@ void SetGuardBreak(bool on) {
 
 bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
 
+void NoteAttackerOfJin(uintptr_t attacker) {
+    // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
+    // asks IsAlly, which takes it too.
+    NoteFoe(attacker);
+    const int side = SideOf(attacker);
+    std::lock_guard lock(g_sidesLock);
+    if (g_hostile.NoteAttacker(attacker, side)) {
+        Log("real hit: the enemies are side %d of the game's (%d different attackers of Jin, "
+            "none of side %d): side %d is Jin's, and his blade and guard leave them alone",
+            g_hostile.hostile(), g_hostile.attackers(g_hostile.hostile()),
+            3 - g_hostile.hostile(), 3 - g_hostile.hostile());
+    }
+}
+
+bool IsAlly(uintptr_t person) {
+    const int side = SideOf(person);
+    std::lock_guard lock(g_sidesLock);
+    return g_hostile.Ally(side);
+}
+
+bool IsEnemy(uintptr_t person) {
+    const int side = SideOf(person);
+    std::lock_guard lock(g_sidesLock);
+    return side != 0 && side == g_hostile.hostile();
+}
+
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]) {
     std::lock_guard guard(g_lock);
     g_tick = model && world ? GetTickCount64() : 0;
@@ -2715,6 +2767,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (jin && g_jin.exchange(jin, std::memory_order_relaxed) != jin) {
         g_seen.store(0, std::memory_order_relaxed);  // after a load, for example
         g_followed = 0;
+        std::lock_guard sides(g_sidesLock);
+        g_hostile.Reset();
     }
     if (jin) {
         uintptr_t mount = 0;
@@ -2845,6 +2899,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                         "game's move had started)",
                         name, why);
                 } else if (g_pendingKnown && Health(target) > 0.0f && MakeHit(g_pendingHit)) {
+                    g_followed = target;  // its health a moment after this hit, not the swing
+                    g_followedKind = nullptr;
+                    g_before = Health(target);
+                    g_followTick = now;
                     Log("finisher: the game's %s: %s: handed back, the player's hit is made",
                         name, why);
                 } else {
