@@ -227,6 +227,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The held-A cutscene skip: on with no file, "off" or its numbers (docs/CUTSCENE-SKIP.md);
         // and the mark the mod leaves while a skip has the game's sound off.
         L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
+        L"skip_seek.txt",  // the cutscene timeline probe (SkipSeekProbe.h)
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
         L"react_solo.txt", L"recenter.txt", L"rein_mount.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"training_mode.txt",

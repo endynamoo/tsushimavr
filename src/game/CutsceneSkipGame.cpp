@@ -16,6 +16,7 @@
 
 #include "common/Log.h"
 #include "game/CutsceneSkip.h"
+#include "game/SkipSeekProbe.h"
 #include "platform/PatternScan.h"
 
 namespace tsv::cutsceneskip {
@@ -320,6 +321,9 @@ bool OnInput(bool a, bool* tapA) {
         Log("skip: A held %.1f s: skipping the cutscene (the game's clock x%.1f until the "
             "gameplay camera is back)",
             settings.holdSeconds, settings.speed);
+        // A true skip first, if one is known (skip_seek.txt, SkipSeekProbe.h); else the
+        // fast-forward below.
+        skipseek::TrySeekToEnd();
     }
 
     const RunOutput run = g_run.Update(hold.fire, seen, now, settings);

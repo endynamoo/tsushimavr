@@ -19,6 +19,7 @@ add_library(tsushimavr SHARED
     src/game/AudioProbe.cpp
     src/game/CameraProbe.cpp
     src/game/CutsceneSkipGame.cpp
+    src/game/SkipSeekProbe.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp

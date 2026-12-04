@@ -50,6 +50,7 @@
 #include "game/ArrowNock.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
@@ -10025,6 +10026,13 @@ void OnSetPose(SafetyHookContext& ctx) {
                               : 0;
     const CameraKind kind = KindOf(view, mainView, site);
     LogCameraSite(view, site, kind);
+    if (kind == CameraKind::Scripted && view == mainView) {
+        // skip_seek.txt: the cutscene's timeline probe (SkipSeekProbe.h); the caller's
+        // registers are intact at SetPose's first instruction.
+        skipseek::OnScriptedPose(site, static_cast<uintptr_t>(ctx.rbx),
+                                 static_cast<uintptr_t>(ctx.rsi),
+                                 static_cast<uintptr_t>(ctx.rbp), view);
+    }
     if (kind != CameraKind::Other) {
         standoff::NoteCamera(site, kind == CameraKind::Scripted);
     }
@@ -13359,6 +13367,7 @@ void ControlThread() {
         // cutscene_skip.txt: the held A that skips a cutscene (docs/CUTSCENE-SKIP.md). No file:
         // on, with its defaults; "off" turns it off.
         cutsceneskip::ReadSettings(g_dir);
+        skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {

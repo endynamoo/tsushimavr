@@ -119,6 +119,38 @@ end), started through the candidate's registration. Not found as a native functi
 could call [static]. Calling it without the script that owns the scene would leave the
 mission's state half done. **Not used.**
 
+### The cutscene's timeline (skip_seek.txt, a probe)
+
+[static] unless tagged; code in [`SkipSeekProbe.cpp`](../src/game/SkipSeekProbe.cpp).
+
+- **The in-engine cutscene camera is an animated actor's bone.** `+0xA332E0` (the method in
+  the vtable at `+0x12281B0` whose SetPose call returns to `+0xA33664`) runs only while the main
+  view's `+0x730` is its owner (`rcx - 0x290`). It gets an animated object from `+0xA317A0`
+  (`[rbp - 0x10]`, a bone index at `[rbp - 8]`, an FOV bone at `[rbp - 4]`) and makes the camera
+  from the bone's matrix. So the timeline is that actor's animation clip; its clock, time and
+  length fields are not known yet. High confidence on the camera, none on the clock.
+- **The game has very little RTTI**: no CCinematic, CCutscene or Timeline class names. Type
+  names in its own tables: `CTandem`, `CTandemPlay`, `CTandemUsable`, `CAnimConversation`,
+  `CConversation`, `CSequence`, `CAnimationClip`, `CSpliceHolder`. The skip fields
+  (`DISABLE_CAN_SKIP_CUTSCENE`, `SKIP_CUTSCENE_WARP_TARGET`) sit in the conversation step's
+  schema, with `CUSTOM_CAMERA`, `FADE_*` and `INTRO_TANDEM_USABLE_FILE`: a story cutscene is
+  probably a conversation step that plays a tandem [guess].
+- **Audio**: Wwise is linked in and exports `GetSourcePlayPosition` (`+0xF1F410`) and
+  `SeekOnEvent` (`+0xF23D80`). Only one place calls them: the game's sound object
+  (`+0x5BDCF0`: `+0x6C` a pending seek in s, `+0x68` the position in s, `+0x60` the playing id).
+  The positions go to the **subtitles** (`+0x181A820`, `+0xA8CDF0`), which time each line by
+  its voice's audio position. No sign yet that the animation waits for the audio: the 2x the
+  owner saw is not explained [guess: the scene's script waits for each voice line to end,
+  which runs at real speed].
+- **No seek, end or finish method was found.** `TrySeekToEnd()` only logs that.
+
+The probe, `skip_seek.txt` in the game folder (dev switch, off with no file): while the
+`+0xA33664` camera owns the view, once a second, `skipseek:` lines with the owner, the actor,
+the game clock's seconds against real ones, every field of the owner, the actor,
+`[owner + 0x38]` and `[[owner + 0x38] + 0x2F8]` (0x800 bytes each) that moved like a clock two
+seconds in a row (its rate a real second and a game second), and the subtitles' voice lines
+with their audio positions. Read only.
+
 ### The game's fast-forward (used)
 
 - **`+0x56F440` is SetTimeScaleSlot(clock, slot, scale)** [static, high confidence: read
