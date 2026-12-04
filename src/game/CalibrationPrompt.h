@@ -154,11 +154,12 @@ private:
 
 // The panel in the LOCAL space (OpenXR: metres, +Y up, -Z forward): its centre, and its right
 // and up half-extents. Upright, facing the head, kDistance ahead along the head's level
-// forward and kBelow under the eyes, kWidth x kHeight (the image is 2:1).
+// forward and kBelow under the eyes, kWidth x kHeight (the image is 2:1; 0.8 m at 1.6 m is
+// about 28 degrees, well inside any headset's view, owner bout 137).
 inline constexpr float kDistance = 1.6f;
 inline constexpr float kBelow = 0.10f;
-inline constexpr float kWidth = 1.0f;
-inline constexpr float kHeight = 0.5f;
+inline constexpr float kWidth = 0.8f;
+inline constexpr float kHeight = 0.4f;
 
 struct Panel {
     float centre[3] = {};
@@ -304,18 +305,21 @@ inline float QuadYaw(const Panel& panel) {
 }
 
 // The panel's pixels on the CPU, as shaders/calibration_panel.hlsl draws them in the game:
-// `mask` is CalibrationPromptImage.h's 512 x 512 coverage, `out` 512 x 256 RGBA (or BGRA),
-// premultiplied by alpha, sRGB-encoded bytes (the colours are display colours).
+// `mask` is CalibrationPromptImage.h's coverage, kImageWidth x 2 kImageHalf (the two halves),
+// `out` kImageWidth x kImageHalf RGBA (or BGRA), one pixel per mask texel (sharp: nothing is
+// resampled), premultiplied by alpha, sRGB-encoded bytes (the colours are display colours).
+inline constexpr int kImageWidth = 1024;
+inline constexpr int kImageHalf = 512;
 inline void ShadePanel(const unsigned char* mask, bool done, float progress, float alpha,
                        bool bgra, unsigned char* out) {
-    const int half = done ? 256 : 0;
+    const int half = done ? kImageHalf : 0;
     const float fill = 0.06f + 0.88f * std::fmin(1.0f, std::fmax(0.0f, progress));
     alpha = std::fmin(1.0f, std::fmax(0.0f, alpha));
-    for (int y = 0; y < 256; ++y) {
-        const float v = (static_cast<float>(y) + 0.5f) / 256.0f;
-        for (int x = 0; x < 512; ++x) {
-            const float u = (static_cast<float>(x) + 0.5f) / 512.0f;
-            const float text = static_cast<float>(mask[(y + half) * 512 + x]) / 255.0f;
+    for (int y = 0; y < kImageHalf; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / kImageHalf;
+        for (int x = 0; x < kImageWidth; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / kImageWidth;
+            const float text = static_cast<float>(mask[(y + half) * kImageWidth + x]) / 255.0f;
             const float edge = std::fmin(std::fmin(u, 1.0f - u), std::fmin(v, 1.0f - v) * 2.0f);
             const float t = std::fmin(1.0f, std::fmax(0.0f, edge / 0.012f));
             const float panel = t * t * (3.0f - 2.0f * t);
@@ -333,7 +337,7 @@ inline void ShadePanel(const unsigned char* mask, bool done, float progress, flo
                 k = k + (1.0f - k) * text;
             }
             const float a = (0.86f + 0.14f * std::fmax(text, inBar ? 1.0f : 0.0f)) * panel * alpha;
-            unsigned char* p = out + (static_cast<size_t>(y) * 512 + x) * 4;
+            unsigned char* p = out + (static_cast<size_t>(y) * kImageWidth + x) * 4;
             const auto byte = [](float value) {
                 return static_cast<unsigned char>(std::fmin(255.0f, std::fmax(0.0f, value * 255.0f + 0.5f)));
             };

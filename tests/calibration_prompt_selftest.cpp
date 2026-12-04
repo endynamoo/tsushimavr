@@ -254,10 +254,10 @@ int main() {
         float c[4][4];
         Corners(panel, eye, c);
         // Half the width 0.5 m at 1.6 m: 0.3125 of the half-view.
-        Near("corners: top left x", c[0][0] / c[0][3], -0.5f / kDistance);
-        Near("corners: top left y", c[0][1] / c[0][3], 0.25f / kDistance);
-        Near("corners: bottom right x", c[3][0] / c[3][3], 0.5f / kDistance);
-        Near("corners: bottom right y", c[3][1] / c[3][3], -0.25f / kDistance);
+        Near("corners: top left x", c[0][0] / c[0][3], -kWidth * 0.5f / kDistance);
+        Near("corners: top left y", c[0][1] / c[0][3], kHeight * 0.5f / kDistance);
+        Near("corners: bottom right x", c[3][0] / c[3][3], kWidth * 0.5f / kDistance);
+        Near("corners: bottom right y", c[3][1] / c[3][3], -kHeight * 0.5f / kDistance);
         Near("corners: w is the distance", c[0][3], kDistance);
         Near("corners: depth in range", c[0][2] / c[0][3], 0.5f);
         // An off-centre field of view moves it.
@@ -292,12 +292,20 @@ int main() {
             }
             return n;
         };
-        Check("image: the prompt's text", count(160, 20, 512, 140) > 2000);
-        Check("image: the figure", count(20, 30, 150, 200) > 300);
-        Check("image: the bar's rows are clear", count(0, 212, 512, 236) == 0);
-        Check("image: done's text", count(190, 256 + 50, 512, 256 + 190) > 2000);
-        Check("image: done's bar rows are clear", count(0, 256 + 212, 512, 256 + 236) == 0);
-        Check("image: the edges are clear", count(0, 0, 512, 8) == 0 && count(0, 504, 512, 512) == 0);
+        Check("image: the size", promptimage::kWidth == kImageWidth && promptimage::kHeight == 2 * kImageHalf);
+        Check("image: the prompt's text", count(300, 40, 1024, 280) > 8000);
+        Check("image: the figure", count(40, 60, 260, 360) > 1200);
+        Check("image: the bar's rows are clear", count(0, 424, 1024, 460) == 0);
+        Check("image: done's text", count(400, 512 + 100, 1024, 512 + 340) > 8000);
+        Check("image: done's bar rows are clear", count(0, 512 + 424, 1024, 512 + 460) == 0);
+        // Everything inside a 48 px margin (owner, bout 137: it did not fit in its panel).
+        for (int half = 0; half < 2; ++half) {
+            const int top = half * 512;
+            Check("image: the top margin", count(0, top, 1024, top + 48) == 0);
+            Check("image: the bottom margin", count(0, top + 464, 1024, top + 512) == 0);
+            Check("image: the left margin", count(0, top, 48, top + 512) == 0);
+            Check("image: the right margin", count(976, top, 1024, top + 512) == 0);
+        }
     }
 
     // Before the game (the launcher's step) and the mod's start.
@@ -398,27 +406,29 @@ int main() {
         // The CPU's pixels: as the shader.
         std::vector<uint8_t> mask(static_cast<size_t>(promptimage::kWidth) * promptimage::kHeight);
         promptimage::Decode(mask.data());
-        std::vector<unsigned char> px(512 * 256 * 4);
+        std::vector<unsigned char> px(static_cast<size_t>(kImageWidth) * kImageHalf * 4);
         ShadePanel(mask.data(), false, 0.5f, 1.0f, false, px.data());
-        const auto at = [&](int x, int y) { return px.data() + (static_cast<size_t>(y) * 512 + x) * 4; };
+        const auto at = [&](int x, int y) {
+            return px.data() + (static_cast<size_t>(y) * kImageWidth + x) * 4;
+        };
         Check("pixels: the corner is clear", at(0, 0)[3] < 10);
-        Check("pixels: the panel is dark and nearly solid", at(256, 10)[3] > 200 && at(256, 10)[0] < 30);
-        Check("pixels: the bar is filled at a quarter", at(128, 220)[1] > 150 && at(128, 220)[0] < 100);
-        Check("pixels: and grey past half", at(400, 220)[1] < 80 && at(400, 220)[1] > 30);
+        Check("pixels: the panel is dark and nearly solid", at(512, 20)[3] > 200 && at(512, 20)[0] < 30);
+        Check("pixels: the bar is filled at a quarter", at(256, 440)[1] > 150 && at(256, 440)[0] < 100);
+        Check("pixels: and grey past half", at(800, 440)[1] < 80 && at(800, 440)[1] > 30);
         int white = 0;
-        for (int y = 30; y < 70; ++y) {
-            for (int x = 166; x < 460; ++x) white += at(x, y)[0] > 230 ? 1 : 0;
+        for (int y = 60; y < 140; ++y) {
+            for (int x = 310; x < 900; ++x) white += at(x, y)[0] > 230 ? 1 : 0;
         }
-        Check("pixels: the title is white", white > 1000);
+        Check("pixels: the title is white", white > 4000);
         ShadePanel(mask.data(), true, 0.0f, 1.0f, true, px.data());
         int doneWhite = 0;
-        for (int y = 60; y < 140; ++y) {
-            for (int x = 200; x < 360; ++x) doneWhite += at(x, y)[2] > 230 ? 1 : 0;
+        for (int y = 120; y < 280; ++y) {
+            for (int x = 410; x < 720; ++x) doneWhite += at(x, y)[2] > 230 ? 1 : 0;
         }
-        Check("pixels: Done in the other half", doneWhite > 1000);
+        Check("pixels: Done in the other half", doneWhite > 4000);
         ShadePanel(mask.data(), false, 0.0f, 0.5f, false, px.data());
-        Check("pixels: premultiplied", at(256, 10)[3] > 100 && at(256, 10)[3] < 120 &&
-                                           at(256, 10)[0] <= at(256, 10)[3]);
+        Check("pixels: premultiplied", at(512, 20)[3] > 100 && at(512, 20)[3] < 120 &&
+                                           at(512, 20)[0] <= at(512, 20)[3]);
     }
 
     // Handing the headset to the game (the launcher's black after the answer).

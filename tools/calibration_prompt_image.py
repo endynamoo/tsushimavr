@@ -2,11 +2,13 @@
 
     python tools/calibration_prompt_image.py
 
-Writes src/render/CalibrationPromptImage.h: one 512 x 512 coverage mask (0 to 255), run-length
+Writes src/render/CalibrationPromptImage.h: one 1024 x 1024 coverage mask (0 to 255), run-length
 coded, that the headset's panel (render/CalibrationPanel.cpp, shaders/calibration_panel.hlsl)
 draws white on a dark panel. The top half is the prompt ("Stand up straight, hold your arms out
-in a T" with a T-pose figure), the bottom half "Done". In each half, rows 212 to 236 are left
-empty for the progress bar that the shader draws. Needs Pillow and Windows' Segoe UI (or
+in a T" with a T-pose figure), the bottom half "Done": each half is the panel, 1024 x 512, at
+the resolution the headset shows it (sharp, nothing resampled). Everything stays inside a
+margin of 48 px, and rows 428 to 456 of each half (214/256 to 228/256) are left empty for the
+progress bar that the shader draws. Needs Pillow and Windows' Segoe UI (or
 Arial). The header is committed, so the mod's build does not need Python.
 """
 
@@ -15,7 +17,8 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-WIDTH, HALF = 512, 256
+WIDTH, HALF = 1024, 512
+MARGIN = 48
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'src', 'render', 'CalibrationPromptImage.h')
 
@@ -46,19 +49,32 @@ def figure(draw, cx, top, scale):
     draw.line([cx, hips, cx + 16 * scale, hips + 48 * scale], fill=255, width=w)
 
 
+def fits(draw, xy, text, f, right):
+    box = draw.textbbox(xy, text, font=f)
+    if box[2] > right or box[0] < MARGIN:
+        sys.exit('does not fit: %r (%d > %d)' % (text, box[2], right))
+    return box
+
+
 def prompt():
     image = Image.new('L', (WIDTH, HALF), 0)
     draw = ImageDraw.Draw(image)
-    figure(draw, 82, 34, 1.15)
-    title = font(BOLD, 36)
-    line = font(BOLD, 27)
-    small = font(PLAIN, 20)
-    draw.text((166, 30), 'Stand up straight', font=title, fill=255)
-    draw.text((166, 80), 'Hold your arms out', font=line, fill=255)
-    draw.text((166, 112), 'in a T', font=line, fill=255)
-    draw.text((166, 158), 'Let go of the grips, look ahead,', font=small, fill=255)
-    draw.text((166, 182), 'and hold still for 2 seconds', font=small, fill=255)
-    draw.text((WIDTH - 104, 240 - 2), 'B: skip', font=font(PLAIN, 14), fill=200)
+    # The figure, 2 x 50 * scale wide: scale 1.5 is 150 px, from the margin.
+    figure(draw, MARGIN + 80, 70, 1.6)
+    left, right = 310, WIDTH - MARGIN
+    title = font(BOLD, 64)
+    line = font(BOLD, 46)
+    small = font(PLAIN, 34)
+    fits(draw, (left, 52), 'Stand up straight', title, right)
+    draw.text((left, 52), 'Stand up straight', font=title, fill=255)
+    draw.text((left, 150), 'Hold your arms out in a T', font=line, fill=255)
+    fits(draw, (left, 150), 'Hold your arms out in a T', line, right)
+    for k, text in enumerate(['Let go of the grips, look ahead,', 'and hold still for 2 seconds']):
+        fits(draw, (left, 240 + 46 * k), text, small, right)
+        draw.text((left, 240 + 46 * k), text, font=small, fill=255)
+    skip = font(PLAIN, 28)
+    box = draw.textbbox((0, 0), 'B: skip', font=skip)
+    draw.text((right - (box[2] - box[0]), 370), 'B: skip', font=skip, fill=210)
     return image
 
 
@@ -66,9 +82,10 @@ def done():
     image = Image.new('L', (WIDTH, HALF), 0)
     draw = ImageDraw.Draw(image)
     # A check mark.
-    draw.line([70, 112, 104, 148, 170, 70], fill=255, width=14, joint='curve')
-    draw.text((200, 62), 'Done', font=font(BOLD, 64), fill=255)
-    draw.text((200, 150), 'Your body is calibrated', font=font(PLAIN, 24), fill=255)
+    draw.line([150, 220, 215, 290, 340, 140], fill=255, width=26, joint='curve')
+    draw.text((410, 110), 'Done', font=font(BOLD, 120), fill=255)
+    fits(draw, (410, 280), 'Your body is calibrated', font(PLAIN, 44), WIDTH - MARGIN)
+    draw.text((410, 280), 'Your body is calibrated', font=font(PLAIN, 44), fill=255)
     return image
 
 
@@ -77,8 +94,7 @@ def main():
     image.paste(prompt(), (0, 0))
     image.paste(done(), (0, HALF))
     pixels = image.tobytes()
-    # Rows 212 to 236 of each half stay empty for the bar (the shader draws it there), but
-    # for "B: skip" at its right end.
+    # Rows 428 to 456 of each half stay empty for the bar (the shader draws it there).
     runs = []
     value, count = pixels[0], 0
     for p in pixels:
