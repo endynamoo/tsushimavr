@@ -28,6 +28,8 @@ enum class Reason : uint8_t {
     JinFar,        // the shot is far from him: the game's camera is left to show it, so that
                    // the engine does not draw (and stream) two places at once
     Wild,          // his head moves too hard to ride along (comfort)
+    Dwell,         // his eyes would do, but the view stays on the screen a little (no
+                   // ping-pong: the dwell after a switch, or the wait for the game's next shot)
 };
 
 inline const char* ReasonText(Reason reason) {
@@ -44,6 +46,7 @@ inline const char* ReasonText(Reason reason) {
         case Reason::JinStill: return "Jin's skeleton is not posed";
         case Reason::JinFar: return "the shot is far from Jin (the game's camera shows it)";
         case Reason::Wild: return "his head moves too hard (comfort)";
+        case Reason::Dwell: return "staying on the screen a little (no ping-pong)";
     }
     return "?";
 }
@@ -56,10 +59,22 @@ struct Settings {
     // cm from the shot's camera to Jin's head. Past it, the game's own camera (bout 131: the
     // intro's frame rate fell by a third when a shot cut 15.6 m away while the view stayed
     // in his eyes; docs/CUTSCENE-POV.md, "Far shots"). Back in his eyes only once the shot
-    // is within returnDistance for returnSeconds: no flicker at the edge.
+    // is within returnDistance for returnSeconds: no flicker at the edge, and no 1 s near
+    // shot between two far ones (bout 133's 94 s and 165 s).
     float maxDistance = 1200.0f;
     float returnDistance = 900.0f;
-    float returnSeconds = 0.4f;
+    float returnSeconds = 1.5f;
+    // No ping-pong (the owner, bout 133): after any switch between his eyes and the screen,
+    // the view stays at least dwellSeconds in its new place. Only these switch at once: a
+    // shot past farNow (two far places loading is the worst), his head too hard to ride
+    // (shake or turn), and the hard reasons (off, hold, menu, movie, headset, camera lists).
+    // A Jin who cannot be read keeps the last eye through the dwell.
+    float dwellSeconds = 3.0f;
+    float farNow = 4000.0f;        // cm
+    // Once the view left his eyes in the middle of a shot, it waits for the game's next shot
+    // (a camera jump of shotCut cm in one image) before his eyes again, at most stayShot s.
+    float shotCut = 200.0f;
+    float stayShot = 20.0f;        // s (0: no wait for a new shot)
     float headMaxAge = 0.15f;      // s since his skeleton was last posed
     float graceSeconds = 0.2f;     // a lost Jin keeps the last eye this long before the screen
     float cutDistance = 60.0f;     // cm in one image: a cut (teleport), snapped, not smoothed
@@ -106,7 +121,9 @@ inline bool AddSite(uint32_t (&sites)[kListedSites], uint32_t site) {
 
 // One line of cutscene_pov.txt: "<name> <value>", '#' starts a comment. Names: pov <hex site>,
 // flat <hex site>, distance <cm> (the return distance goes to 75% of it), return <cm> (at
-// most the distance), wait <s> (near this long before his eyes again), shake <cm/s>, turn
+// most the distance), wait <s> (near this long before his eyes again), dwell <s> (the least
+// time between two switches), veryfar <cm> (a shot this far switches at once, dwell or not),
+// shot <s> (after leaving mid-shot, wait at most this long for the next shot), shake <cm/s>, turn
 // <deg/s>, calm <s>, yaw <deg/s> (0: the view never turns with him), lean <cm>. Returns false
 // for a line it does not understand.
 inline bool ParseLine(const char* line, Settings* settings) {
@@ -150,6 +167,12 @@ inline bool ParseLine(const char* line, Settings* settings) {
         settings->returnDistance = value < settings->maxDistance ? value : settings->maxDistance;
     } else if (is("wait") && value <= 10.0f) {
         settings->returnSeconds = value;
+    } else if (is("dwell") && value <= 30.0f) {
+        settings->dwellSeconds = value;
+    } else if (is("veryfar") && value >= 100.0f) {
+        settings->farNow = value;
+    } else if (is("shot") && value <= 120.0f) {
+        settings->stayShot = value;
     } else if (is("shake") && value >= 10.0f) {
         settings->wildShake = value;
         settings->calmShake = value * 0.4f;
@@ -309,6 +332,10 @@ struct Summary {
     int cuts = 0;
     int wild = 0;            // times it left his eyes for comfort
     int farShots = 0;        // times it left his eyes for a far shot (the game's camera)
+    int avoided = 0;         // switches the dwell (or the wait for a new shot) never made
+    int delayed = 0;         // switches it made, but only once the dwell was over
+    int shots = 0;           // the game's camera jumps (new shots) seen
+    float closest = 1.0e9f;  // s, the shortest time between two switches
     float mostShake = 0.0f;
     float mostTurn = 0.0f;   // rad/s
     Reason firstReason = Reason::Off;   // of the first image
@@ -325,14 +352,38 @@ public:
         const float dt = s.dt > 0.0f && s.dt < 0.25f ? s.dt : 0.0f;
         summary_.seconds += dt;
         const bool wasPov = pov_;
-        // A far shot: the game's camera at once past maxDistance; his eyes again only after
+        const float now = summary_.seconds;
+        blocked_ = false;
+        // A new shot of the game's: its camera jumps.
+        bool newShot = false;
+        const bool cameraRead = std::isfinite(s.camera[0]) && std::isfinite(s.camera[1]) &&
+                                std::isfinite(s.camera[2]);
+        if (cameraRead) {
+            if (haveCamera_ && dt > 0.0f) {
+                float jump2 = 0.0f;
+                for (int i = 0; i < 3; ++i) {
+                    const float d = s.camera[i] - lastCamera_[i];
+                    jump2 += d * d;
+                }
+                if (jump2 > settings.shotCut * settings.shotCut) {
+                    newShot = true;
+                    shotSince_ = true;
+                    ++summary_.shots;
+                }
+            }
+            for (int i = 0; i < 3; ++i) lastCamera_[i] = s.camera[i];
+            haveCamera_ = true;
+        }
+        const bool dwelling = now - lastSwitch_ < settings.dwellSeconds;
+        // A far shot: the game's camera past maxDistance; his eyes again only after
         // returnSeconds within returnDistance. Only a readable Jin moves it.
         const float distance = ShotDistance(s);
         if (s.jinRead && std::isfinite(distance)) {
             if (!away_ && distance > settings.maxDistance) {
                 away_ = true;
                 near_ = 0.0f;
-                if (pov_) ++summary_.farShots;
+            } else if (away_ && pov_ && distance <= settings.maxDistance) {
+                away_ = false;  // a far shot ridden out in his eyes (the dwell) is over
             } else if (away_) {
                 near_ = distance <= settings.returnDistance ? near_ + dt : 0.0f;
                 if (near_ >= settings.returnSeconds) {
@@ -340,13 +391,16 @@ public:
                 }
             }
         }
+        const bool veryFar = s.jinRead && std::isfinite(distance) && distance > settings.farNow;
         Reason hard = HardReason(s, settings);
         if (hard == Reason::Pov && away_) {
             hard = Reason::JinFar;
         }
-        // A Jin lost for a moment (a hitch, a skipped pose) keeps the last eye a little.
+        // A Jin lost for a moment (a hitch, a skipped pose) keeps the last eye a little, and
+        // through the dwell after a switch.
         const bool losable = hard == Reason::NoJin || hard == Reason::JinStill;
-        if (pov_ && losable && grace_ + dt <= settings.graceSeconds) {
+        if (pov_ && losable && (grace_ + dt <= settings.graceSeconds || dwelling)) {
+            blocked_ = grace_ + dt > settings.graceSeconds;
             grace_ += dt;
             out.pov = true;
             out.reason = Reason::Pov;
@@ -354,7 +408,16 @@ public:
             Finish(out, wasPov, dt);
             return out;
         }
-        if (hard != Reason::Pov) {
+        // A far shot waits out the dwell in his eyes (a short cost in frames), unless it is
+        // very far. Jin is readable then, so the eye goes on as usual.
+        const bool waitFar = pov_ && hard == Reason::JinFar && dwelling && !veryFar;
+        if (waitFar) {
+            blocked_ = true;
+        } else if (hard != Reason::Pov) {
+            if (pov_) {
+                Leave(newShot, now);
+                if (hard == Reason::JinFar) ++summary_.farShots;
+            }
             pov_ = false;
             wild_ = false;
             calm_ = 0.0f;
@@ -363,7 +426,7 @@ public:
             Finish(out, wasPov, dt);
             return out;
         }
-        grace_ = 0.0f;
+        if (!waitFar) grace_ = 0.0f;
         float target[3];
         Target(s, settings, target);
         const bool cut = motion_.Update(s.head, s.heading, s.dt, settings);
@@ -374,13 +437,17 @@ public:
         if (motion_.shake() > summary_.mostShake) summary_.mostShake = motion_.shake();
         if (motion_.turn() > summary_.mostTurn) summary_.mostTurn = motion_.turn();
         const bool storm = Storm(settings);
-        const bool tooHard = motion_.shake() > settings.wildShake ||
-                             motion_.turn() > settings.wildTurn || storm;
-        if (pov_ && tooHard) {
+        // Shake and turn leave at once (comfort); a storm of cuts waits out the dwell.
+        const bool shaken = motion_.shake() > settings.wildShake ||
+                            motion_.turn() > settings.wildTurn;
+        if (pov_ && (shaken || (storm && !dwelling))) {
+            Leave(newShot, now);
             pov_ = false;
             wild_ = true;
             calm_ = 0.0f;
             ++summary_.wild;
+        } else if (pov_ && storm) {
+            blocked_ = true;
         } else if (!pov_ && wild_) {
             const bool calm = motion_.shake() < settings.calmShake &&
                               motion_.turn() < settings.calmTurn && !storm;
@@ -389,7 +456,15 @@ public:
                 wild_ = false;
             }
         }
+        bool held = false;
         if (!pov_ && !wild_) {
+            // Not back within the dwell, nor in the shot it left in the middle of.
+            const bool sameShot = settings.stayShot > 0.0f && leftMidShot_ && !shotSince_ &&
+                                  now - leftAt_ < settings.stayShot;
+            held = dwelling || sameShot;
+            blocked_ = held;
+        }
+        if (!pov_ && !wild_ && !held) {
             pov_ = true;
             out.entered = !everPov_;
             everPov_ = true;
@@ -404,7 +479,7 @@ public:
             }
         }
         out.pov = pov_;
-        out.reason = pov_ ? Reason::Pov : Reason::Wild;
+        out.reason = pov_ ? Reason::Pov : (held ? Reason::Dwell : Reason::Wild);
         if (pov_) {
             Copy(out);
         }
@@ -464,9 +539,18 @@ private:
             summary_.firstReason = out.reason;
         }
         out.changed = out.pov != wasPov;
+        const float now = summary_.seconds;
         if (out.changed) {
             ++summary_.switches;
+            if (lastSwitch_ > -1.0e8f && now - lastSwitch_ < summary_.closest) {
+                summary_.closest = now - lastSwitch_;
+            }
+            lastSwitch_ = now;
+            if (pending_) ++summary_.delayed;
+        } else if (pending_ && !blocked_) {
+            ++summary_.avoided;  // it wanted to switch, and no longer does
         }
+        pending_ = blocked_ && !out.changed;
         if (out.pov) {
             summary_.povSeconds += dt;
         } else {
@@ -474,6 +558,21 @@ private:
         }
     }
 
+    // Out of his eyes: whether in the middle of a shot (no camera jump on this image).
+    void Leave(bool newShot, float now) {
+        leftMidShot_ = !newShot;
+        shotSince_ = false;
+        leftAt_ = now;
+    }
+
+    float lastSwitch_ = -1.0e9f;  // s into the cutscene
+    float leftAt_ = 0.0f;
+    bool leftMidShot_ = false;
+    bool shotSince_ = false;      // a new shot since the view left his eyes
+    bool haveCamera_ = false;
+    float lastCamera_[3] = {};
+    bool blocked_ = false;        // a switch was wanted on this image and held back
+    bool pending_ = false;        // ... on the last image
     bool started_ = false;
     bool pov_ = false;
     bool wild_ = false;
