@@ -19,8 +19,9 @@ night of 2026-12-03.** · **Total working hours so far: 66.**
 
 ## Alpha v0.1 release candidate (2026-12-03)
 
-**Releasing soon:** the release candidate is merged and its download is being tested as a
-new player would install it. The zip goes up as soon as that passes.
+**Download:** [TsushimaVR-alpha-v0.1.0-rc1.zip](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.0-alpha-rc1)
+(the release page has the install steps). Tested as a new player would install it, started
+from the launcher.
 
 - **Enemies that work together** and are trying to murder you as quickly as possible:
   several attack at once, archers shoot in turns, and they evade and guard with their own
