@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "game/ContactSparks.h"
+#include "game/PropKind.h"
 
 namespace tsv::groundray {
 namespace {
@@ -107,11 +108,31 @@ constexpr uintptr_t kCarriedVtable = 0x1208CB0;  // Jin's sword, scabbard and so
 constexpr uint32_t kTouchFlag = 0x2;
 constexpr int kBodySurface = 8;  // "Body": people and horses (RE-NOTES.md)
 
+// The entries that a filter kept, with their flags and owners, to tell what was met.
+struct Kept {
+    static constexpr int kSize = 16;
+    mutable int count = 0;
+    mutable uintptr_t entry[kSize] = {};
+    mutable uint32_t flags[kSize] = {};
+    mutable uintptr_t owner[kSize] = {};
+
+    void Note(uintptr_t e, uint32_t f, uintptr_t o) const {
+        if (count < kSize) {
+            entry[count] = e;
+            flags[count] = f;
+            owner[count] = o;
+            ++count;
+        }
+    }
+};
+
 struct TouchFilter {
     uint32_t mask;
     uintptr_t ignore;
     uintptr_t jin;  // 0: nothing that anybody carries. Otherwise, only nothing of Jin's.
     bool noPawns = false;  // not people, horses or other animals either
+    Kept kept;
+    bool passProps = false;  // not breakable props either (PropKind.h)
 };
 
 // Pawns: people (+0x113FB70), Jin (+0x1214EF0), the others whose type getter returns 14 to
@@ -127,14 +148,27 @@ uintptr_t OwnerOf(uintptr_t entry) {
     return part ? At(part + 0x10) : 0;
 }
 
-bool OnTouchFilter(const TouchFilter* filter, uintptr_t entry) {
-    const uintptr_t data = At(entry);
-    if (!data || !(*reinterpret_cast<const uint32_t*>(data + kFlags) & filter->mask)) {
-        return false;
+// An object's type number, from its vtable's getter (PropKind.h). Only an object that a
+// filter was given, and only a getter in the game's code.
+constexpr uintptr_t kImageSize = 0x4000000;
+int TypeOfOwner(uintptr_t owner) {
+    const uintptr_t vtable = At(owner);
+    if (vtable < g_base || vtable >= g_base + kImageSize) {
+        return -1;
     }
-    const uintptr_t owner = OwnerOf(entry);
+    const uintptr_t getter = At(vtable + 0x20);
+    if (getter < g_base || getter >= g_base + kImageSize) {
+        return -1;
+    }
+    return propkind::TypeFromGetter(reinterpret_cast<const uint8_t*>(getter));
+}
+
+bool KeepTouch(const TouchFilter* filter, uintptr_t owner) {
     if (!owner) {
         return true;
+    }
+    if (filter->passProps && propkind::Breakable(TypeOfOwner(owner))) {
+        return false;
     }
     if (At(owner) == g_base + kCarriedVtable) {
         const uintptr_t holder = filter->jin ? At(owner + 0x5A8) : 0;
@@ -153,17 +187,43 @@ bool OnTouchFilter(const TouchFilter* filter, uintptr_t entry) {
            !(body && At(body + 0x40) == filter->ignore);
 }
 
+bool OnTouchFilter(const TouchFilter* filter, uintptr_t entry) {
+    const uintptr_t data = At(entry);
+    if (!data) {
+        return false;
+    }
+    const uint32_t flags = *reinterpret_cast<const uint32_t*>(data + kFlags);
+    if (!(flags & filter->mask)) {
+        return false;
+    }
+    const uintptr_t owner = OwnerOf(entry);
+    if (!KeepTouch(filter, owner)) {
+        return false;
+    }
+    filter->kept.Note(entry, flags, owner);
+    return true;
+}
+
+// What the filter knew of the entry that the ray met.
+void Find(const Kept& kept, void* object, Met* met) {
+    *met = {};
+    met->entry = reinterpret_cast<uintptr_t>(object);
+    for (int i = 0; i < kept.count; ++i) {
+        if (kept.entry[i] == met->entry) {
+            met->flags = kept.flags[i];
+            met->vtable = kept.owner[i] ? At(kept.owner[i]) - g_base : 0;
+            met->type = kept.owner[i] ? TypeOfOwner(kept.owner[i]) : -1;
+        }
+    }
+}
+
 // The filter of CastHard: what the hands' filter leaves out for lack of a flag. It notes the
 // entries that it lets through, so that the flags of the one that is met can be told.
-constexpr uint32_t kGrassFlag = 0x200;
-constexpr uint32_t kWaterFlag = 0x4;
-
 struct HardFilter {
     uint32_t mask;
     uintptr_t ignore;
-    mutable int count = 0;
-    mutable uintptr_t entry[16] = {};
-    mutable uint32_t flags[16] = {};
+    bladelayers::Rule rule;
+    Kept kept;
 };
 
 bool OnHardFilter(const HardFilter* filter, uintptr_t entry) {
@@ -172,11 +232,14 @@ bool OnHardFilter(const HardFilter* filter, uintptr_t entry) {
         return false;
     }
     const uint32_t flags = *reinterpret_cast<const uint32_t*>(data + kFlags);
-    if (flags & (filter->mask | kGrassFlag | kWaterFlag)) {
+    if (!bladelayers::SecondKeeps(flags, filter->mask, filter->rule)) {
         return false;
     }
     const uintptr_t owner = OwnerOf(entry);
     if (owner) {
+        if (filter->rule.passProps && propkind::Breakable(TypeOfOwner(owner))) {
+            return false;
+        }
         const uintptr_t vtable = At(owner);
         if (vtable == g_base + kCarriedVtable) {
             return false;
@@ -191,12 +254,68 @@ bool OnHardFilter(const HardFilter* filter, uintptr_t entry) {
             return false;
         }
     }
-    if (filter->count < 16) {
+    filter->kept.Note(entry, flags, owner);
+    return true;
+}
+
+// The filter of CastProp: breakable props only, whatever their flags.
+struct PropFilter {
+    uintptr_t ignore;
+    mutable uintptr_t owner[8] = {};
+    mutable uintptr_t entry[8] = {};
+    mutable int type[8] = {};
+    mutable int count = 0;
+};
+
+bool OnPropFilter(const PropFilter* filter, uintptr_t entry) {
+    if (!At(entry)) {
+        return false;
+    }
+    const uintptr_t owner = OwnerOf(entry);
+    if (!owner || owner == filter->ignore) {
+        return false;
+    }
+    const int type = TypeOfOwner(owner);
+    if (!propkind::Breakable(type)) {
+        return false;
+    }
+    if (filter->count < 8) {
+        filter->owner[filter->count] = owner;
         filter->entry[filter->count] = entry;
-        filter->flags[filter->count] = flags;
+        filter->type[filter->count] = type;
         ++filter->count;
     }
     return true;
+}
+
+// The census filter (Look): every entry but Jin's and what he carries. `keep` false: it notes
+// them and keeps none.
+struct LookFilter {
+    uintptr_t ignore;
+    bool keep;
+    mutable int asked = 0;
+    Kept kept;
+};
+
+bool OnLookFilter(const LookFilter* filter, uintptr_t entry) {
+    const uintptr_t data = At(entry);
+    if (!data) {
+        return false;
+    }
+    const uint32_t flags = *reinterpret_cast<const uint32_t*>(data + kFlags);
+    const uintptr_t owner = OwnerOf(entry);
+    if (owner) {
+        if (At(owner) == g_base + kCarriedVtable) {
+            return false;
+        }
+        const uintptr_t body = At(owner + 0x328);
+        if (owner == filter->ignore || (body && At(body + 0x40) == filter->ignore)) {
+            return false;
+        }
+    }
+    ++filter->asked;
+    filter->kept.Note(entry, flags, owner);
+    return filter->keep;
 }
 
 }  // namespace
@@ -360,8 +479,11 @@ bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHi
 }
 
 bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
-               float at[3], float normal[3], int* surface) {
+               float at[3], float normal[3], int* surface, Met* met, bool passProps) {
     *surface = -1;
+    if (met) {
+        *met = {};
+    }
     if (!CanCast() || !ignore || !mask) {
         return false;
     }
@@ -372,11 +494,12 @@ bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_
         }
         start[i] = from[i];
     }
-    const TouchFilter data{mask, ignore, 0, true};
-    const Filter filter{reinterpret_cast<uintptr_t>(&OnTouchFilter),
-                        reinterpret_cast<uintptr_t>(&data)};
     const bool surfaces = g_surfaces.load(std::memory_order_relaxed);
     for (int attempt = 0; attempt < 3; ++attempt) {
+        TouchFilter data{mask, ignore, 0, true};
+        data.passProps = passProps;
+        const Filter filter{reinterpret_cast<uintptr_t>(&OnTouchFilter),
+                            reinterpret_cast<uintptr_t>(&data)};
         alignas(16) const float begin[4] = {start[0], start[1], start[2], 1.0f};
         alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
         alignas(16) float hit[4]{};
@@ -399,6 +522,9 @@ bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_
             std::memcpy(at, hit, 3 * sizeof(float));
             std::memcpy(normal, direction, 3 * sizeof(float));
             *surface = type;
+            if (met) {
+                Find(data.kept, object, met);
+            }
             return true;
         }
         // A body that the filter did not know: on from just past it.
@@ -429,10 +555,18 @@ bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintp
 }
 
 bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
-              float at[3], float normal[3], int* surface, int64_t* flags, Passed* passed) {
+              float at[3], float normal[3], int* surface, int64_t* flags, Passed* passed,
+              const bladelayers::Rule* rule, Met* met, bladelayers::Stop* why) {
     *surface = -1;
     *flags = -1;
     *passed = {};
+    if (met) {
+        *met = {};
+    }
+    if (why) {
+        *why = bladelayers::Stop::Through;
+    }
+    const bladelayers::Rule used = rule ? *rule : bladelayers::Rule{};
     // Without surface types nothing can be told apart, so nothing is met.
     if (!CanCast() || !ignore || !g_surfaces.load(std::memory_order_relaxed)) {
         return false;
@@ -445,7 +579,7 @@ bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t
         start[i] = from[i];
     }
     for (int attempt = 0; attempt < 3; ++attempt) {
-        HardFilter data{mask, ignore};
+        HardFilter data{mask, ignore, used};
         const Filter filter{reinterpret_cast<uintptr_t>(&OnHardFilter),
                             reinterpret_cast<uintptr_t>(&data)};
         alignas(16) const float begin[4] = {start[0], start[1], start[2], 1.0f};
@@ -465,17 +599,21 @@ bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t
         if (!found) {
             return false;
         }
-        int64_t known = -1;
-        for (int i = 0; i < data.count; ++i) {
-            if (data.entry[i] == reinterpret_cast<uintptr_t>(object)) {
-                known = data.flags[i];
-            }
-        }
-        if (contactsparks::Hard(type)) {
+        Met metHere;
+        Find(data.kept, object, &metHere);
+        const int64_t known = metHere.flags;
+        const bladelayers::Stop stop = bladelayers::SecondStops(type, known, used);
+        if (stop != bladelayers::Stop::Through) {
             std::memcpy(at, hit, 3 * sizeof(float));
             std::memcpy(normal, direction, 3 * sizeof(float));
             *surface = type;
             *flags = known;
+            if (met) {
+                *met = metHere;
+            }
+            if (why) {
+                *why = stop;
+            }
             return true;
         }
         if (passed->count < 2) {
@@ -497,6 +635,135 @@ bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t
         }
     }
     return false;
+}
+
+int TypeOf(uintptr_t object) {
+    return object && g_base ? TypeOfOwner(object) : -1;
+}
+
+uintptr_t CastProp(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out,
+                   int* type) {
+    *out = {};
+    *type = -1;
+    if (!CanCast() || !ignore) {
+        return 0;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(from[i]) || !std::isfinite(to[i])) {
+            return 0;
+        }
+    }
+    const PropFilter data{ignore};
+    const Filter filter{reinterpret_cast<uintptr_t>(&OnPropFilter),
+                        reinterpret_cast<uintptr_t>(&data)};
+    alignas(16) const float begin[4] = {from[0], from[1], from[2], 1.0f};
+    alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
+    alignas(16) float hit[4]{};
+    alignas(16) float direction[4]{};
+    void* object = nullptr;
+    int part = -1;
+    t_ours = true;
+    const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+        reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction, &object,
+        &part, nullptr);
+    out->surface = found && object && g_surfaces.load(std::memory_order_relaxed)
+                       ? reinterpret_cast<SurfaceFn>(g_base + kSurface)(object, part, hit)
+                       : -1;
+    t_ours = false;
+    if (!found) {
+        return 0;
+    }
+    std::memcpy(out->at, hit, 3 * sizeof(float));
+    std::memcpy(out->normal, direction, 3 * sizeof(float));
+    out->part = reinterpret_cast<uintptr_t>(object);
+    for (int i = 0; i < data.count; ++i) {
+        if (data.entry[i] == out->part) {
+            *type = data.type[i];
+            return data.owner[i];
+        }
+    }
+    return 0;
+}
+
+bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out) {
+    *out = {};
+    if (!CanCast() || !ignore) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(from[i]) || !std::isfinite(to[i])) {
+            return false;
+        }
+    }
+    const float way[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    if (!(length > 0.1f)) {
+        return false;
+    }
+    const bool surfaces = g_surfaces.load(std::memory_order_relaxed);
+    // 1. What the game asks the filter about, keeping none.
+    {
+        const LookFilter data{ignore, false};
+        const Filter filter{reinterpret_cast<uintptr_t>(&OnLookFilter),
+                            reinterpret_cast<uintptr_t>(&data)};
+        alignas(16) const float begin[4] = {from[0], from[1], from[2], 1.0f};
+        alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
+        alignas(16) float hit[4]{};
+        alignas(16) float direction[4]{};
+        void* object = nullptr;
+        int part = -1;
+        t_ours = true;
+        reinterpret_cast<RayFn>(g_base + kRay)(reinterpret_cast<void*>(g_base + kWorld), begin,
+                                               end, &filter, hit, direction, &object, &part,
+                                               nullptr);
+        t_ours = false;
+        out->askedCount = data.asked;
+        for (int i = 0; i < data.kept.count && i < Census::kAsked; ++i) {
+            Met& m = out->asked[i];
+            m.entry = data.kept.entry[i];
+            m.flags = data.kept.flags[i];
+            m.vtable = data.kept.owner[i] ? At(data.kept.owner[i]) - g_base : 0;
+            m.type = data.kept.owner[i] ? TypeOfOwner(data.kept.owner[i]) : -1;
+        }
+    }
+    // 2. What a ray that keeps everything meets, one after the other.
+    float start[3] = {from[0], from[1], from[2]};
+    for (int n = 0; n < Census::kCrossed; ++n) {
+        const LookFilter data{ignore, true};
+        const Filter filter{reinterpret_cast<uintptr_t>(&OnLookFilter),
+                            reinterpret_cast<uintptr_t>(&data)};
+        alignas(16) const float begin[4] = {start[0], start[1], start[2], 1.0f};
+        alignas(16) const float end[4] = {to[0], to[1], to[2], 1.0f};
+        alignas(16) float hit[4]{};
+        alignas(16) float direction[4]{};
+        void* object = nullptr;
+        int part = -1;
+        t_ours = true;
+        const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+            reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction,
+            &object, &part, nullptr);
+        const int type = found && object && surfaces
+                             ? reinterpret_cast<SurfaceFn>(g_base + kSurface)(object, part, hit)
+                             : -1;
+        t_ours = false;
+        if (!found) {
+            break;
+        }
+        Find(data.kept, object, &out->crossed[n]);
+        out->surface[n] = type;
+        const float done = std::sqrt((hit[0] - from[0]) * (hit[0] - from[0]) +
+                                     (hit[1] - from[1]) * (hit[1] - from[1]) +
+                                     (hit[2] - from[2]) * (hit[2] - from[2]));
+        out->along[n] = done;
+        ++out->crossedCount;
+        if (!(length - done > 1.0f)) {
+            break;
+        }
+        for (int i = 0; i < 3; ++i) {
+            start[i] = hit[i] + way[i] / length;
+        }
+    }
+    return out->askedCount > 0 || out->crossedCount > 0;
 }
 
 }  // namespace tsv::groundray

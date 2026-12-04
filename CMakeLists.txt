@@ -554,6 +554,17 @@ set_target_properties(blade_touch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for what the drawn katana's rays stop at (blade_layers.txt). Run:
+#   build\bin\blade_layers_selftest.exe
+add_executable(blade_layers_selftest tests/blade_layers_selftest.cpp)
+target_include_directories(blade_layers_selftest PRIVATE src)
+target_compile_options(blade_layers_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blade_layers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the drawn katana that stops at Jin's own body (no_sword_body.txt). Run:
 #   build\bin\sword_body_selftest.exe
 add_executable(sword_body_selftest tests/sword_body_selftest.cpp)

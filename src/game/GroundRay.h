@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "game/BladeLayers.h"
 #include "game/NativeDrop.h"
 
 namespace tsv::groundray {
@@ -56,8 +57,28 @@ bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintp
 // What has the surface type Body is gone through too, in case a kind of animal is not known.
 // `surface` gets the surface type of what is met, or -1 if it is not known.
 inline constexpr uint32_t kSolidFlag = 0x2;
+
+// What a ray met, for the log (docs/BLADE-TREES.md): the collision entry that the filter was
+// given, its flags and its owner's vtable, from the image's base (0: no owner, or not known).
+struct Met {
+    uintptr_t entry = 0;
+    int64_t flags = -1;  // -1: not known
+    uintptr_t vtable = 0;
+    int type = -1;       // its owner's type number (PropKind.h), -1 if not known
+};
+// passProps: breakable props (PropKind.h) are gone through, as a cut breaks them.
 bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
-               float at[3], float normal[3], int* surface);
+               float at[3], float normal[3], int* surface, Met* met = nullptr,
+               bool passProps = false);
+
+// The type number of a game object (PropKind.h): what the getter at +0x20 of its vtable
+// returns, read from the getter's code and not called. -1 if it is not such a getter.
+int TypeOf(uintptr_t object);
+
+// The first breakable prop (PropKind.h Breakable) between two points, whatever its flags,
+// for prop_hits.txt: its object, and the hit as CastBlade gives it. 0 if none.
+uintptr_t CastProp(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out,
+                   int* type);
 
 // What the rays above go through, as metal ornaments (RE-NOTES.md): things with none of
 // `mask`'s flags, nor grass's (0x200) or water's (0x4), and not people, horses, Jin or what
@@ -68,7 +89,29 @@ struct Passed {
     int surface[2] = {-1, -1};
     int64_t flags[2] = {-1, -1};  // -1: not known
 };
+// rule (the blade, BladeLayers.h): it also stops at what has any of rule->extra's flags
+// unless its surface type is soft, and never meets rule->skip's. Null: as above (the hands).
+// met and why, if not null: what it stopped at, and why.
 bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
-              float at[3], float normal[3], int* surface, int64_t* flags, Passed* passed);
+              float at[3], float normal[3], int* surface, int64_t* flags, Passed* passed,
+              const bladelayers::Rule* rule = nullptr, Met* met = nullptr,
+              bladelayers::Stop* why = nullptr);
+
+// For the log only (bladeprobe:, docs/BLADE-TREES.md): what is on the way between two points,
+// whatever its flags, other than Jin and what he carries. `asked`: the entries that the game
+// asked the filter about in one ray that keeps none (up to kAsked, with how many in all).
+// `crossed`: up to kCrossed things that a ray that keeps all of them meets, one after the
+// other, with their surface types and how far along (cm).
+struct Census {
+    static constexpr int kAsked = 12;
+    static constexpr int kCrossed = 4;
+    int askedCount = 0;
+    Met asked[kAsked];
+    int crossedCount = 0;
+    Met crossed[kCrossed];
+    int surface[kCrossed] = {-1, -1, -1, -1};
+    float along[kCrossed] = {};
+};
+bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out);
 
 }  // namespace tsv::groundray

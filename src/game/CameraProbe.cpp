@@ -49,6 +49,8 @@
 #include "game/CutscenePov.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
+#include "game/BladeLayers.h"
+#include "game/PropKind.h"
 #include "game/BladeTouch.h"
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
@@ -626,6 +628,12 @@ std::atomic<bool> g_physicalSword{false};  // physical_sword.txt turns it on
 // flags of what stops it (groundray::CastSolid).
 std::atomic<float> g_swordTurnLength{bladetouch::kTurnLength};
 std::atomic<uint32_t> g_swordMask{groundray::kSolidFlag};
+// blade_layers.txt (BladeLayers.h, docs/BLADE-TREES.md): what the second ray stops at, and the
+// bladeprobe: log lines. Without the file, the defaults.
+std::atomic<uint32_t> g_bladeExtra{bladelayers::kExtra};
+std::atomic<uint32_t> g_bladeSkip{bladelayers::kSkip};
+std::atomic<uint32_t> g_bladeSoft{bladelayers::kSoft};
+std::atomic<bool> g_bladeProbe{true};
 std::atomic<bool> g_swordTouching{false};  // it is held out of something now
 std::atomic<bool> g_swordBody{true};       // no_sword_body.txt turns it off (SwordBody.h)
 std::atomic<float> g_handEmpty[2] = {0.0f, 0.0f};  // how far each hand holds nothing, 0 to 1
@@ -5227,14 +5235,21 @@ struct HardSeen {
 
 // The nearer of what the rays with the flag found (`found`, at `at`) and a hard thing
 // without it. True if either is there; `at`, `normal` and `surface` are then the nearer one.
+// rule, met and why (the blade, BladeLayers.h): the second ray's rule, and what the nearer
+// one was: `why` is Through when it was the first ray's.
 bool NearerHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t mask,
-                bool found, float at[3], float normal[3], int* surface, HardSeen* seen) {
+                bool found, float at[3], float normal[3], int* surface, HardSeen* seen,
+                const bladelayers::Rule* rule = nullptr, groundray::Met* met = nullptr,
+                bladelayers::Stop* why = nullptr) {
     float hardAt[3], hardNormal[3];
     int hardSurface = -1;
     int64_t flags = -1;
     groundray::Passed passed;
+    groundray::Met hardMet;
+    bladelayers::Stop hardWhy = bladelayers::Stop::Through;
     const bool hard = groundray::CastHard(from, to, ignore, mask, hardAt, hardNormal,
-                                          &hardSurface, &flags, &passed);
+                                          &hardSurface, &flags, &passed, rule, &hardMet,
+                                          &hardWhy);
     for (int i = 0; i < passed.count; ++i) {
         const int index = HardSeen::Index(passed.surface[i]);
         ++seen->passed[index];
@@ -5257,7 +5272,81 @@ bool NearerHard(const float from[3], const float to[3], uintptr_t ignore, uint32
     std::memcpy(at, hardAt, sizeof(hardAt));
     std::memcpy(normal, hardNormal, sizeof(hardNormal));
     *surface = hardSurface;
+    if (met) {
+        *met = hardMet;
+    }
+    if (why) {
+        *why = hardWhy;
+    }
     return true;
+}
+
+// The bladeprobe: lines (blade_layers.txt, docs/BLADE-TREES.md). One line for each object
+// that the blade meets, the first time, with its flags: one poke at a tree tells them.
+void LogBladeMet(const groundray::Met& met, int surface, bladelayers::Stop why, uint32_t mask,
+                 const float at[3], uint64_t now) {
+    static bladelayers::Seen seen;
+    static bladelayers::Limit limit(8, 1000);
+    if (!seen.First(met.entry ? met.entry : 1) || !limit.Allow(now)) {
+        return;
+    }
+    char flags[24];
+    bladelayers::FlagText(met.flags, flags, sizeof(flags));
+    char by[48];
+    if (why == bladelayers::Stop::Through) {
+        std::snprintf(by, sizeof(by), "the first ray (flags 0x%X)", mask);
+    } else {
+        std::snprintf(by, sizeof(by), "the second ray (%s)", bladelayers::StopName(why));
+    }
+    Log("bladeprobe: met %s, flags %s, owner type %d (%s) vtable +0x%llX, entry %llX, at "
+        "(%.0f, %.0f, %.0f), by %s",
+        nativedrop::SurfaceName(surface), flags, met.type, propkind::Name(met.type),
+        static_cast<unsigned long long>(met.vtable), static_cast<unsigned long long>(met.entry),
+        at[0], at[1], at[2], by);
+}
+
+// What is near a fast tip that met nothing: everything that the ray is asked about, whatever
+// its flags, and what a ray that keeps everything meets. At most every kCensusGap ms.
+void LogBladeCensus(const char* what, const float from[3], const float to[3], uintptr_t ignore,
+                    float speed, uint32_t mask, const bladelayers::Rule& rule) {
+    groundray::Census census;
+    if (!groundray::Look(from, to, ignore, &census)) {
+        return;
+    }
+    char text[900];
+    size_t used = 0;
+    text[0] = '\0';
+    for (int i = 0; i < census.crossedCount && used + 160 < sizeof(text); ++i) {
+        const groundray::Met& m = census.crossed[i];
+        char flags[24];
+        bladelayers::FlagText(m.flags, flags, sizeof(flags));
+        const bool first = m.flags >= 0 && (static_cast<uint32_t>(m.flags) & mask);
+        const bool second =
+            m.flags >= 0 && bladelayers::SecondKeeps(static_cast<uint32_t>(m.flags), mask, rule) &&
+            bladelayers::SecondStops(census.surface[i], m.flags, rule) != bladelayers::Stop::Through;
+        used += std::snprintf(text + used, sizeof(text) - used,
+                              "%s%s %s at %.0f cm (%s, vt +0x%llX; stops it: %s)",
+                              used ? ", " : "", nativedrop::SurfaceName(census.surface[i]), flags,
+                              census.along[i], propkind::Name(m.type),
+                              static_cast<unsigned long long>(m.vtable),
+                              first ? "first ray" : second ? "second ray" : "NO");
+    }
+    if (used + 40 < sizeof(text)) {
+        used += std::snprintf(text + used, sizeof(text) - used, "%sasked about %d:",
+                              used ? "; " : "", census.askedCount);
+    }
+    for (int i = 0; i < census.askedCount && i < groundray::Census::kAsked &&
+                    used + 40 < sizeof(text);
+         ++i) {
+        char flags[24];
+        bladelayers::FlagText(census.asked[i].flags, flags, sizeof(flags));
+        used += std::snprintf(text + used, sizeof(text) - used, " %s (%s, vt +0x%llX)", flags,
+                              propkind::Name(census.asked[i].type),
+                              static_cast<unsigned long long>(census.asked[i].vtable));
+    }
+    const float length = bladetouch::Distance(from, to);
+    Log("bladeprobe: %s at %.0f cm/s met nothing in %.0f cm; near it: %s", what,
+        static_cast<double>(speed), static_cast<double>(length), text);
 }
 
 void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
@@ -5420,6 +5509,13 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
     anchor[1] = centre[13] - (size > 0.1f ? centre[5] / size * 18.0f : 0.0f);
     anchor[2] = centre[14] - 25.0f;
     const uint32_t mask = g_swordMask.load(std::memory_order_relaxed);
+    // prop_hits.txt: a cut goes through breakable props (the game breaks them); a slow push
+    // stops at them as at anything solid (PropKind.h).
+    const bool passProps = !propkind::StopsAtBreakable(realhit::TipSpeed(), realhit::PropsOn());
+    const bladelayers::Rule rule{g_bladeExtra.load(std::memory_order_relaxed),
+                                 g_bladeSkip.load(std::memory_order_relaxed),
+                                 g_bladeSoft.load(std::memory_order_relaxed), passProps};
+    const bool probe = g_bladeProbe.load(std::memory_order_relaxed);
     // Where each hit was, and its surface: for the sparks of the plane that it gave.
     struct Hit {
         float at[3];
@@ -5429,14 +5525,20 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
     int hitCount = 0;
     blade.Update(anchor, pose, shape, active, dt,
                  g_swordTurnLength.load(std::memory_order_relaxed),
-                 [ignore, mask, &hitCount](const float* from, const float* to, float* at,
-                                           float* normal) {
+                 [ignore, mask, &hitCount, &rule, probe, now, passProps](
+                     const float* from, const float* to, float* at, float* normal) {
                      ++rays;
                      int surface = -1;
+                     groundray::Met metHit;
+                     bladelayers::Stop why = bladelayers::Stop::Through;
                      const bool hit = NearerHard(
                          from, to, ignore, mask,
-                         groundray::CastSolid(from, to, ignore, mask, at, normal, &surface), at,
-                         normal, &surface, &hard);
+                         groundray::CastSolid(from, to, ignore, mask, at, normal, &surface,
+                                              &metHit, passProps),
+                         at, normal, &surface, &hard, &rule, &metHit, &why);
+                     if (hit && probe) {
+                         LogBladeMet(metHit, surface, why, mask, at, now);
+                     }
                      if (hit) {
                          const bool named = surface >= 0 && surface < nativedrop::kSurfaceCount;
                          ++met[named ? surface : nativedrop::kSurfaceCount];
@@ -5447,6 +5549,37 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
                      }
                      return hit;
                  });
+    // blade_layers.txt's probe: a fast tip that met nothing looks at what is near it, along
+    // the way it went (and on 10 cm), and along the blade.
+    {
+        static float lastTip[3] = {};
+        static bool tipKnown = false;
+        static uint64_t lastCensus = 0;
+        static float tipTime = 0.0f;
+        float tip[3], hand[3];
+        bladetouch::ToWorld(shape.local[bladetouch::kTip], pose, tip);
+        bladetouch::ToWorld(shape.local[bladetouch::kHand], pose, hand);
+        const float moved = tipKnown ? bladetouch::Distance(tip, lastTip) : 0.0f;
+        tipTime += dt > 0.0f && dt <= 0.5f ? dt : 0.0f;
+        // The second image of a stereo pair has the same pose: wait for one that differs.
+        if (!active || !tipKnown || moved > 0.01f) {
+            const float speed = tipKnown && tipTime > 0.0f ? moved / tipTime : 0.0f;
+            if (probe && active && tipKnown &&
+                bladelayers::WantCensus(speed, hitCount > 0, now, lastCensus) &&
+                moved < bladetouch::kJump) {
+                lastCensus = now;
+                float past[3];
+                for (int k = 0; k < 3; ++k) {
+                    past[k] = tip[k] + (tip[k] - lastTip[k]) / moved * 10.0f;
+                }
+                LogBladeCensus("the tip", lastTip, past, ignore, speed, mask, rule);
+                LogBladeCensus("the blade", hand, tip, ignore, speed, mask, rule);
+            }
+            std::memcpy(lastTip, tip, sizeof(tip));
+            tipTime = 0.0f;
+        }
+        tipKnown = active;
+    }
     // sparks.txt: the first place that it touches gives a burst as it comes, and a stream
     // as it slides along.
     {
@@ -5566,7 +5699,9 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
         if (hard.Any()) {
             char text[512];
             hard.Text(text, sizeof(text));
-            Log("swordtouch: second ray, things without flag 0x%X: %s", mask, text);
+            Log("swordtouch: second ray, things without flag 0x%X (it also stops at flags "
+                "0x%X unless soft, never at 0x%X): %s",
+                mask, rule.extra, rule.skip, text);
             hard = HardSeen();
         }
         missed = blade.missed();
@@ -11122,6 +11257,9 @@ void ControlThread() {
         // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
         realhit::SetHeavySwings(GetFileAttributesW((g_dir + L"no_heavy_swing.txt").c_str()) ==
                                 INVALID_FILE_ATTRIBUTES);
+        // prop_hits.txt: real swings break breakable props (PropKind.h, RealHit.h).
+        realhit::SetProps(GetFileAttributesW((g_dir + L"prop_hits.txt").c_str()) !=
+                          INVALID_FILE_ATTRIBUTES);
         // animal_hits.txt: real swings hit animals too (AnimalKind.h).
         realhit::SetAnimals(GetFileAttributesW((g_dir + L"animal_hits.txt").c_str()) !=
                             INVALID_FILE_ATTRIBUTES);
@@ -11539,6 +11677,37 @@ void ControlThread() {
             }
             if (mask == 0) {
                 mask = groundray::kSolidFlag;
+            }
+            // blade_layers.txt (BladeLayers.h): what the second ray stops at, and its probe.
+            // Its `solid` wins over the flags above.
+            {
+                std::ifstream layersFile(g_dir + L"blade_layers.txt");
+                bladelayers::Layers layers;
+                int bad = 0;
+                if (layersFile) {
+                    const std::string text((std::istreambuf_iterator<char>(layersFile)),
+                                           std::istreambuf_iterator<char>());
+                    layers = bladelayers::Parse(text, &bad);
+                }
+                if (layers.solid) {
+                    mask = layers.solid;
+                }
+                const bool changed =
+                    (g_bladeExtra.exchange(layers.extra) != layers.extra) |
+                    (g_bladeSkip.exchange(layers.skip) != layers.skip) |
+                    (g_bladeSoft.exchange(layers.soft) != layers.soft) |
+                    (g_bladeProbe.exchange(layers.probe) != layers.probe);
+                static bool told = false;
+                static int toldBad = -1;
+                if (changed || !told || bad != toldBad) {
+                    told = true;
+                    toldBad = bad;
+                    Log("bladeprobe: the second ray stops at flags 0x%X unless the surface is "
+                        "soft (0x%X), never at 0x%X; the probe %s; blade_layers.txt %s, %d "
+                        "line(s) not understood",
+                        layers.extra, layers.soft, layers.skip, layers.probe ? "ON" : "off",
+                        layersFile ? "read" : "not there (the defaults)", bad);
+                }
             }
             const float oldLength = g_swordTurnLength.exchange(length);
             const uint32_t oldMask = g_swordMask.exchange(mask);
