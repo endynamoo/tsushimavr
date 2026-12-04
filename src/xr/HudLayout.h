@@ -36,7 +36,10 @@ struct Settings {
     float size = 46.0f;       // degrees: the quad's width, as seen from the eyes
     float band = 0.24f;       // the part of each side kept (0.05 to 0.5 of the image)
     float opacity = 0.95f;    // 0.1 to 1
-    float key = 0.0f;         // 0 (off) to 0.9: drop darker pixels, keep the bright HUD
+    // 0 (off) to 0.9: drop darker pixels, keep the bright HUD. Only for an image with no
+    // copy from before the game's UI pass (render/HudSplit.h): with one, the HUD is taken
+    // from the difference, and the key is not needed.
+    float key = 0.6f;
     float reanchor = 3.0f;    // s looking elsewhere before it comes back (0: only by angle)
     float threshold = 30.0f;  // degrees the head turns before it comes back at once
     float smooth = 0.35f;     // s: how slowly it glides back
@@ -44,6 +47,15 @@ struct Settings {
     bool followPitch = true;  // also follow the head up and down
     int layout = 1;           // 1: the parts (kParts quads); 0: the band, one quad
     float spread = 1.0f;      // 0.5 to 2: how far the parts are from the middle
+    // Degrees from the head's pitch to the middle of the parts below and above. The owner
+    // (bout 126, 2026-12-03): "UI layout needs to be lower"; they were -21 and +5 with the
+    // tilt, and are now well below the line of sight, where the eyes glance down as to a
+    // car's dashboard, and the top ones just above it.
+    float bottom = -27.0f;
+    float top = 2.0f;
+    // The mask from the copy before the UI pass: a pixel the UI changed by more than `mask`
+    // (0 to 1, in the channel that changed most) is HUD.
+    float mask = 0.03f;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -66,6 +78,9 @@ inline Settings Valid(Settings s) {
     s.tilt = Clamp(s.tilt, -45.0f, 45.0f);
     s.layout = s.layout == 0 ? 0 : 1;
     s.spread = Clamp(s.spread, 0.5f, 2.0f);
+    s.bottom = Clamp(s.bottom, -60.0f, 0.0f);
+    s.top = Clamp(s.top, -30.0f, 30.0f);
+    s.mask = Clamp(s.mask, 0.005f, 0.5f);
     return s;
 }
 
@@ -101,6 +116,9 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "follow_pitch")) s.followPitch = value != 0.0f;
         else if (!std::strcmp(name, "layout")) s.layout = value != 0.0f ? 1 : 0;
         else if (!std::strcmp(name, "spread")) s.spread = value;
+        else if (!std::strcmp(name, "bottom")) s.bottom = value;
+        else if (!std::strcmp(name, "top")) s.top = value;
+        else if (!std::strcmp(name, "mask")) s.mask = value;
     }
     return Valid(s);
 }
@@ -221,12 +239,15 @@ inline Quad Place(const Settings& s, const Anchor& a, const float head[3], float
 
 // --- The parts (layout = 1) ------------------------------------------------------------------
 
-// A part of the image (u0, v0 to u1, v1, from 0 to 1, v down) and where its middle is shown,
-// in degrees from the anchor (yaw: left positive; pitch: up positive), before the spread.
+// A part of the image (u0, v0 to u1, v1, from 0 to 1, v down) and where its middle is shown:
+// yaw in degrees from the anchor (left positive, before the spread), in the row below
+// (Settings::bottom) or above (Settings::top), and `lower` degrees under its row.
 struct Part {
     const char* name;
     float u0, v0, u1, v1;
-    float yaw, pitch;
+    float yaw;
+    bool below;
+    float lower;
 };
 
 inline constexpr int kParts = 5;
@@ -239,21 +260,27 @@ inline constexpr int kParts = 5;
 // The shader (shaders/hud.hlsl) has the same rectangles: change both together.
 inline const Part* Parts() {
     static const Part parts[kParts] = {
-        {"bottom left", 0.00f, 0.70f, 0.32f, 1.00f, 17.0f, -15.0f},
-        {"bottom right", 0.68f, 0.70f, 1.00f, 1.00f, -17.0f, -15.0f},
-        {"top left", 0.00f, 0.00f, 0.32f, 0.25f, 17.0f, 11.0f},
-        {"top right", 0.68f, 0.00f, 1.00f, 0.25f, -17.0f, 11.0f},
-        {"subtitles", 0.32f, 0.80f, 0.68f, 1.00f, 0.0f, -17.0f},
+        {"bottom left", 0.00f, 0.70f, 0.32f, 1.00f, 17.0f, true, 0.0f},
+        {"bottom right", 0.68f, 0.70f, 1.00f, 1.00f, -17.0f, true, 0.0f},
+        {"top left", 0.00f, 0.00f, 0.32f, 0.25f, 17.0f, false, 0.0f},
+        {"top right", 0.68f, 0.00f, 1.00f, 0.25f, -17.0f, false, 0.0f},
+        {"subtitles", 0.32f, 0.80f, 0.68f, 1.00f, 0.0f, true, 2.0f},
     };
     return parts;
 }
 
+// Degrees from the anchor's pitch to a part's middle.
+inline float PartPitch(const Settings& s, const Part& p) {
+    return (p.below ? s.bottom : s.top) - p.lower;
+}
+
 // One part's quad: as big as it is in the band's quad (`size` degrees for the whole image),
-// moved to its own place around the anchor, and facing the eyes.
+// moved to its own place around the anchor, and facing the eyes. The band's tilt is not
+// added: the rows say where the parts are.
 inline Quad PlacePart(const Settings& s, const Anchor& a, const float head[3], float imageTanH,
                       float imageTanV, const Part& p) {
     const float yaw = a.yaw + p.yaw * s.spread * kDeg;
-    const float pitch = a.pitch + (s.tilt + p.pitch * s.spread) * kDeg;
+    const float pitch = a.pitch + PartPitch(s, p) * kDeg;
     Quad quad = PlaceAt(s.distance, yaw, pitch, head);
     const float du = p.u1 - p.u0, dv = p.v1 - p.v0;
     quad.width = 2.0f * s.distance * std::tan(0.5f * du * s.size * kDeg);
@@ -279,6 +306,33 @@ inline float BandAlpha(float u, float v, float band) {
     const float feather = band * 0.25f;
     const float t = Clamp((edge - (band - feather)) / feather, 0.0f, 1.0f);
     return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
+// --- Only the HUD's own pixels (render/HudSplit.h) -------------------------------------------
+//
+// The owner (bout 126): the HUD's quads showed the scene behind the HUD. With a copy of the
+// game's image from just before its UI pass (`pre`) and the image after it (`post`, what it
+// presents), the UI is what changed. The game blends its UI over the scene:
+//     post = a * ui + (1 - a) * pre
+// a is taken from how much the pixel changed (smoothly from `mask` to 4 times it, so the
+// antialiased rims of text stay soft), and the colour given to the runtime, premultiplied, is
+//     post - (1 - a) * pre  (= a * ui when a is right)
+// so a pixel the UI did not touch is 0 (clear), and an opaque HUD pixel is its own colour. The
+// shader (shaders/hud.hlsl) does the same.
+
+inline float Smooth(float edge0, float edge1, float x) {
+    const float t = Clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Writes the premultiplied colour and returns the alpha.
+inline float MaskPixel(const float post[3], const float pre[3], float mask, float out[3]) {
+    float changed = 0.0f;
+    for (int i = 0; i < 3; ++i) changed = std::fmax(changed, std::fabs(post[i] - pre[i]));
+    const float a = Smooth(mask, 4.0f * mask, changed);
+    // At most a: a premultiplied colour brighter than its alpha would add light to the world.
+    for (int i = 0; i < 3; ++i) out[i] = Clamp(post[i] - (1.0f - a) * pre[i], 0.0f, a);
+    return a;
 }
 
 }  // namespace tsv::hud

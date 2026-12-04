@@ -1,17 +1,25 @@
 // The game's HUD in VR (xr/HudLayer.cpp, xr/HudLayout.h): the game's image drawn into the
 // HUD's own image, kept only where the HUD is. Premultiplied: the runtime blends with alpha.
 //
-// layout = 0 (the band): a band along each side of the image, fading towards the middle
-// (HudLayout.h BandAlpha). layout = 1 (the parts): the five rectangles of HudLayout.h
-// Parts(), each with a soft rim (PartAlpha); the runtime shows each on a quad of its own.
+// Where: layout = 0 (the band) keeps a band along each side of the image, fading towards the
+// middle (HudLayout.h BandAlpha); layout = 1 (the parts) keeps the five rectangles of
+// HudLayout.h Parts(), each with a soft rim (PartAlpha); the runtime shows each on a quad of
+// its own.
+//
+// What: with a copy of the image from before the game's UI pass (t1, render/HudSplit.h;
+// mask.x = 1), only what the UI pass changed (HudLayout.h MaskPixel), so the scene behind the
+// HUD is not shown. Without one (mask.x = 0), the whole image there, less its darker pixels
+// with the key.
 //
 // Straight code for the NVIDIA driver (render/ShaderSet.h): no loops, no indexing, no
 // branches and no discard. Selects are made with lerp and step, which never branch.
 
 cbuffer Hud : register(b0) {
     float4 info;  // band, opacity, key (0: off), layout (0 band, 1 parts)
+    float4 mask;  // 1 with the copy from before the UI pass (t1), its threshold, unused, unused
 };
 Texture2D<float4> source : register(t0);
+Texture2D<float4> beforeUi : register(t1);
 SamplerState linearSampler : register(s0);
 
 struct VSOut {
@@ -46,14 +54,28 @@ float4 PSMain(VSOut input) : SV_Target {
     parts = max(parts, PartAlpha(uv, float4(0.00, 0.00, 0.32, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.68, 0.00, 1.00, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)));
+    float where = lerp(bandAlpha, parts, saturate(info.w));
 
-    float a = lerp(bandAlpha, parts, saturate(info.w));
-    float3 color = source.Sample(linearSampler, uv).rgb;
-    // The key: drop darker pixels, keep the bright HUD. With key 0 it keeps everything.
+    float3 post = source.Sample(linearSampler, uv).rgb;
+    float3 pre = beforeUi.Sample(linearSampler, uv).rgb;
+
+    // Without the copy: the key drops darker pixels; with key 0 it keeps everything.
     float key = info.z;
-    float bright = max(color.r, max(color.g, color.b));
+    float bright = max(post.r, max(post.g, post.b));
     float keyed = smoothstep(key, min(key + 0.1, 1.0), bright);
-    a *= lerp(1.0, keyed, step(0.0001, key));
-    a *= info.y;
-    return float4(color * a, a);
+    float keyAlpha = lerp(1.0, keyed, step(0.0001, key));
+    float3 keyColor = post * keyAlpha;
+
+    // With it: HudLayout.h MaskPixel.
+    float3 difference = abs(post - pre);
+    float changed = max(difference.r, max(difference.g, difference.b));
+    float threshold = max(mask.y, 0.001);
+    float maskAlpha = smoothstep(threshold, 4.0 * threshold, changed);
+    float3 maskColor = clamp(post - (1.0 - maskAlpha) * pre, 0.0, maskAlpha);
+
+    float useMask = saturate(mask.x);
+    float a = lerp(keyAlpha, maskAlpha, useMask);
+    float3 color = lerp(keyColor, maskColor, useMask);
+    float keep = where * info.y;
+    return float4(color * keep, a * keep);
 }

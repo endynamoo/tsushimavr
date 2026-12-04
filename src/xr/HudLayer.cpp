@@ -40,18 +40,28 @@ bool g_fileThere = false;  // hud.txt
 bool CreatePipeline(DXGI_FORMAT format) {
     HRESULT hr = S_OK;
     ID3DBlob* error = nullptr;
-    D3D12_DESCRIPTOR_RANGE range{};
-    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    range.NumDescriptors = 1;
-    D3D12_ROOT_PARAMETER parameter[2]{};
+    // t0: the game's image; t1: the same from before its UI pass (render/HudSplit.h), in a
+    // table of its own because the two are not next to each other in the heap; b0: 8 numbers.
+    D3D12_DESCRIPTOR_RANGE ranges[2]{};
+    ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    ranges[0].NumDescriptors = 1;
+    ranges[0].BaseShaderRegister = 0;
+    ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    ranges[1].NumDescriptors = 1;
+    ranges[1].BaseShaderRegister = 1;
+    D3D12_ROOT_PARAMETER parameter[3]{};
     parameter[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameter[0].DescriptorTable.NumDescriptorRanges = 1;
-    parameter[0].DescriptorTable.pDescriptorRanges = &range;
+    parameter[0].DescriptorTable.pDescriptorRanges = &ranges[0];
     parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 0;
-    parameter[1].Constants.Num32BitValues = 4;
+    parameter[1].Constants.Num32BitValues = 8;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameter[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameter[2].DescriptorTable.NumDescriptorRanges = 1;
+    parameter[2].DescriptorTable.pDescriptorRanges = &ranges[1];
+    parameter[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     D3D12_STATIC_SAMPLER_DESC sampler{};
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
     sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -60,7 +70,7 @@ bool CreatePipeline(DXGI_FORMAT format) {
     sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     sampler.MaxLOD = D3D12_FLOAT32_MAX;
     D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-    rootDesc.NumParameters = 2;
+    rootDesc.NumParameters = 3;
     rootDesc.pParameters = parameter;
     rootDesc.NumStaticSamplers = 1;
     rootDesc.pStaticSamplers = &sampler;
@@ -106,11 +116,12 @@ void ReadSettings() {
     g_settings = hud::Parse(text);
     Log("hud: settings distance=%.2f m size=%.0f deg band=%.2f opacity=%.2f key=%.2f "
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
-        "layout=%s spread=%.2f",
+        "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
-        g_settings.layout ? "parts" : "band", g_settings.spread);
+        g_settings.layout ? "parts" : "band", g_settings.spread, g_settings.bottom,
+        g_settings.top, g_settings.mask);
 }
 
 }  // namespace
@@ -220,7 +231,8 @@ bool Wanted() {
 }
 
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
-            D3D12_GPU_DESCRIPTOR_HANDLE source) {
+            D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
+            bool haveBeforeUi) {
     g_drawn = false;
     if (!g_ready || !list || !heap || g_acquired) {
         return false;
@@ -258,9 +270,20 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     ID3D12DescriptorHeap* heaps[] = {heap};
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootDescriptorTable(0, source);
-    const float constants[4] = {g_settings.band, g_settings.opacity, g_settings.key,
-                                static_cast<float>(g_settings.layout)};
-    list->SetGraphicsRoot32BitConstants(1, 4, constants, 0);
+    list->SetGraphicsRootDescriptorTable(2, beforeUi);
+    // shaders/hud.hlsl: info (band, opacity, key, layout), mask (on, threshold, -, -).
+    const float constants[8] = {g_settings.band,   g_settings.opacity,
+                                g_settings.key,    static_cast<float>(g_settings.layout),
+                                haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
+                                0.0f,              0.0f};
+    list->SetGraphicsRoot32BitConstants(1, 8, constants, 0);
+    // Which way the HUD is cut, for the log when it changes.
+    static int lastWay = -1;
+    if (lastWay != (haveBeforeUi ? 1 : 0)) {
+        lastWay = haveBeforeUi ? 1 : 0;
+        Log("hud: %s", haveBeforeUi ? "only what the game's UI pass drew (the HUD split)"
+                                    : "the key (no copy from before the UI pass)");
+    }
     list->SetPipelineState(g_pso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);

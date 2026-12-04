@@ -46,6 +46,7 @@
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
 #include "platform/DrawTrace.h"
+#include "render/HudSplit.h"
 #include "platform/FocusGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
@@ -1525,6 +1526,7 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandList(ID3D12Device* self, UINT nodeMas
     if (SUCCEEDED(hr) && out && *out) {
         InstallCommandListVtable(static_cast<IUnknown*>(*out));
         drawtrace::HookList(static_cast<IUnknown*>(*out));
+        hudsplit::HookList(static_cast<IUnknown*>(*out));
     }
     return hr;
 }
@@ -1608,6 +1610,7 @@ void InstallDeviceVtable(ID3D12Device* device) {
         Log("device: CreatePlacedResource hooked (slot 29)");
     }
     drawtrace::HookDevice(device);
+    hudsplit::HookDevice(device);
 
     patched = true;
 }
@@ -2044,6 +2047,7 @@ bool Start() {
     OpenCbvFile();
     if (!crash::SafeMode()) {
         drawtrace::Init(g_dir);
+        hudsplit::Init(g_dir);  // the HUD split (render/HudSplit.h): before the device
     }
 
     HMODULE systemD3D12 = LoadLibraryExW(L"C:\\Windows\\System32\\d3d12.dll", nullptr,

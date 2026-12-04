@@ -87,7 +87,7 @@ void TestDefaults() {
     // The headset's eye image is about 2000 pixels wide: a menu's text needs about 20 a degree.
     Check("defaults: sharp enough to read", PixelsPerDegree(2064, s.width, s.distance) > 25.0f);
     Near("sharpness: none for no width", PixelsPerDegree(2064, 0.0f, 2.0f), 0.0f);
-    Check("defaults: a little below the eyes", s.drop > 0.0f && s.drop < 10.0f);
+    Check("defaults: below the eyes, not at the floor", s.drop >= 8.0f && s.drop <= 15.0f);
 }
 
 void TestStale() {

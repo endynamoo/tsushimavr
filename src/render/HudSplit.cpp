@@ -1,0 +1,464 @@
+#include "render/HudSplit.h"
+
+#include <windows.h>
+#include <wrl/client.h>
+
+#include <atomic>
+#include <mutex>
+
+#include "common/Log.h"
+#include "platform/Probe.h"
+#include "platform/VTable.h"
+#include "render/HudSplitRules.h"
+
+namespace tsv::hudsplit {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+using List = ID3D12GraphicsCommandList;
+
+bool g_enabled = false;
+std::atomic<ID3D12Device*> g_device{nullptr};
+
+// ---------------------------------------------------------------- views
+
+// Render-target and depth-stencil views by CPU handle, written when the game makes a view and
+// read when it binds one. The game makes depth views all the time (946,147 since start in the
+// trace of 2026-12-03, handles reused), so a reused handle overwrites its slot. Open
+// addressing, never deleted, as the draw trace's.
+constexpr uint32_t kViewSlots = 1u << 16;
+constexpr uint32_t kViewProbe = 64;
+struct ViewSlot {
+    std::atomic<uint64_t> key{0};
+    std::atomic<uint64_t> resource{0};
+};
+ViewSlot g_views[kViewSlots];
+
+uint32_t ViewHash(uint64_t handle) {
+    return static_cast<uint32_t>((handle * 0x9E3779B97F4A7C15ull) >> 48) & (kViewSlots - 1);
+}
+
+void NoteView(uint64_t handle, ID3D12Resource* resource) {
+    if (!handle) return;
+    uint32_t at = ViewHash(handle);
+    for (uint32_t i = 0; i < kViewProbe; ++i, at = (at + 1) & (kViewSlots - 1)) {
+        ViewSlot& slot = g_views[at];
+        uint64_t key = slot.key.load(std::memory_order_acquire);
+        if (key == 0) {
+            uint64_t expected = 0;
+            key = slot.key.compare_exchange_strong(expected, handle, std::memory_order_acq_rel)
+                      ? handle
+                      : expected;
+        }
+        if (key == handle) {
+            slot.resource.store(reinterpret_cast<uint64_t>(resource), std::memory_order_release);
+            return;
+        }
+    }
+}
+
+ID3D12Resource* FindView(uint64_t handle) {
+    if (!handle) return nullptr;
+    uint32_t at = ViewHash(handle);
+    for (uint32_t i = 0; i < kViewProbe; ++i, at = (at + 1) & (kViewSlots - 1)) {
+        const ViewSlot& slot = g_views[at];
+        const uint64_t key = slot.key.load(std::memory_order_acquire);
+        if (key == 0) return nullptr;
+        if (key == handle) {
+            return reinterpret_cast<ID3D12Resource*>(slot.resource.load(std::memory_order_acquire));
+        }
+    }
+    return nullptr;
+}
+
+// ---------------------------------------------------------------- what is known
+
+// The backbuffers the game presents (FrameCapture.cpp tells), and their size.
+constexpr int kBackbuffers = 4;
+std::atomic<uintptr_t> g_backbuffers[kBackbuffers] = {};
+std::atomic<int> g_nextBackbuffer{0};
+std::atomic<uint64_t> g_backbufferWidth{0};
+std::atomic<uint32_t> g_backbufferHeight{0};
+
+bool IsBackbuffer(uintptr_t resource) {
+    if (!resource) return false;
+    for (const auto& b : g_backbuffers) {
+        if (b.load(std::memory_order_relaxed) == resource) return true;
+    }
+    return false;
+}
+
+// The UI pass's depth buffer, once a clear has shown it.
+std::atomic<uintptr_t> g_uiDepth{0};
+
+// Counts for the log line.
+std::atomic<uint32_t> g_clears{0};
+std::atomic<uint32_t> g_backbufferBinds{0};
+std::atomic<uint32_t> g_uiBinds{0};
+std::atomic<uint32_t> g_copies{0};
+std::atomic<uint32_t> g_failures{0};
+
+// The copies, a ring.
+std::mutex g_ringMutex;
+Entry g_ring[kRing];
+ComPtr<ID3D12Resource> g_ringTexture[kRing];
+uint64_t g_ringNumber = 0;
+
+// The command list being recorded on this thread, and whether its next draw starts the UI
+// pass. A list is recorded by one thread between its Reset and its Close (D3D12 lists are not
+// free-threaded), so this needs no lock.
+struct Recording {
+    List* list = nullptr;
+    ID3D12Resource* target = nullptr;  // the backbuffer to copy before the next draw
+};
+thread_local Recording t_recording[4];
+thread_local int t_nextRecording = 0;
+
+Recording& RecordingOf(List* list) {
+    for (Recording& r : t_recording) {
+        if (r.list == list) return r;
+    }
+    Recording& r = t_recording[t_nextRecording];
+    t_nextRecording = (t_nextRecording + 1) % 4;
+    r = Recording{list, nullptr};
+    return r;
+}
+
+D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before,
+                                  D3D12_RESOURCE_STATES after) {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = resource;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter = after;
+    return barrier;
+}
+
+// Before the UI pass's first draw: the backbuffer, which is a render target there (the draw
+// that follows needs it so), into the ring.
+void CopyBeforeUi(List* list, ID3D12Resource* backbuffer) {
+    ID3D12Device* device = g_device.load(std::memory_order_acquire);
+    if (!device) return;
+    const uint64_t frame = probe::FrameIndex();
+    const uintptr_t key = reinterpret_cast<uintptr_t>(backbuffer);
+    std::lock_guard lock(g_ringMutex);
+    if (AlreadyCopied(g_ring, kRing, key, frame)) return;
+    const int at = static_cast<int>(g_ringNumber % kRing);
+    const D3D12_RESOURCE_DESC source = backbuffer->GetDesc();
+    ComPtr<ID3D12Resource>& texture = g_ringTexture[at];
+    if (texture) {
+        const D3D12_RESOURCE_DESC have = texture->GetDesc();
+        if (have.Width != source.Width || have.Height != source.Height ||
+            have.Format != source.Format) {
+            // A new size (the window changed): the old one may still be read by a copy in
+            // flight, so it is kept, not released.
+            texture.Detach();
+        }
+    }
+    if (!texture) {
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = source.Width;
+        desc.Height = source.Height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = source.Format;
+        desc.SampleDesc = {1, 0};
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        const HRESULT hr = device->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+            IID_PPV_ARGS(&texture));
+        if (FAILED(hr)) {
+            if (g_failures.fetch_add(1, std::memory_order_relaxed) < 3) {
+                Log("hud split: texture creation failed (0x%08X)", static_cast<unsigned>(hr));
+            }
+            return;
+        }
+        Log("hud split: copy texture %d made, %llux%u format %d", at,
+            static_cast<unsigned long long>(source.Width), source.Height,
+            static_cast<int>(source.Format));
+    }
+    const D3D12_RESOURCE_BARRIER before[2] = {
+        Transition(backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                   D3D12_RESOURCE_STATE_COPY_SOURCE),
+        Transition(texture.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)};
+    list->ResourceBarrier(2, before);
+    list->CopyResource(texture.Get(), backbuffer);
+    const D3D12_RESOURCE_BARRIER after[2] = {
+        Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_RENDER_TARGET),
+        Transition(texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)};
+    list->ResourceBarrier(2, after);
+    g_ring[at] = Entry{frame, key, ++g_ringNumber};
+    g_copies.fetch_add(1, std::memory_order_relaxed);
+}
+
+// ---------------------------------------------------------------- hooks
+
+using PFN_CreateRtv = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*,
+                                               const D3D12_RENDER_TARGET_VIEW_DESC*,
+                                               D3D12_CPU_DESCRIPTOR_HANDLE);
+using PFN_CreateDsv = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*,
+                                               const D3D12_DEPTH_STENCIL_VIEW_DESC*,
+                                               D3D12_CPU_DESCRIPTOR_HANDLE);
+VTablePatch g_rtvPatch;  // ID3D12Device::CreateRenderTargetView (20)
+VTablePatch g_dsvPatch;  // ID3D12Device::CreateDepthStencilView (21)
+PFN_CreateRtv g_createRtv = nullptr;
+PFN_CreateDsv g_createDsv = nullptr;
+
+void STDMETHODCALLTYPE HookCreateRtv(ID3D12Device* self, ID3D12Resource* resource,
+                                     const D3D12_RENDER_TARGET_VIEW_DESC* desc,
+                                     D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+    g_createRtv(self, resource, desc, handle);
+    NoteView(handle.ptr, resource);
+}
+
+void STDMETHODCALLTYPE HookCreateDsv(ID3D12Device* self, ID3D12Resource* resource,
+                                     const D3D12_DEPTH_STENCIL_VIEW_DESC* desc,
+                                     D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+    g_createDsv(self, resource, desc, handle);
+    NoteView(handle.ptr, resource);
+}
+
+enum Slot : int { kReset, kDraw, kDrawIndexed, kTargets, kClearDepth, kIndirect, kSlotCount };
+// ID3D12GraphicsCommandList vtable indices of the slots above.
+constexpr size_t kSlotIndex[kSlotCount] = {10, 12, 13, 46, 47, 59};
+
+struct ListHooks {
+    std::atomic<void**> vtable{nullptr};
+    std::atomic<void*> original[kSlotCount] = {};
+    VTablePatch patch[kSlotCount];
+};
+constexpr uint32_t kMaxVtables = 8;
+ListHooks g_lists[kMaxVtables];
+std::atomic<uint32_t> g_listCount{0};
+std::mutex g_installMutex;  // installing only, never in a hook's call path
+
+template <typename Fn> Fn Original(const void* self, int slot) {
+    void** vtable = *static_cast<void** const*>(self);
+    const uint32_t n = g_listCount.load(std::memory_order_acquire);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (g_lists[i].vtable.load(std::memory_order_relaxed) == vtable) {
+            return reinterpret_cast<Fn>(g_lists[i].original[slot].load(std::memory_order_relaxed));
+        }
+    }
+    // Not a vtable we patched (a wrapper calling through ours): the first one's original.
+    return reinterpret_cast<Fn>(g_lists[0].original[slot].load(std::memory_order_relaxed));
+}
+
+void BeforeDraw(List* self) {
+    Recording& r = RecordingOf(self);
+    if (r.target) {
+        ID3D12Resource* target = r.target;
+        r.target = nullptr;
+        CopyBeforeUi(self, target);
+    }
+}
+
+HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocator,
+                                    ID3D12PipelineState* pso) {
+    RecordingOf(self).target = nullptr;
+    return Original<HRESULT(STDMETHODCALLTYPE*)(List*, ID3D12CommandAllocator*,
+                                                ID3D12PipelineState*)>(self, kReset)(
+        self, allocator, pso);
+}
+
+void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT firstVertex,
+                                UINT firstInstance) {
+    BeforeDraw(self);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, UINT)>(self, kDraw)(
+        self, vertices, instances, firstVertex, firstInstance);
+}
+
+void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances, UINT firstIndex,
+                                       INT baseVertex, UINT firstInstance) {
+    BeforeDraw(self);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, INT, UINT)>(self, kDrawIndexed)(
+        self, indices, instances, firstIndex, baseVertex, firstInstance);
+}
+
+void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signature, UINT maxCount,
+                                    ID3D12Resource* arguments, UINT64 argumentOffset,
+                                    ID3D12Resource* countBuffer, UINT64 countOffset) {
+    BeforeDraw(self);
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12CommandSignature*, UINT, ID3D12Resource*, UINT64,
+                                      ID3D12Resource*, UINT64)>(self, kIndirect)(
+        self, signature, maxCount, arguments, argumentOffset, countBuffer, countOffset);
+}
+
+void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
+                                   BOOL single, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL,
+                                      const D3D12_CPU_DESCRIPTOR_HANDLE*)>(self, kTargets)(
+        self, count, rtvs, single, dsv);
+    Recording& r = RecordingOf(self);
+    r.target = nullptr;
+    if (!count || !rtvs) return;
+    ID3D12Resource* first = FindView(rtvs[0].ptr);
+    const bool backbuffer = IsBackbuffer(reinterpret_cast<uintptr_t>(first));
+    if (!backbuffer) return;
+    g_backbufferBinds.fetch_add(1, std::memory_order_relaxed);
+    ID3D12Resource* depth = dsv ? FindView(dsv->ptr) : nullptr;
+    if (UiPassBind(backbuffer, reinterpret_cast<uintptr_t>(depth),
+                   g_uiDepth.load(std::memory_order_relaxed))) {
+        g_uiBinds.fetch_add(1, std::memory_order_relaxed);
+        r.target = first;
+    }
+}
+
+void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE dsv,
+                                      D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil,
+                                      UINT rects, const D3D12_RECT* rectList) {
+    Original<void(STDMETHODCALLTYPE*)(List*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CLEAR_FLAGS, FLOAT,
+                                      UINT8, UINT, const D3D12_RECT*)>(self, kClearDepth)(
+        self, dsv, flags, depth, stencil, rects, rectList);
+    if (flags != D3D12_CLEAR_FLAG_DEPTH) return;  // the cheap test first: most are not
+    ID3D12Resource* resource = FindView(dsv.ptr);
+    if (!resource) return;
+    const D3D12_RESOURCE_DESC desc = resource->GetDesc();
+    Size depthSize{desc.Width, desc.Height, static_cast<uint32_t>(desc.Format),
+                   desc.SampleDesc.Count};
+    Size backbuffer{g_backbufferWidth.load(std::memory_order_relaxed),
+                    g_backbufferHeight.load(std::memory_order_relaxed), 0, 1};
+    if (UiDepthClear(static_cast<uint32_t>(flags), depthSize, backbuffer)) {
+        g_clears.fetch_add(1, std::memory_order_relaxed);
+        const uintptr_t was =
+            g_uiDepth.exchange(reinterpret_cast<uintptr_t>(resource), std::memory_order_relaxed);
+        if (was != reinterpret_cast<uintptr_t>(resource)) {
+            Log("hud split: the UI pass's depth is %p (%llux%u, cleared depth only)",
+                static_cast<void*>(resource), static_cast<unsigned long long>(desc.Width),
+                desc.Height);
+        }
+    }
+}
+
+void* const kDetours[kSlotCount] = {
+    reinterpret_cast<void*>(&HookReset),   reinterpret_cast<void*>(&HookDraw),
+    reinterpret_cast<void*>(&HookDrawIndexed), reinterpret_cast<void*>(&HookTargets),
+    reinterpret_cast<void*>(&HookClearDepth),  reinterpret_cast<void*>(&HookIndirect),
+};
+
+}  // namespace
+
+void Init(const std::wstring& dir) {
+    const bool off = GetFileAttributesW((dir + L"no_hud_split.txt").c_str()) !=
+                     INVALID_FILE_ATTRIBUTES;
+    const bool noFloating = GetFileAttributesW((dir + L"no_floating_ui.txt").c_str()) !=
+                            INVALID_FILE_ATTRIBUTES;
+    g_enabled = !off && !noFloating;
+    Log("hud split: %s", g_enabled ? "ON: the HUD's quads show only what the game's UI pass "
+                                     "draws (no_hud_split.txt turns it off)"
+                        : off      ? "off (no_hud_split.txt): the HUD uses the key"
+                                   : "off (no_floating_ui.txt)");
+}
+
+bool Enabled() { return g_enabled; }
+
+void HookDevice(ID3D12Device* device) {
+    if (!g_enabled || !device) return;
+    static bool patched = false;
+    if (patched) return;
+    patched = true;
+    g_device.store(device, std::memory_order_release);
+    void** vtable = *reinterpret_cast<void***>(device);
+    if (g_rtvPatch.Install(vtable, 20, reinterpret_cast<void*>(&HookCreateRtv))) {
+        g_createRtv = reinterpret_cast<PFN_CreateRtv>(g_rtvPatch.original());
+    }
+    if (g_dsvPatch.Install(vtable, 21, reinterpret_cast<void*>(&HookCreateDsv))) {
+        g_createDsv = reinterpret_cast<PFN_CreateDsv>(g_dsvPatch.original());
+    }
+    Log("hud split: device hooks rtv=%d dsv=%d", g_rtvPatch.installed() ? 1 : 0,
+        g_dsvPatch.installed() ? 1 : 0);
+}
+
+void HookList(IUnknown* object) {
+    if (!g_enabled || !object) return;
+    ID3D12GraphicsCommandList* list = nullptr;
+    if (FAILED(object->QueryInterface(IID_PPV_ARGS(&list))) || !list) return;
+    void** vtable = *reinterpret_cast<void***>(list);
+    std::lock_guard lock(g_installMutex);
+    const uint32_t n = g_listCount.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (g_lists[i].vtable.load(std::memory_order_relaxed) == vtable) {
+            list->Release();
+            return;
+        }
+    }
+    if (n >= kMaxVtables) {
+        list->Release();
+        return;
+    }
+    // Originals first, published before any slot points at a hook, so a hook always finds
+    // its own vtable's original.
+    ListHooks& entry = g_lists[n];
+    for (int s = 0; s < kSlotCount; ++s) {
+        entry.original[s].store(vtable[kSlotIndex[s]], std::memory_order_relaxed);
+    }
+    entry.vtable.store(vtable, std::memory_order_relaxed);
+    g_listCount.store(n + 1, std::memory_order_release);
+    int hooked = 0;
+    for (int s = 0; s < kSlotCount; ++s) {
+        if (entry.patch[s].Install(vtable, kSlotIndex[s], kDetours[s])) {
+            entry.original[s].store(entry.patch[s].original(), std::memory_order_relaxed);
+            ++hooked;
+        }
+    }
+    Log("hud split: command list vtable %p hooked (%d of %d)", static_cast<void*>(vtable),
+        hooked, static_cast<int>(kSlotCount));
+    list->Release();
+}
+
+void NoteBackbuffer(ID3D12Resource* backbuffer) {
+    if (!g_enabled || !backbuffer) return;
+    const uintptr_t key = reinterpret_cast<uintptr_t>(backbuffer);
+    if (!IsBackbuffer(key)) {
+        const int at = g_nextBackbuffer.fetch_add(1, std::memory_order_relaxed) % kBackbuffers;
+        g_backbuffers[at].store(key, std::memory_order_relaxed);
+        const D3D12_RESOURCE_DESC desc = backbuffer->GetDesc();
+        g_backbufferWidth.store(desc.Width, std::memory_order_relaxed);
+        g_backbufferHeight.store(desc.Height, std::memory_order_relaxed);
+        Log("hud split: backbuffer %p (%llux%u format %d)", static_cast<void*>(backbuffer),
+            static_cast<unsigned long long>(desc.Width), desc.Height,
+            static_cast<int>(desc.Format));
+    }
+}
+
+ID3D12Resource* Find(ID3D12Resource* backbuffer, uint64_t presentFrame) {
+    if (!g_enabled || !backbuffer) return nullptr;
+    std::lock_guard lock(g_ringMutex);
+    const int at = Pick(g_ring, kRing, reinterpret_cast<uintptr_t>(backbuffer), presentFrame);
+    if (at < 0) return nullptr;
+    ID3D12Resource* texture = g_ringTexture[at].Get();
+    if (!texture) return nullptr;
+    const D3D12_RESOURCE_DESC have = texture->GetDesc();
+    const D3D12_RESOURCE_DESC want = backbuffer->GetDesc();
+    if (have.Width != want.Width || have.Height != want.Height || have.Format != want.Format) {
+        return nullptr;
+    }
+    return texture;
+}
+
+void LogSecond(bool found) {
+    if (!g_enabled) return;
+    static uint64_t last = 0;
+    static uint32_t presents = 0;
+    static uint32_t withCopy = 0;
+    ++presents;
+    withCopy += found ? 1 : 0;
+    const uint64_t now = GetTickCount64();
+    if (now - last < 1000) return;
+    last = now;
+    Log("hud split: in the last second %u UI depth clears, %u backbuffer binds (%u with the UI "
+        "depth), %u copies before the UI; %u of %u images had one%s",
+        g_clears.exchange(0, std::memory_order_relaxed),
+        g_backbufferBinds.exchange(0, std::memory_order_relaxed),
+        g_uiBinds.exchange(0, std::memory_order_relaxed),
+        g_copies.exchange(0, std::memory_order_relaxed), withCopy, presents,
+        withCopy ? "" : " (the HUD uses the key)");
+    presents = 0;
+    withCopy = 0;
+}
+
+}  // namespace tsv::hudsplit
