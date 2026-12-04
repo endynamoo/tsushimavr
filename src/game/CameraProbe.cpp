@@ -3283,19 +3283,28 @@ struct BisectGroup {
     const char* name;
 };
 constexpr BisectGroup kBisect[] = {
-    // Round 2 (bout 141: the rein is the horse's; 46-48 lifted "the hand rein", 59-120 "the
-    // whole, both sides", 10-11 "low sides, middle", 56-58 "back rein").
-    {true, 46, 46, "horse 46"},
-    {true, 47, 47, "horse 47"},
-    {true, 48, 48, "horse 48"},
-    {true, 56, 56, "horse 56"},
-    {true, 57, 57, "horse 57"},
-    {true, 58, 58, "horse 58"},
-    {true, 59, 74, "horse 59-74"},
-    {true, 75, 90, "horse 75-90"},
-    {true, 91, 105, "horse 91-105"},
-    {true, 106, 120, "horse 106-120"},
-    {false, 652, 654, "Jin 652-654"},
+    // Round 3 (bout 142: 75-90 is "the centre line of the rein, the one we need", 59-74 "the
+    // middle of the reins, both sides"; 46-47 were the horse's eye and eyelid).
+    {true, 75, 75, "horse 75"},
+    {true, 76, 76, "horse 76"},
+    {true, 77, 77, "horse 77"},
+    {true, 78, 78, "horse 78"},
+    {true, 79, 79, "horse 79"},
+    {true, 80, 80, "horse 80"},
+    {true, 81, 81, "horse 81"},
+    {true, 82, 82, "horse 82"},
+    {true, 83, 83, "horse 83"},
+    {true, 84, 84, "horse 84"},
+    {true, 85, 85, "horse 85"},
+    {true, 86, 86, "horse 86"},
+    {true, 87, 87, "horse 87"},
+    {true, 88, 88, "horse 88"},
+    {true, 89, 89, "horse 89"},
+    {true, 90, 90, "horse 90"},
+    {true, 59, 62, "horse 59-62"},
+    {true, 63, 66, "horse 63-66"},
+    {true, 67, 70, "horse 67-70"},
+    {true, 71, 74, "horse 71-74"},
 };
 std::atomic<bool> g_reinBisect{false};
 bool WriteJoint(uintptr_t joints, uint32_t joint, const float matrix[16]);
@@ -3965,6 +3974,22 @@ void NoteReinEnds(uintptr_t job, uintptr_t joints, uint32_t count) {
             "root",
             list[0], list[1], bits[0][0], bits[0][1], bits[0][2], bits[1][0], bits[1][1],
             bits[1][2]);
+    }
+    static uint64_t placed = 0;
+    if (g_reinBisect.load(std::memory_order_relaxed) && GetTickCount64() - placed >= 3000) {
+        // Where the rein's joints are (bout 142: 59-90), in his model space like the ends.
+        placed = GetTickCount64();
+        char text[900] = {};
+        int at = 0;
+        for (uint32_t j = 59; j <= 90 && j < count && at < 860; ++j) {
+            float m[16], local[3];
+            if (ReadFloats(joints + static_cast<uintptr_t>(j) * 64, m, 16) &&
+                nativedraw::ToLocal(m + 12, seat, local)) {
+                at += std::snprintf(text + at, sizeof(text) - at, " %u(%.0f %.0f %.0f)", j,
+                                    local[0], local[1], local[2]);
+            }
+        }
+        Log("rein bisect: the horse's joints 59-90 from his root:%s", text);
     }
     std::lock_guard lock(g_reinEndsMutex);
     std::memcpy(g_reinEnds, ends, sizeof(ends));
