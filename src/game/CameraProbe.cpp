@@ -3894,7 +3894,10 @@ void PinScabbard(uintptr_t joints) {
             known ? "known" : "not learned yet, the game's for now");
     }
     if (!known) {
-        return;
+        // Not learned yet (on foot right after riding, before it has been sheathed a while):
+        // the game's own place, but still turned half way, or a sword drawn now came out
+        // upside down (2026-12-04, the owner: "when I pull the sword out it's upside down").
+        std::memcpy(pinned, joint, sizeof(pinned));
     }
     const bool turn = g_swordTurn.load(std::memory_order_relaxed);
     if (turn) {
