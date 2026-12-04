@@ -76,7 +76,7 @@ $names = @(
     'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
-    'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt',
+    'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
@@ -96,7 +96,7 @@ $names = @(
     'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'standoffs.txt', 'bow_grips.txt', 'game_parry.txt',
     'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
-    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt',
+    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'cutscene_skip_muted.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',

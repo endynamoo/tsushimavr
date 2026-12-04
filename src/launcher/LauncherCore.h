@@ -223,6 +223,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"eye_tag.txt",
         L"launcher_dev.txt",
         L"cutscene_pov.txt",  // POV cutscenes: limits and camera lists (docs/CUTSCENE-POV.md)
+        // The held-A cutscene skip: on with no file, "off" or its numbers (docs/CUTSCENE-SKIP.md);
+        // and the mark the mod leaves while a skip has the game's sound off.
+        L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
         L"react_solo.txt", L"recenter.txt", L"rein_mount.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"training_mode.txt",

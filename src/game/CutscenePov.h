@@ -30,6 +30,7 @@ enum class Reason : uint8_t {
     Wild,          // his head moves too hard to ride along (comfort)
     Dwell,         // his eyes would do, but the view stays on the screen a little (no
                    // ping-pong: the dwell after a switch, or the wait for the game's next shot)
+    Skipping,      // the player skips the cutscene (held A; CutsceneSkip.h): the game's shot
 };
 
 inline const char* ReasonText(Reason reason) {
@@ -47,6 +48,7 @@ inline const char* ReasonText(Reason reason) {
         case Reason::JinFar: return "the shot is far from Jin (the game's camera shows it)";
         case Reason::Wild: return "his head moves too hard (comfort)";
         case Reason::Dwell: return "staying on the screen a little (no ping-pong)";
+        case Reason::Skipping: return "skipping the cutscene (held A)";
     }
     return "?";
 }
@@ -204,6 +206,7 @@ struct Sample {
     uint32_t site = 0;         // SetPose's return address (module offset)
     bool enabled = true;
     bool hold = false;
+    bool skipping = false;    // a skip runs (CutsceneSkip.h): the screen, sped up
     bool immersive = true;
     bool menu = false;         // the menu camera
     bool cinematic = false;    // the game's cutscene FOV code ran in this cutscene
@@ -230,6 +233,7 @@ inline float ShotDistance(const Sample& s) {
 inline Reason HardReason(const Sample& s, const Settings& settings) {
     if (!s.enabled) return Reason::Off;
     if (s.hold) return Reason::Hold;
+    if (s.skipping) return Reason::Skipping;
     if (!s.immersive) return Reason::NotImmersive;
     if (s.menu) return Reason::Menu;
     if (Listed(settings.flatSites, s.site)) return Reason::Excluded;

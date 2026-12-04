@@ -178,3 +178,8 @@ AntiAliasNames        0x1485588 data  docs/RE-NOTES.md          names of the ant
 AudioSetPositionStub  0xF25A90  code  src/game/AudioProbe.cpp   exported stub, jumps to the body
 AudioSetPosition      0xF25AB0  code  src/game/AudioProbe.cpp   sets a sound's position
 AudioListener         0x5B93FE  code  src/game/AudioProbe.cpp   registers "Listener"
+# The cutscene skip (docs/CUTSCENE-SKIP.md): the game's clock and its time-scale slots
+SetTimeScaleSlot      0x56F440  code  src/game/CutsceneSkipGame.cpp  sets one of the clock's 28 time-scale slots, then its five scales
+GameClockObject       0x149EDF0 data  src/game/CutsceneSkipGame.cpp  the game's clock object (its scale at +0x10, the slots at +0x84)
+PauseTimeScale        0x59AC20  code  docs/CUTSCENE-SKIP.md     the pause: time-scale slot 9 to 0
+ScriptTimeScale       0x995E80  code  docs/CUTSCENE-SKIP.md     a script native's time scale: slot 0x15

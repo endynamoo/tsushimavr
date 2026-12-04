@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**144 of 156** offsets have a unique pattern.
+**148 of 160** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -180,6 +180,10 @@ globals, tables and vtables).
 | AudioSetPositionStub | `+0xF25A90` | Direct | `48 83 F9 E0 72 ?? B8 02 00 00 00 C3` | 0 | exported stub, jumps to the body | `src/game/AudioProbe.cpp` |
 | AudioSetPosition | `+0xF25AB0` | Direct | `48 89 5C 24 08 57 48 83 EC 20 F3 0F 10 42 18` | 0 | sets a sound's position | `src/game/AudioProbe.cpp` |
 | AudioListener | `+0x5B93FE` | Direct | `E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 33 C9` | 5 | registers "Listener" | `src/game/AudioProbe.cpp` |
+| SetTimeScaleSlot | `+0x56F440` | Direct | `4C 63 D2 4C 8B C1 F3 42 0F 10 AC 91 84 00 00 00` | 0 | sets one of the clock's 28 time-scale slots, then its five scales | `src/game/CutsceneSkipGame.cpp` |
+| GameClockObject | `+0x149EDF0` | RIP (28 uses) | `48 8D 0D ?? ?? ?? ?? BA 18 00 00 00` | 0 | the game's clock object (its scale at +0x10, the slots at +0x84) | `src/game/CutsceneSkipGame.cpp` |
+| PauseTimeScale | `+0x59AC20` | Direct | `40 53 48 83 EC 20 48 8B D9 33 D2 48 8D 0D ?? ?? ?? ??` | 0 | the pause: time-scale slot 9 to 0 | `docs/CUTSCENE-SKIP.md` |
+| ScriptTimeScale | `+0x995E80` | Direct | `0F 28 D1 48 8D 0D ?? ?? ?? ?? BA 15 00 00 00` | 0 | a script native's time scale: slot 0x15 | `docs/CUTSCENE-SKIP.md` |
 
 ## The GoTFix patterns on this build
 

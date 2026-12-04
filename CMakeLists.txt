@@ -18,6 +18,7 @@ add_library(tsushimavr SHARED
     src/core/GameBuild.cpp
     src/game/AudioProbe.cpp
     src/game/CameraProbe.cpp
+    src/game/CutsceneSkipGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -52,6 +53,7 @@ add_library(tsushimavr SHARED
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
     src/render/CalibrationPanel.cpp
+    src/render/SkipRing.cpp
     src/render/GadgetMesh.cpp
     src/render/GameDepthCopy.cpp
     src/render/Sparks.cpp
@@ -78,7 +80,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -155,6 +157,7 @@ target_link_libraries(tsushimavr PRIVATE
     d3dcompiler
     dxgi
     setupapi
+    ole32
 )
 
 add_subdirectory(externals/ViGEmClient)
@@ -305,6 +308,18 @@ add_executable(cutscene_pov_selftest tests/cutscene_pov_selftest.cpp)
 target_include_directories(cutscene_pov_selftest PRIVATE src)
 target_compile_options(cutscene_pov_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(cutscene_pov_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the cutscene skip (src/game/CutsceneSkip.h, header only): the held A,
+# its run and the ring's place. Run:
+#   build\bin\cutscene_skip_selftest.exe
+add_executable(cutscene_skip_selftest tests/cutscene_skip_selftest.cpp)
+target_include_directories(cutscene_skip_selftest PRIVATE src)
+target_compile_options(cutscene_skip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(cutscene_skip_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

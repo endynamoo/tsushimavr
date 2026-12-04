@@ -171,6 +171,10 @@ inline constexpr Signature kSignatures[] = {
     {"AudioSetPositionStub", 0xF25A90, "48 83 F9 E0 72 ?? B8 02 00 00 00 C3", 0, Resolve::Direct, 0, 0},
     {"AudioSetPosition", 0xF25AB0, "48 89 5C 24 08 57 48 83 EC 20 F3 0F 10 42 18", 0, Resolve::Direct, 0, 0},
     {"AudioListener", 0x5B93FE, "E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 33 C9", 5, Resolve::Direct, 0, 0},
+    {"SetTimeScaleSlot", 0x56F440, "4C 63 D2 4C 8B C1 F3 42 0F 10 AC 91 84 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"GameClockObject", 0x149EDF0, "48 8D 0D ?? ?? ?? ?? BA 18 00 00 00", 0, Resolve::RipRelative, 3, 7},
+    {"PauseTimeScale", 0x59AC20, "40 53 48 83 EC 20 48 8B D9 33 D2 48 8D 0D ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
+    {"ScriptTimeScale", 0x995E80, "0F 28 D1 48 8D 0D ?? ?? ?? ?? BA 15 00 00 00", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs
