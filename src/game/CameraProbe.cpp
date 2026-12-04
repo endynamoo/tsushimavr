@@ -3283,15 +3283,19 @@ struct BisectGroup {
     const char* name;
 };
 constexpr BisectGroup kBisect[] = {
-    {true, 10, 11, "horse 10-11 (the mod's rein ends)"},
-    {true, 46, 48, "horse 46-48 (on the left rein)"},
-    {true, 56, 58, "horse 56-58 (on the right rein)"},
-    {false, 645, 647, "Jin 645-647"},
-    {false, 652, 654, "Jin 652-654 (at the game's right hand)"},
-    {false, 501, 512, "Jin 501-512 (to the game's left hand)"},
-    {false, 8, 8, "Jin 8"},
-    {true, 12, 45, "horse 12-45"},
-    {true, 59, 120, "horse 59-120"},
+    // Round 2 (bout 141: the rein is the horse's; 46-48 lifted "the hand rein", 59-120 "the
+    // whole, both sides", 10-11 "low sides, middle", 56-58 "back rein").
+    {true, 46, 46, "horse 46"},
+    {true, 47, 47, "horse 47"},
+    {true, 48, 48, "horse 48"},
+    {true, 56, 56, "horse 56"},
+    {true, 57, 57, "horse 57"},
+    {true, 58, 58, "horse 58"},
+    {true, 59, 74, "horse 59-74"},
+    {true, 75, 90, "horse 75-90"},
+    {true, 91, 105, "horse 91-105"},
+    {true, 106, 120, "horse 106-120"},
+    {false, 652, 654, "Jin 652-654"},
 };
 std::atomic<bool> g_reinBisect{false};
 bool WriteJoint(uintptr_t joints, uint32_t joint, const float matrix[16]);
