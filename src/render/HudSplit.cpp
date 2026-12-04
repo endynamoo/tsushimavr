@@ -269,7 +269,7 @@ void CopyAfterUi(List* list, const Pending& wait, D3D12_RESOURCE_STATES state) {
         return;
     }
     CopyInto(list, target, state, g_ringAfter[wait.at].Get());
-    Finish(g_ring, kRing, wait.at, wait.number);
+    Finish(g_ring, kRing, wait.at, wait.number, probe::FrameIndex());
 }
 
 // The copies run under a structured-exception guard: anything that faults in them turns the
@@ -568,6 +568,8 @@ void Init(const std::wstring& dir) {
 
 bool Enabled() { return g_enabled; }
 
+bool Working() { return g_enabled && !g_broken.load(std::memory_order_acquire); }
+
 void HookDevice(ID3D12Device* device) {
     if (!g_enabled || !device) return;
     static bool patched = false;
@@ -652,28 +654,42 @@ Pair Find(ID3D12Resource* backbuffer, uint64_t presentFrame) {
     const D3D12_RESOURCE_DESC have = after->GetDesc();
     const D3D12_RESOURCE_DESC want = backbuffer->GetDesc();
     if (have.Width != want.Width || have.Height != want.Height) return {};
-    return Pair{before, after};
+    return Pair{before, after, g_ring[at].frame, g_ring[at].afterFrame, g_ring[at].number};
 }
 
-void LogSecond(bool found) {
+void LogSecond(const Pair& pair, uint64_t presentFrame) {
     if (!g_enabled) return;
     static uint64_t last = 0;
     static uint32_t presents = 0;
     static uint32_t withCopy = 0;
     ++presents;
-    withCopy += found ? 1 : 0;
+    withCopy += pair ? 1 : 0;
     const uint64_t now = GetTickCount64();
     if (now - last < 1000) return;
     last = now;
     const uint32_t byBarrier = g_afterByBarrier.exchange(0, std::memory_order_relaxed);
     const uint32_t byClose = g_afterByClose.exchange(0, std::memory_order_relaxed);
+    const bool working = Working();
     Log("hud split: in the last second %u UI depth clears, %u binds of a target with the UI "
         "depth, %u copies before the UI and %u after it (%u at a barrier, %u at the list's "
         "end); %u of %u images had the pair%s",
         g_clears.exchange(0, std::memory_order_relaxed),
         g_uiBinds.exchange(0, std::memory_order_relaxed),
         g_copies.exchange(0, std::memory_order_relaxed), byBarrier + byClose, byBarrier, byClose,
-        withCopy, presents, withCopy ? "" : " (the HUD uses the key)");
+        withCopy, presents,
+        withCopy == presents ? ""
+        : working            ? " (the others show nothing: no UI drawn, or a copy missed)"
+                             : " (the split is off: the HUD uses the key)");
+    // The pairing, for this image: both copies are of one UI pass (one ring entry, one list),
+    // recorded at these frames, for the image presented at presentFrame.
+    if (pair) {
+        Log("hud split: pairing: image %llu shows entry %llu, before copied at frame %llu, "
+            "after at frame %llu",
+            static_cast<unsigned long long>(presentFrame),
+            static_cast<unsigned long long>(pair.number),
+            static_cast<unsigned long long>(pair.beforeFrame),
+            static_cast<unsigned long long>(pair.afterFrame));
+    }
     presents = 0;
     withCopy = 0;
 }

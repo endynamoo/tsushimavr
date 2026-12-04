@@ -14,6 +14,7 @@
 #include "platform/CrashGuard.h"
 #include "render/GadgetMesh.h"
 #include "render/HudSplit.h"
+#include "render/HudSplitRules.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
 
@@ -468,7 +469,11 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     const bool haveBeforeUi =
         split && CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before) &&
         CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after);
-    hudsplit::LogSecond(haveBeforeUi);
+    hudsplit::LogSecond(haveBeforeUi ? split : hudsplit::Pair{}, presentFrame);
+    // With the split working and no pair, the HUD shows nothing rather than the key's bright
+    // world (bout 131: the sky in the HUD while the game drew no HUD).
+    const bool hudNothing = hudsplit::Choose(hudsplit::Working(), haveBeforeUi) ==
+                            hudsplit::HudSource::Nothing;
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -557,6 +562,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.height = source.Height;
     slot.frame.sequence = slot.fenceValue;
     slot.frame.beforeUi = haveBeforeUi;
+    slot.frame.hudNothing = hudNothing;
     slot.frame.view = view;
     ++s.stats.submitted;
 }

@@ -3365,15 +3365,23 @@ void RecordHud(bool haveGame) {
     // The game's UI target from before and after its UI pass of the same game frame
     // (render/HudSplit.h), when there are both: the HUD then shows only what the UI drew,
     // and its colours come from the "after" image, not the presented one (the UI target is
-    // not the backbuffer: bout 128). Without them, the image itself is bound in both places,
-    // and the shader uses the key.
+    // not the backbuffer: bout 128). Without them, the image itself is bound in both places:
+    // with the split working that is "nothing" (the same image twice through the mask: no
+    // pixel changed, all clear; bout 131: the key showed the sky while the game drew no HUD),
+    // and only with the split off the shader uses the key.
     const bool beforeUi = g_frames[1].beforeUi;
+    const bool nothing = !beforeUi && g_frames[1].hudNothing;
     D3D12_GPU_DESCRIPTOR_HANDLE before = srv;
     if (beforeUi) {
         before.ptr += static_cast<UINT64>(capture::kSlots) * g_srvSize;
         srv.ptr += static_cast<UINT64>(2 * capture::kSlots) * g_srvSize;
     }
-    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi);
+    static int lastNothing = -1;
+    if (lastNothing != (nothing ? 1 : 0)) {
+        lastNothing = nothing ? 1 : 0;
+        if (nothing) Log("hud: nothing to show (the split has no pair: the game drew no HUD)");
+    }
+    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing);
 }
 
 // At the end of the frame: the quads, if they were drawn, at the live head.

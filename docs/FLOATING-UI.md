@@ -138,10 +138,14 @@ before the game's UI pass** as well, and keeps only what that pass changed
   `post - (1 - a) * pre`, which is the UI's own part. A pixel the UI did not touch is clear,
   so the parts float with nothing around the health bar, the icons and the text. A dark HUD
   panel over a bright sky is kept, which no brightness key can do.
-- **When there is no copy** (the hooks found no UI pass, `no_hud_split.txt`, or the first
-  images): the key, on by default now (`key = 0.6` in `hud.txt`: darker pixels dropped),
-  instead of the whole rectangle. The log says which: `hud: only what the game's UI pass drew
-  (the HUD split)` or `hud: the key (no copy from before the UI pass)`.
+- **When there is no pair** with the split on (the game drew no HUD, so its UI pass had no
+  draw and nothing was copied; a copy missed; the first images): **nothing** (bout 131,
+  below), never the world. The log says `hud: nothing to show (the split has no pair: the
+  game drew no HUD)` when that starts.
+- **With the split off** (`no_hud_split.txt`, or turned off by a fault): the key
+  (`key = 0.6` in `hud.txt`: darker pixels dropped) instead of the whole rectangle. The log
+  says which: `hud: only what the game's UI pass drew (the HUD split)` or `hud: the key (no
+  copy from before the UI pass)`.
 - **Off:** `no_hud_split.txt` (or `no_floating_ui.txt`) in the game folder when the game
   starts: the hooks are not installed at all. In safe mode they are not either.
 - **Cost:** four copies of the image a frame on the GPU (two in the game's list, two at
@@ -191,7 +195,26 @@ dropped device, an empty ring: each skips the copy, and the HUD uses the key).
 The log now says, once: `hud split: the UI pass draws into ... (2560x1440 format 28, the game's
 own target, not a backbuffer)`, and once a second: `hud split: in the last second N UI depth
 clears, B binds of a target with the UI depth, C copies before the UI and A after it (x at a
-barrier, y at the list's end); X of Y images had the pair`.
+barrier, y at the list's end); X of Y images had the pair`, followed by the pairing of one
+image: `hud split: pairing: image P shows entry E, before copied at frame F, after at frame G`
+(both copies are of one ring entry, made in one list of one game frame: F and G are the same,
+and F is below P).
+
+**Bout 131: "a camera pointed up" in the HUD.** No crash, and most seconds said `200 of 200
+images had the pair`. But from 10:09:32 to 10:09:44, during play, the log said `147 UI depth
+clears, 147 binds of a target with the UI depth, 0 copies` and `hud: the key (no copy from
+before the UI pass)`: the game was showing no HUD (the window has none then), so its UI pass
+bound its target and drew nothing, no copy was made, and the HUD fell back to the brightness
+key, which keeps every bright pixel of the world: the sky, in the top quads. The pairs
+themselves were right (one entry, one list, one frame). The fix (`HudSplitRules.h Choose`,
+`FrameCapture.cpp`, `HeadTracking.cpp RecordHud`): with the split working, an image without a
+pair shows **nothing** (the same image bound as before and after: the mask finds no change,
+every pixel clear); the key is used only when the split is off. `hud_split_selftest` checks
+that no pair with the split on is nothing, never the key, and the pairing frames.
+
+Left to watch: a full-screen effect drawn inside the UI pass (a vignette or a fade, if the game
+has one there) changes the world's pixels in the pair too, and would show through the mask
+where it is strong; the next headset test says whether any remains.
 
 ## When it switches, and the log
 
@@ -232,7 +255,8 @@ Log lines (all start with `floating ui:`):
   X of Y images had the pair`. This line says whether the rules found the pass: if the clears
   are 0 the pass's depth is not the one the trace saw; if B is 0 the UI's target is not of the
   backbuffer's size; if A is below C the pass's end was missed (a split barrier, or the list
-  reset without `Close`); X near Y is the goal.
+  reset without `Close`); X near Y is the goal while the game shows its HUD (with the HUD
+  hidden the pass draws nothing: C is 0 and the quads show nothing).
 
 ## What was checked offline
 
@@ -252,7 +276,7 @@ Log lines (all start with `floating ui:`):
 - The HUD split's rules (which clear and which binding start the UI pass, against the
   trace's other depth buffers and the binds of one traced frame; which pair belongs to which
   presented image, only finished pairs, one pair a frame; the lists' waits for the "after"
-  copy; nothing assumed set up): `hud_split_selftest` (63 checks).
+  copy; nothing assumed set up; no pair is nothing, never the key): `hud_split_selftest` (70 checks).
 - The HUD shader (now with the copy at t1) makes a pipeline as DXIL and as DXBC on the
   software device: `highlight_selftest`.
 - The launcher's table, and that the uninstall script removes `no_floating_ui.txt`,
