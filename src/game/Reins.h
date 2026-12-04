@@ -89,17 +89,17 @@ struct Config {
     float halfWidth = 12.0f;  // each hand's point to the side of the middle (10)
     float reach = 16.0f;      // a press this close to the bar takes them (18)
     float pull = 25.0f;       // unused since bout 131 (was: one hand pulled more, a turn)
-    float side = 15.0f;       // the hands this far to a side: a full turn (30; bout 65: 20)
+    float side = 13.0f;       // the hands this far to a side: a full turn (bout 131: 15)
     float brakeStart = 10.0f;  // both hands back this far: it starts to slow (8)
     float brakeFull = 22.0f;  // and here it stops (20)
     float go = 1.0f;          // the stick sent forward while held (0: the stick gives speed)
-    float dead = 4.0f;        // cm of the hands' drift sideways that steers nothing (3)
-    float smooth = 0.35f;     // s over which the steer follows the hands (0: at once) (0.2)
+    float dead = 2.0f;        // cm of the hands' drift sideways that steers nothing (4)
+    float smooth = 0.1f;      // s over which the steer follows the hands (0: at once) (0.35)
     float guard = 26.0f;      // past `reach`, a press nearer the reins than anything else
     float recentre = 6.0f;    // s for the neutral to follow a hand in the dead zone (0: never)
     float push = 18.0f;       // both hands this far forward: a spur (0: never) (bout 131: 12)
     float reverse = 8.0f;     // pulled this far past `brakeFull`: back up at once (0: never)
-    float flick = 7.0f;       // a flick of the reins this far in 0.15 s: a spur (0: never)
+    float flick = 12.0f;      // both hands flicked this far in 0.15 s: a spur (0: never) (7)
 };
 
 inline constexpr float kGalloping = 650.0f;  // cm/s: faster than a full stick (420 to 490)
@@ -235,7 +235,19 @@ struct Input {
     bool carry[2] = {};
     float dt = 0.0f;    // s since the last update, for the smoothing (0: none)
     float speed = -1.0f;  // the horse's speed, cm/s (-1: not known), for the gallop's click
+    // The controllers in the player's own frame (ReinSteer.h StageToRider, cm), for steering
+    // (bout 136). Without it, the horse's frame (Pose::hand) is used.
+    bool stageValid[2] = {};
+    float stage[2][3] = {};
 };
+
+// Where a hand is for steering: the player's frame when known, else the horse's.
+inline const float* SteerAt(const Input& in, int side) {
+    return in.stageValid[side] ? in.stage[side] : in.pose.hand[side];
+}
+inline bool SteerKnown(const Input& in, int side) {
+    return in.stageValid[side] || (in.pose.known && in.pose.valid[side]);
+}
 
 struct Output {
     bool held[2] = {};
@@ -281,9 +293,10 @@ public:
                 } else if (!in.grip[side]) {
                     held_[side] = false;
                     out.event[side] = Event::LetGo;
-                } else if (valid) {
+                } else if (SteerKnown(in, side)) {
+                    const float* at = SteerAt(in, side);
                     for (int i = 0; i < 3; ++i) {
-                        offset_[side][i] = in.pose.hand[side][i] - grab_[side][i];
+                        offset_[side][i] = at[i] - grab_[side][i];
                     }
                 }
             } else if (riding && valid && in.grip[side] && in.carry[side] && !in.busy[side]) {
@@ -352,9 +365,10 @@ private:
         // With the other hand on them, this one starts where the other has moved to, so the
         // steer (their middle) does not jump.
         const bool other = held_[1 - side];
+        const float* at = SteerAt(in, side);
         for (int i = 0; i < 3; ++i) {
             offset_[side][i] = other ? offset_[1 - side][i] : 0.0f;
-            grab_[side][i] = in.pose.hand[side][i] - offset_[side][i];
+            grab_[side][i] = at[i] - offset_[side][i];
         }
     }
 
@@ -431,8 +445,9 @@ private:
         const bool was = gallop_;
         gallop_ = out->brake <= 0.0f && reinsteer::Spur(gallop_, pushed, c.push);
         out->gallop = gallop_;
-        out->flicked = out->brake <= 0.0f &&
-                       flick_.Update(middle[0] / hands, middle[1] / hands, dt, c.flick);
+        // Bout 136 ("it shouldn't mush that easily"): both hands, and not while steering.
+        const bool flicked = flick_.Update(middle[0] / hands, middle[1] / hands, dt, c.flick);
+        out->flicked = flicked && hands == 2 && out->brake <= 0.0f && std::fabs(target) < 0.3f;
         out->spur = out->flicked || (gallop_ && !was);
         out->click = out->spur && !(speed >= kGalloping);
         // A turn goes on until the steer is nearly straight, so that a little drift

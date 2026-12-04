@@ -1,4 +1,4 @@
-﻿// Camera probe: intercept the transform-batch builder that writes the camera
+// Camera probe: intercept the transform-batch builder that writes the camera
 // palette. The builder entry is module+0xEF1D90 and its destination base is
 // rcx+0x80; the camera entry is at base+0x240. A return hook at
 // module+0xB2E6AC applies a live yaw offset to a chosen base.
@@ -3108,13 +3108,20 @@ ReinHands HoldReins(const float world[16], const nativesword::Before& game,
         }
     }
     const char* where = fromHorse ? "on the horse" : "as recorded (the horse is not read)";
+    // With the reins following his hand, the hand never lets go of them by going far (bout
+    // 136: it let go and took them again every second, which looked janky).
+    reinanchor::Travel loose;
+    if (g_reinsFollow.load(std::memory_order_relaxed)) {
+        loose = {500.0f, 500.0f, 500.0f, 500.0f, 500.0f};
+    }
     ReinHands out;
     float gaps[2] = {-1.0f, -1.0f};
     for (int side = 0; side < 2; ++side) {
         const float unknown[3] = {NAN, NAN, NAN};
         reinanchor::Hold& hold = holds[side];
         const reinanchor::Event event =
-            hold.Update(on && xr::ReinHeld(side), valid[side] ? grips[side] : unknown, dt);
+            hold.Update(on && xr::ReinHeld(side), valid[side] ? grips[side] : unknown, dt,
+                        loose);
         const float* own = game.valid ? game.hands[side] : nullptr;
         reinanchor::Source source = reinanchor::Source::None;
         if (hold.held() || hold.weight() > 0.0f) {

@@ -42,8 +42,8 @@ void TestCurve() {
                                                   Near(Curve(40.0f, 4.0f, 15.0f), 1.0f) &&
                                                   Near(Curve(-15.0f, 4.0f, 15.0f), -1.0f));
     Check("curve: half way is half", Near(Curve(9.5f, 4.0f, 15.0f), 0.5f));
-    Check("curve: gentle at first (under the straight line)",
-          Curve(5.0f, 4.0f, 15.0f) < 1.0f / 11.0f && Curve(5.0f, 4.0f, 15.0f) > 0.0f);
+    Check("curve: in proportion, as a stick (bout 136)",
+          Near(Curve(5.0f, 4.0f, 15.0f), 1.0f / 11.0f, 1e-5f));
     bool rising = true;
     float last = 0.0f;
     for (float v = 0.0f; v <= 20.0f; v += 0.25f) {
@@ -120,6 +120,27 @@ void TestFlick() {
     Check("flick: no time, no flick", !o.Update(100.0f, 0.0f, 0.0f, 7.0f));
 }
 
+void TestRiderFrame() {
+    float fx = 0.0f, fz = 0.0f;
+    const float ahead[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    Check("frame: a head facing -Z", reinsteer::HeadForward(ahead, &fx, &fz) && Near(fx, 0.0f) &&
+                                         Near(fz, -1.0f));
+    const float stage[3] = {0.1f, 1.2f, -0.3f};  // 10 cm right, 30 ahead, 120 up
+    float out[3];
+    reinsteer::StageToRider(stage, fx, fz, out);
+    Check("frame: forward, left, up in cm", Near(out[0], 30.0f) && Near(out[1], -10.0f) &&
+                                                Near(out[2], 120.0f));
+    const float s = std::sin(0.7853982f), c = std::cos(0.7853982f);  // 90 degrees left about up
+    const float left[4] = {0.0f, s, 0.0f, c};
+    reinsteer::HeadForward(left, &fx, &fz);
+    const float side[3] = {-0.2f, 1.0f, 0.0f};  // 20 cm toward -X: ahead of that head
+    reinsteer::StageToRider(side, fx, fz, out);
+    Check("frame: turned with the head it was taken with", Near(out[0], 20.0f) &&
+                                                               Near(out[1], 0.0f));
+    const float up[4] = {0.7071068f, 0.0f, 0.0f, 0.7071068f};  // straight up
+    Check("frame: a head looking straight up: none", !reinsteer::HeadForward(up, &fx, &fz));
+}
+
 void TestGripLatch() {
     reinsteer::GripLatch g;
     Check("grip: a light touch is none", !g.Update(0.3f));
@@ -183,14 +204,12 @@ void TestEndTargets() {
               Apart(ends[1], fist[1]) < 1e-4f && w[0] == 1.0f && w[1] == 0.5f);
     const float right[2] = {0.0f, 1.0f};
     reinfollow::EndTargets(fist, right, ends, w);
-    Check("ends: one hand holds both, a little apart, left to the left",
-          w[0] == 1.0f && w[1] == 1.0f && Near(ends[0][1] - ends[1][1], reinfollow::kOneHandApart) &&
-              Near(ends[0][0], fist[1][0]) && Near(0.5f * (ends[0][1] + ends[1][1]), fist[1][1]));
+    Check("ends: one hand takes only its own rein (bout 136: no double grab)",
+          w[0] == 0.0f && w[1] == 1.0f && Apart(ends[1], fist[1]) < 1e-4f);
     const float left[2] = {0.7f, 0.0f};
     reinfollow::EndTargets(fist, left, ends, w);
-    Check("ends: the left hand alone too", w[1] == 0.7f &&
-                                               Near(0.5f * (ends[0][1] + ends[1][1]), fist[0][1]) &&
-                                               ends[0][1] > ends[1][1]);
+    Check("ends: the left hand alone too", w[0] == 0.7f && w[1] == 0.0f &&
+                                               Apart(ends[0], fist[0]) < 1e-4f);
     const float none[2] = {0.0f, 0.0f};
     Check("ends: no hand, nothing", !reinfollow::EndTargets(fist, none, ends, w) && w[0] == 0.0f);
 }
@@ -270,6 +289,7 @@ int main() {
     TestSpur();
     TestFlick();
     TestGripLatch();
+    TestRiderFrame();
     TestClamp();
     TestEndTargets();
     TestPin();

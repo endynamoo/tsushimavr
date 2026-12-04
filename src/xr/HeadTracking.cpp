@@ -1599,6 +1599,35 @@ void TakeReins(input::GamepadState* pad) {
             in.speed = g_rideSpeed.load(std::memory_order_relaxed);
         }
     }
+    // The hands in the player's own frame for steering (ReinSteer.h StageToRider, bout 136):
+    // about the way the head faced when the reins were taken, kept while any hand holds them.
+    {
+        static float facing[2] = {0.0f, -1.0f};
+        static bool faced = false;
+        if (!g_reins.last().any() && g_headPoseValid.load(std::memory_order_relaxed)) {
+            float q[4];
+            for (int i = 0; i < 4; ++i) {
+                q[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+            }
+            float fx = 0.0f, fz = 0.0f;
+            if (reinsteer::HeadForward(q, &fx, &fz)) {
+                facing[0] = fx;
+                facing[1] = fz;
+                faced = true;
+            }
+        }
+        for (int side = 0; side < 2 && faced; ++side) {
+            if (!g_handPoseValid[side].load(std::memory_order_relaxed)) {
+                continue;
+            }
+            float at[3];
+            for (int i = 0; i < 3; ++i) {
+                at[i] = g_handPosition[side][i].load(std::memory_order_relaxed);
+            }
+            reinsteer::StageToRider(at, facing[0], facing[1], in.stage[side]);
+            in.stageValid[side] = true;
+        }
+    }
     // What the hands already hold keeps them (the priority in Reins.h).
     SwordState sword;
     {
