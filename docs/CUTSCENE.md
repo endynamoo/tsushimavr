@@ -1,5 +1,8 @@
 # Cutscene handling
 
+Cutscenes seen from Jin's eyes, and which ones fall back to the screen:
+[CUTSCENE-POV.md](CUTSCENE-POV.md). This page is the older hold and its triggers.
+
 ## Mechanism
 
 The camera hook suspends all HMD writes while a cutscene is active. Suspension

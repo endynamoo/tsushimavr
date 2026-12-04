@@ -44,6 +44,7 @@
 #include "debug/DebugTools.h"
 #include "game/ArrowAssist.h"
 #include "game/ArrowNock.h"
+#include "game/CutscenePov.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
 #include "game/BladeTouch.h"
@@ -687,6 +688,28 @@ struct HeadOffset {
 };
 std::mutex g_headOffsetMutex;
 HeadOffset g_headOffset;
+
+// POV cutscenes (CutscenePov.h, docs/CUTSCENE-POV.md). The same head as g_headOffset, but
+// as the game animated it: no body turn or upright of ours, which are stale in a cutscene.
+// Also the head joint's own axes (model space), logged once a cutscene to find its forward.
+struct RawHead {
+    uint64_t tick = 0;
+    float offset[3] = {};   // head joint from his root, world axes, cm
+    float axes[9] = {};     // the head joint's rows 0-2, model space
+};
+RawHead g_rawHead;  // under g_headOffsetMutex
+std::atomic<bool> g_cutscenePov{true};  // no_cutscene_pov.txt turns it off
+std::mutex g_povSettingsMutex;
+cutscenepov::Settings g_povSettings;    // cutscene_pov.txt
+// The view in Jin's eyes during a cutscene, and when it was last posed. OnSetFov widens it
+// as it does the gameplay view; Jin's pose job then only hides his head.
+std::atomic<uintptr_t> g_povView{0};
+std::atomic<uint64_t> g_povTick{0};
+
+bool CutscenePovActive() {
+    return g_povView.load(std::memory_order_relaxed) &&
+           GetTickCount64() - g_povTick.load(std::memory_order_relaxed) <= 100;
+}
 std::atomic<uint64_t> g_cameraCount{0};
 
 // Recent camera states keyed by the number of frames presented when they were
@@ -3423,14 +3446,25 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
     }
     HeadOffset offset;
     offset.tick = GetTickCount64();
+    RawHead raw;
+    raw.tick = offset.tick;
+    bool rawFine = ReadFloats(joints + kHeadJoint * 0x40, raw.axes, 3) &&
+                   ReadFloats(joints + kHeadJoint * 0x40 + 0x10, raw.axes + 3, 3) &&
+                   ReadFloats(joints + kHeadJoint * 0x40 + 0x20, raw.axes + 6, 3);
     for (int i = 0; i < 3; ++i) {
         offset.value[i] = head[0] * world[i] + head[1] * world[4 + i] + head[2] * world[8 + i];
+        raw.offset[i] = unturned[0] * world[i] + unturned[1] * world[4 + i] +
+                        unturned[2] * world[8 + i];
+        rawFine = rawFine && std::isfinite(raw.offset[i]);
         if (!std::isfinite(offset.value[i])) {
             return;
         }
     }
     std::lock_guard lock(g_headOffsetMutex);
     g_headOffset = offset;
+    if (rawFine) {
+        g_rawHead = raw;
+    }
 }
 
 // The left image's finished pose, reused for the right image of the same pair. Jin and
@@ -4764,6 +4798,14 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         } else {
             g_poseTestFailures.fetch_add(1, std::memory_order_relaxed);
         }
+    }
+    if (CutscenePovActive()) {
+        // A cutscene seen from his eyes: the game keeps his whole body; only the head goes.
+        if (g_headJointsReady.load(std::memory_order_acquire) &&
+            g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count)) {
+            g_headHidden.fetch_add(1, std::memory_order_relaxed);
+        }
+        return;
     }
     if (!InFirstPersonVr()) {
         return;
@@ -8363,6 +8405,290 @@ void KeepArrows(SafetyHookContext& ctx, bool spilled) {
 void OnArrowCount(SafetyHookContext& ctx) { KeepArrows(ctx, false); }
 void OnArrowSpilled(SafetyHookContext& ctx) { KeepArrows(ctx, true); }
 
+// ------------------------------------------------------------- POV cutscenes
+//
+// docs/CUTSCENE-POV.md. While a scripted camera owns the main view, the view may sit in Jin's
+// eyes instead, the player's head turning it: CutscenePov.h decides image by image, with the
+// reasons, and this applies it. The game keeps his body (none of the gameplay edits run);
+// only his head is hidden. Anything else is shown as before: the game's shot, flat.
+//
+// The menu camera: the title screen and the pause menu (MenuCameraReturn). Every scripted
+// camera in the bouts of 2026-12-03 was this one.
+constexpr uint32_t kMenuReturn = 0xA38D31;
+// In the same function as the game's cutscene FOV code (CutsceneFovShared, FovOwnerCutscene):
+// seen live on 2026-11-30 (as +0xA33174 on the old build) for 2.1 s shots in free play, with
+// the FOV hook firing and Jin's skeleton posed all along. In the eyes without more evidence.
+constexpr uint32_t kCinematicReturn = 0xA33664;
+
+struct PovRun {
+    bool active = false;
+    uint32_t site = 0;
+    uint64_t start = 0;
+    uint64_t last = 0;        // its last image
+    uint64_t lastLog = 0;
+    LARGE_INTEGER time{};     // for dt
+    cutscenepov::Director director;
+    cameramath::Recenter origin;
+    bool haveOrigin = false;
+    uint64_t recenterCount = 0;
+    bool loggedAxes = false;
+    bool samePawn = false;
+    // Stereo in matched pairs, as in play (stereo_on.txt): its own state.
+    uint64_t pairNumber = 0;
+    int nextEye = 0;
+    float pairCentre[16] = {};
+    cameramath::HeadSample pairHead;
+    float pairHalfIpd = 0.0f;
+    uint64_t pairTick = 0;
+};
+std::mutex g_povMutex;
+PovRun g_povRun;
+std::atomic<bool> g_povRunActive{false};  // g_povRun.active, without the lock
+
+void EndCutsceneRun(const char* why) {
+    std::lock_guard lock(g_povMutex);
+    PovRun& run = g_povRun;
+    g_povView.store(0, std::memory_order_relaxed);
+    if (!run.active) {
+        return;
+    }
+    run.active = false;
+    g_povRunActive.store(false, std::memory_order_relaxed);
+    const cutscenepov::Summary& sum = run.director.summary();
+    Log("cutscene: ended after %.1f s (%s; camera +0x%X): in Jin's eyes %.1f s (%.0f%%), %d "
+        "switches, %d cuts, %d comfort exits, most shake %.0f cm/s, most turn %.0f deg/s; "
+        "first image: %s; last on the screen for: %s",
+        sum.seconds, why, run.site, sum.povSeconds,
+        sum.seconds > 0.0f ? 100.0f * sum.povSeconds / sum.seconds : 0.0f, sum.switches,
+        sum.cuts, sum.wild, sum.mostShake, sum.mostTurn / cutscenepov::kDegree,
+        cutscenepov::ReasonText(sum.firstReason),
+        sum.flatReason == cutscenepov::Reason::Pov ? "never"
+                                                   : cutscenepov::ReasonText(sum.flatReason));
+}
+
+// Jin as a cutscene has him: his head joint as the game posed it (world cm), the way his
+// body faces, and how long ago his skeleton was posed. False if his pawn cannot be read.
+bool ReadCutsceneJin(uintptr_t view, float head[3], float* heading, float* age,
+                     uintptr_t* pawnOut, float axes[9]) {
+    uintptr_t pawn = 0, vtable = 0, palette = 0;
+    if (!ReadPointer(view + kViewPawn, &pawn) || !pawn || !ReadPointer(pawn, &vtable) ||
+        vtable != g_mainImageBase + kHeroVtable ||
+        !ReadPointer(pawn + kPawnPalette, &palette) || !palette) {
+        return false;
+    }
+    *pawnOut = pawn;
+    RememberHeroPalette(palette);  // so that his pose job publishes his head
+    float root[3]{}, matrix[12]{};
+    if (!ReadFloats(palette + 0x30, root, 3) || !ReadFloats(pawn + kPawnRoot, matrix, 12)) {
+        return false;
+    }
+    if (std::fabs(nativearms::Dot(matrix, matrix) - 1.0f) >= 0.02f ||
+        std::fabs(nativearms::Dot(matrix + 8, matrix + 8) - 1.0f) >= 0.02f) {
+        return false;  // no way he faces: a torn read
+    }
+    *heading = cameramath::Heading(matrix, matrix + 8);
+    RawHead raw;
+    {
+        std::lock_guard lock(g_headOffsetMutex);
+        raw = g_rawHead;
+    }
+    if (!raw.tick) {
+        return false;
+    }
+    *age = static_cast<float>(GetTickCount64() - raw.tick) * 0.001f;
+    for (int i = 0; i < 3; ++i) {
+        head[i] = root[i] + raw.offset[i];
+    }
+    std::memcpy(axes, raw.axes, sizeof(raw.axes));
+    return std::isfinite(head[0]) && std::isfinite(head[1]) && std::isfinite(head[2]);
+}
+
+// A scripted camera's image. True when it was put in Jin's eyes (ctx.rdx replaced and the
+// view recorded); false leaves it to the caller, which shows the game's shot.
+bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_t frame,
+                  uint64_t now) {
+    const bool menu = site == kMenuReturn;
+    std::unique_lock lock(g_povMutex);
+    PovRun& run = g_povRun;
+    if (menu) {
+        lock.unlock();
+        EndCutsceneRun("the menu camera");
+        return false;
+    }
+    cutscenepov::Settings settings;
+    {
+        std::lock_guard settingsLock(g_povSettingsMutex);
+        settings = g_povSettings;
+    }
+    settings.eyeForward = g_eyeForward.load(std::memory_order_relaxed);
+    settings.eyeUp = g_eyeUp.load(std::memory_order_relaxed);
+    cutscenepov::AddSite(settings.povSites, kCinematicReturn);
+
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const bool fresh = !run.active || now - run.last > 1000;
+    if (fresh) {
+        if (run.active) {
+            lock.unlock();
+            EndCutsceneRun("no scripted camera for a second");
+            lock.lock();
+        }
+        const uint64_t keepPairs = run.pairNumber;
+        run = PovRun();
+        run.active = true;
+        g_povRunActive.store(true, std::memory_order_relaxed);
+        run.start = now;
+        run.site = site;
+        run.director.Begin();
+        run.pairNumber = keepPairs;
+        run.time = time;
+    } else if (site != run.site) {
+        Log("cutscene: %.1f s in, the camera +0x%X -> +0x%X", (now - run.start) * 0.001f,
+            run.site, site);
+        run.site = site;
+    }
+    const float dt = fresh ? 0.0f
+                           : static_cast<float>(static_cast<double>(time.QuadPart -
+                                                                    run.time.QuadPart) /
+                                                static_cast<double>(frequency.QuadPart));
+    run.time = time;
+    run.last = now;
+
+    float shot[16]{};
+    const bool shotRead = ReadMatrix(static_cast<uintptr_t>(ctx.rdx), shot);
+    cameramath::HeadSample head;
+    float tangents[2]{}, viewAspect = 0.0f;
+    const bool immersive =
+        shotRead && xr::ImmersiveWanted() && xr::LatestHead(&head) &&
+        ReadFloats(view + 0x680, tangents, 2) && ReadFloats(view + 0x67C, &viewAspect, 1) &&
+        std::isfinite(tangents[0]) && std::isfinite(tangents[1]) && tangents[0] > 0.01f &&
+        tangents[1] > 0.01f;
+
+    cutscenepov::Sample sample;
+    sample.dt = dt;
+    sample.site = site;
+    sample.enabled = g_cutscenePov.load(std::memory_order_relaxed);
+    sample.hold = g_cutsceneHold.load(std::memory_order_relaxed);
+    sample.immersive = immersive;
+    // The game's cutscene FOV code ran since this cutscene began (it runs right after the
+    // pose, so a cutscene's first image only has it from the list of known cameras).
+    const uint64_t fovTick = patterns::CurrentFovTick();
+    sample.cinematic = fovTick != 0 && fovTick + 50 >= run.start;
+    const uint64_t movieTick = patterns::MovieTick();
+    sample.movie = movieTick != 0 && now - movieTick <= 300;
+    uintptr_t pawn = 0;
+    float axes[9]{};
+    PrepareHeadJoints();
+    sample.jinRead = ReadCutsceneJin(view, sample.head, &sample.heading, &sample.headAge,
+                                     &pawn, axes);
+    for (int i = 0; i < 3; ++i) {
+        sample.camera[i] = shot[12 + i];
+    }
+    const cutscenepov::Decision decision = run.director.Update(sample, settings);
+    const float distance = std::sqrt(
+        (sample.head[0] - shot[12]) * (sample.head[0] - shot[12]) +
+        (sample.head[1] - shot[13]) * (sample.head[1] - shot[13]) +
+        (sample.head[2] - shot[14]) * (sample.head[2] - shot[14]));
+    const float offCentre = sample.jinRead ? cutscenepov::AngleToHead(shot, sample.head) : -1.0f;
+    const cutscenepov::Motion& motion = run.director.motion();
+
+    if (fresh) {
+        const uintptr_t playPawn = g_heroPawn.load(std::memory_order_relaxed);
+        run.samePawn = pawn && pawn == playPawn;
+        Log("cutscene: started, camera +0x%X (cutscene FOV code %s, game fov %.1f deg), Jin %s "
+            "(pawn %s the one in play), skeleton posed %.0f ms ago, head %.1f m from the shot "
+            "and %.0f deg off its centre; movie %s -> %s",
+            site, sample.cinematic ? "ran" : "not yet",
+            patterns::CurrentFov() / cutscenepov::kDegree, sample.jinRead ? "read" : "NOT read",
+            run.samePawn ? "is" : (pawn ? "is NOT" : "unknown, not"),
+            sample.jinRead ? sample.headAge * 1000.0f : -1.0f, distance * 0.01f, offCentre,
+            sample.movie ? "playing" : "no",
+            decision.pov ? "in Jin's eyes" : cutscenepov::ReasonText(decision.reason));
+    } else if (decision.changed) {
+        Log("cutscene: %.1f s in: %s (%s); shake %.0f cm/s, turn %.0f deg/s, speed %.0f cm/s, "
+            "head %.1f m from the shot",
+            (now - run.start) * 0.001f, decision.pov ? "the screen -> Jin's eyes"
+                                                     : "Jin's eyes -> the screen",
+            cutscenepov::ReasonText(decision.reason), motion.shake(),
+            motion.turn() / cutscenepov::kDegree, motion.speed(), distance * 0.01f);
+    }
+    if (sample.jinRead && !run.loggedAxes) {
+        run.loggedAxes = true;
+        Log("cutscene: Jin's head joint %u axes (model space) x=(%.2f,%.2f,%.2f) "
+            "y=(%.2f,%.2f,%.2f) z=(%.2f,%.2f,%.2f), body heading %.0f deg",
+            kHeadJoint, axes[0], axes[1], axes[2], axes[3], axes[4], axes[5], axes[6], axes[7],
+            axes[8], sample.heading / cutscenepov::kDegree);
+    }
+    if (now - run.lastLog >= 1000) {
+        run.lastLog = now;
+        Log("cutscene: %s at %.1f s, camera +0x%X, fov code %s, head %.1f m from the shot "
+            "(%.0f deg off), posed %.0f ms ago, shake %.0f cm/s, turn %.0f deg/s, speed %.0f "
+            "cm/s, eye=(%.1f,%.1f,%.1f), heads hidden %llu",
+            decision.pov ? "in Jin's eyes" : cutscenepov::ReasonText(decision.reason),
+            (now - run.start) * 0.001f, site, sample.cinematic ? "ran" : "no",
+            distance * 0.01f, offCentre, sample.jinRead ? sample.headAge * 1000.0f : -1.0f,
+            motion.shake(), motion.turn() / cutscenepov::kDegree, motion.speed(),
+            decision.eye[0], decision.eye[1], decision.eye[2],
+            static_cast<unsigned long long>(g_headHidden.load(std::memory_order_relaxed)));
+    }
+
+    if (!decision.pov) {
+        g_povView.store(0, std::memory_order_relaxed);
+        return false;
+    }
+    // Straight ahead is the way Jin faces when the cutscene first puts the player in his
+    // eyes; a recenter request does the same again.
+    const uint64_t requests = xr::RecenterCount();
+    if (!run.haveOrigin || requests != run.recenterCount) {
+        run.origin = cameramath::MakeRecenter(head);
+        run.recenterCount = requests;
+        run.haveOrigin = true;
+        run.nextEye = 0;
+    }
+    cutscenepov::ClampLean(head.position, run.origin.position, settings.leanLimit);
+    float eye[16]{};
+    eye[12] = decision.eye[0];
+    eye[13] = decision.eye[1];
+    eye[14] = decision.eye[2];
+    float centre[16];
+    cameramath::ComposeView(eye, decision.facing, head, run.origin, centre);
+    thread_local float t_povPose[16];
+    capture::RenderedView rendered;
+    const float halfIpd = xr::HalfIpdMetres();
+    if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
+        if (run.nextEye == 0 || now - run.pairTick > 50) {
+            run.nextEye = 0;
+            ++run.pairNumber;
+            std::memcpy(run.pairCentre, centre, sizeof(run.pairCentre));
+            run.pairHead = head;
+            run.pairHalfIpd = halfIpd;
+        }
+        run.pairTick = now;
+        std::memcpy(centre, run.pairCentre, sizeof(centre));
+        head = cameramath::EyeSample(run.pairHead, run.nextEye, run.pairHalfIpd);
+        cameramath::EyeView(centre, run.nextEye, run.pairHalfIpd, t_povPose);
+        rendered.pair = run.pairNumber;
+        rendered.eye = run.nextEye;
+        run.nextEye ^= 1;
+    } else {
+        run.nextEye = 0;
+        std::memcpy(t_povPose, centre, sizeof(t_povPose));
+    }
+    ctx.rdx = reinterpret_cast<uintptr_t>(t_povPose);
+    rendered.why = floatui::Why::Play;  // in Jin's eyes: the floating UI stays away
+    rendered.vr = true;
+    rendered.head = head;
+    rendered.tanH = tangents[0];
+    rendered.tanV = tangents[1];
+    rendered.aspect = viewAspect;
+    g_povTick.store(now, std::memory_order_relaxed);
+    g_povView.store(view, std::memory_order_relaxed);
+    lock.unlock();
+    RecordView(frame, rendered);
+    return true;
+}
+
 void OnSetPose(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     uintptr_t returnAddress = 0;
@@ -8387,7 +8713,20 @@ void OnSetPose(SafetyHookContext& ctx) {
     const uint64_t frame = probe::FrameIndex();
     const uint64_t now = GetTickCount64();
     float base[16]{};
-    if (kind == CameraKind::Scripted || !ReadMatrix(static_cast<uintptr_t>(ctx.rdx), base)) {
+    if (kind == CameraKind::Scripted) {
+        g_lockedView.store(0, std::memory_order_relaxed);
+        if (!PoseCutscene(ctx, view, site, frame, now)) {
+            // Not in Jin's eyes: the game's own camera, so the floating UI shows its screen.
+            capture::RenderedView scripted;
+            scripted.why = floatui::Why::Scripted;
+            RecordView(frame, scripted);
+        }
+        return;
+    }
+    if (g_povRunActive.load(std::memory_order_relaxed)) {
+        EndCutsceneRun("the gameplay camera is back");
+    }
+    if (!ReadMatrix(static_cast<uintptr_t>(ctx.rdx), base)) {
         g_lockedView.store(0, std::memory_order_relaxed);
         capture::RenderedView scripted;
         scripted.why = kind == CameraKind::Scripted ? floatui::Why::Scripted
@@ -8796,12 +9135,23 @@ void OnSetPose(SafetyHookContext& ctx) {
     }
 }
 
+// The view whose pose the mod just replaced: in play, or in Jin's eyes in a cutscene.
+bool OwnsView(uintptr_t view) {
+    if (!view) {
+        return false;
+    }
+    if (view == g_lockedView.load(std::memory_order_relaxed) &&
+        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) <= 100) {
+        return true;
+    }
+    return view == g_povView.load(std::memory_order_relaxed) && CutscenePovActive();
+}
+
 // Widens only the view whose pose we just replaced. The game passes its own value
 // again as soon as the lock is gone, so there is nothing to restore.
 void OnSetFov(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
-    if (!view || view != g_lockedView.load(std::memory_order_relaxed) ||
-        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100) {
+    if (!OwnsView(view)) {
         return;
     }
     float needH = 0.0f, needV = 0.0f, aspect = 0.0f;
@@ -8871,9 +9221,7 @@ bool WriteInt32(uintptr_t address, int32_t value) {
 void OnRebuildProjection(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     float needH = 0.0f, needV = 0.0f, tanV = 0.0f;
-    if (!view || !g_fillView.load(std::memory_order_relaxed) ||
-        view != g_lockedView.load(std::memory_order_relaxed) ||
-        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) > 100 ||
+    if (!g_fillView.load(std::memory_order_relaxed) || !OwnsView(view) ||
         !xr::HeadsetTangents(&needH, &needV) || !ReadFloats(view + 0x684, &tanV, 1) ||
         std::fabs(tanV - needV) > 0.01f) {
         return;  // not our view, or not our FOV
@@ -11496,6 +11844,56 @@ void ControlThread() {
         if (g_pairStereo.exchange(pairs) != pairs) {
             Log("camlock: stereo %s (half eye distance %.1f mm)", pairs ? "ON" : "OFF",
                 xr::HalfIpdMetres() * 1000.0f);
+        }
+        // POV cutscenes (docs/CUTSCENE-POV.md): no_cutscene_pov.txt turns them off;
+        // cutscene_pov.txt may hold its limits and camera lists, one "<name> <value>" a line.
+        const bool povOn = GetFileAttributesW((g_dir + L"no_cutscene_pov.txt").c_str()) ==
+                           INVALID_FILE_ATTRIBUTES;
+        if (g_cutscenePov.exchange(povOn) != povOn) {
+            Log("cutscene: POV cutscenes %s", povOn ? "ON (no_cutscene_pov.txt turns them off)"
+                                                    : "off (no_cutscene_pov.txt)");
+        }
+        {
+            static std::string lastText = "?";
+            std::ifstream file(g_dir + L"cutscene_pov.txt");
+            const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
+                                                        std::istreambuf_iterator<char>())
+                                          : std::string();
+            if (text != lastText) {
+                lastText = text;
+                cutscenepov::Settings settings;
+                int bad = 0;
+                size_t at = 0;
+                while (at < text.size()) {
+                    size_t end = text.find('\n', at);
+                    if (end == std::string::npos) {
+                        end = text.size();
+                    }
+                    const std::string line = text.substr(at, end - at);
+                    if (!cutscenepov::ParseLine(line.c_str(), &settings)) {
+                        ++bad;
+                        Log("cutscene: cutscene_pov.txt: not understood: %s", line.c_str());
+                    }
+                    at = end + 1;
+                }
+                int pov = 0, flat = 0;
+                for (int i = 0; i < cutscenepov::kListedSites; ++i) {
+                    pov += settings.povSites[i] ? 1 : 0;
+                    flat += settings.flatSites[i] ? 1 : 0;
+                }
+                {
+                    std::lock_guard lock(g_povSettingsMutex);
+                    g_povSettings = settings;
+                }
+                Log("cutscene: settings%s: shots up to %.0f m from Jin, too hard past %.0f cm/s "
+                    "of shake or %.0f deg/s of turn, calm for %.1f s, the view turns with him "
+                    "at %.0f deg/s, lean %.0f cm; %d more cameras in his eyes, %d never; %d "
+                    "lines not understood",
+                    text.empty() ? " (the defaults)" : " (cutscene_pov.txt)",
+                    settings.maxDistance * 0.01f, settings.wildShake,
+                    settings.wildTurn / cutscenepov::kDegree, settings.calmSeconds,
+                    settings.yawRate / cutscenepov::kDegree, settings.leanLimit, pov, flat, bad);
+            }
         }
         // show_head.txt turns off the head-joint edit.
         const bool hide = GetFileAttributesW((g_dir + L"show_head.txt").c_str()) ==

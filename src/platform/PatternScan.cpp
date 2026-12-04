@@ -186,6 +186,22 @@ void OnFov(SafetyHookContext& ctx) {
     LogMemorySample("r9", ctx.r9, 96);
 }
 
+// The movie player: only notes when it runs (POV cutscenes, docs/CUTSCENE-POV.md). GoTFix
+// hooks the same place to crop movies; nothing here changes a register.
+SafetyHookMid g_movieHook;
+std::atomic<uint64_t> g_movieTick{0};
+std::atomic<uint64_t> g_movieCalls{0};
+
+void OnMovie(SafetyHookContext&) {
+    const uint64_t now = GetTickCount64();
+    const uint64_t last = g_movieTick.exchange(now, std::memory_order_relaxed);
+    const uint64_t calls = g_movieCalls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (last == 0 || now - last > 2000) {
+        Log("patterns: movie player running (a pre-rendered movie; %llu calls so far)",
+            static_cast<unsigned long long>(calls));
+    }
+}
+
 }  // namespace
 
 void ScanAndHook() {
@@ -220,6 +236,11 @@ void ScanAndHook() {
                 Log("patterns: cutscene_fov mid hook FAILED");
             }
         }
+        if (std::strcmp(pattern.name, "movie_player") == 0) {
+            g_movieHook = safetyhook::create_mid(target, &OnMovie);
+            Log("patterns: movie_player mid hook %s at %p", g_movieHook ? "installed" : "FAILED",
+                target);
+        }
     }
 }
 
@@ -233,6 +254,10 @@ float CurrentFov() {
 
 unsigned long long CurrentFovTick() {
     return g_currentFovTick.load(std::memory_order_relaxed);
+}
+
+unsigned long long MovieTick() {
+    return g_movieTick.load(std::memory_order_relaxed);
 }
 
 }  // namespace tsv::patterns

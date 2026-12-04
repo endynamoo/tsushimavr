@@ -296,6 +296,17 @@ set_target_properties(hud_split_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for POV cutscenes (src/game/CutscenePov.h, header only). Run:
+#   build\bin\cutscene_pov_selftest.exe
+add_executable(cutscene_pov_selftest tests/cutscene_pov_selftest.cpp)
+target_include_directories(cutscene_pov_selftest PRIVATE src)
+target_compile_options(cutscene_pov_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(cutscene_pov_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the HUD in VR (src/xr/HudLayout.h, header only). Run:
 #   build\bin\hud_layout_selftest.exe
 add_executable(hud_layout_selftest tests/hud_layout_selftest.cpp)

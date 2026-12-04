@@ -219,6 +219,7 @@ turn that off.
 | The HUD shows only its own pixels, copied before the game's UI pass (advanced; read at start) | `no_hud_split.txt` turns it off | on | on or off |
 | The HUD in front of you even with the floating UI off (advanced) | `hud.txt` turns it on | off | on or off; its numbers in the file, with or without the floating UI (`docs/STATUS.md`) |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
+| Cutscenes from Jin's eyes when he is in them (else on the screen) | `no_cutscene_pov.txt` turns it off | on | on or off; limits in `cutscene_pov.txt` ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
 
 The launcher's Graphics page changes the game's own graphics settings, as
 `tools/vr_graphics.ps1` does, and can put the player's own back. **The values of the
