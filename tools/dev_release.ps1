@@ -7,11 +7,18 @@
 #   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -IfNew       # only if main moved
 #   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Install     # then install it
 #   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -RestoreDev  # undo -Install
+#   powershell -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Ref <sha> -Tag v0.1.0-alpha-rc2  # a release
 #
 # Run it after every merge into main. Everything it makes is in build\release (ignored):
 #   <sha>\src       the commit, from `git archive` (only what is committed)
 #   <sha>\package   what goes into the game folder
-#   TsushimaVR-dev-<date>-<sha>.zip, with manifest.txt inside
+#   TsushimaVR-dev-<date>-<sha>.zip, with manifest.txt inside (TsushimaVR-<tag>.zip with -Tag)
+#   TsushimaVR-dev-<date>-<sha>.exe (TsushimaVR-<tag>.exe): the launcher on its own, for the release's
+#                   second asset: a player can run it from anywhere, and it installs the zip
+#                   (docs/INSTALL.md). Upload it renamed to TsushimaVR.exe.
+#
+# -Tag writes 'tag: <tag>' into the manifest, so that the launcher's update check knows the
+# version without asking GitHub. Use the tag the release will have on GitHub.
 #   devstate        the development files while a release is installed (-Install)
 #
 # -Install and -RestoreDev change the game folder: they refuse while the game runs.
@@ -24,7 +31,8 @@ param(
     [switch]$RestoreDev,
     [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\Ghost of Tsushima DIRECTOR'S CUT",
     [string]$GraphicsKey = "Software\Sucker Punch Productions\Ghost of Tsushima DIRECTOR'S CUT\Graphics",
-    [string]$OpenXrSource = ''
+    [string]$OpenXrSource = '',
+    [string]$Tag = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -127,8 +135,10 @@ $subject = (& git -C $repo log -1 --format=%s $sha).Trim()
 Write-Host "$short  $subject"
 
 $work = Join-Path $out $short
-$zipName = "TsushimaVR-dev-$(Get-Date -Format yyyyMMdd)-$short.zip"
-$existing = Get-ChildItem -LiteralPath $out -Filter "TsushimaVR-dev-*-$short.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($Tag -and $Tag -notmatch '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw "Not a version tag: $Tag (like v0.1.0-alpha-rc2)" }
+$zipName = if ($Tag) { "TsushimaVR-$Tag.zip" } else { "TsushimaVR-dev-$(Get-Date -Format yyyyMMdd)-$short.zip" }
+# A tagged release is always built afresh: an earlier zip of the commit has no tag in it.
+$existing = if ($Tag) { $null } else { Get-ChildItem -LiteralPath $out -Filter "TsushimaVR-dev-*-$short.zip" -ErrorAction SilentlyContinue | Select-Object -First 1 }
 $last = Join-Path $out 'last.txt'
 if ($IfNew -and (Test-Path -LiteralPath $last) -and (Get-Content -LiteralPath $last -Raw).Trim() -eq $sha -and $existing) {
     Write-Host "Already released: $($existing.Name)"
@@ -189,7 +199,7 @@ if ($existing -and -not $Force) {
     Step 'Packaging'
     $package = Join-Path $work 'package'
     New-Item -ItemType Directory -Force $package | Out-Null
-    foreach ($name in 'tsushimavr.asi', 'tsushimavr.ini', 'TsushimaVR.exe', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat') {
+    foreach ($name in 'tsushimavr.asi', 'tsushimavr.ini', 'TsushimaVR.exe', 'TsushimaVR-uninstall.ps1', 'TsushimaVR-uninstall.bat', 'TsushimaVR-safe-mode.bat') {
         Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $package
     }
     Copy-Item -LiteralPath $loader -Destination (Join-Path $package 'd3d12.dll')
@@ -206,7 +216,7 @@ if ($existing -and -not $Force) {
     Copy-Item -LiteralPath (Join-Path $src 'LICENSE'), (Join-Path $src 'THIRD_PARTY_NOTICES.md') -Destination $docs
     Copy-Item -LiteralPath (Join-Path $src 'docs\INSTALL.md') -Destination (Join-Path $package 'TsushimaVR-INSTALL.md')
 
-    $manifest = @("TsushimaVR dev release", "commit: $sha", "subject: $subject",
+    $manifest = @("TsushimaVR dev release", "commit: $sha") + $(if ($Tag) { @("tag: $Tag") } else { @() }) + @("subject: $subject",
                   "built: $(Get-Date -Format 'yyyy-MM-dd HH:mm')", '', 'self-tests:') + $results + @('', 'files (sha256):')
     foreach ($file in Get-ChildItem -LiteralPath $package -Recurse -File) {
         $manifest += "$(Sha256 $file.FullName)  $($file.FullName.Substring($package.Length + 1))"
@@ -216,6 +226,8 @@ if ($existing -and -not $Force) {
     $zip = Join-Path $out $zipName
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
     Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip
+    # The launcher on its own, the release's second asset (the same file as in the zip).
+    Copy-Item -LiteralPath (Join-Path $package 'TsushimaVR.exe') -Destination ([IO.Path]::ChangeExtension($zip, '.exe')) -Force
     Set-Content -LiteralPath $last -Value $sha
     Write-Host "Release: $zip" -ForegroundColor Green
 }

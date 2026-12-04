@@ -758,8 +758,10 @@ inline const wchar_t* TabHint(Tab tab) {
     }
 }
 
-// The side bar's pages. The numbers are TsushimaVR.exe --page N's, and stay as they were
-// (System, Debug and Comfort came after). Players (no launcher_dev.txt) never see Mod settings or Debug.
+// The launcher's views: Play is the home screen (the big Play button); every other page is a
+// section of Settings. The numbers are TsushimaVR.exe --page N's, and stay as they were
+// (System and Debug came after, then Comfort). Players (no launcher_dev.txt) never see Mod
+// settings or Debug.
 enum class Page { Play, Graphics, Mod, Help, System, Debug, Comfort, Count };
 
 inline const wchar_t* PageName(Page page) {
@@ -779,6 +781,18 @@ inline bool PageShown(Page page, bool dev) {
     if (page == Page::Count) return false;
     return dev || (page != Page::Mod && page != Page::Debug);
 }
+
+// The sections of Settings, in the order of its side bar: what players change first, then
+// what helps when something is wrong, then the developers' pages.
+inline std::vector<Page> SettingsPages(bool dev) {
+    std::vector<Page> pages;
+    for (Page p : {Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug}) {
+        if (PageShown(p, dev)) pages.push_back(p);
+    }
+    return pages;
+}
+
+inline bool InSettings(Page page) { return page != Page::Play && page != Page::Count; }
 
 // The page to open for --page N: Play if N is not a page, or not one this launcher shows.
 inline Page OpenPage(int asked, bool dev) {
@@ -824,7 +838,7 @@ inline PresetInfo PresetText(Preset p) {
         case Preset::Quality:
             return {L"Quality", L"VR. 3840 x 2160 with FSR Quality. For fast PCs.", false};
         case Preset::Custom:
-            return {L"Custom", L"VR, with your own choices on the Graphics page.", false};
+            return {L"Custom", L"VR, with your own choices below.", false};
         case Preset::Flat:
             return {L"Flat", L"On the screen. The mod stays off, your own graphics.", true};
         default:
@@ -865,6 +879,10 @@ inline Preset MatchPreset(const Profile& vr, bool flat) {
 
 enum class Build { Checking, Supported, Other, Unreadable };
 
+enum class Level { Ok, Note, Problem, Waiting };
+
+enum class Fix { None, Browse, OpenFolder, GetVigem, GetVcRuntime, InstallGuide, Install, Update };
+
 // What the launcher found. Gathering it is Windows code; judging it is here.
 struct Facts {
     bool gameFound = false;
@@ -877,11 +895,13 @@ struct Facts {
     size_t runtimes = 0;          // OpenXR runtimes installed
     std::wstring activeRuntime;   // Windows' active one, as a name
     bool running = false;         // the game
+    // The update check (Installer.h): a row when shown. updateFix is Install or Update when
+    // the launcher can install a release itself; then a missing mod or loader points there too.
+    bool updateShown = false;
+    Level updateLevel = Level::Note;
+    std::wstring updateText;
+    Fix updateFix = Fix::None;
 };
-
-enum class Level { Ok, Note, Problem, Waiting };
-
-enum class Fix { None, Browse, OpenFolder, GetVigem, GetVcRuntime, InstallGuide };
 
 struct StatusCheck {
     Level level;
@@ -898,6 +918,8 @@ inline const wchar_t* FixLabel(Fix fix) {
         case Fix::GetVigem: return L"Get ViGEmBus";
         case Fix::GetVcRuntime: return L"Get the runtime";
         case Fix::InstallGuide: return L"How to install";
+        case Fix::Install: return L"Install";
+        case Fix::Update: return L"Update";
         default: return L"";
     }
 }
@@ -935,13 +957,18 @@ inline std::vector<StatusCheck> Checks(const Facts& f) {
                            Fix::None, false});
             break;
     }
+    // With a release the launcher can install, a missing file is fixed by installing it.
+    const Fix install = f.updateFix == Fix::Install || f.updateFix == Fix::Update ? f.updateFix : Fix::InstallGuide;
     out.push_back(f.mod ? StatusCheck{Level::Ok, L"The mod", L"tsushimavr.asi is installed.", Fix::None, true}
                         : StatusCheck{Level::Problem, L"The mod", L"tsushimavr.asi is missing from the game folder.",
-                                Fix::InstallGuide, true});
+                                install, true});
+    if (f.updateShown) {
+        out.push_back({f.updateLevel, L"Release", f.updateText, f.updateFix, false});
+    }
     out.push_back(!f.loader.empty()
                       ? StatusCheck{Level::Ok, L"ASI loader", f.loader + L" loads the mod.", Fix::None, true}
                       : StatusCheck{Level::Problem, L"ASI loader", L"Missing: the game will not load the mod.",
-                              Fix::InstallGuide, true});
+                              install, true});
     out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed, for the controllers.", Fix::None, true}
                           : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing: the VR controllers cannot move Jin.",
                                   Fix::GetVigem, true});
@@ -986,6 +1013,134 @@ inline std::wstring Summary(const std::vector<StatusCheck>& checks, bool flat) {
         return flat ? L"Ready to play flat." : L"Ready to play in VR.";
     }
     return std::to_wstring(n) + (n == 1 ? L" thing to fix" : L" things to fix") + L" before playing in VR.";
+}
+
+// The home screen's one line under Play, and its one button: the first thing that stops the
+// chosen mode, with its fix; else the summary ("Ready to play in VR.").
+struct HomeStatus {
+    Level level = Level::Ok;
+    std::wstring line;
+    Fix fix = Fix::None;
+};
+
+inline HomeStatus Home(const std::vector<StatusCheck>& checks, bool flat) {
+    HomeStatus h;
+    for (const StatusCheck& c : checks) {
+        const bool stops = flat ? c.fix == Fix::Browse : c.needed;
+        if (c.level == Level::Problem && stops) {
+            const int n = Blockers(checks, flat);
+            h.level = Level::Problem;
+            h.line = std::wstring(c.what) + L": " + c.detail;
+            if (n > 1) h.line += L"  (" + std::to_wstring(n - 1) + L" more in Settings, System)";
+            h.fix = c.fix;
+            return h;
+        }
+    }
+    h.line = Summary(checks, flat);
+    h.level = h.line == L"Checking..." ? Level::Waiting : Level::Ok;
+    return h;
+}
+
+// --- Skip launcher ---------------------------------------------------------------------------
+//
+// With "Skip launcher" ticked (skip_launcher=1 in tsushimavr_launcher.ini), opening
+// TsushimaVR.exe counts down 3 seconds on the home screen and then plays as last set (the
+// settings are the files in the game folder, as the last Play wrote them). It only skips
+// after a start that went well, and never past something the player must see: a held Shift,
+// a failed last start (safe mode is offered as always), a new release (shown once), or
+// something that stops VR.
+
+enum class SkipWhy {
+    Skip,          // play now
+    Wait,          // still checking (the game's version, GitHub): ask again in a moment
+    Off,           // not ticked
+    Shift,         // Shift held while the launcher opened
+    NoGame,
+    Running,       // the game runs already
+    NoGoodStart,   // no start on record yet that reached the headset (or the screen, flat)
+    LastFailed,    // the last start failed (the launcher offers safe mode)
+    SafeMode,      // the last start was in safe mode: not the player's settings
+    Update,        // a release not shown before
+    Blocked,       // something stops the chosen mode (the home screen says what)
+};
+
+struct SkipInput {
+    bool enabled = false;
+    bool shift = false;
+    bool gameFound = false;
+    bool gameRunning = false;
+    bool flat = false;
+    bool lastFound = false;      // tsushimavr_progress.txt has a start
+    int lastStage = 0;           // progress::Stage of that start
+    bool lastFailed = false;     // progress::OfferSafeMode for it
+    bool lastSafeMode = false;
+    bool checking = false;       // the game's version or the update check not done yet
+    std::wstring offeredTag;     // a release offered (Install / Update), or empty
+    std::wstring seenTag;        // the last one the launcher showed (update_seen=)
+    std::vector<StatusCheck> checks;
+};
+
+// progress::Stage values (core/LaunchProgress.h), without including it here.
+inline constexpr int kStageFlat = 2;
+inline constexpr int kStageFirstXrFrame = 6;
+
+inline SkipWhy DecideSkip(const SkipInput& in) {
+    if (!in.enabled) return SkipWhy::Off;
+    if (in.shift) return SkipWhy::Shift;
+    if (!in.gameFound) return SkipWhy::NoGame;
+    if (in.gameRunning) return SkipWhy::Running;
+    if (in.lastFound && in.lastFailed) return SkipWhy::LastFailed;
+    if (in.lastFound && in.lastSafeMode) return SkipWhy::SafeMode;
+    // A good start: it reached the headset (VR), or the game ran flat.
+    const bool good = in.lastFound && (in.flat ? in.lastStage == kStageFlat || in.lastStage >= kStageFirstXrFrame
+                                               : in.lastStage >= kStageFirstXrFrame);
+    if (!good) return SkipWhy::NoGoodStart;
+    if (in.checking) return SkipWhy::Wait;
+    if (!in.offeredTag.empty() && in.offeredTag != in.seenTag) return SkipWhy::Update;
+    if (Blockers(in.checks, in.flat) > 0) return SkipWhy::Blocked;
+    return SkipWhy::Skip;
+}
+
+// Why the launcher opened after all, in one line (empty when it plays, waits, or is off).
+inline std::wstring SkipText(SkipWhy why) {
+    switch (why) {
+        case SkipWhy::Shift: return L"Skip launcher is on; Shift was held, so here is the launcher.";
+        case SkipWhy::NoGame: return L"Skip launcher is on, but the game was not found.";
+        case SkipWhy::Running: return L"Skip launcher is on, but the game is already running.";
+        case SkipWhy::NoGoodStart: return L"Skip launcher starts the game once a start has reached the headset.";
+        case SkipWhy::LastFailed: return L"Skip launcher is on, but the last start did not reach the headset.";
+        case SkipWhy::SafeMode: return L"Skip launcher is on, but the last start was in safe mode.";
+        case SkipWhy::Update: return L"Skip launcher is on, but there is a new release to see first.";
+        case SkipWhy::Blocked: return L"Skip launcher is on, but something stops VR: see below.";
+        default: return {};
+    }
+}
+
+// The safe mode launcher: TsushimaVR.exe --safe (TsushimaVR-safe-mode.bat), or Shift held
+// while it opens. It never plays by itself, turns Skip launcher off (saved), and offers the
+// mod's safe mode start (the extras off for one start) and Flat on the home screen: the way
+// out of a start that loops, or to play flat.
+struct StartMode {
+    bool safe = false;
+    bool shift = false;  // safe because Shift was held
+};
+
+inline StartMode StartModeFrom(const std::vector<std::wstring>& args, bool shiftHeld) {
+    StartMode m;
+    for (size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == L"--safe" || args[i] == L"/safe") m.safe = true;
+    }
+    if (shiftHeld && !m.safe) {
+        m.safe = true;
+        m.shift = true;
+    }
+    return m;
+}
+
+inline std::wstring SafeModeLine(const StartMode& m) {
+    if (!m.safe) return {};
+    return m.shift ? L"Shift was held: the safe mode launcher. Skip launcher is off."
+                   : L"The safe mode launcher. Skip launcher is off.";
 }
 
 // --- Diagnostics -------------------------------------------------------------------------

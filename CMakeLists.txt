@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.25)
 
 project(tsushimavr LANGUAGES C CXX)
 
@@ -989,7 +989,7 @@ target_compile_definitions(tsushimavr_launcher PRIVATE
     _UNICODE
 )
 target_compile_options(tsushimavr_launcher PRIVATE /permissive- /utf-8 /W3)
-target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi dwmapi uxtheme)
+target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi dwmapi uxtheme winhttp)
 # The static runtime: the launcher has to start even when the Visual C++ runtime is
 # missing, so that it can say so.
 set_property(TARGET tsushimavr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -1004,6 +1004,8 @@ add_custom_command(TARGET tsushimavr_launcher POST_BUILD
         "${CMAKE_SOURCE_DIR}/tools/uninstall.ps1" "${OUTPUT_DIR}/TsushimaVR-uninstall.ps1"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/tools/uninstall.bat" "${OUTPUT_DIR}/TsushimaVR-uninstall.bat"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/tools/safe_mode.bat" "${OUTPUT_DIR}/TsushimaVR-safe-mode.bat"
     COMMENT "Copying the uninstall script"
 )
 
@@ -1077,6 +1079,19 @@ set_target_properties(calibration_prompt_selftest PROPERTIES
 # removes it. Run:
 #   build\bin\launcher_selftest.exe
 add_executable(launcher_selftest tests/launcher_selftest.cpp)
+# Offline checks for the launcher's installer and update check (Installer.h, Archive.h,
+# Json.h): hashes, DEFLATE, zips, GitHub's release list, versions, and installs into a fake
+# game folder with fake network and files. With a release zip it also installs that. Run:
+#   build\bin\installer_selftest.exe [path\to\TsushimaVR-*.zip]
+add_executable(installer_selftest tests/installer_selftest.cpp)
+target_include_directories(installer_selftest PRIVATE src)
+target_compile_definitions(installer_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_options(installer_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(installer_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
 target_include_directories(launcher_selftest PRIVATE src)
 target_compile_definitions(launcher_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_options(launcher_selftest PRIVATE /permissive- /utf-8 /W3)

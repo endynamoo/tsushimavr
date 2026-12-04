@@ -574,7 +574,43 @@ void TestStatus() {
     Check("status: still checking", Summary(wait, false) == L"Checking...");
     Check("status: the running game is a note", wait.back().level == Level::Note && Blockers(wait, false) == 0);
 
-    for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide}) {
+    // A release the launcher can install: the missing mod and loader point to Install, and the
+    // update check has its own row (never one that stops VR).
+    f = AllThere();
+    f.mod = false;
+    f.loader.clear();
+    f.updateShown = true;
+    f.updateText = L"Not installed. The latest release is v0.1.0-alpha-rc1.";
+    f.updateFix = Fix::Install;
+    const auto fresh = Checks(f);
+    Check("status: no mod points to Install", FindCheck(fresh, L"The mod")->fix == Fix::Install &&
+                                                  FindCheck(fresh, L"ASI loader")->fix == Fix::Install);
+    Check("status: the release row", FindCheck(fresh, L"Release") && !FindCheck(fresh, L"Release")->needed &&
+                                         FindCheck(fresh, L"Release")->fix == Fix::Install);
+    Check("status: two to fix", Blockers(fresh, false) == 2);
+    f = AllThere();
+    f.updateShown = true;
+    f.updateText = L"Update available";
+    f.updateFix = Fix::Update;
+    const auto update = Checks(f);
+    Check("status: an update does not stop Play", Blockers(update, false) == 0 && FindCheck(update, L"Release")->fix == Fix::Update);
+    Check("status: no row without a check", !FindCheck(ok, L"Release"));
+
+    // The home screen: one line and one fix.
+    const HomeStatus ready = Home(ok, false);
+    Check("home: ready", ready.level == Level::Ok && ready.line == L"Ready to play in VR." && ready.fix == Fix::None);
+    const HomeStatus first = Home(fresh, false);
+    Check("home: the first problem with its fix", first.level == Level::Problem && first.fix == Fix::Install &&
+                                                      first.line.find(L"The mod") == 0 &&
+                                                      first.line.find(L"1 more") != std::wstring::npos);
+    Check("home: flat ignores what VR needs", Home(two, true).level == Level::Ok && Home(two, true).line == L"Ready to play flat.");
+    Check("home: no game", Home(none, true).fix == Fix::Browse);
+    Check("home: checking", Home(wait, false).level == Level::Waiting);
+    Check("home: one problem, no count", Home(two, false).line.find(L"more") == std::wstring::npos &&
+                                             Home(two, false).fix == Fix::GetVigem);
+
+    for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide, Fix::Install,
+                    Fix::Update}) {
         Check("fix: a label", FixLabel(fix)[0] != L'\0');
     }
     Check("fix: downloads are https", std::wcsncmp(FixUrl(Fix::GetVigem), L"https://", 8) == 0 &&
@@ -634,6 +670,86 @@ void TestDiagnostics() {
                                   at(L"system:") < at(L"setting files:") && at(L"setting files:") < at(L"[12:00] hello"));
 }
 
+// Skip launcher: plays after a good start only, and opens the launcher for anything the
+// player must see.
+void TestSkip() {
+    namespace progress = tsv::progress;
+    Check("skip: the stage numbers", kStageFlat == static_cast<int>(progress::Stage::Flat) &&
+                                         kStageFirstXrFrame == static_cast<int>(progress::Stage::FirstXrFrame));
+    SkipInput in;
+    in.enabled = true;
+    in.gameFound = true;
+    in.lastFound = true;
+    in.lastStage = static_cast<int>(progress::Stage::FirstGameFrame);
+    in.checks = Checks(AllThere());
+    Check("skip: a good last start plays", DecideSkip(in) == SkipWhy::Skip && SkipText(SkipWhy::Skip).empty());
+    SkipInput x = in;
+    x.enabled = false;
+    Check("skip: off", DecideSkip(x) == SkipWhy::Off && SkipText(SkipWhy::Off).empty());
+    x = in;
+    x.shift = true;
+    Check("skip: Shift opens the launcher", DecideSkip(x) == SkipWhy::Shift);
+    x = in;
+    x.gameFound = false;
+    Check("skip: no game", DecideSkip(x) == SkipWhy::NoGame);
+    x = in;
+    x.gameRunning = true;
+    Check("skip: already running", DecideSkip(x) == SkipWhy::Running);
+    x = in;
+    x.lastFound = false;
+    Check("skip: no start yet", DecideSkip(x) == SkipWhy::NoGoodStart);
+    x = in;
+    x.lastStage = static_cast<int>(progress::Stage::Session);
+    Check("skip: a start that never reached the headset", DecideSkip(x) == SkipWhy::NoGoodStart);
+    x = in;
+    x.lastFailed = true;
+    Check("skip: a failed start opens (safe mode)", DecideSkip(x) == SkipWhy::LastFailed);
+    x = in;
+    x.lastSafeMode = true;
+    Check("skip: after safe mode", DecideSkip(x) == SkipWhy::SafeMode);
+    x = in;
+    x.checking = true;
+    Check("skip: waits for the checks", DecideSkip(x) == SkipWhy::Wait && SkipText(SkipWhy::Wait).empty());
+    x = in;
+    x.offeredTag = L"v0.1.1";
+    Check("skip: a new release is shown once", DecideSkip(x) == SkipWhy::Update);
+    x.seenTag = L"v0.1.1";
+    Check("skip: then it plays", DecideSkip(x) == SkipWhy::Skip);
+    x = in;
+    Facts f = AllThere();
+    f.vigem = false;
+    x.checks = Checks(f);
+    Check("skip: something stops VR", DecideSkip(x) == SkipWhy::Blocked);
+    x.flat = true;
+    Check("skip: flat does not need what VR needs", DecideSkip(x) == SkipWhy::Skip);
+    x.lastStage = static_cast<int>(progress::Stage::Flat);
+    Check("skip: a flat start counts for flat", DecideSkip(x) == SkipWhy::Skip);
+    x.flat = false;
+    x.checks = Checks(AllThere());
+    Check("skip: a flat start does not count for VR", DecideSkip(x) == SkipWhy::NoGoodStart);
+    // The safe mode launcher: --safe or Shift; the first argument is the exe's own path.
+    Check("start: normal", !StartModeFrom({L"TsushimaVR.exe"}, false).safe &&
+                               SafeModeLine(StartModeFrom({L"TsushimaVR.exe"}, false)).empty());
+    Check("start: --safe", StartModeFrom({L"TsushimaVR.exe", L"--safe"}, false).safe &&
+                               !StartModeFrom({L"TsushimaVR.exe", L"--safe"}, false).shift);
+    Check("start: /safe", StartModeFrom({L"TsushimaVR.exe", L"--page", L"1", L"/safe"}, false).safe);
+    Check("start: Shift", StartModeFrom({L"TsushimaVR.exe"}, true).safe && StartModeFrom({L"TsushimaVR.exe"}, true).shift);
+    Check("start: the exe's own path is not an argument", !StartModeFrom({L"--safe"}, false).safe);
+    Check("start: not --safer", !StartModeFrom({L"x", L"--safer"}, false).safe);
+    Check("start: says so", !SafeModeLine(StartModeFrom({L"x", L"--safe"}, false)).empty() &&
+                                SafeModeLine(StartModeFrom({L"x"}, true)).find(L"Shift") != std::wstring::npos);
+    {
+        // In the safe mode launcher Skip launcher is off before the decision.
+        SkipInput s = in;
+        s.enabled = false;
+        Check("start: safe never skips", DecideSkip(s) == SkipWhy::Off);
+    }
+    for (SkipWhy why : {SkipWhy::Shift, SkipWhy::NoGame, SkipWhy::Running, SkipWhy::NoGoodStart, SkipWhy::LastFailed,
+                        SkipWhy::SafeMode, SkipWhy::Update, SkipWhy::Blocked}) {
+        Check("skip: says why", !SkipText(why).empty());
+    }
+}
+
 // The side bar: players see Play, Graphics, System and Help and logs, never Mod settings or
 // Debug; launcher_dev.txt shows them all. --page N keeps its old numbers.
 void TestPages() {
@@ -654,6 +770,16 @@ void TestPages() {
                                        OpenPage(4, true) == Page::System);
     Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(7, true) == Page::Play &&
                                             OpenPage(99, false) == Page::Play);
+    // Home and Settings: Play is the home screen; every other page is a section of Settings.
+    Check("pages: comfort is 6, for players too", OpenPage(6, false) == Page::Comfort && PageShown(Page::Comfort, false));
+    Check("pages: Play is home", !InSettings(Page::Play) && InSettings(Page::Graphics) && InSettings(Page::Debug) &&
+                                     !InSettings(Page::Count));
+    const std::vector<Page> players = SettingsPages(false);
+    Check("settings: players' sections", players == std::vector<Page>{Page::Graphics, Page::Comfort, Page::System, Page::Help});
+    const std::vector<Page> dev = SettingsPages(true);
+    Check("settings: dev adds Mod settings and Debug, last",
+          dev == std::vector<Page>{Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug});
+    for (Page p : dev) Check("settings: never Play", p != Page::Play);
     // Comfort is accessibility, not a mod setting: players see it.
     Check("pages: Comfort is 6, for everyone", static_cast<int>(Page::Comfort) == 6 &&
                                                    OpenPage(6, false) == Page::Comfort &&
@@ -785,6 +911,7 @@ int main(int argc, char** argv) {
     TestStatus();
     TestDiagnostics();
     TestPages();
+    TestSkip();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
