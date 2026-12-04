@@ -39,6 +39,7 @@ render scale for the headset.
 | The katana can stick in the ground | `no_blade_stick.txt` turns it off | on | on or off |
 | Blade weight (1 is the lighter one that the player chose) | `sword_weight.txt` | 1 | 0 (off) to 2 |
 | Blade weight with both hands, as a share of that | `kBothHands` in `NativeWeight.h` | 0.6 | confirmed |
+| The drawn katana stops at Jin's own body (SWORD-BODY.md) | `no_sword_body.txt` turns it off | on | on or off |
 | Scabbard highlight | `no_highlight.txt` turns it off | on | on or off |
 | Keep the sword in the moved hand | `no_sword_hold.txt` turns it off | on | on or off |
 | Turn the sword and scabbard half way | `no_sword_turn.txt` turns it off | on | on or off |
