@@ -52,14 +52,57 @@ Steam is asked to start the game (one line, `tsv::pregame::BeforeGame`).
    before the game, so only `reach.txt` and `calibration.ini` are written; the head
    anchor's three camera files are left as they are. Jin's shape is the estimate
    (`DefaultJin`, with `hand_offset.txt`'s length).
-5. **Done or skipped.** "Done" for 2 s, or B, or 20 s with no T. Then the launcher asks
-   the runtime to stop its session, ends it, tears everything down, waits 0.5 s, and asks
-   Steam to start the game. It leaves `calibrated_this_start.txt` in the game folder,
-   so the mod does not ask again in the game.
+5. **Done or skipped.** "Done" for 2 s, or B, or 20 s with no T. The launcher leaves
+   `calibrated_this_start.txt` in the game folder, so the mod does not ask again in the
+   game, and asks Steam to start the game. **Its session stays, showing only black**,
+   until the game has the headset (below).
 6. **Never in the way.** No runtime, no headset, no D3D11 extension, the session not ready
    in 15 s, the panel not shown within 40 s (no focus), 120 s in all, any OpenXR error, or
    a crash on its thread: the step ends there and the game starts at once, with no marker,
    so the mod asks in the game instead.
+
+### Black until the game has the headset
+
+The owner after bout 132: "when you finish calibration, show a black screen, and when the
+game starts, let go of the black screen and let the game take control, so it looks
+seamless."
+
+- **The black.** Behind the panel, for the whole step, the launcher submits a head-locked
+  opaque black quad (20 m square at 1 m in the VIEW space: about 170 degrees, more than any
+  headset's view), so the runtime's home never shows. After the answer, the panel goes
+  (Done fades out; a skip takes it at once) and only the black stays, frame after frame,
+  while Steam starts the game, the game loads, and its splash begins.
+- **The signals.** Before asking Steam, the launcher makes two named events,
+  `Local\TsushimaVR_XrStarting` and `Local\TsushimaVR_XrReady`
+  (`prompt::kXrStartingEvent`, `kXrReadyEvent`). The mod (`xr/HeadTracking.cpp`
+  `SignalLauncher`) sets the first as it begins to make its OpenXR session
+  (`TryCreateSession`), and the second when it gives the headset its first image with the
+  game in it (not its own clear before that). Without the launcher the events are not
+  there, and the mod does nothing.
+- **Letting go** (`prompt::HandOver`, checked every 50 ms by `pregame::HandOver`, which
+  `Launcher.cpp` calls right after asking Steam). The launcher's session ends at once when:
+  - the game's first image reached the headset (the normal case);
+  - the runtime stopped the launcher's session (SteamVR does this when a new scene app
+    starts);
+  - after the game began its session, the launcher's lost the focus to it;
+  - the runtime runs one app at a time and the game is about to make its session: Virtual
+    Desktop's VDXR (found in the runtime's file name), or any runtime with
+    `handover_early.txt` in the game folder (a switch for testing a runtime that turns
+    out to block the game's session while ours runs). That leaves a short gap with the
+    runtime's own screen, but never keeps the game from its session;
+  - the game began its session 30 s ago and showed nothing (perhaps it waits for ours);
+  - 90 s passed and the game did not take the headset (it did not start, or the VR part
+    failed);
+  - Steam could not be asked (at once).
+- The launcher's window says "starting the game" meanwhile, and closes after. The log
+  (`tsushimavr_pregame.log`) ends with "the headset is let go after N s:" and the reason.
+
+**Not checked without a headset:** whether each runtime lets the game make its session
+while the launcher's still runs. OpenXR runtimes allow several apps, with the focused one
+shown: SteamVR asks the old scene app to quit (our session is stopped: let go at once),
+and the Oculus runtime should give the game the focus once it submits. If a runtime keeps
+the game's `xrCreateSession` waiting, the 30 s rule lets go, and `handover_early.txt`
+makes it immediate.
 
 While it runs, the launcher's window is greyed and its title says "in the headset, stand
 in a T (B skips)". The step's log is `tsushimavr_pregame.log` in the game folder (the
@@ -288,14 +331,20 @@ Build and deploy as usual (the alpha's settings: the prompt is on), start a reco
 **Before the game (the launcher's step):**
 
 A. **Play with the headset on.** Start TsushimaVR.exe and press Play. The window greys and
-   its title says to stand in a T. In the headset: black (or the runtime's home), then
-   about 2 s later one buzz and the panel, fixed in the room. Do the T: the bar, a tick at
-   1 s, the long buzz, "Done" for 2 s. Then the headset lets go, and the game's splash
-   starts. Check `tsushimavr_pregame.log` (session states, `calibrate:` lines, "answered")
-   and `reach.txt` / `calibration.ini`. In the game's log: "the launcher took the T-pose
-   before the game", and **no panel in the game**.
-B. **Skip with B.** Play again, press B at the panel: the game starts at once, no files
-   change, no panel in the game.
+   its title says to stand in a T. In the headset: black, then about 2 s later one buzz
+   and the panel, fixed in the room. Do the T: the bar, a tick at 1 s, the long buzz,
+   "Done" for 2 s, then **black** (the window's title: "starting the game"). The black
+   stays while the game starts, with no home environment and no flicker, until the game's
+   first image (its splash) replaces it. Check `tsushimavr_pregame.log`: session states,
+   the `calibrate:` lines, "answered: black until the game takes the headset", and at the
+   end "the headset is let go after N s: the game showed its first image" (or "the runtime
+   stopped the launcher's session" on SteamVR). Check `reach.txt` / `calibration.ini`. In
+   the game's log: "xr: told the launcher (Local\TsushimaVR_XrStarting)", then
+   "(...XrReady)", and "the launcher took the T-pose before the game"; **no panel in the
+   game**. Note how it looked at the hand-over: seamless, a flash of the runtime's screen,
+   or a stall.
+B. **Skip with B.** Play again, press B at the panel: black at once, then the game, as in A.
+   No files change, no panel in the game.
 C. **Skip by waiting.** Play again, wait 20 s: the same.
 D. **Headset off or no runtime.** With the headset off or asleep (no focus): after about
    40 s the game starts anyway (log: "gave up"), and the in-game prompt shows in play.
@@ -304,6 +353,13 @@ E. **From Steam.** Start the game from Steam, not the launcher: the in-game prom
    as below.
 F. **Prompt off.** With Body → "Calibrate at every start" unticked: Play starts the game at
    once, and there is no panel in the game either.
+G. **Each runtime.** Repeat A on each runtime at hand (SteamVR, the Oculus runtime, Virtual
+   Desktop). Note the hand-over reason in the log, and whether the game's VR started
+   normally. On a runtime where the game's VR started late (the log says "showed nothing in
+   30 s") or not at all, try again with `handover_early.txt` in the game folder.
+H. **Game not starting.** Press Play with Steam offline or closed so the game does not
+   start: the black stays 90 s at most, then the launcher closes ("did not take the
+   headset in 90 s").
 
 **In the game (the fallback), and the rest.** For steps 2 to 7, start the game from Steam (not the launcher's Play), so that the in-game prompt is the one that runs:
 
