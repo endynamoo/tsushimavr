@@ -10,7 +10,7 @@
 //
 //   nock   press the right trigger with the right hand near the left one (20 cm)
 //   draw   pull back: past 28 cm the mod holds RT, which is the game's draw
-//   full   at 60 cm, a click in both hands
+//   full   at 52 cm, a click in both hands
 //   loose  let go of the right trigger: the mod lets go of RT, and the game shoots. RT is
 //          held for at least 0.18 s, so a quick shot still reaches the game as a draw
 //
@@ -72,7 +72,9 @@ struct Config {
     // Metres between the hands.
     float nockRadius = 0.20f;
     float drawStart = 0.28f;
-    float fullDraw = 0.60f;
+    // Full draw with the hands this far apart: 0.60 until bout 108 (the owner: "the bowstring
+    // less resistance ... easier to pull").
+    float fullDraw = 0.52f;
     uint32_t minHoldMs = 180;
 };
 
