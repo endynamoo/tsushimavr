@@ -169,7 +169,8 @@ private:
 class GripLatch {
 public:
     static constexpr float kPress = 0.5f;
-    static constexpr float kLoosen = 0.3f;
+    static constexpr float kLoosen = 0.45f;  // bout 139: 0.3 let a steady grip go
+    static constexpr int kLoosenFrames = 4;  // updates in a row (about 45 ms), not a flicker
 
     bool Update(float value) {
         if (!std::isfinite(value)) {
@@ -177,13 +178,15 @@ public:
         }
         if (held_) {
             peak_ = std::fmax(peak_, value);
-            if (value < kPress || value < peak_ - kLoosen) {
+            loose_ = value < peak_ - kLoosen ? loose_ + 1 : 0;
+            if (value < kPress || loose_ >= kLoosenFrames) {
                 held_ = false;
                 low_ = value;
+                loose_ = 0;
             }
         } else {
             low_ = std::fmin(low_, value);
-            if (value >= kPress && value >= low_ + kLoosen * 0.67f) {
+            if (value >= kPress && value >= low_ + 0.2f) {
                 held_ = true;
                 peak_ = value;
             }
@@ -197,6 +200,7 @@ private:
     bool held_ = false;
     float peak_ = 0.0f;
     float low_ = 0.0f;
+    int loose_ = 0;
 };
 
 }  // namespace tsv::reinsteer

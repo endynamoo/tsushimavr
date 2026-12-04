@@ -701,6 +701,34 @@ void TestFlickAndBack() {
     }
 }
 
+// Bout 139: the reins as they are seen count for a press too.
+void TestSeen() {
+    const Config c = Parse(true, nullptr, 0);
+    Reins r;
+    Input in = OnReins(c);
+    in.pose.hand[0][0] += 60.0f;  // 60 cm ahead of the bar: on the neck
+    in.grip[0] = true;
+    Output o = r.Update(c, in);
+    Check("on the neck, no rein known: not taken", !o.held[0]);
+    Reins s;
+    in.pose.rein = true;
+    for (int side = 0; side < 2; ++side) {
+        const float end[3] = {c.forward, side == 0 ? 12.0f : -12.0f, c.up};
+        const float bit[3] = {c.forward + 110.0f, side == 0 ? 6.0f : -6.0f, c.up};
+        for (int k = 0; k < 3; ++k) {
+            in.pose.reinEnd[side][k] = end[k];
+            in.pose.reinBit[side][k] = bit[k];
+        }
+    }
+    in.grip[0] = false;
+    s.Update(c, in);
+    in.grip[0] = true;
+    o = s.Update(c, in);
+    Check("on the rein as it is seen, 60 cm along it: taken", o.held[0] &&
+                                                              o.distance[0] < 5.0f);
+    const float p[3] = {0, 0, 10}, a[3] = {0, 0, 0}, b[3] = {10, 0, 0};
+    Check("segment: from the line", Near(SegmentDistance(p, a, b), 10.0f));
+}
 }  // namespace
 
 int main() {
@@ -715,6 +743,7 @@ int main() {
     TestPriority();
     TestLoose();
     TestFlickAndBack();
+    TestSeen();
     std::printf("reins_selftest: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

@@ -146,11 +146,24 @@ void TestGripLatch() {
     Check("grip: a light touch is none", !g.Update(0.3f));
     Check("grip: half is a press", g.Update(0.55f));
     g.Update(1.0f);
-    Check("grip: still held at 0.8", g.Update(0.8f));
-    Check("grip: opened to 0.65 from 1.0: let go (bout 134)", !g.Update(0.65f));
-    Check("grip: and stays let go at 0.7", !g.Update(0.7f));
-    Check("grip: squeezed hard again: held", g.Update(0.9f));
-    Check("grip: below half: let go", !g.Update(0.4f));
+    Check("grip: still held at 0.6 (bout 139: a steady grip holds)", g.Update(0.6f));
+    bool steady = true;
+    for (int i = 0; i < 90; ++i) {
+        steady = steady && g.Update(i % 2 == 0 ? 0.62f : 0.95f);  // a wobbly squeeze
+    }
+    Check("grip: a wobbly squeeze above 0.55 holds", steady);
+    bool flicker = g.Update(1.0f);
+    for (int i = 0; i < 3; ++i) {
+        flicker = flicker && g.Update(0.52f);
+    }
+    Check("grip: a 3-frame dip from 1.0 to 0.52 holds", flicker && g.Update(1.0f));
+    for (int i = 0; i < 3; ++i) {
+        g.Update(0.52f);
+    }
+    Check("grip: opened to 0.52 from 1.0 for 4 frames: let go (bout 134)", !g.Update(0.52f));
+    Check("grip: and stays let go at 0.6", !g.Update(0.6f));
+    Check("grip: squeezed harder again: held", g.Update(0.8f));
+    Check("grip: below half: let go at once", !g.Update(0.4f));
     Check("grip: a new press from below half", g.Update(0.65f));
     reinsteer::GripLatch n;
     Check("grip: not a number is open", !n.Update(NAN));

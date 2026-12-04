@@ -169,7 +169,32 @@ struct Pose {
     float gadget[2] = {-1.0f, -1.0f};
     // On foot: cm from each controller to the reins of his horse (ReinMount.h), -1 unknown.
     float foot[2] = {-1.0f, -1.0f};
+    // The reins as they are seen (bout 139, the owner reached where the rein is and was 24 to
+    // 30 cm from the bar): each one from its hand end to the bit, in the horse's frame. A press
+    // near either line takes them too.
+    bool rein = false;
+    float reinEnd[2][3] = {};
+    float reinBit[2][3] = {};
 };
+
+// cm from `p` to the segment from `a` to `b`.
+inline float SegmentDistance(const float p[3], const float a[3], const float b[3]) {
+    float d[3], v[3];
+    float along = 0.0f, length = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        d[i] = b[i] - a[i];
+        v[i] = p[i] - a[i];
+        along += v[i] * d[i];
+        length += d[i] * d[i];
+    }
+    const float t = length > 0.0f ? std::fmax(0.0f, std::fmin(1.0f, along / length)) : 0.0f;
+    float sum = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float e = v[i] - d[i] * t;
+        sum += e * e;
+    }
+    return std::sqrt(sum);
+}
 
 // Turns `in` (Jin's model space: x forward, y left, z up) by `angle` radians counter-clockwise
 // about up: with Jin's heading minus the horse's, into the horse's frame.
@@ -208,6 +233,20 @@ inline float Distance(const Config& c, const float hips[3], const float p[3]) {
         sum += e * e;
     }
     return std::sqrt(sum);
+}
+
+// cm from `p` to the reins: the bar, or either rein as it is seen, whichever is nearer.
+inline float ReinDistance(const Config& c, const Pose& pose, const float p[3]) {
+    float d = Distance(c, pose.hips, p);
+    if (pose.rein) {
+        for (int side = 0; side < 2; ++side) {
+            const float s = SegmentDistance(p, pose.reinEnd[side], pose.reinBit[side]);
+            if (std::isfinite(s)) {
+                d = std::fmin(d, s);
+            }
+        }
+    }
+    return d;
 }
 
 enum class Event { None, Near, Took, Carried, Busy, Nearer, Gadget, LetGo, Dismounted, Shielded };
@@ -286,8 +325,7 @@ public:
         const bool riding = c.on && in.pose.known && in.pose.riding;
         for (int side = 0; side < 2; ++side) {
             const bool valid = in.pose.known && in.pose.valid[side];
-            out.distance[side] =
-                valid ? Distance(c, in.pose.hips, in.pose.hand[side]) : -1.0f;
+            out.distance[side] = valid ? ReinDistance(c, in.pose, in.pose.hand[side]) : -1.0f;
             const bool within = out.distance[side] >= 0.0f && out.distance[side] <= c.reach;
             const bool guarded = out.distance[side] >= 0.0f && out.distance[side] <= c.guard;
             const bool press = in.grip[side] && !gripWas_[side];

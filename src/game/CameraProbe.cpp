@@ -608,6 +608,8 @@ std::mutex g_reinEndsMutex;
 float g_reinEnds[2][3] = {};  // under g_reinEndsMutex, as the rest
 float g_reinSeat[3] = {};
 uint64_t g_reinEndsTick = 0;  // 0: never
+bool g_reinBitsKnown = false;  // the bits, as the ends (bout 139: the reins as seen)
+float g_reinBits[2][3] = {};
 // The reins follow his hands (ReinFollow.h): on unless no_reins_follow_hands.txt, which puts
 // his hands back on the saddle. PoseJinArms writes where his fists are (his model space) and
 // how far they are on the reins; the horse's pose (PinReinsToHands) moves the rein ends there.
@@ -3050,6 +3052,16 @@ void MeasureReins(const float world[16], const float* joints, const float grips[
                            ? cameramath::WrapRadians(jin - horse)
                            : 0.0f;
     reins::ToHorse(joints + 3 * 16 + 12, turn, pose.hips);
+    if (ride == 1) {  // the reins as seen, from the drawn horse (bout 139)
+        std::lock_guard lock(g_reinEndsMutex);
+        if (g_reinBitsKnown && g_reinEndsTick != 0 && GetTickCount64() - g_reinEndsTick <= 200) {
+            for (int side = 0; side < 2; ++side) {
+                reins::ToHorse(g_reinEnds[side], turn, pose.reinEnd[side]);
+                reins::ToHorse(g_reinBits[side], turn, pose.reinBit[side]);
+            }
+            pose.rein = true;
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         pose.other[side] = g_swordReach[side].load(std::memory_order_relaxed);
         pose.valid[side] = valid[side];
@@ -3199,6 +3211,69 @@ ReinHands HoldReins(const float world[16], const nativesword::Before& game,
     return out;
 }
 
+// The rein probe on Jin's side (bout 139: the rein seen runs into his open palm, so its hand
+// end follows his posed hand, not the horse's joints 10 and 11). Every 3 s in the saddle:
+// before his arms are posed, the joints of his that are within 25 cm of the game's hands
+// (not the hands' own fingers, 513 to 608); after, how far those are from his posed right hand
+// (561), to tell which ones the posing carries.
+std::mutex g_reinProbeMutex;
+int g_reinProbe[32] = {};
+int g_reinProbeCount = 0;
+bool g_reinProbeArmed = false;
+
+void ProbeReinJoints(uintptr_t joints, uint32_t count, bool after) {
+    static uint64_t last = 0;
+    static std::vector<float> m;
+    std::lock_guard lock(g_reinProbeMutex);
+    const uint64_t now = GetTickCount64();
+    if (HeroRiding() != 1 || count < 609 || count > kHeroJoints) {
+        g_reinProbeArmed = false;
+        return;
+    }
+    if (!after && now - last < 3000) {
+        return;
+    }
+    if (after && !g_reinProbeArmed) {
+        return;
+    }
+    m.resize(static_cast<size_t>(count) * 16);
+    if (!ReadFloats(joints, m.data(), count * 16)) {
+        return;
+    }
+    const float* hand[2] = {m.data() + 513 * 16 + 12, m.data() + 561 * 16 + 12};
+    char text[700] = {};
+    int at = 0;
+    if (!after) {
+        last = now;
+        g_reinProbeCount = 0;
+        for (uint32_t j = 0; j < count && g_reinProbeCount < 32; ++j) {
+            if (j >= 513 && j < 609) {
+                continue;
+            }
+            const float* p = m.data() + j * 16 + 12;
+            const float l = std::hypot(p[0] - hand[0][0], p[1] - hand[0][1], p[2] - hand[0][2]);
+            const float r = std::hypot(p[0] - hand[1][0], p[1] - hand[1][1], p[2] - hand[1][2]);
+            if (l <= 25.0f || r <= 25.0f) {
+                g_reinProbe[g_reinProbeCount++] = static_cast<int>(j);
+                if (at < 660) {
+                    at += std::snprintf(text + at, sizeof(text) - at, " %u(L%.0f R%.0f)", j, l, r);
+                }
+            }
+        }
+        g_reinProbeArmed = true;
+        Log("rein probe: his joints near the game's hands before posing (joint, cm to the left "
+            "and right hand):%s",
+            text);
+        return;
+    }
+    g_reinProbeArmed = false;
+    for (int i = 0; i < g_reinProbeCount && at < 660; ++i) {
+        const float* p = m.data() + g_reinProbe[i] * 16 + 12;
+        at += std::snprintf(text + at, sizeof(text) - at, " %d(R%.0f)", g_reinProbe[i],
+                            std::hypot(p[0] - hand[1][0], p[1] - hand[1][1], p[2] - hand[1][2]));
+    }
+    Log("rein probe: the same joints after posing, cm to his posed right hand:%s", text);
+}
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 // `before` is his own pose, before any edit (for his hands on the reins).
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -3266,6 +3341,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     if (!(control > 0.0f) && !(leftControl > 0.0f)) {
         return {};  // climbing or rolling: the game has his arms
     }
+    ProbeReinJoints(joints, count, false);  // bout 139
     nativearms::HandTarget targets[2]{};
     float wrists[2][3]{};
     bool tracked[2] = {};
@@ -3503,6 +3579,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         std::memcpy(g_reinFistWeight, fistWeight, sizeof(fistWeight));
         g_reinFistTick = GetTickCount64();
     }
+    ProbeReinJoints(joints, count, true);
 
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
@@ -3772,6 +3849,34 @@ bool ReinEndsSafely(const float* joints, uint32_t count, float ends[2][3], float
     }
 }
 
+// The bits (joints 46 and 56) in his model space, by the horse's joint 8 (`seat`), and the
+// horse's joints that lie on each rein (within 6 cm of the line from its end to its bit), for
+// the rein probe (bout 139: which joints carry the rein that is seen).
+bool ReinBitsSafely(const float* joints, uint32_t count, const float seat[16], float bits[2][3],
+                    int chain[2][24], int links[2]) {
+    __try {
+        if (count != reinanchor::kHorseJoints) {
+            return false;
+        }
+        for (int side = 0; side < 2; ++side) {
+            if (!nativedraw::ToLocal(joints + reinfollow::kBits[side] * 16 + 12, seat,
+                                     bits[side])) {
+                return false;
+            }
+            const float* end = joints + reinanchor::kEnds[side] * 16 + 12;
+            const float* bit = joints + reinfollow::kBits[side] * 16 + 12;
+            links[side] = 0;
+            for (uint32_t j = 0; j < count && links[side] < 24; ++j) {
+                if (reins::SegmentDistance(joints + j * 16 + 12, end, bit) <= 6.0f) {
+                    chain[side][links[side]++] = static_cast<int>(j);
+                }
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 // Where the reins' ends are on the drawn horse, in his model space, for his hands on them
 // (ReinAnchor.h). After FaceHorse, which turns the drawn horse and him with it.
 void NoteReinEnds(uintptr_t job, uintptr_t joints, uint32_t count) {
@@ -3783,8 +3888,32 @@ void NoteReinEnds(uintptr_t job, uintptr_t joints, uint32_t count) {
         !ReadFloats(job, world, 16)) {
         return;
     }
+    float bits[2][3]{};
+    int chain[2][24]{};
+    int links[2] = {0, 0};
+    const bool bitsKnown = ReinBitsSafely(reinterpret_cast<const float*>(joints), count, seat,
+                                          bits, chain, links);
+    static uint64_t probed = 0;
+    if (bitsKnown && GetTickCount64() - probed >= 3000) {
+        probed = GetTickCount64();
+        char list[2][160] = {};
+        for (int side = 0; side < 2; ++side) {
+            int at = 0;
+            for (int i = 0; i < links[side] && at < 150; ++i) {
+                at += std::snprintf(list[side] + at, sizeof(list[side]) - at, " %d",
+                                    chain[side][i]);
+            }
+        }
+        Log("rein probe: horse joints within 6 cm of the left rein (end 10 to bit 46):%s; of "
+            "the right (11 to 56):%s; the bits at %.0f %.0f %.0f and %.0f %.0f %.0f from his "
+            "root",
+            list[0], list[1], bits[0][0], bits[0][1], bits[0][2], bits[1][0], bits[1][1],
+            bits[1][2]);
+    }
     std::lock_guard lock(g_reinEndsMutex);
     std::memcpy(g_reinEnds, ends, sizeof(ends));
+    g_reinBitsKnown = bitsKnown;
+    std::memcpy(g_reinBits, bits, sizeof(bits));
     for (int k = 0; k < 3; ++k) {
         g_reinSeat[k] = world[12 + k] + seat[12] * world[k] + seat[13] * world[4 + k] +
                         seat[14] * world[8 + k];

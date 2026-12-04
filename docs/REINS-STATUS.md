@@ -221,3 +221,19 @@ where the ends were sent, and the hands still follow the player.
 2. Grip at a rein to take it, then open the hand: the rein drops back onto the neck.
 3. Grip the left rein, then reach a little past it: the scabbard is not taken, and the sword is not drawn.
 4. Put the right hand right on the hilt and press: the sword still draws.
+
+## Bout 139: one rein, grab and let go (probe)
+
+- **Finding:** the rein you see ends in Jin's own palm, even when his hand is open and posed by the mod. So its hand end follows his posed hand, not the horse's joints 10 and 11. The log said "2 on the neck" (those joints did move), and nothing changed on screen. That end is most likely carried by one of his own joints. It cannot be decided offline: two probe lines below pick it.
+- **Probe lines (every 3 s in the saddle):**
+  - `rein probe: his joints near the game's hands before posing`: Jin's joints within 25 cm of the game's hands, excluding the hands' own 513 to 608.
+  - `rein probe: the same joints after posing`: how far those are from his posed right hand. Any joint that stays near it is carried with the hand, and is a candidate for the rein's end.
+  - `rein probe: horse joints within 6 cm of the left rein`: the horse's own rein chain from end 10 to bit 46 (and 11 to 56).
+- **Grab:** a press also counts against the rein as it is seen, the line from its hand end to the bit (`Pose::rein`, ReinDistance), within 16 cm.
+- **Steady grip:** the reins let go only below half, or after the squeeze has stayed 0.45 below its peak for 4 updates in a row (was 0.3, at once).
+
+### 1-minute probe bout
+1. Sit on the horse and hold both controllers still, hands open, near the game's rein place, for 10 s.
+2. Then hold the right hand still 30 cm to the right of it for 10 s.
+3. Grip the left rein where you see it, hold it 5 s, then let go. Do this 3 times.
+4. Send the log. The joint that stays near the posed right hand in step 2 carries the rein's end.
