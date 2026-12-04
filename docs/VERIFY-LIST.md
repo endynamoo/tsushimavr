@@ -24,6 +24,7 @@
 | 18 | Reins probe (ride, off, on, off) | — | — | open |
 | 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
 | 23 | Tanto physics: walls, trees, ground, body; blocks with its own blade; drops and sticks; hand nearer the guard | — | — | next restart |
+| 26 | Combat haptics: twist ticks, worse guard = bigger shake, big block = big shake, damage thud, kill tail; no standoff buzz | — | — | next restart |
 | 25 | One stab kills one body (no kill behind him) | "stabbed 2 at once" | — | next restart: fixed |
 | 24 | Katana on an unaware enemy: a plain hit, never an assassination | — | — | live in bout 158 |
 | 22 | VR menu: point with either index finger (dot + ray), trigger clicks tabs and Close | — | — | next restart |
@@ -31,7 +32,6 @@
 | 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
 ## Being built
-- Combat haptics: feel, not warnings (worse guard = bigger shake, big blocked hits = big shake).
 - True cutscene skip: a probe that records the game's own skip, then call it.
 
 ## Beta
