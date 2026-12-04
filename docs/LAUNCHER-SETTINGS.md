@@ -191,6 +191,8 @@ makes swings easier.
 | Hide his head (mask and helmet: see below) | `show_head.txt` shows it | hidden | hidden or shown |
 | Eyes from the head joint: forward and up (cm) | `eye_offset.txt` | 0 8 | -50 to 50 each |
 | Controller to wrist: length and depth (cm) | `hand_offset.txt` | 2 3 | -30 to 30 each |
+| Auto calibration: a T-pose held 3 s measures the player (`docs/AUTO-CALIBRATION.md`); the Help page's "Calibrate my body" asks for one once (`calibrate_now.txt`) | `auto_calibrate.txt` turns it on | off | on or off; not tested in the headset |
+| Reach scale: each controller moved toward or away from the head (written by calibration) | `reach.txt` | 1 | 0.75 to 1.3 (advanced) |
 | Wrist bend that starts to raise the elbow, and fully raises it (degrees) | `elbow_lift.txt` | 25 80 | 0 to 180, at least 5 apart |
 
 Still to be built: showing Jin's mask and helmet when they are worn, with a choice to
@@ -220,6 +222,8 @@ turn that off.
 | The HUD in front of you even with the floating UI off (advanced) | `hud.txt` turns it on | off | on or off; its numbers in the file, with or without the floating UI (`docs/STATUS.md`) |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
 | Cutscenes from Jin's eyes when he is in them (else on the screen) | `no_cutscene_pov.txt` turns it off | on | on or off; limits in `cutscene_pov.txt` ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
+| Head anchor fallback: forward, left and up from the game's chase camera to Jin's head, used only while Jin cannot be read (`docs/AUTO-CALIBRATION.md`); calibration measures them, and saving keeps the numbers in the files | `camera_boom.txt`, `camera_eye.txt`, `camera_up.txt` | on: 300, 70, 60 | the numbers in the files |
+| Stereo half spacing and toe-in of the old alternate-frame stereo: inert today (the stereo takes the headset's own eye distance) | `stereo_ipd.txt`, `stereo_toe.txt` | on: 0.01, 0.05 | the numbers in the files |
 
 The launcher's Graphics page changes the game's own graphics settings, as
 `tools/vr_graphics.ps1` does, and can put the player's own back. **The values of the

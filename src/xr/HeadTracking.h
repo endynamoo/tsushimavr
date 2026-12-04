@@ -184,4 +184,16 @@ float StereoHalfIpd();
 void SetStereoToe(float degrees);
 void SetStereoHalfIpd(float centimetres);
 
+// Auto calibration (docs/AUTO-CALIBRATION.md, game/AutoCalibrate.h).
+// The reach scale (reach.txt): HandPose gives each controller moved toward or away from the
+// head by it. 1 is the controllers as they are.
+void SetReachScale(float scale);
+float ReachScale();
+// A controller's grip position as tracked, before the reach scale (LOCAL space, metres).
+bool RawHandPose(int hand, float position[3]);
+// The LOCAL origin's height above the floor (STAGE space), metres; NaN if not known.
+float FloorHeightMetres();
+// One buzz in both controllers, 0 to 1, for `durationNs`.
+void CueHands(float strength, uint64_t durationNs);
+
 }  // namespace tsv::xr

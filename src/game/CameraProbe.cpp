@@ -43,6 +43,8 @@
 #include "game/GrassDetail.h"
 #include "debug/DebugTools.h"
 #include "game/ArrowAssist.h"
+#include "game/AutoCalibrate.h"
+#include "game/AutoCalibration.h"
 #include "game/ArrowNock.h"
 #include "game/CutscenePov.h"
 #include "game/FingerPose.h"
@@ -880,6 +882,12 @@ struct PosedArm {
     uint64_t tick = 0;
 };
 PosedArm g_posedArm[2];  // under g_leftElbowMutex
+
+// The game's chase camera from Jin's head, in its own axes, each image he is read (for auto
+// calibration's head anchor fallback, AutoCalibrate.h ChaseOffset).
+std::mutex g_chaseMutex;
+autocal::Chase g_chase;
+uint64_t g_chaseTick = 0;
 
 void KeepArm(int side, const float shoulder[3], const float elbow[3], const float wrist[3],
              const float fingers[3]) {
@@ -8807,6 +8815,12 @@ void OnSetPose(SafetyHookContext& ctx) {
             onHero = ReadHero(view, liveRoot, root, headBone, &front);
             if (onHero) {
                 jinFront = front;
+                {
+                    const autocal::Chase chase = autocal::ChaseOffset(base, headBone);
+                    std::lock_guard chaseLock(g_chaseMutex);
+                    g_chase = chase;
+                    g_chaseTick = now;
+                }
                 for (int i = 0; i < 3; ++i) {
                     heroRoot[i] = liveRoot[i];
                 }
@@ -11838,6 +11852,18 @@ void ControlThread() {
                 Log("arms: hand offset length=%.1f depth=%.1f cm", length, depth);
             }
         }
+        // reach.txt: the reach scale from auto calibration (AutoCalibrate.h), live.
+        {
+            std::ifstream file(g_dir + L"reach.txt");
+            const std::string text((std::istreambuf_iterator<char>(file)),
+                                   std::istreambuf_iterator<char>());
+            const float reach = autocal::ParseReach(text);
+            if (reach != xr::ReachScale()) {
+                xr::SetReachScale(reach);
+                Log("calibrate: reach scale %.2f%s", reach,
+                    reach == 1.0f ? " (the controllers as they are)" : " (reach.txt)");
+            }
+        }
         // stereo_on.txt turns on matched-pair stereo, live.
         const bool pairs = GetFileAttributesW((g_dir + L"stereo_on.txt").c_str()) !=
                            INVALID_FILE_ATTRIBUTES;
@@ -11952,6 +11978,26 @@ void ControlThread() {
 }
 
 }  // namespace
+
+bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase) {
+    const float palm = g_palmLength.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    *jin = autocal::DefaultJin(palm);
+    {
+        std::lock_guard lock(g_leftElbowMutex);
+        const PosedArm& left = g_posedArm[0];
+        const PosedArm& right = g_posedArm[1];
+        if (left.tick && right.tick && now - left.tick <= 200 && now - right.tick <= 200) {
+            *jin = autocal::JinFromShoulders(left.shoulder, right.shoulder, palm);
+        }
+    }
+    std::lock_guard lock(g_chaseMutex);
+    if (!g_chaseTick || now - g_chaseTick > 200) {
+        return false;
+    }
+    *chase = g_chase;
+    return true;
+}
 
 void Start(const std::wstring& moduleDir) {
     if (g_installed.load()) {
@@ -12116,6 +12162,7 @@ void Start(const std::wstring& moduleDir) {
 
     g_controlRunning.store(true);
     g_controlThread = std::thread(ControlThread);
+    autocal::Start(moduleDir);
     g_rigCursor = 0;
     g_rigScanRunning.store(true);
     g_rigScanThread = std::thread(RigScanThread);
@@ -12130,6 +12177,7 @@ void Stop() {
     if (!g_installed.exchange(false)) {
         return;
     }
+    autocal::Stop();
     g_controlRunning.store(false);
     if (g_controlThread.joinable()) {
         g_controlThread.join();

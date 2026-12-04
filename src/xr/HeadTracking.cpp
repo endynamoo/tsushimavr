@@ -37,6 +37,7 @@
 #include "common/Log.h"
 #include "core/ModSwitches.h"
 #include "game/BowPhysics.h"
+#include "game/AutoCalibrate.h"
 #include "game/CameraProbe.h"
 #include "game/MeleePhysics.h"
 #include "game/ProxyInput.h"
@@ -115,6 +116,17 @@ XrPath g_handPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
 bool g_actionsReady = false;
 XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<float> g_handPosition[2][3] = {};
+// The controllers as tracked, before the reach scale (reach.txt, AutoCalibrate.h).
+std::atomic<float> g_handRaw[2][3] = {};
+std::atomic<float> g_reachScale{1.0f};
+// Auto calibration's cue for both hands: strength and length (ns), taken by BuzzHands.
+std::atomic<float> g_cueStrength{0.0f};
+std::atomic<uint64_t> g_cueNs{0};
+// The floor, from the runtime's STAGE space: the LOCAL origin's height above it (m), NaN
+// while not known (no STAGE space, or it is not tracked).
+XrSpace g_stageSpace = XR_NULL_HANDLE;
+bool g_stageTried = false;
+std::atomic<float> g_floorHeight{NAN};
 std::atomic<float> g_handOrientation[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
 std::atomic<uint64_t> g_handPoseTick[2] = {0, 0};   // GetTickCount64 at the last valid pose
@@ -252,6 +264,53 @@ void Vibrate(int hand, float amplitude, uint64_t durationNs) {
                           reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
 }
 
+// The floor's height under the LOCAL space, from a STAGE space made the first time (once a
+// second; the floor does not move). Only auto calibration uses it, for the eye height.
+void LocateFloor(XrTime time) {
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - last < 1000) {
+        return;
+    }
+    last = now;
+    if (g_stageSpace == XR_NULL_HANDLE) {
+        if (g_stageTried || g_session == XR_NULL_HANDLE) {
+            return;
+        }
+        g_stageTried = true;
+        uint32_t count = 0;
+        XrReferenceSpaceType types[8]{};
+        bool stage = false;
+        if (XR_SUCCEEDED(xrEnumerateReferenceSpaces(g_session, 8, &count, types))) {
+            for (uint32_t i = 0; i < count && i < 8; ++i) {
+                stage = stage || types[i] == XR_REFERENCE_SPACE_TYPE_STAGE;
+            }
+        }
+        XrReferenceSpaceCreateInfo info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+        info.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
+        info.poseInReferenceSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+        if (!stage || XR_FAILED(xrCreateReferenceSpace(g_session, &info, &g_stageSpace))) {
+            g_stageSpace = XR_NULL_HANDLE;
+            Log("xr: no STAGE space: the eye height is estimated from the arm span");
+            return;
+        }
+        Log("xr: STAGE space for the floor's height");
+    }
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+    const bool valid = XR_SUCCEEDED(xrLocateSpace(g_space, g_stageSpace, time, &location)) &&
+                       (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
+    g_floorHeight.store(valid ? location.pose.position.y : NAN, std::memory_order_relaxed);
+}
+
+void DestroyFloor() {
+    if (g_stageSpace != XR_NULL_HANDLE) {
+        xrDestroySpace(g_stageSpace);
+        g_stageSpace = XR_NULL_HANDLE;
+    }
+    g_stageTried = false;
+    g_floorHeight.store(NAN, std::memory_order_relaxed);
+}
+
 void PulseHand(int hand, float amplitude, uint64_t durationNs) {
     KeepPulse(hand, durationNs);
     Vibrate(hand, amplitude, durationNs);
@@ -272,6 +331,12 @@ std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
 
 // Short enough to stop by itself, and long enough to last until the next one.
 void BuzzHands() {
+    const float cue = g_cueStrength.exchange(0.0f, std::memory_order_relaxed);
+    if (cue > 0.0f) {
+        const uint64_t length = g_cueNs.load(std::memory_order_relaxed);
+        PulseHand(0, std::min(1.0f, cue), length);
+        PulseHand(1, std::min(1.0f, cue), length);
+    }
     const float hit = g_hitPulse.exchange(0.0f, std::memory_order_relaxed);
     if (hit > 0.0f) {
         PulseHand(1, std::min(1.0f, hit), 60000000);
@@ -1926,11 +1991,22 @@ void PollActions(XrTime time) {
             continue;
         }
         g_handPoseEver[hand] = true;
+        const float raw[3] = {location.pose.position.x, location.pose.position.y,
+                              location.pose.position.z};
+        // reach.txt: each hand is moved toward or away from the head by the player's scale, so
+        // Jin's hands are where the player's are on the player's own body (AutoCalibrate.h).
+        // Everything that uses the hands (his arms, the sword, the bow, the gadgets) follows.
+        float scaled[3] = {raw[0], raw[1], raw[2]};
+        const float reach = g_reachScale.load(std::memory_order_relaxed);
+        if (reach != 1.0f && g_headPoseValid.load(std::memory_order_relaxed)) {
+            const float head[3] = {g_headPosition[0].load(std::memory_order_relaxed),
+                                   g_headPosition[1].load(std::memory_order_relaxed),
+                                   g_headPosition[2].load(std::memory_order_relaxed)};
+            autocal::ApplyReach(head, raw, reach, scaled);
+        }
         for (int i = 0; i < 3; ++i) {
-            g_handPosition[hand][i].store(
-                i == 0 ? location.pose.position.x
-                       : (i == 1 ? location.pose.position.y : location.pose.position.z),
-                std::memory_order_relaxed);
+            g_handRaw[hand][i].store(raw[i], std::memory_order_relaxed);
+            g_handPosition[hand][i].store(scaled[i], std::memory_order_relaxed);
         }
         g_handOrientation[hand][0].store(location.pose.orientation.x, std::memory_order_relaxed);
         g_handOrientation[hand][1].store(location.pose.orientation.y, std::memory_order_relaxed);
@@ -4040,6 +4116,7 @@ void ThreadMain() {
                 g_headSample = head;
                 g_headSeq.fetch_add(1, std::memory_order_acq_rel);
             }
+            LocateFloor(frameState.predictedDisplayTime);
             float needH = 0.0f;
             float needV = 0.0f;
             for (const XrView* view : {static_cast<const XrView*>(&views[0]), &otherEye}) {
@@ -4230,6 +4307,7 @@ void ThreadMain() {
     }
 
     g_active.store(false, std::memory_order_relaxed);
+    DestroyFloor();
     if (g_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_space);
         g_space = XR_NULL_HANDLE;
@@ -4446,6 +4524,31 @@ void SetStereoToe(float degrees) {
 
 void SetStereoHalfIpd(float centimetres) {
     g_stereoHalfIpd.store(centimetres, std::memory_order_relaxed);
+}
+
+void SetReachScale(float scale) {
+    g_reachScale.store(std::isfinite(scale) && scale > 0.0f ? scale : 1.0f,
+                       std::memory_order_relaxed);
+}
+
+float ReachScale() { return g_reachScale.load(std::memory_order_relaxed); }
+
+bool RawHandPose(int hand, float position[3]) {
+    if (hand < 0 || hand > 1 || !g_handPoseEver[hand] ||
+        !g_handPoseValid[hand].load(std::memory_order_relaxed)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        position[i] = g_handRaw[hand][i].load(std::memory_order_relaxed);
+    }
+    return true;
+}
+
+float FloorHeightMetres() { return g_floorHeight.load(std::memory_order_relaxed); }
+
+void CueHands(float strength, uint64_t durationNs) {
+    g_cueNs.store(durationNs, std::memory_order_relaxed);
+    g_cueStrength.store(strength, std::memory_order_relaxed);
 }
 
 bool HandPose(int hand, float position[3], float orientation[4]) {

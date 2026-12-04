@@ -84,6 +84,7 @@ enum : int {
     kIdFrameGen,
     kIdLens,
     kIdRestore,
+    kIdCalibrate,
     kIdGetViGEmBus,
     kIdOpenXrHelp,
     kIdNavBase = 300,     // the side bar's pages
@@ -1709,6 +1710,7 @@ void BuildHelpPage(HWND page) {
         {L"Copy a report", kIdCopyReport, L"Copies the text below (with the System page), for a bug report."},
         {L"Open game folder", kIdOpenFolder, L"Where the mod, its settings and its older logs are."},
         {L"Install guide", kIdGuide, L"What the mod needs, and how to install it."},
+        {L"Calibrate my body", kIdCalibrate, L"In the game: stand up straight, arms out in a T, look ahead, hold 2 s."},
     };
     int y = 84;
     for (const Line& line : lines) {
@@ -1756,8 +1758,9 @@ bool Save(bool quiet) {
     const auto& all = Settings();
     for (size_t i = 0; i < all.size(); ++i) {
         const std::wstring path = g_state.game + all[i].file;
-        const bool ok = FileWanted(all[i], values[i]) ? WriteText(path, FileText(all[i], values[i]))
-                                                       : Remove(path);
+        const bool ok = FileWanted(all[i], values[i])
+                            ? WriteText(path, SaveText(all[i], values[i], Exists(path), ReadText(path)))
+                            : Remove(path);
         if (!ok) failed += std::wstring(L"• ") + all[i].file + L"\n";
     }
     const std::wstring flatPath = g_state.game + modswitch::kFlatFile;
@@ -1834,6 +1837,20 @@ void Play() {
         return;
     }
     DestroyWindow(g_window);
+}
+
+// docs/AUTO-CALIBRATION.md: the mod picks the file up in the game (now, or when it starts).
+void AskCalibration() {
+    if (g_state.game.empty()) return;
+    if (!WriteText(g_state.game + kCalibrateFile, "")) {
+        Message(L"calibrate_now.txt could not be written in the game folder.", MB_ICONERROR);
+        return;
+    }
+    Message(L"In the game, with the headset on: stand up straight, hold your arms out in a T with the "
+            L"grips let go, and look straight ahead. Hold still until both controllers buzz long "
+            L"(about 2 seconds; a short tick each second).\n\n"
+            L"Your reach and the view's fallback are written as your own settings. Anything you had "
+            L"set by hand is kept next to it as <file>.before_calibration.");
 }
 
 // Default: every mod setting as it was tested for the release. Graphics are not changed,
@@ -2170,6 +2187,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdOpenFolder: RunFix(Fix::OpenFolder); break;
                 case kIdGuide: RunFix(Fix::InstallGuide); break;
                 case kIdCopyReport: CopyReport(); break;
+                case kIdCalibrate: AskCalibration(); break;
                 case kIdAdvanced:
                     g_state.advanced = Checked(g_advanced);
                     LayoutRows();

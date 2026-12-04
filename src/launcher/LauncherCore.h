@@ -62,6 +62,8 @@ struct Setting {
     // An On file's text when the launcher makes it: the tested numbers (more_attackers.txt).
     // A file that is already there keeps the player's own.
     const char* content = nullptr;
+    // Auto calibration writes its numbers (docs/AUTO-CALIBRATION.md): saving keeps them.
+    bool calibrated = false;
 };
 
 // --- Debug switches ----------------------------------------------------------------------
@@ -179,7 +181,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_thatch_hide.txt", L"pair_react.txt", L"parry_swing.txt", L"parry_timing.txt",
         L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
-        L"bow_bend.txt",
+        L"bow_bend.txt", L"calibrate_now.txt",
         L"eye_tag.txt",
         L"launcher_dev.txt",
         L"cutscene_pov.txt",  // POV cutscenes: limits and camera lists (docs/CUTSCENE-POV.md)
@@ -238,12 +240,14 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies use their own evades against VR swings: chance, cooldown (ms), rule type", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
-        // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head's
-        // anchor, the eyes' height and lift, and the stereo's half spacing and toe-in. Auto
-        // calibration is planned to replace them.
-        {Tab::Picture, L"camera_boom.txt", Kind::On, L"Head anchor forward (cm)", 0, {}, {}, {}, Rule::None, true, true, "300\n"},
-        {Tab::Picture, L"camera_eye.txt", Kind::On, L"Eye height (cm)", 0, {}, {}, {}, Rule::None, true, true, "70\n"},
-        {Tab::Picture, L"camera_up.txt", Kind::On, L"Eye lift (cm)", 0, {}, {}, {}, Rule::None, true, true, "60\n"},
+        // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head
+        // anchor's fallback (where the view goes from the game's chase camera when Jin cannot
+        // be read: forward, LEFT and up in that camera's axes), and the stereo's half spacing
+        // and toe-in (the old alternate-frame path's; today's stereo takes the headset's own).
+        // Auto calibration measures the first three (docs/AUTO-CALIBRATION.md).
+        {Tab::Picture, L"camera_boom.txt", Kind::On, L"Head anchor fallback: forward from the game camera (cm)", 0, {}, {}, {}, Rule::None, true, true, "300\n", true},
+        {Tab::Picture, L"camera_eye.txt", Kind::On, L"Head anchor fallback: left (cm)", 0, {}, {}, {}, Rule::None, true, true, "70\n", true},
+        {Tab::Picture, L"camera_up.txt", Kind::On, L"Head anchor fallback: up (cm)", 0, {}, {}, {}, Rule::None, true, true, "60\n", true},
         {Tab::Picture, L"stereo_ipd.txt", Kind::On, L"Stereo half spacing (cm)", 0, {}, {}, {}, Rule::None, true, true, "0.01\n"},
         {Tab::Picture, L"stereo_toe.txt", Kind::On, L"Stereo toe-in (degrees)", 0, {}, {}, {}, Rule::None, true, true, "0.05\n"},
         // Hands
@@ -266,6 +270,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"His arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"show_head.txt", Kind::On, L"Show his head", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
+        // Auto calibration (docs/AUTO-CALIBRATION.md): the gesture, and the reach scale it
+        // writes. Off until the owner has tried it in the headset.
+        {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration: hold a T-pose for 3 s to measure your body", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale, from calibration (1: the controllers as they are)", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
         {Tab::Body, L"hand_offset.txt", Kind::Numbers, L"Controller to wrist: length, depth (cm)", 2, {2.0f, 3.0f}, {-30.0f, -30.0f}, {30.0f, 30.0f}, Rule::None, true, false},
         {Tab::Body, L"elbow_lift.txt", Kind::Numbers, L"Wrist bend that starts and ends the elbow lift (deg)", 2, {25.0f, 80.0f}, {0.0f, 0.0f}, {180.0f, 180.0f}, Rule::Apart5, true, false},
         // Movement, comfort and riding
@@ -369,6 +377,19 @@ inline std::string FileText(const Setting& s, const Value& v) {
     }
     return text + "\n";
 }
+
+// What saving writes when the file is wanted: FileText, except that a switch whose numbers
+// auto calibration writes keeps the numbers already in its file.
+inline std::string SaveText(const Setting& s, const Value& v, bool exists, const std::string& current) {
+    if (s.calibrated && s.kind == Kind::On && exists &&
+        current.find_first_not_of(" \t\r\n") != std::string::npos) {
+        return current;
+    }
+    return FileText(s, v);
+}
+
+// The launcher's "Calibrate my body": the mod waits for the T-pose, measures, and removes it.
+inline constexpr const wchar_t* kCalibrateFile = L"calibrate_now.txt";
 
 // Checks typed numbers. Empty if they are fine, or what is wrong.
 inline std::wstring Problem(const Setting& s, const float numbers[2]) {

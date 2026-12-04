@@ -5,6 +5,11 @@
 
 #include "render/FrameCapture.h"
 
+namespace tsv::autocal {
+struct JinBody;
+struct Chase;
+}  // namespace tsv::autocal
+
 namespace tsv::camera {
 
 struct Snapshot {
@@ -73,5 +78,10 @@ int QuickFireChoice(int want);
 // The RB press (xr::GadgetThrow::tick) whose thrown tool's launch was last found in the
 // game's launch hook (and turned along the hand), 0 none yet.
 uint64_t GadgetLaunchFound();
+
+// For auto calibration (AutoCalibrate.h): Jin's T-pose shape, from his posed shoulders when
+// they are fresh (else the estimate), and the game's chase camera from his head in the
+// newest image. False if Jin was not read in the last 200 ms (`chase` is then unchanged).
+bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase);
 
 }  // namespace tsv::camera
