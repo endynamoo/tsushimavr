@@ -155,6 +155,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"miss_mark.txt", DebugGroup::Markers, L"L3 after a swing that should have hit: the last 1.5 s of the blade, the nearest enemy, and why no hit"},
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
+        {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},

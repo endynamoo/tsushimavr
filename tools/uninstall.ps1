@@ -99,7 +99,7 @@ $names = @(
     'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'standoffs.txt', 'bow_grips.txt', 'game_parry.txt',
     'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
-    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'cutscene_skip_muted.txt', 'skip_seek.txt', 'skip_candidate.txt',
+    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'cutscene_skip_muted.txt', 'skip_seek.txt', 'skip_candidate.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
@@ -130,7 +130,7 @@ $names = @(
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', '*.before_calibration')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name

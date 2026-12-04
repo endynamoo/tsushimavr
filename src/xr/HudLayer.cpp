@@ -116,12 +116,12 @@ void ReadSettings() {
     g_settings = hud::Parse(text);
     Log("hud: settings distance=%.2f m size=%.0f deg band=%.2f opacity=%.2f key=%.2f "
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
-        "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f",
+        "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
         g_settings.layout ? "parts" : "band", g_settings.spread, g_settings.bottom,
-        g_settings.top, g_settings.mask);
+        g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0);
 }
 
 }  // namespace
@@ -271,11 +271,11 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootDescriptorTable(0, source);
     list->SetGraphicsRootDescriptorTable(2, beforeUi);
-    // shaders/hud.hlsl: info (band, opacity, key, layout), mask (on, threshold, -, -).
+    // shaders/hud.hlsl: info (band, opacity, key, layout), mask (on, threshold, full layer, -).
     const float constants[8] = {g_settings.band,   g_settings.opacity,
                                 g_settings.key,    static_cast<float>(g_settings.layout),
                                 haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
-                                0.0f,              0.0f};
+                                g_settings.fullLayer ? 1.0f : 0.0f, 0.0f};
     list->SetGraphicsRoot32BitConstants(1, 8, constants, 0);
     // Which way the HUD is cut, for the log when it changes.
     static int lastWay = -1;

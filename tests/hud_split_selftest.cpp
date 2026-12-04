@@ -217,6 +217,76 @@ void TestCleanWorld() {
                                                                              false));
 }
 
+// A UI pass that bound its target and drew nothing (bout 153: the eyes flipped between the
+// world without the UI and the presented image as the HUD faded): it gets a pair too, unless
+// its frame has one; and a pass that draws later in the same frame still gets its own.
+void TestEmptyPass() {
+    Entry ring[kRing] = {};
+    const uintptr_t ui = 0xA0;
+    Check("empty: a pass with no pair gets one", EmptyPassPair(ring, kRing, ui, 20));
+    Check("empty: no target, none", !EmptyPassPair(ring, kRing, 0, 20));
+    ring[0] = Entry{20, ui, 1, true, 20};  // a real pair of frame 20
+    Check("empty: not when the frame has a pair", !EmptyPassPair(ring, kRing, ui, 20));
+    Check("empty: the next frame still", EmptyPassPair(ring, kRing, ui, 21));
+    Entry empty{21, ui, 2, true, 21};
+    empty.empty = true;
+    ring[1] = empty;
+    Check("empty: one empty pair a frame", !EmptyPassPair(ring, kRing, ui, 21));
+    Check("empty: a later draw of that frame is copied anyway", !AlreadyCopied(ring, kRing, ui, 21));
+    Check("empty: a real pair still blocks a second copy", AlreadyCopied(ring, kRing, ui, 20));
+    Check("empty: the empty pair is shown when it is the newest", Pick(ring, kRing, 22) == 1);
+    ring[2] = Entry{21, ui, 3, true, 21};  // the real pair of the same frame, made after it
+    Check("empty: the real pair of the frame wins over the empty one", Pick(ring, kRing, 22) == 2);
+    // The pair's choice for the HUD and the eyes: an empty pair is a pair.
+    Check("empty: the HUD shows the split (nothing changed: clear)",
+          Choose(true, true) == HudSource::Split);
+    Check("empty: the eyes get the world", CleanWorld(true, true, true, true));
+}
+
+// hud_trace.txt: the window around L3, one trace at a time, which binds' draws it keeps, and
+// what is called full-screen.
+void TestTrace() {
+    Check("trace: the first press", MayTrigger(100000, 0));
+    Check("trace: not while one is taken", !MayTrigger(100000 + kTraceGapMs - 1, 100000));
+    Check("trace: again after the gap", MayTrigger(100000 + kTraceGapMs, 100000));
+    const uint64_t press = 50000;
+    Check("trace: 3 s before", InTraceWindow(press - kTraceBeforeMs, press));
+    Check("trace: not earlier", !InTraceWindow(press - kTraceBeforeMs - 1, press));
+    Check("trace: 5 s after", InTraceWindow(press + kTraceAfterMs, press));
+    Check("trace: not later", !InTraceWindow(press + kTraceAfterMs + 1, press));
+    Check("trace: early in the session", InTraceWindow(10, 1000));
+    Check("trace: the UI pass's draws", TraceDraws(true, false, true, true));
+    Check("trace: the UI target with another depth", TraceDraws(false, true, true, true));
+    Check("trace: a full-size pass with no depth", TraceDraws(false, false, true, false));
+    Check("trace: not the scene's (its own depth)", !TraceDraws(false, false, true, true));
+    Check("trace: not a small target", !TraceDraws(false, false, false, false));
+    Check("trace: the whole target", ViewportCovers(0, 0, 2560, 1440, 2560, 1440));
+    Check("trace: not a part of it", !ViewportCovers(0, 0, 1280, 720, 2560, 1440));
+    Check("trace: not offset", !ViewportCovers(10, 0, 2560, 1440, 2560, 1440));
+    Check("trace: no size, nothing covers", !ViewportCovers(0, 0, 2560, 1440, 0, 0));
+    Check("trace: the full-screen triangle", FullscreenDraw(false, 3, 1, true));
+    Check("trace: not indexed", !FullscreenDraw(true, 3, 1, true));
+    Check("trace: not instanced quads", !FullscreenDraw(false, 6, 40, true));
+    Check("trace: not a small viewport", !FullscreenDraw(false, 3, 1, false));
+    Blend b;
+    b.on = true;
+    b.src = 5;   // SRC_ALPHA
+    b.dst = 6;   // INV_SRC_ALPHA
+    b.op = 1;    // ADD
+    b.srcAlpha = 2;
+    b.dstAlpha = 6;
+    b.opAlpha = 1;
+    b.mask = 15;
+    Blend back;
+    Check("trace: the blend packs", UnpackBlend(PackBlend(b), &back));
+    Check("trace: and unpacks the same",
+          back.on && back.src == 5 && back.dst == 6 && back.op == 1 && back.srcAlpha == 2 &&
+              back.dstAlpha == 6 && back.opAlpha == 1 && back.mask == 15);
+    Check("trace: an unknown pipeline has no blend", !UnpackBlend(0, &back));
+    Blend off;
+    Check("trace: blend off is known too", UnpackBlend(PackBlend(off), &back) && !back.on);
+}
+
 }  // namespace
 
 int main() {
@@ -228,6 +298,8 @@ int main() {
     TestNothingAssumed();
     TestNoWorld();
     TestCleanWorld();
+    TestEmptyPass();
+    TestTrace();
     std::printf("hud_split_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }
