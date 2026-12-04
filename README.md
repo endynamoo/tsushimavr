@@ -19,6 +19,9 @@ night of 2026-12-03.** · **Total working hours so far: 66.**
 
 ## Alpha v0.1 release candidate (2026-12-03)
 
+**Releasing soon:** the release candidate is merged and its download is being tested as a
+new player would install it. The zip goes up as soon as that passes.
+
 - **Enemies that work together** and are trying to murder you as quickly as possible:
   several attack at once, archers shoot in turns, and they evade and guard with their own
   moves.
