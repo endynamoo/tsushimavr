@@ -128,6 +128,12 @@ inline MissSummary Summarize(const SwingSample* s, int n) {
     return m;
 }
 
+// Seconds from `ms` to the press, signed: an image just after L3 (the ring's window runs a
+// little past it) is a small negative number, never 18446744073709552 (bouts 95 and 108).
+inline double SecondsBefore(uint64_t pressMs, uint64_t ms) {
+    return static_cast<double>(static_cast<int64_t>(pressMs - ms)) / 1000.0;
+}
+
 // Why the swing before L3 did not hit, in a sentence, from what the ring saw.
 inline std::string Verdict(const MissSummary& m, uint64_t pressMs) {
     char text[256];
@@ -164,7 +170,7 @@ inline std::string Verdict(const MissSummary& m, uint64_t pressMs) {
         std::snprintf(text, sizeof(text),
                       "the blade never came near an enemy: the nearest was %.1f m from the tip "
                       "(flat, to his feet), %.2f s before L3",
-                      m.nearestCm / 100.0f, (pressMs - m.nearestMs) / 1000.0);
+                      m.nearestCm / 100.0f, SecondsBefore(pressMs, m.nearestMs));
         return text;
     }
     if (m.fastest < swing::kCutTouch) {
@@ -177,7 +183,7 @@ inline std::string Verdict(const MissSummary& m, uint64_t pressMs) {
     std::snprintf(text, sizeof(text),
                   "the blade came within %.0f cm of an enemy %.2f s before L3 at up to %.0f cm/s, "
                   "and its rays met nothing: a ray or body-part miss",
-                  m.nearestCm, (pressMs - m.nearestMs) / 1000.0, m.fastest);
+                  m.nearestCm, SecondsBefore(pressMs, m.nearestMs), m.fastest);
     return text;
 }
 
