@@ -51,6 +51,7 @@ struct Frame {
     // The slot holds the world without the UI (HudSplitRules.h CleanWorld): the eyes may get
     // the UI pass's own pixels drawn over it again, out of a fight (xr/WorldUi.h).
     bool clean = false;
+    bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
     RenderedView view;
 };
 
@@ -96,6 +97,10 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
 // The image in a slot Acquire returned (held until its next call), or null: shader-readable,
 // for the gadget meshes' light (gadgetmesh::Draw).
 ID3D12Resource* SlotTexture(int slot);
+// The game's main depth of the image in that slot (R32_TYPELESS, read as R32_FLOAT, in
+// PIXEL_SHADER_RESOURCE), copied at the same present as its colour when native_stereo.txt asks for
+// it (render/MainDepth.h, docs/NATIVE-STEREO.md); null if the slot's frame has none.
+ID3D12Resource* SlotDepth(int slot);
 
 struct Stats {
     uint64_t submitted = 0;

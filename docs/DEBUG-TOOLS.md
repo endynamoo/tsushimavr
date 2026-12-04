@@ -223,7 +223,9 @@ Each returns at once while `miss_mark.txt` is off.
   `recenter`, `training_mode`, `unsupported_build`, `view_patch`, `no_driver_stack_fix`
   (the NVIDIA driver's threads keep the 64 KB stacks it asks for;
   `src/platform/DriverStack.h`), `no_steady_render` (steady render off even with
-  `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)). `launcher_selftest` fails
+  `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)), `native_stereo` (both eyes made
+  from one middle view and its depth; read at start; [NATIVE-STEREO.md](NATIVE-STEREO.md)).
+  `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
 - **Recording switches**, for videos of the game's window: the development switches
   `eye_tag.txt` (a 16 px square in the top left corner says which eye each image is, black

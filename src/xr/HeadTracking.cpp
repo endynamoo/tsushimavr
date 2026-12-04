@@ -66,6 +66,9 @@
 #include "render/SkipRing.h"
 #include "render/VrMenuPanel.h"
 #include "render/Highlight.h"
+#include "render/MainDepth.h"
+#include "render/NativeStereo.h"
+#include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
 #include "render/Vignette.h"
@@ -217,6 +220,10 @@ std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
 std::atomic<float> g_needTanV{0.0f};
 capture::Frame g_frames[2];  // images being displayed, left and right; XR thread only
+// Native stereo (native_stereo.txt, docs/NATIVE-STEREO.md): this headset frame makes both eyes
+// from the one middle image and its depth (render/StereoReproject.h). XR thread only.
+bool g_reproject = false;
+nativestereo::Settings g_reprojectSettings;  // read with g_reproject
 
 bool ShowingPair() {
     return g_frames[0].slot >= 0 && g_frames[0].view.vr && g_frames[1].view.vr &&
@@ -3603,6 +3610,18 @@ bool MakeCalibrationPanel() {
     return false;
 }
 
+// Native stereo's warp (native_stereo.txt at start only; MakePipelines skips it otherwise).
+bool MakeStereoReproject() {
+    stereoreproject::Error error;
+    if (stereoreproject::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("native stereo: the warp's pipeline is ready");
+        return true;
+    }
+    Log("native stereo: the warp's pipeline is NOT available, %s failed (0x%08X)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 // The HUD's panel has a swapchain of its own besides its pipeline (xr/HudLayer.cpp). OpenXR
 // lets a session make a swapchain at any time, so it waits here with the other overlays
 // instead of being made while the session is set up. It is drawn in play while the floating UI
@@ -3632,6 +3651,7 @@ struct Overlay {
 // The calibration prompt's panel first: it is shown at every start, 2 s into play.
 constexpr Overlay kOverlays[] = {
     {"calibration_panel", MakeCalibrationPanel},
+    {"stereo_reproject", MakeStereoReproject},  // only with native_stereo.txt at start
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
     {"gadget_meshes", MakeGadgetMeshes},
@@ -3790,6 +3810,9 @@ void MakePipelines() {
     }
     while (g_maker.nextOverlay < kOverlayCount) {
         const Overlay& overlay = kOverlays[g_maker.nextOverlay++];
+        if (overlay.make == MakeStereoReproject && !maindepth::HooksOn()) {
+            continue;  // native stereo is off: nothing to make
+        }
         if (crash::PipelineAllowed(overlay.name)) {  // or it says why not, and the next is tried
             MakeNamed(overlay.name, overlay.make);
             return;
@@ -4946,6 +4969,10 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
     const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
+    // Native stereo: each eye is warped from the one middle image (its views were moved to the
+    // eyes by the caller), so the overlays take this eye's view too.
+    const bool reproject = g_reproject && haveGame && !panel;  // bound by the caller
+    const bool perEye = stereo || reproject;
     for (uint32_t eye = 0; eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += static_cast<SIZE_T>(g_rtvFirst[eye] + imageIndex[eye]) * g_rtvSize;
@@ -4992,7 +5019,18 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         if (haveGame) {
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
             srv.ptr += static_cast<UINT64>(g_frames[stereo ? eye : 1].slot) * g_srvSize;
-            const XrView& overlayView = views[stereo ? eye : 1];
+            const XrView& overlayView = views[perEye ? eye : 1];
+            if (reproject) {
+                // The middle image and its depth, moved to this eye (shaders/stereo_reproject.hlsl).
+                const capture::Frame& middle = g_frames[1];
+                stereoreproject::Draw(
+                    g_list, rtv, g_swapchainWidth, g_swapchainHeight,
+                    nativestereo::MakeConstants(static_cast<int>(eye), xr::HalfIpdMetres(),
+                                                middle.view.tanH, middle.width, middle.height,
+                                                g_reprojectSettings));
+                g_list->RSSetViewports(1, &viewport);
+                g_list->RSSetScissorRects(1, &scissor);
+            }
             g_list->SetGraphicsRootSignature(g_rootSignature);
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
@@ -5000,7 +5038,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             g_list->SetPipelineState(blit);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(overlayView, false);
-            g_list->DrawInstanced(3, 1, 0, 0);
+            if (!reproject) {
+                g_list->DrawInstanced(3, 1, 0, 0);
+            }
             if (blit == g_blitDebugPso) {
             float lowerBody[16]{};
             FillBody(overlayView, lowerBody, 1);
@@ -5492,16 +5532,37 @@ void ThreadMain() {
             // prompt may show (AutoCalibration.cpp).
             g_inPlayTick.store(GetTickCount64(), std::memory_order_relaxed);
         }
+        // Native stereo (native_stereo.txt): one middle image with its depth, made into both eyes.
+        maindepth::Poll();
+        g_reprojectSettings = maindepth::Current();
+        g_reproject = showVr && !diagnosticView && g_reprojectSettings.there && !ShowingPair() &&
+                      !PanelMode() && g_frames[1].depth && stereoreproject::Ready() &&
+                      xr::HalfIpdMetres() > 0.0f &&
+                      stereoreproject::Bind(capture::SlotTexture(g_frames[1].slot),
+                                            capture::SlotDepth(g_frames[1].slot));
+        static bool loggedReproject = false;
+        if (g_reproject != loggedReproject) {
+            loggedReproject = g_reproject;
+            Log("native stereo: the headset %s", g_reproject
+                                                      ? "makes both eyes from the middle image and its depth"
+                                                      : "shows the images as before");
+        }
         if (showVr && !diagnosticView) {
             // Show each image, and draw the body, with the pose and frustum the image
             // was rendered with. The runtime reprojects to the live head.
             for (int eye = 0; eye < 2; ++eye) {
                 const capture::RenderedView& image = g_frames[eye].view;
                 XrView& view = drawViews[eye];
-                view.pose.position = {image.head.position[0], image.head.position[1],
-                                      image.head.position[2]};
-                view.pose.orientation = {image.head.orientation[0], image.head.orientation[1],
-                                         image.head.orientation[2], image.head.orientation[3]};
+                // Native stereo: the eye half the eye distance to its side of the middle view,
+                // where the warp put it.
+                const cameramath::HeadSample head =
+                    g_reproject ? cameramath::EyeSample(image.head, eye,
+                                                        xr::HalfIpdMetres() *
+                                                            g_reprojectSettings.ipdScale)
+                                : image.head;
+                view.pose.position = {head.position[0], head.position[1], head.position[2]};
+                view.pose.orientation = {head.orientation[0], head.orientation[1],
+                                         head.orientation[2], head.orientation[3]};
                 view.fov.angleRight = std::atan(image.tanH);
                 view.fov.angleLeft = -view.fov.angleRight;
                 view.fov.angleUp = std::atan(image.tanV);
@@ -5524,7 +5585,7 @@ void ThreadMain() {
             {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         if (rendered) {
-            const bool stereo = ShowingPair();
+            const bool stereo = ShowingPair() || g_reproject;  // each eye its own view
             const bool panelView = PanelMode();
             const bool projTest = ProjectionTest();
             const bool sliceOne = ProjectionSliceOne();

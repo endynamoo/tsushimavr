@@ -17,6 +17,8 @@
 #include "render/GadgetMesh.h"
 #include "render/HudSplit.h"
 #include "render/HudSplitRules.h"
+#include "render/GameDepthCopy.h"
+#include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
 
@@ -36,6 +38,7 @@ struct Slot {
     Frame frame;
     ComPtr<ID3D12Resource> strip;  // trace only: readback of the image centre
     uint64_t stripFence = 0;       // fence value of an unread strip, 0 = none
+    gamedepth::DepthCopy depth;    // native stereo: the game's main depth of this image
 };
 
 struct State {
@@ -657,6 +660,23 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);
+    // Native stereo (native_stereo.txt with depth_state=): the main depth of this same frame, on
+    // the same queue after the game's own work, into the slot's depth texture. Its barriers move
+    // the game's buffer from the state the file gives to COPY_SOURCE and back (GameDepthCopy.h).
+    bool depthCopied = false;
+    if (maindepth::CopyWanted()) {
+        if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(source.Width),
+                                                      source.Height)) {
+            const nativestereo::Settings ns = maindepth::Current();
+            depthCopied = ns.stateKnown &&
+                          slot.depth.Record(device.Get(), slot.list.Get(), main,
+                                            static_cast<D3D12_RESOURCE_STATES>(ns.depthState),
+                                            ns.copyByBuffer ? gamedepth::CopyWay::Buffer
+                                                            : gamedepth::CopyWay::Direct);
+            main->Release();
+        }
+        maindepth::NoteCopy(depthCopied);
+    }
     if (FAILED(slot.list->Close())) {
         ++s.stats.skipped;
         return;
@@ -679,6 +699,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.beforeUi = haveBeforeUi;
     slot.frame.hudNothing = hudNothing;
     slot.frame.clean = cleanWorld;
+    slot.frame.depth = depthCopied;
     slot.frame.view = view;
     ++s.stats.submitted;
 }
@@ -766,6 +787,15 @@ ID3D12Resource* SlotTexture(int slot) {
     State& s = GetState();
     std::lock_guard lock(s.mutex);
     return s.slots[slot].texture.Get();
+}
+
+ID3D12Resource* SlotDepth(int slot) {
+    if (slot < 0 || slot >= kSlots) {
+        return nullptr;
+    }
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    return s.slots[slot].frame.depth ? s.slots[slot].depth.Texture() : nullptr;
 }
 
 }  // namespace tsv::capture

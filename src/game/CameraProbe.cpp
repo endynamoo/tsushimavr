@@ -41,6 +41,7 @@
 #include "common/Log.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
+#include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "game/GrassDetail.h"
 #include "debug/DebugTools.h"
@@ -12011,7 +12012,10 @@ void OnSetPose(SafetyHookContext& ctx) {
                              gaze, g_horseByStick.load(std::memory_order_relaxed));
         }
         const float halfIpd = xr::HalfIpdMetres();
-        if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
+        // Native stereo (native_stereo.txt, docs/NATIVE-STEREO.md) renders the middle view every
+        // frame, and the headset makes both eyes from it and its depth: no pairs while it runs.
+        if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f &&
+            !maindepth::Active()) {
             std::lock_guard lock(recenterMutex);
             if (nextEye == 0 || now - pairTick > 50) {
                 nextEye = 0;
