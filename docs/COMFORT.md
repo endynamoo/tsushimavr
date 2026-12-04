@@ -107,7 +107,7 @@ Record the bout as usual. Start from the launcher's Comfort page.
 1. **Defaults.** Comfort page: smooth turn, vignette off. Play: turning, walking and riding
    are as before; the log says `comfort: smooth turn` and `comfort: vignette off`, and no
    `pipeline: making vignette`.
-2. **Snap 45.** Choose "Snap turn, 45 degrees a flick", Save (the game may run: it takes it
+2. **Snap 45.** Choose "Snap 45°" under Turning, Save (the game may run: it takes it
    within a second; the log says `comfort: SNAP turn, 45 degrees`). On foot:
    - Flick right: the view turns 45 degrees right at once, one tick in the right hand.
      Holding the stick does not turn further. Flick left: back. Four flicks right: about
@@ -121,7 +121,7 @@ Record the bout as usual. Start from the launcher's Comfort page.
    horse's forward. Look at `ride:` log lines for the horse's heading.
 4. **Snap and the bow** (vr_bow.txt): draw, aim, flick: the view snaps; the bow's steering
    still aims after it.
-5. **Fade.** Tick "A quick fade to black at each snap turn": each snap is a short blink to
+5. **Fade.** Tick "Snap fade": each snap is a short blink to
    black; the log line `pipeline: vignette made` comes once. No crash.
 6. **Vignette medium.** Vignette: Medium. Walk: the edges darken in proportion to the push,
    clear within about a second after stopping. Turn the head quickly while standing: no

@@ -520,8 +520,8 @@ inline const wchar_t* OfferLabel(UpdateState s, bool dev) {
     switch (s) {
         case UpdateState::NotInstalled: return L"Install";
         case UpdateState::Available: return L"Update";
-        case UpdateState::Unknown: return L"Install release";
-        case UpdateState::DevBuild: return dev ? L"" : L"Install release";
+        case UpdateState::Unknown: return L"Install";
+        case UpdateState::DevBuild: return dev ? L"" : L"Install";
         default: return L"";
     }
 }
@@ -533,15 +533,15 @@ inline std::wstring UpdateLine(UpdateState s, const Local& local, const std::str
                               : local.commit.size() >= 7 ? L"commit " + WidenAscii(local.commit.substr(0, 7))
                                                          : std::wstring(L"unknown");
     switch (s) {
-        case UpdateState::Checking: return L"Checking GitHub for the latest release...";
-        case UpdateState::Failed: return L"Could not check for updates: " + WidenAscii(error) + L".";
-        case UpdateState::NoRelease: return L"No release to install was found on GitHub.";
-        case UpdateState::NotInstalled: return L"Not installed. The latest release is " + latest + L".";
-        case UpdateState::DevBuild: return L"A development build (no release manifest). The latest release is " + latest + L".";
-        case UpdateState::UpToDate: return L"Up to date (" + have + L").";
-        case UpdateState::Available: return L"Update available: " + latest + L" (you have " + have + L").";
-        case UpdateState::Newer: return L"Newer than the latest release (" + have + L"). Nothing to do.";
-        case UpdateState::Unknown: return L"Installed: " + have + L", not a release. The latest release is " + latest + L".";
+        case UpdateState::Checking: return L"Checking...";
+        case UpdateState::Failed: return L"Check failed";
+        case UpdateState::NoRelease: return L"No release found";
+        case UpdateState::NotInstalled: return L"Not installed, " + latest + L" ready";
+        case UpdateState::DevBuild: return L"Dev build, latest " + latest;
+        case UpdateState::UpToDate: return L"Up to date, " + have;
+        case UpdateState::Available: return L"Update " + latest + L", you have " + have;
+        case UpdateState::Newer: return L"Newer than " + latest;
+        case UpdateState::Unknown: return L"Not a release, latest " + latest;
         default: return {};
     }
 }

@@ -47,51 +47,36 @@ inline std::vector<Item> Check(const Input& in) {
         items.push_back({level, std::move(text), fix});
     };
     if (!in.gameFound) {
-        add(Level::Block, L"The game was not found. Choose its folder with Browse.", Fix::Browse);
+        add(Level::Block, L"Game not found", Fix::Browse);
         return items;
     }
     if (!in.flat) {
         if (!in.vigemInstalled) {
-            add(Level::Block,
-                L"ViGEmBus is not installed: the VR controllers cannot press the game's buttons. "
-                L"Get it: run the .exe of its latest release, then press Check again.",
-                Fix::GetViGEmBus);
+            add(Level::Block, L"ViGEmBus missing", Fix::GetViGEmBus);
         } else if (!in.vigemRunning) {
-            add(Level::Block,
-                L"ViGEmBus is installed but not running: restart the PC, or install it again.",
-                Fix::GetViGEmBus);
+            add(Level::Block, L"ViGEmBus not running: restart the PC", Fix::GetViGEmBus);
         } else {
-            add(Level::Ok, L"ViGEmBus is installed and running (for the controllers).");
+            add(Level::Ok, L"ViGEmBus running");
         }
         if (in.runtimeName.empty()) {
-            add(Level::Block,
-                L"No OpenXR runtime is set: the headset cannot show the game. Set your headset's "
-                L"software as Windows' OpenXR runtime.",
-                Fix::OpenXrHelp);
+            add(Level::Block, L"No OpenXR runtime", Fix::OpenXrHelp);
         } else if (!in.runtimeJson || !in.runtimeLibrary) {
-            add(Level::Block,
-                L"The OpenXR runtime " + in.runtimeName + L" is set, but its " +
-                    (in.runtimeJson ? L".dll" : L".json") +
-                    L" is missing: reinstall it, or set another one.",
+            add(Level::Block, L"OpenXR " + in.runtimeName + L": " + (in.runtimeJson ? L".dll" : L".json") + L" missing",
                 Fix::OpenXrHelp);
         } else {
-            add(Level::Ok, L"OpenXR runtime: " + in.runtimeName);
+            add(Level::Ok, L"OpenXR: " + in.runtimeName);
         }
     }
-    add(in.buildSupported ? Level::Ok : Level::Warn, L"Game version: " + in.buildText);
-    if (!in.modInstalled) add(Level::Warn, L"The mod is not installed: tsushimavr.asi is missing.");
+    add(in.buildSupported ? Level::Ok : Level::Warn, L"Game: " + in.buildText);
+    if (!in.modInstalled) add(Level::Warn, L"Mod not installed");
     if (in.loader.empty()) {
-        add(Level::Warn, L"No ASI loader (d3d12.dll from the zip): the game will not load the mod.");
+        add(Level::Warn, L"No ASI loader");
     }
     if (!in.folderWritable) {
-        add(Level::Warn,
-            L"The game folder cannot be written: settings and logs cannot be saved. Run the "
-            L"launcher as administrator, or move the game out of a protected folder.");
+        add(Level::Warn, L"Game folder read-only");
     }
     for (const std::wstring& proxy : in.proxies) {
-        add(Level::Warn, L"Also in the game folder: " + proxy +
-                             L". It hooks the game's picture as the mod does; if the game crashes, "
-                             L"move it out.");
+        add(Level::Warn, L"Also hooks the game: " + proxy);
     }
     return items;
 }

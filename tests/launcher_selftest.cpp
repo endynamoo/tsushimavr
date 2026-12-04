@@ -528,15 +528,15 @@ void TestStatus() {
     bool allOk = true;
     for (const auto& c : ok) allOk &= c.level == Level::Ok && c.fix == Fix::None && !c.detail.empty();
     Check("status: all fine", allOk);
-    Check("status: ready in VR", Blockers(ok, false) == 0 && Summary(ok, false) == L"Ready to play in VR.");
-    Check("status: ready flat", Summary(ok, true) == L"Ready to play flat.");
+    Check("status: ready in VR", Blockers(ok, false) == 0 && Summary(ok, false) == L"Ready for VR");
+    Check("status: ready flat", Summary(ok, true) == L"Ready, flat");
     Check("status: the runtime by name", ok.back().detail.find(L"Virtual Desktop") != std::wstring::npos);
 
     Facts f = AllThere();
     f.gameFound = false;
     const auto none = Checks(f);
     Check("status: no game is one check", none.size() == 1 && none[0].fix == Fix::Browse);
-    Check("status: no game stops flat too", Blockers(none, true) == 1 && Summary(none, true) == L"Find the game first.");
+    Check("status: no game stops flat too", Blockers(none, true) == 1 && Summary(none, true) == L"Find the game");
 
     f = AllThere();
     f.vigem = false;
@@ -546,18 +546,18 @@ void TestStatus() {
                                                  FindCheck(two, L"ViGEmBus")->fix == Fix::GetVigem);
     Check("status: no runtime check", !FindCheck(two, L"Visual C++"));
     Check("status: one to fix for VR", Blockers(two, false) == 1 &&
-                                           Summary(two, false) == L"1 thing to fix before playing in VR.");
-    Check("status: but flat is fine", Blockers(two, true) == 0 && Summary(two, true) == L"Ready to play flat.");
+                                           Summary(two, false) == L"1 to fix");
+    Check("status: but flat is fine", Blockers(two, true) == 0 && Summary(two, true) == L"Ready, flat");
 
     f = AllThere();
     f.mod = false;
     f.loader.clear();
     f.runtimes = 0;
     const auto install = Checks(f);
-    Check("status: no mod points to the guide", FindCheck(install, L"The mod")->fix == Fix::InstallGuide);
-    Check("status: nor loader", FindCheck(install, L"ASI loader")->fix == Fix::InstallGuide);
+    Check("status: no mod points to the guide", FindCheck(install, L"Mod")->fix == Fix::InstallGuide);
+    Check("status: nor loader", FindCheck(install, L"Loader")->fix == Fix::InstallGuide);
     Check("status: no runtime is a problem", FindCheck(install, L"Headset")->level == Level::Problem);
-    Check("status: three to fix", Summary(install, false) == L"3 things to fix before playing in VR.");
+    Check("status: three to fix", Summary(install, false) == L"3 to fix");
 
     f = AllThere();
     f.build = Build::Other;
@@ -565,7 +565,7 @@ void TestStatus() {
     Check("status: another version stops VR", Blockers(other, false) == 1 && Blockers(other, true) == 0);
     Check("status: and names the supported one",
           other[0].detail.find(L"v1053.9.0623.1807") != std::wstring::npos);
-    Check("status: one thing", Summary(other, false) == L"1 thing to fix before playing in VR.");
+    Check("status: one thing", Summary(other, false) == L"1 to fix");
 
     f = AllThere();
     f.build = Build::Checking;
@@ -583,8 +583,8 @@ void TestStatus() {
     f.updateText = L"Not installed. The latest release is v0.1.0-alpha-rc1.";
     f.updateFix = Fix::Install;
     const auto fresh = Checks(f);
-    Check("status: no mod points to Install", FindCheck(fresh, L"The mod")->fix == Fix::Install &&
-                                                  FindCheck(fresh, L"ASI loader")->fix == Fix::Install);
+    Check("status: no mod points to Install", FindCheck(fresh, L"Mod")->fix == Fix::Install &&
+                                                  FindCheck(fresh, L"Loader")->fix == Fix::Install);
     Check("status: the release row", FindCheck(fresh, L"Release") && !FindCheck(fresh, L"Release")->needed &&
                                          FindCheck(fresh, L"Release")->fix == Fix::Install);
     Check("status: two to fix", Blockers(fresh, false) == 2);
@@ -598,12 +598,12 @@ void TestStatus() {
 
     // The home screen: one line and one fix.
     const HomeStatus ready = Home(ok, false);
-    Check("home: ready", ready.level == Level::Ok && ready.line == L"Ready to play in VR." && ready.fix == Fix::None);
+    Check("home: ready", ready.level == Level::Ok && ready.line == L"Ready for VR" && ready.fix == Fix::None);
     const HomeStatus first = Home(fresh, false);
     Check("home: the first problem with its fix", first.level == Level::Problem && first.fix == Fix::Install &&
-                                                      first.line.find(L"The mod") == 0 &&
+                                                      first.line.find(L"Mod") == 0 &&
                                                       first.line.find(L"1 more") != std::wstring::npos);
-    Check("home: flat ignores what VR needs", Home(two, true).level == Level::Ok && Home(two, true).line == L"Ready to play flat.");
+    Check("home: flat ignores what VR needs", Home(two, true).level == Level::Ok && Home(two, true).line == L"Ready, flat");
     Check("home: no game", Home(none, true).fix == Fix::Browse);
     Check("home: checking", Home(wait, false).level == Level::Waiting);
     Check("home: one problem, no count", Home(two, false).line.find(L"more") == std::wstring::npos &&
