@@ -6,6 +6,19 @@ has releases.
 
 ## [Unreleased]
 
+### Standoffs in VR (not tried in the headset yet)
+
+- **`standoffs.txt`** (on in the tested settings): while the game's standoff waits (its
+  CStandoffHelper's phase, after -1), the right hand held still on the sheathed hilt, or a
+  still drawn blade, holds Y for the player. A real fast draw-cut (300 cm/s, 15 cm in 150 ms)
+  or a fast swing of the drawn blade (1200 cm/s at the tip) lets Y go. The game judges the
+  timing, as it does for the thumb, so feints still test the player's nerve. The strike then
+  has Jin's body, as a finisher does, for 1.2 to 2.4 s. No draw by hand happens in a standoff.
+  The game draws for its strike, and the katana is in his hand at once. `phases 2 3` in the
+  file narrows the wait once the probe shows which phases it is.
+- `standoff_input_selftest` (62 checks), and 4 standoff cases in `native_draw_selftest`.
+  docs/STANDOFF-STATUS.md has what is done, what is not, and the test bout.
+
 ### The smoke bomb where it is thrown (after bout 103)
 
 - **The smoke at Jin's feet was the game's own throw.** The game puts a bomb's smoke where

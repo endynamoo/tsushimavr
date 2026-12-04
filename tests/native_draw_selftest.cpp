@@ -2915,6 +2915,56 @@ void TestButtons() {
 
 }  // namespace
 
+// A standoff (StandoffInput.h): a pull on the hilt is the player's draw-cut, which lets the
+// game's Y go, and the game draws for its strike. No draw by hand may start then.
+void TestStandoff() {
+    {
+        Player p;
+        p.in.standoff = true;
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.Move(1, -40.0f, 100);  // a fast draw-cut, 40 cm in 0.1 s
+        p.Run(100);
+        Check("standoff: a pull starts no draw by hand",
+              p.out.state == State::Stored && p.drawPresses == 0);
+        Check("standoff: the blade stays in the scabbard", p.out.travel < 0.5f);
+        Check("standoff: the pull is still measured, for the release", p.out.pull > 30.0f);
+        p.in.drawn = 1;  // the game draws for its strike
+        p.Run(50);
+        Check("standoff: the game's draw puts it in his hand",
+              p.out.state == State::Held && p.out.place == 0.0f);
+        p.Run(500);
+        Check("standoff: it stays in his hand while the grip is held", p.out.state == State::Held);
+    }
+    {
+        Player p;
+        DrawIt(&p);
+        p.in.standoff = true;
+        p.in.drawn = 0;  // the game puts it away for the face-off
+        const int before = p.drawPresses;
+        p.Run(1500);
+        Check("standoff: a sword the game put away is not drawn again",
+              p.out.state == State::Stored && p.drawPresses == before);
+    }
+    {
+        Player p;  // no hand on the hilt: the game's own draw, shown as it always was
+        p.in.standoff = true;
+        p.in.drawn = 1;
+        p.Run(50);
+        Check("standoff: without the hand, the game's draw is its own", p.out.state == State::Sheathed);
+    }
+    {
+        Player p;  // the standoff over, a pull draws by hand again
+        p.in.standoff = true;
+        p.in.grip[1] = true;
+        p.Run(100);
+        p.in.standoff = false;
+        p.Move(1, -75.0f, 700);
+        p.Run(300);
+        Check("standoff: after it, the draw by hand works", p.out.state == State::Held);
+    }
+}
+
 int main() {
     TestLocal();
     TestBlend();
@@ -2924,6 +2974,7 @@ int main() {
     TestStraight();
     TestAttached();
     TestTimer();
+    TestStandoff();
     TestCurve();
     TestTurn();
     TestClip();

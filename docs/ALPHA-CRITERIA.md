@@ -20,7 +20,7 @@ be advertised. These are its goals as of 2026-12-01, with the additions of 2026-
 | **Combat:** gadgets (kunai, bombs, healing) | In progress, outstanding for the alpha (`torso_gadgets.txt`): the healing gourd and a kunai are taken from Jin's body with the grips. Bombs and the rest are not done |
 | **Combat:** passive and hostile animals can be attacked | Done (`animal_hits.txt`): real cuts and stabs hit deer, boars, bears, wolves, dogs, foxes and other horses. Still to do: blocking the attacks of bears, wolves and boars. Fighting other people (NPCs) is planned |
 | **Combat:** blocking arrows by swinging at them | Built (`arrow_deflect.txt`): a swat with the tip at 9 m/s deflects, 15 m/s perfectly |
-| Standoffs | Not started |
+| Standoffs | Built, not tried in the headset yet (`standoffs.txt`, on in the tested settings): the right hand still on the sheathed hilt holds Y, and a real fast draw-cut lets it go (docs/STANDOFF-STATUS.md) |
 | Jin's head in his shadow (hiding it removes it from the shadow) | Not started |
 | Smoother riding | Done in the headset: the left stick alone steers, the view follows the head, turning "just right", a horse call |
 | **Combat:** sword physics, so that the blade does not go through things | Working: the drawn katana stops at solid things (`physical_sword.txt`), with sparks |
