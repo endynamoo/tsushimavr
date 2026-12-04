@@ -2331,7 +2331,9 @@ void PollActions(XrTime time) {
         // A held for 2 s in a cutscene skips it (docs/CUTSCENE-SKIP.md): while it is held there,
         // the game does not get it; a quick press still reaches the game, as a tap.
         bool tapA = false;
-        if (cutsceneskip::OnInput(pad.a, &tapA)) {
+        const bool skipCancel = BoolState(g_bAction, g_handPaths[1]) ||
+                                BoolState(g_menuAction, g_handPaths[0]);
+        if (cutsceneskip::OnInput(pad.a, &tapA, skipCancel)) {
             pad.a = false;
         }
         if (tapA) {

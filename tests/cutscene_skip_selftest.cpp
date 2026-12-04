@@ -218,6 +218,18 @@ void TestCutsceneNow() {
 void TestRun() {
     const Settings settings;
     {
+        // B or the menu button stops a running skip (the owner, bout 156).
+        Run run;
+        Seen seen;
+        seen.scripted = 1000;
+        run.Update(true, seen, 1000, settings);
+        seen.scripted = 2000;
+        RunOutput out = run.Update(false, seen, 2000, settings, true);
+        Check("run: B cancels it", out.ended == End::Cancelled && !run.active() && out.scale == 1.0f);
+        out = run.Update(false, seen, 2100, settings, false);
+        Check("run: and it does not come back by itself", !run.active());
+    }
+    {
         Run run;
         Seen seen;
         seen.scripted = 1000;

@@ -18,7 +18,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu);
 
 // The player's A this input frame. Returns whether A is kept from the game; `tapA` asks for
 // one short A to be sent to the game (a quick press in a cutscene). XR thread.
-bool OnInput(bool a, bool* tapA);
+bool OnInput(bool a, bool* tapA, bool cancel = false);
 
 // Whether a skip runs now (POV cutscenes then leave Jin's eyes for the screen).
 bool Skipping();

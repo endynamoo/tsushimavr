@@ -257,13 +257,14 @@ inline bool CutsceneNow(const Seen& seen, uint64_t now) {
     return movie || scripted;
 }
 
-enum class End : uint8_t { None, Gameplay, Menu, TooLong, Off };
+enum class End : uint8_t { None, Gameplay, Menu, TooLong, Off, Cancelled };
 
 inline const char* EndText(End end) {
     switch (end) {
         case End::None: return "-";
         case End::Gameplay: return "the gameplay camera is back";
         case End::Menu: return "the menu camera (a pause, or the title screen)";
+        case End::Cancelled: return "cancelled (B, or the menu button)";
         case End::TooLong: return "it ran too long (max in cutscene_skip.txt)";
         case End::Off: return "cutscene_skip.txt says off";
     }
@@ -281,7 +282,10 @@ struct RunOutput {
 // frame; `fire` from Hold.
 class Run {
 public:
-    RunOutput Update(bool fire, const Seen& seen, uint64_t now, const Settings& settings) {
+    // `cancel`: B or the menu button this frame (the owner: a skip must stop on B and on a
+    // pause, and its ring with it).
+    RunOutput Update(bool fire, const Seen& seen, uint64_t now, const Settings& settings,
+                     bool cancel = false) {
         RunOutput out;
         if (fire && !active_ && settings.on) {
             active_ = true;
@@ -302,6 +306,8 @@ public:
             End end = End::None;
             if (!settings.on) {
                 end = End::Off;
+            } else if (cancel) {
+                end = End::Cancelled;
             } else if (seen.menu > begun_ && seen.menu >= seen.scripted) {
                 end = End::Menu;
             } else if (seen.gameplay > begun_ && seen.gameplay >= seen.scripted &&

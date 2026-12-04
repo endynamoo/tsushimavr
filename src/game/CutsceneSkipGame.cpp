@@ -349,7 +349,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     }
 }
 
-bool OnInput(bool a, bool* tapA) {
+bool OnInput(bool a, bool* tapA, bool cancel) {
     *tapA = false;
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -398,7 +398,7 @@ bool OnInput(bool a, bool* tapA) {
     }
 
     const bool viaMenu = hold.fire && TrySkipCandidate(now);
-    const RunOutput run = g_run.Update(hold.fire && !viaMenu, seen, now, settings);
+    const RunOutput run = g_run.Update(hold.fire && !viaMenu, seen, now, settings, cancel);
     if (run.resumed) {
         Log("skip: the next scene began within %.1f s: skipping it too", settings.chainSeconds);
     }
