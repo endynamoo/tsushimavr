@@ -111,6 +111,73 @@ a line every second gives how far each controller is from its reins.
 8. **On foot, other uses of Y.** No grip near the horse should ever press Y anywhere else.
    Look for `reins: ... took his horse's reins on foot` lines that should not be there.
 
+## Bout 131: the reins follow the hands, and loose steering
+
+Branch `feat/reins-hands` (2026-12-04). The owner, after bout 131: "the hands anchor to
+the saddle, and what we need is that the reins anchor to the hands. And it needs to be
+looser controls ... make it as easy as possible."
+
+- **The reins follow the hands** (`src/game/ReinFollow.h`). While a grip holds the reins,
+  Jin's hand stays with the player's hand, with its turn. It is only kept within reach
+  of where it would hold the rein at rest: free for 28 cm, then it slows smoothly to a stop
+  at 42 cm, so his arm never stretches far. The horse's rein ends (its joints 10 and 11)
+  are moved to the middle of his fist on the horse's drawn pose, and the rest of the rein
+  runs from the bit to them. One hand alone holds both ends, 5 cm apart.
+  `no_reins_follow_hands.txt` brings back the old way (his hands go to the saddle's rein
+  ends); it is a new launcher setting on the Hands tab, on by default.
+- **Loose steering** (`src/game/ReinSteer.h`, used by `Reins.h`):
+  - Only the sideways move steers: the middle of the held hands, measured from where they
+    took the reins. The first 4 cm steer nothing. Past that, a smooth curve reaches a full
+    turn at 15 cm (it was 30 cm, and one hand pulled back more than the other also turned:
+    that is gone).
+  - The steer follows the hands over 0.35 s, so jitter does not reach the horse.
+  - While a hand is inside the dead zone, its neutral follows it slowly (6 s), so posture
+    drift never becomes a turn. A held turn outside the dead zone is not recentred.
+  - A hand that takes the reins while the other holds them starts from the other's offset,
+    so the steer does not jump.
+  - Pull both hands back 10 cm: slower; 22 cm: stop (unchanged).
+  - Push both hands forward 12 cm: one click of the left stick (L3), the game's gallop.
+    Push again after coming back for another click.
+  - The left stick pushed to a side (past 0.35) always steers as it is. Pulled back, it
+    still backs up.
+  - How a hand is turned never steers.
+- **New `reins.txt` numbers**: the 13th is the recentre time (s, 0 never) and the 14th is
+  the push for the gallop (cm, 0 none). The defaults of the 6th (side, 15), 10th (dead, 4)
+  and 11th (smooth, 0.35) changed. The 5th (pull) is read but no longer used.
+- Either hand alone still holds and steers the reins, as before ("one grip, either or").
+- Tests: `rein_hands_selftest` (36 checks) and `reins_selftest` (87).
+
+### The 3-minute headset test
+
+Start from the launcher, ride the horse, record the bout.
+
+1. **Take the reins** (0:00 to 0:30). Press a grip at the front of the saddle. The log
+   says `TOOK the reins`. Look down: Jin's hand should be where your hand is, and the rein
+   should run from the horse's bit to his fist. Move the hand around slowly: the rein end
+   goes with it. Reach far out: his arm stops at about 40 cm and does not stretch.
+2. **Hands against the reins** (0:30 to 1:00). With both hands, then only the left, then
+   only the right, check that the rein ends stay in his fists. With one hand, both reins
+   are in that fist. The log has `the rein ends follow his hands` every 2 s.
+3. **Steer** (1:00 to 2:00). Move both hands about 5 to 10 cm to the left: a gentle left
+   turn. About 15 cm: a full turn. Back to the middle: straight again. Then the same to
+   the right. Hold the hands still for 10 s: the horse should go straight with no drift.
+   Push the left stick to a side while holding the reins: the stick steers.
+4. **Stop** (2:00 to 2:20). Pull both hands back toward the chest: it slows (`SLOW`),
+   and further, it stops (`STOP`).
+5. **Gallop** (2:20 to 2:40). Push both hands forward about 12 cm: the log says `the
+   gallop (L3)`, and the horse should gallop. Is a click the right press, or does the game
+   want it held?
+6. **Let go** (2:40 to 3:00). Let go of both grips: Jin's hands go with yours. The reins
+   go back to the saddle, and after 1 s he gets off (ReinMount.h).
+
+Say how easy steering felt (too loose, too sharp, just right), whether the reins looked
+attached to his hands, and send the log. Tuning without a build: `reins.txt` (the 6th,
+10th, 11th, 13th and 14th numbers).
+
+Unknown: whether the horse's rein mesh is skinned to joints 10 and 11 far enough that
+moving them moves the reins visibly. If the reins do not move, the log line still shows
+where the ends were sent, and the hands still follow the player.
+
 ## Not done
 
 - Pressing Y yourself still mounts and dismounts, so the game's interact button is not

@@ -6,6 +6,22 @@ has releases.
 
 ## [Unreleased]
 
+### The reins follow the hands, and loose steering (not tried in the headset yet)
+
+- **The reins follow the hands** (the owner after bout 131: "the reins anchor to the
+  hands"). Jin's hand on the reins stays with the player's, kept within 28 to 42 cm of its
+  rest place, and the horse's rein ends go to his fist. One hand alone holds both.
+  `no_reins_follow_hands.txt` (a new launcher setting, on by default) brings back the hands
+  on the saddle.
+- **Looser, simpler steering by the reins** ("as easy as possible"): only the hands' move
+  to a side steers, with a 4 cm dead zone and a full turn at 15 cm on a smooth curve. It is
+  smoothed over 0.35 s, and the neutral recentres slowly inside the dead zone. One hand
+  pulled back no longer turns. Both hands pulled back slow and stop the horse. Both pushed
+  forward 12 cm click L3 for the gallop. The left stick to a side always wins. `reins.txt`
+  takes a 13th (recentre s) and 14th (gallop push cm) number.
+- `rein_hands_selftest` (36 checks); `reins_selftest` updated (87). docs/REINS-STATUS.md
+  has the 3-minute headset test.
+
 ### Standoffs in VR (not tried in the headset yet)
 
 - **`standoffs.txt`** (on in the tested settings): while the game's standoff waits (its

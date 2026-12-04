@@ -574,7 +574,11 @@ throwing or drinking them: [TORSO-GADGETS.md](TORSO-GADGETS.md).
   game's grapple state is triggered natively.
 - **Climb**: hand-over-hand on ledges; grip strength acts as a stamina bar for long
   climbs (optional).
-- **Horse**: seated mode; reins in the off-hand; lean to steer; comfort-first.
+- **Horse**: seated mode; comfort-first. The reins follow the hands (Jin's hands stay with
+  the player's, and the rein ends come to his fists), and steering is loose: move the
+  hands to a side to turn, pull both back to slow and stop, push both forward to gallop;
+  the left stick to a side always steers. Either hand alone, or both. Details and the
+  headset test: [REINS-STATUS.md](REINS-STATUS.md#bout-131-the-reins-follow-the-hands-and-loose-steering).
 - **Photo mode**: a 2D panel or a free camera in VR — decide after G1; it is a great
   body-validation tool either way.
 

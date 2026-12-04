@@ -109,6 +109,13 @@ setting:
 | How near the game's own fist has to be to the rein's end to be the grip (else the made one) | `kGameNear` in `ReinAnchor.h` | 12 cm | not set yet |
 | Grab the reins to get on the horse (presses Y once) and let go of them to get off (Y after 1 s with no hand on them; ReinMount.h, docs/REINS-STATUS.md) | `no_rein_mount.txt` turns it off; `rein_mount.txt` with "<mount button> <dismount button> <let go s> <reach on foot cm> <after a weapon s>" | on (Y, Y, 1, 25, 3) | buttons Y, B, A or X; 0.2 to 10, 5 to 60, 0 to 20; not tested in the game |
 | In the saddle, how far past the reins' reach a press still takes them when nothing else is nearer | the 12th number of `reins.txt` | 26 cm | 5 to 60, not under the reach |
+| The reins follow the hands: Jin's hand stays with yours (kept within reach of the saddle) and the horse's rein ends go to his fist (ReinFollow.h, bout 131) | `no_reins_follow_hands.txt` puts his hands back on the saddle's rein ends | on | on or off |
+| How far Jin's hand on the reins may go from its rest place: free, then slowing to a stop | `Reach` in `ReinFollow.h` | 28 cm, at most 42 | not set yet |
+| Steering by the reins: the hands to a side, a full turn at | the 6th number of `reins.txt` | 15 cm (was 30) | 3 to 60, at least the dead zone + 2 |
+| Sideways drift that steers nothing | the 10th number of `reins.txt` | 4 cm (was 3) | 0 to 15 |
+| How slowly the steer follows the hands | the 11th number of `reins.txt` | 0.35 s (was 0.2) | 0 to 1 |
+| How slowly the neutral follows a hand that is in the dead zone (drift never turns) | the 13th number of `reins.txt` | 6 s | 0 (never) to 60 |
+| Both hands pushed forward this far: one click of L3, the gallop | the 14th number of `reins.txt` | 12 cm | 0 (no gallop) to 40 |
 | How much deeper in the palm the scabbard is than in the game | `kHoldDeeper` in `NativeDraw.h` | 2.4 cm | confirmed |
 | Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | confirmed |
 | What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |
