@@ -6740,10 +6740,12 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 if (a.tick == 0 || now - a.tick > 200) {
                     continue;
                 }
-                // A little thinner than his arm, so what lies on it is not covered by it.
-                tube(a.shoulder, a.elbow, 4.5f);
-                tube(a.elbow, a.wrist, 3.3f);
-                ball(a.elbow, 3.3f);
+                // As thick as his armoured arm (bout 118: at 3.3 cm the forearm's sleeve and
+                // bracer were thicker, and the kunai showed through their edge), a little
+                // under the kunai's 6.5 cm, so it lies on it, seen.
+                tube(a.shoulder, a.elbow, 6.0f);
+                tube(a.elbow, a.wrist, 5.0f);
+                ball(a.elbow, 5.5f);
                 if (held[side] == tg::Item::None) {  // a held gadget is in that fist
                     float palm[3];
                     for (int k = 0; k < 3; ++k) {
