@@ -44,28 +44,28 @@ a fake game folder: `build\shots\*.png` (not committed; see "Testing").
 |                          +----------------------------+                        |
 |                           VR  .  Recommended graphics                          |
 |                  ViGEmBus: Missing: the VR controllers cannot move Jin.        |
-|                       [ Get ViGEmBus ]   [ Check again ]                       |
+|                       [ Get ViGEmBus ]   [ Recheck ]                           |
 |                                                                                |
 | [x] Skip launcher: next time, start the game right away (hold Shift to see this)|
-| Headset software  [ Windows' active runtime (Virtual Desktop)             v ]  |
+| ( Headset  [ Windows default: Virtual Desktop  v ]   [ ] Skip launcher )      |
 +--------------------------------------------------------------------------------+
 ```
 
 - **The banner** is there only when the launcher can install something: "Not installed",
   "Update available", or a build that is not a release (Install / Update / Install release),
   and while an install runs (its progress). Nothing else is ever shown in it.
-- **Play**: the big vermilion button. It saves everything (as before), warns about clashing
+- **Play**: the vermilion button in the middle, 232 x 64 at 100% with a large, normal-weight label (smaller since bout 132: the owner found the first one obnoxious); it and what is under it move up when there is no banner. The headset's software and Skip launcher sit in a quiet card at the bottom. It saves everything (as before), warns about clashing
   programs, offers safe mode after a failed start, and starts the game through Steam.
 - **The mode line**: VR and the card chosen in Settings, or Flat; in the safe mode launcher,
   or after Skip launcher stopped, the reason, in amber.
-- **One status line and one fix** (`Home()` in `LauncherCore.h`): "Ready to play in VR.",
+- **One status line and one fix** (`Home()` in `LauncherCore.h`): "Ready for VR",
   or the first thing that stops the chosen mode with its fix button (Install, Get ViGEmBus,
-  Browse...) and "(N more in Settings, System)". Check again only when there is a problem.
-- **Skip launcher** and **Headset software**, small, at the bottom.
+  Browse...) and "N more". Recheck only when there is a problem. Labels are a word or three (the owner, bout 133); longer words are hover tips (`Tip`).
+- **Headset** and **Skip launcher**, in a quiet card at the bottom.
 
 ### Settings (built)
 
-A side bar with **Back to Play** and the sections, in the order of `SettingsPages()`; a
+A side bar with **Back** and the sections, in the order of `SettingsPages()`; a
 bottom bar with **Skip launcher**, **Save** and **Done** (Done is Back; Play saves too).
 
 | Section | `--page` | Players | With `launcher_dev.txt` | What is on it |
@@ -73,8 +73,8 @@ bottom bar with **Skip launcher**, **Save** and **Done** (Done is Back; Play sav
 | (Home) | 0 | yes | yes | above |
 | Graphics | 1 | yes | yes | the five preset cards, and under them the game's graphics for VR and for flat |
 | Comfort | 6 | yes | yes | turning (smooth or snap, the snap's fade) and the vignette ([COMFORT.md](COMFORT.md)) |
-| System | 4 | yes | yes | the game folder and Browse, This PC, Before Play, other programs and the last start, Copy report |
-| Help and logs | 3 | yes | yes | the version and Check for updates, the log, the report, the install guide, Calibrate my body, Uninstall |
+| System | 4 | yes | yes | Game and Browse, This PC, Checks, Other, Copy report |
+| Help | 3 | yes | yes | Version and Check updates; Open log, Copy report, Game folder, Guide, Calibrate; the report; Uninstall |
 | Mod settings | 2 | no | yes | every mod setting (below) |
 | Debug | 5 | no | yes | the diagnostics (below) |
 
@@ -261,6 +261,9 @@ thing to fix, Flat still works. Fixed by a mod update.
 
 ## Words
 
+- **A word or three** for every label, button and heading (the owner, bout 133: "simple,
+  concise and understandable"): no parentheses, no explanations inline. What needs more is a
+  hover tip (`Tip` in Launcher.cpp).
 - Short and plain: "Missing: the VR controllers cannot move Jin.", not "ViGEmBus driver
   service not detected".
 - Say what to do: "Not found. Choose the folder with GhostOfTsushima.exe."
@@ -392,7 +395,7 @@ file a new player downloads. The zip stays the asset the launcher installs.
 **Skip launcher** (the owner: "it just picks the last good settings that were used and auto
 plays after the exe is run"): a tick on Home and in Settings' bottom bar, saved as
 `skip_launcher=1` in `tsushimavr_launcher.ini`. Opening `TsushimaVR.exe` then counts down
-3 seconds on Home ("Starting the game in 3...", with **Open the launcher** to stop) and
+3 seconds on Home ("Starting in 3...", with **Stop**) and
 plays as last set: the settings are the files in the game folder, as the last Play wrote
 them. `DecideSkip` (`LauncherCore.h`, tested) only plays after a start that reached the
 headset (`tsushimavr_progress.txt` at `first_xr_frame` or later; or flat), and opens the
@@ -405,7 +408,7 @@ waits (up to 15 s) for the game's version and the update check.
 in a loop, or in case they want to play the flat version"): `TsushimaVR-safe-mode.bat`
 (next to the launcher, in the zip; it runs `TsushimaVR.exe --safe`), or Shift held while
 the launcher opens. It never plays by itself, turns Skip launcher off (saved), says so on
-Home, and offers **Safe mode start** (the mod's safe mode: the extras off for one start)
+Home, and offers **Safe start** (the mod's safe mode: the extras off for one start)
 and **Play flat** under the Play button (`StartModeFrom`, tested). The installer makes no
 shortcuts: the `.bat` is the second way in.
 ## Later

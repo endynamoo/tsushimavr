@@ -631,7 +631,10 @@ constexpr int kHelpPage = static_cast<int>(Page::Help);
 constexpr int kSystemPage = static_cast<int>(Page::System);
 constexpr int kDebugPage = static_cast<int>(Page::Debug);
 constexpr int kComfortPage = static_cast<int>(Page::Comfort);
-constexpr int kBeforeRows = 6;  // the System page's "Before Play" card
+constexpr int kBeforeRows = 6;
+// Home: Play, and the row of buttons under its status line.
+constexpr int kHomeNoBannerLift = 56;
+constexpr int kHomePlayTop = 232, kHomePlayHeight = 64, kHomeButtonsTop = kHomePlayTop + kHomePlayHeight + 92;  // the System page's "Before Play" card
 
 // A setting's controls. A setting may have two rows (Comfort's are on the Comfort page and on
 // Mod settings): they show the same value (MirrorRow).
@@ -663,6 +666,8 @@ std::vector<Row> g_rows;
 HWND g_homeStatus = nullptr, g_homeFix = nullptr, g_homeRecheck = nullptr, g_modeLine = nullptr;
 HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_versionText = nullptr;
 Fix g_homeAction = Fix::None;
+HWND g_playButton = nullptr;
+int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
 int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
 int g_countdownWaits = 0; // seconds waited for the checks after the countdown
@@ -706,6 +711,34 @@ HWND Text(HWND parent, const wchar_t* text, int x, int y, int w, int h = 20, HFO
 
 HWND Button(HWND parent, const wchar_t* text, int x, int y, int w, int h, int id) {
     return Make(parent, L"BUTTON", text, BS_PUSHBUTTON | WS_TABSTOP, x, y, w, h, id);
+}
+
+// Labels are a word or three (the owner, bout 133: "simple, concise and understandable"); what
+// needs more says it on hover.
+HWND g_tips = nullptr;
+
+HWND Tip(HWND control, const wchar_t* text) {
+    if (!control || !g_window) return control;
+    if (!g_tips) {
+        g_tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, g_window, nullptr,
+                                 g_instance, nullptr);
+        SendMessageW(g_tips, TTM_SETMAXTIPWIDTH, 0, S(420));
+        SendMessageW(g_tips, TTM_SETDELAYTIME, TTDT_AUTOPOP, 20000);
+    }
+    wchar_t type[16]{};
+    GetClassNameW(control, type, 16);
+    if (_wcsicmp(type, L"Static") == 0) {
+        SetWindowLongW(control, GWL_STYLE, GetWindowLongW(control, GWL_STYLE) | SS_NOTIFY);
+    }
+    TTTOOLINFOW info{};
+    info.cbSize = sizeof(info);
+    info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    info.hwnd = GetParent(control);
+    info.uId = reinterpret_cast<UINT_PTR>(control);
+    info.lpszText = const_cast<wchar_t*>(text);
+    SendMessageW(g_tips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
+    return control;
 }
 
 HWND Combo(HWND parent, int id, int x, int y, int w, std::initializer_list<const wchar_t*> items) {
@@ -806,7 +839,7 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         Write(dc, info.line, t, color::kDim, DT_WORDBREAK | DT_END_ELLIPSIS, g_small);
         t = RECT{r.left + S(12), r.bottom - S(22), r.right - S(10), r.bottom - S(6)};
         const bool own = preset == Preset::Custom;
-        Write(dc, own ? L"Set below" : info.tested ? L"Tested" : L"Not tested yet", t,
+        Write(dc, own ? L"Set below" : info.tested ? L"Tested" : L"Untested", t,
               own ? color::kDim : info.tested ? color::kOk : color::kNote, DT_SINGLELINE, g_small);
         if (focus) {
             RECT f = r;
@@ -845,7 +878,7 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         COLORREF fill = accent ? (hot ? color::kAccentHot : color::kAccent) : (hot ? color::kFieldHot : color::kField);
         if (down) fill = accent ? color::kAccent : color::kLine;
         if (!enabled) fill = color::kField;
-        const int round = play ? 18 : 10;
+        const int round = play ? 14 : 10;
         Box(dc, r, fill, focus && !accent ? color::kDim : fill, 1, round);
         Write(dc, text, r, enabled ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER | DT_CENTER,
               play ? nullptr : accent ? g_bold : nullptr);
@@ -894,6 +927,8 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (note->code == NM_CUSTOMDRAW) return DrawButton(reinterpret_cast<NMCUSTOMDRAW*>(l));
             return 0;
         }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
             return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), Surface::Card);
@@ -998,17 +1033,17 @@ void ShowStatus() {
     ShowWindow(g_homeRecheck, home.level == Level::Problem ? SW_SHOW : SW_HIDE);
     if (home.fix != Fix::None) SetWindowTextW(g_homeFix, FixLabel(home.fix));
     // One button is centred; two sit side by side.
-    const int buttonsTop = 236 + 104 + 90;
+    const int buttonsTop = kHomeButtonsTop + g_homeShift;
     if (home.fix != Fix::None) {
         SetWindowPos(g_homeFix, nullptr, S(kWidth / 2 - 176), S(buttonsTop), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         SetWindowPos(g_homeRecheck, nullptr, S(kWidth / 2 + 36), S(buttonsTop), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     } else {
         SetWindowPos(g_homeRecheck, nullptr, S(kWidth / 2 - 70), S(buttonsTop), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     }
-    const std::wstring mode = flat ? std::wstring(L"Flat, on the screen: the mod stays off")
-                                   : L"VR  ·  " + std::wstring(PresetText(g_preset).name) + L" graphics";
+    const std::wstring mode = flat ? std::wstring(L"Flat")
+                                   : L"VR  ·  " + std::wstring(PresetText(g_preset).name);
     if (g_startMode.safe) {
-        SetText(g_modeLine, SafeModeLine(g_startMode) + L"  " + mode, color::kNote);
+        SetText(g_modeLine, SafeModeLine(g_startMode) + L"  \u00B7  " + mode, color::kNote);
     } else if (!g_skipNote.empty()) {
         SetText(g_modeLine, g_skipNote, color::kNote);
     } else {
@@ -1017,8 +1052,8 @@ void ShowStatus() {
     // Skip launcher's countdown: the line counts, and one button stops it.
     const bool counting = g_countdown >= 0;
     if (counting) {
-        SetText(g_homeStatus, g_countdown > 0 ? L"Starting the game in " + std::to_wstring(g_countdown) + L"...  (Skip launcher)"
-                                              : std::wstring(L"Starting the game: checking..."),
+        SetText(g_homeStatus, g_countdown > 0 ? L"Starting in " + std::to_wstring(g_countdown) + L"..."
+                                              : std::wstring(L"Starting..."),
                 color::kOk);
         ShowWindow(g_homeFix, SW_HIDE);
         ShowWindow(g_homeRecheck, SW_HIDE);
@@ -1032,6 +1067,19 @@ void ShowStatus() {
     const bool offer = f.updateFix == Fix::Install || f.updateFix == Fix::Update;
     const bool banner = f.gameFound && (offer || g_installing);
     ShowWindow(g_banner, banner ? SW_SHOW : SW_HIDE);
+    const int shift = banner ? 0 : -kHomeNoBannerLift;
+    if (shift != g_homeShift) {
+        for (HWND control : {g_playButton, g_modeLine, g_homeStatus, g_cancelSkip, g_safeStart, g_playFlat}) {
+            RECT r;
+            GetWindowRect(control, &r);
+            MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&r), 2);
+            SetWindowPos(control, nullptr, r.left, r.top + S(shift - g_homeShift), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        }
+        g_homeShift = shift;
+        InvalidateRect(GetParent(g_playButton), nullptr, TRUE);
+        ShowStatus();  // once more, with the fix buttons where the line now is
+        return;
+    }
     if (banner) {
         SetText(g_bannerText, f.updateText);
         ShowWindow(g_bannerButton, offer ? SW_SHOW : SW_HIDE);
@@ -1045,8 +1093,8 @@ void ShowStatus() {
     }
     if (g_versionText) {
         SetText(g_versionText, f.updateShown ? f.updateText
-                              : f.gameFound ? std::wstring(L"Not checked yet: press Check for updates.")
-                                            : std::wstring(L"Choose the game folder first."),
+                              : f.gameFound ? std::wstring(L"Not checked")
+                                            : std::wstring(L"No game"),
                 f.updateLevel == Level::Ok ? color::kOk : color::kPaper);
     }
 }
@@ -1299,7 +1347,7 @@ void MakeScroller(HWND page, int top, Scroller* s) {
 void BuildModPage(HWND page) {
     Text(page, L"Mod settings", 24, 18, 600, 28, g_title);
     Text(page,
-         L"Default is how the mod was tested for this release. Change what you like; Default puts it back.",
+         L"Defaults are the tested settings.",
          24, 50, 728, 20, nullptr, color::kDim);
     MakeScroller(page, 80, &g_mod);
     HWND content = g_mod.content;
@@ -1383,8 +1431,7 @@ void ApplyDebugPreset(size_t index) {
 void BuildDebugPage(HWND page) {
     Text(page, L"Debug", 24, 18, 600, 28, g_title);
     Text(page,
-         L"Diagnostics for a bug hunt. Each only writes a log, to tsushimavr.log or a file beside it; none is "
-         L"in the tested settings. docs/DEBUG-TOOLS.md says what to record and which script reads it.",
+         L"Logging only. See docs/DEBUG-TOOLS.md.",
          24, 50, 728, 40, nullptr, color::kDim);
     const auto& presets = DebugPresets();
     for (size_t i = 0; i < presets.size(); ++i) {
@@ -1446,38 +1493,21 @@ Row* ComfortRow(HWND page, const wchar_t* file, const wchar_t* check, int x, int
 
 // Settings, Comfort (after Mod settings: its rows mirror the ones there).
 void BuildComfortPage(HWND page) {
-    Text(page, L"Comfort", 24, 24, 600, 36, g_title);
-    Text(page,
-         L"Ways to make moving in VR easier on you. They change how the view turns and moves, nothing in a fight. "
-         L"Off is how the mod has always played.",
-         24, 60, 728, 36, g_small, color::kDim);
-
-    Text(page, L"Turning", 24, 100, 600, 24, g_bold);
-    Text(page,
-         L"Smooth turn is the game's own: the right stick turns you. Snap turn turns you by a fixed step at once, "
-         L"each time you flick the right stick to a side, which many players find easier. Your head always turns "
-         L"you freely, and on the horse the left stick still steers it.",
-         24, 126, 728, 60, nullptr, color::kDim);
-    Text(page, L"Right stick", 24, 197, 180);
-    if (Row* row = ComfortRow(page, L"turn_mode.txt", nullptr, 220, 194, 340)) g_turnSetting = row->setting;
-    if (Row* row = ComfortRow(page, L"snap_fade.txt", L"A quick fade to black at each snap turn", 24, 232, 600)) {
+    Text(page, L"Comfort", 32, 24, 600, 36, g_title);
+    Text(page, L"Easier moving in VR.", 32, 64, 720, 22, nullptr, color::kDim);
+    Tip(Text(page, L"Turning", 32, 117, 160, 22),
+        L"Smooth: the right stick turns you, as in the game. Snap: each flick turns you by a fixed step. Your head always "
+        L"turns you freely; on the horse the left stick still steers.");
+    if (Row* row = ComfortRow(page, L"turn_mode.txt", nullptr, 200, 112, 300)) g_turnSetting = row->setting;
+    if (Row* row = ComfortRow(page, L"snap_fade.txt", L"Snap fade", 200, 160, 300)) {
         g_comfortFade = row->check;
+        Tip(g_comfortFade, L"A quick fade to black at each snap turn.");
     }
-
-    Text(page, L"Vignette", 24, 282, 600, 24, g_bold);
-    Text(page,
-         L"Darkens the edges of the view while the sticks move or turn you, and clears again when you stop, so "
-         L"there is less motion at the sides. On the horse it follows the horse's speed. Moving your head never "
-         L"darkens it.",
-         24, 308, 728, 60, nullptr, color::kDim);
-    Text(page, L"Strength", 24, 379, 180);
-    ComfortRow(page, L"comfort_vignette.txt", nullptr, 220, 376, 340);
-
-    Text(page,
-         L"Save or Play writes these. While the game runs, a change is taken within a second.",
-         24, 430, 728, 20, nullptr, color::kDim);
+    Tip(Text(page, L"Vignette", 32, 217, 160, 22),
+        L"Darkens the edges of the view while the sticks move or turn you; on the horse it follows its speed. Moving "
+        L"your head never darkens it.");
+    ComfortRow(page, L"comfort_vignette.txt", nullptr, 200, 212, 300);
 }
-
 // The fade only means something with snap turn.
 void ShowComfort() {
     if (!g_comfortFade) return;
@@ -1516,8 +1546,8 @@ bool CollectSettings(std::vector<Value>* values, std::wstring* problems) {
 
 void FillHeadsets() {
     SendMessageW(g_headset, CB_RESETCONTENT, 0, 0);
-    const std::wstring first = L"Windows' active runtime" +
-                               (g_runtimes.active.empty() ? L"" : L" (" + RuntimeName(g_runtimes.active) + L")");
+    const std::wstring first = L"Windows default" +
+                               (g_runtimes.active.empty() ? L"" : L": " + RuntimeName(g_runtimes.active));
     SendMessageW(g_headset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(first.c_str()));
     int pick = 0;
     for (size_t i = 0; i < g_runtimes.paths.size(); ++i) {
@@ -1551,27 +1581,34 @@ void BuildHomePage(HWND page) {
     g_bannerText = Make(g_banner, L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, 24, 22, kWidth - 96 - 230, 22, 0);
     g_bannerButton = Button(g_banner, L"Update", kWidth - 96 - 24 - 170, 12, 170, 40, kIdBanner);
 
-    const int playWidth = 320, playHeight = 104, playTop = 236;
-    HWND play = Make(page, L"BUTTON", L"PLAY", BS_DEFPUSHBUTTON | WS_TABSTOP, (kWidth - playWidth) / 2, playTop,
-                     playWidth, playHeight, kIdPlay, g_huge);
-    (void)play;
-    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 80, playTop + playHeight + 16, kWidth - 160, 22, 0);
+    // Play: the primary button, but not a shout (the owner, bout 132: "a little smaller").
+    const int playTop = kHomePlayTop, playHeight = kHomePlayHeight, playWidth = 232;
+    g_playButton = Make(page, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, (kWidth - playWidth) / 2, playTop,
+                        playWidth, playHeight, kIdPlay, g_huge);
+    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 80, playTop + playHeight + 18, kWidth - 160, 22, 0);
     g_homeStatus = Make(page, L"STATIC", L"Checking...", SS_CENTER | SS_ENDELLIPSIS | SS_NOPREFIX, 60,
-                        playTop + playHeight + 50, kWidth - 120, 26, 0, g_bold);
-    g_homeFix = Button(page, L"", kWidth / 2 - 176, playTop + playHeight + 90, 200, 40, kIdHomeFix);
-    g_homeRecheck = Button(page, L"Check again", kWidth / 2 + 36, playTop + playHeight + 90, 140, 40, kIdRecheck);
+                        playTop + playHeight + 48, kWidth - 120, 26, 0, g_bold);
+    g_homeFix = Button(page, L"", kWidth / 2 - 176, kHomeButtonsTop, 200, 40, kIdHomeFix);
+    g_homeRecheck = Button(page, L"Recheck", kWidth / 2 + 36, kHomeButtonsTop, 140, 40, kIdRecheck);
 
-    g_cancelSkip = Button(page, L"Open the launcher", kWidth / 2 - 100, playTop + playHeight + 90, 200, 40, kIdCancelSkip);
+    g_cancelSkip = Button(page, L"Stop", kWidth / 2 - 100, kHomeButtonsTop, 200, 40, kIdCancelSkip);
     ShowWindow(g_cancelSkip, SW_HIDE);
     // The safe mode launcher (--safe, or Shift): the mod's safe mode start, and Flat.
-    g_safeStart = Button(page, L"Safe mode start", kWidth / 2 - 210, playTop + playHeight + 142, 200, 40, kIdSafeStart);
-    g_playFlat = Button(page, L"Play flat", kWidth / 2 + 10, playTop + playHeight + 142, 200, 40, kIdPlayFlat);
-    g_skipHome = Make(page, L"BUTTON", L"Skip launcher: next time, start the game right away (hold Shift to see this)",
-                      BS_AUTOCHECKBOX | WS_TABSTOP, 48, kHeight - 104, kWidth - 96, 26, kIdSkipHome);
-    Text(page, L"Headset software", 48, kHeight - 62, 150, 22, nullptr, color::kDim);
-    g_headset = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 200, kHeight - 66, 420,
-                     300, kIdHeadset);
+    g_safeStart = Button(page, L"Safe start", kWidth / 2 - 210, kHomeButtonsTop + 52, 200, 40, kIdSafeStart);
+    g_playFlat = Button(page, L"Play flat", kWidth / 2 + 10, kHomeButtonsTop + 52, 200, 40, kIdPlayFlat);
+    // The footer: a quiet card with the headset's software and Skip launcher.
+    HWND footer = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, S(48),
+                                  S(kHeight - 132), S(kWidth - 96), S(100), page, nullptr, g_instance, nullptr);
+    Tip(Text(footer, L"Headset", 24, 20, 150, 22, nullptr, color::kDim),
+        L"The PC software your headset connects through: Virtual Desktop, SteamVR or Meta Quest Link. Quest Touch controllers.");
+    g_headset = Make(footer, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 180, 16, 440, 300,
+                     kIdHeadset);
+    g_skipHome = Make(footer, L"BUTTON", L"Skip launcher",
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 24, 60, kWidth - 96 - 48, 26, kIdSkipHome);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
+    Tip(g_skipHome, L"Next time, start the game right away after a 3 s countdown. Hold Shift while opening to see the launcher.");
+    Tip(g_safeStart, L"Play once with the mod's extras off.");
+    Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
 }
 
 void ShowProfile() {
@@ -1633,22 +1670,22 @@ void ReadProfile() {
 // the game's own graphics settings for VR and for flat.
 void BuildGraphicsPage(HWND page) {
     Text(page, L"Graphics", 32, 24, 400, 36, g_title);
-    Text(page, L"Pick how to play. The cards fill in the game's graphics below; they are written when you play.",
+    Text(page, L"Pick a preset.",
          32, 64, 720, 22, nullptr, color::kDim);
     for (int i = 0; i < static_cast<int>(Preset::Count); ++i) {
         g_cards.push_back(Button(page, PresetText(static_cast<Preset>(i)).name, 32 + i * 146, 96, 136, 124,
                                  kIdCardBase + i));
     }
-    Text(page, L"Graphics for", 32, 244, 110, 22, g_bold);
+    Text(page, L"Settings for", 32, 244, 110, 22, g_bold);
     g_profileVr = Make(page, L"BUTTON", L"VR", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 150, 242, 70, 24,
                        kIdProfileVr);
     g_profileFlat = Make(page, L"BUTTON", L"Flat", BS_AUTORADIOBUTTON, 228, 242, 70, 24, kIdProfileFlat);
-    g_own = Make(page, L"BUTTON", L"Don't change my graphics (keep what I had before TsushimaVR)",
+    g_own = Make(page, L"BUTTON", L"Keep my graphics",
                  BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 32, 272, 720, 24, kIdOwn);
     int y = 306;
     const auto label = [&](int x, const wchar_t* text) { Text(page, text, x, y + 4, 130, 22, nullptr, color::kDim); };
-    label(32, L"Display mode");
-    g_display = Combo(page, kIdDisplay, 160, y, 220, {L"Borderless window", L"Fullscreen (exclusive)", L"Window"});
+    label(32, L"Display");
+    g_display = Combo(page, kIdDisplay, 160, y, 220, {L"Borderless", L"Fullscreen", L"Window"});
     label(404, L"Resolution");
     g_resolution = Combo(page, kIdResolution, 532, y, 220, {});
     DEVMODEW mode{};
@@ -1664,9 +1701,9 @@ void BuildGraphicsPage(HWND page) {
         SendMessageW(g_resolution, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
     }
     y += 38;
-    label(32, L"Upscaling");
+    label(32, L"Upscaler");
     g_upscaler = Combo(page, kIdUpscaler, 160, y, 220, {kUpscalers[0], kUpscalers[1], kUpscalers[2], kUpscalers[3]});
-    label(404, L"Upscaling quality");
+    label(404, L"Upscale");
     g_upscale = Combo(page, kIdUpscale, 532, y, 220,
                       {kUpscaleQualities[0], kUpscaleQualities[1], kUpscaleQualities[2],
                        kUpscaleQualities[3], kUpscaleQualities[4]});
@@ -1677,21 +1714,23 @@ void BuildGraphicsPage(HWND page) {
                   kAntiAliasing[4], kAntiAliasing[5], kAntiAliasing[6]});
     label(404, L"Quality");
     g_quality = Combo(page, kIdQuality, 532, y, 220,
-                      {L"Don't change", L"Very High", L"Very High, lighter effects"});
+                      {L"Keep", L"Very High", L"Lighter"});
     y += 44;
-    g_vsync = Make(page, L"BUTTON", L"V-Sync (flat only)", BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 230, 24, kIdVsync);
-    g_frameGen = Make(page, L"BUTTON", L"Frame generation (flat only)", BS_AUTOCHECKBOX | WS_TABSTOP, 280, y,
+    g_vsync = Make(page, L"BUTTON", L"V-Sync", BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 230, 24, kIdVsync);
+    g_frameGen = Make(page, L"BUTTON", L"Frame gen", BS_AUTOCHECKBOX | WS_TABSTOP, 280, y,
                       300, 24, kIdFrameGen);
     y += 30;
-    g_lens = Make(page, L"BUTTON", L"No depth of field, motion blur, film grain, vignette or lens flares",
+    g_lens = Make(page, L"BUTTON", L"No lens effects",
                   BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 720, 24, kIdLens);
     y += 40;
-    Text(page,
-         L"In VR the game draws at this resolution and the headset shows it; dynamic resolution, frame "
-         L"generation and V-Sync are always off in VR.",
-         32, y, 500, 40, g_small, color::kDim);
-    Button(page, L"Put back my own graphics", 540, y, 212, 36, kIdRestore);
+    Tip(Button(page, L"Restore mine", 32, y, 160, 36, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
+    Tip(g_own, L"Leave the game's graphics as you had them before TsushimaVR.");
+    Tip(g_vsync, L"Flat only: always off in VR.");
+    Tip(g_frameGen, L"Flat only: always off in VR.");
+    Tip(g_lens, L"No depth of field, motion blur, film grain, vignette or lens flares.");
+    Tip(g_resolution, L"In VR the game draws at this size and the headset shows it. Dynamic resolution is off in VR.");
 }
+
 // --- System page ---------------------------------------------------------------------------
 //
 // This PC (graphics cards, Windows, the headset's runtime), what the mod needs before Play
@@ -1701,10 +1740,10 @@ void BuildGraphicsPage(HWND page) {
 std::wstring BuildText() {
     const std::wstring label = Wide(modswitch::kPinnedLabel);
     switch (g_build) {
-        case Build::Supported: return L"Supported (" + label + L")";
-        case Build::Other: return L"not " + label + L", the one the mod supports: the mod stays off";
-        case Build::Unreadable: return L"could not be read";
-        default: return L"checking...";
+        case Build::Supported: return L"Supported, " + label;
+        case Build::Other: return L"Not " + label + L": mod off";
+        case Build::Unreadable: return L"Unreadable";
+        default: return L"Checking...";
     }
 }
 
@@ -1773,7 +1812,7 @@ std::wstring FileLine(const std::wstring& path) {
 std::vector<InfoLine> PcLines() {
     std::vector<InfoLine> lines;
     const bool gpu = g_system.main >= 0;
-    lines.push_back({gpu ? Level::Ok : Level::Note, L"Graphics card",
+    lines.push_back({gpu ? Level::Ok : Level::Note, L"GPU",
                      gpu ? sysinfo::GpuLine(g_system.gpus[static_cast<size_t>(g_system.main)]) : L"not found"});
     std::wstring others;
     for (size_t i = 0; i < g_system.gpus.size(); ++i) {
@@ -1781,16 +1820,16 @@ std::vector<InfoLine> PcLines() {
             others += (others.empty() ? L"" : L"; ") + sysinfo::GpuLine(g_system.gpus[i]);
         }
     }
-    lines.push_back({Level::Ok, L"Other cards", others.empty() ? std::wstring(L"none") : others});
+    lines.push_back({Level::Ok, L"Other GPUs", others.empty() ? std::wstring(L"none") : others});
     lines.push_back({Level::Ok, L"Windows", g_system.windows});
     const std::wstring& active = g_runtimes.active;
     const std::wstring chosen = ChosenRuntime();
-    std::wstring runtime = active.empty() ? std::wstring(L"none set as Windows' active one")
-                                          : RuntimeName(active) + L" (Windows' active one)";
+    std::wstring runtime = active.empty() ? std::wstring(L"None set")
+                                          : RuntimeName(active) + L", Windows default";
     if (!chosen.empty() && _wcsicmp(chosen.c_str(), active.c_str()) != 0) {
-        runtime += L"; the mod uses " + RuntimeName(chosen);
+        runtime += L"; mod uses " + RuntimeName(chosen);
     }
-    lines.push_back({active.empty() && chosen.empty() ? Level::Problem : Level::Ok, L"OpenXR runtime", runtime});
+    lines.push_back({active.empty() && chosen.empty() ? Level::Problem : Level::Ok, L"OpenXR", runtime});
     return lines;
 }
 
@@ -1801,15 +1840,15 @@ std::vector<InfoLine> HistoryLines() {
     bool maybe = false;
     for (const sysinfo::Found& f : g_system.clashes) {
         clashes += (clashes.empty() ? L"" : L", ") + f.name +
-                   (f.clash == sysinfo::Clash::Close ? L" (close it)" : L" (draws over games)");
+                   (f.clash == sysinfo::Clash::Close ? L": close it" : L": overlay");
         maybe = maybe || f.clash == sysinfo::Clash::Maybe;
     }
     lines.push_back({sysinfo::MustClose(g_system.clashes) ? Level::Problem : maybe ? Level::Note : Level::Ok,
-                     L"Programs", clashes.empty() ? std::wstring(L"none running that clash with the mod") : clashes});
+                     L"Programs", clashes.empty() ? std::wstring(L"None clash") : clashes});
     std::wstring proxies;
     for (const std::wstring& p : g_system.proxies) proxies += (proxies.empty() ? L"" : L", ") + p;
-    lines.push_back({proxies.empty() ? Level::Ok : Level::Note, L"Other hooks",
-                     proxies.empty() ? std::wstring(L"none in the game folder") : proxies});
+    lines.push_back({proxies.empty() ? Level::Ok : Level::Note, L"Hooks",
+                     proxies.empty() ? std::wstring(L"None") : proxies});
     bool found = false;
     const progress::Progress last = LastStart(g_state.game, &found);
     if (found) {
@@ -1824,7 +1863,7 @@ std::vector<InfoLine> HistoryLines() {
     }
     if (!g_state.game.empty()) {
         const std::wstring dump = g_state.game + progress::kCrashDumpFile;
-        lines.push_back({Exists(dump) ? Level::Note : Level::Ok, L"Crash files",
+        lines.push_back({Exists(dump) ? Level::Note : Level::Ok, L"Crashes",
                          std::wstring(progress::kCrashDumpFile) + L": " + FileLine(dump) + L";  " + kLogFile + L": " +
                              FileLine(g_state.game + kLogFile)});
     }
@@ -1890,16 +1929,16 @@ void ShowSystem() {
 
 void BuildSystemPage(HWND page) {
     Text(page, L"System", 32, 24, 300, 36, g_title);
-    Button(page, L"Check again", 612, 26, 140, 34, kIdRecheck);
-    Text(page, L"Game folder", 32, 70, 100, 22, nullptr, color::kDim);
+    Button(page, L"Recheck", 612, 26, 140, 34, kIdRecheck);
+    Text(page, L"Game", 32, 70, 100, 22, nullptr, color::kDim);
     g_gamePath = Make(page, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS | SS_NOPREFIX, 134, 70, 470, 22, 0);
     Button(page, L"Browse...", 612, 66, 140, 30, kIdBrowse);
     Card(page, L"This PC", 32, 104, 720, 4, false, &g_pcRows);
-    Card(page, L"Before Play", 32, 236, 720, kBeforeRows, true, &g_beforeRows);
-    Card(page, L"Other programs and the last start", 32, 410, 720, 4, false, &g_historyRows);
+    Card(page, L"Checks", 32, 236, 720, kBeforeRows, true, &g_beforeRows);
+    Card(page, L"Other", 32, 410, 720, 4, false, &g_historyRows);
     Button(page, L"Copy report", 32, 540, 150, 34, kIdCopyReport);
-    g_getViGEmBus = Button(page, L"Get ViGEmBus...", 444, 540, 150, 34, kIdGetViGEmBus);
-    Button(page, L"Set up OpenXR...", 602, 540, 150, 34, kIdOpenXrHelp);
+    g_getViGEmBus = Button(page, L"Get ViGEmBus", 444, 540, 150, 34, kIdGetViGEmBus);
+    Tip(Button(page, L"OpenXR help", 602, 540, 150, 34, kIdOpenXrHelp), L"How to set your headset's software as the OpenXR runtime.");
 }
 
 // --- Help page ---------------------------------------------------------------------------
@@ -1978,30 +2017,28 @@ std::wstring MakeReport() {
 }
 
 void BuildHelpPage(HWND page) {
-    Text(page, L"Help and logs", 32, 24, 400, 36, g_title);
+    Text(page, L"Help", 32, 24, 400, 36, g_title);
     Text(page, L"Version", 32, 72, 90, 22, nullptr, color::kDim);
     g_versionText = Make(page, L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, 124, 72, 470, 22, 0);
-    Button(page, L"Check for updates", 602, 66, 150, 34, kIdCheckUpdates);
+    Button(page, L"Check updates", 602, 66, 150, 34, kIdCheckUpdates);
     struct Line { const wchar_t* button; int id; const wchar_t* text; };
     const Line lines[] = {
-        {L"Open the log", kIdOpenLog, L"tsushimavr.log in the game folder, from the last time the game ran."},
-        {L"Copy a report", kIdCopyReport, L"Copies the text below (with the System page), for a bug report."},
-        {L"Open game folder", kIdOpenFolder, L"Where the mod, its settings and its older logs are."},
-        {L"Install guide", kIdGuide, L"What the mod needs, and how it is installed and updated."},
-        {L"Calibrate my body", kIdCalibrate, L"Shows the T-pose panel in the game again (it also shows at every start)."},
+        {L"Open log", kIdOpenLog, L"tsushimavr.log, from the last game."},
+        {L"Copy report", kIdCopyReport, L"The text below, for a bug report."},
+        {L"Game folder", kIdOpenFolder, L"Where the mod, its settings and logs are."},
+        {L"Guide", kIdGuide, L"What the mod needs, how to install and update."},
+        {L"Calibrate", kIdCalibrate, L"Show the T-pose panel in the game again."},
     };
-    int y = 114;
+    int x = 32;
+    const int y = 114;
     for (const Line& line : lines) {
-        Button(page, line.button, 32, y, 170, 34, line.id);
-        Text(page, line.text, 218, y + 7, 534, 22, nullptr, color::kDim);
-        y += 42;
+        Tip(Button(page, line.button, x, y, 136, 36, line.id), line.text);
+        x += 146;
     }
     g_report = Make(page, L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                    32, y + 6, 720, 528 - y - 6, 0, g_small);
+                    32, y + 52, 720, 528 - y - 52, 0, g_small);
     SetWindowTheme(g_report, L"DarkMode_Explorer", nullptr);
-    Button(page, L"Uninstall...", 32, 540, 150, 34, kIdUninstall);
-    Text(page, L"Removes the mod and puts back your own graphics settings.", 198, 547, 554, 22, nullptr,
-         color::kDim);
+    Tip(Button(page, L"Uninstall", 32, 540, 150, 34, kIdUninstall), L"Remove the mod and put back your own graphics.");
 }
 
 // --- Actions ---------------------------------------------------------------------------
@@ -2669,7 +2706,7 @@ void BuildWindow(HWND window) {
 
     // Settings' side bar: Back, the title, and the sections (SettingsPages: players never see
     // Mod settings or Debug). g_nav is by page number, as the ids are.
-    g_settingsChrome.push_back(Button(window, L"‹  Back to Play", 0, 20, kSideWidth, 40, kIdBack));
+    g_settingsChrome.push_back(Button(window, L"‹  Back", 0, 20, kSideWidth, 40, kIdBack));
     g_settingsChrome.push_back(Text(window, L"Settings", 24, 76, kSideWidth - 30, 36, g_title));
     g_nav.assign(kPageCount, nullptr);
     int y = 128;
@@ -2698,9 +2735,9 @@ void BuildWindow(HWND window) {
 
     // Settings' bottom bar.
     const int bar = kHeight - kBarHeight + 10;
-    g_advanced = Make(window, L"BUTTON", L"Show advanced", BS_AUTOCHECKBOX | WS_TABSTOP, kSideWidth + 32, bar + 6,
+    g_advanced = Make(window, L"BUTTON", L"Advanced", BS_AUTOCHECKBOX | WS_TABSTOP, kSideWidth + 32, bar + 6,
                       150, 24, kIdAdvanced);
-    g_settingsBar = {g_advanced, Button(window, L"Default", kSideWidth + 192, bar, 100, 36, kIdDefault)};
+    g_settingsBar = {g_advanced, Button(window, L"Defaults", kSideWidth + 192, bar, 100, 36, kIdDefault)};
     for (HWND control : g_settingsBar) g_settingsChrome.push_back(control);
     g_skipSettings = Make(window, L"BUTTON", L"Skip launcher", BS_AUTOCHECKBOX | WS_TABSTOP, kSideWidth + 320, bar + 6,
                           200, 24, kIdSkipSettings);
@@ -3067,7 +3104,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     g_dpi = static_cast<int>(GetDpiForSystem());
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&controls);
 
     NONCLIENTMETRICSW metrics{sizeof(metrics)};
@@ -3086,8 +3123,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     little.lfHeight = base.lfHeight * 9 / 10;
     g_small = CreateFontIndirectW(&little);
     LOGFONTW huge = base;  // the home screen's Play
-    huge.lfWeight = FW_BOLD;
-    huge.lfHeight = base.lfHeight * 13 / 5;
+    huge.lfWeight = FW_NORMAL;
+    huge.lfHeight = base.lfHeight * 17 / 10;
     g_huge = CreateFontIndirectW(&huge);
     g_inkBrush = CreateSolidBrush(color::kInk);
     g_sideBrush = CreateSolidBrush(color::kSide);

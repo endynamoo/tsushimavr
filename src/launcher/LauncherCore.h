@@ -82,11 +82,11 @@ struct Setting {
 // vignette are how the mod played before.
 inline const std::vector<Choice>& TurnChoices() {
     static const std::vector<Choice> all = {
-        {L"Smooth turn (the right stick turns you)", nullptr},
-        {L"Snap turn, 30 degrees a flick", "snap 30\n"},
-        {L"Snap turn, 45 degrees a flick", "snap 45\n"},
-        {L"Snap turn, 60 degrees a flick", "snap 60\n"},
-        {L"Snap turn, 90 degrees a flick", "snap 90\n"},
+        {L"Smooth", nullptr},
+        {L"Snap 30°", "snap 30\n"},
+        {L"Snap 45°", "snap 45\n"},
+        {L"Snap 60°", "snap 60\n"},
+        {L"Snap 90°", "snap 90\n"},
     };
     return all;
 }
@@ -312,9 +312,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
         // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt at every start (on: the
         // owner, 2026-12-04), the gesture at any time (off), and the reach scale it writes.
-        {Tab::Body, L"no_calibration_prompt.txt", Kind::Off, L"Calibrate at every start: a panel asks for a T-pose (B skips)", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration: hold a T-pose for 3 s to measure your body", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale, from calibration (1: the controllers as they are)", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
+        {Tab::Body, L"no_calibration_prompt.txt", Kind::Off, L"Calibrate on start", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
         {Tab::Body, L"hand_offset.txt", Kind::Numbers, L"Controller to wrist: length, depth (cm)", 2, {2.0f, 3.0f}, {-30.0f, -30.0f}, {30.0f, 30.0f}, Rule::None, true, false},
         {Tab::Body, L"elbow_lift.txt", Kind::Numbers, L"Wrist bend that starts and ends the elbow lift (deg)", 2, {25.0f, 80.0f}, {0.0f, 0.0f}, {180.0f, 180.0f}, Rule::Apart5, true, false},
         // Movement, comfort and riding
@@ -332,9 +332,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has his arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
         // Comfort (also on the Comfort page, which players see): off by default.
-        {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning with the right stick", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
-        {Tab::Movement, L"snap_fade.txt", Kind::On, L"A quick fade to black at each snap turn", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Comfort vignette: darker edges while the sticks move or turn you", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VignetteChoices()},
+        {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
+        {Tab::Movement, L"snap_fade.txt", Kind::On, L"Snap fade", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Vignette", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VignetteChoices()},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
@@ -774,8 +774,8 @@ inline const wchar_t* PageName(Page page) {
     switch (page) {
         case Page::Play: return L"Play";
         case Page::Graphics: return L"Graphics";
-        case Page::Mod: return L"Mod settings";
-        case Page::Help: return L"Help and logs";
+        case Page::Mod: return L"Mod";
+        case Page::Help: return L"Help";
         case Page::System: return L"System";
         case Page::Debug: return L"Debug";
         case Page::Comfort: return L"Comfort";
@@ -838,15 +838,15 @@ struct PresetInfo {
 inline PresetInfo PresetText(Preset p) {
     switch (p) {
         case Preset::Recommended:
-            return {L"Recommended", L"VR. Very High, 2560 x 1440, no upscaling.", true};
+            return {L"Recommended", L"VR, Very High, 1440p", true};
         case Preset::Performance:
-            return {L"Performance", L"VR. Lighter effects, FSR Balanced. For slower PCs.", false};
+            return {L"Performance", L"VR, lighter, FSR", false};
         case Preset::Quality:
-            return {L"Quality", L"VR. 3840 x 2160 with FSR Quality. For fast PCs.", false};
+            return {L"Quality", L"VR, 4K, FSR", false};
         case Preset::Custom:
-            return {L"Custom", L"VR, with your own choices below.", false};
+            return {L"Custom", L"VR, your choices", false};
         case Preset::Flat:
-            return {L"Flat", L"On the screen. The mod stays off, your own graphics.", true};
+            return {L"Flat", L"Screen, mod off", true};
         default:
             return {L"", L"", false};
     }
@@ -920,10 +920,10 @@ struct StatusCheck {
 inline const wchar_t* FixLabel(Fix fix) {
     switch (fix) {
         case Fix::Browse: return L"Browse...";
-        case Fix::OpenFolder: return L"Open game folder";
+        case Fix::OpenFolder: return L"Game folder";
         case Fix::GetVigem: return L"Get ViGEmBus";
-        case Fix::GetVcRuntime: return L"Get the runtime";
-        case Fix::InstallGuide: return L"How to install";
+        case Fix::GetVcRuntime: return L"Get runtime";
+        case Fix::InstallGuide: return L"Guide";
         case Fix::Install: return L"Install";
         case Fix::Update: return L"Update";
         default: return L"";
@@ -942,55 +942,55 @@ inline const wchar_t* FixUrl(Fix fix) {
 inline std::vector<StatusCheck> Checks(const Facts& f) {
     std::vector<StatusCheck> out;
     if (!f.gameFound) {
-        out.push_back({Level::Problem, L"Game", L"Not found. Choose the folder with GhostOfTsushima.exe.",
+        out.push_back({Level::Problem, L"Game", L"Not found",
                        Fix::Browse, true});
         return out;
     }
     switch (f.build) {
         case Build::Checking:
-            out.push_back({Level::Waiting, L"Game version", L"Checking...", Fix::None, false});
+            out.push_back({Level::Waiting, L"Version", L"Checking...", Fix::None, false});
             break;
         case Build::Supported:
-            out.push_back({Level::Ok, L"Game version", L"Supported (" + f.buildLabel + L")", Fix::None, false});
+            out.push_back({Level::Ok, L"Version", L"Supported, " + f.buildLabel, Fix::None, false});
             break;
         case Build::Other:
-            out.push_back({Level::Problem, L"Game version",
-                           L"Not " + f.buildLabel + L". The mod stays off until it is updated.",
+            out.push_back({Level::Problem, L"Version",
+                           L"Not " + f.buildLabel + L": mod off",
                            Fix::None, true});
             break;
         case Build::Unreadable:
-            out.push_back({Level::Note, L"Game version", L"Could not be read. Is the game running?",
+            out.push_back({Level::Note, L"Version", L"Unreadable",
                            Fix::None, false});
             break;
     }
     // With a release the launcher can install, a missing file is fixed by installing it.
     const Fix install = f.updateFix == Fix::Install || f.updateFix == Fix::Update ? f.updateFix : Fix::InstallGuide;
-    out.push_back(f.mod ? StatusCheck{Level::Ok, L"The mod", L"tsushimavr.asi is installed.", Fix::None, true}
-                        : StatusCheck{Level::Problem, L"The mod", L"tsushimavr.asi is missing from the game folder.",
+    out.push_back(f.mod ? StatusCheck{Level::Ok, L"Mod", L"Installed", Fix::None, true}
+                        : StatusCheck{Level::Problem, L"Mod", L"Not installed",
                                 install, true});
     if (f.updateShown) {
         out.push_back({f.updateLevel, L"Release", f.updateText, f.updateFix, false});
     }
     out.push_back(!f.loader.empty()
-                      ? StatusCheck{Level::Ok, L"ASI loader", f.loader + L" loads the mod.", Fix::None, true}
-                      : StatusCheck{Level::Problem, L"ASI loader", L"Missing: the game will not load the mod.",
+                      ? StatusCheck{Level::Ok, L"Loader", f.loader, Fix::None, true}
+                      : StatusCheck{Level::Problem, L"Loader", L"Missing",
                               install, true});
-    out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed, for the controllers.", Fix::None, true}
-                          : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing: the VR controllers cannot move Jin.",
+    out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed", Fix::None, true}
+                          : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing",
                                   Fix::GetVigem, true});
     // No Visual C++ runtime check: the mod and the launcher carry their own (static) since
     // 2026-12-02 ("drop the VC++ runtime").
     if (f.runtimes == 0) {
         out.push_back({Level::Problem, L"Headset",
-                       L"No OpenXR runtime. Install your headset's PC software first.", Fix::None, true});
+                       L"No OpenXR runtime", Fix::None, true});
     } else {
         out.push_back({Level::Ok, L"Headset",
-                       f.activeRuntime.empty() ? std::wstring(L"An OpenXR runtime is installed.")
-                                               : L"Windows' active runtime is " + f.activeRuntime + L".",
+                       f.activeRuntime.empty() ? std::wstring(L"OpenXR ready")
+                                               : f.activeRuntime,
                        Fix::None, true});
     }
     if (f.running) {
-        out.push_back({Level::Note, L"Game", L"Running. Graphics settings change after it closes.",
+        out.push_back({Level::Note, L"Game", L"Running",
                        Fix::None, false});
     }
     return out;
@@ -1009,16 +1009,16 @@ inline int Blockers(const std::vector<StatusCheck>& checks, bool flat) {
 // The line at the top of the Play page.
 inline std::wstring Summary(const std::vector<StatusCheck>& checks, bool flat) {
     for (const StatusCheck& c : checks) {
-        if (c.fix == Fix::Browse && c.level == Level::Problem) return L"Find the game first.";
+        if (c.fix == Fix::Browse && c.level == Level::Problem) return L"Find the game";
     }
     const int n = Blockers(checks, flat);
     if (n == 0) {
         for (const StatusCheck& c : checks) {
             if (c.level == Level::Waiting) return L"Checking...";
         }
-        return flat ? L"Ready to play flat." : L"Ready to play in VR.";
+        return flat ? L"Ready, flat" : L"Ready for VR";
     }
-    return std::to_wstring(n) + (n == 1 ? L" thing to fix" : L" things to fix") + L" before playing in VR.";
+    return std::to_wstring(n) + L" to fix";
 }
 
 // The home screen's one line under Play, and its one button: the first thing that stops the
@@ -1037,7 +1037,7 @@ inline HomeStatus Home(const std::vector<StatusCheck>& checks, bool flat) {
             const int n = Blockers(checks, flat);
             h.level = Level::Problem;
             h.line = std::wstring(c.what) + L": " + c.detail;
-            if (n > 1) h.line += L"  (" + std::to_wstring(n - 1) + L" more in Settings, System)";
+            if (n > 1) h.line += L"  ·  " + std::to_wstring(n - 1) + L" more";
             h.fix = c.fix;
             return h;
         }
@@ -1110,14 +1110,14 @@ inline SkipWhy DecideSkip(const SkipInput& in) {
 // Why the launcher opened after all, in one line (empty when it plays, waits, or is off).
 inline std::wstring SkipText(SkipWhy why) {
     switch (why) {
-        case SkipWhy::Shift: return L"Skip launcher is on; Shift was held, so here is the launcher.";
-        case SkipWhy::NoGame: return L"Skip launcher is on, but the game was not found.";
-        case SkipWhy::Running: return L"Skip launcher is on, but the game is already running.";
-        case SkipWhy::NoGoodStart: return L"Skip launcher starts the game once a start has reached the headset.";
-        case SkipWhy::LastFailed: return L"Skip launcher is on, but the last start did not reach the headset.";
-        case SkipWhy::SafeMode: return L"Skip launcher is on, but the last start was in safe mode.";
-        case SkipWhy::Update: return L"Skip launcher is on, but there is a new release to see first.";
-        case SkipWhy::Blocked: return L"Skip launcher is on, but something stops VR: see below.";
+        case SkipWhy::Shift: return L"Not skipped: Shift held";
+        case SkipWhy::NoGame: return L"Not skipped: no game";
+        case SkipWhy::Running: return L"Not skipped: game running";
+        case SkipWhy::NoGoodStart: return L"Not skipped: no good start yet";
+        case SkipWhy::LastFailed: return L"Not skipped: last start failed";
+        case SkipWhy::SafeMode: return L"Not skipped: last start safe";
+        case SkipWhy::Update: return L"Not skipped: new release";
+        case SkipWhy::Blocked: return L"Not skipped: fix below";
         default: return {};
     }
 }
@@ -1145,8 +1145,8 @@ inline StartMode StartModeFrom(const std::vector<std::wstring>& args, bool shift
 
 inline std::wstring SafeModeLine(const StartMode& m) {
     if (!m.safe) return {};
-    return m.shift ? L"Shift was held: the safe mode launcher. Skip launcher is off."
-                   : L"The safe mode launcher. Skip launcher is off.";
+    return m.shift ? L"Safe mode, Shift held"
+                   : L"Safe mode";
 }
 
 // --- Diagnostics -------------------------------------------------------------------------
