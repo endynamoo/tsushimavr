@@ -26,6 +26,7 @@
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
 #include "game/RoomMove.h"
+#include "game/Standoff.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
 
@@ -490,6 +491,9 @@ constexpr Code kTestDodge{0xB211A0, {0x40, 0x53, 0x56, 0x57, 0x48, 0x81, 0xEC, 0
 constexpr Code kReact{0xB0C3E0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x81, 0xEC, 0xD0, 0x09, 0x00}};
 constexpr uintptr_t kGameClock = 0x149EDF4;  // ms, int
 std::atomic<bool> g_dodgeReady{false};
+// The drawn blade's tip speed in Jin's space (cm/s), and when (GetTickCount64): TipSpeed.
+std::atomic<float> g_tipSpeed{0.0f};
+std::atomic<uint64_t> g_tipTick{0};
 std::atomic<float> g_gaze{0.0f};             // the player's head heading in the world, radians
 std::atomic<uint64_t> g_gazeTick{0};
 constexpr float kConeCos = 0.64f;            // about 50 degrees each side of the gaze
@@ -2514,9 +2518,18 @@ uintptr_t FinishTarget() {
 }
 
 bool Finishing() {
-    return g_moving.load(std::memory_order_relaxed) &&
-           (!g_moveIsEndSuffering.load(std::memory_order_relaxed) ||
-            g_moveActed.load(std::memory_order_relaxed));
+    // A standoff's strike (Standoff.h) is the game's move too: its animation swings the
+    // blade, which must make no real hit, guard or sheathing, and the body is the game's.
+    return (g_moving.load(std::memory_order_relaxed) &&
+            (!g_moveIsEndSuffering.load(std::memory_order_relaxed) ||
+             g_moveActed.load(std::memory_order_relaxed))) ||
+           standoff::StrikeHasBody();
+}
+
+float TipSpeed() {
+    const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= 100 ? g_tipSpeed.load(std::memory_order_relaxed)
+                                                   : -1.0f;
 }
 
 const char* MoveName() {
@@ -2744,6 +2757,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     Follow(now);
     FollowWear(now);
     g_swing.Update(model, dt);
+    g_tipSpeed.store(g_swing.speed(swing::kPoints - 1), std::memory_order_relaxed);
+    g_tipTick.store(now, std::memory_order_relaxed);
     SayRefused();
     Aim(jin, now, twoHands, world[swing::kPoints - 1]);
     {

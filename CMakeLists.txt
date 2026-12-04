@@ -24,6 +24,7 @@ add_library(tsushimavr SHARED
     src/game/EnemyDodge.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
+    src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
@@ -386,6 +387,17 @@ add_executable(standoff_probe_selftest tests/standoff_probe_selftest.cpp)
 target_include_directories(standoff_probe_selftest PRIVATE src)
 target_compile_options(standoff_probe_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(standoff_probe_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for standoffs in VR, the pure part (header only). Run:
+#   build\bin\standoff_input_selftest.exe
+add_executable(standoff_input_selftest tests/standoff_input_selftest.cpp)
+target_include_directories(standoff_input_selftest PRIVATE src)
+target_compile_options(standoff_input_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(standoff_input_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

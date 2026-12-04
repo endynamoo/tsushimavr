@@ -77,6 +77,7 @@
 #include "game/RealHit.h"
 #include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
+#include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
@@ -1942,7 +1943,22 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.canPickScabbard = leftDistance <= nativedrop::PickUpReach(realistic) &&
                              !in.leftOnHilt && !(in.leftToHilt < leftDistance);
     }
+    // standoffs.txt: in a standoff a pull on the hilt is the draw-cut that lets Y go, and the
+    // game draws for its strike (Standoff.h). From the last image's step.
+    in.standoff = standoff::FreezeDraw();
     nativedraw::SwordDraw::Output out = sword.Update(in);
+    {
+        standoff::Hands hands;
+        hands.known = out.state != State::Unknown;
+        hands.stored = out.state == State::Stored || out.state == State::Sheathed;
+        hands.handle = out.hold[1];
+        hands.held = out.state == State::Held;
+        hands.pull = out.pull;
+        const float* v = speed.velocity();
+        // An untracked hand is never still, so it can never be taken as ready.
+        hands.handSpeed = valid[1] ? std::hypot(v[0], v[1], v[2]) : 1.0e9f;
+        standoff::Drive(g_mainImageBase, hands);
+    }
     if (out.scabbardDropped && !fallenScabbard.active()) {
         float model[16], place[16];
         nativedraw::Compose(last.scabbard, scabbard, model);  // where it was shown last
@@ -10575,6 +10591,16 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
+        // standoffs.txt: standoffs in VR (Standoff.h); "phases 2 3" narrows the wait.
+        {
+            std::ifstream file(g_dir + L"standoffs.txt");
+            const bool exists = static_cast<bool>(file);  // before an empty file's getline fails
+            std::string text;
+            if (exists) {
+                std::getline(file, text);
+            }
+            standoff::SetVr(exists, text);
+        }
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>

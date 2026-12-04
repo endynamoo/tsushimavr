@@ -68,8 +68,12 @@ void SetBrowse(bool on);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);
-// Whether such a finisher runs now (from the press until just after the enemy is dead).
+// Whether such a finisher runs now (from the press until just after the enemy is dead), or
+// a standoff's strike (Standoff.h).
 bool Finishing();
+// Any thread: the drawn blade's tip speed (cm/s) of the last camera update, or -1 when no
+// swing was followed in the last 100 ms (no blade in the hand, or real_hits.txt off).
+float TipSpeed();
 // The name of the last of the game's moves that ran, such as "finisher" or "counter".
 const char* MoveName();
 // The enemy of the game's move that runs, if the two float together for it, or 0.

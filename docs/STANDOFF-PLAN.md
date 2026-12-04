@@ -150,7 +150,10 @@ time kills the enemy, and later skills chain more kills.
    phase changes (for step 3). From `plan probe` and `melee tags`: Jin's evaluated reason
    (30 or 46) and the ability key on the strike.
 
-2. **Simplest working version (`vr_standoff.txt`).**
+2. **Simplest working version (`standoffs.txt`, built 2026-12-03, not run yet: see
+   [STANDOFF-STATUS.md](STANDOFF-STATUS.md)).** The switch is `standoffs.txt`, on by default.
+   GameMove is not used for the strike: the strike has the body through `realhit::Finishing`,
+   since the standoff's target is not known.
    - Active = helper phase in the set the probe shows as "waiting".
    - While active and ready (step 2 of the design), hold Y through a new
      `input::HoldY(ms)`/`ReleaseY()`, modelled on `HoldLeftShoulder`, and let it through

@@ -424,6 +424,12 @@ public:
         // Start the draw as soon as the handle is taken, not after a pull: in the saddle and
         // in the air, where the game is slower to draw (HorseSword.h).
         bool early = false;
+        // A standoff runs (StandoffInput.h): the game draws for its own strike, when Y goes
+        // up. A pull on the hilt is the player's draw-cut, which lets Y go, and not a draw
+        // by hand: no draw starts, the blade stays in the scabbard, and a sword the game puts
+        // away for the face-off is not drawn again. When the game then draws for its strike
+        // with the right hand on the hilt, the sword is in his hand at once.
+        bool standoff = false;
     };
     struct Output {
         State state = State::Unknown;
@@ -537,7 +543,8 @@ public:
         const bool drives = hold_[1] && !inserting_ &&
                             (slides || state_ == State::Drawing || before);
         if (slides || state_ == State::Drawing || (before && hold_[1])) {
-            const float want = before ? Loose(pull, in.early) : std::fmax(pull, floor);
+            const float want = before ? (in.standoff ? 0.0f : Loose(pull, in.early))
+                                      : std::fmax(pull, floor);
             if (drives && !drove_) {  // from where it is: nothing jumps, and nothing waits
                 lag_ = travel_ - want;
             } else if (drives && !again) {  // a jump is caught up, as a gap at the start is
@@ -1158,7 +1165,7 @@ private:
             // is the same in his hand without a scabbard, as it has nowhere else to go.
             if (redrawing_ && in.now - redrawn_ >= WaitMs(in.tries)) {
                 redrawing_ = false;
-            } else if (!redrawing_ && !in.busy &&
+            } else if (!redrawing_ && !in.busy && !in.standoff &&
                        (redrawn_ == 0 || in.now - redrawn_ >= kRedrawMs)) {
                 redrawing_ = true;
                 redrawn_ = in.now;
@@ -1167,7 +1174,9 @@ private:
             if (!redrawing_) {
                 // `busy`: the bow is up (LT, or the left grip holds it). The game puts the
                 // sword away for it, as it does for its own LT: that is not drawn again.
-                if (in.asked || in.busy || (redrawn_ != 0 && in.now - redrawn_ < kRedrawMs)) {
+                // Nor in a standoff, where the game puts it away for the face-off.
+                if (in.asked || in.busy || in.standoff ||
+                    (redrawn_ != 0 && in.now - redrawn_ < kRedrawMs)) {
                     state_ = State::Stored;
                     Let();
                     return;
@@ -1184,10 +1193,13 @@ private:
             redrawing_ = false;
         }
         const bool starts =
-            thumbed || (hold_[1] && (in.early || pull >= (hold_[0] ? kStartHeld : kStartAlone)));
+            !in.standoff &&
+            (thumbed || (hold_[1] && (in.early || pull >= (hold_[0] ? kStartHeld : kStartAlone))));
         switch (state_) {
         case State::Stored:
-            if (in.drawn == 1) {
+            if (in.drawn == 1 && in.standoff && hold_[1]) {
+                Hold();  // the game drew for its standoff strike: it is in his hand at once
+            } else if (in.drawn == 1) {
                 state_ = State::Sheathed;  // the game drew it, not the player
             } else if (starts) {
                 state_ = State::Drawing;

@@ -58,6 +58,11 @@ void HoldLeftShoulder(unsigned ms);
 void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = false);
 // How much longer the mod itself holds LB (ms), 0 if it does not.
 unsigned long long LeftShoulderHoldLeft();
+// A standoff's Y (StandoffInput.h): held for `ms` from now, renewed each image while the
+// player is ready, so that Y never stays down if the standoff code stops calling.
+void HoldY(unsigned ms);
+// Lets go of the mod's Y now, and keeps Y up for `ms` (the player's own too): the release.
+void ReleaseY(unsigned ms);
 void PulseAttack();
 void FocusGame();
 

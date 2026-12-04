@@ -195,7 +195,19 @@ std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
 std::atomic<uint64_t> g_releaseLbUntil{0};
+std::atomic<uint64_t> g_holdYUntil{0};
+std::atomic<uint64_t> g_releaseYUntil{0};
 }  // namespace
+
+void HoldY(unsigned ms) {
+    g_releaseYUntil.store(0, std::memory_order_relaxed);
+    g_holdYUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void ReleaseY(unsigned ms) {
+    g_holdYUntil.store(0, std::memory_order_relaxed);
+    g_releaseYUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
 
 void PressAttack(unsigned ms) {
     g_pressXFrom.store(0, std::memory_order_relaxed);
@@ -260,6 +272,14 @@ void Update(const GamepadState& state) {
     if (GetTickCount64() < g_pressBUntil.load(std::memory_order_relaxed)) {
         effective.b = true;
     }
+    // A standoff's Y (HoldY), after SwordButtons, which keeps the player's Y from the game
+    // while the sword is put away: the standoff's is meant for the game.
+    const bool modY = GetTickCount64() < g_holdYUntil.load(std::memory_order_relaxed);
+    if (GetTickCount64() < g_releaseYUntil.load(std::memory_order_relaxed)) {
+        effective.y = false;
+    } else if (modY) {
+        effective.y = true;
+    }
     if (GetTickCount64() < g_releaseLbUntil.load(std::memory_order_relaxed)) {
         effective.leftShoulder = false;
     } else if (GetTickCount64() < g_holdLbUntil.load(std::memory_order_relaxed)) {
@@ -276,7 +296,9 @@ void Update(const GamepadState& state) {
     if (effective.y && !previous.y) Log("input: Y pressed");
     // standoff_probe.txt: Y and D-pad up going up too (docs/STANDOFF-PLAN.md).
     const bool standoffProbe = standoff::On();
-    if (standoffProbe && !effective.y && previous.y) Log("input: Y released");
+    static bool modYWas = false;
+    if ((standoffProbe || modYWas) && !effective.y && previous.y) Log("input: Y released");
+    modYWas = modY;
     if (effective.start && !previous.start) Log("input: START pressed");
     if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
     if (!effective.leftShoulder && previous.leftShoulder) {
