@@ -599,11 +599,12 @@ void TestGripPoses() {
     const float want[kGripCount][kFingers][3] = {
         {{41, 46, 86}, {63, 81, 40}, {70, 71, 35}, {80, 57, 33}, {18, 34, 37}},
         {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
-        {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {0, 20, 40}}};
+        {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {0, 20, 40}},
+        {{30, 45, 30}, {35, 50, 30}, {40, 55, 35}, {45, 55, 40}, {10, 25, 30}}};
     // The base of the left thumb, in the hand's space. The scabbard's is wrapped.
     const float along[2][3] = {{0.789f, 0.570f, -0.230f}, {0.731f, 0.564f, -0.385f}};
     const float hinge[2][3] = {{0.614f, -0.721f, 0.322f}, {0.628f, -0.776f, 0.055f}};
-    const int sides[kGripCount] = {1, 0, 0};
+    const int sides[kGripCount] = {1, 0, 0, 0};
     for (int g = 0; g < kGripCount; ++g) {
         const int side = sides[g];
         for (const float start : {0.0f, 0.5f, 1.0f}) {
@@ -619,14 +620,14 @@ void TestGripPoses() {
                 for (int f = 0; f < kFingers; ++f) {
                     const Finger after = s.Get(side, f);
                     for (int i = 0; i < 3; ++i) {
-                        if (f == kThumb && i == 0 && side == 0) {
+                        if (f == kThumb && i == 0 && kGripPoses[g].base) {
                             continue;  // its base is checked below
                         }
                         Check("grip pose: bent as it was measured",
                               std::fabs(after.bend[i] * 57.29578f - want[g][f][i]) < 0.1f);
                     }
                 }
-                if (side == 0) {
+                if (kGripPoses[g].base && side == 0) {
                     float a[3], y[3], expect[3];
                     const float* first = s.At(side, kChain[kThumb][1]);
                     const float* second = s.At(side, kChain[kThumb][2]);
