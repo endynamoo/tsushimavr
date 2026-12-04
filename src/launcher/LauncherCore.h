@@ -224,6 +224,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt", L"handover_early.txt", L"handover_late.txt", L"rein_bisect.txt",
         L"rein_attach_probe.txt",  // what holds the rein's hand end (ReinAttachProbe.h)
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
+        L"prayer_pose.txt",  // the VR menu's prayer pose: where the hands go (PrayerPose.h)
         L"eye_tag.txt",
         L"controller_overlay.txt",  // the Touch controllers in the window, for recordings
         L"launcher_dev.txt",
@@ -331,6 +332,9 @@ inline const std::vector<Setting>& Settings() {
         // The owner (2026-12-04): the guide in the headset too, the start of the VR menu
         // (docs/VR-MENU.md). On by default; not headset-tested yet.
         {Tab::Hands, L"no_vr_menu.txt", Kind::Off, L"Motion controls guide in game: a prayer clap (both grips and triggers, hands together at your chest) opens it", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-04, after the menu's test): a prayer animation while it is open
+        // (game/PrayerPose.h). On by default; not headset-tested yet.
+        {Tab::Hands, L"no_prayer_pose.txt", Kind::Off, L"While the motion controls guide is open, Jin's hands are held together in prayer", 0, {}, {}, {}, Rule::None, false, false},
         // Body
         {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"Jin's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"no_body_follow.txt", Kind::Off, L"His chest and spine follow", 0, {}, {}, {}, Rule::None, false, false},

@@ -1298,6 +1298,18 @@ set_target_properties(vr_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the prayer pose (src/game/PrayerPose.h, docs/VR-MENU.md): its words, its
+# ease in and out, where Jin's hands go while the VR menu is open, and the blend. Run:
+#   build\bin\prayer_pose_selftest.exe
+add_executable(prayer_pose_selftest tests/prayer_pose_selftest.cpp)
+target_include_directories(prayer_pose_selftest PRIVATE src)
+target_compile_options(prayer_pose_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(prayer_pose_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the launcher's Controls page (src/launcher/ControlsTable.h): no label twice,
 # every row in a context and with a gesture, its setting one of the launcher's, the lines short,
 # and the controls_seen flag's round trip through the State file. Run:
