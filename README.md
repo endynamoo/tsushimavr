@@ -15,7 +15,20 @@ headset, Jin's own body following yours, and a katana you draw, swing, block and
 with your hands.
 
 **Open alpha: Friday, 2026-12-04.** · **Last update: the Alpha v0.1 release candidate, the
-night of 2026-12-03.** · **Total working hours so far: 69(nice).**
+night of 2026-12-03.** · **Total working hours so far: 75.**
+
+## The full update lands before midnight (2026-12-04): this is the alpha
+
+- An updated launcher, and the jank ripped out.
+- Offense complete; defense in progress.
+- Gadgets in your hands.
+- All in VR: cutscenes work, seen from Jin's perspective, and you can skip them.
+- Intense combat.
+- Ready for players.
+
+Jump in and follow us as we convert the game with our rolling alpha, or load your save and
+see what feels different. The next clip shows the modern VR features: standoffs, more
+gesture controls, and the launcher you can expect for the alpha release.
 
 ## Alpha v0.1 release candidate (2026-12-03)
 
