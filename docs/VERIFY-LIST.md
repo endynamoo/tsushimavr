@@ -10,7 +10,7 @@
 | 4 | Katana drop: 1/3 spin, lands standing | yes | — | **verified** |
 | 5 | VR menu opens and closes on a prayer clap | yes, "good start" | yes: OPEN/closed x2 | **verified** (animation coming) |
 | 6 | Controller overlay shows in the recording | yes | yes, in a recorded frame | **verified** (new layout not checked, you skipped it) |
-| 7 | Tanto draw (reverse grip, palm UP at it) | couldn't get it out | taken and moving (0.1 cm), but back in before "FREE" | next restart: reverse grip + palm direction in |
+| 7 | Tanto draw (reverse grip, palm UP at it) | yes, "very good" (hand a bit far from the guard) | — | **verified**; physics, blocks, closer grip being built |
 | 8 | Crouch button view | stays up, should follow | yes: "the game crouches" x3 | **not yet**: camera rework building |
 | 9 | Mushin (left stick click) | — | not run yet | next restart |
 | 10 | Mushin parry sound | — | not run yet | next restart |
@@ -26,7 +26,11 @@
 | 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
 ## Being built
+- Tanto parity: collisions (body, trees, world), weight, blocking in reverse grip, the hand closer to the guard, reduced damage.
 - Camera rework (eye anchor): crouch follows down smoothly; `camera_legacy.txt` switches back to the old camera.
+
+## Beta
+- Hand-to-hand combat.
 
 ## Still open from last night
 - Reins drop to the neck; true cutscene jump; unaware enemies invisible to the mod; Resolve and dismemberment offsets; native stereo; head and helmet check.
