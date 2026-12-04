@@ -174,6 +174,20 @@ would show through the mask again. `hud_split_selftest` replays the binds of one
 (the three UI binds are found, the scene's, the post-processing's, the output's and the
 swapchain's are not), and checks the pair's ring and the lists' waits.
 
+**Bout 130: the first version of this fix crashed** right after the splash, on its first copy
+(`tsushimavr.asi+0x115A5F`, `rax=0`, `r8=0`: a call through a null vtable entry with the
+arguments of `CreateCommittedResource`). The game makes two D3D12 devices and drops the first;
+the split kept the device pointer from its device hook, which saw only the first one, and so
+made its first texture on a freed device (before bout 128's fix no copy was ever made, so that
+pointer was never used). Now the device is taken from the UI target itself each time
+(`GetDevice`); the ring remembers which device its textures are on and starts again on another
+one; `Find` gives a pair only on the presenting device. Every copy also runs under a
+structured-exception guard: a fault turns the split off for the session (`hud split: a fault
+(0x...) in its copies: the split is off for this session, the HUD uses the key`) instead of
+taking the game down, and descriptions of resources found through views are read guarded.
+`hud_split_selftest` checks that nothing is assumed set up (no list, no target, a fault, the
+dropped device, an empty ring: each skips the copy, and the HUD uses the key).
+
 The log now says, once: `hud split: the UI pass draws into ... (2560x1440 format 28, the game's
 own target, not a backbuffer)`, and once a second: `hud split: in the last second N UI depth
 clears, B binds of a target with the UI depth, C copies before the UI and A after it (x at a
@@ -238,7 +252,7 @@ Log lines (all start with `floating ui:`):
 - The HUD split's rules (which clear and which binding start the UI pass, against the
   trace's other depth buffers and the binds of one traced frame; which pair belongs to which
   presented image, only finished pairs, one pair a frame; the lists' waits for the "after"
-  copy): `hud_split_selftest` (52 checks).
+  copy; nothing assumed set up): `hud_split_selftest` (63 checks).
 - The HUD shader (now with the copy at t1) makes a pipeline as DXIL and as DXBC on the
   software device: `highlight_selftest`.
 - The launcher's table, and that the uninstall script removes `no_floating_ui.txt`,

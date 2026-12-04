@@ -159,6 +159,28 @@ void TestPending() {
     Check("pending: the null list is never taken", !Take(table, kPending, 0, 0, &out));
 }
 
+// Bout 130: the first copy crashed on the game's first, dropped device. Nothing may be
+// assumed set up: a missing list or target, a fault earlier, or another device skips it.
+void TestNothingAssumed() {
+    int list = 0, target = 0;
+    Check("may copy: a list and a target", MayCopy(&list, &target, false));
+    Check("may copy: not without a list", !MayCopy(nullptr, &target, false));
+    Check("may copy: not without a target", !MayCopy(&list, nullptr, false));
+    Check("may copy: not after a fault turned the split off", !MayCopy(&list, &target, true));
+    const uintptr_t first = 0x21C7CD06560, second = 0x21C7CC37360;  // bout 130's two devices
+    Check("device: the target's own", SameDevice(second, second));
+    Check("device: not the first, dropped one", !SameDevice(first, second));
+    Check("device: none known yet is not the same", !SameDevice(0, second));
+    Check("device: no device is never the same", !SameDevice(0, 0));
+    // With nothing copied yet, no pair: the HUD uses the key, nothing is read.
+    Entry ring[kRing];
+    Check("nothing yet: no pair", Pick(ring, kRing, 2) == -1);
+    Check("nothing yet: nothing to finish", !Finish(ring, kRing, 0, 1));
+    Pending table[kPending];
+    Pending out;
+    Check("nothing yet: no wait to take at Close", !Take(table, kPending, 0x10, 0, &out));
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +189,7 @@ int main() {
     TestTraceFrame();
     TestPick();
     TestPending();
+    TestNothingAssumed();
     std::printf("hud_split_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }
