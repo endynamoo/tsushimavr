@@ -16,11 +16,30 @@ ID3D12Resource* g_mask = nullptr;  // upload heap: written once, read by the pix
 
 struct Constants {
     float corner[4][4];
-    float info[4];  // alpha, page, page height (px), unused
-    float tab[4];   // the chosen tab's box: u0, u1, v0, v1
+    float info[4];    // alpha, page, page height (px), 1 for a pointer's ray
+    float tab[4];     // the chosen tab's box: u0, u1, v0, v1
+    float lit0[4];    // the left hand's pointed-at box (off the panel when none)
+    float lit1[4];    // the right hand's
+    float dots[4];    // the left hand's dot u, v, the right hand's u, v (off the panel: none)
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
-static_assert(kValues == 24);
+static_assert(kValues == 36);
+
+void Box(const vrmenu::TabBox& box, bool on, float out[4]) {
+    out[0] = on ? box.u0 : -2.0f;
+    out[1] = on ? box.u1 : -2.0f;
+    out[2] = on ? box.v0 : -2.0f;
+    out[3] = on ? box.v1 : -2.0f;
+}
+
+void Set(ID3D12GraphicsCommandList* list, const Constants& constants) {
+    list->SetGraphicsRootSignature(g_root);
+    list->SetPipelineState(g_pso);
+    list->SetGraphicsRoot32BitConstants(0, kValues, &constants, 0);
+    list->SetGraphicsRootShaderResourceView(1, g_mask->GetGPUVirtualAddress());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    list->DrawInstanced(4, 1, 0, 0);
+}
 constexpr UINT64 kMaskBytes =
     static_cast<UINT64>(vrmenuimage::kWidth) * static_cast<UINT64>(vrmenuimage::kHeight);
 static_assert(vrmenuimage::kWidth == 1024, "the shader reads a mask 1024 wide");
@@ -127,7 +146,8 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
     return true;
 }
 
-void Draw(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha, int page) {
+void Draw(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha, int page,
+          const Pointers& pointers) {
     if (!list || !g_pso || !g_mask || !(alpha > 0.0f)) {
         return;
     }
@@ -147,12 +167,38 @@ void Draw(ID3D12GraphicsCommandList* list, const float corners[4][4], float alph
     constants.tab[1] = box.u1;
     constants.tab[2] = box.v0;
     constants.tab[3] = box.v1;
-    list->SetGraphicsRootSignature(g_root);
-    list->SetPipelineState(g_pso);
-    list->SetGraphicsRoot32BitConstants(0, kValues, &constants, 0);
-    list->SetGraphicsRootShaderResourceView(1, g_mask->GetGPUVirtualAddress());
-    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-    list->DrawInstanced(4, 1, 0, 0);
+    Box(pointers.box[0], pointers.lit[0], constants.lit0);
+    Box(pointers.box[1], pointers.lit[1], constants.lit1);
+    constants.dots[0] = pointers.dot[0] ? pointers.u[0] : -2.0f;
+    constants.dots[1] = pointers.dot[0] ? pointers.v[0] : -2.0f;
+    constants.dots[2] = pointers.dot[1] ? pointers.u[1] : -2.0f;
+    constants.dots[3] = pointers.dot[1] ? pointers.v[1] : -2.0f;
+    Set(list, constants);
+}
+
+void DrawRay(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha) {
+    if (!list || !g_pso || !g_mask || !(alpha > 0.0f)) {
+        return;
+    }
+    Constants constants{};
+    std::memcpy(constants.corner, corners, sizeof(constants.corner));
+    constants.info[0] = alpha;
+    constants.info[2] = static_cast<float>(vrmenuimage::kPageHeight);
+    constants.info[3] = 1.0f;
+    Box(vrmenu::TabBox(), false, constants.tab);
+    Box(vrmenu::TabBox(), false, constants.lit0);
+    Box(vrmenu::TabBox(), false, constants.lit1);
+    constants.dots[0] = constants.dots[1] = constants.dots[2] = constants.dots[3] = -2.0f;
+    Set(list, constants);
+}
+
+vrmenu::Layout MakeLayout() {
+    static_assert(vrmenuimage::kPages == vrmenu::kTabs, "a page per tab");
+    return vrmenu::MakeLayout(vrmenuimage::kTabLeft, vrmenuimage::kTabRight, vrmenuimage::kTabTop,
+                              vrmenuimage::kTabBottom, vrmenuimage::kCloseLeft,
+                              vrmenuimage::kCloseRight, vrmenuimage::kCloseTop,
+                              vrmenuimage::kCloseBottom, vrmenuimage::kWidth,
+                              vrmenuimage::kPageHeight);
 }
 
 bool Ready() { return g_pso != nullptr; }

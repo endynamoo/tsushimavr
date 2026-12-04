@@ -34,6 +34,8 @@ PLAIN = ['segoeui.ttf', 'arial.ttf']
 
 TITLE_Y = 26
 TAB_TOP, TAB_BOTTOM = 92, 140
+# The Close button, top right (pointed at and clicked with a trigger, game/VrMenu.h).
+CLOSE_LEFT, CLOSE_RIGHT, CLOSE_TOP, CLOSE_BOTTOM = 846, 984, 22, 74
 CONTENT_TOP, CONTENT_BOTTOM = 172, 836
 FOOTER_Y = 852
 COLUMN_GAP = 40
@@ -99,11 +101,24 @@ def text_at(draw, xy, text, f, fill, right=None):
 
 def header(draw, tabs, chosen):
     title = font(BOLD, 40)
-    text_at(draw, (MARGIN, TITLE_Y), 'Motion controls guide', title, WHITE)
-    hint = font(PLAIN, 22)
-    words = 'Right stick: tabs    B or prayer clap: close'
-    box = draw.textbbox((0, 0), words, font=hint)
-    text_at(draw, (WIDTH - MARGIN - (box[2] - box[0]), TITLE_Y + 16), words, hint, DIM)
+    title_box = text_at(draw, (MARGIN, TITLE_Y), 'Motion controls guide', title, WHITE)
+    # The Close button: a frame with a cross and the word; the shader lights it when pointed at.
+    draw.rounded_rectangle((CLOSE_LEFT, CLOSE_TOP, CLOSE_RIGHT, CLOSE_BOTTOM), radius=10,
+                           outline=LINE + 40, width=2)
+    middle = (CLOSE_TOP + CLOSE_BOTTOM) / 2
+    cx = CLOSE_LEFT + 26
+    draw.line((cx - 8, middle - 8, cx + 8, middle + 8), fill=WHITE, width=3)
+    draw.line((cx - 8, middle + 8, cx + 8, middle - 8), fill=WHITE, width=3)
+    close = font(SEMI, 26)
+    draw.text((cx + 18, middle), 'Close', font=close, fill=WHITE, anchor='lm')
+    hint = font(PLAIN, 20)
+    lines = ['Point a finger, pull its trigger', 'Right stick: tabs    B or clap: close']
+    for i, words in enumerate(lines):
+        box = draw.textbbox((0, 0), words, font=hint)
+        x = CLOSE_LEFT - 20 - (box[2] - box[0])
+        if x < title_box[2] + 20:
+            sys.exit('the hint runs into the title')
+        text_at(draw, (x, TITLE_Y + 2 + 26 * i), words, hint, DIM)
     lefts, rights = [], []
     gap = 8
     width = (WIDTH - 2 * MARGIN - gap * (len(tabs) - 1)) / len(tabs)
@@ -292,6 +307,11 @@ def main():
         f.write('inline constexpr int kTabRight[kPages] = {%s};\n' % ', '.join(str(v) for v in rights))
         f.write('inline constexpr int kTabTop = %d;\n' % TAB_TOP)
         f.write('inline constexpr int kTabBottom = %d;\n' % TAB_BOTTOM)
+        f.write('// The Close button\'s box (px), the same on every page.\n')
+        f.write('inline constexpr int kCloseLeft = %d;\n' % CLOSE_LEFT)
+        f.write('inline constexpr int kCloseRight = %d;\n' % CLOSE_RIGHT)
+        f.write('inline constexpr int kCloseTop = %d;\n' % CLOSE_TOP)
+        f.write('inline constexpr int kCloseBottom = %d;\n' % CLOSE_BOTTOM)
         f.write('// The table\'s rows on each page, when this was made (vr_menu_selftest compares).\n')
         f.write('inline constexpr int kRowsOnPage[kPages] = {%s};\n' % ', '.join(str(v) for v in per_page))
         f.write('inline constexpr int kRows = %d;\n' % len(rows))

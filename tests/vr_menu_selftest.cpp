@@ -1,7 +1,8 @@
 // Offline checks for the VR menu (src/game/VrMenu.h, docs/VR-MENU.md): the prayer clap (its
 // thresholds, its hold, what keeps it from firing: a sword, a bow, a two-handed grip), the
 // menu's states (open, close by clap or B, what the game may not have), its tabs, where the
-// panel goes, and its pages (render/VrMenuImage.h, made from launcher/ControlsTable.h by
+// panel goes, pointing (the ray on the panel, the tab or Close under it, the trigger's click
+// after a let-go, either hand), and its pages (render/VrMenuImage.h, made from launcher/ControlsTable.h by
 // tools/vr_menu_image.py: still in step with the table).
 
 #include <cmath>
@@ -532,6 +533,351 @@ void TestPages() {
     }
 }
 
+// The pointer's ray to a point on the panel at (u, v), from `from`.
+vrmenu::Ray RayTo(const prompt::Panel& p, float u, float v, const float from[3]) {
+    vrmenu::Ray ray;
+    ray.valid = true;
+    float at[3], length = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        at[i] = p.centre[i] + p.right[i] * (2.0f * u - 1.0f) + p.up[i] * (1.0f - 2.0f * v);
+        ray.origin[i] = from[i];
+        ray.dir[i] = at[i] - from[i];
+        length += ray.dir[i] * ray.dir[i];
+    }
+    length = std::sqrt(length);
+    for (int i = 0; i < 3; ++i) ray.dir[i] /= length;
+    return ray;
+}
+
+float MidU(const vrmenu::TabBox& b) { return 0.5f * (b.u0 + b.u1); }
+float MidV(const vrmenu::TabBox& b) { return 0.5f * (b.v0 + b.v1); }
+
+vrmenu::Layout ImageLayout() {
+    return vrmenu::MakeLayout(vrmenuimage::kTabLeft, vrmenuimage::kTabRight, vrmenuimage::kTabTop,
+                              vrmenuimage::kTabBottom, vrmenuimage::kCloseLeft,
+                              vrmenuimage::kCloseRight, vrmenuimage::kCloseTop,
+                              vrmenuimage::kCloseBottom, vrmenuimage::kWidth,
+                              vrmenuimage::kPageHeight);
+}
+
+// The fingertips, about where they are when pointing from the chest.
+constexpr float kLeftTip[3] = {-0.15f, 1.25f, -0.30f};
+constexpr float kRightTip[3] = {0.15f, 1.25f, -0.30f};
+
+void TestRay() {
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    const float q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const prompt::Panel p = vrmenu::Menu::Place(head, q);
+    float u = -1.0f, v = -1.0f, t = -1.0f;
+
+    // Straight at its middle from 30 cm in front of the head.
+    vrmenu::Ray ray;
+    ray.valid = true;
+    ray.origin[0] = 0.0f;
+    ray.origin[1] = p.centre[1];
+    ray.origin[2] = -0.3f;
+    Check("ray: hits the middle", vrmenu::HitPanel(p, ray, &u, &v, &t));
+    Check("ray: the middle is (0.5, 0.5)", std::fabs(u - 0.5f) < 1e-4f && std::fabs(v - 0.5f) < 1e-4f);
+    Check("ray: 50 cm along", std::fabs(t - 0.5f) < 1e-4f);
+
+    // Up and right of the middle: u grows to the right, v down.
+    ray.origin[0] = 0.5f * vrmenu::Menu::kWidth * 0.5f;              // a quarter of the width right
+    ray.origin[1] = p.centre[1] + 0.5f * vrmenu::Menu::kHeight * 0.5f;  // a quarter up
+    vrmenu::HitPanel(p, ray, &u, &v, &t);
+    Check("ray: right is a bigger u", std::fabs(u - 0.75f) < 1e-3f);
+    Check("ray: up is a smaller v", std::fabs(v - 0.25f) < 1e-3f);
+
+    // Misses.
+    vrmenu::Ray away = ray;
+    away.dir[2] = 1.0f;
+    Check("ray: pointing away misses", !vrmenu::HitPanel(p, away, &u, &v, &t));
+    vrmenu::Ray along = ray;
+    along.dir[0] = 1.0f;
+    along.dir[2] = 0.0f;
+    Check("ray: along the panel misses", !vrmenu::HitPanel(p, along, &u, &v, &t));
+    vrmenu::Ray beside = ray;
+    beside.origin[0] = 0.5f;  // past its right edge (0.34)
+    Check("ray: beside the panel misses", !vrmenu::HitPanel(p, beside, &u, &v, &t));
+    vrmenu::Ray far = ray;
+    far.origin[2] = 3.0f;  // 3.8 m away
+    Check("ray: too far misses", !vrmenu::HitPanel(p, far, &u, &v, &t));
+    vrmenu::Ray behind = ray;
+    behind.origin[2] = -1.0f;  // past the panel, pointing on
+    Check("ray: the panel behind the fingertip misses", !vrmenu::HitPanel(p, behind, &u, &v, &t));
+    Check("ray: no pose, no hit", !vrmenu::HitPanel(p, vrmenu::Ray(), &u, &v, &t));
+
+    // A slanted ray from the hand at the chest, to a known spot.
+    const vrmenu::Ray slant = RayTo(p, 0.9f, 0.1f, kRightTip);
+    Check("ray: slanted, from the chest", vrmenu::HitPanel(p, slant, &u, &v, &t) &&
+                                              std::fabs(u - 0.9f) < 1e-3f && std::fabs(v - 0.1f) < 1e-3f);
+    // A panel opened looking another way.
+    const float yaw[4] = {0.0f, std::sin(0.6f), 0.0f, std::cos(0.6f)};
+    const prompt::Panel turned = vrmenu::Menu::Place(head, yaw);
+    const vrmenu::Ray atTurned = RayTo(turned, 0.2f, 0.7f, kLeftTip);
+    Check("ray: a turned panel", vrmenu::HitPanel(turned, atTurned, &u, &v, &t) &&
+                                     std::fabs(u - 0.2f) < 1e-3f && std::fabs(v - 0.7f) < 1e-3f);
+
+    // From a pose: -Z is the pointing way; the origin moved to the fingertip.
+    const float at[3] = {0.1f, 1.2f, -0.2f};
+    const vrmenu::Ray straight = vrmenu::RayFromPose(at, q, vrmenu::kAimTip);
+    Check("pose: points down -Z", straight.valid && std::fabs(straight.dir[2] + 1.0f) < 1e-5f);
+    Check("pose: from the fingertip", std::fabs(straight.origin[2] - (-0.2f - vrmenu::kAimTip)) < 1e-5f &&
+                                          std::fabs(straight.origin[0] - 0.1f) < 1e-5f);
+    const float left90[4] = {0.0f, std::sqrt(0.5f), 0.0f, std::sqrt(0.5f)};  // turned left
+    const vrmenu::Ray turnedRay = vrmenu::RayFromPose(at, left90, vrmenu::kGripTip);
+    Check("pose: turned left points down -X", std::fabs(turnedRay.dir[0] + 1.0f) < 1e-4f &&
+                                                  std::fabs(turnedRay.origin[0] - (0.1f - vrmenu::kGripTip)) < 1e-4f);
+    const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    Check("pose: a bad turn is no ray", !vrmenu::RayFromPose(at, zero, vrmenu::kAimTip).valid);
+
+    // The ray's strip: top at the dot, bottom at the fingertip, thin, across the eye's view.
+    prompt::Panel strip;
+    const vrmenu::Ray down = RayTo(p, 0.5f, 0.5f, kRightTip);
+    vrmenu::HitPanel(p, down, &u, &v, &t);
+    Check("strip: made", vrmenu::RayStrip(down, t, head, &strip));
+    float top[3], bottom[3], width = 0.0f, facing = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        top[i] = strip.centre[i] + strip.up[i];
+        bottom[i] = strip.centre[i] - strip.up[i];
+        width += 4.0f * strip.right[i] * strip.right[i];
+        facing += strip.right[i] * (head[i] - strip.centre[i]);
+    }
+    Check("strip: its top at the dot", std::fabs(top[2] - p.centre[2]) < 1e-4f && std::fabs(top[0]) < 1e-4f);
+    Check("strip: its bottom at the fingertip", std::fabs(bottom[0] - kRightTip[0]) < 1e-4f &&
+                                                    std::fabs(bottom[2] - kRightTip[2]) < 1e-4f);
+    Check("strip: 4 mm wide", std::fabs(std::sqrt(width) - vrmenu::kRayWidth) < 1e-5f);
+    Check("strip: across the eye's view", std::fabs(facing) < 1e-5f);
+    Check("strip: none without a ray", !vrmenu::RayStrip(vrmenu::Ray(), 0.5f, head, &strip));
+}
+
+void TestTargets() {
+    using vrmenu::Target;
+    const vrmenu::Layout layout = ImageLayout();
+    int tab = -2;
+    for (int i = 0; i < vrmenu::kTabs; ++i) {
+        const vrmenu::TabBox& b = layout.tabs[i];
+        Check("targets: a tab's middle is that tab",
+              vrmenu::TargetAt(layout, MidU(b), MidV(b), &tab) == Target::Tab && tab == i);
+        Check("targets: just inside its corner too",
+              vrmenu::TargetAt(layout, b.u0 + 0.003f, b.v1 - 0.003f, &tab) == Target::Tab && tab == i);
+    }
+    Check("targets: Settings (coming) is a tab",
+          vrmenu::TargetAt(layout, MidU(layout.tabs[vrmenu::kSettingsTab]),
+                           MidV(layout.tabs[vrmenu::kSettingsTab]), &tab) == Target::Tab &&
+              tab == vrmenu::kSettingsTab);
+    Check("targets: the Close button",
+          vrmenu::TargetAt(layout, MidU(layout.close), MidV(layout.close), &tab) == Target::Close && tab == -1);
+    Check("targets: Close at the top right, above the tabs",
+          layout.close.u1 <= 1.0f && layout.close.u0 > 0.75f && layout.close.v1 < layout.tabs[0].v0);
+    Check("targets: the gap between two tabs is nothing",
+          vrmenu::TargetAt(layout, 0.5f * (layout.tabs[0].u1 + layout.tabs[1].u0), MidV(layout.tabs[0]), &tab) ==
+              Target::None);
+    Check("targets: the page's text is nothing", vrmenu::TargetAt(layout, 0.5f, 0.6f, &tab) == Target::None);
+    Check("targets: the title is nothing", vrmenu::TargetAt(layout, 0.2f, 0.05f, &tab) == Target::None);
+    Check("targets: an empty layout has none",
+          vrmenu::TargetAt(vrmenu::Layout(), 0.5f, 0.5f, &tab) == Target::None);
+
+    // Through the panel: a ray to the Close button's middle.
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    const float q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const prompt::Panel p = vrmenu::Menu::Place(head, q);
+    const vrmenu::Aim aim = vrmenu::AimAt(p, layout, RayTo(p, MidU(layout.close), MidV(layout.close), kRightTip));
+    Check("aim: on the panel, at Close", aim.onPanel && aim.target == Target::Close);
+    const vrmenu::Aim tab3 = vrmenu::AimAt(p, layout, RayTo(p, MidU(layout.tabs[3]), MidV(layout.tabs[3]), kLeftTip));
+    Check("aim: the left hand at the fourth tab", tab3.onPanel && tab3.target == Target::Tab && tab3.tab == 3);
+    const vrmenu::Aim off = vrmenu::AimAt(p, layout, vrmenu::Ray());
+    Check("aim: no ray, no dot", !off.onPanel && off.target == Target::None);
+
+    // The image has a Close button where the box is.
+    std::vector<uint8_t> image(static_cast<size_t>(vrmenuimage::kWidth) * vrmenuimage::kHeight);
+    vrmenuimage::Decode(image.data());
+    const size_t page = static_cast<size_t>(vrmenuimage::kWidth) * vrmenuimage::kPageHeight;
+    for (int pg = 0; pg < vrmenuimage::kPages; ++pg) {
+        int ink = 0;
+        for (int y = vrmenuimage::kCloseTop + 4; y < vrmenuimage::kCloseBottom - 4; ++y) {
+            for (int x = vrmenuimage::kCloseLeft + 4; x < vrmenuimage::kCloseRight - 4; ++x) {
+                ink += image[pg * page + static_cast<size_t>(y) * vrmenuimage::kWidth + x] > 128;
+            }
+        }
+        Check("image: the Close button on each page", ink > 300);
+    }
+}
+
+// The menu open on tab 0 with the image's layout, the hands let go after the clap.
+void OpenMenu(vrmenu::Menu* menu) {
+    menu->SetLayout(ImageLayout());
+    Run(menu, Idle(), 0.1f);
+    bool opened = false;
+    Run(menu, Clapping(), 0.4f, &opened);
+    Check("point: opened", opened && menu->open());
+    Run(menu, Idle(), 0.1f);
+}
+
+// One hand pointing at a tab, Close, or (Target::None) the page's text, its trigger at `trigger`.
+vrmenu::Input Pointing(const vrmenu::Menu& menu, int hand, vrmenu::Target target, int tab, float trigger) {
+    vrmenu::Input in = Idle();
+    const vrmenu::Layout& layout = menu.layout();
+    const vrmenu::TabBox& box = target == vrmenu::Target::Close ? layout.close : layout.tabs[tab];
+    const float u = target == vrmenu::Target::None ? 0.5f : MidU(box);
+    const float v = target == vrmenu::Target::None ? 0.6f : MidV(box);
+    in.ray[hand] = RayTo(menu.panel(), u, v, hand == 0 ? kLeftTip : kRightTip);
+    in.hands.trigger[hand] = trigger;
+    return in;
+}
+
+void TestPointing() {
+    using vrmenu::Target;
+    // The clap's own trigger pull never clicks: the triggers still held from it, pointed at a tab.
+    {
+        vrmenu::Menu menu;
+        menu.SetLayout(ImageLayout());
+        Run(&menu, Idle(), 0.1f);
+        Run(&menu, Clapping(), 0.4f);
+        const int before = menu.tab();
+        vrmenu::Input held = Pointing(menu, 1, Target::Tab, 3, 1.0f);
+        held.hands.trigger[0] = 1.0f;
+        held.hands.grip[0] = held.hands.grip[1] = 1.0f;
+        vrmenu::Output out = Run(&menu, held, 0.3f);
+        Check("click: the opening clap's trigger does not click", menu.tab() == before && out.clickHand < 0);
+        Check("click: but the ray is on the tab already",
+              menu.aim(1).onPanel && menu.aim(1).target == Target::Tab && menu.aim(1).tab == 3);
+        // Let the trigger go, pull it again: a click.
+        Run(&menu, Pointing(menu, 1, Target::Tab, 3, 0.1f), 0.05f);
+        out = Run(&menu, Pointing(menu, 1, Target::Tab, 3, 0.9f), kFrame);
+        Check("click: let go, then pulled: the tab",
+              menu.tab() == 3 && out.event == vrmenu::Event::Tab && out.clickHand == 1);
+        // Held on, moved to another tab: no more clicks.
+        out = Run(&menu, Pointing(menu, 1, Target::Tab, 4, 0.9f), 0.3f);
+        Check("click: a trigger held on clicks once", menu.tab() == 3 && out.clickHand < 0);
+        Check("click: the menu stays open", menu.open());
+    }
+    // Either hand: the left one too.
+    {
+        vrmenu::Menu menu;
+        OpenMenu(&menu);
+        Run(&menu, Pointing(menu, 0, Target::Tab, 2, 0.0f), 0.05f);
+        const vrmenu::Output out = Run(&menu, Pointing(menu, 0, Target::Tab, 2, 1.0f), kFrame);
+        Check("hands: the left hand clicks a tab", menu.tab() == 2 && out.clickHand == 0);
+        Run(&menu, Pointing(menu, 1, Target::Tab, 5, 0.0f), 0.05f);
+        const vrmenu::Output right = Run(&menu, Pointing(menu, 1, Target::Tab, 5, 1.0f), kFrame);
+        Check("hands: the right hand clicks Settings (coming)",
+              menu.tab() == vrmenu::kSettingsTab && right.clickHand == 1);
+        // Both rays at once: each its own dot.
+        vrmenu::Input both = Pointing(menu, 0, Target::Tab, 1, 0.0f);
+        both.ray[1] = Pointing(menu, 1, Target::Close, 0, 0.0f).ray[1];
+        Run(&menu, both, 0.05f);
+        Check("hands: two dots", menu.aim(0).onPanel && menu.aim(1).onPanel &&
+                                     menu.aim(0).target == Target::Tab && menu.aim(1).target == Target::Close);
+        // The left trigger pulled with the right ray on Close: only the left hand's target.
+        vrmenu::Input leftPull = both;
+        leftPull.hands.trigger[0] = 1.0f;
+        const vrmenu::Output l = Run(&menu, leftPull, kFrame);
+        Check("hands: a trigger clicks its own hand's target", menu.open() && menu.tab() == 1 && l.clickHand == 0);
+    }
+    // A pull on the page's text, or off the panel: nothing.
+    {
+        vrmenu::Menu menu;
+        OpenMenu(&menu);
+        Run(&menu, Pointing(menu, 1, Target::None, 0, 0.0f), 0.05f);
+        vrmenu::Output out = Run(&menu, Pointing(menu, 1, Target::None, 0, 1.0f), 0.1f);
+        Check("click: on the text, nothing", menu.open() && menu.tab() == 0 && out.clickHand < 0);
+        Check("click: but a dot there", menu.aim(1).onPanel && menu.aim(1).target == Target::None);
+        Run(&menu, Idle(), 0.05f);
+        vrmenu::Input away = Idle();
+        away.ray[1].valid = true;
+        away.ray[1].origin[1] = 1.2f;
+        away.ray[1].dir[2] = 1.0f;  // behind the player
+        Run(&menu, away, 0.05f);
+        away.hands.trigger[1] = 1.0f;
+        out = Run(&menu, away, 0.1f);
+        Check("click: off the panel, nothing", menu.open() && out.clickHand < 0 && !menu.aim(1).onPanel);
+    }
+    // The hover tick: once when a ray comes onto a tab or button, not while it stays, not off.
+    {
+        vrmenu::Menu menu;
+        OpenMenu(&menu);
+        vrmenu::Output out = Run(&menu, Pointing(menu, 1, Target::None, 0, 0.0f), kFrame);
+        Check("hover: onto the text, no tick", !out.hoverTick[1]);
+        out = Run(&menu, Pointing(menu, 1, Target::Tab, 1, 0.0f), kFrame);
+        Check("hover: onto a tab, a tick", out.hoverTick[1] && !out.hoverTick[0]);
+        out = Run(&menu, Pointing(menu, 1, Target::Tab, 1, 0.0f), kFrame);
+        Check("hover: staying, no tick", !out.hoverTick[1]);
+        out = Run(&menu, Pointing(menu, 1, Target::Tab, 2, 0.0f), kFrame);
+        Check("hover: the next tab, a tick", out.hoverTick[1]);
+        out = Run(&menu, Pointing(menu, 1, Target::Close, 0, 0.0f), kFrame);
+        Check("hover: onto Close, a tick", out.hoverTick[1]);
+        out = Run(&menu, Pointing(menu, 0, Target::Close, 0, 0.0f), kFrame);
+        Check("hover: the left hand, its own tick", out.hoverTick[0]);
+    }
+    // Close: closes it; the trigger that did is kept from the game until let go.
+    {
+        vrmenu::Menu menu;
+        OpenMenu(&menu);
+        Run(&menu, Pointing(menu, 1, Target::Close, 0, 0.0f), 0.05f);
+        bool closed = false;
+        vrmenu::Output out = Run(&menu, Pointing(menu, 1, Target::Close, 0, 1.0f), kFrame, nullptr, &closed);
+        Check("close: the Close button closes it", closed && !menu.open());
+        Check("close: by the pointer, with that hand",
+              out.closedBy == vrmenu::CloseBy::Pointer && out.clickHand == 1);
+        out = Run(&menu, Pointing(menu, 1, Target::Close, 0, 1.0f), 0.2f);
+        Check("close: the trigger still held is not the game's", out.blockHands && !out.blockPad);
+        Check("close: no dots once closed", !menu.aim(1).onPanel);
+        out = Run(&menu, Idle(), kFrame);
+        Check("close: let go, the game has it again", !out.blockHands);
+        // Opened again with the right ray on Close: the clap's trigger does not close it.
+        Run(&menu, Clapping(), 0.4f);
+        vrmenu::Input held = Clapping();
+        held.ray[1] = Pointing(menu, 1, Target::Close, 0, 1.0f).ray[1];
+        Run(&menu, held, 0.2f);
+        Check("close: reopened, the clap's trigger on Close does not close it", menu.open());
+        // The left hand closes it too.
+        Run(&menu, Pointing(menu, 0, Target::Close, 0, 0.0f), 0.05f);
+        closed = false;
+        out = Run(&menu, Pointing(menu, 0, Target::Close, 0, 1.0f), kFrame, nullptr, &closed);
+        Check("close: the left hand on Close", closed && out.clickHand == 0);
+        Run(&menu, Idle(), 0.3f);
+    }
+    // The stick and B still work with a ray on the panel.
+    {
+        vrmenu::Menu menu;
+        OpenMenu(&menu);
+        vrmenu::Input in = Pointing(menu, 1, Target::Tab, 4, 0.0f);
+        Run(&menu, in, 0.05f);
+        in.stickX = 0.9f;
+        Run(&menu, in, 0.05f);
+        Check("stick: still moves a tab while pointing", menu.tab() == 1);
+        in.stickX = 0.0f;
+        in.b = true;
+        bool closed = false;
+        const vrmenu::Output out = Run(&menu, in, kFrame, nullptr, &closed);
+        Check("B: still closes it while pointing", closed && out.closedBy == vrmenu::CloseBy::B);
+    }
+    // Without a layout (the panel not made), nothing can be clicked; the rays still dot it.
+    {
+        vrmenu::Menu menu;
+        Run(&menu, Idle(), 0.1f);
+        Run(&menu, Clapping(), 0.4f);
+        Run(&menu, Idle(), 0.1f);
+        vrmenu::Input in = Idle();
+        in.ray[1] = RayTo(menu.panel(), 0.9f, 0.05f, kRightTip);
+        Run(&menu, in, 0.05f);
+        in.hands.trigger[1] = 1.0f;
+        const vrmenu::Output out = Run(&menu, in, 0.05f);
+        Check("layout: none, no click", menu.open() && out.clickHand < 0 && menu.aim(1).onPanel);
+    }
+    // The click edge itself.
+    vrmenu::Click click;
+    Check("edge: not armed at first", !click.Update(1.0f));
+    Check("edge: half let go is still held", !click.Update(0.4f) && !click.armed());
+    Check("edge: let go arms it", !click.Update(0.1f) && click.armed());
+    Check("edge: a light touch is no click", !click.Update(0.4f));
+    Check("edge: a pull clicks", click.Update(0.6f));
+    Check("edge: once", !click.Update(1.0f));
+    click.Update(0.0f);
+    click.Disarm();
+    Check("edge: disarmed, no click", !click.Update(1.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -541,6 +887,9 @@ int main() {
     TestMenu();
     TestPanel();
     TestPages();
+    TestRay();
+    TestTargets();
+    TestPointing();
     std::printf("vr_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

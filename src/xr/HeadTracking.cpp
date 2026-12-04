@@ -124,10 +124,13 @@ XrAction g_triggerAction = XR_NULL_HANDLE;
 XrAction g_gripAction = XR_NULL_HANDLE;
 XrAction g_stickAction = XR_NULL_HANDLE;
 XrAction g_poseAction = XR_NULL_HANDLE;
+// The controllers' aim poses: the VR menu's pointers (game/VrMenu.h), read only while it is open.
+XrAction g_aimAction = XR_NULL_HANDLE;
 XrAction g_hapticAction = XR_NULL_HANDLE;
 XrPath g_handPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
 bool g_actionsReady = false;
 XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+XrSpace g_aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<float> g_handPosition[2][3] = {};
 // The controllers as tracked, before the reach scale (reach.txt, AutoCalibrate.h).
 std::atomic<float> g_handRaw[2][3] = {};
@@ -585,6 +588,7 @@ bool CreateActions() {
         !createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip", &g_gripAction) ||
         !createAction(XR_ACTION_TYPE_VECTOR2F_INPUT, "stick", "Stick", &g_stickAction) ||
         !createAction(XR_ACTION_TYPE_POSE_INPUT, "handpose", "Hand Pose", &g_poseAction) ||
+        !createAction(XR_ACTION_TYPE_POSE_INPUT, "aimpose", "Aim Pose", &g_aimAction) ||
         !createAction(XR_ACTION_TYPE_VIBRATION_OUTPUT, "haptic", "Haptic", &g_hapticAction)) {
         return false;
     }
@@ -610,6 +614,8 @@ bool CreateActions() {
         {g_stickAction, Path("/user/hand/right/input/thumbstick")},
         {g_poseAction, Path("/user/hand/left/input/grip/pose")},
         {g_poseAction, Path("/user/hand/right/input/grip/pose")},
+        {g_aimAction, Path("/user/hand/left/input/aim/pose")},
+        {g_aimAction, Path("/user/hand/right/input/aim/pose")},
         {g_hapticAction, Path("/user/hand/left/output/haptic")},
         {g_hapticAction, Path("/user/hand/right/output/haptic")},
     };
@@ -640,6 +646,10 @@ bool CreateActions() {
         info.poseInActionSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
         if (XR_FAILED(xrCreateActionSpace(g_session, &info, &g_handSpace[hand]))) {
             Log("xr: hand space %d creation failed", hand);
+        }
+        info.action = g_aimAction;
+        if (XR_FAILED(xrCreateActionSpace(g_session, &info, &g_aimSpace[hand]))) {
+            Log("xr: aim space %d creation failed (the VR menu points from the grip)", hand);
         }
     }
     return true;
@@ -2067,6 +2077,7 @@ void ReadControllerOverlay() {
 // the mod, Jin just stands. no_vr_menu.txt turns it off (the launcher's "Motion controls guide
 // in game"). XR thread only: PollActions updates it, the eyes' drawing reads it.
 vrmenu::Menu g_vrMenu;
+vrmenu::Ray g_vrMenuRay[2];  // the pointers this frame (none while it is closed)
 bool g_vrMenuWanted = false;  // opened once: its pipeline is made (MakePipelines)
 bool g_vrMenuTried = false;
 
@@ -2196,9 +2207,41 @@ vrmenu::Busy VrMenuBusy() {
     return busy;
 }
 
+// A hand's pointer for the VR menu: the aim pose (its -Z along the index, its origin moved to
+// the fingertip), or the grip pose when the aim pose is not tracked. OpenXR space, not
+// reach-scaled: the panel is placed from the raw head.
+vrmenu::Ray PointerRay(int hand, XrTime time) {
+    const XrSpace spaces[2] = {g_aimSpace[hand], g_handSpace[hand]};
+    const float tips[2] = {vrmenu::kAimTip, vrmenu::kGripTip};
+    for (int k = 0; k < 2; ++k) {
+        if (spaces[k] == XR_NULL_HANDLE || time == 0) {
+            continue;
+        }
+        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+        const XrResult result = xrLocateSpace(spaces[k], g_space, time, &location);
+        if (XR_FAILED(result) ||
+            !(location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
+            !(location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+            continue;
+        }
+        const float at[3] = {location.pose.position.x, location.pose.position.y,
+                             location.pose.position.z};
+        const float turn[4] = {location.pose.orientation.x, location.pose.orientation.y,
+                               location.pose.orientation.z, location.pose.orientation.w};
+        return vrmenu::RayFromPose(at, turn, tips[k]);
+    }
+    return vrmenu::Ray();
+}
+
 // Once an input frame, with the player's own grips, triggers, B and right stick. Says what
 // the game may not have (vrmenu::Output); the caller takes it off the pad.
-vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b, float stickX) {
+vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b, float stickX,
+                            XrTime displayTime) {
+    static bool layout = false;
+    if (!layout) {
+        g_vrMenu.SetLayout(vrmenupanel::MakeLayout());
+        layout = true;
+    }
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -2215,6 +2258,12 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
     in.inPlay = ShowingGameplay();
     in.b = b;
     in.stickX = stickX;
+    if (g_vrMenu.open()) {  // the pointers: only while it is open
+        in.ray[0] = PointerRay(0, displayTime);
+        in.ray[1] = PointerRay(1, displayTime);
+    }
+    g_vrMenuRay[0] = in.ray[0];
+    g_vrMenuRay[1] = in.ray[1];
     vrmenu::Hands& hands = in.hands;
     for (int side = 0; side < 2; ++side) {
         hands.grip[side] = grip[side];
@@ -2259,20 +2308,47 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
                 vrmenupanel::Ready() ? "" : "; its panel is being made");
             break;
         case vrmenu::Event::Closed:
-            PulseHand(0, 0.35f, 30000000);
-            PulseHand(1, 0.35f, 30000000);
+            if (out.clickHand < 0) {  // a click buzzes its own hand, below
+                PulseHand(0, 0.35f, 30000000);
+                PulseHand(1, 0.35f, 30000000);
+            }
             Log("vr menu: closed (%s)",
-                out.closedBy == vrmenu::CloseBy::Clap  ? "prayer clap"
-                : out.closedBy == vrmenu::CloseBy::B   ? "B"
-                : out.closedBy == vrmenu::CloseBy::Off ? "no_vr_menu.txt"
-                                                       : "the game left play");
+                out.closedBy == vrmenu::CloseBy::Clap      ? "prayer clap"
+                : out.closedBy == vrmenu::CloseBy::B       ? "B"
+                : out.closedBy == vrmenu::CloseBy::Off     ? "no_vr_menu.txt"
+                : out.closedBy == vrmenu::CloseBy::Pointer ? (out.clickHand == 0
+                                                                  ? "Close, pointed at with the left hand"
+                                                                  : "Close, pointed at with the right hand")
+                                                           : "the game left play");
             break;
         case vrmenu::Event::Tab:
-            PulseHand(1, 0.25f, 15000000);
-            Log("vr menu: tab %d", g_vrMenu.tab());
+            if (out.clickHand < 0) {
+                PulseHand(1, 0.25f, 15000000);
+            }
+            Log("vr menu: tab %d%s", g_vrMenu.tab(),
+                out.clickHand == 0   ? " (pointed, left hand)"
+                : out.clickHand == 1 ? " (pointed, right hand)"
+                                     : "");
             break;
         default:
             break;
+    }
+    // Pointing: a firm tick on a click, a light one when a ray comes onto a tab or button.
+    for (int hand = 0; hand < 2; ++hand) {
+        if (out.clickHand == hand) {
+            PulseHand(hand, 0.6f, 30000000);
+        } else if (out.hoverTick[hand]) {
+            PulseHand(hand, 0.15f, 10000000);
+        }
+    }
+    static bool pointed[2] = {false, false};
+    for (int hand = 0; hand < 2; ++hand) {  // once per opening, for the headset test
+        const bool on = g_vrMenu.open() && g_vrMenu.aim(hand).onPanel;
+        if (on && !pointed[hand]) {
+            Log("vr menu: the %s hand points at the panel (%.2f m)", hand == 0 ? "left" : "right",
+                g_vrMenu.aim(hand).distance);
+        }
+        pointed[hand] = on || (pointed[hand] && g_vrMenu.open());
     }
     return out;
 }
@@ -2308,8 +2384,38 @@ void DrawVrMenu(const XrView& view) {
     eye.tanDown = std::tan(view.fov.angleDown);
     eye.tanUp = std::tan(view.fov.angleUp);
     float corners[4][4];
-    prompt::Corners(g_vrMenu.panel(), eye, corners);
-    vrmenupanel::Draw(g_list, corners, alpha, g_vrMenu.tab());
+    const prompt::Panel& panel = g_vrMenu.panel();
+    prompt::Corners(panel, eye, corners);
+    vrmenupanel::Pointers pointers;
+    for (int hand = 0; hand < 2; ++hand) {
+        const vrmenu::Aim& aim = g_vrMenu.aim(hand);
+        pointers.dot[hand] = aim.onPanel;
+        pointers.u[hand] = aim.u;
+        pointers.v[hand] = aim.v;
+        pointers.lit[hand] = aim.target != vrmenu::Target::None;
+        const vrmenu::Layout& layout = g_vrMenu.layout();
+        pointers.box[hand] = aim.target == vrmenu::Target::Close ? layout.close
+                             : aim.target == vrmenu::Target::Tab && aim.tab >= 0 &&
+                                     aim.tab < vrmenu::kTabs
+                                 ? layout.tabs[aim.tab]
+                                 : vrmenu::TabBox();
+    }
+    vrmenupanel::Draw(g_list, corners, alpha, g_vrMenu.tab(), pointers);
+    // The rays, from each fingertip to its dot: a thin strip turned to face this eye.
+    for (int hand = 0; hand < 2; ++hand) {
+        const vrmenu::Aim& aim = g_vrMenu.aim(hand);
+        const vrmenu::Ray& ray = g_vrMenuRay[hand];
+        if (!aim.onPanel || !ray.valid) {
+            continue;
+        }
+        prompt::Panel strip;
+        if (!vrmenu::RayStrip(ray, aim.distance, eye.position, &strip)) {
+            continue;
+        }
+        float rayCorners[4][4];
+        prompt::Corners(strip, eye, rayCorners);
+        vrmenupanel::DrawRay(g_list, rayCorners, alpha);
+    }
 }
 
 void PollActions(XrTime time) {
@@ -2358,7 +2464,8 @@ void PollActions(XrTime time) {
         const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
                                FloatState(g_gripAction, g_handPaths[1])};
         const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
-        menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x);
+        menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
+                            time);
         if (menu.blockHands || menu.blockPad) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
