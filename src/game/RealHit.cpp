@@ -2354,7 +2354,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In Mushin's focus after its strike, the game's moves would time out in the slowed time
     // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead.
     const bool inFocus = (mushin::Active() || standoff::DashChainOn()) && !suffering;
-    bool chosen = !inFocus && g_finishers.load(std::memory_order_relaxed) &&
+    // An enemy who is not fighting Jin (unaware): the game turns X on him into its assassination,
+    // which is the tanto's alone (the owner, bout 156: a heavy katana hit assassinated). The
+    // player's own hit instead.
+    const bool unaware = !TantoInHand() && !debugtools::InFight(target);
+    if (unaware && g_finishers.load(std::memory_order_relaxed)) {
+        Log("finisher: %llX is not in a fight (unaware): no game move, so no assassination "
+            "with the katana; the player's own hit", static_cast<unsigned long long>(target));
+    }
+    bool chosen = !inFocus && !unaware && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(TantoInHand()) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
