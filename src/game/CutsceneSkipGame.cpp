@@ -17,6 +17,7 @@
 #include "common/Log.h"
 #include "game/CutsceneSkip.h"
 #include "platform/PatternScan.h"
+#include "xr/ViGEmGamepad.h"
 
 namespace tsv::cutsceneskip {
 namespace {
@@ -84,6 +85,34 @@ std::atomic<uint64_t> g_seenMenu{0};
 std::atomic<float> g_wantScale{1.0f};     // the slot as the XR thread wants it
 std::atomic<bool> g_skipping{false};
 std::atomic<uint64_t> g_lastGameApply{0};  // the game thread's last look at the slot
+
+// --- The game's own skip of a registered candidate (skip_candidate.txt, a dev switch) --------
+//
+// docs/CUTSCENE-SKIP.md, "The game's own skip": a scene's script sends
+// OnRegisterSkippableCutsceneCandidate by name (no native code reads that string, nor the
+// field DISABLE_CAN_SKIP_CUTSCENE's descriptor at +0x18B7848: both are the scripts' own), and
+// the offer is made in a menu. No native call that performs the skip was found, so the only
+// safe trigger is the player's own: the pause menu. With the switch, a completed hold of A
+// presses START once instead of the fast-forward, and the player picks the game's
+// "skip cutscene" there if the scene offers it (a true jump: fade, warp, go on). A scene that
+// offers none (the intro) leaves the player in the pause menu: close it and hold A again
+// without the switch. The fast-forward is untouched without the file.
+std::atomic<bool> g_candidateMenu{false};
+uint64_t g_lastCandidatePress = 0;
+
+bool TrySkipCandidate(uint64_t now) {
+    if (!g_candidateMenu.load(std::memory_order_relaxed)) return false;
+    if (now - g_lastCandidatePress < 3000) {
+        Log("skip_candidate: START was pressed %.1f s ago: not again (fast-forward instead)",
+            (now - g_lastCandidatePress) / 1000.0);
+        return false;
+    }
+    g_lastCandidatePress = now;
+    input::PressStart();
+    Log("skip_candidate: A held: START pressed for the game's own skip (pause menu); the "
+        "fast-forward is not started");
+    return true;
+}
 
 // The slot in use and what was last put in it (the game thread's, or the fallback's).
 std::mutex g_slotMutex;
@@ -322,7 +351,8 @@ bool OnInput(bool a, bool* tapA) {
             settings.holdSeconds, settings.speed);
     }
 
-    const RunOutput run = g_run.Update(hold.fire, seen, now, settings);
+    const bool viaMenu = hold.fire && TrySkipCandidate(now);
+    const RunOutput run = g_run.Update(hold.fire && !viaMenu, seen, now, settings);
     if (run.resumed) {
         Log("skip: the next scene began within %.1f s: skipping it too", settings.chainSeconds);
     }
@@ -384,6 +414,13 @@ bool Ring(float* fill, float* alpha, bool* skipping) {
 
 void ReadSettings(const std::wstring& dir) {
     static std::string lastText = "?";
+    const bool candidate =
+        GetFileAttributesW((dir + L"skip_candidate.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (candidate != g_candidateMenu.exchange(candidate, std::memory_order_relaxed)) {
+        Log("skip_candidate: %s", candidate ? "ON (skip_candidate.txt): a completed hold of A "
+                                              "opens the pause menu for the game's own skip"
+                                            : "off: a completed hold of A fast-forwards");
+    }
     std::ifstream file(dir + L"cutscene_skip.txt");
     const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                 std::istreambuf_iterator<char>())
