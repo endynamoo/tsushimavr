@@ -341,11 +341,11 @@ void BuzzHands() {
     if (hit > 0.0f) {
         PulseHand(1, std::min(1.0f, hit), 60000000);
     }
-    const float cue = g_cuePulse.exchange(0.0f, std::memory_order_relaxed);
-    if (cue > 0.0f) {
+    const float standoffCue = g_cuePulse.exchange(0.0f, std::memory_order_relaxed);
+    if (standoffCue > 0.0f) {
         const uint64_t ns = static_cast<uint64_t>(g_cueMs.load(std::memory_order_relaxed)) * 1000000u;
-        PulseHand(0, std::min(1.0f, cue), ns);
-        PulseHand(1, std::min(1.0f, cue), ns);
+        PulseHand(0, std::min(1.0f, standoffCue), ns);
+        PulseHand(1, std::min(1.0f, standoffCue), ns);
     }
     const float tick = g_tickPulse.exchange(0.0f, std::memory_order_relaxed);
     if (tick > 0.0f && !(hit > 0.0f)) {
