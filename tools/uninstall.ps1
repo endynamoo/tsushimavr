@@ -156,7 +156,8 @@ foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.txt', 'installe
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
 }
 if (Test-Path -LiteralPath $docs) {
-    foreach ($folder in @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'backup-*') + @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'update')) {
+    # 'clips': the Controls page's clips (docs/CONTROL-CLIPS.md).
+    foreach ($folder in @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'backup-*') + @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'update') + @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'clips')) {
         Remove-Item -LiteralPath $folder.FullName -Recurse -Force; $removed++
     }
 }

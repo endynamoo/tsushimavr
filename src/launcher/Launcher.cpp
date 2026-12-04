@@ -14,6 +14,7 @@
 #include <shobjidl.h>
 #include <tlhelp32.h>
 #include <uxtheme.h>
+#include <objidl.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -27,9 +28,17 @@
 #include <utility>
 #include <vector>
 
+// GDI+ for the Controls page's clips. Its headers use min and max, which NOMINMAX takes away.
+namespace Gdiplus {
+using std::max;
+using std::min;
+}  // namespace Gdiplus
+#include <gdiplus.h>
+
 #include "core/ModSwitches.h"
 #include "core/LaunchProgress.h"
 #include "launcher/Installer.h"
+#include "launcher/ControlClips.h"
 #include "launcher/ControlsTable.h"
 #include "launcher/InstallerWin.h"
 #include "launcher/LauncherCore.h"
@@ -37,6 +46,7 @@
 #include "launcher/Preflight.h"
 #include "launcher/SystemInfo.h"
 
+#pragma comment(lib, "gdiplus.lib")
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 int WriteTested(const std::wstring& folder);  // below the window code
@@ -44,6 +54,7 @@ int WriteTested(const std::wstring& folder);  // below the window code
 namespace {
 
 using namespace tsv::launcher;
+namespace clips = tsv::clips;
 namespace controls = tsv::controls;
 namespace modswitch = tsv::modswitch;
 namespace progress = tsv::progress;
@@ -1575,120 +1586,294 @@ void ShowComfort() {
 
 // --- Controls page ---------------------------------------------------------------------------
 //
-// Every control (ControlsTable.h, docs/CONTROLS.md), one short line each, under five tabs by
-// where the player is (controls::Context). The rows are painted, not controls: the name in
-// bold, how in the dim color, and a mark for what the guide cannot promise yet (a filled amber
-// dot: untested; an amber ring: changing) and "Off" for what is off until turned on. The marks
-// used on the tab are named once at the bottom. It opens by itself once, before the first Play
+// Every control (ControlsTable.h, docs/CONTROLS.md) under five tabs by where the player is
+// (controls::Context), as a grid of cards like the README's clips: a short looping clip of the
+// action on top, the name in bold and the gesture in the dim color under it (the owner,
+// 2026-12-04). A control without its clip (none named, or not recorded yet) shows a drawing of
+// the controller with the part it uses lit, or of the body for a motion. Marks: a filled amber
+// dot, untested; an amber ring, changing; "Off", off until turned on; named once at the
+// bottom. The cards are painted, not controls, and scroll in the panel.
+//
+// The clips (ControlClips.h) are GIFs played with GDI+: decoded only when their card is first
+// painted, advanced by one timer for the visible cards of the shown tab, and freed when the tab
+// changes or the page is left. It opens by itself once, before the first Play
 // (State::controlsSeen).
 HWND g_controlsPanel = nullptr;
 std::vector<HWND> g_contextTabs;
 
-constexpr int kControlsRow = 26, kControlsHeading = 32, kControlsGap = 32, kControlsLegend = 28;
+constexpr int kControlsHeading = 34, kControlsLegend = 28, kControlsCardMin = 200, kControlsCardGap = 16,
+              kControlsCardText = 58;
+constexpr UINT_PTR kClipTimer = 2;  // on the panel: the clips' frames
+constexpr UINT kClipTick = 20;      // ms; GIF delays are in 10 ms steps, the clips' 66 ms
+// GDI+'s FrameDimensionTime: a GIF's frames in time.
+constexpr GUID kFrameTime = {0x6aedbd6d, 0x3fb5, 0x418a, {0x83, 0xa6, 0x7f, 0x45, 0x22, 0x9d, 0xc8, 0x72}};
 
-void PaintControls(HWND window, HDC dc) {
+struct Clip {
+    std::unique_ptr<Gdiplus::Image> image;
+    std::vector<int> delays;  // ms, one per frame
+    clips::Playback play;
+};
+std::map<const controls::Control*, Clip> g_clips;  // the shown tab's, by card; tried once each
+std::vector<std::wstring> g_clipFolders;
+int g_controlsScroll = 0;   // pixels
+int g_controlsHeight = 0;   // the cards' content, pixels
+
+// The tab's items in order (a heading before each group when there is more than one) and their
+// places in the content, which scrolls by g_controlsScroll.
+struct ControlsLayout {
+    std::vector<const controls::Control*> items;  // nullptr: a heading
+    std::vector<controls::Group> groups;
+    std::vector<clips::Place> places;
+    clips::Grid grid;
+    int height = 0;
+    bool untested = false, changing = false, off = false;
+};
+
+ControlsLayout LayOutControls(int width) {
     using namespace controls;
-    RECT client;
-    GetClientRect(window, &client);
-    Fill(dc, client, color::kInk);
+    ControlsLayout l;
     const Context context = static_cast<Context>(g_context);
-
-    // The rows of this tab, with a heading before each group when there is more than one.
-    struct Item {
-        const Control* row;  // nullptr: a heading
-        Group group;
-    };
-    std::vector<Item> items;
     std::set<int> groups;
     for (const Control& c : kControls) {
         if (ContextOf(c.group) == context) groups.insert(static_cast<int>(c.group));
     }
     Group last = Group::Count;
-    bool untested = false, changing = false, off = false;
+    std::vector<bool> heading;
     for (const Control& c : kControls) {
         if (ContextOf(c.group) != context) continue;
-        if (c.group != last && groups.size() > 1) items.push_back({nullptr, c.group});
+        if (c.group != last && groups.size() > 1) {
+            l.items.push_back(nullptr);
+            l.groups.push_back(c.group);
+            heading.push_back(true);
+        }
         last = c.group;
-        items.push_back({&c, c.group});
-        untested = untested || c.status == Status::New;
-        changing = changing || c.status == Status::Changing;
-        off = off || c.def == Default::Option;
+        l.items.push_back(&c);
+        l.groups.push_back(c.group);
+        heading.push_back(false);
+        l.untested = l.untested || c.status == Status::New;
+        l.changing = l.changing || c.status == Status::Changing;
+        l.off = l.off || c.def == Default::Option;
     }
-    const auto height = [](const Item& item) { return item.row ? kControlsRow : kControlsHeading; };
+    l.grid = clips::CardGrid(width, S(kControlsCardMin), S(kControlsCardGap), S(kControlsCardText));
+    l.places = clips::PlaceItems(l.grid, heading, S(kControlsHeading), &l.height);
+    return l;
+}
 
-    // Two columns: the second starts at a group's heading when both columns then fit (the most
-    // even such split), else at the first item past half the height, never right after a
-    // heading.
-    int total = 0;
-    for (const Item& item : items) total += height(item);
-    if (items.empty()) return;
-    const int room = MulDiv(client.bottom, 96, g_dpi) - kControlsLegend;  // at 100%, as the heights
-    size_t split = 0;
-    int best = room + 1;
-    for (size_t i = 1, sum = static_cast<size_t>(height(items[0])); i < items.size(); sum += height(items[i]), ++i) {
-        const int taller = std::max(static_cast<int>(sum), total - static_cast<int>(sum));
-        if (!items[i].row && taller < best) {
-            best = taller;
-            split = i;
-        }
-    }
-    if (best > room) {
-        split = 0;
-        for (int sum = 0; split < items.size() && sum + height(items[split]) / 2 < total / 2; ++split) {
-            sum += height(items[split]);
-        }
-        if (split > 0 && !items[split - 1].row) --split;
-    }
+// The height the cards scroll in: the panel without the legend.
+int ControlsView(HWND window) {
+    RECT client;
+    GetClientRect(window, &client);
+    return std::max(0, static_cast<int>(client.bottom) - S(kControlsLegend));
+}
 
-    const int columnWidth = (static_cast<int>(client.right) - S(kControlsGap)) / 2;
+void ScrollControls(int to) {
+    if (!g_controlsPanel) return;
+    RECT client;
+    GetClientRect(g_controlsPanel, &client);
+    g_controlsHeight = LayOutControls(client.right).height + S(8);
+    const int view = ControlsView(g_controlsPanel);
+    g_controlsScroll = std::clamp(to, 0, std::max(0, g_controlsHeight - view));
+    SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL};
+    info.nMin = 0;
+    info.nMax = std::max(0, g_controlsHeight - 1);
+    info.nPage = static_cast<UINT>(view);
+    info.nPos = g_controlsScroll;
+    SetScrollInfo(g_controlsPanel, SB_VERT, &info, TRUE);
+    InvalidateRect(g_controlsPanel, nullptr, FALSE);
+}
+
+// The clip of a card: decoded the first time the card is painted (nullptr when the control has
+// none, or its file is in none of the folders or is not a picture).
+Clip* ClipOf(const controls::Control& c) {
+    const auto found = g_clips.find(&c);
+    if (found != g_clips.end()) return found->second.image ? &found->second : nullptr;
+    Clip& clip = g_clips[&c];
+    if (!c.clip || !clips::ClipNameOk(c.clip)) return nullptr;
+    for (const std::wstring& folder : g_clipFolders) {
+        const std::wstring path = folder + c.clip;
+        if (!Exists(path)) continue;
+        auto image = std::make_unique<Gdiplus::Image>(path.c_str());
+        if (image->GetLastStatus() != Gdiplus::Ok || image->GetWidth() == 0) continue;
+        const UINT frames = image->GetFrameCount(&kFrameTime);
+        std::vector<uint8_t> bytes;
+        const UINT size = frames > 1 ? image->GetPropertyItemSize(PropertyTagFrameDelay) : 0;
+        if (size >= sizeof(Gdiplus::PropertyItem)) {
+            std::vector<uint8_t> item(size);
+            auto* p = reinterpret_cast<Gdiplus::PropertyItem*>(item.data());
+            if (image->GetPropertyItem(PropertyTagFrameDelay, size, p) == Gdiplus::Ok && p->value) {
+                const auto* v = static_cast<const uint8_t*>(p->value);
+                bytes.assign(v, v + p->length);
+            }
+        }
+        clip.delays = clips::FrameDelaysMs(bytes.data(), bytes.size(), static_cast<int>(frames));
+        clip.image = std::move(image);
+        return &clip;
+    }
+    return nullptr;
+}
+
+void FreeClips() { g_clips.clear(); }
+
+// The drawing for a control without a clip: a Touch controller seen from above (the ring, the
+// face with the stick and two buttons, the handle) with the part it uses in vermilion, one for
+// each hand it takes; or a figure for a motion of the body (walking, looking, crouching, a T).
+void DrawController(HDC dc, int cx, int cy, int s, bool left, controls::Part part) {
+    using controls::Part;
+    const auto X = [&](double f) { return cx + static_cast<int>((left ? -1 : 1) * (f - 0.5) * s); };
+    const auto Y = [&](double f) { return cy + static_cast<int>((f - 0.5) * s); };
+    const auto rect = [&](double l, double t, double r, double b) {
+        int a = X(l), c = X(r);
+        if (a > c) std::swap(a, c);
+        return RECT{a, Y(t), c, Y(b)};
+    };
+    const COLORREF line = color::kDim, lit = color::kAccent, face = color::kField;
+    // The handle under the face, the grip on its side.
+    Box(dc, rect(0.38, 0.42, 0.64, 1.0), part == Part::Grip ? lit : face, line, 2, 14);
+    // The trigger, at the front of the handle.
+    if (part == Part::Trigger) Box(dc, rect(0.46, 0.40, 0.58, 0.56), lit, lit, 1, 6);
+    // The ring and the face.
+    Box(dc, rect(0.04, 0.0, 0.96, 0.60), face, line, 2, 0, true);
+    Box(dc, rect(0.20, 0.10, 0.80, 0.50), face, line, 1, 0, true);
+    // The stick, the buttons, the thumb rest and the menu button.
+    const bool stick = part == Part::Stick || part == Part::StickClick;
+    Box(dc, rect(0.30, 0.19, 0.46, 0.35), stick ? lit : face, stick ? lit : line, 2, 0, true);
+    if (part == Part::StickClick) Box(dc, rect(0.26, 0.15, 0.50, 0.39), CLR_NONE, lit, 1, 0, true);
+    const bool lower = left ? part == Part::X : part == Part::A;
+    const bool upper = left ? part == Part::Y : part == Part::B;
+    Box(dc, rect(0.56, 0.27, 0.66, 0.37), lower ? lit : face, lower ? lit : line, 1, 0, true);
+    Box(dc, rect(0.62, 0.15, 0.72, 0.25), upper ? lit : face, upper ? lit : line, 1, 0, true);
+    if (part == Part::ThumbRest) Box(dc, rect(0.50, 0.38, 0.66, 0.46), lit, lit, 1, 0, true);
+    if (part == Part::Menu) Box(dc, rect(0.50, 0.40, 0.56, 0.46), lit, lit, 1, 0, true);
+}
+
+void DrawFigure(HDC dc, int cx, int cy, int s, controls::Motion motion) {
+    using controls::Motion;
+    HPEN pen = CreatePen(PS_SOLID, S(3), color::kDim);
+    HGDIOBJ old = SelectObject(dc, pen);
+    const auto P = [&](double x, double y) { return POINT{cx + static_cast<int>(x * s), cy + static_cast<int>(y * s)}; };
+    const auto line = [&](POINT a, POINT b) {
+        MoveToEx(dc, a.x, a.y, nullptr);
+        LineTo(dc, b.x, b.y);
+    };
+    const bool crouch = motion == Motion::Crouch;
+    const double top = crouch ? -0.18 : -0.42, hip = crouch ? 0.18 : 0.08;
+    const POINT head = P(0, top + 0.08);
+    Box(dc, RECT{head.x - s / 10, head.y - s / 10, head.x + s / 10, head.y + s / 10},
+        motion == Motion::Look ? color::kAccent : color::kField, motion == Motion::Look ? color::kAccent : color::kDim,
+        2, 0, true);
+    SelectObject(dc, pen);
+    const POINT neck = P(0, top + 0.2), seat = P(0, hip);
+    line(neck, seat);
+    if (motion == Motion::TPose) {
+        HPEN accent = CreatePen(PS_SOLID, S(3), color::kAccent);
+        SelectObject(dc, accent);
+        line(P(-0.42, top + 0.24), P(0.42, top + 0.24));
+        SelectObject(dc, pen);
+        DeleteObject(accent);
+    } else {
+        line(P(0, top + 0.24), P(-0.16, hip - 0.02));
+        line(P(0, top + 0.24), P(0.16, hip - 0.02));
+    }
+    if (crouch) {
+        line(seat, P(-0.16, 0.30));
+        line(P(-0.16, 0.30), P(-0.12, 0.45));
+        line(seat, P(0.16, 0.30));
+        line(P(0.16, 0.30), P(0.12, 0.45));
+    } else if (motion == Motion::Walk) {
+        line(seat, P(-0.18, 0.45));
+        line(seat, P(0.16, 0.45));
+    } else {
+        line(seat, P(-0.08, 0.45));
+        line(seat, P(0.08, 0.45));
+    }
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+void DrawPlaceholder(HDC dc, const RECT& box, const controls::Control& c) {
+    using controls::Hand;
+    const int s = std::min(box.right - box.left, box.bottom - box.top) * 3 / 5;
+    const int cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+    if (c.hand == Hand::None || c.part == controls::Part::None) {
+        DrawFigure(dc, cx, cy, s, c.motion);
+    } else if (c.hand == Hand::Both || c.hand == Hand::Either) {
+        DrawController(dc, cx - s * 11 / 20, cy, s * 4 / 5, true, c.part);
+        DrawController(dc, cx + s * 11 / 20, cy, s * 4 / 5, false, c.part);
+    } else {
+        DrawController(dc, cx, cy, s, c.hand == Hand::Left, c.part);
+    }
+}
+
+// Paints the part of the panel in `dirty` (client pixels).
+void PaintControls(HWND window, HDC dc, const RECT& dirty) {
+    using namespace controls;
+    RECT client;
+    GetClientRect(window, &client);
+    Fill(dc, dirty, color::kInk);
+    const ControlsLayout l = LayOutControls(client.right);
+    if (l.items.empty()) return;
+    const int view = ControlsView(window);
     const int dot = S(7);
-    for (int column = 0; column < 2; ++column) {
-        const size_t from = column == 0 ? 0 : split, to = column == 0 ? split : items.size();
-        const int left = column * (columnWidth + S(kControlsGap));
-        // The names as wide as this column's widest.
-        HGDIOBJ old = SelectObject(dc, g_bold);
-        int nameWidth = 0;
-        for (size_t i = from; i < to; ++i) {
-            if (!items[i].row) continue;
-            SIZE size{};
-            const wchar_t* label = items[i].row->label;
-            GetTextExtentPoint32W(dc, label, static_cast<int>(std::wcslen(label)), &size);
-            nameWidth = std::max(nameWidth, static_cast<int>(size.cx));
-        }
-        SelectObject(dc, old);
-        int y = 0;
-        for (size_t i = from; i < to; ++i) {
-            const Item& item = items[i];
-            if (!item.row) {
-                RECT t{left, y + S(8), left + columnWidth, y + S(kControlsHeading)};
-                Write(dc, GroupName(item.group), t, color::kDim, DT_SINGLELINE | DT_BOTTOM, g_small);
-                Fill(dc, RECT{left, y + S(kControlsHeading) - 1, left + columnWidth, y + S(kControlsHeading)},
-                     color::kLine);
-                y += S(kControlsHeading);
+    {
+        Gdiplus::Graphics graphics(dc);
+        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        graphics.SetClip(Gdiplus::Rect(0, 0, client.right, view));
+        const int saved = SaveDC(dc);
+        IntersectClipRect(dc, 0, 0, client.right, view);
+        for (size_t i = 0; i < l.items.size(); ++i) {
+            const clips::Place& p = l.places[i];
+            const RECT card{p.x, p.y - g_controlsScroll, p.x + p.w, p.y - g_controlsScroll + p.h};
+            RECT overlap;
+            if (card.bottom <= 0 || card.top >= view || !IntersectRect(&overlap, &card, &dirty)) continue;
+            if (!l.items[i]) {
+                RECT t{card.left, card.top + S(8), card.right, card.bottom - S(4)};
+                Write(dc, GroupName(l.groups[i]), t, color::kDim, DT_SINGLELINE | DT_BOTTOM, g_small);
+                Fill(dc, RECT{card.left, card.bottom - S(4) - 1, card.right, card.bottom - S(4)}, color::kLine);
                 continue;
             }
-            const Control& c = *item.row;
-            const int middle = y + S(kControlsRow) / 2;
-            const RECT mark{left + S(2), middle - dot / 2, left + S(2) + dot, middle - dot / 2 + dot};
+            const Control& c = *l.items[i];
+            const RECT clipBox{card.left, card.top, card.right, card.top + l.grid.clipHeight};
+            Box(dc, clipBox, color::kField, color::kField, 1, 10);
+            if (Clip* clip = ClipOf(c)) {
+                if (clip->delays.size() > 1) {
+                    clip->image->SelectActiveFrame(&kFrameTime, static_cast<UINT>(clip->play.frame));
+                }
+                const clips::Place fit = clips::Fit(static_cast<int>(clip->image->GetWidth()),
+                                                    static_cast<int>(clip->image->GetHeight()),
+                                                    {clipBox.left, clipBox.top, clipBox.right - clipBox.left,
+                                                     clipBox.bottom - clipBox.top});
+                graphics.DrawImage(clip->image.get(), fit.x, fit.y, fit.w, fit.h);
+            } else {
+                DrawPlaceholder(dc, clipBox, c);
+            }
+            // The name (with its mark and "Off") and the gesture under the clip.
+            const int nameTop = clipBox.bottom + S(8);
+            int nameLeft = card.left + S(2);
+            const int middle = nameTop + S(11);
+            const RECT mark{nameLeft, middle - dot / 2, nameLeft + dot, middle - dot / 2 + dot};
             if (c.status == Status::New) Box(dc, mark, color::kNote, color::kNote, 1, 4, true);
             if (c.status == Status::Changing) Box(dc, mark, color::kInk, color::kNote, 2, 4, true);
-            const int nameLeft = left + S(16);
-            RECT name{nameLeft, y, nameLeft + nameWidth, y + S(kControlsRow)};
-            Write(dc, c.label, name, color::kPaper, DT_SINGLELINE | DT_VCENTER, g_bold);
+            if (c.status != Status::Tested) nameLeft += dot + S(7);
             const int offWidth = c.def == Default::Option ? S(30) : 0;
-            RECT how{name.right + S(14), y, left + columnWidth - offWidth, y + S(kControlsRow)};
-            Write(dc, c.how, how, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            RECT name{nameLeft, nameTop, card.right - offWidth, nameTop + S(22)};
+            Write(dc, c.label, name, color::kPaper, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, g_bold);
             if (offWidth) {
-                RECT t{left + columnWidth - offWidth, y, left + columnWidth, y + S(kControlsRow)};
+                RECT t{card.right - offWidth, nameTop, card.right, nameTop + S(22)};
                 Write(dc, L"Off", t, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_RIGHT, g_small);
             }
-            y += S(kControlsRow);
+            RECT how{card.left + S(2), name.bottom + S(2), card.right, name.bottom + S(24)};
+            Write(dc, c.how, how, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
+        RestoreDC(dc, saved);
     }
 
-    // The marks this tab uses, named once.
+    // The marks this tab uses, named once, under the cards. Its strip is filled again: GDI+
+    // resets the DC's clip when it draws a clip, so a card's text may have run into it.
     int x = 0;
-    const int top = client.bottom - S(kControlsLegend);
+    const int top = view;
+    Fill(dc, RECT{0, top, client.right, client.bottom}, color::kInk);
+    Fill(dc, RECT{0, top, client.right, top + 1}, color::kLine);
     const auto legend = [&](int kind, const wchar_t* text) {
         const int middle = top + S(kControlsLegend) / 2;
         const RECT mark{x + S(2), middle - dot / 2, x + S(2) + dot, middle - dot / 2 + dot};
@@ -1704,9 +1889,31 @@ void PaintControls(HWND window, HDC dc) {
         SelectObject(dc, old);
         x = textLeft + size.cx + S(28);
     };
-    if (untested) legend(0, L"Not tested yet");
-    if (changing) legend(1, L"Changing soon");
-    if (off) legend(2, L"Off by default");
+    if (l.untested) legend(0, L"Not tested yet");
+    if (l.changing) legend(1, L"Changing soon");
+    if (l.off) legend(2, L"Off by default");
+}
+
+// One timer for the shown tab: each visible card whose clip has a frame due is repainted.
+void TickClips(HWND window) {
+    if (g_page != kControlsPage || !IsWindowVisible(window) || IsIconic(g_window)) return;
+    RECT client;
+    GetClientRect(window, &client);
+    const ControlsLayout l = LayOutControls(client.right);
+    const int view = ControlsView(window);
+    const uint64_t now = GetTickCount64();
+    for (size_t i = 0; i < l.items.size(); ++i) {
+        if (!l.items[i]) continue;
+        const auto found = g_clips.find(l.items[i]);
+        if (found == g_clips.end() || !found->second.image) continue;  // not painted yet, or none
+        const clips::Place& p = l.places[i];
+        const int top = p.y - g_controlsScroll;
+        if (top + l.grid.clipHeight <= 0 || top >= view) continue;
+        if (clips::Step(found->second.play, found->second.delays, now)) {
+            RECT r{p.x, std::max(0, top), p.x + p.w, std::min(view, top + l.grid.clipHeight)};
+            InvalidateRect(window, &r, FALSE);
+        }
+    }
 }
 
 LRESULT CALLBACK ControlsProc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -1718,13 +1925,14 @@ LRESULT CALLBACK ControlsProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             HDC dc = BeginPaint(window, &paint);
             RECT client;
             GetClientRect(window, &client);
-            // Drawn off screen, then copied: no flicker when the tab changes.
+            // Drawn off screen, then copied: no flicker when a frame or the tab changes.
             HDC memory = CreateCompatibleDC(dc);
             HBITMAP bitmap = CreateCompatibleBitmap(dc, client.right, client.bottom);
             HGDIOBJ oldBitmap = SelectObject(memory, bitmap);
             HGDIOBJ oldFont = SelectObject(memory, g_font);
-            PaintControls(window, memory);
-            BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
+            PaintControls(window, memory, paint.rcPaint);
+            const RECT& r = paint.rcPaint;
+            BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, memory, r.left, r.top, SRCCOPY);
             SelectObject(memory, oldFont);
             SelectObject(memory, oldBitmap);
             DeleteObject(bitmap);
@@ -1732,18 +1940,60 @@ LRESULT CALLBACK ControlsProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             EndPaint(window, &paint);
             return 0;
         }
+        case WM_TIMER:
+            if (w == kClipTimer) TickClips(window);
+            return 0;
+        case WM_VSCROLL: {
+            SCROLLINFO info{sizeof(info), SIF_ALL};
+            GetScrollInfo(window, SB_VERT, &info);
+            int to = g_controlsScroll;
+            switch (LOWORD(w)) {
+                case SB_LINEUP: to -= S(48); break;
+                case SB_LINEDOWN: to += S(48); break;
+                case SB_PAGEUP: to -= static_cast<int>(info.nPage); break;
+                case SB_PAGEDOWN: to += static_cast<int>(info.nPage); break;
+                case SB_THUMBTRACK:
+                case SB_THUMBPOSITION: to = info.nTrackPos; break;
+                case SB_TOP: to = 0; break;
+                case SB_BOTTOM: to = g_controlsHeight; break;
+                default: break;
+            }
+            ScrollControls(to);
+            return 0;
+        }
+        case WM_MOUSEWHEEL:
+            ScrollControls(g_controlsScroll - GET_WHEEL_DELTA_WPARAM(w) * S(96) / WHEEL_DELTA);
+            return 0;
         default:
             return DefWindowProcW(window, message, w, l);
     }
 }
 
-void ShowContext(int context) {
-    g_context = std::clamp(context, 0, kContextCount - 1);
-    for (HWND tab : g_contextTabs) InvalidateRect(tab, nullptr, FALSE);
-    InvalidateRect(g_controlsPanel, nullptr, FALSE);
+// The clips play while the page is shown, and are freed when it is left.
+void ShowControlsClips(bool shown) {
+    if (!g_controlsPanel) return;
+    if (shown) {
+        g_clipFolders = clips::ClipFolders(ExeDir(), g_state.game.empty() ? std::wstring() : WithSlash(g_state.game));
+        SetTimer(g_controlsPanel, kClipTimer, kClipTick, nullptr);
+        ScrollControls(g_controlsScroll);
+    } else {
+        KillTimer(g_controlsPanel, kClipTimer);
+        FreeClips();
+    }
 }
 
-// Settings, Controls: the tabs and the rows under them.
+void ShowContext(int context) {
+    const int was = g_context;
+    g_context = std::clamp(context, 0, kContextCount - 1);
+    for (HWND tab : g_contextTabs) InvalidateRect(tab, nullptr, FALSE);
+    if (g_context != was) {
+        FreeClips();  // only the shown tab's clips are kept
+        g_controlsScroll = 0;
+    }
+    ScrollControls(g_controlsScroll);
+}
+
+// Settings, Controls: the tabs and the cards under them.
 void BuildControlsPage(HWND page) {
     Text(page, L"Controls", 32, 24, 600, 36, g_title);
     Text(page, L"Quest Touch controllers. Grip is the side button.", 32, 64, 720, 22, nullptr, color::kDim);
@@ -1751,8 +2001,10 @@ void BuildControlsPage(HWND page) {
         g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 128,
                                        100, 120, 36, kIdContextBase + i));
     }
-    g_controlsPanel = CreateWindowExW(0, L"TsvControls", L"", WS_CHILD | WS_VISIBLE, S(32), S(156), S(712), S(416),
-                                      page, nullptr, g_instance, nullptr);
+    g_controlsPanel = CreateWindowExW(0, L"TsvControls", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, S(32), S(152),
+                                      S(728), S(424), page, nullptr, g_instance, nullptr);
+    SetWindowTheme(g_controlsPanel, L"DarkMode_Explorer", nullptr);
+    ScrollControls(0);
 }
 
 // Reads every row. False, with the problems listed, if a number is not right.
@@ -3009,6 +3261,7 @@ void ShowPage(int index) {
     if (home || index == kGraphicsPage) ShowCards();
     if (index == kSystemPage) ShowSystem();
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
+    ShowControlsClips(index == kControlsPage);  // the clips play only while it is shown
     // Seen once, before the first Play: it does not open by itself again (ControlsTable.h).
     if (index == kControlsPage && !g_state.controlsSeen) {
         g_state.controlsSeen = true;
@@ -3443,6 +3696,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     g_dpi = static_cast<int>(GetDpiForSystem());
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    Gdiplus::GdiplusStartupInput gdiplusInput;
+    ULONG_PTR gdiplus = 0;
+    Gdiplus::GdiplusStartup(&gdiplus, &gdiplusInput, nullptr);  // the Controls page's clips
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&controls);
 
@@ -3515,6 +3771,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             DispatchMessageW(&message);
         }
     }
+    FreeClips();
+    Gdiplus::GdiplusShutdown(gdiplus);
     CoUninitialize();
     return 0;
 }
