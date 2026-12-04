@@ -82,6 +82,7 @@
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
+#include "game/ReinFollow.h"
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
@@ -601,6 +602,14 @@ std::mutex g_reinEndsMutex;
 float g_reinEnds[2][3] = {};  // under g_reinEndsMutex, as the rest
 float g_reinSeat[3] = {};
 uint64_t g_reinEndsTick = 0;  // 0: never
+// The reins follow his hands (ReinFollow.h): on unless no_reins_follow_hands.txt, which puts
+// his hands back on the saddle. PoseJinArms writes where his fists are (his model space) and
+// how far they are on the reins; the horse's pose (PinReinsToHands) moves the rein ends there.
+std::atomic<bool> g_reinsFollow{false};  // set from the files at once, and logged
+std::mutex g_reinFistMutex;
+float g_reinFist[2][3] = {};       // under g_reinFistMutex, as the rest
+float g_reinFistWeight[2] = {};
+uint64_t g_reinFistTick = 0;  // 0: never
 // The horse Jin rode last (a known horse, kHorseVtable), for getting on it by its reins
 // (ReinMount.h). Checked again before each read: it may be gone.
 std::atomic<uintptr_t> g_lastHorse{0};
@@ -3208,6 +3217,10 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     // A grip that holds the reins holds nothing else (Reins.h), so its hand goes to them.
     const ReinHands rein = HoldReins(world, before, gripsAt, frame.valid);
     late->rein = rein.weight[0];
+    // With the reins following his hands (ReinFollow.h): his fists, for the horse's rein ends.
+    const bool reinsFollow = g_reinsFollow.load(std::memory_order_relaxed);
+    float fists[2][3] = {{NAN, NAN, NAN}, {NAN, NAN, NAN}};
+    float fistWeight[2] = {0.0f, 0.0f};
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -3224,8 +3237,16 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             }
             hilt::Glide(grip, draw.leftShare, &target);
         }
-        if (rein.weight[side] > 0.0f) {
-            hilt::Glide(rein.grip[side], rein.weight[side], &target);
+        if (rein.weight[side] > 0.0f && reinsFollow) {
+            // His hand stays with the player's, only kept within reach of the rein's rest
+            // place, and the rein's end comes to his fist (PinReinsToHands).
+            const nativearms::HandTarget follow =
+                reinfollow::Follow(target, rein.grip[side], reinfollow::Reach());
+            hilt::Glide(follow, rein.weight[side], &target);
+            reinanchor::Fist(side, target, fists[side]);
+            fistWeight[side] = rein.weight[side];
+        } else if (rein.weight[side] > 0.0f) {
+            hilt::Glide(rein.grip[side], rein.weight[side], &target);  // on the saddle
         }
         if (side == 0 && late->waits) {
             late->seen = true;
@@ -3322,6 +3343,12 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                                  &lift[side])
                           ? 1
                           : 0;
+    }
+    {
+        std::lock_guard lock(g_reinFistMutex);
+        std::memcpy(g_reinFist, fists, sizeof(fists));
+        std::memcpy(g_reinFistWeight, fistWeight, sizeof(fistWeight));
+        g_reinFistTick = GetTickCount64();
     }
 
     static std::atomic<uint64_t> lastLog{0};
@@ -3612,6 +3639,46 @@ void NoteReinEnds(uintptr_t job, uintptr_t joints, uint32_t count) {
     g_reinEndsTick = GetTickCount64();
 }
 
+int PinEndsSafely(float* joints, uint32_t count, const float ends[2][3], const float weight[2]) {
+    __try {
+        return reinfollow::PinEnds(joints, count, ends, weight);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// The reins follow his hands (ReinFollow.h): the drawn horse's rein ends go to his fists, as
+// PoseJinArms last posed them. After NoteReinEnds, which keeps where they were at rest.
+void PinReinsToHands(uintptr_t joints, uint32_t count) {
+    if (!g_reinsFollow.load(std::memory_order_relaxed) ||
+        !g_reinAnchors.load(std::memory_order_relaxed) || HeroRiding() != 1) {
+        return;
+    }
+    float fists[2][3]{}, weight[2]{};
+    {
+        std::lock_guard lock(g_reinFistMutex);
+        if (g_reinFistTick == 0 || GetTickCount64() - g_reinFistTick > 200) {
+            return;
+        }
+        std::memcpy(fists, g_reinFist, sizeof(fists));
+        std::memcpy(weight, g_reinFistWeight, sizeof(weight));
+    }
+    float ends[2][3]{}, share[2]{};
+    if (!reinfollow::EndTargets(fists, weight, ends, share)) {
+        return;
+    }
+    const int moved = PinEndsSafely(reinterpret_cast<float*>(joints), count, ends, share);
+    static uint64_t logged = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - logged >= 2000) {
+        logged = now;
+        Log("reins: the rein ends follow his hands (%d moved; left %.0f %.0f %.0f at %.0f%%, "
+            "right %.0f %.0f %.0f at %.0f%%, his model cm)",
+            moved, ends[0][0], ends[0][1], ends[0][2], share[0] * 100.0f, ends[1][0],
+            ends[1][1], ends[1][2], share[1] * 100.0f);
+    }
+}
+
 // Keeps the drawn horse facing the way it did while it backs up, and on a straight line
 // (see NativeHorse.h).
 // Only its drawn pose changes.
@@ -3763,6 +3830,7 @@ void OnHorsePoseDone(uintptr_t job, uintptr_t output, uintptr_t joints) {
     if (!ReuseLeftPose(g_heldHorse, job, output, joints, count, wanted)) {
         FaceHorse(job, joints, count);
         NoteReinEnds(job, joints, count);  // the reins' ends, for his hands on them
+        PinReinsToHands(joints, count);    // and then to his hands (ReinFollow.h)
         KeepLeftPose(g_heldHorse, job, output, joints, count, wanted);
     }
 }
@@ -11052,6 +11120,17 @@ void ControlThread() {
         if (g_reinAnchors.exchange(reinAnchors) != reinAnchors) {
             Log("reins: his hands on the reins %s", reinAnchors ? "ON (when reins.txt holds them)"
                                                                : "off (no_rein_anchors.txt)");
+        }
+        // no_reins_follow_hands.txt puts his hands back on the saddle's rein ends; without it
+        // his hands stay with the player's and the reins follow them (ReinFollow.h).
+        const bool reinsFollow =
+            GetFileAttributesW((g_dir + L"no_reins_follow_hands.txt").c_str()) ==
+            INVALID_FILE_ATTRIBUTES;
+        if (g_reinsFollow.exchange(reinsFollow) != reinsFollow) {
+            Log("reins: %s", reinsFollow
+                                 ? "the reins follow his hands (ON)"
+                                 : "his hands go onto the saddle's rein ends "
+                                   "(no_reins_follow_hands.txt)");
         }
         // open_hand.txt opens his empty hands.
         const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=

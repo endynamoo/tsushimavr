@@ -8,23 +8,24 @@
 // The reins are a short bar in front of the saddle: two points, one for each hand, a set
 // distance ahead of Jin's hips, above them and to each side, in the horse's frame. A grip
 // pressed within reach of that bar takes the reins, and they are held until it is let go.
-// While either hand holds them, the hands steer and the stick no longer does:
+// While either hand holds them, the hands steer (ReinSteer.h; loosened after bout 131):
 //
-//   pull one side back (both hands)   turn to that side (a direct rein, as on a real horse)
-//   move the hands to a side          turn to that side (a neck rein; the only steering
-//                                     with one hand)
+//   move the hands to a side          turn to that side: the middle of the held hands,
+//                                     nothing within `dead` cm, a full turn at `side` (15)
 //   pull both back                    slow down, and past `brakeFull` stop (no stick)
+//   push both forward past `push`     gallop (Output::gallop: the stick click, L3)
 //   nothing                           go on at `go` (the stick pushed forward is the
 //                                     same, and pushed further it goes faster)
+//   the left stick to a side          the stick steers as it is: it always wins
 //
-// Why the pull and not twisting both hands like handlebars: a controller's roll is noisy
-// while it is held loosely and turns with the wrist as the arm moves, but how far back a
-// hand is moves only when the player means it, and it is what a rider does. The sideways
-// move is added because one hand alone cannot pull "one side".
+// No steering by one hand pulled more than the other (bout 131: too hard to steer by), and
+// none by how a hand is turned (a loosely held controller's roll is noise).
 //
-// Each hand's own grab point is its straight: a hand steers by how far it moved from where
-// it took the reins, so the anchor need not be exact. The anchor only decides what a press
-// takes.
+// Each hand's own grab point is its neutral: a hand steers by how far it moved from where
+// it took the reins, so the anchor need not be exact, and while the hand is within the dead
+// zone the neutral follows it slowly (`recentre` s), so drift never becomes a turn. A hand
+// that takes the reins while the other holds them takes the other's offset as its own, so
+// the steer does not jump. The anchor only decides what a press takes.
 //
 // Who wins a grip (priority, highest first):
 //   1. what the hand already holds: the drawn sword or its handle (right), the scabbard
@@ -46,12 +47,13 @@
 // Getting on and off with them is ReinMount.h: a grip that took the reins on foot and is
 // still held when he is in the saddle holds them (Input::carry) without a new press.
 //
-// Later (not now): a flick of both hands (mushing) for the gallop. Output::gallop is its
-// place: HeadTracking presses the stick click (L3) while it is true, as the game's gallop.
+// The gallop: both hands pushed forward `push` cm. HeadTracking clicks the left stick (L3,
+// the game's gallop) once each time Output::gallop turns true.
 //
 // reins.txt (all numbers optional, each out of range keeps its default):
-//   <forward cm> <up cm> <half width cm> <reach cm> <pull cm> <side cm> <brake start cm>
-//   <brake full cm> <go 0-1> <dead cm> <smooth s> <guard cm>
+//   <forward cm> <up cm> <half width cm> <reach cm> <pull cm, unused> <side cm>
+//   <brake start cm> <brake full cm> <go 0-1> <dead cm> <smooth s> <guard cm> <recentre s>
+//   <push cm, 0 no gallop>
 //
 // Tuned after bout 65 (2026-12-03). The hands held the reins 29 to 37 cm ahead of the hips
 // and 20 to 25 above them, while the bar was 10 up; and the hilt, in the saddle, was taken
@@ -62,8 +64,13 @@
 // 2 to 3 cm of drift flipped it between left, right and straight. Now `dead` cm of drift
 // steers nothing, a full turn needs more (25 cm of pull, 30 sideways), the steer is
 // smoothed over `smooth` seconds, and a turn ends only below half of what started it.
+// Bout 131 (2026-12-04), "looser controls ... as easy as possible": the sideways move alone
+// steers, saturating at 15 cm on a smooth curve after a 4 cm dead zone, smoothed over 0.35 s,
+// and the neutral recentres within the dead zone.
 
 #include <cmath>
+
+#include "game/ReinSteer.h"
 
 namespace tsv::reins {
 
@@ -73,21 +80,24 @@ struct Config {
     float up = 24.0f;         // above them (10)
     float halfWidth = 12.0f;  // each hand's point to the side of the middle (10)
     float reach = 16.0f;      // a press this close to the bar takes them (18)
-    float pull = 25.0f;       // one hand this much further back than the other: a full turn (15)
-    float side = 30.0f;       // the hands this far to a side: a full turn (20)
+    float pull = 25.0f;       // unused since bout 131 (was: one hand pulled more, a turn)
+    float side = 15.0f;       // the hands this far to a side: a full turn (30; bout 65: 20)
     float brakeStart = 10.0f;  // both hands back this far: it starts to slow (8)
     float brakeFull = 22.0f;  // and here it stops (20)
     float go = 1.0f;          // the stick sent forward while held (0: the stick gives speed)
-    float dead = 3.0f;        // cm of a hand's drift (sideways, or one pulled) that steers nothing
-    float smooth = 0.2f;      // s over which the steer follows the hands (0: at once)
+    float dead = 4.0f;        // cm of the hands' drift sideways that steers nothing (3)
+    float smooth = 0.35f;     // s over which the steer follows the hands (0: at once) (0.2)
     float guard = 26.0f;      // past `reach`, a press nearer the reins than anything else
+    float recentre = 6.0f;    // s for the neutral to follow a hand in the dead zone (0: never)
+    float push = 12.0f;       // both hands this far forward: gallop (0: never)
 };
 
 inline bool Same(const Config& a, const Config& b) {
     return a.on == b.on && a.forward == b.forward && a.up == b.up &&
            a.halfWidth == b.halfWidth && a.reach == b.reach && a.pull == b.pull &&
            a.side == b.side && a.brakeStart == b.brakeStart && a.brakeFull == b.brakeFull &&
-           a.go == b.go && a.dead == b.dead && a.smooth == b.smooth && a.guard == b.guard;
+           a.go == b.go && a.dead == b.dead && a.smooth == b.smooth && a.guard == b.guard &&
+           a.recentre == b.recentre && a.push == b.push;
 }
 
 inline bool In(float v, float low, float high) {
@@ -114,8 +124,13 @@ inline Config Parse(bool exists, const float* n, int count) {
     take(9, 0.0f, 15.0f, &c.dead);
     take(10, 0.0f, 1.0f, &c.smooth);
     take(11, 5.0f, 60.0f, &c.guard);
+    take(12, 0.0f, 60.0f, &c.recentre);
+    take(13, 0.0f, 40.0f, &c.push);
     if (c.guard < c.reach) {
         c.guard = c.reach;
+    }
+    if (c.side < c.dead + 2.0f) {
+        c.side = c.dead + 2.0f;
     }
     if (c.brakeFull < c.brakeStart + 2.0f) {
         c.brakeFull = c.brakeStart + 2.0f;
@@ -213,13 +228,15 @@ struct Output {
     float steer = 0.0f;  // -1 full right to 1 full left (counter-clockwise, as the stick)
     float brake = 0.0f;  // 0 to 1
     Mode mode = Mode::Free;
-    bool gallop = false;  // later: the mushing flick presses L3
+    bool gallop = false;  // both hands pushed forward: a click of L3 (the game's gallop)
+    float forward = 0.0f;  // cm both held hands are pushed forward (the lesser)
     bool any() const { return held[0] || held[1]; }
 };
 
 inline constexpr float kTurned = 0.15f;  // a steer past this is a turn, for the log
 inline constexpr float kStraight = 0.08f;  // and a turn ends below this
 inline constexpr float kFullTurn = 1.57079633f;  // a full steer: the stick fully to the side
+inline constexpr float kStickWins = 0.35f;  // the left stick this far to a side steers itself
 
 class Reins {
 public:
@@ -279,8 +296,9 @@ public:
     }
 
     // The left stick sent to the game while the reins are held, from the player's own stick
-    // (x right, y forward). False when they are not held, or when the player pulls the stick
-    // back (backing up, HorseBack.h): then the stick is left as it is.
+    // (x right, y forward). False when they are not held, when the player pulls the stick
+    // back (backing up, HorseBack.h), or pushes it to a side (the stick always wins): then
+    // the stick is left as it is.
     static bool Stick(const Config& c, const Output& out, float realX, float realY, float* x,
                       float* y) {
         if (!out.any()) {
@@ -288,6 +306,9 @@ public:
         }
         const float real = std::hypot(realX, realY);
         if (std::isfinite(real) && realY < -0.5f && std::fabs(realX) < -realY) {
+            return false;
+        }
+        if (std::isfinite(realX) && std::fabs(realX) > kStickWins) {
             return false;
         }
         const float forward = std::isfinite(real) && realY > 0.0f ? std::fmin(1.0f, real) : 0.0f;
@@ -301,9 +322,12 @@ public:
 private:
     void Take(int side, const Input& in) {
         held_[side] = true;
+        // With the other hand on them, this one starts where the other has moved to, so the
+        // steer (their middle) does not jump.
+        const bool other = held_[1 - side];
         for (int i = 0; i < 3; ++i) {
-            grab_[side][i] = in.pose.hand[side][i];
-            offset_[side][i] = 0.0f;
+            offset_[side][i] = other ? offset_[1 - side][i] : 0.0f;
+            grab_[side][i] = in.pose.hand[side][i] - offset_[side][i];
         }
     }
 
@@ -311,18 +335,25 @@ private:
         return std::isfinite(v) ? std::fmax(-1.0f, std::fmin(1.0f, v)) : 0.0f;
     }
 
-    // `v` with `dead` taken off toward 0.
-    static float Dead(float v, float dead) {
-        return v > dead ? v - dead : v < -dead ? v + dead : 0.0f;
-    }
-
     void Steer(const Config& c, float dt, Output* out) {
         if (!out->any()) {
             steer_ = 0.0f;
             mode_ = Mode::Free;
+            gallop_ = false;
             return;
         }
+        // Drift: a hand within the dead zone takes its neutral slowly along with it.
+        for (int side = 0; side < 2; ++side) {
+            if (held_[side]) {
+                float* o = offset_[side];
+                float* g = grab_[side];
+                reinsteer::Recentre(&g[1], &o[1], std::fabs(o[1]) < c.dead, dt, c.recentre);
+                const bool calm = o[0] > -c.brakeStart && (!(c.push > 0.0f) || o[0] < c.push);
+                reinsteer::Recentre(&g[0], &o[0], calm, dt, c.recentre);
+            }
+        }
         float pulled = 0.0f;  // how far back both hands are (the lesser)
+        float pushed = 0.0f;  // and forward
         float sideways = 0.0f;
         int hands = 0;
         for (int side = 0; side < 2; ++side) {
@@ -330,17 +361,14 @@ private:
                 out->back[side] = -offset_[side][0];
                 sideways += offset_[side][1];
                 pulled = hands == 0 ? out->back[side] : std::fmin(pulled, out->back[side]);
+                pushed = hands == 0 ? -out->back[side] : std::fmin(pushed, -out->back[side]);
                 ++hands;
             }
         }
         sideways /= static_cast<float>(hands);
         out->sideways = sideways;
-        float steer = Dead(sideways, c.dead) / c.side;
-        if (hands == 2) {
-            // The left pulled more: left.
-            steer += Dead(out->back[0] - out->back[1], c.dead) / c.pull;
-        }
-        const float target = Clamp(steer);
+        out->forward = pushed;
+        const float target = Clamp(reinsteer::Curve(sideways, c.dead, c.side));
         const bool smooth = c.smooth > 0.0f && dt > 0.0f && dt <= 0.5f && mode_ != Mode::Free;
         steer_ = smooth ? steer_ + (target - steer_) * (1.0f - std::exp(-dt / c.smooth)) : target;
         out->steer = Clamp(steer_);
@@ -348,6 +376,8 @@ private:
         out->brake = span > 0.0f
                          ? std::fmax(0.0f, std::fmin(1.0f, (pulled - c.brakeStart) / span))
                          : (pulled >= c.brakeFull ? 1.0f : 0.0f);
+        gallop_ = out->brake <= 0.0f && reinsteer::Spur(gallop_, pushed, c.push);
+        out->gallop = gallop_;
         // A turn goes on until the steer is nearly straight, so that a little drift
         // does not flip it.
         const float left = mode_ == Mode::Left ? kStraight : kTurned;
@@ -366,6 +396,7 @@ private:
     float grab_[2][3] = {};
     float offset_[2][3] = {};
     float steer_ = 0.0f;  // smoothed
+    bool gallop_ = false;
     Mode mode_ = Mode::Free;
     Output out_;
 };

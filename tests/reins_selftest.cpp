@@ -46,13 +46,21 @@ void TestParse() {
     const Config d = Parse(true, nullptr, 0);
     Check("an empty file: on, with the defaults",
           d.on && d.forward == 36.0f && d.up == 24.0f && d.reach == 16.0f && d.pull == 25.0f &&
-              d.side == 30.0f && d.dead == 3.0f && d.smooth == 0.2f && d.go == 1.0f);
+              d.side == 15.0f && d.dead == 4.0f && d.smooth == 0.35f && d.go == 1.0f &&
+              d.recentre == 6.0f && d.push == 12.0f);
+    const float tail[14] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 10.0f, 0.0f};
+    const Config t = Parse(true, tail, 14);
+    Check("the recentre and the push read (push 0: no gallop)", t.recentre == 10.0f &&
+                                                                    t.push == 0.0f);
+    const float narrow[10] = {36, 24, 12, 16, 25, 5, 10, 22, 1, 6};
+    Check("a full turn inside the dead zone is moved past it",
+          Parse(true, narrow, 10).side == 8.0f);
     const float more[11] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 8.0f, 20.0f, 1.0f, 5.0f, 0.5f};
     const Config m = Parse(true, more, 11);
     Check("the dead zone and smoothing read", m.dead == 5.0f && m.smooth == 0.5f);
     const float wild[11] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 8.0f, 20.0f, 1.0f, 40.0f, 3.0f};
     const Config w = Parse(true, wild, 11);
-    Check("out of range: their defaults", w.dead == 3.0f && w.smooth == 0.2f);
+    Check("out of range: their defaults", w.dead == 4.0f && w.smooth == 0.35f);
     const float n[9] = {40.0f, 5.0f, 12.0f, 20.0f, 10.0f, 25.0f, 6.0f, 16.0f, 0.5f};
     const Config c = Parse(true, n, 9);
     Check("all nine read", c.forward == 40.0f && c.up == 5.0f && c.halfWidth == 12.0f &&
@@ -62,7 +70,7 @@ void TestParse() {
     const Config b = Parse(true, bad, 9);
     Check("out of range keeps the defaults",
           b.forward == 36.0f && b.up == 24.0f && b.halfWidth == 12.0f && b.reach == 16.0f &&
-              b.pull == 25.0f && b.side == 30.0f && b.brakeStart == 10.0f && b.go == 1.0f);
+              b.pull == 25.0f && b.side == 15.0f && b.brakeStart == 10.0f && b.go == 1.0f);
     const float close[8] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 20.0f, 10.0f};
     const Config k = Parse(true, close, 8);
     Check("a full brake before its start is moved past it", k.brakeFull == 22.0f);
@@ -172,15 +180,16 @@ void TestSteer() {
     const float back10[3] = {-10.0f, 0.0f, 0.0f};
     const float back15[3] = {-15.0f, 0.0f, 0.0f};
     Output o = Move(c, back15, none);
-    Check("the left pulled back 15 cm: a full left turn", Near(o.steer, 1.0f) &&
-                                                         o.mode == Mode::Left &&
-                                                         Near(o.brake, 0.0f));
+    Check("bout 131: one hand pulled back no longer steers (nor brakes alone)",
+          Near(o.steer, 0.0f) && o.mode == Mode::Go && Near(o.brake, 0.0f));
     o = Move(c, none, back10);
-    Check("the right pulled back 10: two thirds right", Near(o.steer, -2.0f / 3.0f) &&
-                                                       o.mode == Mode::Right);
+    Check("nor the other", Near(o.steer, 0.0f) && o.mode == Mode::Go);
     const float left10[3] = {0.0f, 10.0f, 0.0f};
     o = Move(c, left10, left10);
-    Check("both hands 10 cm left: half left (neck rein)", Near(o.steer, 0.5f));
+    Check("both hands 10 cm left: half left", Near(o.steer, 0.5f) && o.mode == Mode::Left);
+    o = Move(c, left10, none);
+    Check("one of two hands 10 cm left: their middle, 5 cm", Near(o.sideways, 5.0f) &&
+                                                               o.steer > 0.0f);
     const float up[3] = {0.0f, 0.0f, 12.0f};
     o = Move(c, up, up);
     Check("raised: still straight", Near(o.steer, 0.0f) && o.mode == Mode::Go);
@@ -221,14 +230,16 @@ void TestStick() {
     Output o = Move(c, none, none);
     Check("held, straight: full forward",
           Reins::Stick(c, o, 0.0f, 0.0f, &x, &y) && Near(x, 0.0f) && Near(y, 1.0f));
-    Check("the stick's sideways push is ignored",
-          Reins::Stick(c, o, 1.0f, 0.0f, &x, &y) && Near(x, 0.0f) && Near(y, 1.0f));
-    const float back15[3] = {-15.0f, 0.0f, 0.0f};
-    o = Move(c, back15, none);
+    Check("the stick pushed to a side always wins: left as it is",
+          !Reins::Stick(c, o, 1.0f, 0.0f, &x, &y) && !Reins::Stick(c, o, -0.5f, 0.6f, &x, &y));
+    Check("a stick a little off straight: the reins still steer",
+          Reins::Stick(c, o, 0.2f, 0.9f, &x, &y) && Near(x, 0.0f) && Near(y, 1.0f));
+    const float left20[3] = {0.0f, 20.0f, 0.0f};
+    o = Move(c, left20, left20);
     Check("full left: the stick fully left",
           Reins::Stick(c, o, 0.0f, 0.0f, &x, &y) && Near(x, -1.0f) && Near(y, 0.0f));
-    const float back7[3] = {-7.5f, 0.0f, 0.0f};
-    o = Move(c, none, back7);
+    const float right10[3] = {0.0f, -10.0f, 0.0f};
+    o = Move(c, right10, right10);
     Check("half right: 45 degrees right",
           Reins::Stick(c, o, 0.0f, 0.0f, &x, &y) && Near(x, 0.7071f) && Near(y, 0.7071f));
     const float back14[3] = {-14.0f, 0.0f, 0.0f};
@@ -251,10 +262,10 @@ void TestStick() {
                                          Near(x, 0.0f) && Near(y, 0.0f));
     Check("go 0, the stick half forward: half",
           Reins::Stick(slow, o, 0.0f, 0.5f, &x, &y) && Near(y, 0.5f));
-    o = Move(slow, back15, none);
-    Check("go 0, the stick forward and the left pulled: left at its size",
+    o = Move(slow, left20, left20);
+    Check("go 0, the stick forward and the hands left: left at its size",
           Reins::Stick(slow, o, 0.0f, 0.8f, &x, &y) && Near(x, -0.8f) && Near(y, 0.0f));
-    Check("the gallop waits for the flick (later)", !o.gallop);
+    Check("no gallop without a push", !o.gallop);
 }
 
 // Bout 65: the hands on the reins, and the hilt in the saddle (cm from the hips).
@@ -317,43 +328,60 @@ void TestTuning() {
             straight = straight && o.mode == Mode::Go && o.steer == 0.0f;
         }
         Check("one hand drifting 2.5 cm: straight", straight);
+        bool slow = true;
+        for (int i = 0; i < 300; ++i) {
+            in.pose.hand[0][0] = c.forward - 5.0f + 2.5f * std::cos(0.13f * i);
+            slow = slow && r.Update(c, in).brake == 0.0f;
+        }
+        Check("one hand drifting a few cm back: no brake", slow);
     }
     {
-        Reins r;  // bout 65: 9 cm sideways was 41 degrees
+        Reins r;  // bout 65: 9 cm sideways was 41 degrees; bout 131: a smooth curve to 15
         Input in = OnReins(c);
         in.grip[0] = in.grip[1] = true;
         r.Update(c, in);
         in.pose.hand[0][1] -= 9.0f;
         in.pose.hand[1][1] -= 9.0f;
-        const Output o = r.Update(c, in);  // no dt: at once
-        Check("9 cm to the right: 0.2 (18 degrees), not 41", Near(o.steer, -0.2f) &&
-                                                               o.mode == Mode::Right);
+        Output o = r.Update(c, in);  // no dt: at once
+        Check("9 cm to the right: 0.43 (39 degrees)", Near(o.steer, -0.432f, 0.005f) &&
+                                                         o.mode == Mode::Right);
+        in.pose.hand[0][1] -= 6.0f;
+        in.pose.hand[1][1] -= 6.0f;
+        o = r.Update(c, in);
+        Check("15 cm: a full turn", Near(o.steer, -1.0f));
+        in.pose.hand[0][1] -= 15.0f;
+        in.pose.hand[1][1] -= 15.0f;
+        o = r.Update(c, in);
+        Check("30 cm: still a full turn", Near(o.steer, -1.0f));
     }
     {
-        Reins r;  // smoothing: a sudden pull comes in over about 0.2 s
+        Reins r;  // smoothing: a sudden move comes in over about 0.35 s
         Input in = OnReins(c);
         in.grip[0] = in.grip[1] = true;
         in.dt = 1.0f / 90.0f;
         r.Update(c, in);
-        in.pose.hand[0][0] -= 28.0f;  // the left pulled: a full left turn
+        in.pose.hand[0][1] += 20.0f;  // both hands 20 cm left: a full left turn
+        in.pose.hand[1][1] += 20.0f;
         Output o = r.Update(c, in);
         Check("smoothed: a little at first", o.steer > 0.0f && o.steer < 0.15f);
         for (int i = 0; i < 18; ++i) {
             o = r.Update(c, in);
         }
-        Check("smoothed: most of it after 0.2 s", o.steer > 0.55f && o.steer < 0.75f);
+        Check("smoothed: about half after 0.2 s", o.steer > 0.35f && o.steer < 0.55f);
         for (int i = 0; i < 180; ++i) {
             o = r.Update(c, in);
         }
         Check("smoothed: all of it after 2 s", Near(o.steer, 1.0f, 0.01f) && o.mode == Mode::Left);
         // Back toward straight: the turn holds until nearly straight.
-        in.pose.hand[0][0] += 28.0f - 5.5f;  // 5.5 cm pulled: 2.5 past the dead zone, 0.1
+        in.pose.hand[0][1] -= 20.0f - 6.2f;  // 6.2 cm: 2.2 past the dead zone, 0.104
+        in.pose.hand[1][1] -= 20.0f - 6.2f;
         for (int i = 0; i < 270; ++i) {
             o = r.Update(c, in);
         }
-        Check("hysteresis: 0.1 is still a left turn", Near(o.steer, 0.1f, 0.01f) &&
+        Check("hysteresis: 0.1 is still a left turn", Near(o.steer, 0.104f, 0.01f) &&
                                                           o.mode == Mode::Left);
-        in.pose.hand[0][0] += 5.5f;
+        in.pose.hand[0][1] -= 6.2f;
+        in.pose.hand[1][1] -= 6.2f;
         for (int i = 0; i < 270; ++i) {
             o = r.Update(c, in);
         }
@@ -452,9 +480,83 @@ void TestPriority() {
         Input in = OnReins(c);
         in.grip[1] = true;
         r.Update(c, in);
-        in.pose.hand[1][1] += 18.0f;  // the right hand 18 cm left: half a left turn
+        in.pose.hand[1][1] += 18.0f;  // the right hand 18 cm left: a full left turn
         const Output o = r.Update(c, in);
-        Check("the right hand alone steers", o.held[1] && !o.held[0] && Near(o.steer, 0.5f));
+        Check("the right hand alone steers", o.held[1] && !o.held[0] && Near(o.steer, 1.0f));
+    }
+}
+
+// Bout 131: loose and forgiving. The neutral recentres in the dead zone, a second hand does
+// not make the steer jump, and both hands pushed forward gallop.
+void TestLoose() {
+    const Config c = Parse(true, nullptr, 0);
+    {
+        Reins r;  // one hand held 3 cm left (in the dead zone) for 20 s: that is the neutral
+        Input in = OnReins(c);
+        in.grip[0] = true;
+        in.dt = 1.0f / 90.0f;
+        r.Update(c, in);
+        in.pose.hand[0][1] += 3.0f;
+        Output o{};
+        for (int i = 0; i < 1800; ++i) {
+            o = r.Update(c, in);
+        }
+        Check("drift in the dead zone: the neutral follows it", std::fabs(o.sideways) < 0.5f &&
+                                                                    o.mode == Mode::Go);
+        in.pose.hand[0][1] += 5.0f;  // 8 from the grab, 5 from the neutral
+        for (int i = 0; i < 180; ++i) {
+            o = r.Update(c, in);
+        }
+        Check("and a turn is measured from there", Near(o.sideways, 5.0f, 0.6f) &&
+                                                     o.steer > 0.0f && o.steer < 0.1f);
+        in.pose.hand[0][1] += 7.0f;  // 12 from the neutral, held 10 s
+        for (int i = 0; i < 900; ++i) {
+            o = r.Update(c, in);
+        }
+        Check("a turn held outside the dead zone is not recentred", Near(o.sideways, 12.0f, 0.6f) &&
+                                                                     o.mode == Mode::Left);
+    }
+    {
+        Reins r;  // the left hand 10 cm right; then the right takes them too
+        Input in = OnReins(c);
+        in.grip[0] = true;
+        r.Update(c, in);
+        in.pose.hand[0][1] -= 10.0f;
+        Output o = r.Update(c, in);
+        const float before = o.steer;
+        in.grip[1] = true;
+        o = r.Update(c, in);
+        Check("a second hand takes them: the steer does not jump",
+              o.held[0] && o.held[1] && Near(o.sideways, -10.0f) && Near(o.steer, before));
+    }
+    {
+        Reins r;  // both hands forward: gallop, with a little hysteresis
+        Input in = OnReins(c);
+        in.grip[0] = in.grip[1] = true;
+        r.Update(c, in);
+        in.pose.hand[0][0] += 13.0f;
+        Output o = r.Update(c, in);
+        Check("one hand forward: no gallop", !o.gallop);
+        in.pose.hand[1][0] += 13.0f;
+        o = r.Update(c, in);
+        Check("both forward 13 cm: gallop", o.gallop && Near(o.forward, 13.0f));
+        in.pose.hand[0][0] -= 4.0f;
+        in.pose.hand[1][0] -= 4.0f;
+        o = r.Update(c, in);
+        Check("9 cm: still (hysteresis)", o.gallop);
+        in.pose.hand[0][0] -= 5.0f;
+        in.pose.hand[1][0] -= 5.0f;
+        o = r.Update(c, in);
+        Check("4 cm: no longer", !o.gallop);
+        const float n[14] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 0};
+        const Config off = Parse(true, n, 14);
+        Reins q;
+        Input f = OnReins(off);
+        f.grip[0] = f.grip[1] = true;
+        q.Update(off, f);
+        f.pose.hand[0][0] += 20.0f;
+        f.pose.hand[1][0] += 20.0f;
+        Check("push 0: no gallop", !q.Update(off, f).gallop);
     }
 }
 
@@ -470,6 +572,7 @@ int main() {
     TestNearer();
     TestTuning();
     TestPriority();
+    TestLoose();
     std::printf("reins_selftest: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

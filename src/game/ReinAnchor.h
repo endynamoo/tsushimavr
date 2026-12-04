@@ -3,7 +3,10 @@
 // Jin's hands on the reins: a grip that holds the reins (reins.txt, Reins.h) glides his hand
 // onto them, as the hilt's anchor does for the sword (HiltAnchor.h), and it stays there,
 // riding with the horse, until the grip lets go. On by default; no_rein_anchors.txt turns it
-// off. No game code here, so it is tested on its own (rein_anchor_selftest); CameraProbe.cpp
+// off. Since bout 131 (2026-12-04) that is only with no_reins_follow_hands.txt: by default his
+// hand stays with the player's and the reins follow it (ReinFollow.h); the hold made here is
+// then the rest place his hand is kept within reach of, and Hold's weight is how far the rein
+// ends go to his fists. No game code here, so it is tested on its own (rein_anchor_selftest); CameraProbe.cpp
 // reads the horse and the game's own hands and poses the arms.
 //
 // Where the reins are. The horse's skeleton has their ends. Mapped on 2026-12-03 from the

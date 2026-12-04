@@ -936,6 +936,19 @@ set_target_properties(rein_anchor_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the loose reins of bout 131: the steering curve, dead zone, recentring
+# and gallop, and the reins following the hands (the soft reach, the rein ends pinned on the
+# horse) (header only). Run:
+#   build\bin\rein_hands_selftest.exe
+add_executable(rein_hands_selftest tests/rein_hands_selftest.cpp)
+target_include_directories(rein_hands_selftest PRIVATE src)
+target_compile_options(rein_hands_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_hands_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the gadgets on Jin's body: the places, taking with the grips, what the
 # sword and the bow keep, drinking at the mouth and throwing (header only). Run:
 #   build\bin\torso_gadgets_selftest.exe

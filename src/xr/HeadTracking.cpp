@@ -1352,11 +1352,11 @@ void ReadReins() {
     read = now;
     const std::wstring path = g_exeDir + L"reins.txt";
     const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    float numbers[12] = {};
+    float numbers[14] = {};
     int count = 0;
     if (exists) {
         std::ifstream file(path);
-        while (file && count < 12 && file >> numbers[count]) {
+        while (file && count < 14 && file >> numbers[count]) {
             ++count;
         }
     }
@@ -1366,13 +1366,15 @@ void ReadReins() {
         logged = true;
         if (next.on) {
             Log("reins: reins.txt ON: the reins %.0f cm ahead of Jin's hips, %.0f up, %.0f to "
-                "each side; a grip pressed within %.0f cm takes them. Pull one side %.0f cm "
-                "back (or both hands %.0f cm to a side) for a full turn; both back %.0f cm "
-                "slows, %.0f stops; held, it goes at %.2f; %.0f cm of drift steers nothing, "
-                "and the steer follows over %.2f s; within %.0f cm a press nearer them than "
-                "the hilt or a gadget takes them too",
-                next.forward, next.up, next.halfWidth, next.reach, next.pull, next.side,
-                next.brakeStart, next.brakeFull, next.go, next.dead, next.smooth, next.guard);
+                "each side; a grip pressed within %.0f cm takes them. The hands %.0f cm to a "
+                "side for a full turn (%.0f cm of drift steers nothing, and the neutral "
+                "recentres over %.1f s within it); both back %.0f cm slows, %.0f stops; both "
+                "forward %.0f cm gallops; held, it goes at %.2f, and the steer follows over "
+                "%.2f s; the left stick to a side always steers; within %.0f cm a press "
+                "nearer them than the hilt or a gadget takes them too",
+                next.forward, next.up, next.halfWidth, next.reach, next.side, next.dead,
+                next.recentre, next.brakeStart, next.brakeFull, next.push, next.go,
+                next.smooth, next.guard);
         } else {
             Log("reins: off (no reins.txt)");
         }
@@ -1617,7 +1619,7 @@ void TakeReins(input::GamepadState* pad) {
     pad->rightShoulder = pad->rightShoulder && !out.held[1] && !g_mountOut.swallow[1];
 }
 
-// While the reins are held, the hands give the left stick (and later the gallop).
+// While the reins are held, the hands give the left stick and the gallop.
 void SteerByReins(input::GamepadState* pad) {
     const reins::Output& out = g_reins.last();
     static reins::Mode lastMode = reins::Mode::Free;
@@ -1630,22 +1632,35 @@ void SteerByReins(input::GamepadState* pad) {
         pad->leftStickX = x;
         pad->leftStickY = y;
     }
-    if (out.gallop) {
-        pad->leftThumb = true;  // later: the mushing flick (Reins.h)
+    // Both hands pushed forward: one click of the stick (L3, the game's gallop), as the
+    // player's own click is; pushed again after coming back, another.
+    static bool spurred = false;
+    static uint64_t clickAt = 0;
+    if (out.gallop && !spurred) {
+        clickAt = now == 0 ? 1 : now;
+        Log("reins: both hands pushed forward %.0f cm: the gallop (L3)", out.forward);
+    }
+    spurred = out.gallop;
+    if (clickAt != 0 && now - clickAt < 150) {
+        pad->leftThumb = true;
     }
     // A change at once (but not more than about 7 a second), and twice a second while held.
     if ((out.mode != lastMode && now - lastLog >= 150) || (out.any() && now - lastLog >= 500)) {
         lastLog = now;
         Log("reins: %s%s; held by %s, back L %.0f R %.0f cm, sideways %.0f cm -> steer %.2f "
-            "(%.0f deg), brake %.0f%%; stick (%.2f,%.2f) sent as (%.2f,%.2f)%s",
+            "(%.0f deg), brake %.0f%%, forward %.0f cm%s; stick (%.2f,%.2f) sent as "
+            "(%.2f,%.2f)%s",
             out.mode != lastMode ? "NOW " : "", reins::ModeName(out.mode),
             out.held[0] && out.held[1] ? "both hands"
             : out.held[0]              ? "the left hand"
             : out.held[1]              ? "the right hand"
                                        : "none",
             out.back[0], out.back[1], out.sideways, out.steer, out.steer * 90.0f,
-            out.brake * 100.0f, realX, realY, pad->leftStickX, pad->leftStickY,
-            out.any() && !steers ? " (the stick pulled back: backing up)" : "");
+            out.brake * 100.0f, out.forward, out.gallop ? " (pushed: gallop)" : "", realX, realY,
+            pad->leftStickX, pad->leftStickY,
+            !out.any() || steers ? ""
+            : realY < -0.5f      ? " (the stick pulled back: backing up)"
+                                 : " (the stick to a side: the stick steers)");
         lastMode = out.mode;
     }
 }
