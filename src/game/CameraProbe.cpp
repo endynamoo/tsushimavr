@@ -101,6 +101,7 @@
 #include "game/SwordBody.h"
 #include "game/GrabChoice.h"
 #include "game/Tanto.h"
+#include "game/HeldBlade.h"
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
 #include "game/ShadowDistance.h"
@@ -1850,6 +1851,7 @@ uint64_t g_swordTouchTick = 0;
 bladetouch::Contact g_swordContact;
 uint64_t g_swordContactTick = 0;
 const char* g_swordTouchWhy = "";  // why it is off now, for the log
+heldblade::Kind g_swordTouchKind = heldblade::Kind::Katana;  // the blade it is for
 // The same for each finger: two points along it, and what is on the palm's side of them.
 constexpr int kFingerRays = 3;  // out of the palm at two joints, and along the finger
 std::atomic<float> g_fingerFree[2] = {0.0f, 0.0f};  // how far each hand is open and empty
@@ -2618,8 +2620,9 @@ void ShowBlade(uintptr_t job, const float* sword) {
     }
     const float radius = g_swordCurve.load(std::memory_order_relaxed);
     const float level = g_swordLevel.load(std::memory_order_relaxed);
+    const heldblade::Spec katana = heldblade::Katana(0.0f);
     for (int i = 0; i < swing::kPoints; ++i) {
-        const float z = 5.0f + 10.0f * static_cast<float>(i);  // up to 85: the tip is at 85.6
+        const float z = heldblade::SwingZ(katana, i);  // 5 to 85: the tip is at 85.6
         const float at[3] = {0.0f, nativedraw::CurveY(z, radius, level), z};
         nativedraw::ToModel(at, sword, model[i]);
         nativedraw::ToModel(model[i], root, world[i]);
@@ -2679,38 +2682,53 @@ float TouchHand(int side, const float world[16], bool active, nativearms::HandTa
     return buzz;
 }
 
-// Keeps the drawn katana out of solid things (BladeTouch.h): turns and moves the right hand
-// that holds it, before the arm is posed, so that the sword, which is placed from the drawn
-// hand, goes with it. `world` is Jin's root. `held`: the sword is in his hand, out of the
-// scabbard. `why` is null when it may stop, or why not. Returns how strongly the right
-// controller should buzz.
-float TouchSword(const float world[16], bool held, const char* why,
+// The katana in the right hand, as HeldBlade.h has it: where the hand slid on its hilt.
+heldblade::Spec KatanaSpec() {
+    return heldblade::Katana(g_anchors.load(std::memory_order_relaxed)
+                                 ? g_hiltSlide.load(std::memory_order_relaxed)
+                                 : 0.0f);
+}
+
+// Keeps the drawn blade (the katana, or the tanto in its reverse grip: `blade`, HeldBlade.h)
+// out of solid things (BladeTouch.h): turns and moves the right hand that holds it, before
+// the arm is posed, so that the blade, which is placed from the drawn hand, goes with it.
+// `world` is Jin's root. `held`: the blade is in his hand, out of its scabbard or sheath.
+// `why` is null when it may stop, or why not. Returns how strongly the right controller
+// should buzz.
+float TouchSword(const float world[16], bool held, const char* why, const heldblade::Spec& blade,
                  nativearms::HandTarget* target) {
     g_swordTouching.store(false, std::memory_order_relaxed);
     if (!g_physicalSword.load(std::memory_order_relaxed)) {
         return 0.0f;
     }
     const uint64_t now = GetTickCount64();
-    const float slide =
-        g_anchors.load(std::memory_order_relaxed) ? g_hiltSlide.load(std::memory_order_relaxed)
-                                                  : 0.0f;
     float hand[16], model[16], sword[16];
     const bool known = held && hilt::HandJoint(*target, hand) &&
-                       hilt::SwordFromHand(hand, slide, model);
-    bladetouch::Shape shape = bladetouch::Straight(hilt::Middle(slide));
-    const float radius = g_swordCurve.load(std::memory_order_relaxed);
-    const float level = g_swordLevel.load(std::memory_order_relaxed);
-    for (int i = 0; i < bladetouch::kPoints; ++i) {
-        shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+                       heldblade::FromHand(blade, hand, model);
+    bladetouch::Shape shape = heldblade::TouchShape(blade);
+    if (blade.curved) {
+        const float radius = g_swordCurve.load(std::memory_order_relaxed);
+        const float level = g_swordLevel.load(std::memory_order_relaxed);
+        for (int i = 0; i < bladetouch::kPoints; ++i) {
+            shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+        }
     }
     bladetouch::Contact contact;
     bool fresh = false;
     {
         std::lock_guard lock(g_swordTouchMutex);
         const char* reason = !held ? "not in his hand" : !known ? "no grip" : why ? why : "";
-        if (std::strcmp(reason, g_swordTouchWhy) != 0) {
-            Log("swordtouch: %s%s", *reason ? "off, " : "ON", reason);
+        static heldblade::Kind saidKind = heldblade::Kind::Katana;
+        if (std::strcmp(reason, g_swordTouchWhy) != 0 || (known && blade.kind != saidKind)) {
+            Log("swordtouch: %s%s (%s)", *reason ? "off, " : "ON", reason,
+                heldblade::KindName(blade.kind));
             g_swordTouchWhy = reason;
+            saidKind = known ? blade.kind : saidKind;
+        }
+        // Another blade in the hand: what the last one met says nothing about this one.
+        if (known && blade.kind != g_swordTouchKind) {
+            g_swordTouchKind = blade.kind;
+            g_swordContactTick = 0;
         }
         g_swordTouchActive = known && !why;
         g_swordTouchTick = now;
@@ -2767,8 +2785,12 @@ float TouchSword(const float world[16], bool held, const char* why,
 // posed them one image ago (g_posedArm). `why` is null when it may stop, or why not;
 // `glide`: the hand may still glide back from where it was held (not in the game's own
 // moves). Returns how strongly the right controller should buzz.
+// `blade` is which blade (HeldBlade.h): the katana, or the tanto in its reverse grip, whose
+// sheath (`sheath`, his model space, its blade along +Z from 0 to its tip) is left out instead
+// of the scabbard's path, so that it still goes in at his waist.
 float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::Torso& torso,
                       const float scabbard[16], bool held, const char* why, bool glide,
+                      const heldblade::Spec& blade, const float* sheath,
                       nativearms::HandTarget* target) {
     static std::mutex mutex;
     static swordbody::Stopper stopper;
@@ -2790,28 +2812,33 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
         lastWhy = "";
         return 0.0f;
     }
-    const float slide =
-        g_anchors.load(std::memory_order_relaxed) ? g_hiltSlide.load(std::memory_order_relaxed)
-                                                  : 0.0f;
     float hand[16], model[16];
     const bool known = held && hilt::HandJoint(*target, hand) &&
-                       hilt::SwordFromHand(hand, slide, model);
+                       heldblade::FromHand(blade, hand, model);
     const char* reason = !held ? "not in his hand" : !known ? "no grip" : why ? why : "";
-    if (std::strcmp(reason, lastWhy) != 0) {
-        Log("swordbody: the blade stops at Jin himself: %s%s", *reason ? "off, " : "ON", reason);
+    static heldblade::Kind lastKind = heldblade::Kind::Katana;
+    if (std::strcmp(reason, lastWhy) != 0 || (known && blade.kind != lastKind)) {
+        Log("swordbody: the blade stops at Jin himself: %s%s (%s)", *reason ? "off, " : "ON",
+            reason, heldblade::KindName(blade.kind));
         lastWhy = reason;
     }
     if (!known) {
         stopper.Reset();
         return 0.0f;
     }
-    swordbody::Shape shape = swordbody::Straight(hilt::Middle(slide));
+    if (blade.kind != lastKind) {
+        stopper.Reset();  // another blade: where the last one was drawn says nothing
+        lastKind = blade.kind;
+    }
     const float radius = g_swordCurve.load(std::memory_order_relaxed);
     const float level = g_swordLevel.load(std::memory_order_relaxed);
-    for (int i = 0; i < swordbody::kSamples; ++i) {
-        shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+    swordbody::Shape shape = heldblade::BodyShape(blade);
+    if (blade.curved) {
+        for (int i = 0; i < swordbody::kSamples; ++i) {
+            shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+        }
+        shape.hand[1] = nativedraw::CurveY(shape.hand[2], radius, level);
     }
-    shape.hand[1] = nativedraw::CurveY(shape.hand[2], radius, level);
     // His body, in his model space.
     swordbody::Joints body;
     for (int k = 0; k < 3; ++k) {
@@ -2855,19 +2882,22 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
     }
     swordbody::Capsule capsules[swordbody::kMostCapsules];
     swordbody::Build(body, capsules);
-    // Never near the scabbard's path, so that the blade goes in at his hip.
+    // Never near the scabbard's path, so that the blade goes in at his hip; for the tanto,
+    // its sheath's at his waist (straight, from its pommel to past its tip).
     constexpr int kSkipParts = 4;
     swordbody::Capsule skip[kSkipParts];
     int skipCount = 0;
-    if (nativesword::Rigid(scabbard)) {
+    const bool tanto = blade.kind == heldblade::Kind::Tanto;
+    const float* path = tanto ? sheath : scabbard;
+    const float from = tanto ? blade.pommel : nativedrop::kScabbardBody.from;
+    const float to = tanto ? blade.tip + 4.0f : nativedrop::kScabbardBody.to;
+    if (path && nativesword::Rigid(path)) {
         float before[3] = {};
         for (int i = 0; i <= kSkipParts; ++i) {
-            const float z = nativedrop::kScabbardBody.from +
-                            (nativedrop::kScabbardBody.to - nativedrop::kScabbardBody.from) *
-                                static_cast<float>(i) / kSkipParts;
-            const float at[3] = {0.0f, nativedraw::CurveY(z, radius, level), z};
+            const float z = from + (to - from) * static_cast<float>(i) / kSkipParts;
+            const float at[3] = {0.0f, tanto ? 0.0f : nativedraw::CurveY(z, radius, level), z};
             float place[3];
-            nativedraw::ToModel(at, scabbard, place);
+            nativedraw::ToModel(at, path, place);
             if (i > 0) {
                 swordbody::Set(before, place, swordbody::kScabbardRoom, &skip[skipCount++]);
             }
@@ -3956,7 +3986,8 @@ struct TantoPose {
     float offset[16] = {};  // its thing = offset * its own joint
     float length = tanto::kTipEnd;
     float handle = tanto::kHandleEnd * 0.5f;
-    float grip = 0.0f;
+    float grip = tanto::kGripDefault;
+    float weight = tanto::kWeightDefault;  // tanto.txt `weight`, of the katana's
     bool crouched = false;
     bool nearMouth = false;
     uintptr_t item = 0;     // its thing, to see where the game shows it
@@ -3966,6 +3997,11 @@ std::mutex g_tantoPoseMutex;
 TantoPose g_tantoPose;
 float g_tantoHeld[16] = {};  // the tanto as it was shown in the hand last (g_tantoPoseMutex)
 bool g_tantoHeldKnown = false;
+
+// The tanto as HeldBlade.h has it, from what DriveTanto decided for this image.
+heldblade::Spec TantoSpec(const TantoPose& p) {
+    return heldblade::Tanto(p.handle, p.length, p.grip, p.weight);
+}
 
 // The katana's and the tanto's reach for the right grip, and the tanto's draw (Tanto.h). After
 // DriveDraw, in the same image: `wrists` the player's (model space), `root` Jin's.
@@ -4237,6 +4273,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.length = length;
     p.handle = handle;
     p.grip = cfg.grip;
+    p.weight = cfg.weight;
     // Taken crouched, it stays ready to assassinate while it is out: the player may rise a
     // little to reach a standing enemy's neck.
     takenCrouched = takenCrouched && out.state != State::Stored;
@@ -4324,8 +4361,10 @@ void TantoProbe(uintptr_t job, uintptr_t joints, uint32_t count) {
 
 // Shows the tanto where DriveTanto has it: on its sheath's line, or in the drawn right hand;
 // its blade for real hits, the assassination's feed, and its sheath's highlight. After every
-// edit of the arms and hands, and after ShowBlade.
-void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count) {
+// edit of the arms and hands, and after ShowBlade. `heading` is the room's turn (its weight,
+// NativeWeight.h), `recoil` the hand's push this image (recoil.txt; model space), or null.
+void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
+               const float* recoil) {
     using tanto::State;
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static std::mutex mutex;
@@ -4366,21 +4405,50 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count) {
     nativedraw::AlongCurve(p.travel, 0.0f, along);
     nativedraw::Compose(along, p.sheath, line);
     std::memcpy(shown, line, sizeof(shown));
+    const heldblade::Spec spec = TantoSpec(p);
+    bool inHand = false;  // all the way in the hand: it trails, and is pushed (HeldBlade.h)
     if (p.state == State::Held || (p.state == State::Returning && p.turn > 0.0f)) {
         float hand[16]{}, held[16]{};
+        // The katana's grip turned half way: the reverse grip (bout 155), the hand `grip` cm
+        // toward its guard (bout 156).
         const bool handOk = ReadFloats(joints + nativesword::kHands[1] * 0x40, hand, 16) &&
-                            hilt::SwordFromHand(hand, 0.0f, held);
-        if (handOk) {  // the katana's grip turned half way: the reverse grip (bout 155)
-            float reverse[16];
-            tanto::ReverseInGrip(p.handle, p.grip, reverse);
-            nativedraw::Compose(reverse, held, held);
-        }
+                            heldblade::FromHand(spec, hand, held);
         if (p.state == State::Held && handOk) {
             std::memcpy(frozen, held, sizeof(frozen));
             frozenKnown = true;
         }
         const float* to = p.state == State::Held && handOk ? held : frozenKnown ? frozen : line;
         nativedraw::Blend(line, to, nativedraw::SmoothStep(0.0f, 1.0f, p.turn), shown);
+        inHand = p.state == State::Held && handOk && p.turn >= 1.0f;
+    }
+    // Its weight, as the katana's (WeighBlade, NativeWeight.h), by its own: it trails less and
+    // comes back faster. Round the hand, not out of what it touches, nor at its sheath.
+    {
+        static nativeweight::Blade weight;
+        static uint64_t logged = 0;
+        static float most = 0.0f;
+        float world[16], moved[16], model[16];
+        nativedraw::Compose(shown, root, world);
+        const bool on = inHand && !p.nearMouth &&
+                        !g_swordTouching.load(std::memory_order_relaxed) &&
+                        !(realhit::MovesFree() && realhit::Finishing());
+        const float w = heldblade::Weight(
+            spec, nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed), 0.0f));
+        if (!inHand && !p.nearMouth) {
+            weight = nativeweight::Blade();
+        } else if (weight.Update(world, heading, w, on, dt, moved, spec.hand) &&
+                   nativesword::Carry(moved, root, kIdentity, model)) {
+            std::memcpy(shown, model, sizeof(shown));
+            most = std::fmax(most, weight.trail());
+        }
+        if (now - logged >= 2000) {
+            if (most > 0.035f) {
+                Log("weight: the tanto trailed up to %.1f deg (weight %.2f)", most * 57.2957795f,
+                    w);
+            }
+            logged = now;
+            most = 0.0f;
+        }
     }
     // Where the game showed it, against where the last image put it (its place is read one
     // image late): whether moving its joint moves it. Once a second while it is out.
@@ -4426,13 +4494,18 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count) {
         nativedraw::ToModel(at, root, putWas);
         putKnown = written;
     }
-    if (feed.held && feed.config.damage > 0.0f) {
+    // Real hits and blocks (BlockHit.cpp: its first and last place are the segment an attack
+    // must cross) follow its own blade, below the fist in the reverse grip (HeldBlade.h
+    // SwingZ). Also with `damage 0`: it still guards (RealHit.cpp leaves its hits out). Without
+    // the hand's push (recoil.txt), as ShowBlade does for the katana: the push is no swing.
+    if (feed.held) {
         float model[swing::kPoints][3], world[swing::kPoints][3];
         for (int i = 0; i < swing::kPoints; ++i) {
-            const float z = 1.0f + (p.length - 1.0f) * static_cast<float>(i) /
-                                       static_cast<float>(swing::kPoints - 1);
-            const float at[3] = {0.0f, 0.0f, z};
+            const float at[3] = {0.0f, 0.0f, heldblade::SwingZ(spec, i)};
             nativedraw::ToModel(at, shown, model[i]);
+            for (int k = 0; k < 3; ++k) {
+                model[i][k] -= recoil ? recoil[k] : 0.0f;
+            }
             nativedraw::ToModel(model[i], root, world[i]);
         }
         realhit::SetBlade(model, world);
@@ -4486,6 +4559,31 @@ bool TantoHandle(nativearms::HandTarget* hand, float* share) {
     tanto::ReverseInGrip(p.handle, p.grip, reverse);
     return nativesword::Carry(kIdentity, reverse, line, frame) &&  // inverse(reverse) * line
            hilt::Grip(frame, 0.0f, hand);
+}
+
+// Whether the tanto is all the way in the drawn right hand now (DriveTanto, this image): out
+// of its sheath and turned into the hand. Then it, not the katana, is the blade that stops at
+// walls, the ground and Jin, trails and is pushed (HeldBlade.h). `spec`, `sheath` (its place
+// on his belt, his model space) and `nearMouth` (its tip at its sheath's mouth), if not null.
+bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
+                  bool* nearMouth = nullptr) {
+    TantoPose p;
+    {
+        std::lock_guard pose(g_tantoPoseMutex);
+        p = g_tantoPose;
+    }
+    const bool held = p.tick != 0 && GetTickCount64() - p.tick <= 100 &&
+                      p.state == tanto::State::Held && p.turn >= 1.0f;
+    if (spec) {
+        *spec = TantoSpec(p);
+    }
+    if (sheath) {
+        std::memcpy(sheath, p.sheath, sizeof(p.sheath));
+    }
+    if (nearMouth) {
+        *nearMouth = p.nearMouth;
+    }
+    return held;
 }
 
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -4750,9 +4848,21 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             }
         }
         float swordBuzz = 0.0f;
+        // The blade in the right hand (HeldBlade.h): the katana, or the tanto all the way in
+        // the hand in its reverse grip (tanto.txt). The same stops, push and weight for both.
+        heldblade::Spec handBlade = KatanaSpec();
+        float tantoSheath[16]{};
+        bool tantoMouth = false;
+        heldblade::Spec tantoBlade;
+        const bool tantoHeld =
+            side == 1 && TantoHeldNow(&tantoBlade, tantoSheath, &tantoMouth);
+        if (tantoHeld) {
+            handBlade = tantoBlade;
+        }
+        const bool katanaHeld = draw.state == nativedraw::State::Held && !(draw.place > 0.0f);
         // recoil.txt: the hand that holds the drawn blade goes back with its push, and the
         // blade with it. Not while the game has his arms, or in its finisher or counter.
-        if (side == 1 && draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
+        if (side == 1 && (katanaHeld || tantoHeld) &&
             control >= 1.0f && blockhit::RecoilOn() && !realhit::Finishing()) {
             float shift[3];
             if (RecoilShift(shift)) {
@@ -4771,19 +4881,21 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 std::lock_guard blade(g_bladeMutex);
                 pulled = g_forcePull.active();
             }
-            const bool held = draw.state == nativedraw::State::Held && !(draw.place > 0.0f);
+            const bool held = katanaHeld || tantoHeld;
             const char* why = realhit::Finishing()  ? "a finisher"
                               : control < 1.0f      ? "the game has his arms"
                               : realhit::JinIsDead() ? "Jin is dead"
-                              : pulled              ? "pulled to the hand"
-                              : draw.nearMouth      ? "at the scabbard"
+                              : tantoHeld && tantoMouth ? "at the tanto's sheath"
+                              : !tantoHeld && pulled ? "pulled to the hand"
+                              : !tantoHeld && draw.nearMouth ? "at the scabbard"
                                                     : nullptr;
             // The blade stops at Jin himself first, and not in the game's own moves either.
             const bool gameMove = realhit::Finishing() || control < 1.0f || HeroInFinisher();
             const float bodyBuzz = StopSwordAtBody(
                 joints, chest, torso, scabbard, held,
-                why ? why : gameMove ? "one of the game's moves" : nullptr, !gameMove, &target);
-            swordBuzz = std::fmax(TouchSword(world, held, why, &target), bodyBuzz);
+                why ? why : gameMove ? "one of the game's moves" : nullptr, !gameMove, handBlade,
+                tantoHeld ? tantoSheath : nullptr, &target);
+            swordBuzz = std::fmax(TouchSword(world, held, why, handBlade, &target), bodyBuzz);
         }
         // Only the drawn hand stops. The sword has used the player's own above. A hand on
         // the reins stays on them.
@@ -5729,8 +5841,9 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
 // use the blade from before this (ShowBlade), so that the push itself is no swing. With
 // recoil.txt the push is by what met it (Recoil.h Plan), and the right hand goes back too
 // (in the next image, PoseJinArms). Never while the game has his arms, or in its finisher or
-// counter.
-void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
+// counter. Once an image, for the blade in the right hand (HeldBlade.h): the katana on
+// `sword` (637), turned round `pivotZ` along it, or the tanto on the joint it hangs on.
+void KickBlade(uintptr_t job, uintptr_t joints, bool held, uint32_t sword, float pivotZ) {
     static std::mutex mutex;
     static recoil::Recoil push;
     static LARGE_INTEGER lastTime{};
@@ -5743,7 +5856,6 @@ void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
                                         static_cast<double>(frequency.QuadPart));
     lastTime = time;
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    const uint32_t sword = nativesword::kProps[0];
     float root[16]{}, joint[16]{}, world[16]{}, model[16]{}, turn[3]{}, shift[3]{};
     blockhit::Met met;
     float age = 0.0f;
@@ -5761,9 +5873,6 @@ void KickBlade(uintptr_t job, uintptr_t joints, bool held) {
         return;
     }
     nativedraw::Compose(joint, root, world);
-    const float pivotZ = g_anchors.load(std::memory_order_relaxed)
-                             ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
-                             : nativeweight::kPivot[2];
     if (fresh && age < 0.2f && full) {
         recoil::Hit hit;
         hit.guard = met.guard;
@@ -6794,7 +6903,21 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     for (int k = 0; k < 3 && bladeHeld; ++k) {
         unpushed[12 + k] -= late.recoil[k];  // nor the hand's push (recoil.txt)
     }
-    KickBlade(job, joints, bladeHeld);  // the last change to the sword
+    // The push (recoil.txt) once an image, for the blade in the right hand: the katana here,
+    // or the tanto after PoseTanto has put it in the hand (HeldBlade.h).
+    TantoPose tantoPose;
+    {
+        std::lock_guard pose(g_tantoPoseMutex);
+        tantoPose = g_tantoPose;
+    }
+    const bool tantoOut = tantoPose.tick != 0 && GetTickCount64() - tantoPose.tick <= 100 &&
+                          tantoPose.state != tanto::State::Stored;
+    if (!tantoOut) {
+        KickBlade(job, joints, bladeHeld, nativesword::kProps[0],
+                  g_anchors.load(std::memory_order_relaxed)
+                      ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
+                      : nativeweight::kPivot[2]);  // the last change to the sword
+    }
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
     LightScabbard(job, joints, draw);
@@ -6803,7 +6926,14 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     KeepOthers(joints, count, draw);
     TraceBodyGap(job, joints, count, frame);  // the combat arbiter's 'body:' lines
     ShowBlade(job, bladeHeld ? unpushed : nullptr);
-    PoseTanto(job, joints, count);  // tanto.txt: after ShowBlade, its blade instead
+    PoseTanto(job, joints, count, frame.turn,
+              late.recoil);  // tanto.txt: after ShowBlade, its blade instead
+    if (tantoOut) {
+        // Its push as the katana's: on the joint it hangs on while out (only when it is that
+        // joint's own place, tanto.txt `attach`), round the hand on its handle.
+        const bool tantoHeld = TantoHeldNow() && tantoPose.attach && tantoPose.safe;
+        KickBlade(job, joints, tantoHeld, tantoPose.joint, TantoSpec(tantoPose).hand);
+    }
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -7372,6 +7502,13 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
     bool active = false;
     {
         std::lock_guard shared(g_swordTouchMutex);
+        // The katana or the tanto (HeldBlade.h): another blade starts again.
+        static heldblade::Kind kind = heldblade::Kind::Katana;
+        if (g_swordTouchKind != kind) {
+            kind = g_swordTouchKind;
+            blade = bladetouch::Blade();
+            lastKnown = false;
+        }
         std::memcpy(pose, g_swordTouchPose, sizeof(pose));
         shape = g_swordTouchShape;
         active = known && g_swordTouchActive && g_swordTouchTick != 0 &&

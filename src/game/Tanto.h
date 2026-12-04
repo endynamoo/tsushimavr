@@ -54,7 +54,11 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   neck <cm>     how near its tip must be to an unaware enemy's neck (5 to 60; 20)
 //   damage <x>    its real hits' damage, of the katana's (0 to 2; 0.5). 0: no hits at all
 //   crouch <cm>   how far the player's head is down for "crouched" (5 to 80; 20)
-//   grip <cm>     moves it along its blade in the hand (-20 to 20; 0), for the headset test
+//   grip <cm>     moves the hand along its handle, toward the guard (-20 to 20; 2.5; below 0
+//                 toward the pommel). Bout 156 (the owner): "a little closer up against the
+//                 guard", 2 to 3 cm from the handle's middle
+//   weight <x>    its weight, of the katana's (0 to 2; 0.35): how far it trails (NativeWeight.h)
+//   nodrop        let go away from its sheath, it goes back by itself instead of falling
 //   button y|x|rt the game's assassination button (y)
 //   attach <joint> the joint it hangs on while out of its sheath (0 to 1023; 637, the
 //                 katana's drawn one). 0: its own joint is moved, only if nothing else is on it
@@ -65,6 +69,8 @@ inline constexpr float kReachDefault = 12.0f;
 inline constexpr float kNeckDefault = 20.0f;
 inline constexpr float kDamageDefault = 0.5f;
 inline constexpr float kCrouchDefault = 20.0f;
+inline constexpr float kGripDefault = 2.5f;    // cm toward the guard (bout 156)
+inline constexpr float kWeightDefault = 0.35f;  // of the katana's: a short, light blade
 
 struct Config {
     bool on = false;
@@ -72,7 +78,9 @@ struct Config {
     float neck = kNeckDefault;
     float damage = kDamageDefault;
     float crouch = kCrouchDefault;
-    float grip = 0.0f;
+    float grip = kGripDefault;
+    float weight = kWeightDefault;
+    bool drop = true;
     Button button = Button::Y;
     uint32_t attach = kAttachDefault;
     bool assassinate = true;
@@ -121,6 +129,10 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 5.0f, 80.0f, &c.crouch);
         } else if (w == "grip") {
             number(i + 1, -20.0f, 20.0f, &c.grip);
+        } else if (w == "weight") {
+            number(i + 1, 0.0f, 2.0f, &c.weight);
+        } else if (w == "nodrop") {
+            c.drop = false;
         } else if (w == "attach") {
             float joint = static_cast<float>(c.attach);
             number(i + 1, 0.0f, 1023.0f, &joint);
@@ -249,16 +261,28 @@ inline Pick Choose(const Reach& r, grab::Result* out = nullptr) {
 // --- The reverse grip ------------------------------------------------------------------------
 // Bout 155 (the owner): the tanto is taken and held in a reverse grip, its blade down out of
 // the little finger's side, as in all of the game's assassinations. It is the katana's grip of
-// the right hand (hilt::Grip, HiltAnchor.h) turned half way round, with its handle's middle
-// where the katana's fingers hold (hilt::Middle(0), 1.75 cm on the katana's Z). Turned about
-// the grip's Y: the edge stays on the same side of the hand.
+// the right hand (hilt::Grip, HiltAnchor.h) turned half way round, with the middle of what the
+// fingers hold (hilt::Middle(0), 1.75 cm on the katana's Z) at HandOn on the tanto's Z. Turned
+// about the grip's Y: the edge stays on the same side of the hand.
 inline constexpr float kGripMiddle = 0.5f * (-1.8f + 5.3f);  // hilt::Middle(0)
+inline constexpr float kGuardZ = 0.0f;   // GUESS: its guard, on its Z (Tanto.h's header)
+inline constexpr float kHandSpan = 0.5f * (5.3f + 1.8f);  // the fingers, each way of the middle
+
+// Where the middle of the hand is on its Z: the handle's middle, `grip` cm toward the guard
+// (bout 156: "a little closer up against the guard"), never past the guard and never off the
+// handle's end (twice its middle).
+inline float HandOn(float handle, float grip) {
+    const float g = std::isfinite(grip) ? grip : kGripDefault;
+    const float low = std::fmin(2.0f * handle + 1.0f, kGuardZ - 1.0f);
+    return std::fmax(low, std::fmin(kGuardZ, handle + g));
+}
 
 // The tanto in the space of the katana's grip (rows X, Y, Z, place): a point `z` on its blade
-// is at `kGripMiddle + handle - grip - z` on the katana's Z. `grip` (tanto.txt) moves the hand
-// toward its pommel.
+// is at `kGripMiddle + HandOn(handle, grip) - z` on the katana's Z. So the blade runs the other
+// way from the katana's, out of the little finger's side, and its handle is in the fist.
 inline void ReverseInGrip(float handle, float grip, float out[16]) {
-    const float m[16] = {-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, kGripMiddle + handle - grip, 1};
+    const float m[16] = {-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0,
+                         0, 0, kGripMiddle + HandOn(handle, grip), 1};
     for (int i = 0; i < 16; ++i) {
         out[i] = m[i];
     }

@@ -33,10 +33,11 @@ void TestConfig() {
     Check("config: an empty file is on, with the defaults",
           c.on && c.reach == kReachDefault && c.neck == kNeckDefault &&
               c.damage == kDamageDefault && c.crouch == kCrouchDefault &&
-              c.button == Button::Y && c.attach == kAttachDefault && c.assassinate && c.grip == 0.0f);
-    c = Parse(true, "reach 15\nneck 25, damage 0.25 crouch 30 grip -3 button rt attach 640");
+              c.button == Button::Y && c.attach == kAttachDefault && c.assassinate && c.grip == kGripDefault &&
+              c.weight == kWeightDefault && c.drop);
+    c = Parse(true, "reach 15\nneck 25, damage 0.25 crouch 30 grip -3 button rt attach 640 weight 0.5 nodrop");
     Check("config: every word", c.reach == 15.0f && c.neck == 25.0f && c.damage == 0.25f &&
-                                    c.crouch == 30.0f && c.grip == -3.0f &&
+                                    c.crouch == 30.0f && c.grip == -3.0f && c.weight == 0.5f && !c.drop &&
                                     c.button == Button::RightTrigger && c.attach == 640);
     c = Parse(true, "REACH 99 neck 2 damage -1 button z");
     Check("config: out of range keeps the default",
@@ -133,8 +134,21 @@ void TestReverse() {
     Check("reverse: the handle in the fingers", std::fabs(handleZ - kGripMiddle) < 1e-4f);
     Check("reverse: the blade out of the little finger's side", tipZ < kGripMiddle - 30.0f);
     Check("reverse: the edge's side kept", m[5] == 1.0f && m[0] == -1.0f);
-    ReverseInGrip(-4.7f, 2.0f, m);
-    Check("reverse: grip moves the hand toward the pommel", std::fabs((-4.7f - 2.0f) * m[10] + m[14] - kGripMiddle) < 1e-4f);
+    ReverseInGrip(-4.7f, -2.0f, m);
+    Check("reverse: a grip below 0 moves the hand toward the pommel",
+          std::fabs((-4.7f - 2.0f) * m[10] + m[14] - kGripMiddle) < 1e-4f);
+    // Bout 156: "a little closer up against the guard": 2.5 cm by default.
+    ReverseInGrip(-4.7f, kGripDefault, m);
+    const float hand = -4.7f + kGripDefault;
+    Check("grip: by default the hand is 2.5 cm nearer the guard",
+          std::fabs(hand * m[10] + m[14] - kGripMiddle) < 1e-4f &&
+              std::fabs(HandOn(-4.7f, kGripDefault) - (-2.2f)) < 1e-4f);
+    // The guard (its 0) is then nearer the fingers' middle: 2.2 cm, from 4.7.
+    const float guardAt = kGuardZ * m[10] + m[14];
+    Check("grip: the guard 2.2 cm from the fingers' middle", std::fabs(guardAt - kGripMiddle + 2.2f) < 1e-4f);
+    Check("grip: never past the guard", HandOn(-4.7f, 20.0f) == kGuardZ);
+    Check("grip: never off the handle's end", HandOn(-4.7f, -20.0f) >= -9.4f + 0.99f);
+    Check("grip: NAN is the default", HandOn(-4.7f, NAN) == HandOn(-4.7f, kGripDefault));
 }
 
 void TestPriority() {
