@@ -24,6 +24,8 @@
 | 18 | Reins probe (ride, off, on, off) | — | — | open |
 | 19 | Launcher: clips, System tree, Default, presets | partly seen | — | open |
 | 23 | Tanto physics: walls, trees, ground, body; blocks with its own blade; drops and sticks; hand nearer the guard | — | — | next restart |
+| 27 | PROBE BOUT for the true skip: put skip_probe.txt in; in a replayed story scene press START, read the menu, resume; then START, pick Skip, say "now" | — | — | needs you; then I build the real skip |
+| 28 | PROBE BOUT for the red-attack sound: sound_probe.txt + sound_block.txt; say "now" at a red attack | — | — | needs you; then it is muted for good |
 | 26 | Combat haptics: twist ticks, worse guard = bigger shake, big block = big shake, damage thud, kill tail; no standoff buzz | — | — | next restart |
 | 25 | One stab kills one body (no kill behind him) | "stabbed 2 at once" | — | next restart: fixed |
 | 24 | Katana on an unaware enemy: a plain hit, never an assassination | — | — | live in bout 158 |
@@ -32,7 +34,6 @@
 | 20 | Prayer pose: Jin's hands glide to prayer while the VR menu is open | — | — | next restart |
 
 ## Being built
-- True cutscene skip: a probe that records the game's own skip, then call it.
 
 ## Beta
 - Hand-to-hand combat.
