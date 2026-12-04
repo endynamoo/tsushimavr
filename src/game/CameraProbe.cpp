@@ -3274,6 +3274,57 @@ void ProbeReinJoints(uintptr_t joints, uint32_t count, bool after) {
     }
     Log("rein probe: the same joints after posing, cm to his posed right hand:%s", text);
 }
+// The rein bisect (rein_bisect.txt, 2026-12-04, bouts 139-140): which joints carry the rein
+// that is seen, by eye. In the saddle it lifts one group of candidate joints 25 cm at a time,
+// 4 s each with 2 s of nothing between, and logs which; the owner says when the rein jumps.
+struct BisectGroup {
+    bool horse;
+    int first, last;
+    const char* name;
+};
+constexpr BisectGroup kBisect[] = {
+    {true, 10, 11, "horse 10-11 (the mod's rein ends)"},
+    {true, 46, 48, "horse 46-48 (on the left rein)"},
+    {true, 56, 58, "horse 56-58 (on the right rein)"},
+    {false, 645, 647, "Jin 645-647"},
+    {false, 652, 654, "Jin 652-654 (at the game's right hand)"},
+    {false, 501, 512, "Jin 501-512 (to the game's left hand)"},
+    {false, 8, 8, "Jin 8"},
+    {true, 12, 45, "horse 12-45"},
+    {true, 59, 120, "horse 59-120"},
+};
+std::atomic<bool> g_reinBisect{false};
+bool WriteJoint(uintptr_t joints, uint32_t joint, const float matrix[16]);
+void ReinBisect(uintptr_t joints, uint32_t count, bool horse) {
+    if (!g_reinBisect.load(std::memory_order_relaxed) || HeroRiding() != 1) {
+        return;
+    }
+    static const uint64_t start = GetTickCount64();
+    const uint64_t t = (GetTickCount64() - start) / 1000;
+    const size_t n = sizeof(kBisect) / sizeof(kBisect[0]);
+    const size_t group = static_cast<size_t>(t / 6) % n;
+    const bool lifted = t % 6 < 4;
+    static std::atomic<int> logged{-1};
+    const int key = lifted ? static_cast<int>(group) : -1;
+    if (logged.exchange(key) != key) {
+        if (lifted) {
+            Log("rein bisect: LIFTED %s", kBisect[group].name);
+        } else {
+            Log("rein bisect: nothing lifted");
+        }
+    }
+    const BisectGroup& g = kBisect[group];
+    if (!lifted || g.horse != horse) {
+        return;
+    }
+    for (int j = g.first; j <= g.last && j < static_cast<int>(count); ++j) {
+        float m[16];
+        if (ReadFloats(joints + static_cast<uintptr_t>(j) * 64, m, 16)) {
+            m[14] += 25.0f;
+            WriteJoint(joints, static_cast<uint32_t>(j), m);
+        }
+    }
+}
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 // `before` is his own pose, before any edit (for his hands on the reins).
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -3580,6 +3631,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         g_reinFistTick = GetTickCount64();
     }
     ProbeReinJoints(joints, count, true);
+    ReinBisect(joints, count, false);
 
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
@@ -4123,6 +4175,7 @@ void OnHorsePoseDone(uintptr_t job, uintptr_t output, uintptr_t joints) {
         FaceHorse(job, joints, count);
         NoteReinEnds(job, joints, count);  // the reins' ends, for his hands on them
         PinReinsToHands(joints, count);    // and then to his hands (ReinFollow.h)
+        ReinBisect(joints, count, true);
         KeepLeftPose(g_heldHorse, job, output, joints, count, wanted);
     }
 }
@@ -11830,6 +11883,12 @@ void ControlThread() {
                                  ? "the reins follow his hands (ON)"
                                  : "his hands go onto the saddle's rein ends "
                                    "(no_reins_follow_hands.txt)");
+        }
+        // rein_bisect.txt lifts candidate joints in turn, to see which carry the rein.
+        const bool bisect = GetFileAttributesW((g_dir + L"rein_bisect.txt").c_str()) !=
+                            INVALID_FILE_ATTRIBUTES;
+        if (g_reinBisect.exchange(bisect) != bisect) {
+            Log("rein bisect: %s", bisect ? "ON (one group lifted 25 cm at a time, 4 s each)" : "off");
         }
         // open_hand.txt opens his empty hands.
         const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
