@@ -16,6 +16,7 @@
 #include "game/Broken.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::hitlog {
 namespace {
@@ -256,6 +257,21 @@ void OnDamage(safetyhook::Context& ctx) {
             flags == kBlockedFlags && Read(hit + 0x94, &amount, 4) && amount == 0.0f &&
             Read(hit + 0x48, &attacker, 8) && attacker) {
             blockhit::BlockedOnJin(attacker);
+        }
+    }
+    // The combat haptics (xr/Haptics.h): a hit on Jin. Its damage is a thud in both hands; a
+    // hit his guard stopped has none, and its block damage makes the clash as heavy as it.
+    if (VtableOf(target) == kHeroVtable) {
+        uint32_t flags = 0;
+        float amounts[2] = {};  // the damage, the block damage
+        if (Read(hit + 0x90, &flags, 4) && Read(hit + 0x94, amounts, sizeof(amounts))) {
+            if (flags == kBlockedFlags && amounts[0] == 0.0f) {
+                xr::NoteBlockDamage(amounts[1]);
+            } else if (amounts[0] > 0.0f) {
+                float most = 0.0f;
+                Read(target + 0x1970, &most, 4);
+                xr::DamageTaken(amounts[0], most);
+            }
         }
     }
     // melee_tags.txt: the route of the game's own hits by Jin (not the mod's, which carry

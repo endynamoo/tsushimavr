@@ -102,6 +102,19 @@ inline const std::vector<Choice>& VignetteChoices() {
     return all;
 }
 
+// haptics.txt (src/xr/Haptics.h, docs/HAPTICS.md): the combat haptics. On by default (no file);
+// the menu's and the interactions' buzzes are the same in every choice, and telegraphs are
+// never felt.
+inline const std::vector<Choice>& HapticsChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
+        {L"Gentle", "contact 0.5\nimpact 0.7\ndamage 0.7\n"},
+        {L"Strong", "contact 1.5\nimpact 1.5\ndamage 1.5\n"},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
+
 // --- Debug switches ----------------------------------------------------------------------
 
 // The mod's diagnostics: each one only logs (or records to a file next to the log), and none
@@ -337,6 +350,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-04): in combat, feel the contact and the impacts, never a
+        // telegraph (docs/HAPTICS.md). On by default (no file); not headset-tested yet.
+        {Tab::Hands, L"haptics.txt", Kind::Choice, L"Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HapticsChoices()},
         // The owner (2026-12-04): the guide in the headset too, the start of the VR menu
         // (docs/VR-MENU.md). On by default; not headset-tested yet.
         {Tab::Hands, L"no_vr_menu.txt", Kind::Off, L"Motion controls guide in game: a prayer clap (both grips and triggers, hands together at your chest) opens it", 0, {}, {}, {}, Rule::None, false, false},

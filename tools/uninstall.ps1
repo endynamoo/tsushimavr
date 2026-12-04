@@ -90,7 +90,7 @@ $names = @(
     'sparks.txt',
     'anchors.txt', 'no_rein_anchors.txt', 'no_reins_follow_hands.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
-    'no_touch_haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',
+    'no_touch_haptics.txt', 'haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',
     'no_body_turn.txt', 'no_walk_turn.txt', 'no_reach_buffer.txt', 'show_head.txt',
     'eye_offset.txt', 'hand_offset.txt', 'elbow_lift.txt', 'room_scale.txt',
     'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',

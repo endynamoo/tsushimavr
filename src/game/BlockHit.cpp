@@ -201,6 +201,25 @@ float Swing(double now) {
     return fastest;
 }
 
+// For the clash in the controllers (xr/Haptics.h): how good the guard was, and what hit it.
+haptics::GuardFeel FeelOf(blade::Guard guard, bool twoHands, float off, float along,
+                          float swing) {
+    haptics::GuardFeel feel;
+    feel.guard = guard;
+    feel.twoHands = twoHands;
+    feel.off = off;
+    feel.along = along;
+    feel.swing = swing;
+    return feel;
+}
+
+haptics::Attack AttackOf(int32_t type, float length, const float move[3]) {
+    haptics::Attack attack;
+    attack.mass = recoil::Mass(recoil::ClassOf(type, length));
+    attack.speed = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]);
+    return attack;
+}
+
 SafetyHookInline g_hook;
 uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
@@ -624,7 +643,15 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     }
     NoteGuard(weapon, owner, guard, false, now);
     if (!g_recoil.load(std::memory_order_relaxed)) {
-        xr::Clash(guard, g_twoHands);  // with recoil.txt, when it lands (Land)
+        // With recoil.txt, when it lands (Land).
+        float mine[3];
+        TipVelocity(mine);
+        const float into = -(mine[0] * at.move[0] + mine[1] * at.move[1] + mine[2] * at.move[2]);
+        const float theirs = std::sqrt(at.move[0] * at.move[0] + at.move[1] * at.move[1] +
+                                       at.move[2] * at.move[2]);
+        xr::ClashFelt(FeelOf(guard, g_twoHands, at.off, at.along,
+                             theirs >= blade::kMoving ? std::fmax(0.0f, into / theirs) : swing),
+                      AttackOf(weapon->type, weapon->length, at.move));
     }
     Log("parry: LB%s for %s by %llX, %s %.0f ms into its window, %.0f ms before they meet: %s "
         "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)",
@@ -648,6 +675,22 @@ Met MetBy(const Weapon* weapon, uintptr_t owner, blade::Guard guard, Source sour
     for (int k = 0; k < 3; ++k) {
         met.at[k] = crossed ? at.at[k] : 0.5f * (g_hilt[k] + g_tip[k]);
         met.move[k] = crossed ? at.move[k] : 0.0f;
+    }
+    if (crossed) {
+        met.off = at.off;
+        met.along = at.along;
+    }
+    // The blade's swing into the attack: against the way the enemy's blade moved, if known,
+    // else its fastest just now.
+    met.swing = Swing(Now());
+    const float theirs = std::sqrt(met.move[0] * met.move[0] + met.move[1] * met.move[1] +
+                                   met.move[2] * met.move[2]);
+    if (theirs >= blade::kMoving && std::isfinite(theirs)) {
+        float mine[3];
+        TipVelocity(mine);
+        const float into =
+            -(mine[0] * met.move[0] + mine[1] * met.move[1] + mine[2] * met.move[2]) / theirs;
+        met.swing = std::isfinite(into) ? std::fmax(0.0f, into) : met.swing;
     }
     if (weapon) {
         met.type = weapon->type;
@@ -1009,18 +1052,9 @@ void Show(const Met& in) {
         g_met.number = number;
         g_metTime = Now();
     }
-    // A heavy or fast weapon is felt more.
-    float scale = 1.0f, strength = 1.0f, settle = recoil::kSettle;
-    if (RecoilOn(&strength, &settle)) {
-        recoil::Hit hit;
-        hit.guard = in.guard;
-        hit.twoHands = in.twoHands;
-        hit.weapon = recoil::ClassOf(in.type, in.length);
-        hit.speed = std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] +
-                              in.move[2] * in.move[2]);
-        scale = recoil::Plan(hit, strength, settle).felt;
-    }
-    xr::Clash(in.guard, in.twoHands, scale);
+    // The worse the guard and the heavier the weapon, the harder it is felt (xr/Haptics.h).
+    xr::ClashFelt(FeelOf(in.guard, in.twoHands, in.off, in.along, in.swing),
+                  AttackOf(in.type, in.length, in.move));
 }
 
 void SetRecoil(bool on, float strength, float settle) {

@@ -42,6 +42,12 @@ struct Met {
     int32_t type = -1;   // the game's type of what met the blade (EnemyGuard.h), or -1
     float length = 0.0f;  // cm, or 0
     Source source = Source::Met;
+    // How good the guard was, for the clash in the controllers (xr/Haptics.h GuardFeel),
+    // below 0 when not known: degrees from a right angle to the attack, where on the blade
+    // (0 its hilt, 1 its tip), and the blade's swing into it (cm/s).
+    float off = -1.0f;
+    float along = -1.0f;
+    float swing = -1.0f;
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
