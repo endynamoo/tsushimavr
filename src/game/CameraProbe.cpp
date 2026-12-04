@@ -2628,7 +2628,8 @@ struct LateArm {
 };
 
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
-                               const float* leftHand, bool leftTracked);
+                               const float* leftHand, bool leftTracked,
+                               const float* elbow = nullptr);
 void MeasureBowReach(const float root[16], const float wrists[2][3], const bool valid[2],
                      const torsogadgets::Body& body, const float eye[3],
                      const nativedraw::SwordDraw::Output& draw);
@@ -2636,7 +2637,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
-                    const nativearms::HandTarget hands[2], const bool handsTracked[2]);
+                    const nativearms::HandTarget hands[2], const bool handsTracked[2],
+                    const float* elbow);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -2897,10 +2899,19 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         float eye[3];  // the view, in his model space
         toModel(frame.eyeFromRoot, eye);
         // The bow's and the quivers' spots hang on the same anchors as the gadgets.
-        const torsogadgets::Body body = BodyAnchors(chest, torso, leftHand, tracked[0]);
+        // The left elbow as posed (the last image's: the arms are posed after this), so the
+        // forearm's things lie along it.
+        float elbowJoint[16];
+        const bool elbowRead =
+            ReadFloats(joints + static_cast<uintptr_t>(nativearms::kArms[0].forearm) * 64,
+                       elbowJoint, 16) &&
+            std::isfinite(elbowJoint[12]) && std::isfinite(elbowJoint[13]) &&
+            std::isfinite(elbowJoint[14]);
+        const float* elbow = elbowRead ? elbowJoint + 12 : nullptr;
+        const torsogadgets::Body body = BodyAnchors(chest, torso, leftHand, tracked[0], elbow);
         MeasureBowReach(world, wrists, frame.valid, body, eye, draw);  // vr_bow.txt, the grips
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
-                       world, targets, tracked);  // torso_gadgets.txt
+                       world, targets, tracked, elbow);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
     }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
@@ -5393,8 +5404,12 @@ bool ThingInModel(uintptr_t item, const float root[16], float out[3]) {
 // (`leftHand` like joint 513, or null: no wrist anchor). The gadgets, the bow's spot and the
 // quivers' spots all use it, so they follow his body together.
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
-                               const float* leftHand, bool leftTracked) {
+                               const float* leftHand, bool leftTracked, const float* elbow) {
     torsogadgets::Body body;
+    if (elbow && leftHand && leftTracked) {
+        body.elbowKnown = true;
+        std::memcpy(body.elbow, elbow, sizeof(body.elbow));
+    }
     for (int i = 0; i < 3; ++i) {
         body.chest[i] = joints[nativespine::kChest * 16 + 12 + i];
         body.hips[i] = joints[3 * 16 + 12 + i];
@@ -6388,7 +6403,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
-                    const nativearms::HandTarget hands[2], const bool handsTracked[2]) {
+                    const nativearms::HandTarget hands[2], const bool handsTracked[2],
+                    const float* elbow) {
     namespace tg = torsogadgets;
     LightDropped(grips, valid, world);
     const tg::Config config = xr::GadgetConfig();
@@ -6404,7 +6420,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         g_gadgetPlacedCount = 0;
         return;
     }
-    const tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked);
+    const tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked, elbow);
     tg::Reaches reach;
     reach.known = true;
     tg::Unknown(&reach);
@@ -10523,9 +10539,9 @@ void ControlThread() {
                 gadgets.leastSpeed != was.leastSpeed || gadgets.settleMs != was.settleMs) {
                 if (gadgets.on) {
                     Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of a kunai (on "
-                        "the chest strap, left of the breastbone), a sticky bomb (chest pouch, "
-                        "right, high) or a smoke bomb (chest pouch, right, low) or the gourd "
-                        "(on the belt, right of the buckle) takes it; the gourd held within "
+                        "the left forearm, right hand only), a sticky bomb (chest pouch, "
+                        "right) or a smoke bomb (right flank, in front) or the gourd "
+                        "(on the belt at his right front) takes it; the gourd held within "
                         "%.0f cm of the mouth: the trigger of its hand (RG/RT, LG/LT) presses "
                         "%s (the heal, one per press, %.1f s apart at least) and that trigger "
                         "does not reach the game while it is there; a tool let go at "

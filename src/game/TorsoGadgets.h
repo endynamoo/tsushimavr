@@ -89,8 +89,10 @@ struct Place {
 inline constexpr Place kPlaces[kItems] = {
     {Item::Gourd, Anchor::Belt, {25.0f, -20.0f, 2.0f}, true, "on the belt at his right front"},
     // Bout 107 (the owner): "perhaps put kunai on a forearm": on the left forearm, taken by
-    // the right hand across the body, far from the hilt at his left hip.
-    {Item::Kunai, Anchor::Wrist, {-10.0f, 0.0f, 3.0f}, true, "on the left forearm"},
+    // the right hand across the body, far from the hilt at his left hip. Bout 108: "anchored on
+    // both ends and on the left side of the left forearm": flat on its outer side, the
+    // handles' ends 1 cm behind the wrist and the points 23 (the elbow is 24 back).
+    {Item::Kunai, Anchor::Wrist, {-5.0f, 4.5f, 0.0f}, true, "on the left forearm"},
     {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
@@ -175,6 +177,11 @@ struct Body {
     bool wristKnown = false;
     float wrist[3] = {};     // the left wrist
     float wristForward[3] = {1.0f, 0.0f, 0.0f};  // along the left hand's fingers
+    // The left elbow as posed (joint 505): with it the forearm's own line, elbow to wrist,
+    // is the wrist anchor's forward, so a thing on the forearm is held at both ends (the
+    // owner, bout 108: "anchored on both ends").
+    bool elbowKnown = false;
+    float elbow[3] = {};
 };
 
 // Jin standing at rest, the player upright, as the pose thread logged it in bouts 98 to 100
@@ -203,6 +210,10 @@ inline float Distance(const float a[3], const float b[3]) {
     const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
     return Length(d);
 }
+
+// An elbow this near the wrist, or this far, is not his forearm (its 24 cm, NativeArms.h).
+inline constexpr float kForearmLeast = 12.0f;
+inline constexpr float kForearmMost = 40.0f;
 
 // An anchor's frame in his model space: its point and its axes. A thing worn there is its
 // child: it keeps its place and turn in this frame (the owner, 2026-12-03: "a child to an
@@ -253,8 +264,19 @@ inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
             if (!body.wristKnown) {
                 return false;
             }
-            // Along the fingers; its up as near his up as can be.
+            // Along the forearm, elbow to wrist (along the fingers without the elbow); its up
+            // as near his up as can be.
             float f[3] = {body.wristForward[0], body.wristForward[1], body.wristForward[2]};
+            if (body.elbowKnown) {
+                const float arm[3] = {body.wrist[0] - body.elbow[0], body.wrist[1] - body.elbow[1],
+                                      body.wrist[2] - body.elbow[2]};
+                const float al = Length(arm);
+                if (al > kForearmLeast && al < kForearmMost) {
+                    for (int i = 0; i < 3; ++i) {
+                        f[i] = arm[i];
+                    }
+                }
+            }
             const float fl = Length(f);
             if (!(fl > 1.0e-3f)) {
                 return false;
@@ -343,10 +365,10 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
         out->at[i] = place[i];
     }
     if (item == Item::Kunai) {
-        // Along the left forearm, points toward the elbow, flat on its top.
+        // Along the left forearm, points toward the elbow, flat on its outer (left) side.
         for (int i = 0; i < 3; ++i) {
             z[i] = -f.forward[i];
-            x[i] = f.left[i];
+            x[i] = f.up[i];
         }
         if (!Unit(z)) {
             return false;

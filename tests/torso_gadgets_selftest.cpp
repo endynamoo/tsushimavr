@@ -1135,7 +1135,32 @@ void TestWorn() {
     tg::Frame wrist;
     Check("worn: wrist frame", tg::AnchorFrame(armed, tg::Anchor::Wrist, &wrist));
     Check("worn: kunai on the forearm", tg::PlacePoint(armed, tg::kPlaces[Index(Item::Kunai)], place));
-    Check("worn: the kunai behind the wrist, on top", place[0] < 25.0f && place[2] > 110.0f);
+    Check("worn: the kunai behind the wrist, on its left side",
+          place[0] < 30.0f && place[1] > 12.0f && Near(place[2], 110.0f, 0.5f));
+    {
+        // Bout 108: "anchored on both ends": with the elbow known the forearm's own line is its
+        // forward, whichever way the hand bends.
+        tg::Body bent = armed;
+        bent.elbowKnown = true;
+        bent.elbow[0] = 10.0f;  // 24 cm behind the wrist and 10 below it
+        bent.elbow[1] = 10.0f;
+        bent.elbow[2] = 100.0f;
+        bent.wristForward[0] = 0.0f;  // the hand bent straight down
+        bent.wristForward[2] = -1.0f;
+        tg::Frame line;
+        Check("worn: the forearm's line", tg::AnchorFrame(bent, tg::Anchor::Wrist, &line) &&
+                                              line.forward[0] > 0.85f && line.forward[2] > 0.3f);
+        float onArm[3];
+        tg::PlacePoint(bent, tg::kPlaces[Index(Item::Kunai)], onArm);
+        tg::Pose worn;
+        Check("worn: the kunai along the forearm, both ends on it",
+              tg::WornPose(Item::Kunai, line, onArm, &worn) && worn.z[0] < -0.85f &&
+                  worn.y[1] > 0.9f);
+        bent.elbow[0] = 29.0f;  // 1 cm from the wrist: not a forearm, the fingers again
+        bent.elbow[2] = 110.0f;
+        Check("worn: no forearm, the fingers",
+              tg::AnchorFrame(bent, tg::Anchor::Wrist, &line) && line.forward[2] < -0.99f);
+    }
     Check("worn: kunai pose", tg::WornPose(Item::Kunai, wrist, place, &pose));
     Check("worn: the kunai points toward the elbow", pose.z[0] < -0.99f);
     // The pivot: no hand, none; a hand at it, some, toward it, never past the most.

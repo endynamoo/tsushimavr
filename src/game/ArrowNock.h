@@ -146,7 +146,7 @@ inline bool RestPoint(const float index[2][3], const float middle[2][3], float o
 // of the arrow head should be a little more to the right (and opposite for left handed
 // mode)"): this far, level, to the right of the bow's line. A left-handed bow (in the right
 // hand; not built yet) takes it to the left: kRestSide -1.
-inline constexpr float kRestRight = 2.0f;  // cm
+inline constexpr float kRestRight = 5.0f;  // cm (bout 108: "3 more cm right")
 inline constexpr float kRestSide = 1.0f;   // +1 the bow in the left hand, -1 in the right
 
 // `rest` moved kRestRight to the side of the bow's line (`forward`, unit; `up` his up).
