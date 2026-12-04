@@ -39,7 +39,6 @@ add_library(tsushimavr SHARED
     src/game/ProxyRenderer.cpp
     src/game/MeleePhysics.cpp
     src/game/BowPhysics.cpp
-    src/game/MeshRenderer.cpp
     src/xr/HeadTracking.cpp
     src/xr/HudLayer.cpp
     src/xr/ViGEmGamepad.cpp

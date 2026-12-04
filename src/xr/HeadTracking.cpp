@@ -37,7 +37,6 @@
 #include "game/BowPhysics.h"
 #include "game/CameraProbe.h"
 #include "game/MeleePhysics.h"
-#include "game/MeshRenderer.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
 #include "game/RoomMove.h"
@@ -2826,10 +2825,6 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     if (!device || !g_queue) {
         return;
     }
-    static bool meshInitialized = false;
-    if (!meshInitialized && !crash::SafeMode() && g_swapchainFormat != DXGI_FORMAT_UNKNOWN) {
-        meshInitialized = mesh::Initialize(device, g_swapchainFormat, g_exeDir);
-    }
     if (!g_active.load(std::memory_order_relaxed)) {
         return;
     }
@@ -3324,16 +3319,6 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             FillBody(overlayView, equipmentBody, 2);
             g_list->SetGraphicsRoot32BitConstants(2, 16, equipmentBody, 0);
             g_list->DrawInstanced(3, 1, 0, 0);
-            }
-            if (DebugOverlay()) {
-            const XrPosef& meshPose = overlayView.pose;
-            const float meshPosition[3] = {meshPose.position.x, meshPose.position.y,
-                                           meshPose.position.z};
-            const float meshOrientation[4] = {meshPose.orientation.x, meshPose.orientation.y,
-                                              meshPose.orientation.z, meshPose.orientation.w};
-            mesh::Draw(g_list, meshPosition, meshOrientation, std::tan(overlayView.fov.angleLeft),
-                       std::tan(overlayView.fov.angleRight), std::tan(overlayView.fov.angleDown),
-                       std::tan(overlayView.fov.angleUp), g_swapchainWidth, g_swapchainHeight);
             }
             // The proxy body is first-person content: it is only correct when the
             // game image is submitted through the projection layer. Inside the
