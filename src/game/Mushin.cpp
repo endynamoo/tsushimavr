@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/GameSound.h"
 #include "game/Mushin.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
@@ -270,6 +271,7 @@ void Drive(uintptr_t base, const Hands& hands) {
             "the strike%s",
             kName, out.byStick ? "the left stick pushed up" : "L3", s.slow, s.timeMs / 1000.0,
             cost, s.dash ? " dashes to the nearest enemy in front" : "");
+        gamesound::PlayFocusStart();  // the perfect parry's slowed sound (GameSound.h)
     }
     if (out.refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
@@ -312,6 +314,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
     if (out.ended != End::None) {
         xr::TickPulse(0.35f);  // a light tick
+        gamesound::PlayFocusEnd();
         g_dashTarget.store(0, std::memory_order_relaxed);
         Log("%s: ENDS (%s) after %.1f s: time restored; next in %.1f s", kName,
             EndName(out.ended), (now - focus.startedAt()) / 1000.0, s.cooldownMs / 1000.0);
