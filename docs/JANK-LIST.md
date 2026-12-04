@@ -1,0 +1,167 @@
+# The jank list (2026-12-03, bouts 94 to 123)
+
+The README says: "Their guard is not all the way wired yet, so you will run into animation
+locks, and crashes on animations I haven't found yet." This is everything in the bout logs
+that matches: each L3 mark, each time the game held Jin's body over about 1 s, and each
+crash. Ranked by how much it hurts a player, grouped by cause.
+
+Sources: `build\clips\bout94_log.txt` to `bout123_log.txt` (copies; bouts 94 and 101 have
+no log). Bouts 109 to 123 were gadget and bow tests: no game move, pair or crash in them.
+Where a cause needs more cases, bouts 59 to 93 were read too. Scripts that pull these numbers
+out of the logs are easy to rerun: grep `finisher: START|END`, `body: owner`, `move: JIN`,
+`miss mark`, `CRASH`.
+
+## What was fixed in this branch (feat/jank-locks)
+
+| # | Cause | Fix | Test |
+|---|-------|-----|------|
+| 1 | A game move that misses holds Jin 1.6 to 2.3 s | Handed back 150 ms after Jin's own move ends | `native_climb_selftest`, 12 new checks |
+| 6 | Miss-mark verdict printed `18446744073709552.00 s before L3` | Signed seconds | `debug_tools_selftest`, 2 new checks |
+| 7 | The crash guard's line blamed "an enemy's" move for Jin's own dodge | Says whose it is | log only (check_formats) |
+
+## Ranked list
+
+### 1. A game move that does not land holds Jin's body 1.6 to 2.3 s (lock) - FIXED
+
+The mod hands a killing swing (or a swing in the game's slow motion) to the game's own move:
+it presses X, and the game has Jin's body until the move lands and plays out, or until it
+has clearly missed (`GameMove.h`). A miss was only called after `kStartedLandMs` (1.6 s) once
+X had started his action, so a miss held his body for 1.60 to 2.29 s with nothing happening.
+
+Evidence, bouts 94 to 123 (all five holds over 1 s were game moves; every pair was under 0.9 s):
+
+| Bout, time | Move | Swing's enemy | Where the game's move went | Result | Jin's own move ended | Body back |
+|---|---|---|---|---|---|---|
+| 95, 14:26:44.84 | finisher, key 74BF08798839B183 | DualSword DDB000 (0.33 hp) | SpikeShieldman DF9000 | did not land | +1.16 s | +1.78 s |
+| 95, 14:26:49.07 | finisher, key 74BF08798839B184 | SpikeShieldman DF9000 (5.83 hp) | the same (his shield took it) | did not land; the DualSword killed Jin at +0.96 s, inside the hold | +0.91 s | +1.78 s |
+| 108, 19:04:57.84 | dash strike, key 9D0BD26E2ABECFEF | Halberdman 1DB000 | HeavyAxeman 1EA000 (took 187 to 61 hp, uncounted) | did not land; the katana was sheathed (cause 3); L3 mark 3 at 19:05:01 | +0.86 s | +1.62 s |
+| 108, 19:06:28.23 | counter | Halberdman 414000 | the same | landed 219 ms | - | +1.27 s (normal) |
+| 108, 19:06:33.81 | finisher | EliteSwordman 43C000 | the same | landed 266 ms | - | +1.76 s (normal) |
+
+Over bouts 59 to 108: 17 finishers, counters and dash strikes did not land (43 landed). In
+the 15 misses whose move trace was on, Jin's own melee move (his melee component +0x500,
+the `move: JIN ... state` lines) had ended 0.22 to 1.47 s after X, 0.3 to 1.5 s before the
+body came back. In every landing the hit came 0.22 to 0.47 s after X, while his move still
+ran (where traced, it ended 1.24 s or more after X).
+
+The fix (`GameMove.h` kMoveOverMs, `RealHit.cpp`): once X has started his action and a move
+of his has been seen starting since X, its end (state -1 for 150 ms, never before 400 ms
+after X) is the miss, and his body goes back then (log: `finisher: the game's ...: it did
+not land: Jin's own move ended N ms after X`). Only the finisher, the counter and the dash
+strike; the end-suffering (he walks to the enemy first), the execution and the standoff
+strike keep the old timing. If no move of his is seen starting (only the one before X), the
+old 1.6 s applies. Replayed on the logged timelines (times from the swing, as in the
+table), the three misses above come back at +1.31, +1.06 and +1.01 s instead of +1.78, +1.78
+and +1.62 s; the early ones of bouts 88 and 89 (his move over 0.22 s after the swing) about
+0.4 s after X instead of 1.76 s after the swing.
+
+### 2. The game's X goes to another enemy than the one the swing hit - OPEN
+
+6 of the 17 misses (bouts 67, 68, 71, 81, 95, 108): `finisher: X aimed at A` but `move: JIN
+... starts move key ... at enemy B`. The mod writes X's target (Jin's holder +0x530) back
+39 to 50 times while it waits, and the game still picks B. The mod watches only A's health,
+so it calls a miss although B took the hit (bout 108: the HeavyAxeman lost 126 hp, and it
+counted for nothing), and the enemy the player cut (bout 95: a DualSword at 0.33 hp) lives.
+
+Proposed fix: at the move's start, read whom Jin's move is aimed at (his holder +0x510, the
+spec the `move: JIN ... at enemy` line reads) and, if it is not the swing's enemy, either
+watch that enemy's health for the landing too, or cancel X (`input::ReleaseAttack`) at once
+and make the player's own hit on A. The second keeps the swing's meaning; it needs the spec's
+target read outside HitLog (SpecTarget). Not done blind: test it in a bout with two enemies
+close together.
+
+### 3. The katana sheathed itself after a game move (bout 108, L3 mark 3) - FIXED (f8141be)
+
+The dash strike of cause 1 swept the blade to the scabbard mouth with the grip held: `draw:
+SLIDING (in)` 190 ms into the strike, `draw: SHEATHED` the moment the move ended
+(19:04:59.454), while the game still had the katana in his hand (`sword: 637 hand=1`). The
+player had no blade (`0 blade images` at the L3 3.3 s later). Already on main: no sheathing
+while the game has his body (`HeroInFinisher`, `NativeDraw.h` Enters). Cause 1 shortens the
+window as well.
+
+### 4. Enemies' guards: the paired block plays for few of them - OPEN (the README's "not all the way wired")
+
+- A blade meeting an open guard: `deflect: ... his paired deflect STARTED` 3 times
+  (HeavyShieldman 2, SpikeShieldman 1), `the game planned no pair for him` 11 times
+  (SpikeShieldman 4, DualSword 2, Halberdman 3, HeavyShieldman 2). The plan of Jin's ability
+  was refused with 0 rows (`fake attack: pair: plan of ... refused, 0 rows`, 33 lines). Those
+  enemies take the contact with no block animation.
+- `guard: swing N ... not blocked by his guard window: it is closed` 27 times.
+- Pairs that did play held Jin 0.27 to 0.89 s (14 holds, bouts 96 and 106): the 0.8 s limit,
+  the break-out and the cooldown work (`combat: body: ... (limit, ended by us)`). Five times
+  the player broke out of the game's own block (`broken out, the game's own: left to end
+  itself`): his arms came back while the game's block animation went on.
+
+Proposed: capture the deflect per enemy class as the HeavyShieldman's was (`guard: pair:
+captured class N's reaction`), so the plan is not needed; for the game's own block, end it
+on break-out as ours are (SetPairState -1), after a test that this does not crash.
+
+### 5. Enemies never evade - OPEN
+
+`dodge: X is asked to evade` 130 times, played 0: `his node had no reactions at all (its list
+was empty)` 61, `0 rule(s) of type 0, 0 direction(s) tried` 67. Not a lock (they simply do
+not evade). Needs the evade set found per enemy class (`EnemyDodge.cpp`).
+
+### 6. Miss-mark verdicts with 18446744073709552 s - FIXED
+
+Bout 95 mark 3 and bout 108 marks 2 and 7 said `18446744073709552.00 s before L3`: the nearest
+image came 50 ms after L3 and the unsigned difference wrapped (`DebugFormat.h`). Now `-0.05 s`.
+
+### 7. Crashes - none in bouts 94 to 123; the four before are guarded
+
+| Bout | Where | What | Guard (on main) | Fired in bouts 94-123 |
+|---|---|---|---|---|
+| 80 (in 81's log), 86 | +0xB1E620 (+0xB1E130 before the port), reading 0x9C8 | a move update whose spec has no person; 86: Jin's B dodge, key 0000000006336454, aimed at nobody | `RealHit.cpp` OnSpecUpdate skips that update | in 6 bouts (95 to 108; 96 and 108 passed 500 skips), no crash |
+| 84 | +0xB12044, reading 0x30 | a finisher cut short by an enemy's hit: an open ring entry whose +0x510 is null (key 74BF08798839B184) | `FakeAttack.cpp` skips that attack check | 80 lines, no crash |
+| 90 | +0xB205B8, reading 0x9C8 | an enemy's plan reset Jin's move (B dodge, key 0000000006336454) while marked paired with no target person | `HitLog.cpp` GuardPairReset clears the stale mark | 0 (bouts 92, 93: once each) |
+
+Notes:
+- The skip line says `an enemy's move update skipped`, but in all six bouts it fired as Jin
+  himself started an untargeted move: the B dodge (0000000006336454) or the X draw-strike
+  from the air (F8956FE92F6CD9D3), `at other 0` (bout 98: 95611255EF4E58CC). His move still
+  ran its phases (1, 4, 5, -1), so the skip froze nothing. The line now says whose it was
+  (`guard: Jin's move update skipped`).
+- `launch: the last start ... did NOT close normally` is on all 50 starts without a crash:
+  the game is ended without DLL_PROCESS_DETACH (killed, or it terminates itself), so the line
+  says nothing. Only `, crashed: ...` after it is a crash. Proposed: say "no crash recorded"
+  when there was none, and keep "did NOT close normally" out of the launcher's report.
+
+### 8. Other long holds that are the game's own (not locks)
+
+- Jin paired with an enemy over 1 s: 13 times; 2.26 s ones are his deaths (bouts 95, 97, 98,
+  `amounts -3.4e38`), 0.93 to 1.25 s are hit reactions, and bout 98 15:40:56 was a horse's
+  kick (3.43 s, the player kept his arms). Normal game animations.
+- Enemies in one move 3.2 to 4.8 s: HeavyShieldman 46E000, HeavyAxeman 1EA000, SpikeShieldman
+  DF9000 (bouts 95 to 108): brutes' combos. Watch for one that does not end.
+
+## The L3 marks (bouts 95 to 108; none in 109 to 123)
+
+29 presses: 9 while riding (the reins press L3, not marks). The 20 marks:
+
+| Verdict | Marks | Cause above |
+|---|---|---|
+| The game's dash strike, then no katana | 108 #3 | 1, 2, 3 |
+| Right after a paired block held Jin 812 ms (limit) | 96 #4 (a hit was made) | 4 |
+| Right after Jin was hit (his hit reaction) | 96 #6 (ray miss, 43 cm) | 8 |
+| No swing images (no katana in hand) | 95 #1, 98 #3 (Jin dead), 107 #1 | - |
+| Rays cast, no enemy known near | 96 #2, 97 #2, 98 #5, 106 #3 | first swings after a draw |
+| The blade never came near (1.9 to 10.5 m) | 95 #3, 96 #3, 108 #2, #6, #7 | swings out of reach |
+| Refused: only a flick | 96 #5, 106 #4 | Swing.h rules |
+| Too slow for a cut (501 cm/s) | 106 #5 | Swing.h rules |
+| Refused: Jin's own horse; no health | 108 #5, #8 | as meant |
+
+Most marks were missed swings, as miss_mark.txt is meant for. Only bout 96 #4 and bout 108 #3
+point at a lock, and both are causes above.
+
+## What to test next bout
+
+Record, then:
+1. Kill swings (finishers) into a SpikeShieldman or HeavyShieldman with his shield up, and
+   slow-motion counters or dash strikes with two enemies close together. Each game move that
+   does not land should give the body back about 0.15 s after Jin's strike ends: look for
+   `it did not land: Jin's own move ended N ms after X` and `finisher: END` within 1.3 s of
+   `finisher: START`. Ask: did Jin ever freeze after a missed finisher? Did a landed finisher
+   ever get cut short (it would say `did not land` while the enemy died)?
+2. The same dash strike as bout 108: the katana must stay in the hand after it.
+3. Note any game move that went to another enemy (`X aimed at A` then `at enemy B`): cause 2.
+4. B dodges and X draws near enemies: no crash, `guard: ... skipped` lines are expected.
