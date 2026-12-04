@@ -943,6 +943,43 @@ void TestSource(const char* root) {
 
 }  // namespace
 
+// Settings new to a folder get their defaults once (2026-12-04: an older build's folder
+// never got the features added since).
+void TestNewDefaults() {
+    const std::vector<Setting>& all = Settings();
+    const std::string line = KnownLine(all);
+    Check("known: one line", line.rfind("known=", 0) == 0 && line.back() == '\n');
+    const std::string value = line.substr(6, line.size() - 7);
+    Check("known: every setting listed", NewDefaults(all, value).empty());
+    for (const Setting& s : all) Check("known: each file in the line", IsKnown(value, s.file));
+    Check("known: not a part of a name", !IsKnown("standoffs.txt.old,xstandoffs.txt", L"standoffs.txt"));
+    Check("known: empty knows nothing", !IsKnown("", L"standoffs.txt"));
+    // An older launcher (no list): every tested switch is offered, never a Debug one.
+    const std::vector<size_t> old = NewDefaults(all, "");
+    size_t tested = 0;
+    for (const Setting& s : all) tested += s.tested && s.tab != Tab::Debug ? 1 : 0;
+    size_t offeredTested = 0;
+    for (size_t i : old) {
+        Check("known: offered ones want a file", FileWanted(all[i], Default(all[i])));
+        Check("known: no Debug switch", all[i].tab != Tab::Debug);
+        offeredTested += all[i].tested ? 1 : 0;
+    }
+    Check("known: every tested switch offered to an old folder", offeredTested == tested);
+    // A list missing one tested switch offers exactly that one.
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (!all[i].tested || all[i].tab == Tab::Debug) continue;
+        std::string without;
+        for (size_t k = 0; k < all.size(); ++k) {
+            if (k == i) continue;
+            if (!without.empty()) without += ',';
+            for (const wchar_t* c = all[k].file; *c; ++c) without += static_cast<char>(*c);
+        }
+        const std::vector<size_t> one = NewDefaults(all, without);
+        Check("known: the missing one alone", one.size() == 1 && one[0] == i);
+        break;
+    }
+}
+
 int main(int argc, char** argv) {
     TestTable();
     TestDebug();
@@ -959,6 +996,7 @@ int main(int argc, char** argv) {
     TestSkip();
     TestHeadsets();
     TestVersionLine();
+    TestNewDefaults();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else

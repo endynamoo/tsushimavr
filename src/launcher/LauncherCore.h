@@ -474,6 +474,52 @@ inline std::string FileText(const Setting& s, const Value& v) {
     return text + "\n";
 }
 
+// The settings a launcher has already offered in a game folder, kept in its own file as
+// `known=<file>,<file>,...` (2026-12-04, a tester on an older build: features added since
+// never came on, because the defaults were only written into a folder with no settings at
+// all). A setting not in the list is new to this folder: its default file is written once
+// if it is missing (nothing is ever removed, and a file already there is the player's).
+inline constexpr const char* kKnownKey = "known";
+
+inline std::string KnownLine(const std::vector<Setting>& all) {
+    std::string line = std::string(kKnownKey) + "=";
+    bool first = true;
+    for (const Setting& s : all) {
+        if (!first) line += ',';
+        first = false;
+        for (const wchar_t* c = s.file; *c; ++c) line += static_cast<char>(*c < 128 ? *c : '?');
+    }
+    return line + "\n";
+}
+
+// Whether `file` is in a `known=` value (the text after the '=').
+inline bool IsKnown(const std::string& value, const wchar_t* file) {
+    std::string name;
+    for (const wchar_t* c = file; *c; ++c) name += static_cast<char>(*c < 128 ? *c : '?');
+    size_t start = 0;
+    while (start <= value.size()) {
+        size_t end = value.find(',', start);
+        if (end == std::string::npos) end = value.size();
+        if (value.compare(start, end - start, name) == 0) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+// The settings new to a folder whose launcher file says `known=<value>` (empty: an older
+// launcher, which knew none) and whose default wants a file: those to write if missing.
+// The Debug page's switches are never written by default.
+inline std::vector<size_t> NewDefaults(const std::vector<Setting>& all, const std::string& value) {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Setting& s = all[i];
+        if (s.tab == Tab::Debug || IsKnown(value, s.file)) continue;
+        if (FileWanted(s, Default(s))) out.push_back(i);
+    }
+    return out;
+}
+
+
 // What saving writes when the file is wanted: FileText, except that a switch whose numbers
 // auto calibration writes keeps the numbers already in its file.
 inline std::string SaveText(const Setting& s, const Value& v, bool exists, const std::string& current) {

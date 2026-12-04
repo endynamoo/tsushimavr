@@ -534,6 +534,7 @@ bool SaveState(const State& s) {
     text += std::string("skip_launcher=") + (s.skipLauncher ? "1" : "0") + "\n";
     if (!s.updateSeen.empty()) text += "update_seen=" + Utf8(s.updateSeen) + "\n";
     text += controls::SeenLine(s.controlsSeen);
+    text += KnownLine(Settings());
     for (const auto& [name, value] : s.originals) {
         text += "original." + Utf8(name) + "=" + std::to_string(value) + "\n";
     }
@@ -561,6 +562,34 @@ void FirstStart(const std::wstring& game) {
         if (Exists(game + s.file)) return;
     }
     WriteTested(game);
+}
+
+// Settings new to this folder since its launcher last saved (LauncherCore.h NewDefaults): their
+// default files, if missing. True when the launcher's file should be saved to know them now.
+bool OfferNewDefaults(const std::wstring& game) {
+    if (game.empty()) return false;
+    std::string value;
+    bool listed = false;
+    const std::string text = ReadText(game + kStateFile);
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string key = std::string(kKnownKey) + "=";
+        if (line.rfind(key, 0) == 0) {
+            value = line.substr(key.size());
+            listed = true;
+        }
+    }
+    const std::vector<size_t> fresh = NewDefaults(Settings(), value);
+    for (size_t i : fresh) {
+        const Setting& s = Settings()[i];
+        if (!Exists(game + s.file)) WriteText(game + s.file, FileText(s, Default(s)));
+    }
+    return !listed || !fresh.empty();
 }
 
 bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
@@ -2438,7 +2467,9 @@ void ShowPage(int index);
 void LoadGame() {
     EndSafeMode(g_state.game);
     FirstStart(g_state.game);
+    const bool offered = OfferNewDefaults(g_state.game);
     LoadState(&g_state);
+    if (offered) SaveState(g_state);
     LoadSettings();
     g_preset = MatchPreset(g_state.vr, g_state.flat);
     FillHeadsets();
@@ -2979,7 +3010,9 @@ void BuildWindow(HWND window) {
     EndSafeMode(g_state.game);  // before the settings are read: they show as the player set them
     FirstStart(g_state.game);
     if (!g_state.game.empty()) {
+        const bool offered = OfferNewDefaults(g_state.game);
         LoadState(&g_state);
+        if (offered) SaveState(g_state);
         installer::WinFiles files;  // what an interrupted install left (never anything else)
         files.RemoveTree(g_state.game + installer::kStagingDir);
     }
