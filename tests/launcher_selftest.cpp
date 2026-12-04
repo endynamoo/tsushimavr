@@ -511,7 +511,43 @@ void TestStatus() {
     Check("status: still checking", Summary(wait, false) == L"Checking...");
     Check("status: the running game is a note", wait.back().level == Level::Note && Blockers(wait, false) == 0);
 
-    for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide}) {
+    // A release the launcher can install: the missing mod and loader point to Install, and the
+    // update check has its own row (never one that stops VR).
+    f = AllThere();
+    f.mod = false;
+    f.loader.clear();
+    f.updateShown = true;
+    f.updateText = L"Not installed. The latest release is v0.1.0-alpha-rc1.";
+    f.updateFix = Fix::Install;
+    const auto fresh = Checks(f);
+    Check("status: no mod points to Install", FindCheck(fresh, L"The mod")->fix == Fix::Install &&
+                                                  FindCheck(fresh, L"ASI loader")->fix == Fix::Install);
+    Check("status: the release row", FindCheck(fresh, L"Release") && !FindCheck(fresh, L"Release")->needed &&
+                                         FindCheck(fresh, L"Release")->fix == Fix::Install);
+    Check("status: two to fix", Blockers(fresh, false) == 2);
+    f = AllThere();
+    f.updateShown = true;
+    f.updateText = L"Update available";
+    f.updateFix = Fix::Update;
+    const auto update = Checks(f);
+    Check("status: an update does not stop Play", Blockers(update, false) == 0 && FindCheck(update, L"Release")->fix == Fix::Update);
+    Check("status: no row without a check", !FindCheck(ok, L"Release"));
+
+    // The home screen: one line and one fix.
+    const HomeStatus ready = Home(ok, false);
+    Check("home: ready", ready.level == Level::Ok && ready.line == L"Ready to play in VR." && ready.fix == Fix::None);
+    const HomeStatus first = Home(fresh, false);
+    Check("home: the first problem with its fix", first.level == Level::Problem && first.fix == Fix::Install &&
+                                                      first.line.find(L"The mod") == 0 &&
+                                                      first.line.find(L"1 more") != std::wstring::npos);
+    Check("home: flat ignores what VR needs", Home(two, true).level == Level::Ok && Home(two, true).line == L"Ready to play flat.");
+    Check("home: no game", Home(none, true).fix == Fix::Browse);
+    Check("home: checking", Home(wait, false).level == Level::Waiting);
+    Check("home: one problem, no count", Home(two, false).line.find(L"more") == std::wstring::npos &&
+                                             Home(two, false).fix == Fix::GetVigem);
+
+    for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide, Fix::Install,
+                    Fix::Update}) {
         Check("fix: a label", FixLabel(fix)[0] != L'\0');
     }
     Check("fix: downloads are https", std::wcsncmp(FixUrl(Fix::GetVigem), L"https://", 8) == 0 &&
@@ -589,8 +625,18 @@ void TestPages() {
                                            OpenPage(4, false) == Page::System && OpenPage(5, false) == Page::Play);
     Check("pages: --page for dev", OpenPage(2, true) == Page::Mod && OpenPage(5, true) == Page::Debug &&
                                        OpenPage(4, true) == Page::System);
-    Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(6, true) == Page::Play &&
+    Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(7, true) == Page::Play &&
                                             OpenPage(99, false) == Page::Play);
+    // Home and Settings: Play is the home screen; every other page is a section of Settings.
+    Check("pages: comfort is 6, for players too", OpenPage(6, false) == Page::Comfort && PageShown(Page::Comfort, false));
+    Check("pages: Play is home", !InSettings(Page::Play) && InSettings(Page::Graphics) && InSettings(Page::Debug) &&
+                                     !InSettings(Page::Count));
+    const std::vector<Page> players = SettingsPages(false);
+    Check("settings: players' sections", players == std::vector<Page>{Page::Graphics, Page::Comfort, Page::System, Page::Help});
+    const std::vector<Page> dev = SettingsPages(true);
+    Check("settings: dev adds Mod settings and Debug, last",
+          dev == std::vector<Page>{Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug});
+    for (Page p : dev) Check("settings: never Play", p != Page::Play);
 
     // The Debug page's note: which preset the boxes match.
     for (size_t p = 0; p < DebugPresets().size(); ++p) {

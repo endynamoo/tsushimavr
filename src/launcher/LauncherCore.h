@@ -655,9 +655,11 @@ inline const wchar_t* TabHint(Tab tab) {
     }
 }
 
-// The side bar's pages. The numbers are TsushimaVR.exe --page N's, and stay as they were
-// (System and Debug came after). Players (no launcher_dev.txt) never see Mod settings or Debug.
-enum class Page { Play, Graphics, Mod, Help, System, Debug, Count };
+// The launcher's views: Play is the home screen (the big Play button); every other page is a
+// section of Settings. The numbers are TsushimaVR.exe --page N's, and stay as they were
+// (System and Debug came after, then Comfort). Players (no launcher_dev.txt) never see Mod
+// settings or Debug.
+enum class Page { Play, Graphics, Mod, Help, System, Debug, Comfort, Count };
 
 inline const wchar_t* PageName(Page page) {
     switch (page) {
@@ -667,6 +669,7 @@ inline const wchar_t* PageName(Page page) {
         case Page::Help: return L"Help and logs";
         case Page::System: return L"System";
         case Page::Debug: return L"Debug";
+        case Page::Comfort: return L"Comfort";
         default: return L"";
     }
 }
@@ -675,6 +678,18 @@ inline bool PageShown(Page page, bool dev) {
     if (page == Page::Count) return false;
     return dev || (page != Page::Mod && page != Page::Debug);
 }
+
+// The sections of Settings, in the order of its side bar: what players change first, then
+// what helps when something is wrong, then the developers' pages.
+inline std::vector<Page> SettingsPages(bool dev) {
+    std::vector<Page> pages;
+    for (Page p : {Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug}) {
+        if (PageShown(p, dev)) pages.push_back(p);
+    }
+    return pages;
+}
+
+inline bool InSettings(Page page) { return page != Page::Play && page != Page::Count; }
 
 // The page to open for --page N: Play if N is not a page, or not one this launcher shows.
 inline Page OpenPage(int asked, bool dev) {
@@ -720,7 +735,7 @@ inline PresetInfo PresetText(Preset p) {
         case Preset::Quality:
             return {L"Quality", L"VR. 3840 x 2160 with FSR Quality. For fast PCs.", false};
         case Preset::Custom:
-            return {L"Custom", L"VR, with your own choices on the Graphics page.", false};
+            return {L"Custom", L"VR, with your own choices below.", false};
         case Preset::Flat:
             return {L"Flat", L"On the screen. The mod stays off, your own graphics.", true};
         default:
@@ -761,6 +776,10 @@ inline Preset MatchPreset(const Profile& vr, bool flat) {
 
 enum class Build { Checking, Supported, Other, Unreadable };
 
+enum class Level { Ok, Note, Problem, Waiting };
+
+enum class Fix { None, Browse, OpenFolder, GetVigem, GetVcRuntime, InstallGuide, Install, Update };
+
 // What the launcher found. Gathering it is Windows code; judging it is here.
 struct Facts {
     bool gameFound = false;
@@ -773,11 +792,13 @@ struct Facts {
     size_t runtimes = 0;          // OpenXR runtimes installed
     std::wstring activeRuntime;   // Windows' active one, as a name
     bool running = false;         // the game
+    // The update check (Installer.h): a row when shown. updateFix is Install or Update when
+    // the launcher can install a release itself; then a missing mod or loader points there too.
+    bool updateShown = false;
+    Level updateLevel = Level::Note;
+    std::wstring updateText;
+    Fix updateFix = Fix::None;
 };
-
-enum class Level { Ok, Note, Problem, Waiting };
-
-enum class Fix { None, Browse, OpenFolder, GetVigem, GetVcRuntime, InstallGuide };
 
 struct StatusCheck {
     Level level;
@@ -794,6 +815,8 @@ inline const wchar_t* FixLabel(Fix fix) {
         case Fix::GetVigem: return L"Get ViGEmBus";
         case Fix::GetVcRuntime: return L"Get the runtime";
         case Fix::InstallGuide: return L"How to install";
+        case Fix::Install: return L"Install";
+        case Fix::Update: return L"Update";
         default: return L"";
     }
 }
@@ -831,13 +854,18 @@ inline std::vector<StatusCheck> Checks(const Facts& f) {
                            Fix::None, false});
             break;
     }
+    // With a release the launcher can install, a missing file is fixed by installing it.
+    const Fix install = f.updateFix == Fix::Install || f.updateFix == Fix::Update ? f.updateFix : Fix::InstallGuide;
     out.push_back(f.mod ? StatusCheck{Level::Ok, L"The mod", L"tsushimavr.asi is installed.", Fix::None, true}
                         : StatusCheck{Level::Problem, L"The mod", L"tsushimavr.asi is missing from the game folder.",
-                                Fix::InstallGuide, true});
+                                install, true});
+    if (f.updateShown) {
+        out.push_back({f.updateLevel, L"Release", f.updateText, f.updateFix, false});
+    }
     out.push_back(!f.loader.empty()
                       ? StatusCheck{Level::Ok, L"ASI loader", f.loader + L" loads the mod.", Fix::None, true}
                       : StatusCheck{Level::Problem, L"ASI loader", L"Missing: the game will not load the mod.",
-                              Fix::InstallGuide, true});
+                              install, true});
     out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed, for the controllers.", Fix::None, true}
                           : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing: the VR controllers cannot move Jin.",
                                   Fix::GetVigem, true});
@@ -882,6 +910,32 @@ inline std::wstring Summary(const std::vector<StatusCheck>& checks, bool flat) {
         return flat ? L"Ready to play flat." : L"Ready to play in VR.";
     }
     return std::to_wstring(n) + (n == 1 ? L" thing to fix" : L" things to fix") + L" before playing in VR.";
+}
+
+// The home screen's one line under Play, and its one button: the first thing that stops the
+// chosen mode, with its fix; else the summary ("Ready to play in VR.").
+struct HomeStatus {
+    Level level = Level::Ok;
+    std::wstring line;
+    Fix fix = Fix::None;
+};
+
+inline HomeStatus Home(const std::vector<StatusCheck>& checks, bool flat) {
+    HomeStatus h;
+    for (const StatusCheck& c : checks) {
+        const bool stops = flat ? c.fix == Fix::Browse : c.needed;
+        if (c.level == Level::Problem && stops) {
+            const int n = Blockers(checks, flat);
+            h.level = Level::Problem;
+            h.line = std::wstring(c.what) + L": " + c.detail;
+            if (n > 1) h.line += L"  (" + std::to_wstring(n - 1) + L" more in Settings, System)";
+            h.fix = c.fix;
+            return h;
+        }
+    }
+    h.line = Summary(checks, flat);
+    h.level = h.line == L"Checking..." ? Level::Waiting : Level::Ok;
+    return h;
 }
 
 // --- Diagnostics -------------------------------------------------------------------------

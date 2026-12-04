@@ -138,7 +138,7 @@ inline std::wstring SafeRelative(const std::string& path) {
 // The game's own files: never written, moved or removed, whatever a list says.
 inline bool GameFile(const std::wstring& relative) {
     const std::wstring p = LowerW(relative);
-    static const wchar_t* const kGame[] = {L"ghostoftsushima.exe", L"steam_api64.dll", L"steam_appid.txt",
+    static const wchar_t* const kGame[] = {L"ghostoftsushima.exe", L"steam_api64.dll",
                                            L"amd_ags_x64.dll", L"sl.interposer.dll", L"nvngx_dlss.dll"};
     for (const wchar_t* g : kGame) {
         if (p == g) return true;
