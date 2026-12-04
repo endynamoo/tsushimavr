@@ -115,6 +115,7 @@ $names = @(
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
     'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt',
     'ride_steer.txt', 'draw_trace.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt',
+    'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'recording.txt'
