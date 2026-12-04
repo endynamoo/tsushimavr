@@ -53,6 +53,7 @@ struct State {
 };
 
 std::atomic<bool> g_windowSparks{false};
+std::atomic<bool> g_eyeTag{false};
 std::atomic<bool> g_windowPaintersAllowed{false};  // AllowWindowPainters
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
@@ -346,6 +347,12 @@ void SetWindowSparks(bool on) {
     }
 }
 
+void SetEyeTag(bool on) {
+    if (g_eyeTag.exchange(on) != on) {
+        Log("capture: the eye tag in the window's corner (eye_tag.txt): %s", on ? "ON" : "off");
+    }
+}
+
 void AllowWindowPainters() {
     if (!g_windowPaintersAllowed.exchange(true, std::memory_order_acq_rel)) {
         Log("pipeline: the window's sparks and meshes may be made now (window_sparks.txt)");
@@ -406,6 +413,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    D3D12_RESOURCE_STATES slotState = D3D12_RESOURCE_STATE_COPY_DEST;
     float region[4];
     if (WindowSparks(s, device.Get(), source, view, region)) {
         const D3D12_RESOURCE_BARRIER target =
@@ -440,14 +448,35 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                                      static_cast<LONG>(std::ceil(place[1] + place[3]))};
             slot.list->RSSetViewports(1, &viewport);
             slot.list->RSSetScissorRects(1, &scissor);
+            // Lit by the scene as in the headset: the slot holds this image without them.
+            const D3D12_RESOURCE_BARRIER read = Transition(
+                slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            slot.list->ResourceBarrier(1, &read);
+            slotState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(source.Width),
-                          static_cast<uint32_t>(source.Height));
+                          static_cast<uint32_t>(source.Height), slot.texture.Get());
         }
+    }
+    // eye_tag.txt: which eye this image is, in the window's corner (after everything else).
+    if (g_eyeTag.load(std::memory_order_relaxed) && view.vr && view.pair != 0 &&
+        (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && source.SampleDesc.Count == 1 &&
+        PreparePainter(s, device.Get(), source.Format)) {
+        if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            const D3D12_RESOURCE_BARRIER target =
+                Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            slot.list->ResourceBarrier(1, &target);
+            last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        }
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+        device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+        const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        const D3D12_RECT corner{0, 0, 16, 16};
+        slot.list->ClearRenderTargetView(rtv, view.eye == 1 ? white : black, 1, &corner);
     }
     D3D12_RESOURCE_BARRIER end[2] = {
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
-        Transition(slot.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_COMMON)};
+        Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);
     if (FAILED(slot.list->Close())) {
         ++s.stats.skipped;

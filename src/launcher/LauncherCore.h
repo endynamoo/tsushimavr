@@ -178,6 +178,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
         L"bow_bend.txt",
+        L"eye_tag.txt",
         L"react_solo.txt", L"recenter.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"stereo_ipd.txt", L"stereo_toe.txt", L"training_mode.txt",
         L"unsupported_build.txt", L"view_patch.txt",

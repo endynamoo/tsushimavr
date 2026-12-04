@@ -50,6 +50,10 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
 // Any thread. On, Submit also draws the sparks of a block in the window itself, after the
 // copy, so that recordings of the window have them, and the headset has them only once.
 void SetWindowSparks(bool on);
+// eye_tag.txt: a 16 px square in the window's top left corner says which eye each image is
+// (black the left, white the right), so a recording can be cut to one eye exactly (the game
+// draws the eyes on alternate images: AER).
+void SetEyeTag(bool on);
 
 // Any thread (the XR thread's MakePipelines, after the headset's own overlays). Until then
 // the window's sparks and meshes are not made: their pipelines would otherwise be compiled on

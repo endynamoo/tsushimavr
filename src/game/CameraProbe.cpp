@@ -10334,6 +10334,9 @@ void ControlThread() {
         // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
         blockhit::SetContactSparks(GetFileAttributesW((g_dir + L"sparks.txt").c_str()) !=
                                    INVALID_FILE_ATTRIBUTES);
+        // eye_tag.txt: which eye each window image is, in its corner (recordings, AER).
+        capture::SetEyeTag(GetFileAttributesW((g_dir + L"eye_tag.txt").c_str()) !=
+                           INVALID_FILE_ATTRIBUTES);
         // window_sparks.txt: the sparks are in the window too, for recordings.
         capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
                                  INVALID_FILE_ATTRIBUTES);
