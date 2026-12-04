@@ -506,6 +506,46 @@ int main() {
         }
     }
 
+    // One-hand guard (LeftArmKeep): in a pair the left arm stays the player's, unless his
+    // left hand held the hilt when the game took the body.
+    {
+        const float dt = 1.0f / 72.0f;
+        LeftArmKeep one;
+        Check("keep: no pair, the arms as they are", one.Update(1.0f, false, false, dt) == 1.0f &&
+                                                        one.Update(0.4f, false, false, dt) == 0.4f);
+        one = LeftArmKeep();
+        one.Update(1.0f, false, false, dt);
+        float least = 1.0f;
+        for (int i = 10; i >= 0; --i) {  // the game takes him
+            least = std::fmin(least, one.Update(0.1f * static_cast<float>(i), true, false, dt));
+        }
+        Check("keep: one hand: the left arm never leaves the player", least == 1.0f, least);
+        Check("keep: still his with the arms all the game's",
+              one.Update(0.0f, true, false, dt) == 1.0f);
+        // The pair lets go into the game's finisher: the left glides to the game's.
+        float after = one.Update(0.0f, false, false, dt);
+        Check("keep: no jump when it ends", after > 0.85f && after < 1.0f, after);
+        for (int i = 0; i < 20; ++i) {
+            after = one.Update(0.0f, false, false, dt);
+        }
+        Check("keep: then the game's", after == 0.0f, after);
+
+        LeftArmKeep two;
+        two.Update(1.0f, false, true, dt);  // both hands on the hilt
+        // The left lets go of the hilt as soon as the arms are not all his: still two hands.
+        const float a = two.Update(0.8f, true, false, dt);
+        const float b = two.Update(0.0f, true, false, dt);
+        Check("keep: two hands: both arms are the game's",
+              a == 0.8f && b == 0.0f && two.twoHands());
+
+        // A pair that began while the game already had his arms (a climb): it glides in.
+        LeftArmKeep late;
+        late.Update(0.0f, false, false, dt);
+        const float first = late.Update(0.0f, true, false, dt);
+        Check("keep: from the game's, it glides", first > 0.0f && first < 0.2f, first);
+        Check("keep: not a number stays one", std::isnan(late.Update(NAN, true, false, dt)));
+    }
+
     std::printf("nativearms: self-test %s checks=%d failures=%d\n",
                 g_failures ? "FAILED" : "PASSED", g_checks, g_failures);
     return g_failures ? 1 : 0;

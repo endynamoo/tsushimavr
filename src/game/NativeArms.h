@@ -382,4 +382,46 @@ inline bool PoseArm(float* joints, uint32_t count, int side, const HandTarget& t
     return true;
 }
 
+// One-hand guard. While a pair holds Jin (the game's own block or parry of an attack, or a
+// deflect of ours, CombatArbiter.h Owner::Pair), the game's animation has his body, and the
+// arms went with it: its guard is two-handed, so the left hand went onto the hilt while the
+// player held the sword in one (the owner, bout 133: "that animation should play with one
+// hand, not try to give me two hands; it breaks immersion"; 26 such holds in that fight).
+// Now the left arm stays the player's through it, unless his left hand held the hilt when
+// the game took the body (hilt::LeftHold, read while the player still had his arms: it lets
+// go as soon as he does not). The right arm, and the sword with it, is still the game's.
+// Not the game's finishers and other moves: those are its own two-handed attacks.
+class LeftArmKeep {
+public:
+    static constexpr float kLetGo = 0.15f;  // s for the left arm to go to the game's
+
+    // `control`: how much of his arms the player has (1 his, 0 the game's); `pairHolds`: a
+    // pair has his body; `leftOnHilt`: the left hand holds the hilt now. Returns how much of
+    // the left arm the player has.
+    float Update(float control, bool pairHolds, bool leftOnHilt, float dt) {
+        if (control >= 1.0f || !pairHolds) {
+            twoHands_ = leftOnHilt;  // as he held it while the arms were his
+        }
+        const bool keep = pairHolds && !twoHands_;
+        if (keep) {
+            // Never below what the player has now: while the arm was his, it stays his.
+            const float step = dt > 0.0f ? dt / kLetGo : 0.0f;
+            share_ = std::fmin(1.0f, std::fmax(share_ + step, std::isfinite(control) ? control : 0.0f));
+        } else if (dt > 0.0f) {
+            share_ = std::fmax(0.0f, share_ - dt / kLetGo);
+        }
+        if (!std::isfinite(control)) {
+            return control;
+        }
+        return std::fmax(control, share_);
+    }
+
+    float share() const { return share_; }
+    bool twoHands() const { return twoHands_; }
+
+private:
+    float share_ = 0.0f;
+    bool twoHands_ = false;
+};
+
 }  // namespace tsv::nativearms
