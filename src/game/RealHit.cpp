@@ -445,7 +445,9 @@ float MoveValue(gamemove::Kind kind, uintptr_t target) {
 swing::Swing g_swing;
 
 // aim_target.txt (SetAimTarget): the enemies Jin fought lately, and the one a VR swing aims at.
-constexpr int kFoes = 8;
+// Bout 133: in the intro's beach fight some 30 Mongols came and went near Jin; 8 left the
+// newest attackers out of the aim and the fake attack's tell.
+constexpr int kFoes = 16;
 constexpr uintptr_t kAttackTarget = 0x530;  // in Jin's holder: X's target (bout 45 scan)
 constexpr float kAimReach = 450.0f;         // cm from Jin
 constexpr uint64_t kAimMs = 1500;           // how long a swing's aim stays
@@ -1054,7 +1056,7 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         float there[3] = {}, health[2] = {};
         if (!foe || !ReadValue(foe, &vt) || vt != g_base + kPersonVtable ||
             !Read(foe + 0x180, there, sizeof(there)) || !Read(foe + 0x1970, health, sizeof(health)) ||
-            !(health[1] > 0.0f)) {
+            !(health[1] > 0.0f) || IsAlly(foe)) {
             continue;
         }
         const float d[3] = {there[0] - at[0], there[1] - at[1], there[2] - at[2]};
@@ -2559,7 +2561,7 @@ bool Gaze(float* heading) {
 }
 
 void NoteFoe(uintptr_t foe) {
-    if (!foe) {
+    if (!foe || IsAlly(foe)) {  // the damage hook sees Jin's hits on allies too (Sides.h)
         return;
     }
     for (auto& f : g_foes) {
@@ -2713,6 +2715,7 @@ bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
 void NoteAttackerOfJin(uintptr_t attacker) {
     const int side = SideOf(attacker);
     std::lock_guard lock(g_sidesLock);
+    NoteFoe(attacker);  // the aim and the tell know him from his first attack on Jin
     if (g_hostile.NoteAttacker(attacker, side)) {
         Log("real hit: the enemies are side %d of the game's (%d different attackers of Jin, "
             "none of side %d): side %d is Jin's, and his blade and guard leave them alone",
@@ -2725,6 +2728,12 @@ bool IsAlly(uintptr_t person) {
     const int side = SideOf(person);
     std::lock_guard lock(g_sidesLock);
     return g_hostile.Ally(side);
+}
+
+bool IsEnemy(uintptr_t person) {
+    const int side = SideOf(person);
+    std::lock_guard lock(g_sidesLock);
+    return side != 0 && side == g_hostile.hostile();
 }
 
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]) {

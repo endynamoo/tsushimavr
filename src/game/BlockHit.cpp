@@ -490,6 +490,9 @@ void TakeWindows(uintptr_t jin, double now) {
         if (realhit::IsAlly(owner)) {
             continue;
         }
+        if (open && realhit::IsEnemy(owner)) {
+            realhit::NoteFoe(owner);  // he fights beside Jin: the aim and the tell know him
+        }
         Weapon* weapon = Follow(address);
         if (open && !weapon->open) {
             weapon->openedAt = now;

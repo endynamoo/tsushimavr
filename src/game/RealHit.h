@@ -110,5 +110,7 @@ void NoteAttackerOfJin(uintptr_t attacker);
 // Whether this person is on Jin's side, as the attacks on Jin tell so far (false while that
 // is not known). His blade's swings are no attack on Jin, and Jin's blade passes him by.
 bool IsAlly(uintptr_t person);
+// Whether this person is of the side that attacks Jin (false while that is not known).
+bool IsEnemy(uintptr_t person);
 
 }  // namespace tsv::realhit
