@@ -112,8 +112,9 @@ inline bool FromRider(const float rider[16], const float p[3], float out[3]) {
 // Moves the horse's rein ends (joints 10 and 11, row-vector matrices in its model space)
 // toward `ends` (his model space), each by its weight. Only their places move. Nothing for
 // another skeleton, a bad pose, or an end further than `kFar` cm from his root (not a hand on
-// the reins). Returns how many ends moved.
-inline constexpr float kFar = 120.0f;
+// the reins). Returns how many ends moved. Bout 134: at 120 cm, hands held up at the chest
+// (125 to 135 cm above his root) were often too far ("0 moved" in the log), so 180.
+inline constexpr float kFar = 180.0f;
 
 inline int PinEnds(float* joints, uint32_t count, const float ends[2][3], const float weight[2]) {
     if (!joints || count != reinanchor::kHorseJoints) {

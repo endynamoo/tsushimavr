@@ -47,7 +47,11 @@ void TestParse() {
     Check("an empty file: on, with the defaults",
           d.on && d.forward == 36.0f && d.up == 24.0f && d.reach == 16.0f && d.pull == 25.0f &&
               d.side == 15.0f && d.dead == 4.0f && d.smooth == 0.35f && d.go == 1.0f &&
-              d.recentre == 6.0f && d.push == 12.0f);
+              d.recentre == 6.0f && d.push == 18.0f && d.reverse == 8.0f && d.flick == 7.0f);
+    const float all[16] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 18, 0, 10};
+    const Config a = Parse(true, all, 16);
+    Check("the reverse and the flick read (reverse 0: never)", a.reverse == 0.0f &&
+                                                                   a.flick == 10.0f);
     const float tail[14] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 10.0f, 0.0f};
     const Config t = Parse(true, tail, 14);
     Check("the recentre and the push read (push 0: no gallop)", t.recentre == 10.0f &&
@@ -530,24 +534,27 @@ void TestLoose() {
               o.held[0] && o.held[1] && Near(o.sideways, -10.0f) && Near(o.steer, before));
     }
     {
-        Reins r;  // both hands forward: gallop, with a little hysteresis
+        Reins r;  // both hands forward: a spur, with a little hysteresis
         Input in = OnReins(c);
         in.grip[0] = in.grip[1] = true;
         r.Update(c, in);
-        in.pose.hand[0][0] += 13.0f;
+        in.pose.hand[0][0] += 19.0f;
         Output o = r.Update(c, in);
-        Check("one hand forward: no gallop", !o.gallop);
-        in.pose.hand[1][0] += 13.0f;
+        Check("one hand forward: no gallop", !o.gallop && !o.spur);
+        in.pose.hand[1][0] += 19.0f;
         o = r.Update(c, in);
-        Check("both forward 13 cm: gallop", o.gallop && Near(o.forward, 13.0f));
-        in.pose.hand[0][0] -= 4.0f;
-        in.pose.hand[1][0] -= 4.0f;
+        Check("both forward 19 cm: a spur and the click (speed not known)",
+              o.gallop && o.spur && o.click && !o.flicked && Near(o.forward, 19.0f));
         o = r.Update(c, in);
-        Check("9 cm: still (hysteresis)", o.gallop);
-        in.pose.hand[0][0] -= 5.0f;
-        in.pose.hand[1][0] -= 5.0f;
+        Check("held there: one spur only", o.gallop && !o.spur && !o.click);
+        in.pose.hand[0][0] -= 6.0f;
+        in.pose.hand[1][0] -= 6.0f;
         o = r.Update(c, in);
-        Check("4 cm: no longer", !o.gallop);
+        Check("13 cm: still (hysteresis)", o.gallop);
+        in.pose.hand[0][0] -= 6.0f;
+        in.pose.hand[1][0] -= 6.0f;
+        o = r.Update(c, in);
+        Check("7 cm: no longer", !o.gallop);
         const float n[14] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 0};
         const Config off = Parse(true, n, 14);
         Reins q;
@@ -557,6 +564,117 @@ void TestLoose() {
         f.pose.hand[0][0] += 20.0f;
         f.pose.hand[1][0] += 20.0f;
         Check("push 0: no gallop", !q.Update(off, f).gallop);
+    }
+}
+
+// Bout 134: the flick of the reins, the click only when not galloping, and backing up.
+void TestFlickAndBack() {
+    const Config c = Parse(true, nullptr, 0);
+    const auto flick = [&](float speed, float perFrame, int frames, bool* clicked) {
+        Reins r;
+        Input in = OnReins(c);
+        in.grip[0] = in.grip[1] = true;
+        in.dt = 1.0f / 90.0f;
+        in.speed = speed;
+        r.Update(c, in);
+        int spurs = 0;
+        *clicked = false;
+        for (int i = 0; i < frames; ++i) {
+            in.pose.hand[0][0] += perFrame;
+            in.pose.hand[1][0] += perFrame;
+            in.pose.hand[0][2] -= 0.3f * perFrame;
+            in.pose.hand[1][2] -= 0.3f * perFrame;
+            const Output o = r.Update(c, in);
+            spurs += o.spur && o.flicked ? 1 : 0;
+            *clicked = *clicked || o.click;
+        }
+        return spurs;
+    };
+    bool clicked = false;
+    Check("a flick (1 cm a frame for 10 frames, forward and down): one spur, the click",
+          flick(300.0f, 1.0f, 10, &clicked) == 1 && clicked);
+    Check("a flick while galloping: a spur, no click (it would stop the gallop)",
+          flick(800.0f, 1.0f, 10, &clicked) == 1 && !clicked);
+    Check("a slow push forward (0.05 cm a frame): no flick", flick(300.0f, 0.05f, 150, &clicked) == 0);
+    {
+        Reins r;  // two flicks: each counts, not within 0.4 s of the last
+        Input in = OnReins(c);
+        in.grip[0] = in.grip[1] = true;
+        in.dt = 1.0f / 90.0f;
+        r.Update(c, in);
+        int spurs = 0;
+        for (int i = 0; i < 180; ++i) {  // 2 s: forward 1 cm a frame for 9, back for 9
+            const float step = (i / 9) % 2 == 0 ? 1.0f : -1.0f;
+            in.pose.hand[0][0] += step;
+            in.pose.hand[1][0] += step;
+            spurs += r.Update(c, in).flicked ? 1 : 0;
+        }
+        Check("shaking the reins for 2 s: a spur at most every 0.4 s", spurs >= 3 && spurs <= 5);
+    }
+    {
+        Reins r;  // pulled past the stop and held there: back up after 0.5 s
+        Input in = OnReins(c);
+        in.grip[0] = in.grip[1] = true;
+        in.dt = 1.0f / 90.0f;
+        r.Update(c, in);
+        in.pose.hand[0][0] -= 23.0f;
+        in.pose.hand[1][0] -= 23.0f;
+        Output o = r.Update(c, in);
+        Check("pulled 23 cm: stop, not yet back", o.mode == Mode::Stop && !o.reverse);
+        for (int i = 0; i < 40; ++i) {
+            o = r.Update(c, in);
+        }
+        Check("0.45 s: still stopped", o.mode == Mode::Stop);
+        for (int i = 0; i < 10; ++i) {
+            o = r.Update(c, in);
+        }
+        Check("0.56 s: backing up", o.mode == Mode::Back && o.reverse);
+        float x = 9.0f, y = 9.0f;
+        Check("backing up: the stick straight back",
+              Reins::Stick(c, o, 0.0f, 0.0f, &x, &y) && Near(x, 0.0f) && Near(y, -1.0f));
+        Check("the stick to a side still wins", !Reins::Stick(c, o, 0.8f, 0.0f, &x, &y));
+        in.pose.hand[0][0] += 4.0f;
+        in.pose.hand[1][0] += 4.0f;  // 19 cm: near the stop, still backing
+        o = r.Update(c, in);
+        Check("eased to 19 cm: still backing up", o.reverse);
+        in.pose.hand[0][0] += 6.0f;
+        in.pose.hand[1][0] += 6.0f;  // 13 cm
+        o = r.Update(c, in);
+        Check("eased to 13 cm: no longer", !o.reverse && o.mode == Mode::Slow);
+    }
+    {
+        Reins r;  // pulled far past the stop: back up at once
+        Input in = OnReins(c);
+        in.grip[0] = in.grip[1] = true;
+        r.Update(c, in);
+        in.pose.hand[0][0] -= 31.0f;
+        in.pose.hand[1][0] -= 31.0f;
+        const Output o = r.Update(c, in);
+        Check("pulled 31 cm (8 past the stop): backing up at once", o.reverse && o.mode == Mode::Back);
+        const float n[15] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 18, 0};
+        const Config never = Parse(true, n, 15);
+        Reins q;
+        Input f = OnReins(never);
+        f.grip[0] = f.grip[1] = true;
+        f.dt = 1.0f / 90.0f;
+        q.Update(never, f);
+        f.pose.hand[0][0] -= 40.0f;
+        f.pose.hand[1][0] -= 40.0f;
+        Output g{};
+        for (int i = 0; i < 90; ++i) {
+            g = q.Update(never, f);
+        }
+        Check("reverse 0: never backs up", !g.reverse && g.mode == Mode::Stop);
+    }
+    {
+        Reins r;  // letting go: nothing held, no stick from the reins (the horse stands)
+        Input in = OnReins(c);
+        in.grip[0] = true;
+        r.Update(c, in);
+        in.grip[0] = false;
+        const Output o = r.Update(c, in);
+        float x = 0.0f, y = 0.0f;
+        Check("let go: the reins give no stick", !o.any() && !Reins::Stick(c, o, 0.0f, 0.0f, &x, &y));
     }
 }
 
@@ -573,6 +691,7 @@ int main() {
     TestTuning();
     TestPriority();
     TestLoose();
+    TestFlickAndBack();
     std::printf("reins_selftest: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

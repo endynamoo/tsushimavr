@@ -2969,6 +2969,48 @@ bool LastHorseReins(float out[2][3]) {
     return true;
 }
 
+// The highlight on his horse's reins at the saddle while he is on foot (bout 134: "a highlight
+// to show where to grab"): the bar between the rein ends, bright within the grab's reach and
+// faint nearer than 1.5 m (ReinMount.h MountGlow). no_highlight.txt turns it off with the rest.
+std::mutex g_mountGlowMutex;
+glow::Line g_mountGlow;
+uint64_t g_mountGlowTick = 0;
+
+void LightMount(const float ends[2][3], float nearest) {
+    static glow::Fade fade;
+    static uint64_t last = 0;
+    static float wanted = 0.0f;
+    static float keep[2][3] = {};
+    const uint64_t now = GetTickCount64();
+    const float dt = last ? static_cast<float>(now - last) / 1000.0f : 0.0f;
+    last = now;
+    const float strength = g_highlight.load(std::memory_order_relaxed) && ends
+                               ? reinmount::MountGlow(nearest, reinmount::Config().reach)
+                               : 0.0f;
+    if ((strength >= 1.0f) != (wanted >= 1.0f) && strength > 0.0f) {
+        Log("highlight: his horse's reins at the saddle lit %s (the nearest hand %.0f cm)",
+            strength >= 1.0f ? "BRIGHT: a grip there gets on" : "faint", nearest);
+    }
+    if (strength > 0.0f) {
+        wanted = strength;
+        std::memcpy(keep, ends, sizeof(keep));
+    }
+    glow::Line line;
+    line.strength = fade.Update(strength > 0.0f, dt) * wanted;
+    if (line.strength > 0.0f) {
+        // Along the bar from the left end to the right one (the shader joins the points).
+        for (int i = 0; i < glow::kPoints; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(glow::kPoints - 1);
+            for (int k = 0; k < 3; ++k) {
+                line.point[i][k] = keep[0][k] + (keep[1][k] - keep[0][k]) * t;
+            }
+        }
+    }
+    std::lock_guard lock(g_mountGlowMutex);
+    g_mountGlow = line;
+    g_mountGlowTick = now;
+}
+
 void MeasureReins(const float world[16], const float* joints, const float grips[2][3],
                   const bool valid[2]) {
     reins::Pose pose;
@@ -2977,7 +3019,11 @@ void MeasureReins(const float world[16], const float* joints, const float grips[
     pose.riding = ride == 1;
     // On foot: how far each hand is from his horse's reins, to get on by them (ReinMount.h).
     float ends[2][3];
-    if (ride == 0 && LastHorseReins(ends)) {
+    const bool footEnds = ride == 0 && LastHorseReins(ends);
+    if (!footEnds) {
+        LightMount(nullptr, -1.0f);
+    }
+    if (footEnds) {
         for (int side = 0; side < 2; ++side) {
             if (valid[side]) {
                 pose.foot[side] = reinmount::FootDistance(ends, world, grips[side]);
@@ -2993,6 +3039,7 @@ void MeasureReins(const float world[16], const float* joints, const float grips[
             Log("reins: on foot by his horse; LG %.0f cm and RG %.0f cm from its reins",
                 pose.foot[0], pose.foot[1]);
         }
+        LightMount(ends, nearest);
     }
     const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
     const float jin = std::atan2(world[1], world[0]);
@@ -9618,6 +9665,14 @@ void OnSetPose(SafetyHookContext& ctx) {
                 }
             }
             glow::Project(dropped, t_pose, tangents[0], tangents[1], &rendered.dropped);
+            glow::Line mount;
+            {
+                std::lock_guard lock(g_mountGlowMutex);
+                if (g_mountGlowTick != 0 && now - g_mountGlowTick <= 100) {
+                    mount = g_mountGlow;
+                }
+            }
+            glow::Project(mount, t_pose, tangents[0], tangents[1], &rendered.mount);
 
             blockhit::Met met;
             float age = 0.0f;

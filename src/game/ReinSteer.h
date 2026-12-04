@@ -67,4 +67,109 @@ inline bool Spur(bool was, float forward, float push) {
     return was ? forward > push * 0.6f : forward >= push;
 }
 
+// The flick of the reins (bout 134, the owner: "when I do this mushing with my hands it should
+// sprint"): the held hands' middle snapping forward and down quickly. Fed its place each
+// update (horse frame: x forward, z up, cm); true once for each flick: at least `distance` cm
+// forward (and down, which counts half) within kWindow seconds, and not within kRest seconds
+// of the last one.
+class Flick {
+public:
+    static constexpr float kWindow = 0.15f;
+    static constexpr float kRest = 0.4f;
+    static constexpr int kSamples = 32;
+
+    void Reset() {
+        count_ = 0;
+        since_ = kRest;
+    }
+
+    bool Update(float x, float z, float dt, float distance) {
+        if (!(distance > 0.0f) || !std::isfinite(x) || !std::isfinite(z) || !(dt >= 0.0f) ||
+            dt > 0.25f) {
+            Reset();
+            return false;
+        }
+        if (dt == 0.0f) {
+            return false;  // no time has passed: no speed to measure
+        }
+        since_ += dt;
+        // Age the samples, drop the ones past the window, and add this one.
+        int kept = 0;
+        for (int i = 0; i < count_; ++i) {
+            Sample s = samples_[i];
+            s.age += dt;
+            if (s.age <= kWindow) {
+                samples_[kept++] = s;
+            }
+        }
+        count_ = kept;
+        if (count_ == kSamples) {
+            for (int i = 1; i < count_; ++i) {
+                samples_[i - 1] = samples_[i];
+            }
+            --count_;
+        }
+        samples_[count_++] = {x, z, 0.0f};
+        if (since_ < kRest) {
+            return false;
+        }
+        for (int i = 0; i + 1 < count_; ++i) {
+            const float forward = x - samples_[i].x;
+            const float down = samples_[i].z - z;
+            if (forward > 0.0f && forward + 0.5f * std::fmax(0.0f, down) >= distance) {
+                since_ = 0.0f;
+                count_ = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    struct Sample {
+        float x, z, age;
+    };
+    Sample samples_[kSamples] = {};
+    int count_ = 0;
+    float since_ = kRest;
+};
+
+// The grip on the reins, from the controller's analog grip (0 to 1). Pressed at kPress, as the
+// game's grips; let go below kPress, or as soon as the squeeze falls kLoosen below the
+// strongest it was while held (bout 134, the owner: "If I let go, it should let go": a
+// controller's grip can read above half while the hand has opened). After such a let-go,
+// squeezing kLoosen harder again (or a new press from below kPress) takes it again.
+class GripLatch {
+public:
+    static constexpr float kPress = 0.5f;
+    static constexpr float kLoosen = 0.3f;
+
+    bool Update(float value) {
+        if (!std::isfinite(value)) {
+            value = 0.0f;
+        }
+        if (held_) {
+            peak_ = std::fmax(peak_, value);
+            if (value < kPress || value < peak_ - kLoosen) {
+                held_ = false;
+                low_ = value;
+            }
+        } else {
+            low_ = std::fmin(low_, value);
+            if (value >= kPress && value >= low_ + kLoosen * 0.67f) {
+                held_ = true;
+                peak_ = value;
+            }
+        }
+        return held_;
+    }
+
+    bool held() const { return held_; }
+
+private:
+    bool held_ = false;
+    float peak_ = 0.0f;
+    float low_ = 0.0f;
+};
+
 }  // namespace tsv::reinsteer

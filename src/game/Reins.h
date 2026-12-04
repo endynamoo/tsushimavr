@@ -12,8 +12,12 @@
 //
 //   move the hands to a side          turn to that side: the middle of the held hands,
 //                                     nothing within `dead` cm, a full turn at `side` (15)
-//   pull both back                    slow down, and past `brakeFull` stop (no stick)
-//   push both forward past `push`     gallop (Output::gallop: the stick click, L3)
+//   pull both back                    slow down, and past `brakeFull` stop (no stick);
+//                                     held there 0.5 s, or `reverse` cm further, back up
+//                                     (the stick pulled back, as HorseBack.h takes it)
+//   flick the reins (snap forward     gallop: the stick click (L3) when the horse is not
+//   and down), or push both forward   galloping yet; a buzz for each flick that counts
+//   past `push`
 //   nothing                           go on at `go` (the stick pushed forward is the
 //                                     same, and pushed further it goes faster)
 //   the left stick to a side          the stick steers as it is: it always wins
@@ -47,13 +51,17 @@
 // Getting on and off with them is ReinMount.h: a grip that took the reins on foot and is
 // still held when he is in the saddle holds them (Input::carry) without a new press.
 //
-// The gallop: both hands pushed forward `push` cm. HeadTracking clicks the left stick (L3,
-// the game's gallop) once each time Output::gallop turns true.
+// The gallop (bout 134, the owner: "when I do this mushing with my hands it should sprint ...
+// it's kind of confusing"; he had clicked L3 a second time to stop the sprint, so the game's
+// click toggles it). A flick of the reins (Flick in ReinSteer.h: `flick` cm forward and down
+// within 0.15 s) or both hands pushed `push` cm forward is a spur (Output::spur, a buzz).
+// It clicks L3 (Output::click) only when the horse is slower than kGalloping, so a second
+// spur never stops the gallop; the gallop then holds with no more motion.
 //
 // reins.txt (all numbers optional, each out of range keeps its default):
 //   <forward cm> <up cm> <half width cm> <reach cm> <pull cm, unused> <side cm>
 //   <brake start cm> <brake full cm> <go 0-1> <dead cm> <smooth s> <guard cm> <recentre s>
-//   <push cm, 0 no gallop>
+//   <push cm, 0 none> <reverse cm past the stop, 0 never> <flick cm, 0 none>
 //
 // Tuned after bout 65 (2026-12-03). The hands held the reins 29 to 37 cm ahead of the hips
 // and 20 to 25 above them, while the bar was 10 up; and the hilt, in the saddle, was taken
@@ -89,15 +97,21 @@ struct Config {
     float smooth = 0.35f;     // s over which the steer follows the hands (0: at once) (0.2)
     float guard = 26.0f;      // past `reach`, a press nearer the reins than anything else
     float recentre = 6.0f;    // s for the neutral to follow a hand in the dead zone (0: never)
-    float push = 12.0f;       // both hands this far forward: gallop (0: never)
+    float push = 18.0f;       // both hands this far forward: a spur (0: never) (bout 131: 12)
+    float reverse = 8.0f;     // pulled this far past `brakeFull`: back up at once (0: never)
+    float flick = 7.0f;       // a flick of the reins this far in 0.15 s: a spur (0: never)
 };
+
+inline constexpr float kGalloping = 650.0f;  // cm/s: faster than a full stick (420 to 490)
+inline constexpr float kReverseHold = 0.5f;  // s held past the stop: back up
 
 inline bool Same(const Config& a, const Config& b) {
     return a.on == b.on && a.forward == b.forward && a.up == b.up &&
            a.halfWidth == b.halfWidth && a.reach == b.reach && a.pull == b.pull &&
            a.side == b.side && a.brakeStart == b.brakeStart && a.brakeFull == b.brakeFull &&
            a.go == b.go && a.dead == b.dead && a.smooth == b.smooth && a.guard == b.guard &&
-           a.recentre == b.recentre && a.push == b.push;
+           a.recentre == b.recentre && a.push == b.push && a.reverse == b.reverse &&
+           a.flick == b.flick;
 }
 
 inline bool In(float v, float low, float high) {
@@ -126,6 +140,8 @@ inline Config Parse(bool exists, const float* n, int count) {
     take(11, 5.0f, 60.0f, &c.guard);
     take(12, 0.0f, 60.0f, &c.recentre);
     take(13, 0.0f, 40.0f, &c.push);
+    take(14, 0.0f, 40.0f, &c.reverse);
+    take(15, 0.0f, 30.0f, &c.flick);
     if (c.guard < c.reach) {
         c.guard = c.reach;
     }
@@ -195,7 +211,7 @@ inline float Distance(const Config& c, const float hips[3], const float p[3]) {
 }
 
 enum class Event { None, Near, Took, Carried, Busy, Nearer, Gadget, LetGo, Dismounted };
-enum class Mode { Free, Go, Left, Right, Slow, Stop };
+enum class Mode { Free, Go, Left, Right, Slow, Stop, Back };
 
 inline const char* ModeName(Mode m) {
     switch (m) {
@@ -205,6 +221,7 @@ inline const char* ModeName(Mode m) {
         case Mode::Right: return "TURN RIGHT";
         case Mode::Slow: return "SLOW";
         case Mode::Stop: return "STOP";
+        case Mode::Back: return "BACK UP";
     }
     return "?";
 }
@@ -217,6 +234,7 @@ struct Input {
     // saddle it holds them without a new press, wherever the hand is.
     bool carry[2] = {};
     float dt = 0.0f;    // s since the last update, for the smoothing (0: none)
+    float speed = -1.0f;  // the horse's speed, cm/s (-1: not known), for the gallop's click
 };
 
 struct Output {
@@ -228,8 +246,12 @@ struct Output {
     float steer = 0.0f;  // -1 full right to 1 full left (counter-clockwise, as the stick)
     float brake = 0.0f;  // 0 to 1
     Mode mode = Mode::Free;
-    bool gallop = false;  // both hands pushed forward: a click of L3 (the game's gallop)
+    bool gallop = false;  // both hands pushed forward past `push`
     float forward = 0.0f;  // cm both held hands are pushed forward (the lesser)
+    bool spur = false;    // a flick or a push counted now: a buzz
+    bool flicked = false;  // that spur was a flick
+    bool click = false;   // and the horse was not galloping: click L3 (the game's gallop)
+    bool reverse = false;  // pulled past the stop: the stick back (backing up)
     bool any() const { return held[0] || held[1]; }
 };
 
@@ -290,7 +312,7 @@ public:
             gripWas_[side] = in.grip[side];
             out.held[side] = held_[side];
         }
-        Steer(c, in.dt, &out);
+        Steer(c, in.dt, in.speed, &out);
         out_ = out;
         return out;
     }
@@ -310,6 +332,11 @@ public:
         }
         if (std::isfinite(realX) && std::fabs(realX) > kStickWins) {
             return false;
+        }
+        if (out.reverse) {  // pulled past the stop: back up, straight (HorseBack.h)
+            *x = 0.0f;
+            *y = -1.0f;
+            return true;
         }
         const float forward = std::isfinite(real) && realY > 0.0f ? std::fmin(1.0f, real) : 0.0f;
         const float size = std::fmax(c.go, forward) * (1.0f - out.brake);
@@ -335,11 +362,14 @@ private:
         return std::isfinite(v) ? std::fmax(-1.0f, std::fmin(1.0f, v)) : 0.0f;
     }
 
-    void Steer(const Config& c, float dt, Output* out) {
+    void Steer(const Config& c, float dt, float speed, Output* out) {
         if (!out->any()) {
             steer_ = 0.0f;
             mode_ = Mode::Free;
             gallop_ = false;
+            reverse_ = false;
+            stopped_ = 0.0f;
+            flick_.Reset();
             return;
         }
         // Drift: a hand within the dead zone takes its neutral slowly along with it.
@@ -355,11 +385,14 @@ private:
         float pulled = 0.0f;  // how far back both hands are (the lesser)
         float pushed = 0.0f;  // and forward
         float sideways = 0.0f;
+        float middle[2] = {0.0f, 0.0f};  // the held hands' middle, forward and up, for the flick
         int hands = 0;
         for (int side = 0; side < 2; ++side) {
             if (held_[side]) {
                 out->back[side] = -offset_[side][0];
                 sideways += offset_[side][1];
+                middle[0] += grab_[side][0] + offset_[side][0];
+                middle[1] += grab_[side][2] + offset_[side][2];
                 pulled = hands == 0 ? out->back[side] : std::fmin(pulled, out->back[side]);
                 pushed = hands == 0 ? -out->back[side] : std::fmin(pushed, -out->back[side]);
                 ++hands;
@@ -367,6 +400,10 @@ private:
         }
         sideways /= static_cast<float>(hands);
         out->sideways = sideways;
+        if (hands != hands_) {  // another hand: its middle jumps, which is no flick
+            flick_.Reset();
+            hands_ = hands;
+        }
         out->forward = pushed;
         const float target = Clamp(reinsteer::Curve(sideways, c.dead, c.side));
         const bool smooth = c.smooth > 0.0f && dt > 0.0f && dt <= 0.5f && mode_ != Mode::Free;
@@ -376,13 +413,34 @@ private:
         out->brake = span > 0.0f
                          ? std::fmax(0.0f, std::fmin(1.0f, (pulled - c.brakeStart) / span))
                          : (pulled >= c.brakeFull ? 1.0f : 0.0f);
+        // Backing up: past the stop for kReverseHold, or `reverse` cm further at once; it goes
+        // on until the hands come back near the stop.
+        stopped_ = out->brake >= 1.0f && dt > 0.0f && dt <= 0.5f ? stopped_ + dt
+                   : out->brake >= 1.0f                          ? stopped_
+                                                                 : 0.0f;
+        if (!(c.reverse > 0.0f)) {
+            reverse_ = false;
+        } else if (reverse_) {
+            reverse_ = pulled >= c.brakeFull - 4.0f;
+        } else {
+            reverse_ = out->brake >= 1.0f &&
+                       (stopped_ >= kReverseHold || pulled >= c.brakeFull + c.reverse);
+        }
+        out->reverse = reverse_;
+        // Spurs: a flick of the reins, or both hands pushed forward (its rising edge).
+        const bool was = gallop_;
         gallop_ = out->brake <= 0.0f && reinsteer::Spur(gallop_, pushed, c.push);
         out->gallop = gallop_;
+        out->flicked = out->brake <= 0.0f &&
+                       flick_.Update(middle[0] / hands, middle[1] / hands, dt, c.flick);
+        out->spur = out->flicked || (gallop_ && !was);
+        out->click = out->spur && !(speed >= kGalloping);
         // A turn goes on until the steer is nearly straight, so that a little drift
         // does not flip it.
         const float left = mode_ == Mode::Left ? kStraight : kTurned;
         const float right = mode_ == Mode::Right ? kStraight : kTurned;
-        out->mode = out->brake >= 1.0f       ? Mode::Stop
+        out->mode = reverse_                 ? Mode::Back
+                    : out->brake >= 1.0f     ? Mode::Stop
                     : out->brake > 0.0f      ? Mode::Slow
                     : out->steer > left      ? Mode::Left
                     : out->steer < -right    ? Mode::Right
@@ -397,6 +455,10 @@ private:
     float offset_[2][3] = {};
     float steer_ = 0.0f;  // smoothed
     bool gallop_ = false;
+    bool reverse_ = false;
+    float stopped_ = 0.0f;  // s held past the stop
+    int hands_ = 0;
+    reinsteer::Flick flick_;
     Mode mode_ = Mode::Free;
     Output out_;
 };

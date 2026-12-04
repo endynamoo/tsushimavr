@@ -13,7 +13,14 @@
 //             presses the game's mount button (Y, its interact) once. The grip is the
 //             reins' from then on: it reaches nothing else, and when he is in the saddle with
 //             it still held, it holds the reins (Reins.h, Input::carry) without a new press.
-//   riding    once a hand has held the reins on this ride, no hand on them for `letGo`
+//             Bout 134 (the owner: "I can't do anything to get on there wherever I try to
+//             grab. Maybe we should have a highlight to show where to grab"): the bar between
+//             the rein ends at the front of the saddle is lit near the hands (MountGlow), the
+//             reach is 35 cm, and while the grip is held and he is still on foot the press is
+//             tried again every kCooldownMs, kTries times in all.
+//   riding    only with `letgo` in rein_mount.txt (off since bout 134: "if I let go of it the
+//             reins should just drop and the horse shouldn't move, so I can grab my sword"):
+//             once a hand has held the reins on this ride, no hand on them for `letGo`
 //             seconds presses the game's dismount button (Y) once. A hand that holds the
 //             sword, the bow or a gadget is riding on purpose, not letting go: the time does
 //             not run while one does, and after it the player has `afterWeapon` seconds to
@@ -25,8 +32,9 @@
 // letting go: taking the reins again arms it again.
 //
 // rein_mount.txt (all optional, in any order of kind): up to two button names, the mount's
-// and then the dismount's (Y, B, A or X; Y and Y by default), then up to three numbers:
-// <let go s> <reach on foot cm> <after a weapon s>. no_rein_mount.txt turns this off (the
+// and then the dismount's (Y, B, A or X; Y and Y by default), the word `letgo` (letting go of
+// the reins gets him off), then up to three numbers: <let go s> <reach on foot cm> <after a
+// weapon s>. no_rein_mount.txt turns this off (the
 // reins still work in the saddle, and Y still mounts as in the game).
 
 #include <cmath>
@@ -46,21 +54,34 @@ inline const char* ButtonName(Button b) {
     return "?";
 }
 
-inline constexpr uint64_t kPressMs = 150;
+inline constexpr uint64_t kPressMs = 250;
 inline constexpr uint64_t kCooldownMs = 1500;
+inline constexpr int kTries = 3;  // mount presses while the grip is held on foot
+
+// The highlight on the reins at the saddle, on foot, from the nearest hand's distance to them
+// (cm, -1 not known): bright within the reach, faint within kSeen, else none.
+inline constexpr float kSeen = 150.0f;
+inline float MountGlow(float nearest, float reach) {
+    if (!(nearest >= 0.0f) || !std::isfinite(nearest)) {
+        return 0.0f;
+    }
+    return nearest <= reach ? 1.0f : nearest <= kSeen ? 0.35f : 0.0f;
+}
 
 struct Config {
     bool on = true;
     Button mount = Button::Y;
     Button dismount = Button::Y;
+    bool letGoDismount = false;  // `letgo`: no hand on the reins for `letGo` s gets him off
     float letGo = 1.0f;        // s with no hand on the reins: off the horse
-    float reach = 25.0f;       // cm from the reins on foot: the grip takes them
+    float reach = 35.0f;       // cm from the reins on foot: the grip takes them (25)
     float afterWeapon = 3.0f;  // s to take them again after the sword, the bow or a gadget
 };
 
 inline bool Same(const Config& a, const Config& b) {
     return a.on == b.on && a.mount == b.mount && a.dismount == b.dismount &&
-           a.letGo == b.letGo && a.reach == b.reach && a.afterWeapon == b.afterWeapon;
+           a.letGo == b.letGo && a.reach == b.reach && a.afterWeapon == b.afterWeapon &&
+           a.letGoDismount == b.letGoDismount;
 }
 
 // rein_mount.txt's text (or null). Words that are not a button or a number, and numbers
@@ -111,6 +132,22 @@ inline Config Parse(bool on, const char* text) {
         }
         if (length >= 16) {
             continue;
+        }
+        {
+            char lower[16] = {};
+            for (int i = 0; i < length; ++i) {
+                const char ch = word[i];
+                lower[i] = ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
+            }
+            const char* letgo = "letgo";
+            bool same = length == 5;
+            for (int i = 0; same && i < 5; ++i) {
+                same = lower[i] == letgo[i];
+            }
+            if (same) {
+                c.letGoDismount = true;
+                continue;
+            }
         }
         // A number: digits, one point, no sign.
         float value = 0.0f, scale = 0.0f;
@@ -199,6 +236,7 @@ struct Input {
 enum class Event {
     None,
     Mount,        // a grip took the reins on foot: the mount button
+    Retry,        // still on foot with the grip held: the mount button again
     Refused,      // a grip pressed at the reins on foot, but the hand holds something
     Elsewhere,    // a grip pressed at the reins on foot, but nearer something else
     Carried,      // in the saddle with that grip still held: it holds the reins
@@ -210,6 +248,7 @@ inline const char* EventName(Event e) {
     switch (e) {
         case Event::None: return "none";
         case Event::Mount: return "mount";
+        case Event::Retry: return "retry";
         case Event::Refused: return "refused";
         case Event::Elsewhere: return "elsewhere";
         case Event::Carried: return "carried";
@@ -227,6 +266,7 @@ struct Output {
     bool swallow[2] = {};    // the grip is the reins': nothing else sees it
     bool carry[2] = {};      // in the saddle: that grip holds the reins without a new press
     float free = 0.0f;       // s with no hand on the reins while riding (and armed)
+    int tries = 0;           // mount presses for the grip that took the reins on foot
 };
 
 class Mount {
@@ -255,8 +295,10 @@ public:
                         out.side = side;
                     } else {
                         grabbed_[side] = true;
+                        tries_ = 0;
                         if (Ready(in.now)) {
                             Press(c.mount, in.now);
+                            tries_ = 1;
                         }
                         out.event = Event::Mount;
                         out.side = side;
@@ -265,6 +307,22 @@ public:
             }
             out.swallow[side] = grabbed_[side];
         }
+        // Still on foot with the grip held: the game may have missed the press.
+        for (int side = 0; side < 2; ++side) {
+            const float d = in.foot[side];
+            if (in.riding == 0 && grabbed_[side] && in.grip[side] && tries_ < kTries &&
+                d >= 0.0f && d <= 2.0f * c.reach &&
+                out.event == Event::None && Ready(in.now) && !in.weaponOut) {
+                Press(c.mount, in.now);
+                ++tries_;
+                out.event = Event::Retry;
+                out.side = side;
+            }
+        }
+        if (in.riding == 1) {
+            tries_ = 0;
+        }
+        out.tries = tries_;
         // The ride: when it starts, what it held, and how long nothing has held the reins.
         if (in.riding == 1) {
             if (riding_ != 1) {
@@ -293,7 +351,7 @@ public:
             } else if (weapon) {
                 since_ = in.now;
                 grace_ = std::fmax(c.letGo, c.afterWeapon);
-            } else if (armed_ && !sent_) {
+            } else if (armed_ && !sent_ && c.letGoDismount) {
                 out.free = static_cast<float>(in.now - since_) / 1000.0f;
                 if (out.free >= grace_ && Ready(in.now)) {
                     sent_ = true;
@@ -335,6 +393,7 @@ private:
     uint64_t since_ = 0;     // ms: when the reins (or a weapon) were last held
     float grace_ = 1.0f;     // s allowed from then
     uint64_t pressAt_ = 0;   // ms of the last press, 0 none
+    int tries_ = 0;          // mount presses for this grab
     Button button_ = Button::Y;
 };
 

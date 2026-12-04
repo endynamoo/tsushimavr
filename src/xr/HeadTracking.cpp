@@ -1,4 +1,4 @@
-﻿// Minimal OpenXR head tracking. Creates an instance and a D3D12-bound session,
+// Minimal OpenXR head tracking. Creates an instance and a D3D12-bound session,
 // then samples the HMD orientation every frame without rendering. The camera
 // hook consumes the yaw/pitch values.
 
@@ -1439,11 +1439,11 @@ void ReadReins() {
     read = now;
     const std::wstring path = g_exeDir + L"reins.txt";
     const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    float numbers[14] = {};
+    float numbers[16] = {};
     int count = 0;
     if (exists) {
         std::ifstream file(path);
-        while (file && count < 14 && file >> numbers[count]) {
+        while (file && count < 16 && file >> numbers[count]) {
             ++count;
         }
     }
@@ -1455,13 +1455,14 @@ void ReadReins() {
             Log("reins: reins.txt ON: the reins %.0f cm ahead of Jin's hips, %.0f up, %.0f to "
                 "each side; a grip pressed within %.0f cm takes them. The hands %.0f cm to a "
                 "side for a full turn (%.0f cm of drift steers nothing, and the neutral "
-                "recentres over %.1f s within it); both back %.0f cm slows, %.0f stops; both "
-                "forward %.0f cm gallops; held, it goes at %.2f, and the steer follows over "
-                "%.2f s; the left stick to a side always steers; within %.0f cm a press "
-                "nearer them than the hilt or a gadget takes them too",
+                "recentres over %.1f s within it); both back %.0f cm slows, %.0f stops, and "
+                "held there %.1f s or %.0f cm further backs up; a flick of the reins (%.0f cm "
+                "in 0.15 s) or both forward %.0f cm gallops; held, it goes at %.2f, and the "
+                "steer follows over %.2f s; the left stick to a side always steers; within "
+                "%.0f cm a press nearer them than the hilt or a gadget takes them too",
                 next.forward, next.up, next.halfWidth, next.reach, next.side, next.dead,
-                next.recentre, next.brakeStart, next.brakeFull, next.push, next.go,
-                next.smooth, next.guard);
+                next.recentre, next.brakeStart, next.brakeFull, reins::kReverseHold,
+                next.reverse, next.flick, next.push, next.go, next.smooth, next.guard);
         } else {
             Log("reins: off (no reins.txt)");
         }
@@ -1500,11 +1501,17 @@ void ReadReinMount() {
     if (!logged || !reinmount::Same(next, g_mountConfig)) {
         logged = true;
         if (next.on) {
-            Log("reins: getting on and off with them ON: on foot a grip within %.0f cm of his "
-                "horse's reins presses %s to get on; riding, no hand on them for %.1f s (%.1f "
-                "after the sword, the bow or a gadget) presses %s to get off",
-                next.reach, reinmount::ButtonName(next.mount), next.letGo,
-                std::fmax(next.letGo, next.afterWeapon), reinmount::ButtonName(next.dismount));
+            Log("reins: getting on with them ON: on foot a grip within %.0f cm of his horse's "
+                "reins (lit at the saddle) presses %s to get on, up to %d times while held",
+                next.reach, reinmount::ButtonName(next.mount), reinmount::kTries);
+            if (next.letGoDismount) {
+                Log("reins: getting off with them ON (letgo): riding, no hand on them for %.1f s "
+                    "(%.1f after the sword, the bow or a gadget) presses %s",
+                    next.letGo, std::fmax(next.letGo, next.afterWeapon),
+                    reinmount::ButtonName(next.dismount));
+            } else {
+                Log("reins: letting go of them in the saddle drops them; the horse stands");
+            }
         } else {
             Log("reins: getting on and off with them off (no_rein_mount.txt)");
         }
@@ -1560,11 +1567,38 @@ void TakeReins(input::GamepadState* pad) {
             in.pose = g_reinPose;
         }
     }
-    static uint64_t lastUpdate = 0;
-    in.dt = lastUpdate != 0 ? static_cast<float>(now - lastUpdate) / 1000.0f : 0.0f;
-    lastUpdate = now;
-    in.grip[0] = pad->leftShoulder;
-    in.grip[1] = pad->rightShoulder;
+    // The precise clock: the flick of the reins is measured over 0.15 s.
+    static LARGE_INTEGER lastUpdate{};
+    LARGE_INTEGER qpc{}, qpf{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&qpf);
+    in.dt = lastUpdate.QuadPart != 0
+                ? static_cast<float>(static_cast<double>(qpc.QuadPart - lastUpdate.QuadPart) /
+                                     static_cast<double>(qpf.QuadPart))
+                : 0.0f;
+    lastUpdate = qpc;
+    // The reins' grips from the analog squeeze (ReinSteer.h GripLatch): opening the hand lets
+    // go of them at once, even while the grip still reads above half (bout 134). The pad's own
+    // grip is kept from the game and the rest until the hand has opened past half.
+    static reinsteer::GripLatch latch[2];
+    static bool opening[2] = {false, false};
+    const bool padGrip[2] = {pad->leftShoulder, pad->rightShoulder};
+    for (int side = 0; side < 2; ++side) {
+        const bool was = latch[side].held();
+        const float squeeze = g_actionsReady ? FloatState(g_gripAction, g_handPaths[side])
+                                             : (padGrip[side] ? 1.0f : 0.0f);
+        in.grip[side] = latch[side].Update(padGrip[side] ? squeeze : 0.0f) && padGrip[side];
+        if (was && !in.grip[side] && padGrip[side]) {
+            opening[side] = true;  // let go by loosening: the rest of the squeeze is no press
+        }
+        opening[side] = opening[side] && padGrip[side];
+    }
+    {
+        const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+        if (rideTick != 0 && now - rideTick <= 300) {
+            in.speed = g_rideSpeed.load(std::memory_order_relaxed);
+        }
+    }
     // What the hands already hold keeps them (the priority in Reins.h).
     SwordState sword;
     {
@@ -1588,7 +1622,7 @@ void TakeReins(input::GamepadState* pad) {
         mount.reinsHeld = config.on && g_reins.last().any();
         mount.weaponOut = (sword.known && !sword.stored) || bow;
         for (int side = 0; side < 2; ++side) {
-            mount.grip[side] = in.grip[side];
+            mount.grip[side] = padGrip[side] && !opening[side];
             mount.busy[side] = in.busy[side];
             mount.foot[side] = in.pose.foot[side];
             mount.other[side] = in.pose.other[side];
@@ -1619,9 +1653,21 @@ void TakeReins(input::GamepadState* pad) {
             case reinmount::Event::Carried:
                 Log("reins: %s, which got him on, holds the reins in the saddle", ReinGrip(side));
                 break;
+            case reinmount::Event::Retry:
+                Log("reins: %s still holds his horse's reins on foot (%.0f cm from them): %s "
+                    "again (press %d of %d)",
+                    ReinGrip(side), mount.foot[side], reinmount::ButtonName(g_mountConfig.mount),
+                    m.tries, reinmount::kTries);
+                PulseHand(side, 0.3f, 20000000);
+                break;
             case reinmount::Event::Armed:
-                Log("reins: held on this ride: no hand on them for %.1f s gets him off",
-                    g_mountConfig.letGo);
+                if (g_mountConfig.letGoDismount) {
+                    Log("reins: held on this ride: no hand on them for %.1f s gets him off",
+                        g_mountConfig.letGo);
+                } else {
+                    Log("reins: held on this ride; letting go drops them and the horse stands "
+                        "(no dismount: `letgo` in rein_mount.txt turns that on)");
+                }
                 break;
             case reinmount::Event::Dismount:
                 Log("reins: no hand on the reins for %.1f s: %s to get off", m.free,
@@ -1702,8 +1748,10 @@ void TakeReins(input::GamepadState* pad) {
             in.pose.hand[0][2], in.pose.hand[1][0], in.pose.hand[1][1], in.pose.hand[1][2],
             in.pose.hips[0], in.pose.hips[1], in.pose.hips[2]);
     }
-    pad->leftShoulder = pad->leftShoulder && !out.held[0] && !g_mountOut.swallow[0];
-    pad->rightShoulder = pad->rightShoulder && !out.held[1] && !g_mountOut.swallow[1];
+    pad->leftShoulder =
+        pad->leftShoulder && !out.held[0] && !g_mountOut.swallow[0] && !opening[0];
+    pad->rightShoulder =
+        pad->rightShoulder && !out.held[1] && !g_mountOut.swallow[1] && !opening[1];
 }
 
 // While the reins are held, the hands give the left stick and the gallop.
@@ -1719,15 +1767,22 @@ void SteerByReins(input::GamepadState* pad) {
         pad->leftStickX = x;
         pad->leftStickY = y;
     }
-    // Both hands pushed forward: one click of the stick (L3, the game's gallop), as the
-    // player's own click is; pushed again after coming back, another.
-    static bool spurred = false;
+    // A spur (a flick of the reins, or both hands pushed forward): a buzz in the hands on
+    // them, and one click of the stick (L3, the game's gallop) when the horse is not
+    // galloping yet: a second click would stop it (bout 134).
     static uint64_t clickAt = 0;
-    if (out.gallop && !spurred) {
-        clickAt = now == 0 ? 1 : now;
-        Log("reins: both hands pushed forward %.0f cm: the gallop (L3)", out.forward);
+    if (out.spur) {
+        for (int side = 0; side < 2; ++side) {
+            if (out.held[side]) {
+                PulseHand(side, out.click ? 0.6f : 0.3f, out.click ? 40000000 : 20000000);
+            }
+        }
+        if (out.click) {
+            clickAt = now == 0 ? 1 : now;
+        }
+        Log("reins: %s: %s", out.flicked ? "a flick of the reins" : "the hands pushed forward",
+            out.click ? "the gallop (L3)" : "already galloping (no click)");
     }
-    spurred = out.gallop;
     if (clickAt != 0 && now - clickAt < 150) {
         pad->leftThumb = true;
     }
@@ -1743,9 +1798,10 @@ void SteerByReins(input::GamepadState* pad) {
             : out.held[1]              ? "the right hand"
                                        : "none",
             out.back[0], out.back[1], out.sideways, out.steer, out.steer * 90.0f,
-            out.brake * 100.0f, out.forward, out.gallop ? " (pushed: gallop)" : "", realX, realY,
+            out.brake * 100.0f, out.forward, out.gallop ? " (pushed)" : "", realX, realY,
             pad->leftStickX, pad->leftStickY,
-            !out.any() || steers ? ""
+            out.reverse && steers ? " (pulled past the stop: backing up)"
+            : !out.any() || steers ? ""
             : realY < -0.5f      ? " (the stick pulled back: backing up)"
                                  : " (the stick to a side: the stick steers)");
         lastMode = out.mode;
@@ -4047,6 +4103,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
                 highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
+                highlight::Draw(g_list, shown.mount);    // his horse's reins: grab to get on
                 // The torso gadgets, worn or held, lit by this eye's game image around them.
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  capture::SlotTexture(g_frames[stereo ? eye : 1].slot));
