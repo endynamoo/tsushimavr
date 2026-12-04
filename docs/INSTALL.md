@@ -68,6 +68,11 @@ On some NVIDIA cards and drivers (seen with an RTX 5070 Ti and driver 617.42) th
 shader compiler can crash while the mod gets its own drawing ready. The mod's log,
 `tsushimavr.log` in the game folder, then has a line with `CRASH` and `nvgpucomp64.dll`.
 
+The driver runs its compiler on threads with a small stack (64 KB), and its compiler can
+need more. The mod now gives those threads 1 MB (the log says `driverstack: ...`), to stop
+this crash on the RTX 5070 Ti with driver 617.42. An empty
+`no_driver_stack_fix.txt` in the game folder turns this off.
+
 The mod makes its drawing pipelines one at a time, a few seconds after the headset shows
 the game, and the log says which one it is making (`pipeline: making ...`). After a crash
 like this, the next start leaves that one out by itself, and writes a file for it in the

@@ -193,7 +193,9 @@ Each returns at once while `miss_mark.txt` is off.
   `horse_call`, `horse_gaze_steer`, `riding_hide`, `no_horse_*`, `no_pair_hold`, `no_square`,
   `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`, `dxbc_shaders`,
   `enemy_guards`, `finisher_old_feel`, `focus_game`, `hand_mount*`, `legacy_camera_hooks`,
-  `recenter`, `training_mode`, `unsupported_build`, `view_patch`. `launcher_selftest` fails
+  `recenter`, `training_mode`, `unsupported_build`, `view_patch`, `no_driver_stack_fix`
+  (the NVIDIA driver's threads keep the 64 KB stacks it asks for;
+  `src/platform/DriverStack.h`). `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
 - **Triggers** for the tools: `scan.trigger` (one memory scan), `hw.trigger`, `hw.stop` and
   `guard.trigger` (hardware and page-guard watches, [HW-WATCH.md](HW-WATCH.md)). They hold

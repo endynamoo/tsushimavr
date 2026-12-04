@@ -4,6 +4,7 @@
 
 #include "common/Log.h"
 #include "platform/CrashGuard.h"
+#include "platform/DriverStack.h"
 #include "platform/Probe.h"
 
 namespace tsv::probe {
@@ -31,6 +32,8 @@ DWORD WINAPI MainThread(LPVOID) {
     // First: a crash in anything after this is written to the log.
     tsv::crash::Install(ModuleDir(tsv::probe::g_selfModule));
     g_installed = true;
+    // Before the game makes its D3D12 device: the driver starts its compiler threads then.
+    tsv::driverstack::Install(ModuleDir(tsv::probe::g_selfModule));
     tsv::probe::Start();
     return 0;
 }
@@ -48,6 +51,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
             break;
         case DLL_PROCESS_DETACH:
             tsv::probe::Shutdown();
+            tsv::driverstack::Remove();
             if (g_installed) {
                 tsv::crash::MarkExited();
             }
