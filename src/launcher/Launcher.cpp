@@ -2114,9 +2114,11 @@ void Play(bool forceSafe = false) {
     tsv::pregame::BeforeGame(g_window, g_state.game, g_state.runtime, flat, safe);
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(g_window, L"open", L"steam://rungameid/2215430", nullptr,
                                                 nullptr, SW_SHOWNORMAL)) <= 32) {
+        tsv::pregame::HandOver(g_window, false);
         Message(L"Steam could not be started. Start the game from Steam.", MB_ICONERROR);
         return;
     }
+    tsv::pregame::HandOver(g_window, true);  // black in the headset until the game has it
     DestroyWindow(g_window);
 }
 

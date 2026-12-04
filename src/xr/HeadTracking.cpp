@@ -139,6 +139,7 @@ prompt::View g_promptView;
 prompt::Panel g_promptPanel;
 uint64_t g_promptTick = 0;
 std::atomic<uint64_t> g_inPlayTick{0};
+bool g_gameImageDrawn = false;  // XR thread: a frame with the game's image was drawn (the launcher's hand-over)
 std::atomic<float> g_handOrientation[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
 std::atomic<uint64_t> g_handPoseTick[2] = {0, 0};   // GetTickCount64 at the last valid pose
@@ -3947,6 +3948,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_list->RSSetScissorRects(1, &scissor);
 
     const bool haveGame = g_frames[1].slot >= 0 && g_blitPso && g_srvHeap;
+    g_gameImageDrawn = g_gameImageDrawn || haveGame;
     // The debug lines have a blit of their own (debug_overlay.txt, made when first asked for).
     ID3D12PipelineState* const blit = DebugOverlay() && g_blitDebugPso ? g_blitDebugPso : g_blitPso;
     const bool stereo = ShowingPair();
@@ -4141,7 +4143,21 @@ void UpdateOrientation(const XrQuaternionf& q) {
     g_pitch.store((pitch - centerPitch) * 57.2957795f, std::memory_order_relaxed);
 }
 
+// The launcher's calibration before the game holds the headset (black) until the game has it
+// (game/CalibrationPrompt.h HandOver): it is told when the session is about to be made, and when
+// the first image is given to the headset. No launcher, no events: nothing happens.
+
+void SignalLauncher(const wchar_t* name) {
+    HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    if (event) {
+        SetEvent(event);
+        CloseHandle(event);
+        Log("xr: told the launcher (%ls)", name);
+    }
+}
+
 bool TryCreateSession() {
+    SignalLauncher(prompt::kXrStartingEvent);
     uint32_t extensionCount = 0;
     xrEnumerateInstanceExtensionProperties(nullptr, 0, &extensionCount, nullptr);
     XrExtensionProperties* extensions = new XrExtensionProperties[extensionCount];
@@ -4574,6 +4590,13 @@ void ThreadMain() {
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : &screenLayer) : nullptr;
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         static bool firstFrame = false;
+        // The launcher lets go of the headset at the first image with the game in it (not the
+        // mod's own clear before the game's first image).
+        static bool toldReady = false;
+        if (!toldReady && rendered && g_gameImageDrawn && XR_SUCCEEDED(endResult)) {
+            toldReady = true;
+            SignalLauncher(prompt::kXrReadyEvent);
+        }
         if (!firstFrame && rendered && XR_SUCCEEDED(endResult)) {
             firstFrame = true;
             crash::Mark(progress::Stage::FirstXrFrame);

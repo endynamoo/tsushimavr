@@ -421,6 +421,83 @@ int main() {
                                            at(256, 10)[0] <= at(256, 10)[3]);
     }
 
+    // Handing the headset to the game (the launcher's black after the answer).
+    {
+        const auto run = [](HandOver& h, HandInput in, float seconds) {
+            Hand why = Hand::Keep;
+            for (float t = 0.0f; t < seconds && why == Hand::Keep; t += in.dt) {
+                why = h.Update(in);
+            }
+            return why;
+        };
+        HandInput base;
+        base.dt = 0.05f;
+        {
+            HandOver h;
+            Check("hand: black while the game loads", run(h, base, 20.0f) == Hand::Keep);
+            HandInput in = base;
+            in.starting = true;
+            Check("hand: kept while its session starts", run(h, in, 5.0f) == Hand::Keep);
+            in.ready = true;
+            Check("hand: its first image lets go", h.Update(in) == Hand::GameShown);
+        }
+        {
+            HandOver h;
+            HandInput in = base;
+            in.focused = false;  // the headset taken off before the game: not the game's doing
+            Check("hand: focus lost before the game's session is kept", run(h, in, 10.0f) == Hand::Keep);
+            in.starting = true;
+            Check("hand: lost to the game's session", h.Update(in) == Hand::LostFocus);
+        }
+        {
+            HandOver h;
+            HandInput in = base;
+            in.oneApp = true;
+            Check("hand: one app, kept until the game's session", run(h, in, 10.0f) == Hand::Keep);
+            in.starting = true;
+            Check("hand: one app, let go before the game's session", h.Update(in) == Hand::OneAppRuntime);
+        }
+        {
+            HandOver h;
+            HandInput in = base;
+            in.sessionOver = true;
+            Check("hand: the runtime stopped ours", h.Update(in) == Hand::SessionEnded);
+        }
+        {
+            HandOver h;
+            HandInput in = base;
+            in.gameStarted = false;
+            Check("hand: no game, at once", h.Update(in) == Hand::NoGame);
+        }
+        {
+            HandOver h;
+            Check("hand: 90 s at most", run(h, base, 200.0f) == Hand::Timeout);
+            Near("hand: the time", h.Time(), kHandOverMostS, 0.1f);
+        }
+        {
+            HandOver h;
+            run(h, base, 10.0f);
+            HandInput in = base;
+            in.starting = true;
+            h.Update(in);
+            in.starting = false;  // the event is read once: it stays seen
+            Check("hand: the game's session, no image in 30 s", run(h, in, 60.0f) == Hand::NotReady);
+            Near("hand: 30 s after it began", h.Time(), 10.0f + kReadyAfterStartingS, 0.2f);
+        }
+        {
+            HandOver h;
+            HandInput in = base;
+            in.dt = 5.0f;  // a stall is not time
+            for (int i = 0; i < 100; ++i) h.Update(in);
+            Check("hand: a stall does not count", h.Time() == 0.0f);
+        }
+        Check("one app: VDXR", OneAppRuntime(L"C:\\Program Files\\VirtualDesktop.Streamer\\OpenXR\\virtualdesktop-openxr.json", false));
+        Check("one app: not SteamVR", !OneAppRuntime(L"C:\\Steam\\steamapps\\common\\SteamVR\\steamxr_win64.json", false));
+        Check("one app: not Oculus", !OneAppRuntime(L"C:\\Program Files\\Oculus\\Support\\oculus-runtime\\oculus_openxr_64.json", false));
+        Check("one app: forced", OneAppRuntime(L"", true));
+        Check("hand: every reason has a name", HandName(Hand::NotReady)[0] != '\0');
+    }
+
     std::printf("calibration prompt: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

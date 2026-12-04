@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <string>
 
 #include "game/CameraMath.h"
 
@@ -342,6 +343,95 @@ inline void ShadePanel(const unsigned char* mask, bool done, float progress, flo
             p[3] = byte(a);
         }
     }
+}
+
+// --- Handing the headset to the game ------------------------------------------------------
+
+// The owner (bout 132): after Done (or a skip), black, held while the game starts, and let go
+// when the game takes the headset, "so it looks seamless". The launcher's session goes on
+// showing black (a head-locked opaque quad, the background of its whole step) after the
+// answer, while Steam starts the game. The mod says when it is about to make its own OpenXR
+// session, and when it has given the headset its first image, through these two named events
+// (xr/HeadTracking.cpp). The launcher makes them, so without it they are not there and the
+// mod says nothing.
+inline constexpr const wchar_t* kXrStartingEvent = L"Local\\TsushimaVR_XrStarting";
+inline constexpr const wchar_t* kXrReadyEvent = L"Local\\TsushimaVR_XrReady";
+
+inline constexpr float kHandOverMostS = 90.0f;        // the game never took the headset
+inline constexpr float kReadyAfterStartingS = 30.0f;  // its session started, no image yet
+
+enum class Hand {
+    Keep,           // keep the black
+    GameShown,      // the game's first image reached the headset
+    LostFocus,      // after the game began its session, ours lost focus to it
+    OneAppRuntime,  // a runtime that runs one app at a time: let go before the game's session
+    NotReady,       // the game began its session 30 s ago, and showed nothing
+    SessionEnded,   // the runtime stopped ours (for the game's, on SteamVR)
+    Timeout,        // 90 s and the game did not take the headset
+    NoGame,         // Steam could not be asked to start the game
+};
+
+inline const char* HandName(Hand h) {
+    switch (h) {
+        case Hand::Keep: return "kept";
+        case Hand::GameShown: return "the game showed its first image";
+        case Hand::LostFocus: return "the game took the focus";
+        case Hand::OneAppRuntime: return "the game is about to make its session (one app at a time)";
+        case Hand::NotReady: return "the game's session showed nothing in 30 s";
+        case Hand::SessionEnded: return "the runtime stopped the launcher's session";
+        case Hand::Timeout: return "the game did not take the headset in 90 s";
+        case Hand::NoGame: return "the game was not started";
+        default: return "";
+    }
+}
+
+struct HandInput {
+    float dt = 0.0f;
+    bool gameStarted = true;   // Steam was asked
+    bool starting = false;     // the mod is making its session (kXrStartingEvent)
+    bool ready = false;        // the mod showed its first image (kXrReadyEvent)
+    bool focused = true;       // the launcher's session still has the focus
+    bool sessionOver = false;  // the launcher's session stopped or was lost
+    bool oneApp = false;       // OneAppRuntime
+};
+
+class HandOver {
+public:
+    Hand Update(const HandInput& in) {
+        if (in.dt > 0.0f && in.dt < 1.0f) {
+            time_ += in.dt;
+            if (startingSeen_) {
+                sinceStarting_ += in.dt;
+            }
+        }
+        startingSeen_ = startingSeen_ || in.starting;
+        if (!in.gameStarted) return Hand::NoGame;
+        if (in.sessionOver) return Hand::SessionEnded;
+        if (in.ready) return Hand::GameShown;
+        if (startingSeen_ && in.oneApp) return Hand::OneAppRuntime;
+        if (startingSeen_ && !in.focused) return Hand::LostFocus;
+        if (startingSeen_ && sinceStarting_ >= kReadyAfterStartingS) return Hand::NotReady;
+        if (time_ >= kHandOverMostS) return Hand::Timeout;
+        return Hand::Keep;
+    }
+    float Time() const { return time_; }
+
+private:
+    float time_ = 0.0f;
+    float sinceStarting_ = 0.0f;
+    bool startingSeen_ = false;
+};
+
+// Runtimes that run one OpenXR app at a time, where the launcher has to let go before the
+// game makes its session: Virtual Desktop's VDXR (each app connects to the streamer on its
+// own). handover_early.txt makes any runtime one of them.
+inline bool OneAppRuntime(const std::wstring& runtimeJson, bool forced) {
+    if (forced) return true;
+    std::wstring lower = runtimeJson;
+    for (wchar_t& ch : lower) {
+        if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+    }
+    return lower.find(L"virtualdesktop") != std::wstring::npos;
 }
 
 }  // namespace tsv::prompt

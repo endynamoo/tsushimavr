@@ -7,6 +7,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -29,7 +30,20 @@ struct Context {
     std::wstring dir;
     FILE* log = nullptr;
     prompt::StepEnd end = prompt::StepEnd::GaveUp;
+    // After the answer the session goes on, black, until HandOver ends it.
+    HANDLE answered = nullptr;              // set by the XR thread at the answer
+    std::atomic<bool> endAsked{false};      // set by HandOver
+    std::atomic<bool> focused{false};       // the launcher's session has the focus
+    std::atomic<bool> over{false};          // the session stopped, or was lost
 };
+
+// One run, from BeforeGame to HandOver.
+Context* g_run = nullptr;
+HANDLE g_thread = nullptr;
+HANDLE g_starting = nullptr;  // prompt::kXrStartingEvent, set by the mod
+HANDLE g_ready = nullptr;     // prompt::kXrReadyEvent, set by the mod
+bool g_oneApp = false;
+std::wstring g_title;
 
 void Line(Context& c, const char* format, ...) {
     if (!c.log) {
@@ -79,11 +93,13 @@ struct Xr {
     XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSwapchain swapchain = XR_NULL_HANDLE;
     std::vector<XrSwapchainImageD3D11KHR> images;
+    XrSwapchain black = XR_NULL_HANDLE;  // 16 x 16 opaque black, head-locked, behind the panel
     bool bgra = false;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* context = nullptr;
 
     ~Xr() {
+        if (black) xrDestroySwapchain(black);
         if (swapchain) xrDestroySwapchain(swapchain);
         for (XrSpace s : {hand[0], hand[1], stage, view, local}) {
             if (s) xrDestroySpace(s);
@@ -301,10 +317,43 @@ bool CreateSession(Context& c, Xr& xr) {
     }
     xrEnumerateSwapchainImages(xr.swapchain, 0, &count, nullptr);
     xr.images.assign(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-    return Ok(c, xrEnumerateSwapchainImages(
-                     xr.swapchain, count, &count,
-                     reinterpret_cast<XrSwapchainImageBaseHeader*>(xr.images.data())),
-              "the swapchain's images");
+    if (!Ok(c, xrEnumerateSwapchainImages(
+                   xr.swapchain, count, &count,
+                   reinterpret_cast<XrSwapchainImageBaseHeader*>(xr.images.data())),
+            "the swapchain's images")) {
+        return false;
+    }
+
+    // The black behind the panel, and after it while the game starts: written once, each of its
+    // images, then the last one is shown again and again.
+    chain.width = 16;
+    chain.height = 16;
+    if (!Ok(c, xrCreateSwapchain(xr.session, &chain, &xr.black), "the black swapchain")) {
+        return false;
+    }
+    xrEnumerateSwapchainImages(xr.black, 0, &count, nullptr);
+    std::vector<XrSwapchainImageD3D11KHR> blacks(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+    xrEnumerateSwapchainImages(xr.black, count, &count,
+                               reinterpret_cast<XrSwapchainImageBaseHeader*>(blacks.data()));
+    std::vector<unsigned char> zero(16 * 16 * 4, 0);
+    for (size_t i = 3; i < zero.size(); i += 4) {
+        zero[i] = 255;  // opaque
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t index = 0;
+        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout = 100000000;
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        if (XR_FAILED(xrAcquireSwapchainImage(xr.black, &acquire, &index)) ||
+            XR_FAILED(xrWaitSwapchainImage(xr.black, &wait))) {
+            Line(c, "pregame: the black image could not be written");
+            return false;
+        }
+        xr.context->UpdateSubresource(blacks[index].texture, 0, nullptr, zero.data(), 16 * 4, 0);
+        xrReleaseSwapchainImage(xr.black, &release);
+    }
+    return true;
 }
 
 void Buzz(Xr& xr, float strength, int64_t nanoseconds) {
@@ -441,6 +490,7 @@ void Run(Context& c) {
     XrSessionState state = XR_SESSION_STATE_UNKNOWN;
     bool running = false;    // between xrBeginSession and xrEndSession
     bool exiting = false;    // xrRequestExitSession was called
+    bool holding = false;    // answered: only black, until HandOver
     bool lastB = true;       // a B already down at the start is not a press
     LARGE_INTEGER frequency{}, last{}, began{};
     QueryPerformanceFrequency(&frequency);
@@ -460,6 +510,11 @@ void Run(Context& c) {
             if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
                 state = reinterpret_cast<XrEventDataSessionStateChanged*>(&event)->state;
                 Line(c, "pregame: session state %d", static_cast<int>(state));
+                c.focused.store(state == XR_SESSION_STATE_FOCUSED);
+                if (state == XR_SESSION_STATE_STOPPING || state == XR_SESSION_STATE_EXITING ||
+                    state == XR_SESSION_STATE_LOSS_PENDING) {
+                    c.over.store(true);
+                }
                 if (state == XR_SESSION_STATE_READY) {
                     XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
                     begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -499,7 +554,12 @@ void Run(Context& c) {
         QueryPerformanceCounter(&last);
 
         prompt::View view;
-        if (!exiting) {
+        if (holding && !exiting && c.endAsked.load()) {
+            exiting = true;  // HandOver: the game has the headset, or it is time
+            QueryPerformanceCounter(&exitAsked);
+            xrRequestExitSession(xr.session);
+        }
+        if (!exiting && !holding) {
             const bool focused = state == XR_SESSION_STATE_FOCUSED;
             bool b = false;
             const autocal::Sample sample = Take(xr, frame.predictedDisplayTime, focused, &b);
@@ -551,18 +611,34 @@ void Run(Context& c) {
             if (end != prompt::StepEnd::Running) {
                 c.end = end;
                 Line(c, "pregame: %s after %.1f s",
-                     end == prompt::StepEnd::Answered ? "answered" : "gave up", step.Time());
-                exiting = true;
-                QueryPerformanceCounter(&exitAsked);
-                xrRequestExitSession(xr.session);
+                     end == prompt::StepEnd::Answered ? "answered: black until the game takes the headset"
+                                                      : "gave up", step.Time());
+                if (end == prompt::StepEnd::Answered) {
+                    holding = true;  // the black stays; the game starts now
+                    SetEvent(c.answered);
+                } else {
+                    exiting = true;
+                    QueryPerformanceCounter(&exitAsked);
+                    xrRequestExitSession(xr.session);
+                }
             }
         }
 
+        // Black over the whole view, fixed to the head (20 m square at 1 m: about 170 degrees),
+        // so the runtime's home never shows; the panel over it.
+        XrCompositionLayerQuad cover{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        cover.space = xr.view;
+        cover.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        cover.subImage.swapchain = xr.black;
+        cover.subImage.imageRect = {{0, 0}, {16, 16}};
+        cover.pose = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}};
+        cover.size = {20.0f, 20.0f};
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const XrCompositionLayerBaseHeader* layers[1] = {
+        const XrCompositionLayerBaseHeader* layers[2] = {
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&cover),
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad)};
-        uint32_t layerCount = 0;
-        if (frame.shouldRender && view.visible && view.alpha > 0.0f &&
+        uint32_t layerCount = frame.shouldRender && !exiting ? 1u : 0u;
+        if (frame.shouldRender && !exiting && view.visible && view.alpha > 0.0f &&
             Paint(xr, mask, view, pixels)) {
             const float yaw = prompt::QuadYaw(panel);
             quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -573,7 +649,7 @@ void Run(Context& c) {
             quad.pose.orientation = {0.0f, std::sin(0.5f * yaw), 0.0f, std::cos(0.5f * yaw)};
             quad.pose.position = {panel.centre[0], panel.centre[1], panel.centre[2]};
             quad.size = {prompt::kWidth, prompt::kHeight};
-            layerCount = 1;
+            layerCount = 2;
         }
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frame.predictedDisplayTime;
@@ -590,7 +666,63 @@ DWORD WINAPI Thread(void* parameter) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         static_cast<Context*>(parameter)->end = prompt::StepEnd::GaveUp;
     }
+    static_cast<Context*>(parameter)->over.store(true);
     return 0;
+}
+
+// Keeps `owner` painted until one of `handles` is set, or `ms` pass (INFINITE: no limit).
+// Returns the index of the one that was set, or -1.
+int Pump(const HANDLE* handles, DWORD count, DWORD ms) {
+    const ULONGLONG until = ms == INFINITE ? 0 : GetTickCount64() + ms;
+    for (;;) {
+        DWORD wait = INFINITE;
+        if (ms != INFINITE) {
+            const ULONGLONG now = GetTickCount64();
+            if (now >= until) return -1;
+            wait = static_cast<DWORD>(until - now);
+        }
+        const DWORD r = MsgWaitForMultipleObjects(count, handles, FALSE, wait, QS_ALLINPUT);
+        if (r < WAIT_OBJECT_0 + count) return static_cast<int>(r - WAIT_OBJECT_0);
+        if (r != WAIT_OBJECT_0 + count) return -1;
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+}
+
+// The active OpenXR runtime's file, when the launcher left the choice to Windows.
+std::wstring ActiveRuntime() {
+    wchar_t path[1024] = {};
+    DWORD size = sizeof(path);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime",
+                     RRF_RT_REG_SZ, nullptr, path, &size) == ERROR_SUCCESS) {
+        return path;
+    }
+    return {};
+}
+
+// Ends the run: the session (if it still runs), the thread, the events and the log.
+void Finish(Context& c) {
+    c.endAsked.store(true);
+    if (g_thread) {
+        if (Pump(&g_thread, 1, 5000) != 0) {
+            Line(c, "pregame: the XR thread did not end in 5 s");
+        }
+        CloseHandle(g_thread);
+        g_thread = nullptr;
+    }
+    for (HANDLE* h : {&g_starting, &g_ready, &c.answered}) {
+        if (*h) {
+            CloseHandle(*h);
+            *h = nullptr;
+        }
+    }
+    if (c.log) {
+        std::fclose(c.log);
+        c.log = nullptr;
+    }
 }
 
 bool Exists(const std::wstring& path) {
@@ -606,13 +738,24 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
     if (gameDir.empty() || !prompt::BeforeGame(flat, safeMode, promptOff)) {
         return;
     }
-    Context c;
+    if (g_run) {
+        return;  // one run at a time
+    }
+    g_run = new Context();
+    Context& c = *g_run;
     c.dir = gameDir;
     if (_wfopen_s(&c.log, (gameDir + L"tsushimavr_pregame.log").c_str(), L"w") != 0) {
         c.log = nullptr;
     }
-    Line(c, "pregame: calibration before the game (runtime %ls)",
-         runtimeJson.empty() ? L"Windows' active one" : runtimeJson.c_str());
+    const std::wstring runtime = runtimeJson.empty() ? ActiveRuntime() : runtimeJson;
+    g_oneApp = prompt::OneAppRuntime(runtime, Exists(gameDir + L"handover_early.txt"));
+    Line(c, "pregame: calibration before the game (runtime %ls%ls)",
+         runtime.empty() ? L"unknown" : runtime.c_str(),
+         g_oneApp ? L"; it lets go when the game begins its session" : L"");
+    // The mod's two signals (prompt::kXrStartingEvent, kXrReadyEvent), made before the game.
+    g_starting = CreateEventW(nullptr, TRUE, FALSE, prompt::kXrStartingEvent);
+    g_ready = CreateEventW(nullptr, TRUE, FALSE, prompt::kXrReadyEvent);
+    c.answered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     // The runtime the launcher picked, for this process only, put back afterwards.
     wchar_t previous[1024] = {};
     const DWORD had = GetEnvironmentVariableW(L"XR_RUNTIME_JSON", previous, 1024);
@@ -621,25 +764,17 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
     }
     wchar_t title[256] = {};
     GetWindowTextW(owner, title, 256);
+    g_title = title;
     SetWindowTextW(owner, L"TsushimaVR: in the headset, stand in a T (B skips)");
     EnableWindow(owner, FALSE);
-    HANDLE thread = CreateThread(nullptr, 0, Thread, &c, 0, nullptr);
-    if (thread) {
-        // Keep the window painted while the headset has the player.
-        while (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_ALLINPUT) ==
-               WAIT_OBJECT_0 + 1) {
-            MSG message;
-            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
-        }
-        CloseHandle(thread);
+    g_thread = c.answered ? CreateThread(nullptr, 0, Thread, &c, 0, nullptr) : nullptr;
+    if (g_thread) {
+        // Until the answer (the session stays, black), or the end of the thread (gave up).
+        const HANDLE both[2] = {g_thread, c.answered};
+        Pump(both, 2, INFINITE);
     } else {
         Line(c, "pregame: no thread");
     }
-    EnableWindow(owner, TRUE);
-    SetWindowTextW(owner, title);
     if (!runtimeJson.empty()) {
         SetEnvironmentVariableW(L"XR_RUNTIME_JSON",
                                 had > 0 && had < 1024 ? previous : nullptr);
@@ -647,15 +782,47 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
     if (c.end == prompt::StepEnd::Answered) {
         std::ofstream marker(gameDir + prompt::kMarkerFile, std::ios::trunc);
         marker << "done or skipped before the game\n";
-        Line(c, "pregame: the game starts; no prompt in it (%ls)", prompt::kMarkerFile);
-    } else {
-        Line(c, "pregame: the game starts; the mod asks in the game");
+        Line(c, "pregame: the game starts; no prompt in it (%ls); black until it takes the headset",
+             prompt::kMarkerFile);
+        SetWindowTextW(owner, L"TsushimaVR: starting the game");
+        return;  // HandOver ends the session
     }
-    // A moment for the runtime to let go of this process's session before the game's.
-    Sleep(500);
-    if (c.log) {
-        std::fclose(c.log);
+    Line(c, "pregame: the game starts; the mod asks in the game");
+    Finish(c);
+    EnableWindow(owner, TRUE);
+    SetWindowTextW(owner, g_title.c_str());
+    delete g_run;
+    g_run = nullptr;
+}
+
+void HandOver(HWND owner, bool gameStarted) {
+    if (!g_run) {
+        return;
     }
+    Context& c = *g_run;
+    prompt::HandOver hand;
+    prompt::Hand why = prompt::Hand::Keep;
+    ULONGLONG last = GetTickCount64();
+    while (why == prompt::Hand::Keep) {
+        Pump(&g_thread, 1, 50);
+        const ULONGLONG now = GetTickCount64();
+        prompt::HandInput in;
+        in.dt = static_cast<float>(now - last) / 1000.0f;
+        last = now;
+        in.gameStarted = gameStarted;
+        in.starting = g_starting && WaitForSingleObject(g_starting, 0) == WAIT_OBJECT_0;
+        in.ready = g_ready && WaitForSingleObject(g_ready, 0) == WAIT_OBJECT_0;
+        in.focused = c.focused.load();
+        in.sessionOver = c.over.load();
+        in.oneApp = g_oneApp;
+        why = hand.Update(in);
+    }
+    Line(c, "pregame: the headset is let go after %.1f s: %s", hand.Time(), prompt::HandName(why));
+    Finish(c);
+    EnableWindow(owner, TRUE);
+    SetWindowTextW(owner, g_title.c_str());
+    delete g_run;
+    g_run = nullptr;
 }
 
 }  // namespace tsv::pregame
