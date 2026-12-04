@@ -207,6 +207,10 @@ turn that off.
 | The game has his arms in a roll | `no_roll_release.txt` turns it off | on | on or off |
 | Hop off low thatched roofs | `no_thatch_hop.txt` turns it off | on | on or off |
 | Hold of the right stick click to recenter (`StickShift.h`, fixed) | none yet | 0.8 s | |
+| Turning with the right stick: smooth, or snap by a step at each flick ([COMFORT.md](COMFORT.md); also on the Comfort page, which players see) | `turn_mode.txt`: `smooth`, or `snap <degrees>` (optionally `fade`) | smooth | snap 10 to 180 degrees; the launcher offers 30, 45, 60, 90 |
+| A quick fade to black at each snap turn | `snap_fade.txt` turns it on | off | on or off |
+| Comfort vignette: the view's edges darken while the sticks move or turn Jin (also on the Comfort page) | `comfort_vignette.txt`: `off`, `low`, `medium` or `high` (or 0 to 3) | off | off to high |
+| The vignette's pipeline (made only when the vignette or the fade is on) | `no_vignette_pipeline.txt` keeps it from being made (the mod writes it after a crash in the driver's shader compiler while making it) | made | |
 
 ## Picture
 

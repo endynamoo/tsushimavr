@@ -198,7 +198,7 @@ two days of work and two or three headset bouts.
 ## Order after the alpha
 
 1. Keep the view still in the game's moves (3.4), as it was seen in a bout.
-2. Vignette (3.3) and snap turn (3.2).
+2. Vignette (3.3) and snap turn (3.2): built on 2026-12-04, not headset-tested yet ([COMFORT.md](COMFORT.md)).
 3. Left-hand mode (section 1), starting with the side names.
 4. Toggle grip (2.7), let go is put away (2.8), reach scale (2.3).
 5. Melee attack cues (4.4, 4.5), calmer fights (4.6), practice mode (4.9).
