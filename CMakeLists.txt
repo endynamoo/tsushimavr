@@ -18,6 +18,7 @@ add_library(tsushimavr SHARED
     src/core/GameBuild.cpp
     src/game/AudioProbe.cpp
     src/game/CameraProbe.cpp
+    src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/CombatArbiter.cpp
@@ -922,6 +923,19 @@ target_include_directories(debug_tools_selftest PRIVATE src)
 target_compile_options(debug_tools_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(debug_tools_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(debug_tools_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for auto calibration's pure part: the T-pose, holding it, the measurements,
+# the reach scale, the chase camera's offset and the files (header only). Run:
+#   build\bin\auto_calibrate_selftest.exe
+add_executable(auto_calibrate_selftest tests/auto_calibrate_selftest.cpp)
+target_include_directories(auto_calibrate_selftest PRIVATE src)
+target_compile_options(auto_calibrate_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(auto_calibrate_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(auto_calibrate_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

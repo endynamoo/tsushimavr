@@ -96,6 +96,9 @@ $names = @(
     'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
     'horse_sword.txt', 'hud.txt',
+    # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
+    # reach scale and the record (its backups are *.before_calibration, below)
+    'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',
@@ -118,7 +121,7 @@ $names = @(
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', '*.before_calibration')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name

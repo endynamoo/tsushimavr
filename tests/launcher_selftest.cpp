@@ -230,6 +230,29 @@ void TestFiles() {
     Value second = Default(curve);
     second.numbers[1] = 20.0f;
     Check("files: a second that is not the default", FileWanted(curve, second));
+
+    // Auto calibration (docs/AUTO-CALIBRATION.md): saving keeps the head anchor's measured
+    // numbers, writes the tested ones into a new or empty file, and leaves others as before.
+    const Setting& boom = *Find(L"camera_boom.txt");
+    const Value boomOn = Default(boom);
+    Check("calibrated: the head anchor's three", boom.calibrated && Find(L"camera_eye.txt")->calibrated &&
+                                                     Find(L"camera_up.txt")->calibrated);
+    Check("calibrated: not the stereo's", !Find(L"stereo_ipd.txt")->calibrated &&
+                                              !Find(L"stereo_toe.txt")->calibrated);
+    Check("calibrated: a new file gets the tested number", SaveText(boom, boomOn, false, "") == "300\n");
+    Check("calibrated: an empty one too", SaveText(boom, boomOn, true, " \r\n") == "300\n");
+    Check("calibrated: measured numbers are kept", SaveText(boom, boomOn, true, "287\n") == "287\n");
+    Check("calibrated: others are written as before",
+          SaveText(attackers, Default(attackers), true, "1 1\n") == attackers.content);
+    Check("calibrated: numbers as before", SaveText(pull, Default(pull), true, "500\n") == FileText(pull, Default(pull)));
+    const Setting& reach = *Find(L"reach.txt");
+    Check("calibrated: no reach file by default", !FileWanted(reach, Default(reach)));
+    const Value scaled = FromFile(reach, true, "0.92\n");
+    Check("calibrated: the reach scale is read", scaled.numbers[0] == 0.92f && FileWanted(reach, scaled));
+    Check("calibrated: a wild reach scale is the default", FromFile(reach, true, "3\n").numbers[0] == 1.0f);
+    const Setting& gesture = *Find(L"auto_calibrate.txt");
+    Check("calibrated: the gesture is off until tried", !gesture.tested && !Default(gesture).on);
+    Check("calibrated: the launcher's request is a development switch", InList(DevSwitches(), kCalibrateFile));
 }
 
 void TestProblems() {
