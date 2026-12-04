@@ -282,6 +282,41 @@ void TestMisses() {
         Check("an empty hand does not nock", a.Count(Event::Nocked) == 0);
     }
     {
+        // Bout 108, "as easy as the katana": closed short of the quiver and held, the grip takes
+        // the arrow as the hand gets there.
+        Archer a;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        a.grip[1] = true;
+        a.Step();
+        Check("reaching: missed at first", a.last.event == Event::ArrowMissed && !a.last.arrow);
+        a.Step();
+        a.quiverInReach = true;
+        a.Step();
+        Check("reaching: taken as it gets there",
+              a.last.event == Event::TookArrow && a.last.arrow && a.Count(Event::TookArrow) == 1);
+        // Let go and closed again away from it: armed again, but not once let go.
+        Archer b;
+        b.bowInReach = true;
+        b.grip[0] = true;
+        b.Step();
+        b.grip[1] = true;
+        b.Step();
+        b.grip[1] = false;
+        b.Step();
+        b.quiverInReach = true;
+        b.Step();
+        Check("reaching: not once the grip is let go", !b.last.arrow && b.Count(Event::TookArrow) == 0);
+        // Without the bow: a grip away from the quiver is the game's, never armed.
+        Archer c;
+        c.grip[1] = true;
+        c.Step();
+        c.quiverInReach = true;
+        c.Step();
+        Check("reaching: not without the bow", c.Count(Event::TookArrow) == 0);
+    }
+    {
         Archer a;
         a.grip[1] = true;
         a.Step();
@@ -408,11 +443,13 @@ void TestSpots() {
     Check("spots: the shoulder quiver mirrors the bow",
           Near(shoulder[0], bow[0], 1e-4f) && Near(shoulder[1], -bow[1], 1e-4f) &&
               Near(shoulder[2], bow[2], 1e-4f));
-    // No gadget place is inside the quiver's reach (25 cm from the wrist).
+    // No gadget place is inside the quiver's reach (30 cm from the wrist since bout 108) but
+    // the gourd, 27 cm away: between those two the nearer goes first (tg::GourdFirst).
     for (int i = 0; i < tg::kItems; ++i) {
         float place[3];
-        if (tg::kPlaces[i].built && tg::PlacePoint(rest, tg::kPlaces[i], place)) {
-            Check("spots: no gadget inside the hip quiver's reach",
+        if (tg::kPlaces[i].built && tg::kPlaces[i].item != tg::Item::Gourd &&
+            tg::PlacePoint(rest, tg::kPlaces[i], place)) {
+            Check("spots: no gadget but the gourd inside the hip quiver's reach",
                   Apart(place, hip) > grips::Config().quiverReach);
         }
     }
@@ -471,7 +508,7 @@ void TestConfig() {
     const grips::Config plain = grips::Parse(nullptr, 0);
     Check("parse: defaults", plain.quiver == grips::Quiver::Hip &&
                                  Near(plain.bowReach, 45.0f, 1e-4f) &&
-                                 Near(plain.quiverReach, 25.0f, 1e-4f) &&
+                                 Near(plain.quiverReach, 30.0f, 1e-4f) &&
                                  plain.stringJoint == 0 && Near(plain.maxDraw, 70.0f, 1e-4f) &&
                                  plain.arrowInQuiver);
     const float numbers[6] = {1.0f, 40.0f, 20.0f, 3.0f, 60.0f, 0.0f};
@@ -484,7 +521,7 @@ void TestConfig() {
     const grips::Config kept = grips::Parse(wild, 5);
     Check("parse: out of range keeps defaults",
           kept.quiver == grips::Quiver::Hip && Near(kept.bowReach, 45.0f, 1e-4f) &&
-              Near(kept.quiverReach, 25.0f, 1e-4f) && kept.stringJoint == 0 &&
+              Near(kept.quiverReach, 30.0f, 1e-4f) && kept.stringJoint == 0 &&
               Near(kept.maxDraw, 70.0f, 1e-4f));
     const float off[4] = {2.0f, 30.0f, 25.0f, -1.0f};
     const grips::Config none = grips::Parse(off, 4);

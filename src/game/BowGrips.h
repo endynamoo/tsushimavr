@@ -54,7 +54,9 @@ struct Config {
     // cm from the left wrist to the bow on his back, or its spot, with the sword away (bout
     // 23: four reaches over the shoulder 44 to 59 cm away were refused at 30).
     float bowReach = 45.0f;
-    float quiverReach = 25.0f;  // cm from the right wrist to the quiver, or its spot
+    // cm from the right wrist to the quiver, or its spot: 25 until bout 108 (the owner: "an
+    // easier way to pull it, as easy as the katana now").
+    float quiverReach = 30.0f;
     // The string's middle in the bow's own skeleton: 0 the joint that the game's own draw
     // moves the most (found in the first draw), N that joint, -1 the string is left alone.
     int stringJoint = 0;
@@ -395,7 +397,18 @@ public:
             } else {
                 rightTaken_ = rightTaken_ || bow_;  // with the bow out RB never reaches the game
                 out.event = Event::ArrowMissed;
+                // As the katana's grip does: closed short of it, it takes the arrow as the hand
+                // gets there, for as long as the grip is held (only with the bow out: else the
+                // grip was meant for something else).
+                reachingQuiver_ = bow_ && config.quiver != Quiver::None;
             }
+        } else if (reachingQuiver_ && in.grip[1] && !arrow_ && bow_ &&
+                   Take(in.reach, in.reach.quiver, false, config) == Refusal::None) {
+            reachingQuiver_ = false;
+            arrow_ = true;
+            rightTaken_ = true;
+            out.event = Event::TookArrow;
+            out.swordOut = in.reach.swordOut;
         }
         if (released[1] && arrow_) {
             arrow_ = false;
@@ -411,6 +424,7 @@ public:
             }
         }
         rightTaken_ = rightTaken_ && in.grip[1];
+        reachingQuiver_ = reachingQuiver_ && in.grip[1] && bow_ && !arrow_;
 
         // The stage.
         if (!bow_) {
@@ -474,6 +488,7 @@ private:
     bool leftTaken_ = false;
     bool waitSword_ = false;  // the bow taken with the sword out: LT waits for it to go
     bool rightTaken_ = false;
+    bool reachingQuiver_ = false;  // the right grip closed short of the quiver, still held
     bool rtDown_ = false;
     uint64_t rtSince_ = 0;
     uint64_t releaseAt_ = 0;

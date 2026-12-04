@@ -607,12 +607,15 @@ void SteerAndFeelBow(input::GamepadState* pad, const vrbow::Config& config,
         pad->rightStickX = g_bowSteer[0].load(std::memory_order_relaxed);
         pad->rightStickY = g_bowSteer[1].load(std::memory_order_relaxed);
     }
+    // Bout 108 (the owner): "give bow more weight and the bowstring less resistance so it
+    // pulls heavier in the left hand but is easier to pull": the bow's hand feels the draw
+    // most (it was 0.15 of the tension), the string's hand only a little (it was 0.08 + 0.3).
     if (drawn && quiet) {
-        if (now >= g_pulseEnd[1]) {
-            Vibrate(1, 0.08f + 0.3f * out.tension, 30000000);
+        if (now >= g_pulseEnd[0]) {
+            Vibrate(0, 0.10f + 0.40f * out.tension, 30000000);
         }
-        if (out.tension > 0.05f && now >= g_pulseEnd[0]) {
-            Vibrate(0, 0.15f * out.tension, 30000000);
+        if (out.tension > 0.05f && now >= g_pulseEnd[1]) {
+            Vibrate(1, 0.04f + 0.12f * out.tension, 30000000);
         }
     }
 }
