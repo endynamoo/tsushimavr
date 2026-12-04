@@ -162,6 +162,7 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"hud", L"no_hud_pipeline.txt"},              // the HUD's quads (the floating UI, hud.txt)
     // the calibration prompt's panel (game/CalibrationPrompt.h); without it, only buzzes
     {"calibration_panel", L"no_calibration_panel_pipeline.txt"},
+    {"vignette", L"no_vignette_pipeline.txt"},    // the comfort vignette (comfort_vignette.txt)
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

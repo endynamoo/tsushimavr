@@ -178,6 +178,19 @@ int main() {
         Near("reset near the seam", view.Update(3.1f, false, 3.1f), 3.1f);
         const float wrapped = view.Update(-3.1f, true, 0.0f);
         Near("turn across the seam", WrapRadians(wrapped - 3.1f), 2.0f * kPi - 6.2f);
+        // Snap turn (turn_mode.txt): added at once, and the game camera's own turns are
+        // still ignored after it.
+        ViewHeading snap;
+        Near("snap: nothing before the first update", snap.Turn(1.0f), 0.0f);
+        Near("snap: starts at Jin's front", snap.Update(0.5f, false, 0.2f), 0.2f);
+        Near("snap: 45 degrees right", snap.Turn(-kPi / 4.0f), 0.2f - kPi / 4.0f);
+        Near("snap: the camera's drift is ignored", snap.Update(0.9f, false, 0.2f),
+             0.2f - kPi / 4.0f);
+        Near("snap: and back", snap.Turn(kPi / 4.0f), 0.2f);
+        Near("snap: across the seam", snap.Turn(3.0f), WrapRadians(3.2f));
+        snap.Reset();
+        Near("snap: nothing after a reset", snap.Turn(1.0f), WrapRadians(3.2f));
+        Near("snap: the reset faces Jin", snap.Update(0.9f, false, -1.0f), -1.0f);
     }
 
     // RideHeight: the horse's root carries a steep slope with no lag, and the gait's

@@ -114,8 +114,18 @@ void RequestRecenter();
 uint64_t RecenterCount();
 
 // True while the player is turning with the right stick, and for a moment after
-// so the game camera's easing still counts as part of that turn.
+// so the game camera's easing still counts as part of that turn. With snap turn
+// (turn_mode.txt), also for 0.25 s after each snap.
 bool PlayerTurning();
+
+// Only the smooth turn: the right stick sent to the game, whose camera turns with it. The
+// view's heading follows the game camera's turns only then (CameraMath.h ViewHeading).
+bool SmoothTurning();
+
+// Snap turn (turn_mode.txt, Comfort.h): the turns of the view asked for since the last call,
+// in radians about the game's +Z (a snap to the right is negative); 0 if none. For the camera
+// hook, which adds it to the view's heading (ViewHeading::Turn).
+float TakeSnapTurn();
 
 // True while the player pushes the left stick, and for a second after B (dodge).
 bool PlayerMoving();
