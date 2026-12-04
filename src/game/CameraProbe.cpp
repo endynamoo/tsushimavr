@@ -3802,6 +3802,14 @@ int PinEndsSafely(float* joints, uint32_t count, const float ends[2][3], const f
 
 // The reins follow his hands (ReinFollow.h): the drawn horse's rein ends go to his fists, as
 // PoseJinArms last posed them. After NoteReinEnds, which keeps where they were at rest.
+int RestEndsSafely(float* joints, uint32_t count, const float weight[2]) {
+    __try {
+        return reinfollow::RestEnds(joints, count, weight);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 void PinReinsToHands(uintptr_t joints, uint32_t count) {
     if (!g_reinsFollow.load(std::memory_order_relaxed) ||
         !g_reinAnchors.load(std::memory_order_relaxed) || HeroRiding() != 1) {
@@ -3810,24 +3818,26 @@ void PinReinsToHands(uintptr_t joints, uint32_t count) {
     float fists[2][3]{}, weight[2]{};
     {
         std::lock_guard lock(g_reinFistMutex);
-        if (g_reinFistTick == 0 || GetTickCount64() - g_reinFistTick > 200) {
-            return;
+        if (g_reinFistTick != 0 && GetTickCount64() - g_reinFistTick <= 200) {
+            std::memcpy(fists, g_reinFist, sizeof(fists));
+            std::memcpy(weight, g_reinFistWeight, sizeof(weight));
         }
-        std::memcpy(fists, g_reinFist, sizeof(fists));
-        std::memcpy(weight, g_reinFistWeight, sizeof(weight));
     }
+    // An end no hand holds lies on the neck (bout 138); a held one goes to its fist.
+    const float rest[2] = {1.0f - std::fmin(1.0f, std::fmax(0.0f, weight[0])),
+                           1.0f - std::fmin(1.0f, std::fmax(0.0f, weight[1]))};
+    const int resting = RestEndsSafely(reinterpret_cast<float*>(joints), count, rest);
     float ends[2][3]{}, share[2]{};
-    if (!reinfollow::EndTargets(fists, weight, ends, share)) {
-        return;
-    }
-    const int moved = PinEndsSafely(reinterpret_cast<float*>(joints), count, ends, share);
-    static uint64_t logged = 0;
+    int moved = 0;
+    if (reinfollow::EndTargets(fists, weight, ends, share)) {
+        moved = PinEndsSafely(reinterpret_cast<float*>(joints), count, ends, share);
+    }    static uint64_t logged = 0;
     const uint64_t now = GetTickCount64();
     if (now - logged >= 2000) {
         logged = now;
-        Log("reins: the rein ends follow his hands (%d moved; left %.0f %.0f %.0f at %.0f%%, "
-            "right %.0f %.0f %.0f at %.0f%%, his model cm)",
-            moved, ends[0][0], ends[0][1], ends[0][2], share[0] * 100.0f, ends[1][0],
+        Log("reins: the rein ends follow his hands (%d moved, %d on the neck; left %.0f %.0f %.0f "
+            "at %.0f%%, right %.0f %.0f %.0f at %.0f%%, his model cm)",
+            moved, resting, ends[0][0], ends[0][1], ends[0][2], share[0] * 100.0f, ends[1][0],
             ends[1][1], ends[1][2], share[1] * 100.0f);
     }
 }
@@ -4787,14 +4797,18 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         Log("thumb: %s (stick touched=%d, the sword is %.1f cm out, the guard up %.0f%%)",
             kStates[state + 1], touched ? 1 : 0, draw.travel, draw.thumbUp * 100.0f);
     }
+    // In the saddle a hand opens too unless it holds the reins (bout 138: "when I load in,
+    // this should already be let go": the game's riding fists looked like holding them).
+    const bool riding = HeroRiding() == 1;
     const bool may = g_openHand.load(std::memory_order_relaxed) && known &&
-                     HeroRiding() != 1 && !xr::LeftTriggerHeld();
+                     !xr::LeftTriggerHeld();
     m.resize((fingers::kHands[1] + kEach) * 16);
     for (int side = 0; side < 2; ++side) {
-        const bool empty = known && !holds[side] && HeroRiding() != 1 && !xr::LeftTriggerHeld();
+        const bool onReins = riding && xr::ReinHeld(side);
+        const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
         g_handEmpty[side].store(emptyEase[side].Update(empty, dt), std::memory_order_relaxed);
         // With anchors, the open hand stays under the grip, and they blend.
-        const bool open = may && (anchors || !holds[side]);
+        const bool open = may && !onReins && (anchors || !holds[side]);
         const float amount = openEase[side].Update(open, dt) * control;
         const int now = side == 1 ? (grips[fingers::kRightHilt] ? 2 : open ? 1 : 0)
                         : grips[fingers::kLeftHilt]     ? 2

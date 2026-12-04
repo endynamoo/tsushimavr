@@ -1760,6 +1760,11 @@ void TakeReins(input::GamepadState* pad) {
             case reins::Event::Dismounted:
                 Log("reins: %s let go of the reins: off the horse", ReinGrip(side));
                 break;
+            case reins::Event::Shielded:
+                Log("reins: %s pressed %.0f cm from the reins (past their %.0f): kept from the "
+                    "sword and scabbard (%.0f cm from them)",
+                    ReinGrip(side), out.distance[side], config.guard, in.pose.other[side]);
+                break;
             case reins::Event::None:
                 break;
         }
@@ -1778,9 +1783,11 @@ void TakeReins(input::GamepadState* pad) {
             in.pose.hips[0], in.pose.hips[1], in.pose.hips[2]);
     }
     pad->leftShoulder =
-        pad->leftShoulder && !out.held[0] && !g_mountOut.swallow[0] && !opening[0];
+        pad->leftShoulder && !out.held[0] && !out.shield[0] && !g_mountOut.swallow[0] &&
+        !opening[0];
     pad->rightShoulder =
-        pad->rightShoulder && !out.held[1] && !g_mountOut.swallow[1] && !opening[1];
+        pad->rightShoulder && !out.held[1] && !out.shield[1] && !g_mountOut.swallow[1] &&
+        !opening[1];
 }
 
 // While the reins are held, the hands give the left stick and the gallop.

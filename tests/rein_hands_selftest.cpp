@@ -279,6 +279,30 @@ void TestPin() {
           reinfollow::PinEnds(other.data(), reinanchor::kHorseJoints, ends, full) == 0 &&
               other == stretched);
     Check("pin: no joints", reinfollow::PinEnds(nullptr, reinanchor::kHorseJoints, ends, full) == 0);
+
+    // Let go: the ends lie on the neck, toward the bit (bout 138).
+    std::vector<float> neck = before;
+    for (int side = 0; side < 2; ++side) {
+        float* bit = neck.data() + reinfollow::kBits[side] * 16 + 12;
+        const float* end = neck.data() + reinanchor::kEnds[side] * 16 + 12;
+        bit[0] = end[0] + 100.0f;  // 100 cm ahead, level
+        bit[1] = end[1];
+        bit[2] = end[2];
+    }
+    const std::vector<float> origin = neck;
+    const float both[2] = {1.0f, 0.0f};
+    Check("rest: the free end moves", reinfollow::RestEnds(neck.data(), reinanchor::kHorseJoints,
+                                                           both) == 1);
+    const float* e = neck.data() + reinanchor::kEnds[0] * 16 + 12;
+    const float* s0 = origin.data() + reinanchor::kEnds[0] * 16 + 12;
+    Check("rest: 35 cm toward the bit and 6 lower", Near(e[0] - s0[0], 35.0f, 1e-3f) &&
+                                                        Near(e[2] - s0[2], -6.0f, 1e-3f));
+    Check("rest: the other end is left alone",
+          neck[reinanchor::kEnds[1] * 16 + 12] == origin[reinanchor::kEnds[1] * 16 + 12]);
+    std::vector<float> odd = before;  // the bit where the end is: not the known horse
+    const float one[2] = {1.0f, 1.0f};
+    Check("rest: no bit ahead, nothing", reinfollow::RestEnds(odd.data(), reinanchor::kHorseJoints,
+                                                              one) == 0 && odd == before);
 }
 
 }  // namespace

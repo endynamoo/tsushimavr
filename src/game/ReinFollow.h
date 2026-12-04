@@ -139,4 +139,45 @@ inline int PinEnds(float* joints, uint32_t count, const float ends[2][3], const 
     return moved;
 }
 
+// The reins let go (bout 138, the owner: "when I let go I expect it to drop ... when I load in,
+// this should already be let go"): an end no hand holds lies on the neck, kRestShare of the
+// way from where the game has it (by the game's riding fists) toward the bit (joints 46 and
+// 56, ReinAnchor.h), and kRestDrop lower, by `weight` (0 to 1). Only the places move. Returns
+// how many moved.
+inline constexpr uint32_t kBits[2] = {46, 56};
+inline constexpr float kRestShare = 0.35f;
+inline constexpr float kRestDrop = 6.0f;  // cm
+
+inline int RestEnds(float* joints, uint32_t count, const float weight[2]) {
+    if (!joints || count != reinanchor::kHorseJoints) {
+        return 0;
+    }
+    int moved = 0;
+    for (int side = 0; side < 2; ++side) {
+        const float w = std::fmin(1.0f, weight[side]);
+        if (!(w > 0.0f)) {
+            continue;
+        }
+        float* end = joints + reinanchor::kEnds[side] * 16 + 12;
+        const float* bit = joints + kBits[side] * 16 + 12;
+        float to[3];
+        bool ok = true;
+        for (int k = 0; k < 3; ++k) {
+            to[k] = end[k] + (bit[k] - end[k]) * kRestShare - (k == 2 ? kRestDrop : 0.0f);
+            ok = ok && std::isfinite(to[k]);
+        }
+        const float gap = std::sqrt((bit[0] - end[0]) * (bit[0] - end[0]) +
+                                    (bit[1] - end[1]) * (bit[1] - end[1]) +
+                                    (bit[2] - end[2]) * (bit[2] - end[2]));
+        if (!ok || !(gap > 40.0f && gap < 200.0f)) {
+            continue;  // not the bit of the recorded horse (107 cm ahead)
+        }
+        for (int k = 0; k < 3; ++k) {
+            end[k] += (to[k] - end[k]) * w;
+        }
+        ++moved;
+    }
+    return moved;
+}
+
 }  // namespace tsv::reinfollow

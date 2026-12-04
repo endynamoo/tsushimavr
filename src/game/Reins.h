@@ -210,7 +210,7 @@ inline float Distance(const Config& c, const float hips[3], const float p[3]) {
     return std::sqrt(sum);
 }
 
-enum class Event { None, Near, Took, Carried, Busy, Nearer, Gadget, LetGo, Dismounted };
+enum class Event { None, Near, Took, Carried, Busy, Nearer, Gadget, LetGo, Dismounted, Shielded };
 enum class Mode { Free, Go, Left, Right, Slow, Stop, Back };
 
 inline const char* ModeName(Mode m) {
@@ -251,6 +251,7 @@ inline bool SteerKnown(const Input& in, int side) {
 
 struct Output {
     bool held[2] = {};
+    bool shield[2] = {};  // a press near the reins, not taken: kept from the sword (bout 137)
     Event event[2] = {};
     float distance[2] = {-1.0f, -1.0f};  // cm from the bar, -1 not known
     float back[2] = {};   // cm each held hand is back from where it took the reins
@@ -270,6 +271,10 @@ struct Output {
 inline constexpr float kTurned = 0.15f;  // a steer past this is a turn, for the log
 inline constexpr float kStraight = 0.08f;  // and a turn ends below this
 inline constexpr float kFullTurn = 1.57079633f;  // a full steer: the stick fully to the side
+// In the saddle the hilt takes a press only this near it, and nearer than the reins; a press
+// within the guard and kShield more of the reins reaches neither the sword nor the scabbard.
+inline constexpr float kHiltMounted = 12.0f;
+inline constexpr float kShield = 14.0f;
 inline constexpr float kStickWins = 0.35f;  // the left stick this far to a side steers itself
 
 class Reins {
@@ -310,7 +315,7 @@ public:
                 const float d = out.distance[side];
                 if (in.busy[side]) {
                     out.event[side] = Event::Busy;
-                } else if (other >= 0.0f && other < d) {
+                } else if (other >= 0.0f && other < d && other <= kHiltMounted) {
                     out.event[side] = Event::Nearer;  // the hilt takes it
                 } else if (!within && gadget >= 0.0f && gadget < d) {
                     out.event[side] = Event::Gadget;  // past the reach: nearest wins
@@ -318,9 +323,27 @@ public:
                     Take(side, in);
                     out.event[side] = Event::Took;
                 }
+            } else if (riding && press && !in.busy[side] && out.distance[side] >= 0.0f &&
+                       out.distance[side] <= c.guard + kShield) {
+                // Bout 137 (the owner: "I went to grab the rein with my left hand and I also
+                // grabbed my sword too; make it harder"): a press this near the reins is kept
+                // from the sword and the scabbard unless the hand is right at them, or a gadget
+                // is nearer.
+                const float other = in.pose.other[side];
+                const float gadget = in.pose.gadget[side];
+                const float d = out.distance[side];
+                if (!(other >= 0.0f && other <= kHiltMounted && other < d) &&
+                    !(gadget >= 0.0f && gadget < d)) {
+                    shield_[side] = true;
+                    out.event[side] = Event::Shielded;
+                }
             } else if (riding && within && !near_[side] && !in.grip[side] && !in.busy[side]) {
                 out.event[side] = Event::Near;
             }
+            if (!in.grip[side] || held_[side]) {
+                shield_[side] = false;
+            }
+            out.shield[side] = shield_[side];
             near_[side] = riding && within;
             gripWas_[side] = in.grip[side];
             out.held[side] = held_[side];
@@ -465,6 +488,7 @@ private:
 
     bool held_[2] = {};
     bool gripWas_[2] = {};
+    bool shield_[2] = {};
     bool near_[2] = {};
     float grab_[2][3] = {};
     float offset_[2][3] = {};

@@ -210,3 +210,14 @@ where the ends were sent, and the hands still follow the player.
 4. Take the right rein too, and steer with both hands.
 5. Wave the hands around while steering: no gallop. Snap both hands forward hard once: one gallop and a buzz.
 6. Pull back and hold: stop, then back up.
+
+## Bouts 137 and 138: let go means let go, and the reins don't take the sword
+
+- **Bout 138:** in the saddle, a hand that does not hold the reins now opens (open_hand.txt) instead of keeping the game's riding fist. The mod never took the reins there: the fist and the reins came from the game's animation. Each rein end that no hand holds now lies on the neck, 35% of the way toward the bit and 6 cm lower (`ReinFollow.h` RestEnds). The arms still follow the controllers.
+- **Bout 137:** in the saddle the hilt takes a press only within 12 cm and nearer than the reins. A press up to 14 cm past the reins' guard that is not taken is kept from the sword and the scabbard until the grip opens (`Reins.h` Event::Shielded, the log line `kept from the sword`).
+
+### Headset steps
+1. Load in on the horse with no grips held: Jin's hands are open and follow yours, and the reins lie on the neck.
+2. Grip at a rein to take it, then open the hand: the rein drops back onto the neck.
+3. Grip the left rein, then reach a little past it: the scabbard is not taken, and the sword is not drawn.
+4. Put the right hand right on the hilt and press: the sword still draws.

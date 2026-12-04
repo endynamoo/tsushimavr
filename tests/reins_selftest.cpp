@@ -131,7 +131,18 @@ void TestTake() {
     off.pose.hand[1][0] += c.guard + 1.0f;
     off.grip[1] = true;
     o = far.Update(c, off);
-    Check("a press past the guard: nothing", !o.any() && o.event[1] == Event::None);
+    Check("a press just past the guard: not held, kept from the sword (bout 137)",
+          !o.any() && o.event[1] == Event::Shielded && o.shield[1]);
+    off.grip[1] = false;
+    o = far.Update(c, off);
+    Check("and freed when the grip opens", !o.shield[1]);
+    Reins further;
+    Input out = OnReins(c);
+    out.pose.hand[1][0] += c.guard + kShield + 2.0f;
+    out.grip[1] = true;
+    o = further.Update(c, out);
+    Check("a press far from the reins: nothing", !o.any() && o.event[1] == Event::None &&
+                                                     !o.shield[1]);
 
     // Busy hands (the sword, a gadget, the bow) keep what they hold.
     Reins busy;
@@ -448,7 +459,19 @@ void TestPriority() {
         in.pose.other[1] = -1.0f;
         in.pose.hand[1][2] += 10.0f;  // 32 cm: past the guard
         o = f.Update(c, in);
-        Check("past the guard: nothing", !o.held[1] && o.event[1] == Event::None);
+        Check("past the guard: kept from the sword", !o.held[1] && o.event[1] == Event::Shielded);
+        Reins s;
+        in.pose.other[1] = 8.0f;  // right at the hilt
+        o = s.Update(c, in);
+        Check("past the guard, right at the hilt: the hilt's", !o.shield[1] &&
+                                                                  o.event[1] == Event::None);
+        Reins t;  // in the guard, the hilt nearer but 15 cm away: the reins (bout 137)
+        Input gi = OnReins(c);
+        gi.pose.hand[1][2] += 22.0f;
+        gi.pose.other[1] = 15.0f;
+        gi.grip[1] = true;
+        o = t.Update(c, gi);
+        Check("the hilt nearer but not within 12 cm: the reins", o.held[1]);
     }
     {
         Reins r;  // the grip that got him on, held, the hand far from the bar
