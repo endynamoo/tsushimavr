@@ -138,6 +138,107 @@ void TestGameMove() {
                   dash.Update(1547, 100.0f, 0x14) == Event::Landed);
         Check("start: the offset", kJinAction == 0x16D0);
     }
+    // Jin's own move ends with nothing landed: the move missed, and the body goes back then
+    // (docs/JANK-LIST.md; GameMove.h kMoveOverMs). `steps`: Jin's move state from each time
+    // on (ms after X), as the 'move: JIN ... state' lines had it.
+    {
+        struct Step {
+            uint32_t at;
+            int32_t state;
+        };
+        const auto play = [](Kind kind, std::initializer_list<Step> steps, uint32_t landMs,
+                             uint64_t* endedAt, bool* byMove) {
+            GameMove m;
+            m.Start(kind, 1000, 20.0f, 0x100);
+            int32_t state = kMoveStateUnknown;
+            for (uint64_t t = 1000; t <= 1000 + 4000; t += 5) {  // the camera update
+                const uint64_t in = t - 1000;
+                for (const Step& s : steps) {
+                    if (in >= s.at) {
+                        state = s.state;
+                    }
+                }
+                const int64_t action = in >= 15 ? 0x101 : 0x100;
+                const Event e = m.Update(t, in >= landMs ? 0.0f : 20.0f, action, state);
+                if (e != Event::Nothing && e != Event::Landed) {
+                    *endedAt = in;
+                    *byMove = m.missedByJinsMove();
+                    return e;
+                }
+            }
+            *endedAt = 0;
+            *byMove = false;
+            return Event::Nothing;
+        };
+        uint64_t at = 0;
+        bool byMove = false;
+        // Bout 95, 14:26:44.84: the finisher went at another enemy; Jin's move 0, 1, 2 at
+        // +0.17 s, 4 and 5 at +0.64, -1 at +1.16; the mod gave the body back at +1.75.
+        Check("over: a finisher whose move ended is handed back 150 ms later",
+              play(Kind::Finisher, {{0, -1}, {170, 1}, {640, 5}, {1160, -1}}, 99999, &at,
+                   &byMove) == Event::Missed &&
+                  byMove && at == 1310,
+              static_cast<float>(at));
+        // Bout 108, 19:04:57.84: a dash strike; the move before X still ran (5), ended 19 ms
+        // after X, the strike's own move started 1 ms later, and ended at +0.86 s.
+        Check("over: the move before X ending just after it is not the end",
+              play(Kind::DodgeDash, {{0, 5}, {19, -1}, {20, 1}, {356, 5}, {861, -1}}, 99999, &at,
+                   &byMove) == Event::Missed &&
+                  byMove && at == 1015,
+              static_cast<float>(at));
+        // Even if the strike's own move started only later than kMoveOverMs after that.
+        Check("over: never before kMoveOverFloorMs",
+              play(Kind::DodgeDash, {{0, 5}, {19, -1}, {300, 1}, {900, -1}}, 99999, &at,
+                   &byMove) == Event::Missed &&
+                  byMove && at == 1050,
+              static_cast<float>(at));
+        // Bouts 88 and 89: his move ended 0.22 s after X: back at the floor, not at 1.76 s.
+        Check("over: an early end waits for the floor",
+              play(Kind::Finisher, {{0, -1}, {10, 1}, {220, -1}}, 99999, &at, &byMove) ==
+                      Event::Missed &&
+                  byMove && at == kMoveOverFloorMs,
+              static_cast<float>(at));
+        // A landing comes while his move runs: it lands, and plays out as before.
+        GameMove lands;
+        lands.Start(Kind::Finisher, 1000, 20.0f, 0x100);
+        lands.Update(1015, 20.0f, 0x101, 1);
+        Check("over: a landing is a landing",
+              lands.Update(1250, 0.0f, 0x101, 2) == Event::Landed &&
+                  lands.Update(1600, 0.0f, 0x101, -1) == Event::Nothing && lands.running());
+        // A moment of -1 (shorter than kMoveOverMs) between two phases is not the end.
+        Check("over: a short gap is not the end",
+              play(Kind::Finisher, {{0, -1}, {10, 1}, {500, -1}, {600, 1}, {1400, -1}}, 99999, &at,
+                   &byMove) == Event::Missed &&
+                  byMove && at == 1550,
+              static_cast<float>(at));
+        // Not read: as before, kStartedLandMs.
+        Check("over: an unread move state changes nothing",
+              play(Kind::Finisher, {}, 99999, &at, &byMove) == Event::Missed && !byMove &&
+                  at > kStartedLandMs,
+              static_cast<float>(at));
+        // No move of his seen starting since X: no end by it.
+        Check("over: a move never seen running is not over",
+              play(Kind::Finisher, {{0, -1}}, 99999, &at, &byMove) == Event::Missed && !byMove &&
+                  at > kStartedLandMs,
+              static_cast<float>(at));
+        // Only the move that ran before X, ending after it: not this move's end.
+        Check("over: the move before X is not X's",
+              play(Kind::Finisher, {{0, 4}, {200, -1}}, 99999, &at, &byMove) == Event::Missed &&
+                  !byMove && at > kStartedLandMs,
+              static_cast<float>(at));
+        Check("over: only the finisher, the counter and the dash strike",
+              play(Kind::EndSuffering, {{0, 1}, {300, -1}}, 99999, &at, &byMove) !=
+                      Event::Nothing &&
+                  !byMove && !EndsWithJinsMove(Kind::Execution) &&
+                  !EndsWithJinsMove(Kind::Standoff) && EndsWithJinsMove(Kind::Counter));
+        // X that started nothing: still NotStarted at 150 ms, whatever the move state says.
+        GameMove idle;
+        idle.Start(Kind::Finisher, 1000, 20.0f, 0x100);
+        idle.Update(1100, 20.0f, 0x100, 3);
+        Check("over: NotStarted first",
+              idle.Update(1151, 20.0f, 0x100, -1) == Event::NotStarted);
+        Check("over: the offset", kMoveStateOffset == 0x500);
+    }
     // LB down keeps the game's X from doing anything (14 of the 15 misses).
     {
         Check("guard: LB down (a block, 590 ms before X) stops the finisher",

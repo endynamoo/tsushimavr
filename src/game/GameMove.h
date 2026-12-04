@@ -146,6 +146,27 @@ inline constexpr uint32_t kLongestMs = 3000;    // a safety net
 // It then has this long to land.
 inline constexpr uint32_t kStartedLandMs = 1600;
 
+// Jin's own melee move: his melee component ([Jin + 0x9C8]) +0x500, -1 for none, 0 to 5 its
+// phases (the 'move: JIN ... state a -> b' lines). kMoveStateUnknown: not read.
+// The jank list (docs/JANK-LIST.md, bouts 59 to 108): 17 finishers, counters and dash strikes did
+// not land (43 did), and each held Jin's body 1.60 to 2.29 s (kStartedLandMs). In the 15 whose move
+// trace was on, Jin's own move had ended (state -1) 0.22 to 1.47 s after X, 0.3 to 1.5 s before the
+// body came back. In the 43 landings the hit came 0.22 to 0.47 s after X, while his move ran (where
+// traced, it ended 1.24 s or more after X). So once X has started his action, and a move of his has
+// been seen starting since X and then stays ended for kMoveOverMs, the move is over: it missed, and
+// the body goes back to the player then. If no move of his is seen starting (only the one before
+// X), kStartedLandMs as before. Never sooner than kMoveOverFloorMs after X (the move before X may
+// end just after it, bout 108: 19 ms), and only for the kinds whose strike is Jin's own move (an
+// end-suffering walks to him first; the execution and the standoff have no trace yet).
+inline constexpr uintptr_t kMoveStateOffset = 0x500;
+inline constexpr int32_t kMoveStateUnknown = -2;
+inline constexpr uint32_t kMoveOverMs = 150;
+inline constexpr uint32_t kMoveOverFloorMs = 400;
+
+inline bool EndsWithJinsMove(Kind kind) {
+    return kind == Kind::Finisher || kind == Kind::Counter || kind == Kind::DodgeDash;
+}
+
 enum class Phase { None, Waiting, Landed };
 // Missed: it did not land in landMs. NotStarted: its X did not even start an action of
 // Jin's in startMs. Either way the caller makes the player's own hit.
@@ -170,15 +191,21 @@ public:
         actionAt_ = 0;
         landedAction_ = kUnknown;
         byAction_ = false;
+        moveSeen_ = false;
+        lastState_ = kMoveStateUnknown;
+        idleSince_ = 0;
+        overByMove_ = false;
     }
 
     // finishers.txt without finisher_old_feel.txt: after it lands the move ends by Jin's
     // action (Profile endMinMs, endMaxMs), not at a fixed afterMs. Kept across moves.
     void SetEndByAction(bool on) { endByAction_ = on; }
 
-    // `health`: the target's now; `action`: Jin's now, or kUnknown. Missed or NotStarted:
-    // the caller makes the player's own hit.
-    Event Update(uint64_t now, float health, int64_t action = kUnknown) {
+    // `health`: the target's now; `action`: Jin's now, or kUnknown; `moveState`: Jin's own
+    // melee move (kMoveStateOffset), or kMoveStateUnknown. Missed or NotStarted: the caller
+    // makes the player's own hit (unless the move had started).
+    Event Update(uint64_t now, float health, int64_t action = kUnknown,
+                 int32_t moveState = kMoveStateUnknown) {
         if (phase_ == Phase::None || now < started_) {
             return Event::Nothing;
         }
@@ -207,6 +234,31 @@ public:
                 now - started_ >= profile_.startMs) {
                 phase_ = Phase::None;
                 return Event::NotStarted;
+            }
+            // A move of Jin's that starts after X: from none (-1), or a lower phase than the
+            // one before (a new move in place of the old, its -1 not seen between two reads).
+            // The phase seen first after X says nothing: it may be the move before X.
+            if (moveState != kMoveStateUnknown) {
+                if (moveState >= 0 && lastState_ != kMoveStateUnknown &&
+                    (lastState_ == -1 || moveState < lastState_)) {
+                    moveSeen_ = true;
+                }
+                lastState_ = moveState;
+            }
+            // Started, and that move of his is over with nothing landed: a miss now.
+            if (actionAt_ && moveSeen_ && EndsWithJinsMove(kind_)) {
+                if (moveState >= 0) {
+                    idleSince_ = 0;
+                } else if (moveState == -1) {
+                    if (!idleSince_) {
+                        idleSince_ = now;
+                    }
+                    if (now - idleSince_ >= kMoveOverMs && now - started_ >= kMoveOverFloorMs) {
+                        phase_ = Phase::None;
+                        overByMove_ = true;
+                        return Event::Missed;
+                    }
+                }
             }
             const uint32_t landBy =
                 actionAt_ ? (profile_.landMs > kStartedLandMs ? profile_.landMs : kStartedLandMs)
@@ -255,6 +307,10 @@ public:
     uint64_t landedAfter() const { return landed_ ? landed_ - started_ : 0; }
     // Whether the last move ended because Jin's action changed (SetEndByAction).
     bool endedByAction() const { return byAction_; }
+    // Whether the last miss came because Jin's own move had ended (kMoveOverMs), and when it
+    // ended (ms after X).
+    bool missedByJinsMove() const { return overByMove_; }
+    uint64_t jinsMoveEndedAfter() const { return idleSince_ ? idleSince_ - started_ : 0; }
     // How long after X Jin's action changed (ms), or -1: not seen, or not readable.
     int64_t actionAfter() const {
         return actionAt_ ? static_cast<int64_t>(actionAt_ - started_) : -1;
@@ -274,6 +330,10 @@ private:
     int64_t landedAction_ = kUnknown;
     bool endByAction_ = false;
     bool byAction_ = false;
+    bool moveSeen_ = false;    // a move of Jin's seen starting since X
+    int32_t lastState_ = kMoveStateUnknown;  // its phase at the last read
+    uint64_t idleSince_ = 0;   // and since when it has been over (0: running)
+    bool overByMove_ = false;
 };
 
 }  // namespace tsv::gamemove

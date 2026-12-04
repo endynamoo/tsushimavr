@@ -2631,8 +2631,14 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     "once (step closer to him and swing again)");
                 return;
             }
+            // Jin's own melee move: its end with nothing landed is the move's miss (GameMove.h
+            // kMoveOverMs), not 1.6 s later.
+            int32_t jinMove = gamemove::kMoveStateUnknown;
+            if (!slotKnown || !ReadValue(slotHolder + gamemove::kMoveStateOffset, &jinMove)) {
+                jinMove = gamemove::kMoveStateUnknown;
+            }
             const gamemove::Event event =
-                g_move.Update(now, MoveValue(g_move.kind(), target), action);
+                g_move.Update(now, MoveValue(g_move.kind(), target), action, jinMove);
             if (g_move.actionAfter() >= 0 || fakeattack::EndSufferingResult() > 0) {
                 g_moveActed.store(true, std::memory_order_relaxed);
             }
@@ -2673,11 +2679,17 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
                 g_missedAt.store(now, std::memory_order_relaxed);
                 // Handed back at once: the pull and the game's hold on his body end here.
-                char why[96];
+                char why[128];
                 if (event == gamemove::Event::NotStarted) {
                     std::snprintf(why, sizeof(why),
                                   "X started nothing in %u ms (Jin's action is still %lld)",
                                   g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
+                } else if (g_move.missedByJinsMove()) {
+                    std::snprintf(why, sizeof(why),
+                                  "it did not land: Jin's own move ended %llu ms after X (his "
+                                  "action changed %lld ms after X)",
+                                  static_cast<unsigned long long>(g_move.jinsMoveEndedAfter()),
+                                  static_cast<long long>(g_move.actionAfter()));
                 } else {
                     std::snprintf(why, sizeof(why),
                                   "it did not land (Jin's action changed %lld ms after X)",
