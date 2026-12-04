@@ -191,12 +191,24 @@ void TestFiles() {
     Check("files: one with tested numbers is made with them",
           attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "8 8 0 1 8 3 6 4\n");
     Check("files: and is on with any numbers", FromFile(attackers, true, "4 2\n").on);
-    // What Defaults shows: no file for any switch.
-    Check("defaults: an On switch is off", !Default(on).on && !FileWanted(on, Default(on)));
+    // What Default shows, and what a fresh install has: exactly the tested settings.
+    const Setting& realistic = *Find(L"realistic_grab.txt");
+    Check("defaults: a tested On switch is on, with its file", Default(on).on && FileWanted(on, Default(on)));
+    Check("defaults: an untested On switch is off", !Default(realistic).on && !FileWanted(realistic, Default(realistic)));
     Check("defaults: an Off switch is on", Default(off).on && !FileWanted(off, Default(off)));
+    std::set<std::wstring> wanted;
     for (const Setting& s : Settings()) {
-        Check("defaults: no file at all", !FileWanted(s, Default(s)));
+        if (FileWanted(s, Default(s))) wanted.insert(s.file);
+        Check("defaults: a file only for a tested switch", FileWanted(s, Default(s)) == s.tested);
+        Check("defaults: read back from their files",
+              FromFile(s, FileWanted(s, Default(s)), FileText(s, Default(s))).on == Default(s).on);
     }
+    // The tested files are the defaults: as many as the table marks tested (34 for the alpha).
+    size_t testedCount = 0;
+    for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 34);
+    Check("defaults: no file means the mod's own off, not the default",
+          !FromFile(on, false, "").on && Default(on).on);
 
     Check("files: a number", FromFile(pull, true, "450").numbers[0] == 450.0f);
     Check("files: no file is the default", FromFile(pull, false, "450").numbers[0] == 290.0f);
@@ -383,6 +395,165 @@ L"0 0 2560 1440 4 3 5 1 0 0 1",
     }
 }
 
+void TestPresets() {
+    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
+        Check("pages: a hint for each", TabHint(static_cast<Tab>(t))[0] != L'\0');
+    }
+    std::set<std::wstring> lines;
+    for (int i = 0; i < static_cast<int>(Preset::Count); ++i) {
+        const Preset p = static_cast<Preset>(i);
+        const PresetInfo info = PresetText(p);
+        Check("preset: a name and a line", info.name[0] != L'\0' && info.line[0] != L'\0');
+        Check("preset: each different", lines.insert(ProfileText(PresetProfile(p))).second ||
+                                            p == Preset::Custom || p == Preset::Flat);
+        const Profile profile = PresetProfile(p);
+        Check("preset: a valid line", Same(ProfileFrom(ProfileText(profile), FlatProfile()), profile));
+        Check("preset: VR graphics, not the player's own", !profile.own);
+        const Values vr = GraphicsValues(profile, true);
+        Check("preset: no V-Sync or frame generation in VR",
+              ValueOf(vr, L"VSync") == 0 && ValueOf(vr, L"FrameGen") == 0 &&
+                  ValueOf(vr, L"DynamicResolutionTargetFPS") == 0);
+        Check("preset: lens effects off", ValueOf(vr, L"DOFQuality") == 0);
+    }
+    Check("preset: recommended is the tested profile",
+          Same(PresetProfile(Preset::Recommended), VrProfile()) && PresetText(Preset::Recommended).tested);
+    Check("preset: the others are not tested yet",
+          !PresetText(Preset::Performance).tested && !PresetText(Preset::Quality).tested);
+    Check("preset: performance is lighter and upscaled",
+          PresetProfile(Preset::Performance).quality == Quality::Lighter &&
+              PresetProfile(Preset::Performance).upscaler == 2);
+    Check("preset: quality is 4K, upscaled",
+          PresetProfile(Preset::Quality).width == 3840 && PresetProfile(Preset::Quality).upscaler == 2);
+    for (Preset p : {Preset::Recommended, Preset::Performance, Preset::Quality}) {
+        Check("match: each VR card finds itself", MatchPreset(PresetProfile(p), false) == p);
+        Check("match: flat is flat whatever the VR graphics", MatchPreset(PresetProfile(p), true) == Preset::Flat);
+    }
+    Profile mine = VrProfile();
+    mine.width = 1920;
+    mine.height = 1080;
+    Check("match: another resolution is custom", MatchPreset(mine, false) == Preset::Custom);
+    mine = VrProfile();
+    mine.lensOff = false;
+    Check("match: lens effects on is custom", MatchPreset(mine, false) == Preset::Custom);
+}
+
+Facts AllThere() {
+    Facts f;
+    f.gameFound = true;
+    f.build = Build::Supported;
+    f.buildLabel = L"v1053.9.0623.1807";
+    f.mod = true;
+    f.loader = L"d3d12.dll";
+    f.vigem = true;
+    f.vcRuntime = true;
+    f.runtimes = 2;
+    f.activeRuntime = L"Virtual Desktop";
+    return f;
+}
+
+const StatusCheck* FindCheck(const std::vector<StatusCheck>& checks, const wchar_t* what) {
+    for (const auto& c : checks) {
+        if (std::wcscmp(c.what, what) == 0) return &c;
+    }
+    return nullptr;
+}
+
+void TestStatus() {
+    const auto ok = Checks(AllThere());
+    Check("status: five checks (no Visual C++ runtime: it is static)", ok.size() == 5);
+    bool allOk = true;
+    for (const auto& c : ok) allOk &= c.level == Level::Ok && c.fix == Fix::None && !c.detail.empty();
+    Check("status: all fine", allOk);
+    Check("status: ready in VR", Blockers(ok, false) == 0 && Summary(ok, false) == L"Ready to play in VR.");
+    Check("status: ready flat", Summary(ok, true) == L"Ready to play flat.");
+    Check("status: the runtime by name", ok.back().detail.find(L"Virtual Desktop") != std::wstring::npos);
+
+    Facts f = AllThere();
+    f.gameFound = false;
+    const auto none = Checks(f);
+    Check("status: no game is one check", none.size() == 1 && none[0].fix == Fix::Browse);
+    Check("status: no game stops flat too", Blockers(none, true) == 1 && Summary(none, true) == L"Find the game first.");
+
+    f = AllThere();
+    f.vigem = false;
+    f.vcRuntime = false;
+    const auto two = Checks(f);
+    Check("status: ViGEmBus has a download", FindCheck(two, L"ViGEmBus") &&
+                                                 FindCheck(two, L"ViGEmBus")->fix == Fix::GetVigem);
+    Check("status: no runtime check", !FindCheck(two, L"Visual C++"));
+    Check("status: one to fix for VR", Blockers(two, false) == 1 &&
+                                           Summary(two, false) == L"1 thing to fix before playing in VR.");
+    Check("status: but flat is fine", Blockers(two, true) == 0 && Summary(two, true) == L"Ready to play flat.");
+
+    f = AllThere();
+    f.mod = false;
+    f.loader.clear();
+    f.runtimes = 0;
+    const auto install = Checks(f);
+    Check("status: no mod points to the guide", FindCheck(install, L"The mod")->fix == Fix::InstallGuide);
+    Check("status: nor loader", FindCheck(install, L"ASI loader")->fix == Fix::InstallGuide);
+    Check("status: no runtime is a problem", FindCheck(install, L"Headset")->level == Level::Problem);
+    Check("status: three to fix", Summary(install, false) == L"3 things to fix before playing in VR.");
+
+    f = AllThere();
+    f.build = Build::Other;
+    const auto other = Checks(f);
+    Check("status: another version stops VR", Blockers(other, false) == 1 && Blockers(other, true) == 0);
+    Check("status: and names the supported one",
+          other[0].detail.find(L"v1053.9.0623.1807") != std::wstring::npos);
+    Check("status: one thing", Summary(other, false) == L"1 thing to fix before playing in VR.");
+
+    f = AllThere();
+    f.build = Build::Checking;
+    f.running = true;
+    const auto wait = Checks(f);
+    Check("status: still checking", Summary(wait, false) == L"Checking...");
+    Check("status: the running game is a note", wait.back().level == Level::Note && Blockers(wait, false) == 0);
+
+    for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide}) {
+        Check("fix: a label", FixLabel(fix)[0] != L'\0');
+    }
+    Check("fix: downloads are https", std::wcsncmp(FixUrl(Fix::GetVigem), L"https://", 8) == 0 &&
+                                          std::wcsncmp(FixUrl(Fix::GetVcRuntime), L"https://", 8) == 0);
+    Check("fix: no page for the others", FixUrl(Fix::Browse)[0] == L'\0' && FixUrl(Fix::None)[0] == L'\0');
+}
+
+void TestDiagnostics() {
+    Check("log: the last two", LastLines("a\nb\nc\n", 2) == "b\nc");
+    Check("log: CRLF", LastLines("a\r\nb\r\nc\r\n", 1) == "c");
+    Check("log: fewer than asked", LastLines("a\nb", 5) == "a\nb");
+    Check("log: nothing", LastLines("", 3).empty() && LastLines("\n\n", 3).empty());
+    const std::string manifest =
+        "\xEF\xBB\xBFTsushimaVR dev release\r\ncommit: 33cbe63a1b2c\r\nsubject: x\r\n";
+    Check("release: the commit", ReleaseCommit(manifest) == "33cbe63a1b2c");
+    Check("release: none", ReleaseCommit("").empty() && ReleaseCommit("subject: commit: abcdef12\n").empty());
+    Check("release: too short", ReleaseCommit("commit: abc\n").empty());
+
+    ReportInput in;
+    in.release = L"33cbe63";
+    Facts f = AllThere();
+    f.vigem = false;
+    in.checks = Checks(f);
+    in.runtime = L"C:\\vd\\virtualdesktop-openxr.json";
+    in.vr = PresetProfile(Preset::Performance);
+    in.files = {L"real_hits.txt", L"room_scale.txt"};
+    in.logTail = L"[12:00] hello";
+    const std::wstring r = Report(in);
+    const auto has = [&](const wchar_t* part) { return r.find(part) != std::wstring::npos; };
+    Check("report: the release", has(L"release: 33cbe63"));
+    Check("report: the mode", has(L"mode: VR"));
+    Check("report: the runtime", has(L"virtualdesktop-openxr.json"));
+    Check("report: the preset", has(L"VR graphics: Performance ("));
+    Check("report: the problem", has(L"PROBLEM  ViGEmBus: Missing"));
+    Check("report: the files", has(L"setting files: real_hits.txt room_scale.txt"));
+    Check("report: the log", has(L"[12:00] hello"));
+    ReportInput empty;
+    const std::wstring e = Report(empty);
+    Check("report: a development build with no log",
+          e.find(L"development build") != std::wstring::npos && e.find(L"no log yet") != std::wstring::npos &&
+              e.find(L"setting files: none") != std::wstring::npos);
+}
+
 std::string ReadAll(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -484,6 +655,9 @@ int main(int argc, char** argv) {
     TestRuntimes();
     TestGraphics();
     TestProfiles();
+    TestPresets();
+    TestStatus();
+    TestDiagnostics();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else

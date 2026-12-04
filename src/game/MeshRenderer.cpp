@@ -145,6 +145,13 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT rtvFormat, const std::wstring&
     if (!device || g_ready) {
         return g_ready;
     }
+    // Once: jin_body.obj is a development file (a player has none), and asking for it every
+    // image logged "OBJ not found" thousands of times a minute.
+    static bool tried = false;
+    if (tried) {
+        return false;
+    }
+    tried = true;
     std::vector<Vertex> vertices;
     if (!LoadObj(directory + L"jin_body.obj", vertices)) {
         return false;
