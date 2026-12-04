@@ -29,6 +29,7 @@
 #include "core/ModSwitches.h"
 #include "core/LaunchProgress.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/PreGameCalibration.h"
 #include "launcher/Preflight.h"
 #include "launcher/SystemInfo.h"
 
@@ -1970,6 +1971,8 @@ void Play() {
     if (safe && !BeginSafeMode(g_state.game)) {
         Message(L"Safe mode could not be written in the game folder; the game starts as set.", MB_ICONWARNING);
     }
+    // The calibration in the headset before the game (docs/AUTO-CALIBRATION.md); never blocks Play.
+    tsv::pregame::BeforeGame(g_window, g_state.game, g_state.runtime, flat, safe);
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(g_window, L"open", L"steam://rungameid/2215430", nullptr,
                                                 nullptr, SW_SHOWNORMAL)) <= 32) {
         Message(L"Steam could not be started. Start the game from Steam.", MB_ICONERROR);

@@ -15,6 +15,7 @@
 #include "game/AutoCalibrate.h"
 #include "game/CameraMath.h"
 #include "game/CalibrationPrompt.h"
+#include "game/CalibrationWrite.h"
 #include "game/CameraProbe.h"
 #include "xr/HeadTracking.h"
 
@@ -29,17 +30,19 @@ bool Exists(const std::wstring& path) {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-std::string ReadAll(const std::wstring& path) {
-    std::ifstream file(path, std::ios::binary);
-    return file ? std::string((std::istreambuf_iterator<char>(file)),
-                              std::istreambuf_iterator<char>())
-                : std::string();
-}
-
-bool WriteAll(const std::wstring& path, const std::string& text) {
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file << text;
-    return static_cast<bool>(file);
+// Seconds since the file was last written; a large number if that cannot be read.
+float FileAgeSeconds(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) {
+        return 1.0e9f;
+    }
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const auto ticks = [](const FILETIME& t) {
+        return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    const unsigned long long a = ticks(now), b = ticks(data.ftLastWriteTime);
+    return a > b ? static_cast<float>(static_cast<double>(a - b) / 1.0e7) : 0.0f;
 }
 
 // One sample of the player, from the headset's newest poses. The hands unscaled: the reach
@@ -67,67 +70,10 @@ Sample Take() {
     return s;
 }
 
-std::string Now() {
-    SYSTEMTIME t{};
-    GetLocalTime(&t);
-    char text[32];
-    std::snprintf(text, sizeof(text), "%04u-%02u-%02u %02u:%02u:%02u", t.wYear, t.wMonth, t.wDay,
-                  t.wHour, t.wMinute, t.wSecond);
-    return text;
-}
-
-// Writes what one calibration derived. Each file that is there and was not written by the
-// last calibration is copied aside first, so a value set by hand is never lost.
+// Writes what one calibration derived (CalibrationWrite.h, shared with the launcher).
 void Finish(const Session& session, const JinBody& jin) {
-    const Body body = Measure(session.Result());
-    const float reach = ReachScale(body, jin);
-    const Chase chase = session.ChaseResult();
-    const bool chaseKnown = session.ChaseKnown() && ChasePlausible(chase);
-    const std::vector<Write> plan = Plan(reach, chaseKnown, chase);
-    const std::wstring recordPath = g_dir + kRecordFile;
-    const std::string record = ReadAll(recordPath);
-    std::vector<Write> written;
-    for (const Write& w : plan) {
-        const std::wstring path = g_dir + w.file;
-        const bool exists = Exists(path);
-        const std::string current = exists ? ReadAll(path) : std::string();
-        if (NeedsBackup(exists, current, LastWritten(record, w.file))) {
-            const std::wstring backup = path + kBackupSuffix;
-            if (!CopyFileW(path.c_str(), backup.c_str(), FALSE)) {
-                Log("calibrate: could not copy %ls aside (error %lu): left as it is", w.file,
-                    GetLastError());
-                continue;  // never overwrite what could not be kept
-            }
-            Log("calibrate: %ls copied to %ls%ls first", w.file, w.file, kBackupSuffix);
-        }
-        if (WriteAll(path, w.text)) {
-            written.push_back(w);
-        } else {
-            Log("calibrate: could not write %ls", w.file);
-        }
-    }
-    const std::string when = Now();
-    WriteAll(recordPath, RecordText(body, jin, reach, chaseKnown, chase, written, when.c_str()));
-    if (std::isfinite(body.eyeHeightCm)) {
-        Log("calibrate: eye height %.1f cm (floor), span %.1f cm (about %.0f cm tall), shoulders "
-            "%.1f cm below and %.1f cm behind the eyes, eye distance %.1f mm",
-            body.eyeHeightCm, body.spanCm, body.heightCm, body.dropCm, body.backCm, body.ipdMm);
-    } else {
-        Log("calibrate: no floor; span %.1f cm (about %.0f cm tall), shoulders %.1f cm below and "
-            "%.1f cm behind the eyes, eye distance %.1f mm",
-            body.spanCm, body.heightCm, body.dropCm, body.backCm, body.ipdMm);
-    }
-    Log("calibrate: Jin %s: shoulders %.1f cm each side, arm %.1f cm, %.1f below and %.1f behind "
-        "his eyes; reach scale %.2f",
-        jin.live ? "live" : "estimate", jin.shoulderHalfCm, jin.armCm, jin.dropCm, jin.backCm, reach);
-    if (chaseKnown) {
-        Log("calibrate: chase camera to his head %.0f forward, %.0f left, %.0f up (cm)",
-            chase.forward, chase.left, chase.up);
-    } else {
-        Log("calibrate: Jin was not read: the head anchor's files are left as they are");
-    }
-    Log("calibrate: wrote %d of %d files, record in calibration.ini", static_cast<int>(written.size()),
-        static_cast<int>(plan.size()));
+    const Outcome o = Derive(session.Result(), jin, session.ChaseKnown(), session.ChaseResult());
+    WriteCalibration(g_dir, o, jin, [](const char* line) { Log("%s", line); });
 }
 
 void Run() {
@@ -142,13 +88,30 @@ void Run() {
     uint64_t lastWhyLog = 0;
     uint64_t lastB = xr::BPressTick();
     JinBody jin = DefaultJin();
-    // At every start of the game: the prompt, unless no_calibration_prompt.txt.
-    if (!Exists(g_dir + L"no_calibration_prompt.txt")) {
-        prompted.Request();
-        Log("calibrate: the prompt waits for the game in play (no_calibration_prompt.txt turns "
-            "it off)");
-    } else {
-        Log("calibrate: no prompt at the start (no_calibration_prompt.txt)");
+    // At every start of the game: the prompt, unless no_calibration_prompt.txt, or the
+    // launcher already did it in the headset before the game started (its marker, fresh).
+    {
+        const std::wstring markerPath = g_dir + prompt::kMarkerFile;
+        const bool promptOff = Exists(g_dir + L"no_calibration_prompt.txt");
+        const bool marker = Exists(markerPath);
+        const float age = marker ? FileAgeSeconds(markerPath) : -1.0f;
+        if (marker) {
+            DeleteFileW(markerPath.c_str());  // for this start only
+        }
+        switch (prompt::InGameStart(promptOff, marker, age)) {
+            case prompt::Start::Prompt:
+                prompted.Request();
+                Log("calibrate: the prompt waits for the game in play (no_calibration_prompt.txt "
+                    "turns it off)%s", marker ? "; the launcher's marker was stale" : "");
+                break;
+            case prompt::Start::DoneBeforeGame:
+                Log("calibrate: the launcher took the T-pose before the game (%.0f s ago): no "
+                    "prompt in the game", age);
+                break;
+            default:
+                Log("calibrate: no prompt at the start (no_calibration_prompt.txt)");
+                break;
+        }
     }
     while (g_running.load(std::memory_order_relaxed)) {
         const std::wstring askedPath = g_dir + L"calibrate_now.txt";

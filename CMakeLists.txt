@@ -969,8 +969,8 @@ set_target_properties(torso_gadgets_selftest PROPERTIES
 # The launcher, TsushimaVR.exe: settings, the headset's runtime, VR or flat, the game's
 # graphics settings, and Steam. It is installed next to the game with the uninstall
 # script, which is copied here under its installed name.
-add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp)
-target_include_directories(tsushimavr_launcher PRIVATE src)
+add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp src/launcher/PreGameCalibration.cpp)
+target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/include)
 target_compile_definitions(tsushimavr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
@@ -978,7 +978,7 @@ target_compile_definitions(tsushimavr_launcher PRIVATE
     _UNICODE
 )
 target_compile_options(tsushimavr_launcher PRIVATE /permissive- /utf-8 /W3)
-target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi dwmapi uxtheme)
+target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi dwmapi uxtheme d3d11 openxr_loader)
 # The static runtime: the launcher has to start even when the Visual C++ runtime is
 # missing, so that it can say so.
 set_property(TARGET tsushimavr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
