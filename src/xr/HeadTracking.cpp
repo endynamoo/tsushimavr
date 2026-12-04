@@ -41,6 +41,7 @@
 #include "game/AutoCalibrate.h"
 #include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
+#include "game/CutscenePov.h"
 #include "game/MeleePhysics.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
@@ -185,6 +186,10 @@ std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick 
 std::atomic<float> g_snapPending{0.0f};
 std::atomic<uint64_t> g_snapPendingTick{0};
 std::atomic<uint64_t> g_snapTick{0};  // GetTickCount64 of the last snap
+// A cutscene's view went into Jin's eyes (NoteCutsceneEyes): its fade, and that the
+// vignette's pipeline is now wanted for it.
+std::atomic<uint64_t> g_cutsceneEyesTick{0};
+std::atomic<bool> g_cutsceneFadeWanted{false};
 std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
 std::atomic<float> g_needTanV{0.0f};
@@ -1807,9 +1812,11 @@ bool ShowingGameplay() {
     return g_frames[1].slot >= 0 && g_frames[1].view.vr;
 }
 
-// Whether the vignette's pipeline is needed: the vignette is on, or the snap's fade.
+// Whether the vignette's pipeline is needed: the vignette is on, the snap's fade, or the fade
+// into Jin's eyes in a cutscene (once the first one was asked for).
 bool VignetteWanted() {
-    return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade);
+    return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
+           g_cutsceneFadeWanted.load(std::memory_order_relaxed);
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -1885,6 +1892,10 @@ comfort::Shape VignetteShape() {
         if (snapped != 0) {
             fade = comfort::SnapFade(static_cast<float>(GetTickCount64() - snapped));
         }
+    }
+    const uint64_t eyes = g_cutsceneEyesTick.load(std::memory_order_relaxed);
+    if (eyes != 0) {
+        fade = std::fmax(fade, cutscenepov::EntryFade(static_cast<float>(GetTickCount64() - eyes)));
     }
     return comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
 }
@@ -5112,6 +5123,13 @@ uint64_t SessionEpoch() {
 }
 
 bool CutsceneDetected() {    return g_letterbox.load(std::memory_order_relaxed);
+}
+
+void NoteCutsceneEyes() {
+    g_cutsceneEyesTick.store(GetTickCount64(), std::memory_order_relaxed);
+    if (!g_cutsceneFadeWanted.exchange(true, std::memory_order_relaxed)) {
+        Log("vignette: wanted for the fade into Jin's eyes in cutscenes");
+    }
 }
 
 }  // namespace tsv::xr

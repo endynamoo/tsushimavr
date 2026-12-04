@@ -179,6 +179,9 @@ bool HeadsetTangents(float* tanH, float* tanV);
 uint64_t HeadPoseTickMs();
 uint64_t HandPoseTickMs(int hand);
 bool CutsceneDetected();
+// A cutscene's view went into Jin's eyes (docs/CUTSCENE-POV.md): a short fade from black
+// over the view (the comfort vignette's pass, made the first time this is called).
+void NoteCutsceneEyes();
 
 // Monotonic counter: increments when the XR session gains focus. Consumers
 // (proxy input/pose) reset transient state on a change — recentering or a

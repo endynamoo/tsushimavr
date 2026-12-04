@@ -11,7 +11,10 @@ log lines, and the headset test. The decisions and the smoothing are in
 `cutscene_pov_selftest`). The code that applies them is `PoseCutscene` in
 [`src/game/CameraProbe.cpp`](../src/game/CameraProbe.cpp).
 
-**Status: built and tested offline only. Nothing here has been seen in the headset.**
+**Status: seen in the headset on the intro (bout 131, 2026-12-04): 69% of the opening scenes
+in Jin's eyes, 0 comfort exits. Two changes from that run are built and tested offline only:
+far shots go to the game's camera from 12 m (was 25 m), and the player's arms in calm scenes
+([Far shots](#far-shots), [Arms](#arms), and the [intro test](#headset-test-the-intro)).**
 
 ## What is known
 
@@ -59,6 +62,9 @@ Tags: **[live]** seen in a log of the running game, **[static]** read from the e
 ### Jin in a cutscene
 
 - Seen: in the `+0xA33664` shots Jin is the gameplay pawn, animated by the game [live].
+- Seen in the intro (bout 131, 10:16:02 to 10:18:16, video 7:48 to 10:03): the story
+  cutscene is `+0xA33664` too, and `View +0x808` is a hero pawn that is **not** the one in
+  play, but its skeleton is posed all along: 91 s of 133 in his eyes [live].
 - Not known: whether story cutscenes use the same pawn, or a stand-in actor and hide or park
   the gameplay one ([POINTER-CHAINS.md](POINTER-CHAINS.md#not-found-yet), "Jin in a
   cutscene"). The design checks for both (see "Jin is in the scene" below).
@@ -97,7 +103,7 @@ first reason that holds sends it to the screen. The order:
 | `an unknown camera without the cutscene FOV code` | not `+0xA33664`, not a `pov <site>` line, and the cutscene FOV hook has not fired since the cutscene began |
 | `Jin cannot be read` | `View +0x808` is not his pawn, or the read failed |
 | `Jin's skeleton is not posed` | his pose job has not run for 0.15 s (a stand-in plays him, or he is hidden) |
-| `the shot is far from Jin` | the game's camera is over 25 m from his head (another place, or a stand-in) |
+| `the shot is far from Jin (the game's camera shows it)` | the game's camera is over 12 m from his head; back in his eyes once it is within 9 m for 0.4 s (see [Far shots](#far-shots)) |
 | `his head moves too hard (comfort)` | see Comfort |
 
 The cutscene FOV hook is the evidence for "a cinematic": unknown scripted cameras without it
@@ -125,7 +131,82 @@ flashing the screen.
   cannot walk out of Jin.
 - Stereo in matched pairs (`stereo_on.txt`) works as in play.
 - Jin's head is hidden only while the view is in his eyes. Nothing else of the gameplay body
-  runs (no arms, spine, legs, turn or combat): the game keeps his whole body.
+  runs (no spine, legs, turn or combat): the game keeps his body. Only his arms take a share
+  of the player's hands while the scene leaves them calm (see [Arms](#arms)).
+- Each switch into his eyes fades in from black (dark for 80 ms, clear at 330 ms), with the
+  comfort vignette's pass. Its pipeline is made the first time a cutscene goes into his eyes
+  (after the other overlays, as the vignette's; `no_vignette_pipeline.txt` leaves it out), so
+  the very first switch may come before it is ready and pop. A switch to the screen is a cut:
+  the view must leave his eyes on the image the shot goes far, not after a fade.
+
+### Far shots
+
+The owner (bout 131, the intro): "there was an FPS drop on the intro. The far-away scene
+wasn't rendered yet, then it kicked on and caused an FPS drop because it was trying to render
+two different positions at the same time: where Jin was, and where the actor/camera for the
+next scene was going." With alternate-eye rendering the game draws one image a frame from
+the camera we give it, but its streaming and level of detail also follow the shot's own
+place: with his eyes kept while the shot is elsewhere, two places are loaded and drawn. So a
+shot far from Jin goes to the game's own camera (the floating screen), and the view comes back
+to his eyes once the shot is near him again.
+
+The evidence, `bout131_log.txt` (the cutscene from 10:16:02; the video starts at
+10:08:13.6, so add 7:48 to the cutscene's seconds for the video):
+
+| Cutscene s | Video | The shot from his head | View | `game: present fps` (shown) | `xr: loop frame` |
+|---|---|---|---|---|---|
+| 81 to 95 | 9:09 to 9:23 | 2 m, then 19.6 to 22 m (89 to 93 s), then 1.6 m | his eyes (all under 25 m) | 61 to 88 (31 to 45) | 14.0 ms (71 fps) |
+| **96** | **9:24** | **cut to 15.6 m, drifting in to 5 m by 110 s** | his eyes | **60.7 -> 46 -> 44 -> 37** (32 -> 13) | **32.5 ms (31 fps)** at 10:17:40, 24 to 35 ms until 111 s |
+| 111 | 9:39 | cut to 130.6 m: past 25 m | the screen | 39 to 44 (38 to 44) | 17 to 20 ms |
+| 133 | 10:03 | the cutscene ends | play | 64 | 14.4 ms |
+
+At 96 s the shot cut 15.6 m away while the view stayed in his eyes (under the old 25 m), and
+the headset's loop fell from 71 to 31 fps at once; it stayed low (24 to 35 ms) for the 15 s the
+view stayed in his eyes, and the loop was better (17 to 20 ms, each image shown) as soon as
+the far shot went to the screen at 111 s. The shot of 111 s (130 m away) is the place that was
+being loaded from 96 s on. Earlier shots of 19 to 22 m (89 to 93 s) did not drop the rate:
+distance alone does not always cost, but the one shot that did was 15.6 m off. 12 m is
+under it with room, and over the near shots that make up most of the scene: the first shot
+of the cutscene at 11.6 to 11.8 m (behind him), and the 0.7 to 7 m shots.
+
+Replayed on the log's once-a-second lines, the new rule leaves his eyes 7 times (at 18, 38,
+62, 79, 89, 96 and 112 s) and comes back at 31, 47, 65, 81, 94 and 103 s: about 73 s of 134
+in his eyes instead of 91, and none of the 96 to 103 s stretch that dropped the rate.
+
+The rule (`Director`, `cutscenepov::Settings`):
+
+- Past `distance` (12 m) from his head: the game's camera at once, on that image.
+- Back in his eyes only once the shot is within `return` (9 m, 75% of the distance) for
+  `wait` (0.4 s). A shot that drifts back in from 15 m stays on the screen until 9 m; a shot
+  that flickers across the edge stays there too.
+- A cutscene that starts with a far shot waits the same way.
+- A torn read (no number) is not a far shot: it is `Jin cannot be read`, with its grace.
+- The focus actor of the game's shot is not known (no pointer to it yet): the shot's camera
+  stands in for it.
+
+### Arms
+
+The owner (bout 131): "during the scenes where we are in 3D control of Jin (cutscenes seen
+from his eyes), we should have some influence over the arms, to a degree, especially if Jin
+is just on a horse or standing: you should be able to wave a hand."
+
+In Jin's pose job, while the view is in his eyes (`PoseCutsceneArms`):
+
+- Each controller is placed as in play (`PoseJinArms`): from the eye, turned from XR space by
+  the view's heading, into his root's space. The arm is posed with the play arms' IK
+  (`nativearms::PoseArm`, the torso's elbow guide, `elbow_lift.txt`), blended from the
+  scene's hand by a share (`BlendFromHand`, as the finishers' control share).
+- The share (`cutscenepov::ArmBlend`, per arm): `cutscene_arms.txt`'s share (0.5 by default)
+  while the scene's wrist barely moves about his shoulder (under 25 cm/s: standing, sitting,
+  riding at rest), none once it moves at 90 cm/s or more (a gesture, a grab, a fight), eased
+  between. A busy arm stays the scene's for 0.6 s after it calms; the share comes in over
+  about 0.5 s and goes in under 0.1 s. An untracked controller, a gap in the images, or a
+  view out of his eyes: none.
+- Only the arms (joints 499 to 585, with the hands and fingers). Never the spine, the legs,
+  the body's turn, the props or the fingers' grips: a prop in his hand (the reins, a cup)
+  stays where the scene puts it, so a hand that leaves it leaves by the share at most.
+- `cutscene_arms.txt`: `<share> [<calm cm/s> <busy cm/s>]`, the share 0 to 1 (0 is off). No
+  file: 0.5. In the launcher's Picture tab. Read live.
 
 ### Comfort
 
@@ -138,8 +219,8 @@ Measured on his head, every image:
 - **cuts**: three within 2 s: the screen.
 
 Back in his eyes after 1.5 s of calm (shake under 60, turn under 90 deg/s, no cut storm).
-Every limit can be changed in `cutscene_pov.txt`. There is no fade yet: a switch between
-his eyes and the screen is a cut.
+Every limit can be changed in `cutscene_pov.txt`. A switch into his eyes fades in (above); a
+switch to the screen is a cut.
 
 ## Switches
 
@@ -150,6 +231,7 @@ his eyes and the screen is a cut.
 | `cutscene_hold.txt` | Still wins: the game's own camera, on the screen |
 | `show_head.txt` | Shows Jin's head in his eyes too (for checking the anchor) |
 | `eye_offset.txt` | `<forward> <up>` cm from the head joint to the eyes, as in play |
+| `cutscene_arms.txt` | `<share> [<calm cm/s> <busy cm/s>]`: the player's share of his calm arms (0 is off). No file: 0.5. In the launcher's Picture tab. Read live |
 
 `cutscene_pov.txt` names:
 
@@ -157,7 +239,9 @@ his eyes and the screen is a cut.
 # cameras (SetPose return offsets, hex), up to 8 of each
 pov A3381D        # in his eyes without the cutscene FOV code
 flat A34C6F       # never in his eyes
-distance 2500     # cm: the shot may be this far from his head
+distance 1200     # cm: past it, the game's camera (sets return to 75% of it)
+return 900        # cm: his eyes again within this (at most the distance)...
+wait 0.4          # s: ...for this long
 shake 150         # cm/s: too hard (calm again at 40% of it)
 turn 240          # deg/s of his body: too hard (calm again at 37.5% of it)
 calm 1.5          # s of calm before his eyes again
@@ -182,11 +266,16 @@ All start with `cutscene:`.
   his head turns and not only his body.
 - `cutscene: N s in, the camera +0x... -> +0x...`: another owner took over mid-cutscene.
 - `cutscene: ended after N s (why; camera): in Jin's eyes N s (N%), N switches, N cuts, N
-  comfort exits, most shake, most turn; first image: <reason>; last on the screen for:
-  <reason>`: at the end. "why" is the gameplay camera, the menu camera, or no scripted
-  camera for a second.
-- `cutscene: settings (...)` and `cutscene: POV cutscenes ON|off`: at start and on every
-  change of the files.
+  comfort exits, N far shots, most shake, most turn; first image: <reason>; last on the
+  screen for: <reason>`: at the end. "why" is the gameplay camera, the menu camera, or no
+  scripted camera for a second.
+- `cutscene: arms (share S): the player's share up to L left, R right; the scene's wrists up
+  to N and N cm/s; posed N and N of N images`: once a second while in his eyes.
+- `cutscene: settings (...)` (with the far shot's distance, return and wait),
+  `cutscene: arms (...)` and `cutscene: POV cutscenes ON|off`: at start and on every change
+  of the files.
+- `vignette: wanted for the fade into Jin's eyes in cutscenes`, then `vignette: ready`: the
+  first time a cutscene goes into his eyes.
 - `patterns: movie_player mid hook installed` at start, `patterns: movie player running (a
   pre-rendered movie; N calls so far)` when a movie starts.
 
@@ -257,11 +346,71 @@ and when; were the subtitles readable; black bars (yes or no).
 To read the log: `Select-String -Path tsushimavr.log -Pattern 'cutscene:|movie|active
 camera|fov: radians'`.
 
+## Headset test: the intro
+
+For the far shots and the arms (built 2026-12-04 after bout 131). The same intro scenes as
+bout 131: the boat and beach opening, the cutscene of `+0xA33664` that ran 133 s from
+10:16:02 (video 7:48 to 10:03).
+
+Before: deploy the build with `cutscene_pov.txt` and `cutscene_arms.txt` absent (the
+defaults: 12 m, share 0.5), `sync_marks.txt` on. Start the recording, then the game from
+`TsushimaVR.exe`. Load the save before the intro's opening cutscene (or New Game in a spare
+slot).
+
+1. **The opening shots.** Watch the first 20 s.
+   - Expect in the log: `cutscene: settings (the defaults): shots up to 12 m from Jin (the
+     game's camera past it, his eyes again within 9 m for 0.4 s)` and `cutscene: arms (the
+     defaults): the player's share 0.50`; `cutscene: started ... -> in Jin's eyes` (bout
+     131's first shot was 11.6 m off, behind him: still his eyes); `vignette: wanted for the
+     fade ...` then `vignette: ready`.
+   - In the headset: his eyes; from the second switch into his eyes on, a short fade from
+     black instead of a pop.
+2. **The far shots.** Through the scene. In bout 131 the shots went far at about 17, 27, 37,
+   62, 78, 89, 96 and 111 s in.
+   - Expect: `Jin's eyes -> the screen (the shot is far from Jin (the game's camera shows
+     it))` at each, the floating screen at once, and back in his eyes (with the fade) only
+     once the shot is near him again. No flicker between the two at a shot's edge.
+   - **The frame rate** at bout 131's 96 s (video 9:24: the shot cut 15.6 m away and the
+     headset fell to 31 fps): now the screen. Expect `xr: loop frame` near 14 ms (71 fps)
+     there instead of 32 ms, and no long stutter; say whether you felt a drop, and when.
+   - At the end: `cutscene: ended ... N far shots` (about 7 in bout 131's scene), in his
+     eyes about 55% (was 69%).
+3. **Your arms, calm.** In a shot in his eyes where Jin stands or sits still (or rides at a
+   walk), raise a hand in front of you and wave it, then lower it.
+   - Expect: his arm goes about half way toward your hand, smoothly (no snap), and back to
+     the scene's when you lower it. `cutscene: arms` lines with the share up to 0.50 on that
+     side.
+4. **Your arms, busy.** In a shot where Jin moves his arms himself (a gesture, takes
+   something, a fight), hold your hands out of the way, then wave one.
+   - Expect: the scene's arm, untouched (share 0.00 in the `cutscene: arms` line while the
+     scene's wrist moves over 90 cm/s); his action is not broken. Say if a hand left
+     something it was holding (the reins, an object).
+5. **The arm switch.** In a calm shot in his eyes: make `cutscene_arms.txt` with `1` (all of
+   it), then with `0` (off), then delete it.
+   - Expect: `cutscene: arms (cutscene_arms.txt): the player's share 1.00` (his arm on your
+     hand), then `0.00` (the scene's arms only), then `(the defaults)` again; at once each time.
+6. **Optional A/B.** `cutscene_pov.txt` with `distance 2500` (the old limit), the same scene
+   again: the far shots under 25 m stay in his eyes; compare `xr: loop frame` at the 96 s
+   shot.
+
+The form: comfort (1 to 5); a frame-rate drop felt (yes or no, when); did the far shots go to
+the screen at the right moments, too often, or too late; did a switch pop or flicker, and did
+the fade help; could you wave a hand; did his arm look natural at that share (more, less, or
+right); did your arms ever break what the scene did (a grab, a gesture), and when; was his
+head or helmet seen.
+
+To read the log: `Select-String -Path tsushimavr.log -Pattern 'cutscene:|vignette:|present
+fps|xr: loop frame'`.
+
 ## Not done yet
 
 - Jin's own head turns: only his body's heading is followed. The head joint's axes are
   logged once a cutscene, to find its forward first.
-- A fade at a switch (needs the compositor).
+- A fade when the view leaves his eyes for the screen (the view must leave on that very
+  image, so it can only be a fade of the screen in, by the floating UI).
+- The shot's focus actor (which pawn the game's shot looks at): the far-shot rule uses the
+  shot's camera instead. A long lens on Jin from over 12 m goes to the screen too.
+- Arms: the fingers keep the scene's grip, and the props stay with the scene's hand.
 - Removing the letterbox in his eyes (GoTFix's `letterbox` place).
 - Remembering a cutscene's choice: today each image decides, with hysteresis.
 - Dialogue cameras: their owner is not known; they go to the screen unless the cutscene FOV

@@ -346,6 +346,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.
         {Tab::Picture, L"no_cutscene_pov.txt", Kind::Off, L"Cutscenes from Jin's eyes when he is in them (else on the screen)", 0, {}, {}, {}, Rule::None, false, false},
+        // On by default too (0.5): the player's share of Jin's arms while the scene leaves them calm.
+        {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
     };

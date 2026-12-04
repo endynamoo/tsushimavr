@@ -235,6 +235,7 @@ turn that off.
 | The HUD in front of you even with the floating UI off (advanced) | `hud.txt` turns it on | off | on or off; its numbers in the file, with or without the floating UI (`docs/STATUS.md`) |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
 | Cutscenes from Jin's eyes when he is in them (else on the screen) | `no_cutscene_pov.txt` turns it off | on | on or off; limits in `cutscene_pov.txt` ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
+| Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off) | `cutscene_arms.txt` | 0.5 | 0 to 1; optional calm and busy wrist speeds after it ([CUTSCENE-POV.md](CUTSCENE-POV.md#arms)) |
 | Head anchor fallback: forward, left and up from the game's chase camera to Jin's head, used only while Jin cannot be read (`docs/AUTO-CALIBRATION.md`); calibration measures them, and saving keeps the numbers in the files | `camera_boom.txt`, `camera_eye.txt`, `camera_up.txt` | on: 300, 70, 60 | the numbers in the files |
 | Stereo half spacing and toe-in of the old alternate-frame stereo: inert today (the stereo takes the headset's own eye distance) | `stereo_ipd.txt`, `stereo_toe.txt` | on: 0.01, 0.05 | the numbers in the files |
 
