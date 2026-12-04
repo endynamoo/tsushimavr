@@ -300,6 +300,127 @@ int main() {
         Check("image: the edges are clear", count(0, 0, 512, 8) == 0 && count(0, 504, 512, 512) == 0);
     }
 
+    // Before the game (the launcher's step) and the mod's start.
+    {
+        Check("start: the prompt", InGameStart(false, false, -1.0f) == Start::Prompt);
+        Check("start: off", InGameStart(true, true, 5.0f) == Start::Off);
+        Check("start: the launcher did it", InGameStart(false, true, 30.0f) == Start::DoneBeforeGame);
+        Check("start: a stale marker is not believed", InGameStart(false, true, kMarkerFreshS + 1.0f) == Start::Prompt);
+        Check("start: an unreadable age is not believed", InGameStart(false, true, -1.0f) == Start::Prompt);
+        Check("before: in VR", BeforeGame(false, false, false));
+        Check("before: not flat", !BeforeGame(true, false, false));
+        Check("before: not in safe mode", !BeforeGame(false, true, false));
+        Check("before: not with the prompt off", !BeforeGame(false, false, true));
+
+        // The step: answered by Done, a skip or the timeout; gives up without the panel.
+        {
+            Prompt p;
+            BeforeGameStep step;
+            p.Request();
+            StepEnd end = StepEnd::Running;
+            Event e = Event::None;
+            float time = 0.0f;
+            bool finished = false;
+            while (end == StepEnd::Running && time < 200.0f) {
+                Input in = Play();
+                if (p.phase() == Phase::Shown && time > 5.0f && !finished) {
+                    in.finished = true;
+                    finished = true;
+                }
+                e = p.Update(in);
+                end = step.Update(in.dt, p.phase(), e);
+                time += in.dt;
+            }
+            Check("step: done answers", end == StepEnd::Answered && e == Event::Gone);
+            Near("step: after Done's 2 s", time, 5.0f + kDoneS, 0.2f);
+        }
+        {
+            Prompt p;
+            BeforeGameStep step;
+            p.Request();
+            StepEnd end = StepEnd::Running;
+            for (int i = 0; i < 10000 && end == StepEnd::Running; ++i) {
+                end = step.Update(kDt, p.phase(), p.Update(Play()));
+            }
+            Check("step: the timeout answers (a skip)", end == StepEnd::Answered);
+            Near("step: after 2 + 20 s", step.Time(), kSettleS + kTimeoutS, 0.2f);
+        }
+        {
+            Prompt p;
+            BeforeGameStep step;
+            p.Request();
+            Input b = Play();
+            StepEnd end = StepEnd::Running;
+            for (int i = 0; i < 10000 && end == StepEnd::Running; ++i) {
+                b.skip = p.phase() == Phase::Shown;
+                end = step.Update(kDt, p.phase(), p.Update(b));
+            }
+            Check("step: B answers", end == StepEnd::Answered && step.Time() < kSettleS + 0.2f);
+        }
+        {
+            Prompt p;
+            BeforeGameStep step;
+            p.Request();
+            Input away = Play();
+            away.inPlay = false;  // the headset never in focus
+            StepEnd end = StepEnd::Running;
+            for (int i = 0; i < 10000 && end == StepEnd::Running; ++i) {
+                end = step.Update(kDt, p.phase(), p.Update(away));
+            }
+            Check("step: no focus gives up", end == StepEnd::GaveUp);
+            Near("step: after 40 s", step.Time(), kShowWithinS, 0.2f);
+        }
+        {
+            // Shown, then the headset leaves focus with the T half done: the longest cap.
+            Prompt p;
+            BeforeGameStep step;
+            p.Request();
+            StepEnd end = StepEnd::Running;
+            for (int i = 0; i < 10000 && end == StepEnd::Running; ++i) {
+                Input in = Play();
+                in.inPlay = p.phase() != Phase::Shown;
+                end = step.Update(kDt, p.phase(), p.Update(in));
+            }
+            Check("step: at most 120 s", end == StepEnd::GaveUp);
+            Near("step: the cap", step.Time(), kLongestS, 0.2f);
+        }
+
+        // The quad faces the player.
+        const float head[3] = {0.0f, 1.6f, 0.0f};
+        float q[4];
+        Yaw(0.0f, q);
+        Near("quad: ahead is -Z, no turn", QuadYaw(Place(head, q)), 0.0f);
+        Yaw(1.5707963f, q);
+        Near("quad: turned left", QuadYaw(Place(head, q)), 1.5707963f);
+        Yaw(-2.5f, q);
+        Near("quad: turned back right", QuadYaw(Place(head, q)), -2.5f);
+
+        // The CPU's pixels: as the shader.
+        std::vector<uint8_t> mask(static_cast<size_t>(promptimage::kWidth) * promptimage::kHeight);
+        promptimage::Decode(mask.data());
+        std::vector<unsigned char> px(512 * 256 * 4);
+        ShadePanel(mask.data(), false, 0.5f, 1.0f, false, px.data());
+        const auto at = [&](int x, int y) { return px.data() + (static_cast<size_t>(y) * 512 + x) * 4; };
+        Check("pixels: the corner is clear", at(0, 0)[3] < 10);
+        Check("pixels: the panel is dark and nearly solid", at(256, 10)[3] > 200 && at(256, 10)[0] < 30);
+        Check("pixels: the bar is filled at a quarter", at(128, 220)[1] > 150 && at(128, 220)[0] < 100);
+        Check("pixels: and grey past half", at(400, 220)[1] < 80 && at(400, 220)[1] > 30);
+        int white = 0;
+        for (int y = 30; y < 70; ++y) {
+            for (int x = 166; x < 460; ++x) white += at(x, y)[0] > 230 ? 1 : 0;
+        }
+        Check("pixels: the title is white", white > 1000);
+        ShadePanel(mask.data(), true, 0.0f, 1.0f, true, px.data());
+        int doneWhite = 0;
+        for (int y = 60; y < 140; ++y) {
+            for (int x = 200; x < 360; ++x) doneWhite += at(x, y)[2] > 230 ? 1 : 0;
+        }
+        Check("pixels: Done in the other half", doneWhite > 1000);
+        ShadePanel(mask.data(), false, 0.0f, 0.5f, false, px.data());
+        Check("pixels: premultiplied", at(256, 10)[3] > 100 && at(256, 10)[3] < 120 &&
+                                           at(256, 10)[0] <= at(256, 10)[3]);
+    }
+
     std::printf("calibration prompt: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

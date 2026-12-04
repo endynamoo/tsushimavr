@@ -8,6 +8,11 @@ every start of the session." **Neither has been tried in the headset yet.** The 
 on by default (`no_calibration_prompt.txt` turns it off). The T-pose gesture at any time
 (`auto_calibrate.txt`) stays off. A VR settings menu with "recalibrate" comes later.
 
+After bout 131 (the in-game prompt worked), the owner: "we need it to show up BEFORE the
+splash and hold until it's completed or skipped, then the splash runs and the game runs."
+So the **launcher now does it before the game starts** (below), and the in-game prompt is
+only the fallback, for a start where the launcher's step did not run or got no answer.
+
 Players differ in height, arm length and eye distance, and headsets differ. The alpha
 ships the owner's own hand-set view values. Auto calibration is a short guided step that
 measures the player and writes the values that make Jin's body match them, as the
@@ -22,9 +27,57 @@ an eye are in `src/game/CalibrationPrompt.h` (pure, tested by
 made by `tools/calibration_prompt_image.py`. The reach scale is applied in `src/xr/HeadTracking.cpp`. The live
 measurements of Jin come from `src/game/CameraProbe.cpp` (`CalibrationJin`).
 
-## At every start: the prompt
+## Before the game: the launcher's step
 
-1. **It waits for play.** At every start of the game, the prompt waits until the headset
+`src/launcher/PreGameCalibration.cpp`, called from `Play()` in `Launcher.cpp` just before
+Steam is asked to start the game (one line, `tsv::pregame::BeforeGame`).
+
+1. **When.** Play is pressed, the VR preset is chosen, safe mode was not taken, and
+   `no_calibration_prompt.txt` is not there (`prompt::BeforeGame`). Otherwise Steam is
+   asked at once, as before.
+2. **Its own OpenXR session.** The launcher opens the runtime that it picked
+   (`XR_RUNTIME_JSON` for its own process only, put back afterwards) with
+   `XR_KHR_D3D11_enable`, a D3D11 device on the headset's adapter, the LOCAL, VIEW and
+   STAGE spaces, and its own actions: both grip poses, both grips, B (right hand) and
+   both buzzers, for the Oculus Touch and Index profiles. There is no game image: the
+   headset shows the runtime's black (or its home) with the panel.
+3. **The panel.** The same panel as in the game (the same states, `prompt::Prompt`, and the
+   same image), as one quad layer 1.6 m ahead and fixed in the room. Its pixels are made on
+   the CPU (`prompt::ShadePanel`, the shader's twin) and copied into a 512 × 256
+   swapchain image. It shows 2 s after the session gets focus (the headset is on and the
+   runtime gives the launcher input).
+4. **The T.** The same hold (`autocal::Session`, 2 s), the same buzzes, the same
+   measurement and the same files (`autocal::Derive`, then `autocal::WriteCalibration` in
+   `CalibrationWrite.h`, which the mod uses too), with the same backups. Jin cannot be read
+   before the game, so only `reach.txt` and `calibration.ini` are written; the head
+   anchor's three camera files are left as they are. Jin's shape is the estimate
+   (`DefaultJin`, with `hand_offset.txt`'s length).
+5. **Done or skipped.** "Done" for 2 s, or B, or 20 s with no T. Then the launcher asks
+   the runtime to stop its session, ends it, tears everything down, waits 0.5 s, and asks
+   Steam to start the game. It leaves `calibrated_this_start.txt` in the game folder,
+   so the mod does not ask again in the game.
+6. **Never in the way.** No runtime, no headset, no D3D11 extension, the session not ready
+   in 15 s, the panel not shown within 40 s (no focus), 120 s in all, any OpenXR error, or
+   a crash on its thread: the step ends there and the game starts at once, with no marker,
+   so the mod asks in the game instead.
+
+While it runs, the launcher's window is greyed and its title says "in the headset, stand
+in a T (B skips)". The step's log is `tsushimavr_pregame.log` in the game folder (the
+uninstall script's `tsushimavr*.log` takes it).
+
+The mod, at its start (`prompt::InGameStart`): with `no_calibration_prompt.txt`, no
+prompt. With the marker, written in the last 10 minutes, no prompt (the log says "the
+launcher took the T-pose before the game"). Otherwise the prompt below. It deletes the
+marker either way, so it counts for one start only. The launcher deletes an old one too,
+whenever Play is pressed.
+
+## In the game: the fallback prompt
+
+When the launcher's step did not run or got no answer (the game was started from Steam,
+there was no headset when Play was pressed, safe mode, an XR error), or when
+**Help → Calibrate my body** asks again:
+
+1. **It waits for play.** The prompt waits until the headset
    has shown the game from Jin's eyes for 2 s without a break (`xr::GameInPlay`). That
    means a first-person image, not a menu, a map, a load or a cutscene on the screen. The
    panel's pipeline must also have been tried (made, or left out); it is made first of the
@@ -231,6 +284,28 @@ height (stereo half-IPD × player eye ÷ Jin's eye) is a later option
 ## Headset test
 
 Build and deploy as usual (the alpha's settings: the prompt is on), start a recording, then:
+
+**Before the game (the launcher's step):**
+
+A. **Play with the headset on.** Start TsushimaVR.exe and press Play. The window greys and
+   its title says to stand in a T. In the headset: black (or the runtime's home), then
+   about 2 s later one buzz and the panel, fixed in the room. Do the T: the bar, a tick at
+   1 s, the long buzz, "Done" for 2 s. Then the headset lets go, and the game's splash
+   starts. Check `tsushimavr_pregame.log` (session states, `calibrate:` lines, "answered")
+   and `reach.txt` / `calibration.ini`. In the game's log: "the launcher took the T-pose
+   before the game", and **no panel in the game**.
+B. **Skip with B.** Play again, press B at the panel: the game starts at once, no files
+   change, no panel in the game.
+C. **Skip by waiting.** Play again, wait 20 s: the same.
+D. **Headset off or no runtime.** With the headset off or asleep (no focus): after about
+   40 s the game starts anyway (log: "gave up"), and the in-game prompt shows in play.
+   With the runtime closed: the game starts at once.
+E. **From Steam.** Start the game from Steam, not the launcher: the in-game prompt shows,
+   as below.
+F. **Prompt off.** With Body → "Calibrate at every start" unticked: Play starts the game at
+   once, and there is no panel in the game either.
+
+**In the game (the fallback), and the rest.** For steps 2 to 7, start the game from Steam (not the launcher's Play), so that the in-game prompt is the one that runs:
 
 1. **Baseline.** With `no_calibration_prompt.txt` in the game folder and no `reach.txt`,
    start the game and play: no panel. Stand in a T, then touch your chest, hip and the

@@ -216,7 +216,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_thatch_hide.txt", L"pair_react.txt", L"parry_swing.txt", L"parry_timing.txt",
         L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
-        L"bow_bend.txt", L"calibrate_now.txt",
+        L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt",
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
         L"eye_tag.txt",
         L"launcher_dev.txt",

@@ -350,6 +350,24 @@ int main() {
                   std::string::npos);
     }
 
+    // One calibration, whole (Derive): what the mod and the launcher both write.
+    {
+        const Sample mean = TPose(0.80f, 0.20f, 0.08f);
+        const Chase chase{287.0f, 66.0f, 58.0f};
+        const Outcome game = Derive(mean, DefaultJin(), true, chase);
+        Check("derive: the measure", std::fabs(game.body.spanCm - 160.0f) < 0.05f);
+        Check("derive: the scale", game.reach == ReachScale(game.body, DefaultJin()));
+        Check("derive: in the game, four files", game.plan.size() == 4 && game.chaseKnown);
+        const Outcome launcher = Derive(mean, DefaultJin(), false, Chase());
+        Check("derive: before the game, reach only", launcher.plan.size() == 1 && !launcher.chaseKnown &&
+                                                          std::wstring(launcher.plan[0].file) == L"reach.txt");
+        Check("derive: the same scale either way", launcher.reach == game.reach &&
+                                                         launcher.plan[0].text == game.plan[0].text);
+        Chase wild;
+        wild.forward = 5000.0f;
+        Check("derive: a wild chase is not kept", !Derive(mean, DefaultJin(), true, wild).chaseKnown);
+    }
+
     std::printf("auto calibrate: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

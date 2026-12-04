@@ -598,4 +598,27 @@ inline std::string LastWritten(const std::string& record, const wchar_t* file) {
     return {};
 }
 
+// --- One calibration, whole --------------------------------------------------------------
+
+// What one held T-pose gives: the measurements, the reach scale, the chase camera (if Jin was
+// read) and the files to write. The mod (in the game) and the launcher (before it) both make
+// it from the hold's average sample with this, and write it with CalibrationWrite.h.
+struct Outcome {
+    Body body;
+    float reach = 1.0f;
+    bool chaseKnown = false;
+    Chase chase;
+    std::vector<Write> plan;
+};
+
+inline Outcome Derive(const Sample& mean, const JinBody& jin, bool chaseKnown, const Chase& chase) {
+    Outcome o;
+    o.body = Measure(mean);
+    o.reach = ReachScale(o.body, jin);
+    o.chaseKnown = chaseKnown && ChasePlausible(chase);
+    o.chase = chase;
+    o.plan = Plan(o.reach, o.chaseKnown, chase);
+    return o;
+}
+
 }  // namespace tsv::autocal

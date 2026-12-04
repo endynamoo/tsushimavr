@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 
 #include "game/CameraMath.h"
 
@@ -222,6 +223,124 @@ inline void Corners(const Panel& panel, const Eye& eye, float out[4][4]) {
         out[c][1] = (2.0f * local[1] - (eye.tanUp + eye.tanDown) * w) / height;
         out[c][2] = 0.5f * w;
         out[c][3] = w;
+    }
+}
+
+// --- Before the game: the launcher's step -----------------------------------------------------
+
+// The owner (bout 131): the prompt should come BEFORE the game's splash and hold until it is
+// done or skipped. So when Play is pressed, the launcher opens an OpenXR session of its own,
+// shows the same panel as a quad layer, takes the T-pose with the same math and writes the
+// same files (launcher/PreGameCalibration.cpp); then it ends its session and starts the game.
+// It leaves this marker when it got an answer (done or skipped), so the mod does not ask again
+// in the game. A stale one (the game did not start after it) is not believed.
+inline constexpr const wchar_t* kMarkerFile = L"calibrated_this_start.txt";
+inline constexpr float kMarkerFreshS = 600.0f;
+
+enum class Start {
+    Prompt,          // the prompt in the game
+    DoneBeforeGame,  // the launcher did it: no prompt
+    Off,             // no_calibration_prompt.txt
+};
+
+// What the mod does at its start. `markerAgeS` is the marker's age (seconds), if it is there.
+inline Start InGameStart(bool promptOff, bool marker, float markerAgeS) {
+    if (promptOff) {
+        return Start::Off;
+    }
+    if (marker && markerAgeS >= 0.0f && markerAgeS <= kMarkerFreshS) {
+        return Start::DoneBeforeGame;
+    }
+    return Start::Prompt;
+}
+
+// Whether the launcher takes the T-pose before starting the game: in VR, not in safe mode
+// (the least that can go wrong), and with the prompt on.
+inline bool BeforeGame(bool flat, bool safeMode, bool promptOff) {
+    return !flat && !safeMode && !promptOff;
+}
+
+// How the launcher's step ends.
+enum class StepEnd {
+    Running,
+    Answered,  // done or skipped: start the game, with the marker
+    GaveUp,    // no answer (no headset focus, too long): start the game, no marker
+};
+
+inline constexpr float kShowWithinS = 40.0f;  // the panel shown by then, or give up
+inline constexpr float kLongestS = 120.0f;    // the whole step at most
+
+// The launcher's step over time. `event` is the prompt's of this update.
+class BeforeGameStep {
+public:
+    StepEnd Update(float dt, Phase phase, Event event) {
+        if (dt > 0.0f && dt < 1.0f) {
+            time_ += dt;
+        }
+        shown_ = shown_ || event == Event::Show;
+        if (event == Event::Skipped || event == Event::TimedOut || event == Event::Gone) {
+            return StepEnd::Answered;
+        }
+        if (phase == Phase::Off && shown_) {
+            return StepEnd::Answered;
+        }
+        if ((!shown_ && time_ >= kShowWithinS) || time_ >= kLongestS) {
+            return StepEnd::GaveUp;
+        }
+        return StepEnd::Running;
+    }
+    float Time() const { return time_; }
+
+private:
+    float time_ = 0.0f;
+    bool shown_ = false;
+};
+
+// The quad layer's turn about +Y: a quad faces its +Z, so it faces the player who stood
+// where Place() was asked from.
+inline float QuadYaw(const Panel& panel) {
+    return std::atan2(-panel.right[2], panel.right[0]);
+}
+
+// The panel's pixels on the CPU, as shaders/calibration_panel.hlsl draws them in the game:
+// `mask` is CalibrationPromptImage.h's 512 x 512 coverage, `out` 512 x 256 RGBA (or BGRA),
+// premultiplied by alpha, sRGB-encoded bytes (the colours are display colours).
+inline void ShadePanel(const unsigned char* mask, bool done, float progress, float alpha,
+                       bool bgra, unsigned char* out) {
+    const int half = done ? 256 : 0;
+    const float fill = 0.06f + 0.88f * std::fmin(1.0f, std::fmax(0.0f, progress));
+    alpha = std::fmin(1.0f, std::fmax(0.0f, alpha));
+    for (int y = 0; y < 256; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / 256.0f;
+        for (int x = 0; x < 512; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / 512.0f;
+            const float text = static_cast<float>(mask[(y + half) * 512 + x]) / 255.0f;
+            const float edge = std::fmin(std::fmin(u, 1.0f - u), std::fmin(v, 1.0f - v) * 2.0f);
+            const float t = std::fmin(1.0f, std::fmax(0.0f, edge / 0.012f));
+            const float panel = t * t * (3.0f - 2.0f * t);
+            const bool inBar = u >= 0.06f && u <= 0.94f && v >= 214.0f / 256.0f &&
+                               v <= 228.0f / 256.0f;
+            const bool filled = inBar && u <= fill;
+            float c[3] = {0.06f, 0.07f, 0.09f};
+            if (inBar) {
+                c[0] = 0.22f, c[1] = 0.24f, c[2] = 0.27f;
+            }
+            if (filled) {
+                c[0] = 0.30f, c[1] = 0.82f, c[2] = 0.42f;
+            }
+            for (float& k : c) {
+                k = k + (1.0f - k) * text;
+            }
+            const float a = (0.86f + 0.14f * std::fmax(text, inBar ? 1.0f : 0.0f)) * panel * alpha;
+            unsigned char* p = out + (static_cast<size_t>(y) * 512 + x) * 4;
+            const auto byte = [](float value) {
+                return static_cast<unsigned char>(std::fmin(255.0f, std::fmax(0.0f, value * 255.0f + 0.5f)));
+            };
+            p[bgra ? 2 : 0] = byte(c[0] * a);
+            p[1] = byte(c[1] * a);
+            p[bgra ? 0 : 2] = byte(c[2] * a);
+            p[3] = byte(a);
+        }
     }
 }
 
