@@ -139,3 +139,12 @@ Plan for the page: an owned popup over the launcher's client area (no sibling cl
 8. Crouching only lowers Jin's body (no game crouch/stealth): is that the wanted message?
 9. Sheathe 'replaces D-pad right' only in effect: the mod never asks the game to put the sword away.
 10. Physical dodge (COMBAT-DESIGN 2.5) is not built: dodge is still B.
+
+## Owner decisions (2026-12-04, after reading the open points)
+
+- **Motion only is fine.** In VR some game buttons are replaced by a motion and have no button at all.
+- **Map:** right hand up to the right ear, plus a touch on the right thumb rest (sends the pad's View/Back). New, to build.
+- **Wind call (guiding wind):** both hands idle and both thumb rests touched (believed to be D-pad up on the pad; check). New, to build.
+- **Guard:** only the physical guard (the blade meeting the attack) guards. Empty grips must not press LB/RB or any guard; no buttons guard.
+- **Gourd:** at the right thigh. **Quiver:** at the lower back (motion-wise, for now). Fix the table and the code's anchors to match.
+- **Intro fight (INTRO-HORDE):** no extra allies; allies should die; Jin's side outnumbered, barely making it out of the opening fights (the boss fight is still lost, as in the game).
