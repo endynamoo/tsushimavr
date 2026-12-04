@@ -31,3 +31,15 @@ bool Ring(float* fill, float* alpha, bool* skipping);
 void ReadSettings(const std::wstring& dir);
 
 }  // namespace tsv::cutsceneskip
+
+// The game's clock slots, shared (CutsceneSkipGame.cpp): the skip's fast-forward has one, the
+// standoff's slow motion (Standoff.cpp, StandoffKick.h) another. Each is picked once from the
+// slots the game never writes (5, 3, 1: exactly 1, with no callback), never the other's, and
+// set through the game's byte-checked SetTimeScaleSlot on the game's thread (NoteImage).
+namespace tsv::clockslot {
+
+// The scale the standoff wants in its slot now (1: none). Any thread, each image; the game's
+// thread puts it there. If the game's thread is quiet for a second, a 1 is put back from here.
+void WantStandoff(float scale);
+
+}  // namespace tsv::clockslot

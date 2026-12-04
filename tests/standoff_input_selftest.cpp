@@ -793,9 +793,283 @@ void TestChain() {
     }
 }
 
+// --- The kick (StandoffKick.h) -------------------------------------------------------------
+
+void TestKickConfig() {
+    Config c = ParseConfig(true, "");
+    Check("kick config: defaults", c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 3000);
+    c = ParseConfig(true, "kick window 450\nslow 0.3\ncut wait 2.5\nany");
+    Check("kick config: kick window, slow, cut wait",
+          c.kickWindowMs == 450 && c.slow == 0.3f && c.cutWaitMs == 2500 && c.anyStart);
+    c = ParseConfig(true, "kick window 50 slow 2 cut wait 30");
+    Check("kick config: out of range: the defaults",
+          c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 3000);
+    c = ParseConfig(true, "slow fast cut wait x kick window");
+    Check("kick config: not numbers: the defaults",
+          c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 3000);
+    c = ParseConfig(true, "slowonly slow 0.1");
+    Check("kick config: slowonly is not slow", c.slowOnly && c.slow == 0.1f);
+}
+
+// A standoff's wait at 90 images a second, for the kick.
+struct KickBout {
+    Kick kick;
+    KickInput in;
+    KickOutput out;
+    int kicks = 0, slows = 0, cuts = 0, restores = 0, letGo = 0;
+    Restore lastRestore = Restore::None;
+    KickGrade lastGrade = KickGrade::None;
+
+    KickBout() {
+        in.now = 50000;
+        in.running = in.waiting = in.scabbard = true;
+    }
+    void Once() {
+        in.now += 11;
+        out = kick.Update(in);
+        kicks += out.kicked;
+        slows += out.slowOn;
+        cuts += out.cut;
+        letGo += out.letGoY;
+        if (out.restored != Restore::None) {
+            ++restores;
+            lastRestore = out.restored;
+        }
+        if (out.kicked) {
+            lastGrade = out.grade;
+        }
+        in.attack = in.released = in.strikeOver = false;  // one image each
+    }
+    void Run(int ms) {
+        for (int t = 0; t < ms; t += 11) {
+            Once();
+        }
+    }
+    void Attack() {
+        in.attack = true;
+        in.attackers = 1;
+        Once();
+    }
+    void Click() {
+        in.click = true;
+        Once();
+        in.click = false;
+        Once();
+    }
+};
+
+void TestKickGrades() {
+    {
+        KickBout b;
+        b.Run(1000);
+        Check("kick: nothing without a kick, Y not let go, time not slowed",
+              b.kicks == 0 && b.letGo == 0 && b.out.scale == 1.0f);
+        b.Click();
+        Check("kick: before any attack is early, Y up at once",
+              b.kicks == 1 && b.lastGrade == KickGrade::Early && b.letGo == 1 && b.slows == 0);
+        Check("kick: early, time not slowed", b.out.scale == 1.0f && !b.kick.perfect());
+        b.Attack();
+        b.Click();
+        Check("kick: once a standoff", b.kicks == 1);
+    }
+    {
+        KickBout b;
+        b.Run(500);
+        b.Attack();
+        b.Run(300);
+        b.Click();
+        Check("kick: 300 ms after the attack is perfect", b.lastGrade == KickGrade::Perfect &&
+                                                           b.slows == 1 && b.letGo == 0);
+        Check("kick: perfect slows time to the slow scale, Y stays held",
+              b.out.scale == 0.2f && b.kick.slowed() && b.kick.perfect());
+    }
+    {
+        KickBout b;
+        b.Attack();
+        b.Run(800);
+        b.Click();
+        Check("kick: 800 ms after the attack is late, Y up", b.lastGrade == KickGrade::Late &&
+                                                              b.letGo == 1 && b.slows == 0);
+    }
+    {
+        KickBout b;
+        b.in.windowMs = 1000;
+        b.Attack();
+        b.Run(800);
+        b.Click();
+        Check("kick: the window is tunable (1000 ms)", b.lastGrade == KickGrade::Perfect);
+    }
+    {
+        KickBout b;
+        b.Attack();
+        b.in.attackers = 0;  // he pulled back: a feint
+        b.Run(100);
+        b.Click();
+        Check("kick: an attack seen but nobody in the ring is a feint, Y up",
+              b.lastGrade == KickGrade::Feint && b.letGo == 1 && b.slows == 0);
+    }
+    {
+        KickBout b;
+        b.in.stickUp = 0.9f;  // pushed (walking) from before the standoff
+        b.Attack();
+        b.Run(100);
+        Check("kick: a stick already pushed when it starts is no kick", b.kicks == 0);
+        b.in.stickUp = 0.0f;
+        b.Once();
+        b.in.stickUp = 0.8f;
+        b.Once();
+        Check("kick: a firm push up is a kick", b.kicks == 1 && b.out.byStick &&
+                                                    b.lastGrade == KickGrade::Perfect);
+    }
+    {
+        KickBout b;
+        b.Attack();
+        b.in.stickUp = 0.0f;
+        b.Once();
+        b.in.stickUp = 0.5f;
+        b.Run(100);
+        Check("kick: a soft push is no kick", b.kicks == 0);
+    }
+    {
+        KickBout b;
+        b.in.scabbard = false;
+        b.Attack();
+        b.Click();
+        Check("kick: not without the scabbard held", b.kicks == 0);
+        b.in.scabbard = true;
+        b.in.waiting = false;
+        b.Click();
+        Check("kick: not out of the wait", b.kicks == 0);
+        b.in.waiting = true;
+        b.in.running = false;
+        b.Click();
+        Check("kick: not out of a standoff", b.kicks == 0);
+        b.in.running = true;
+        Check("kick: armed in the wait with the scabbard", b.kick.armed(b.in));
+        b.in.click = true;  // L3 held down since before: no new press
+        b.Once();
+        b.Once();
+        b.in.click = false;
+        b.Once();
+        b.Click();
+        Check("kick: then it counts", b.kicks == 1 && !b.kick.armed(b.in));
+    }
+}
+
+void TestKickSlow() {
+    {
+        KickBout b;
+        b.Attack();
+        b.Click();
+        b.Run(1000);
+        b.in.released = true;  // the draw-cut
+        b.Once();
+        Check("slow: the draw-cut in the slow motion", b.cuts == 1 && b.out.scale == 0.2f);
+        b.Run(500);
+        b.in.strikeOver = true;
+        b.Once();
+        Check("slow: time back when the strike is over",
+              b.restores == 1 && b.lastRestore == Restore::StrikeOver && b.out.scale == 1.0f);
+        b.Run(500);
+        Check("slow: and stays back", b.restores == 1 && b.out.scale == 1.0f);
+        Check("slow: the chain may follow a perfect kick", b.kick.perfect());
+    }
+    {
+        KickBout b;
+        b.Attack();
+        b.Click();
+        b.in.released = true;
+        b.Once();
+        b.Run(int(kSlowAfterCutMs) + 50);
+        Check("slow: at most kSlowAfterCutMs after the cut",
+              b.restores == 1 && b.lastRestore == Restore::AfterCut && b.out.scale == 1.0f);
+    }
+    {
+        KickBout b;
+        b.Attack();
+        b.Click();
+        b.Run(2900);
+        Check("slow: still slowed before the cut wait", b.out.scale == 0.2f && b.restores == 0);
+        b.Run(200);
+        Check("slow: no draw-cut in the cut wait: time back, Y not let go by the kick",
+              b.restores == 1 && b.lastRestore == Restore::NoCut && b.out.scale == 1.0f &&
+                  b.letGo == 0);
+        b.in.released = true;
+        b.Once();
+        Check("slow: a late cut does not slow it again", b.cuts == 0 && b.out.scale == 1.0f);
+    }
+    {
+        KickBout b;
+        b.in.cutWaitMs = 1000;
+        b.in.slow = 0.35f;
+        b.Attack();
+        b.Click();
+        Check("slow: the slow scale is tunable", b.out.scale == 0.35f);
+        b.Run(1100);
+        Check("slow: the cut wait is tunable", b.lastRestore == Restore::NoCut);
+    }
+    {
+        KickBout b;
+        b.Attack();
+        b.Click();
+        b.Run(200);
+        b.in.running = false;
+        b.Once();
+        Check("slow: the standoff ending restores time",
+              b.restores == 1 && b.lastRestore == Restore::Ended && b.out.scale == 1.0f);
+        Check("slow: and a new standoff starts clean", !b.kick.perfect() && !b.kick.kicked());
+    }
+    {
+        // The cap: a cut wait as long as it goes, and the strike never over.
+        KickBout b;
+        b.in.cutWaitMs = kCutWaitMostMs;
+        b.Attack();
+        b.Click();
+        b.Run(int(kSlowCapMs) + 50);
+        Check("slow: never longer than the cap", b.restores == 1 && b.lastRestore == Restore::Cap &&
+                                                     b.out.scale == 1.0f);
+    }
+}
+
+// No automatic push: with the hold from the start, Y is held at once in the wait, whatever
+// the right hand does, and nothing lets it go but a draw-cut.
+void TestHoldFromStart() {
+    Bout b;
+    b.in.fromStart = true;
+    b.in.handle = false;
+    b.in.handSpeed = 900.0f;  // the right hand moving, not on the hilt
+    b.Once();
+    Check("from start: Y held at once, the right hand anywhere",
+          b.holds == 1 && b.out.holdY && b.hold.step() == Step::Hold);
+    b.Run(7000);
+    Check("from start: still held 7 s later, no release, no push", b.out.holdY && b.releases == 0);
+    b.in.waiting = false;
+    b.Once();
+    Check("from start: the wait ending lets Y go", b.left == 1 && !b.out.holdY);
+    Bout c;
+    c.in.fromStart = true;
+    c.Once();
+    c.Run(400);
+    Check("from start: LetGo strikes", c.hold.LetGo(c.in.now) >= 400 && c.hold.step() == Step::Strike);
+    c.Once();
+    Check("from start: Y not held after LetGo", !c.out.holdY && c.out.gameBody);
+    Check("from start: LetGo twice is nothing", c.hold.LetGo(c.in.now) == 0);
+    Bout d;
+    d.in.fromStart = true;
+    d.Run(400);
+    d.TakeHilt();
+    d.Run(100);
+    d.Pull(900.0f, 300);
+    Check("from start: the draw-cut still lets Y go", d.releases == 1 && !d.out.holdY);
+}
+
 }  // namespace
 
 int main() {
+    TestKickConfig();
+    TestKickGrades();
+    TestKickSlow();
+    TestHoldFromStart();
     TestAhead();
     TestStart();
     TestCue();

@@ -8,11 +8,13 @@
 #include <cstring>
 
 #include "common/Log.h"
+#include "game/CutsceneSkipGame.h"
 #include "game/GameMove.h"
 #include "game/RealHit.h"
 #include "game/SlowMotion.h"
 #include "game/StandoffChain.h"
 #include "game/StandoffInput.h"
+#include "game/StandoffKick.h"
 #include "game/StandoffWatch.h"
 #include "debug/DebugTools.h"
 #include "xr/HeadTracking.h"
@@ -43,6 +45,11 @@ std::atomic<bool> g_stickStart{false};
 std::atomic<bool> g_chainTap{true};
 std::atomic<int> g_chainMost{kChainMostDefault};
 std::atomic<bool> g_slowOnly{false};
+std::atomic<uint64_t> g_kickWindow{kKickWindowDefaultMs};
+std::atomic<float> g_slowScale{kSlowDefault};
+std::atomic<uint64_t> g_cutWait{kCutWaitDefaultMs};
+std::atomic<bool> g_kickPush{false};   // TakeKickPush, for the next image's draw by hand
+std::atomic<bool> g_kickArmed{false};  // KickTakesL3, for the pad's thread
 // The pose job's own (ThumbRest and Drive both run in DriveDraw, under its lock).
 Starter g_starter;
 RestBeat g_beat;
@@ -96,10 +103,14 @@ void SetVr(bool exists, const std::string& text) {
     const bool tapWas = g_chainTap.exchange(c.chainTap, std::memory_order_relaxed);
     const int mostWas = g_chainMost.exchange(c.chainMost, std::memory_order_relaxed);
     const bool slowWas = g_slowOnly.exchange(c.slowOnly, std::memory_order_relaxed);
+    const uint64_t windowWas = g_kickWindow.exchange(c.kickWindowMs, std::memory_order_relaxed);
+    const float scaleWas = g_slowScale.exchange(c.slow, std::memory_order_relaxed);
+    const uint64_t cutWaitWas = g_cutWait.exchange(c.cutWaitMs, std::memory_order_relaxed);
     if (was != c.on ||
         (c.on && (phasesWas != c.phases || firstWas != c.firstPerson || anyWas != c.anyStart ||
                   stickWas != c.stickStart || tapWas != c.chainTap || mostWas != c.chainMost ||
-                  slowWas != c.slowOnly))) {
+                  slowWas != c.slowOnly || windowWas != c.kickWindowMs || scaleWas != c.slow ||
+                  cutWaitWas != c.cutWaitMs))) {
         char list[32];
         PhaseList(c.phases, list, sizeof(list));
         Log("standoff: standoffs.txt: start with the thumb on the thumb rest, hold the hilt, "
@@ -111,6 +122,10 @@ void SetVr(bool exists, const std::string& text) {
             c.stickStart ? "the left stick's touch (stick)" : "the thumb rest (the stick's touch without one)",
             c.chainMost, c.chainTap ? "a swing taps Y" : "hold and release Y (hold)",
             c.slowOnly ? ", only in the game's slow motion (slowonly)" : "");
+        Log("standoff: standoffs.txt: the kick (L3 or the left stick pushed up, the scabbard "
+            "held): perfect within %llu ms of the enemy's attack (kick window), then time x%.2f "
+            "(slow) for the draw-cut, up to %.1f s (cut wait); the chain only after a perfect kill",
+            static_cast<unsigned long long>(c.kickWindowMs), c.slow, c.cutWaitMs / 1000.0);
     }
 }
 
@@ -119,6 +134,10 @@ bool VrOn() { return g_on.load(std::memory_order_relaxed); }
 bool FreezeDraw() { return g_freeze.load(std::memory_order_relaxed) && Fresh(); }
 
 bool StrikeHasBody() { return g_body.load(std::memory_order_relaxed) && Fresh(); }
+
+bool TakeKickPush() { return g_kickPush.exchange(false, std::memory_order_relaxed); }
+
+bool KickTakesL3() { return g_kickArmed.load(std::memory_order_relaxed) && Fresh(); }
 
 bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
 
@@ -201,6 +220,7 @@ bool ThumbRest(bool scabbard, bool stored, bool click) {
 void Drive(uintptr_t base, const Hands& hands) {
     static Watch watch;
     static Hold hold;
+    static Kick kick;
     static Chain chain;
     static SwingWatch swings;
     static bool struck = false;  // the first strike's Y went up in this standoff
@@ -215,6 +235,12 @@ void Drive(uintptr_t base, const Hands& hands) {
             input::ReleaseY(0);
             Log("standoff: standoffs.txt removed while Y was held: Y let go");
         }
+        if (kick.slowed()) {
+            Log("standoff: time restored (standoffs.txt removed)");
+        }
+        clockslot::WantStandoff(1.0f);
+        kick = Kick();
+        g_kickArmed.store(false, std::memory_order_relaxed);
         hold = Hold();
         chain = Chain();
         swings = SwingWatch();
@@ -294,9 +320,13 @@ void Drive(uintptr_t base, const Hands& hands) {
     Input in;
     in.now = now;
     in.running = w.running;
-    // With the chain by swings, the first strike is Hold's only: after it, no still hand
-    // holds Y again in this standoff (a held Y then would be a press the game never asked for).
-    in.waiting = w.waiting && !(chainTap && struck);
+    // With the chain by swings, the first strike is Hold's only: after it, Y is not held again
+    // in this standoff (a held Y then would be a press the game never asked for). With "hold",
+    // Y is held again only after a perfect kick's kill: the chain follows only that one.
+    in.waiting = w.waiting && !(struck && (chainTap || !kick.perfect()));
+    // The kick's design: Y is held from the start of the wait, whatever the right hand does,
+    // and the hilt stays seated (no push of the thumb) until the kick.
+    in.fromStart = true;
     in.stored = hands.known && hands.stored;
     in.handle = hands.known && hands.stored && hands.handle;
     in.held = hands.known && hands.held;
@@ -316,6 +346,92 @@ void Drive(uintptr_t base, const Hands& hands) {
         swings.Disarm();  // the draw-cut itself is not the chain's first swing
     }
 
+    // The cues: the attackers in Jin's ring, counted 10 times a second while it runs. The hard
+    // pulse is also the kick's clock: the enemy's attack began.
+    bool attackNow = false;
+    int attackers = 0;
+    {
+        static Cue cue;
+        static int counted = 0;
+        static uint64_t countedAt = 0;
+        if (!w.running) {
+            counted = 0;
+        } else if (now - countedAt >= kCueEveryMs) {
+            countedAt = now;
+            static debugtools::NearFoe listed[kMostFoes];
+            int everyone = 0;
+            const int n = debugtools::NearFoes(listed, kMostFoes, &everyone);
+            counted = 0;
+            for (int i = 0; i < n; ++i) {
+                counted += listed[i].attacking ? 1 : 0;
+            }
+        }
+        attackers = counted;
+        const CueOut c = cue.Update(w.running, w.phaseChanged, attackers);
+        if (c.strength > 0.0f) {
+            xr::CuePulse(c.strength, c.ms);
+            if (c.attack) {
+                attackNow = true;
+                Log("standoff: cue: an enemy attacks (%d in Jin's ring), phase %d for %llu ms, %s, "
+                    "clock %d",
+                    attackers, phase, static_cast<unsigned long long>(w.sincePhase),
+                    StepName(hold.step()), clock);
+            }
+        }
+    }
+
+    // The kick (StandoffKick.h): L3 or a firm push up, the scabbard held, in the wait.
+    KickInput ki;
+    ki.now = now;
+    ki.running = w.running;
+    ki.waiting = hold.step() == Step::Hold && !struck;
+    ki.scabbard = hands.scabbard && hands.known && hands.stored;
+    ki.click = hands.click;
+    ki.stickUp = hands.stickUp;
+    ki.attack = attackNow;
+    ki.attackers = attackers;
+    ki.released = released;
+    ki.strikeOver = out.event == Event::StrikeEnd;
+    ki.windowMs = g_kickWindow.load(std::memory_order_relaxed);
+    ki.slow = g_slowScale.load(std::memory_order_relaxed);
+    ki.cutWaitMs = g_cutWait.load(std::memory_order_relaxed);
+    g_kickArmed.store(kick.armed(ki), std::memory_order_relaxed);
+    const KickOutput ko = kick.Update(ki);
+    if (ko.kicked) {
+        g_kickPush.store(true, std::memory_order_relaxed);  // the hilt comes up
+        char since[48] = "no attack yet";
+        if (ko.sinceAttack) {
+            std::snprintf(since, sizeof(since), "%llu ms after the attack began",
+                          static_cast<unsigned long long>(ko.sinceAttack));
+        }
+        Log("standoff: KICK (%s) by %s, %s (window %llu ms, %d in Jin's ring), phase %d, "
+            "clock %d%s",
+            KickGradeName(ko.grade), ko.byStick ? "the left stick pushed up" : "L3", since,
+            static_cast<unsigned long long>(ki.windowMs), attackers, phase, clock,
+            ko.letGoY ? ": Y released at once, the game judges it" : "");
+    }
+    if (ko.letGoY) {
+        const uint64_t heldMs = hold.LetGo(now);
+        input::ReleaseY(static_cast<unsigned>(kReleaseUpMs));
+        struck = true;
+        swings.Disarm();
+        Log("standoff: Y up after %llu ms held: the %s kick's strike",
+            static_cast<unsigned long long>(heldMs), KickGradeName(ko.grade));
+    }
+    if (ko.slowOn) {
+        Log("standoff: slow time x%.2f (perfect kick), Y stays held: draw-cut within %.1f s",
+            ki.slow, ki.cutWaitMs / 1000.0);
+    }
+    if (ko.cut) {
+        Log("standoff: DRAW-CUT, Y released after %llu ms held, phase %d, clock %d",
+            static_cast<unsigned long long>(out.heldMs), phase, clock);
+    }
+    if (ko.restored != Restore::None) {
+        Log("standoff: time restored (%s), phase %d, clock %d", RestoreName(ko.restored), phase,
+            clock);
+    }
+    clockslot::WantStandoff(ko.scale);
+
     // The game's time scale (SlowMotion.h), read only: the mod has no slow motion of its own.
     float scale = NAN;
     const bool scaleKnown = ReadValue(base + slowmotion::kTimeScale, &scale) && std::isfinite(scale);
@@ -333,7 +449,8 @@ void Drive(uintptr_t base, const Hands& hands) {
     ChainInput ci;
     ci.now = now;
     ci.running = w.running;
-    ci.released = released && chainTap;
+    // The chain follows only a perfect kick's kill (the owner's design, StandoffKick.h).
+    ci.released = released && chainTap && kick.perfect();
     ci.swing = swing;
     ci.slow = slow;
     ci.most = g_chainMost.load(std::memory_order_relaxed);
@@ -359,39 +476,11 @@ void Drive(uintptr_t base, const Hands& hands) {
                 view ? "stays in Jin's eyes through the game's standoff cameras" : "is the game's again");
         }
     }
-    // The cues: the attackers in Jin's ring, counted 10 times a second while it runs.
-    {
-        static Cue cue;
-        static int attackers = 0;
-        static uint64_t counted = 0;
-        if (!w.running) {
-            attackers = 0;
-        } else if (now - counted >= kCueEveryMs) {
-            counted = now;
-            static debugtools::NearFoe listed[kMostFoes];
-            int everyone = 0;
-            const int n = debugtools::NearFoes(listed, kMostFoes, &everyone);
-            attackers = 0;
-            for (int i = 0; i < n; ++i) {
-                attackers += listed[i].attacking ? 1 : 0;
-            }
-        }
-        const CueOut c = cue.Update(w.running, w.phaseChanged, attackers);
-        if (c.strength > 0.0f) {
-            xr::CuePulse(c.strength, c.ms);
-            if (c.attack) {
-                Log("standoff: cue: an enemy attacks (%d in Jin's ring), phase %d for %llu ms, %s, "
-                    "clock %d",
-                    attackers, phase, static_cast<unsigned long long>(w.sincePhase),
-                    StepName(hold.step()), clock);
-            }
-        }
-    }
-
     switch (out.event) {
     case Event::Holding:
-        Log("standoff: Y HELD for the player (%s held still), phase %d for %llu ms, clock %d",
-            in.held ? "the drawn blade" : "the hilt", phase,
+        Log("standoff: Y HELD for the player from the start of the wait (the hilt stays seated "
+            "until the kick; the right hand %s), phase %d for %llu ms, clock %d",
+            in.held ? "holds the drawn blade" : in.handle ? "on the hilt" : "free", phase,
             static_cast<unsigned long long>(w.sincePhase), clock);
         break;
     case Event::Release:

@@ -4,7 +4,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <string>
+
+#include "game/StandoffKick.h"
 
 // Standoffs in VR (docs/STANDOFF-PLAN.md steps 2 and 5, docs/STANDOFF-STATUS.md): the pure
 // part, with no game code, tested in tests/standoff_input_selftest.cpp. Standoff.cpp ties it
@@ -86,6 +89,10 @@ inline constexpr uint64_t kLongestMs = 60000;
 //                and a swing lets it go, instead of a swing tapping Y.
 //   chain N      at most N chained kills by swings after the first (0 to 5, 0: none; 3).
 //   slowonly     a chained swing counts only while the game's time is slowed.
+//   kick window <ms>  how long after the enemy's attack begins a kick is perfect (100 to 3000;
+//                600). StandoffKick.h.
+//   slow <scale> the game's time after a perfect kick (0.05 to 1; 0.2).
+//   cut wait <s> how long (real seconds) the slowed time waits for the draw-cut (0.5 to 10; 3).
 inline constexpr int kChainMostDefault = 3;
 inline constexpr int kChainMostLimit = 5;
 struct Config {
@@ -97,7 +104,24 @@ struct Config {
     bool chainTap = true;
     int chainMost = kChainMostDefault;
     bool slowOnly = false;
+    uint64_t kickWindowMs = kKickWindowDefaultMs;
+    float slow = kSlowDefault;
+    uint64_t cutWaitMs = kCutWaitDefaultMs;
 };
+
+// A number word ("600", "0.2"), or false.
+inline bool NumberWord(const std::string& w, double* out) {
+    if (w.empty() || !((w[0] >= '0' && w[0] <= '9') || w[0] == '.')) {
+        return false;
+    }
+    char* end = nullptr;
+    const double v = std::strtod(w.c_str(), &end);
+    if (!end || *end != 0 || !std::isfinite(v)) {
+        return false;
+    }
+    *out = v;
+    return true;
+}
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
 
@@ -128,6 +152,26 @@ inline Config ParseConfig(bool exists, const std::string& text) {
             c.chainTap = false;
         } else if (words[i] == "slowonly") {
             c.slowOnly = true;
+        } else if (words[i] == "kick" && i + 2 < count && words[i + 1] == "window") {
+            double v = 0.0;
+            if (NumberWord(words[i + 2], &v) && v >= static_cast<double>(kKickWindowLeastMs) &&
+                v <= static_cast<double>(kKickWindowMostMs)) {
+                c.kickWindowMs = static_cast<uint64_t>(v);
+                i += 2;
+            }
+        } else if (words[i] == "slow" && i + 1 < count) {
+            double v = 0.0;
+            if (NumberWord(words[i + 1], &v) && v >= kSlowLeast && v <= kSlowMost) {
+                c.slow = static_cast<float>(v);
+                ++i;
+            }
+        } else if (words[i] == "cut" && i + 2 < count && words[i + 1] == "wait") {
+            double v = 0.0;
+            if (NumberWord(words[i + 2], &v) && v * 1000.0 >= static_cast<double>(kCutWaitLeastMs) &&
+                v * 1000.0 <= static_cast<double>(kCutWaitMostMs)) {
+                c.cutWaitMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+                i += 2;
+            }
         } else if (words[i] == "chain") {
             if (i + 1 < count && words[i + 1].size() == 1 && words[i + 1][0] >= '0' &&
                 words[i + 1][0] - '0' <= kChainMostLimit) {
@@ -265,6 +309,10 @@ struct Input {
     float pull = 0.0f;      // cm the right hand has pulled the hilt away (NativeDraw out.pull)
     float handSpeed = 0.0f; // the right hand, cm/s
     float tipSpeed = -1.0f; // the drawn blade's tip, cm/s, or < 0 not known
+    // Y is held from the start of the wait, whatever the hands do (the kick's design,
+    // StandoffKick.h): the game's standoff needs Y held, and the right hand need not be on
+    // the hilt. False: the old way, a still hand on the hilt (or a still blade) holds it.
+    bool fromStart = false;
 };
 
 struct Output {
@@ -289,6 +337,14 @@ public:
         switch (step_) {
         case Step::Off:
         case Step::Settle:
+            if (in.waiting && in.fromStart) {
+                step_ = Step::Hold;
+                heldAt_ = in.now;
+                early_ = false;
+                count_ = 0;
+                out.event = Event::Holding;
+                break;
+            }
             if (!in.waiting || !(sheathReady || bladeReady)) {
                 step_ = Step::Off;
                 break;
@@ -362,6 +418,16 @@ public:
     }
 
     Step step() const { return step_; }
+    // The kick let Y go (early, a feint or late: StandoffKick.h): the game strikes now, as for
+    // a release. Returns how long Y was held, or 0 if it was not.
+    uint64_t LetGo(uint64_t now) {
+        if (step_ != Step::Hold) {
+            return 0;
+        }
+        step_ = Step::Strike;
+        strikeAt_ = now;
+        return now - heldAt_ ? now - heldAt_ : 1;
+    }
     // ms since the strike began, for the log.
     uint64_t sinceStrike(uint64_t now) const { return step_ == Step::Strike ? now - strikeAt_ : 0; }
 
