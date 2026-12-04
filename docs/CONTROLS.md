@@ -39,6 +39,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Draw sword | Grip the hilt, pull | LB | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Hold scabbard | Left grip on the scabbard | None | Left, Grip | `no_sword_draw.txt` | On | Tested |
 | Thumb push | Left stick click on scabbard | None | Left, StickClick | `no_sword_draw.txt` | On | Tested |
+| Mushin | Hold scabbard, push hilt up | None | Left, Stick | `mushin.txt` | On | New |
 | Sheathe | Slide the blade in, let go | D-pad right | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Light attack | Swing | X | Right, Grip | `real_hits.txt` | On | Tested |
 | Stab | Thrust the point | X | Right, Grip | `real_hits.txt` | On | Tested |

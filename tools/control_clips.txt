@@ -26,6 +26,7 @@
 # draw-sword         REC.mp4  START  DUR
 # hold-scabbard      REC.mp4  START  DUR
 # thumb-push         REC.mp4  START  DUR
+# mushin             REC.mp4  START  DUR
 # sheathe            REC.mp4  START  DUR
 # light-attack       REC.mp4  START  DUR
 # stab               REC.mp4  START  DUR

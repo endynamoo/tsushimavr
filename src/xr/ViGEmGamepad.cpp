@@ -13,6 +13,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "game/MushinGame.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "xr/PadHold.h"
@@ -21,6 +22,7 @@ namespace tsv::input {
 namespace {
 
 std::atomic<unsigned long long> g_guardPress{0};  // LB or B went down
+std::atomic<unsigned long long> g_dpadDownPress{0};  // the heal (Mushin's Resolve probe)
 std::atomic<bool> g_guardWasB{false};             // and it was B, a dodge
 std::atomic<bool> g_lbDown{false};                // LB as last sent to the game
 std::atomic<unsigned long long> g_lbUp{0};        // when LB last went up
@@ -336,13 +338,18 @@ void Update(const GamepadState& state) {
         // the test marker: no miss mark then.
         if (standoff::KickTakesL3()) {
             Log("input: L3 is the standoff's kick: no miss mark");
+        } else if (mushin::KickTakesL3()) {
+            Log("input: L3 is Mushin's kick: no miss mark");
         } else {
             debugtools::OnMissButton();  // miss_mark.txt (src/debug/DebugTools.h)
         }
     }
     if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
     if (standoffProbe && !effective.dpadUp && previous.dpadUp) Log("input: D-pad up released");
-    if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");
+    if (effective.dpadDown && !previous.dpadDown) {
+        Log("input: D-pad down pressed");
+        g_dpadDownPress.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     if (effective.dpadLeft && !previous.dpadLeft) Log("input: D-pad left pressed");
     if (effective.dpadRight && !previous.dpadRight) Log("input: D-pad right pressed");
     const bool activity = effective.dpadUp || effective.dpadDown || effective.dpadLeft ||
@@ -396,6 +403,7 @@ void PulseAttack() {
 }
 
 unsigned long long LastGuardPress() { return g_guardPress.load(std::memory_order_relaxed); }
+unsigned long long LastDpadDownPress() { return g_dpadDownPress.load(std::memory_order_relaxed); }
 bool LastGuardWasDodge() { return g_guardWasB.load(std::memory_order_relaxed); }
 
 bool LeftShoulderDown() {

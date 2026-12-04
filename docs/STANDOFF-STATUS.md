@@ -90,6 +90,14 @@ game is still the static reading, marked **[guess]** below. Each part says wheth
 - **The chain** arms only after a perfect kick's draw-cut. With `hold`, Y is held again after
   the first strike only after a perfect one.
 
+### One ability with Mushin (2026-12-04, UNTESTED IN GAME)
+
+The kick is Mushin's kick ([MUSHIN.md](MUSHIN.md)): one edge (`Mushin.h KickEdge`) and one clock
+slot, the focus slot, with one owner at a time (`Mushin.h Arbitrate`: the standoff while it wants
+slow time, else Mushin; `clockslot::WantFocus`). The standoff keeps its own `cut wait` and `slow`,
+and is free of Resolve. A Mushin running when a standoff starts ends. The log line of the slot is
+now `focus: the game's clock slot 3 1.00 -> 0.20 for the standoff ...`.
+
 ### The switch
 
 `standoffs.txt` turns it on. It is on by default (in the launcher's tested settings,

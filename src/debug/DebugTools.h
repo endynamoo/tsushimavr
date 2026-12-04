@@ -57,6 +57,7 @@ struct NearFoe {
     bool flagsKnown = false;
     uint32_t flags = 0;
     bool attacking = false;
+    uintptr_t who = 0;  // the person (Mushin's dash target)
 };
 int NearFoes(NearFoe* out, int most, int* everyone);
 

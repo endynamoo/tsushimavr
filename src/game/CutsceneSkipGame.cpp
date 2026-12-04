@@ -16,6 +16,7 @@
 
 #include "common/Log.h"
 #include "game/CutsceneSkip.h"
+#include "game/Mushin.h"
 #include "game/SkipSeekProbe.h"
 #include "platform/PatternScan.h"
 #include "xr/ViGEmGamepad.h"
@@ -40,7 +41,6 @@ constexpr uintptr_t kClockScale = 0x10;   // the game's scale (+0x149EE00)
 constexpr uintptr_t kSlotScales = 0x84;   // float[28]
 constexpr uintptr_t kSlotCalls = 0xF8;    // a callback per slot (null for an unused slot)
 constexpr int kSlotCount = 28;
-constexpr int kCandidateSlots[] = {5, 3, 1};
 // SetTimeScaleSlot's first instructions on build v1053.9.1110.1020: movsxd r10, edx; mov r8,
 // rcx; movss xmm5, [rcx + r10*4 + 0x84]. Another build that moved it is not called.
 constexpr uint8_t kSetSlotBytes[] = {0x4C, 0x63, 0xD2, 0x4C, 0x8B, 0xC1, 0xF3, 0x42,
@@ -130,28 +130,28 @@ Settings CurrentSettings() {
     return g_settings;
 }
 
-// The standoff's slow motion (clockslot::WantStandoff): a slot of its own, never the skip's.
+// The focus slot (clockslot::WantFocus): the standoff's kick and Mushin, one ability, one slot
+// of its own, never the skip's (Mushin.h SlotOwner). In a standoff the standoff owns it.
 std::atomic<float> g_standoffWant{1.0f};
-int g_standoffSlot = -1;
+std::atomic<float> g_mushinWant{1.0f};
+std::atomic<float> g_focusApplied{1.0f};  // FocusScale, for any thread
+int g_standoffSlot = -1;  // the focus slot
 float g_standoffApplied = 1.0f;
 bool g_standoffRefused = false;
-constexpr int kStandoffSlots[] = {3, 1, 5};  // the skip looks at 5 first
+mushin::Owner g_focusOwner = mushin::Owner::None;
 
 // Picks a slot that the game does not use (exactly 1, with no callback) and that is not
-// `other` (the other user's slot). Under g_slotMutex. `who`: "skip" or "standoff".
+// `other` (the other user's slot). Under g_slotMutex. `who`: "skip" or "focus".
 bool PickFree(const int* candidates, int n, int other, int* slot, bool* refused, const char* who) {
     if (*slot >= 0) return true;
     if (*refused) return false;
-    const float* scales = SlotScales();
-    void* const* calls = SlotCalls();
-    for (int i = 0; i < n; ++i) {
-        const int s = candidates[i];
-        if (s != other && s < kSlotCount && scales[s] == 1.0f && calls[s] == nullptr) {
-            *slot = s;
-            Log("%s: using the game's clock slot %d (scale %.2f now)", who, s, ClockScale());
-            return true;
-        }
+    const int s = mushin::PickFree(SlotScales(), SlotCalls(), kSlotCount, candidates, n, other);
+    if (s >= 0) {
+        *slot = s;
+        Log("%s: using the game's clock slot %d (scale %.2f now)", who, s, ClockScale());
+        return true;
     }
+    const float* scales = SlotScales();
     *refused = true;
     Log("%s: NOT available: no free clock slot (slots 5, 3, 1 = %.2f, %.2f, %.2f; %d is the "
         "other's)",
@@ -160,8 +160,8 @@ bool PickFree(const int* candidates, int n, int other, int* slot, bool* refused,
 }
 
 bool PickSlot() {
-    return PickFree(kCandidateSlots, static_cast<int>(std::size(kCandidateSlots)), g_standoffSlot,
-                    &g_slot, &g_slotRefused, "skip");
+    return PickFree(mushin::kSkipSlots, static_cast<int>(std::size(mushin::kSkipSlots)),
+                    g_standoffSlot, &g_slot, &g_slotRefused, "skip");
 }
 
 // Puts `scale` in the slot through the game's own function (it recomputes the clock's
@@ -180,11 +180,11 @@ void PutScale(float scale, const char* who) {
     g_applied = scale;
 }
 
-// The same for the standoff's slot. Under g_slotMutex.
+// The same for the focus slot. Under g_slotMutex.
 void PutStandoff(float scale, const char* who) {
     if (!CheckCode()) return;
-    if (!PickFree(kStandoffSlots, static_cast<int>(std::size(kStandoffSlots)), g_slot,
-                  &g_standoffSlot, &g_standoffRefused, "standoff")) {
+    if (!PickFree(mushin::kFocusSlots, static_cast<int>(std::size(mushin::kFocusSlots)), g_slot,
+                  &g_standoffSlot, &g_standoffRefused, "focus")) {
         return;
     }
     float* scales = SlotScales();
@@ -192,9 +192,10 @@ void PutStandoff(float scale, const char* who) {
     if (before == scale && g_standoffApplied == scale) return;
     const auto set = reinterpret_cast<SetTimeScaleSlotFn>(Base() + kSetTimeScaleSlot);
     set(reinterpret_cast<void*>(Base() + kClock), g_standoffSlot, scale);
-    Log("standoff: the game's clock slot %d %.2f -> %.2f (%s); the game's time scale now %.2f",
-        g_standoffSlot, before, scale, who, ClockScale());
+    Log("focus: the game's clock slot %d %.2f -> %.2f for %s (%s); the game's time scale now %.2f",
+        g_standoffSlot, before, scale, mushin::OwnerName(g_focusOwner), who, ClockScale());
     g_standoffApplied = scale;
+    g_focusApplied.store(scale, std::memory_order_relaxed);
 }
 
 // --- The game's sound while skipping (cutscene_skip.txt "mute 0" keeps it) -----------------------
@@ -337,8 +338,11 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     if (want != g_applied || (g_slot >= 0 && want != 1.0f && SlotScales()[g_slot] != want)) {
         PutScale(want, "the game's thread");
     }
-    // The standoff's slow motion (Standoff.cpp), also put back if the game reset it.
-    const float standoff = g_standoffWant.load(std::memory_order_relaxed);
+    // The focus slot (the standoff's kick or Mushin), also put back if the game reset it.
+    const mushin::SlotWant focus = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
+                                                     g_mushinWant.load(std::memory_order_relaxed));
+    if (focus.owner != mushin::Owner::None) g_focusOwner = focus.owner;
+    const float standoff = focus.scale;
     if (standoff != g_standoffApplied ||
         (g_standoffSlot >= 0 && standoff != 1.0f && SlotScales()[g_standoffSlot] != standoff)) {
         PutStandoff(standoff, "the game's thread");
@@ -498,18 +502,35 @@ void ReadSettings(const std::wstring& dir) {
 
 namespace tsv::clockslot {
 
-void WantStandoff(float scale) {
+void WantFocus(mushin::Owner who, float scale) {
     using namespace cutsceneskip;
-    g_standoffWant.store(scale, std::memory_order_relaxed);
+    (who == mushin::Owner::Mushin ? g_mushinWant : g_standoffWant)
+        .store(scale, std::memory_order_relaxed);
     // If the game's thread has not looked for a second (a loading screen), the end of the slow
     // motion is put back from here.
-    if (scale == 1.0f &&
+    const mushin::SlotWant want = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
+                                                    g_mushinWant.load(std::memory_order_relaxed));
+    if (want.scale == 1.0f &&
         GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
         std::lock_guard lock(g_slotMutex);
         if (g_standoffApplied != 1.0f) {
             PutStandoff(1.0f, "the pose job, the game's thread was quiet");
         }
     }
+}
+
+void WantStandoff(float scale) { WantFocus(mushin::Owner::Standoff, scale); }
+
+float FocusScale() { return cutsceneskip::g_focusApplied.load(std::memory_order_relaxed); }
+
+bool CutsceneNow(uint64_t now) {
+    const uint64_t scripted = cutsceneskip::g_seenScripted.load(std::memory_order_relaxed);
+    return scripted && now - scripted <= 300;
+}
+
+bool MenuNow(uint64_t now) {
+    const uint64_t menu = cutsceneskip::g_seenMenu.load(std::memory_order_relaxed);
+    return menu && now - menu <= 300;
 }
 
 }  // namespace tsv::clockslot

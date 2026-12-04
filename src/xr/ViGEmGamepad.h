@@ -44,6 +44,8 @@ void ReleaseAttack();
 void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs);
 // When LB or B last went down on the pad, for the game (GetTickCount64), or 0.
 unsigned long long LastGuardPress();
+// When D-pad down (the heal, which spends Resolve) last went down on the pad, or 0.
+unsigned long long LastDpadDownPress();
 // Whether that press was B (a dodge), not LB.
 bool LastGuardWasDodge();
 // Whether LB is down for the game now: the player's, or a hold of the mod's (also one asked

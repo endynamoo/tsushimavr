@@ -66,7 +66,8 @@ def read_table():
     names = dict(re.findall(r'case Group::(\w+): return L"([^"]*)";', text))
     rows = []
     pattern = re.compile(r'\{Group::(\w+), L"([^"]*)", L"([^"]*)", L"([^"]*)",\s*Hand::\w+, Part::\w+, '
-                         r'Spot::\w+, Motion::\w+, (?:L"[^"]*"|nullptr), Status::(\w+), Default::(\w+)\}')
+                         r'Spot::\w+, Motion::\w+, (?:L"[^"]*"|nullptr), Status::(\w+), Default::(\w+)'
+                         r'(?:, (?:L"[^"]*"|nullptr))?\}')  # the clip, since 2026-12-04
     for m in pattern.finditer(text):
         group, label, how, _replaces, status, default = m.groups()
         rows.append({'group': group, 'context': groups[group], 'label': label, 'how': how,

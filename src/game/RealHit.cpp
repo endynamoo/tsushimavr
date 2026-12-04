@@ -25,6 +25,8 @@
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/Mushin.h"
+#include "game/MushinGame.h"
 #include "game/Sides.h"
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
@@ -230,6 +232,8 @@ struct Hit {
     float block = 0.0f;  // block damage (Broken.h), or none
     TagList tags{};
     uint64_t extraTag = 0;  // one more tag for this hit only (+0x8594A0), or none
+    // It cut through his guard (Mushin.h DecideGuard): never stamped Blocked for a reaction.
+    bool throughGuard = false;
     alignas(16) float at[4] = {};
     alignas(16) float speed[4] = {};
     alignas(16) float out[4] = {};
@@ -322,7 +326,8 @@ bool Ask(const Hit& hit) {
         }
         Function<FlagFn>(kFlag)(g_request, true);
         int kind = g_hitKind.load(std::memory_order_relaxed);
-        if (kind < 0 && ((g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(hit.target)) ||
+        if (kind < 0 && !hit.throughGuard &&
+            ((g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(hit.target)) ||
                          (g_soloOn.load(std::memory_order_relaxed) && SoloReactingNow(hit.target)))) {
             kind = 9;  // Blocked: the script cancels it, as for X
         }
@@ -1249,6 +1254,11 @@ std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
+void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
+// Mushin's strike that missed after Jin's move had started: the player's hit is made this
+// late (once his move is over), so that the strike always lands (Mushin.h).
+std::atomic<uint64_t> g_lateHitAt{0};
+bool g_pendingKills = false;  // under g_moveLock: the strike meant to kill
 uintptr_t g_followed = 0;  // its health is logged a little later
 const char* g_followedKind = nullptr;  // an animal's kind, or null for a person
 float g_before = 0.0f;
@@ -1989,6 +1999,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // when the game has broken his guard (Broken.h).
     const bool guardBroken = Broken(target);
     const bool mayGuard = !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken;
+    // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
+    // On by default (no_guard_cut.txt turns it off), and always in Mushin (Mushin.h).
+    const mushin::GuardCut guardCut =
+        isAnimal ? mushin::GuardCut::Kept
+                 : mushin::DecideGuard(mushin::GuardCutOn(), mushin::Active());
     bool guarded = mayGuard && g_guards.load(std::memory_order_relaxed) &&
                    (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
                     WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
@@ -2038,7 +2053,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // His own weapon or shield stopping the blade with his window open is a deflect too.
     bool deflect = false;
     const bool ownGuard = guarded && (guard.owner == target || !guard.owner);
-    if (mayGuard && g_swing.MayMeet(target, point) &&
+    if (mayGuard && guardCut == mushin::GuardCut::Kept && g_swing.MayMeet(target, point) &&
         ((!windowBlock && !guarded && window >= 1 && facing) ||
          (ownGuard && fakeattack::GuardWindow(target) >= 1))) {
         const AfterGuard after = SinceGuard(target);
@@ -2055,6 +2070,20 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             guard.at[k] = ray.at[k];
         }
     }
+    // A guard that would stop it: cut through it instead (no sparks, no recoil, no block), and
+    // the hit below is made as damage.
+    if (guarded && guardCut != mushin::GuardCut::Kept) {
+        static ULONGLONG logged = 0;
+        if (GetTickCount64() - logged >= 200) {
+            logged = GetTickCount64();
+            Log("guard: swing %u at %llX (%.2f health): a thing of type %d%s would stop it, but %s",
+                g_swing.number(), static_cast<unsigned long long>(target), Health(target),
+                guard.type, byWindow ? " (his guard window)" : "",
+                mushin::GuardCutName(guardCut));
+        }
+        guarded = false;
+    }
+    hit.throughGuard = guardCut != mushin::GuardCut::Kept;
     if (guarded) {
         if (!g_swing.Guarded(target, point)) {
             return false;
@@ -2234,6 +2263,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             HeavyWords(words, sizeof(words));
             Log("damage: %s: %.1f (was %.1f)", words, hit.amount, was);
         }
+        // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount).
+        if (mushin::Active()) {
+            const float was = hit.amount;
+            hit.amount = mushin::FocusAmount(hit.amount, true, mushin::Damage());
+            Log("damage: %s's focus: %.1f (was %.1f)", mushin::kName, hit.amount, was);
+        }
         landed.amount = hit.amount;
         landed.killed = !(g_before > hit.amount);
     }
@@ -2253,6 +2288,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (g_moving.load(std::memory_order_relaxed)) {
         Why("the game's move is playing: no hit and no X of the player's", target, vtable);
         return false;
+    }
+    // Mushin: the first hit in the focus is its strike (when the draw-cut found no enemy in
+    // front for the dash, or the blade got there first): the game's move, always landing.
+    if (mushin::StrikeArmed() && !suffering) {
+        hit.extraTag = mushin::StrikeTag() ? mushin::StrikeTag() : hit.extraTag;
+        MushinStrike(target, &hit, plain, "the blade's own hit");
+        return true;
     }
     const bool counter = blockhit::CounterWindow();
     // With damage_by_hit.txt a hard swing kills although the game's own attack would not
@@ -2284,7 +2326,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
     }
     gamemove::Kind kind = gamemove::Kind::Finisher;
-    bool chosen = g_finishers.load(std::memory_order_relaxed) &&
+    // In Mushin's focus after its strike, the game's moves would time out in the slowed time
+    // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead.
+    const bool inFocus = mushin::Active() && !suffering;
+    bool chosen = !inFocus && g_finishers.load(std::memory_order_relaxed) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
     // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
@@ -2361,6 +2406,131 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     Remember(landed);
     xr::HitPulse(1.0f);
     return true;
+}
+
+// Mushin's strike on `target` (Mushin.h PlanStrike): his health lowered so that the game's X
+// does `damage` times the weapon's (`plain`), X aimed at him and Jin handed to the game's move
+// (GameMove.h Kind::Mushin: the pull is the dash), and `fallback`, if known, made if X does not
+// land: it always lands. "nodash" in mushin.txt: the player's own hit at that damage instead.
+void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how) {
+    const float health = Health(target);
+    const mushin::StrikePlan plan = mushin::PlanStrike(plain, health, mushin::Damage());
+    mushin::NoteStrike(target);
+    if (!mushin::DashOn()) {
+        if (fallback) {
+            Hit hit = *fallback;
+            hit.amount = plan.amount;
+            hit.throughGuard = true;
+            const bool made = MakeHit(hit);
+            Log("%s: STRIKE (%s, nodash): the player's own hit on %llX, %.1f into %.2f health%s",
+                mushin::kName, how, static_cast<unsigned long long>(target), plan.amount, health,
+                made ? "" : ": FAILED");
+            arbiter::NoteHit();
+            xr::HitPulse(1.0f);
+        }
+        return;
+    }
+    LowerHealth(target, plan.lowerTo);
+    const bool lbDown = input::LeftShoulderDown();
+    const ULONGLONG lbUp = input::LastLeftShoulderUp();
+    const uint64_t sinceLbUp = lbDown ? 0 : (lbUp ? GetTickCount64() - lbUp : ~0ULL);
+    const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Mushin, lbDown, sinceLbUp);
+    Hit fb;
+    if (fallback) {
+        fb = *fallback;
+        fb.amount = plan.fallback;
+        fb.throughGuard = true;
+        if (mushin::StrikeTag()) {
+            fb.extraTag = mushin::StrikeTag();
+        }
+    }
+    StartMove(gamemove::Kind::Mushin, target, fallback ? &fb : nullptr, letGo);
+    {
+        std::lock_guard guard(g_moveLock);
+        g_pendingKills = plan.kills;
+    }
+    Log("%s: STRIKE (%s) on %llX: the game's dash strike (X aimed at him, the two pulled "
+        "together), %.1f damage (%.1f times the weapon's %.1f) into %.2f health: %s; his health "
+        "lowered to %.2f for X%s%s",
+        mushin::kName, how, static_cast<unsigned long long>(target), plan.amount,
+        mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill", Health(target),
+        fallback ? "; the player's hit if X misses" : "; NO fallback hit (no ray reached him)",
+        letGo ? "; LB let go first" : "");
+    arbiter::NoteHit();
+    xr::HitPulse(1.0f);
+}
+
+// Mushin's dash on `target`, an enemy in front that the draw-cut chose (not touched by the
+// blade): the fallback hit from a ray from Jin's chest to his.
+void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
+    uintptr_t vt = 0;
+    if (!mushin::StrikeArmed() || !ReadValue(target, &vt) || vt != g_base + kPersonVtable ||
+        !(Health(target) > 0.0f) || IsAlly(target)) {
+        Log("%s: the dash's target %llX is gone, not a person, dead or an ally: no strike",
+            mushin::kName, static_cast<unsigned long long>(target));
+        return;
+    }
+    float from[3] = {}, there[3] = {};
+    if (!Read(jin + 0x180, from, sizeof(from)) || !Read(target + 0x180, there, sizeof(there))) {
+        return;
+    }
+    from[2] += 130.0f;  // the chest
+    there[2] += 110.0f;
+    float dir[3] = {there[0] - from[0], there[1] - from[1], there[2] - from[2]};
+    const float length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (!(length > 1.0f) || !std::isfinite(length)) {
+        return;
+    }
+    float to[3];
+    for (int k = 0; k < 3; ++k) {
+        dir[k] /= length;
+        to[k] = there[k] + dir[k] * 40.0f;
+    }
+    Hit hit;
+    bool known = false;
+    float plain = 25.0f;  // a katana's, as logged (RE-NOTES "Real hits"), if the weapon's is not read
+    uintptr_t weapon = FindKatana(jin);
+    if (!weapon) {
+        weapon = g_seen.load(std::memory_order_relaxed);
+        if (weapon && OwnerOfWeapon(weapon) != jin) weapon = 0;
+    }
+    const char* why = weapon ? ReadWeapon(weapon, &hit) : "Jin's katana is not known";
+    groundray::BladeHit ray;
+    uintptr_t parts = 0;
+    bool may = false;
+    if (!why) {
+        plain = hit.amount;
+        if (!groundray::CastBlade(from, to, ignore, &ray)) {
+            why = "no ray reached him";
+        } else if (CharacterIn(jin, ray, &parts) != target || parts != target + kPartsOf) {
+            why = "something else is in between";
+        } else if (!MayHit(weapon, target, &may) || !may) {
+            why = "the game does not allow the hit";
+        } else {
+            float normal = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                hit.at[k] = ray.at[k];
+                hit.speed[k] = dir[k] * 800.0f;  // a fast cut, along the dash
+                normal += ray.normal[k] * ray.normal[k];
+            }
+            normal = std::sqrt(normal);
+            for (int k = 0; k < 3; ++k) {
+                hit.out[k] = normal > 0.5f ? ray.normal[k] / normal : -dir[k];
+            }
+            hit.at[3] = 1.0f;
+            hit.speed[3] = 3.0f;
+            hit.target = target;
+            hit.targetPart = ray.part;
+            hit.id = Function<NewIdFn>(kNewId)();
+            known = true;
+        }
+    }
+    if (!known) {
+        Log("%s: the dash's fallback hit on %llX: %s (X still goes)", mushin::kName,
+            static_cast<unsigned long long>(target), why);
+    }
+    roommove::NoteFoe(target);
+    MushinStrike(target, known ? &hit : nullptr, plain, "the draw-cut's dash");
 }
 
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb) {
@@ -2894,7 +3064,13 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 // A move that started is the game's: no hit of the player's into the middle of
                 // it (bout 23: a hit made in a paired move, then a crash).
                 const bool started = g_move.actionAfter() >= 0;
-                if (started) {
+                if (started && g_move.kind() == gamemove::Kind::Mushin && g_pendingKnown) {
+                    const uint64_t wait = g_move.missedByJinsMove() ? 0 : 400;
+                    g_lateHitAt.store(now + wait, std::memory_order_relaxed);
+                    Log("finisher: the game's %s: %s: handed back; it always lands: the player's "
+                        "hit in %llu ms, once Jin's move is over",
+                        name, why, static_cast<unsigned long long>(wait));
+                } else if (started) {
                     Log("finisher: the game's %s: %s: handed back, no hit of the player's (the "
                         "game's move had started)",
                         name, why);
@@ -2923,6 +3099,30 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_moveLanded.store(false, std::memory_order_relaxed);
             }
         }
+    }
+    // Mushin: a strike that missed after Jin's move began lands now (g_lateHitAt).
+    if (const uint64_t at = g_lateHitAt.load(std::memory_order_relaxed); at && now >= at &&
+        !g_moving.load(std::memory_order_relaxed)) {
+        g_lateHitAt.store(0, std::memory_order_relaxed);
+        std::lock_guard guard(g_moveLock);
+        const uintptr_t target = g_pendingHit.target;
+        const float left = target ? Health(target) : 0.0f;
+        if (g_pendingKnown && left > 0.0f) {
+            if (g_pendingKills && g_pendingHit.amount <= left) {
+                g_pendingHit.amount = left + 1.0f;
+            }
+            const bool made = MakeHit(g_pendingHit);
+            Log("%s: the strike's hit on %llX made late (%.1f into %.2f health)%s", mushin::kName,
+                static_cast<unsigned long long>(target), g_pendingHit.amount, left,
+                made ? "" : ": FAILED");
+        }
+    }
+    // Mushin: the draw-cut chose an enemy in front for the dash (MushinGame.h).
+    if (const uintptr_t target = mushin::TakeDashTarget();
+        target && jin && ignore && !dead && g_on.load(std::memory_order_relaxed) &&
+        g_ready.load(std::memory_order_relaxed) && !g_failed.load() &&
+        !g_moving.load(std::memory_order_relaxed)) {
+        DashStrike(jin, ignore, target);
     }
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;

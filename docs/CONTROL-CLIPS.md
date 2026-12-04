@@ -56,6 +56,7 @@ The launcher's Controls page shows each control as a card: a short looping clip 
 | Draw sword | Grip the hilt, pull | `draw-sword.gif` | Right hand to the hilt, grip, pull the katana out and up. |
 | Hold scabbard | Left grip on the scabbard | `hold-scabbard.gif` | Left grip on the scabbard at the left hip, lift it a little. |
 | Thumb push | Left stick click on scabbard | `thumb-push.gif` | Left hand on the scabbard, click the left stick: the guard pops out. |
+| Mushin | Hold scabbard, push hilt up | `mushin.gif` | Near enemies, left hand on the scabbard, push the left stick up: the hilt pops, the world slows; draw and cut: Jin dashes to the nearest enemy and cuts him down. |
 | Sheathe | Slide the blade in, let go | `sheathe.gif` | Slide the blade back into the scabbard and let go. |
 | Light attack | Swing | `light-attack.gif` | One clean swing into an enemy: the hit lands. |
 | Stab | Thrust the point | `stab.gif` | Thrust the point into an enemy. |

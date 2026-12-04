@@ -643,6 +643,7 @@ int NearFoes(NearFoe* out, int most, int* everyone) {
         const uintptr_t ai = Get<uintptr_t>(p.who + 0xB8, 0);
         f.flagsKnown = ai >= 0x10000 && Read(ai + 0x218, &f.flags, sizeof(f.flags));
         f.attacking = p.incoming && !p.waits;
+        f.who = p.who;
     }
     return n;
 }

@@ -27,6 +27,7 @@ add_library(tsushimavr SHARED
     src/game/EnemyDodge.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
+    src/game/Mushin.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -493,6 +494,17 @@ add_executable(standoff_probe_selftest tests/standoff_probe_selftest.cpp)
 target_include_directories(standoff_probe_selftest PRIVATE src)
 target_compile_options(standoff_probe_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(standoff_probe_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin, the focus (header only). Run:
+#   build\bin\mushin_selftest.exe
+add_executable(mushin_selftest tests/mushin_selftest.cpp)
+target_include_directories(mushin_selftest PRIVATE src)
+target_compile_options(mushin_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

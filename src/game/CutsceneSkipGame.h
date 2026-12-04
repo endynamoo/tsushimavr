@@ -33,13 +33,28 @@ void ReadSettings(const std::wstring& dir);
 }  // namespace tsv::cutsceneskip
 
 // The game's clock slots, shared (CutsceneSkipGame.cpp): the skip's fast-forward has one, the
-// standoff's slow motion (Standoff.cpp, StandoffKick.h) another. Each is picked once from the
-// slots the game never writes (5, 3, 1: exactly 1, with no callback), never the other's, and
-// set through the game's byte-checked SetTimeScaleSlot on the game's thread (NoteImage).
+// focus another: the standoff's kick (Standoff.cpp, StandoffKick.h) and Mushin (Mushin.cpp),
+// one ability with one slot and one owner at a time (Mushin.h Arbitrate: the standoff first).
+// Each slot is picked once from the slots the game never writes (5, 3, 1: exactly 1, with no
+// callback), never the other's, and set through the game's byte-checked SetTimeScaleSlot on the
+// game's thread (NoteImage).
+namespace tsv::mushin {
+enum class Owner : uint8_t;
+}
+
 namespace tsv::clockslot {
 
-// The scale the standoff wants in its slot now (1: none). Any thread, each image; the game's
+// The scale `who` wants in the focus slot now (1: none). Any thread, each image; the game's
 // thread puts it there. If the game's thread is quiet for a second, a 1 is put back from here.
+void WantFocus(mushin::Owner who, float scale);
+// WantFocus(Owner::Standoff, scale).
 void WantStandoff(float scale);
+// What the focus slot holds now (1: no focus). The game's time scale (+0x149EE00) is the least
+// of its slots under 1, so the game's own slow motion is a scale under this (Mushin.h
+// GameOwnScale, BlockHit).
+float FocusScale();
+// From the main view's images (NoteImage): a scripted camera, or the menu's, in the last 300 ms.
+bool CutsceneNow(uint64_t now);
+bool MenuNow(uint64_t now);
 
 }  // namespace tsv::clockslot
