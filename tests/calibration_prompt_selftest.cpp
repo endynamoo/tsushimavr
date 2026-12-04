@@ -1,0 +1,305 @@
+// Offline checks for the calibration prompt (src/game/CalibrationPrompt.h): its states, where
+// its panel goes, the panel's corners in an eye, and its image
+// (src/render/CalibrationPromptImage.h).
+//
+//   build\bin\calibration_prompt_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "game/CalibrationPrompt.h"
+#include "render/CalibrationPromptImage.h"
+
+using namespace tsv;
+using namespace tsv::prompt;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+void Near(const char* name, float actual, float expected, float tolerance = 1.0e-3f) {
+    ++g_checks;
+    if (!(std::fabs(actual - expected) <= tolerance)) {
+        ++g_failures;
+        std::printf("FAIL %s actual=%.5f expected=%.5f\n", name, actual, expected);
+    }
+}
+
+constexpr float kDt = 0.05f;  // the runtime's 20 updates a second
+
+Input Play() {
+    Input in;
+    in.dt = kDt;
+    in.inPlay = true;
+    return in;
+}
+
+// Updates in play until `event` or `seconds` have passed; the time it took.
+float Until(Prompt& p, Event event, float seconds, Input in = Play()) {
+    float time = 0.0f;
+    while (time < seconds) {
+        time += in.dt;
+        if (p.Update(in) == event) {
+            return time;
+        }
+    }
+    return -1.0f;
+}
+
+// A head turned `yaw` radians to the left about +Y.
+void Yaw(float yaw, float q[4]) {
+    q[0] = 0.0f;
+    q[1] = std::sin(0.5f * yaw);
+    q[2] = 0.0f;
+    q[3] = std::cos(0.5f * yaw);
+}
+
+// Updates in play for `seconds`, whatever happens.
+void Run(Prompt& p, float seconds, Input in = Play()) {
+    for (float time = 0.0f; time < seconds; time += in.dt) {
+        p.Update(in);
+    }
+}
+
+}  // namespace
+
+int main() {
+    // Nothing asked: nothing shown.
+    {
+        Prompt p;
+        Check("off: nothing", p.Update(Play()) == Event::None && !p.view().visible && !p.Active());
+    }
+
+    // Asked at the start: it waits for play, 2 s of it, then shows.
+    {
+        Prompt p;
+        p.Request();
+        Check("start: waiting", p.phase() == Phase::Waiting && !p.Active());
+        Input menu = Play();
+        menu.inPlay = false;
+        for (int i = 0; i < 200; ++i) {
+            Check("start: never in a menu", p.Update(menu) == Event::None);
+        }
+        Check("start: hidden in a menu", !p.view().visible);
+        const float t = Until(p, Event::Show, 10.0f);
+        Near("start: after 2 s of play", t, kSettleS, kDt * 1.5f);
+        Check("start: active", p.Active() && p.view().visible && !p.view().done);
+        Check("start: fades in", p.view().alpha < 1.0f);
+        Run(p, 1.0f);
+        Near("start: in full after the fade", p.view().alpha, 1.0f);
+        // Play broken by a load before the 2 s: they count again from 0.
+        Prompt q;
+        q.Request();
+        Until(q, Event::Show, 1.5f);
+        q.Update(menu);
+        Near("start: a load starts the wait again", Until(q, Event::Show, 10.0f), kSettleS, kDt * 1.5f);
+    }
+
+    // The hold: the bar follows it; finishing shows "Done", which goes after 2 s.
+    {
+        Prompt p;
+        p.Request();
+        Until(p, Event::Show, 10.0f);
+        Input hold = Play();
+        hold.holding = true;
+        hold.progress = 0.5f;
+        p.Update(hold);
+        Near("hold: the bar", p.view().progress, 0.5f);
+        hold.progress = 1.7f;
+        p.Update(hold);
+        Near("hold: at most full", p.view().progress, 1.0f);
+        Input let = Play();
+        p.Update(let);
+        Near("hold: let go, empty", p.view().progress, 0.0f);
+        Input finished = hold;
+        finished.finished = true;
+        Check("hold: finished", p.Update(finished) == Event::Finished);
+        Check("hold: done", p.view().done && p.view().visible && !p.Active());
+        Near("hold: done is full", p.view().progress, 1.0f);
+        const float gone = Until(p, Event::Gone, 5.0f);
+        Near("done: gone after 2 s", gone, kDoneS, kDt * 1.5f);
+        Check("done: then off", p.phase() == Phase::Off && !p.view().visible);
+        Check("done: and quiet", p.Update(Play()) == Event::None);
+    }
+
+    // "Done" fades out at its end.
+    {
+        Prompt p;
+        p.Request();
+        Until(p, Event::Show, 10.0f);
+        Run(p, 1.0f);
+        Input finished = Play();
+        finished.finished = true;
+        p.Update(finished);
+        Until(p, Event::Gone, kDoneS - kFadeS * 0.5f - kDt);
+        Check("done: fading out", p.view().alpha < 0.7f && p.view().alpha > 0.0f);
+    }
+
+    // Skipped: B, or 20 s without a T.
+    {
+        Prompt p;
+        p.Request();
+        Until(p, Event::Show, 10.0f);
+        Input b = Play();
+        b.skip = true;
+        Check("skip: B", p.Update(b) == Event::Skipped);
+        Check("skip: gone at once", !p.view().visible && !p.Active() && p.phase() == Phase::Off);
+
+        Prompt q;
+        q.Request();
+        Input early = Play();
+        early.skip = true;
+        q.Update(early);
+        Check("skip: B before it shows does nothing", q.phase() == Phase::Waiting);
+
+        Prompt r;
+        r.Request();
+        Until(r, Event::Show, 10.0f);
+        Near("timeout: 20 s", Until(r, Event::TimedOut, 30.0f), kTimeoutS, kDt * 1.5f);
+        Check("timeout: gone", !r.view().visible && r.phase() == Phase::Off);
+
+        // The 20 s count only in play, and not while the T is held.
+        Prompt s;
+        s.Request();
+        Until(s, Event::Show, 10.0f);
+        Input menu = Play();
+        menu.inPlay = false;
+        for (int i = 0; i < 600; ++i) {
+            Check("timeout: not in a menu", s.Update(menu) == Event::None);
+        }
+        Check("timeout: hidden in the menu, still asked", !s.view().visible && s.Active());
+        Run(s, kTimeoutS - 1.0f);
+        Input hold = Play();
+        hold.holding = true;
+        hold.progress = 0.3f;
+        bool out = false;
+        for (int i = 0; i < 100; ++i) {
+            out = out || s.Update(hold) == Event::TimedOut;
+        }
+        Check("timeout: not while holding", !out && s.Active());
+        Check("timeout: when let go after it", s.Update(Play()) == Event::TimedOut);
+    }
+
+    // Asked again (calibrate_now.txt) after it was skipped: it comes back; asking while it is
+    // up changes nothing.
+    {
+        Prompt p;
+        p.Request();
+        Until(p, Event::Show, 10.0f);
+        p.Request();
+        Check("again: still shown", p.phase() == Phase::Shown);
+        Input b = Play();
+        b.skip = true;
+        p.Update(b);
+        p.Request();
+        Check("again: asked after a skip", p.phase() == Phase::Waiting);
+        Check("again: shows again", Until(p, Event::Show, 10.0f) > 0.0f);
+    }
+
+    // Long pauses do not count.
+    {
+        Prompt p;
+        p.Request();
+        Input slow = Play();
+        slow.dt = 5.0f;
+        Check("pause: a 5 s gap is not 2 s of play", p.Update(slow) == Event::None &&
+                                                          p.phase() == Phase::Waiting);
+    }
+
+    // Where the panel goes: ahead along the level forward, a little under the eyes, upright.
+    {
+        const float head[3] = {0.2f, 1.6f, -0.3f};
+        float q[4];
+        Yaw(0.0f, q);
+        Panel p = Place(head, q);
+        Near("place: ahead x", p.centre[0], 0.2f);
+        Near("place: below the eyes", p.centre[1], 1.6f - kBelow);
+        Near("place: ahead z", p.centre[2], -0.3f - kDistance);
+        Near("place: right is +x", p.right[0], kWidth * 0.5f);
+        Near("place: up is +y", p.up[1], kHeight * 0.5f);
+        Yaw(1.5707963f, q);  // turned to the left: ahead is -x, right is -z
+        p = Place(head, q);
+        Near("place: turned ahead", p.centre[0], 0.2f - kDistance);
+        Near("place: turned right", p.right[2], -kWidth * 0.5f);
+        // Looking down 60 degrees: still level, still ahead.
+        const float pitch = -1.047f;
+        const float down[4] = {std::sin(0.5f * pitch), 0.0f, 0.0f, std::cos(0.5f * pitch)};
+        p = Place(head, down);
+        Near("place: looking down, level", p.centre[1], 1.6f - kBelow);
+        Near("place: looking down, ahead", p.centre[2], -0.3f - kDistance);
+        const float straightDown[4] = {-0.7071068f, 0.0f, 0.0f, 0.7071068f};
+        p = Place(head, straightDown);
+        Check("place: straight down is -Z", std::isfinite(p.centre[2]) && p.centre[2] < -0.3f);
+    }
+
+    // Its corners in an eye: centred and the right size in a 90-degree view.
+    {
+        const float head[3] = {0.0f, 1.6f, 0.0f};
+        float q[4];
+        Yaw(0.0f, q);
+        Panel panel = Place(head, q);
+        panel.centre[1] = 1.6f;  // level with the eye, for round numbers
+        Eye eye;
+        eye.position[1] = 1.6f;
+        float c[4][4];
+        Corners(panel, eye, c);
+        // Half the width 0.5 m at 1.6 m: 0.3125 of the half-view.
+        Near("corners: top left x", c[0][0] / c[0][3], -0.5f / kDistance);
+        Near("corners: top left y", c[0][1] / c[0][3], 0.25f / kDistance);
+        Near("corners: bottom right x", c[3][0] / c[3][3], 0.5f / kDistance);
+        Near("corners: bottom right y", c[3][1] / c[3][3], -0.25f / kDistance);
+        Near("corners: w is the distance", c[0][3], kDistance);
+        Near("corners: depth in range", c[0][2] / c[0][3], 0.5f);
+        // An off-centre field of view moves it.
+        Eye wide = eye;
+        wide.tanLeft = -1.2f;
+        wide.tanRight = 0.8f;
+        Corners(panel, wide, c);
+        Near("corners: asymmetric view", (c[0][0] + c[1][0]) * 0.5f / c[0][3], 0.2f);
+        // Turned away: behind the eye, w is negative (the GPU clips it).
+        Eye away = eye;
+        Yaw(3.14159265f, away.orientation);
+        Corners(panel, away, c);
+        Check("corners: behind is clipped", c[0][3] < 0.0f && c[3][3] < 0.0f);
+        // Turned 30 degrees left: the panel is to the right.
+        Eye left = eye;
+        Yaw(0.5235988f, left.orientation);
+        Corners(panel, left, c);
+        Check("corners: turned left, it is right", (c[0][0] / c[0][3] + c[1][0] / c[1][3]) * 0.5f > 0.4f);
+    }
+
+    // The image: it decodes to 512 x 512, has text in both halves, and the bar's rows are empty
+    // left of "B: skip".
+    {
+        std::vector<uint8_t> image(static_cast<size_t>(promptimage::kWidth) * promptimage::kHeight);
+        Check("image: decodes exactly", promptimage::Decode(image.data()));
+        auto count = [&](int x0, int y0, int x1, int y1) {
+            int n = 0;
+            for (int y = y0; y < y1; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    n += image[static_cast<size_t>(y) * promptimage::kWidth + x] > 128 ? 1 : 0;
+                }
+            }
+            return n;
+        };
+        Check("image: the prompt's text", count(160, 20, 512, 140) > 2000);
+        Check("image: the figure", count(20, 30, 150, 200) > 300);
+        Check("image: the bar's rows are clear", count(0, 212, 512, 236) == 0);
+        Check("image: done's text", count(190, 256 + 50, 512, 256 + 190) > 2000);
+        Check("image: done's bar rows are clear", count(0, 256 + 212, 512, 256 + 236) == 0);
+        Check("image: the edges are clear", count(0, 0, 512, 8) == 0 && count(0, 504, 512, 512) == 0);
+    }
+
+    std::printf("calibration prompt: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

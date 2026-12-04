@@ -1710,7 +1710,7 @@ void BuildHelpPage(HWND page) {
         {L"Copy a report", kIdCopyReport, L"Copies the text below (with the System page), for a bug report."},
         {L"Open game folder", kIdOpenFolder, L"Where the mod, its settings and its older logs are."},
         {L"Install guide", kIdGuide, L"What the mod needs, and how to install it."},
-        {L"Calibrate my body", kIdCalibrate, L"In the game: stand up straight, arms out in a T, look ahead, hold 2 s."},
+        {L"Calibrate my body", kIdCalibrate, L"Shows the T-pose panel in the game again (it also shows at every start)."},
     };
     int y = 84;
     for (const Line& line : lines) {
@@ -1846,7 +1846,7 @@ void AskCalibration() {
         Message(L"calibrate_now.txt could not be written in the game folder.", MB_ICONERROR);
         return;
     }
-    Message(L"In the game, with the headset on: stand up straight, hold your arms out in a T with the "
+    Message(L"In the game, a panel in front of you asks for it (it also does at every start). With the headset on: stand up straight, hold your arms out in a T with the "
             L"grips let go, and look straight ahead. Hold still until both controllers buzz long "
             L"(about 2 seconds; a short tick each second).\n\n"
             L"Your reach and the view's fallback are written as your own settings. Anything you had "

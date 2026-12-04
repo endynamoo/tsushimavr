@@ -1,7 +1,12 @@
 # Auto calibration
 
-First version, 2026-12-03 (branch `feat/auto-calibration`). **Not tried in the headset
-yet.** The gesture switch (`auto_calibrate.txt`) is off by default until it has been.
+First version 2026-12-03 (`feat/auto-calibration`). The prompt at every start was added
+on 2026-12-04 (`feat/calibration-prompt`), from the owner's feedback: "the auto-calibrate
+needs to be something that's accessible inside of the game. When you first start, a screen
+comes up: hold your arms out, and you follow the screen and do the T. The calibrate happens
+every start of the session." **Neither has been tried in the headset yet.** The prompt is
+on by default (`no_calibration_prompt.txt` turns it off). The T-pose gesture at any time
+(`auto_calibrate.txt`) stays off. A VR settings menu with "recalibrate" comes later.
 
 Players differ in height, arm length and eye distance, and headsets differ. The alpha
 ships the owner's own hand-set view values. Auto calibration is a short guided step that
@@ -9,30 +14,61 @@ measures the player and writes the values that make Jin's body match them, as th
 player's own files.
 
 Code: the math is in `src/game/AutoCalibrate.h` (pure, tested by
-`tests/auto_calibrate_selftest.cpp`), and the runtime is in `src/game/AutoCalibration.cpp`
-(a small thread). The reach scale is applied in `src/xr/HeadTracking.cpp`. The live
+`tests/auto_calibrate_selftest.cpp`). The prompt's states, its placement and its corners in
+an eye are in `src/game/CalibrationPrompt.h` (pure, tested by
+`tests/calibration_prompt_selftest.cpp`). The runtime is in `src/game/AutoCalibration.cpp`
+(a small thread). The panel is drawn by `src/render/CalibrationPanel.cpp` with
+`shaders/calibration_panel.hlsl`, and its image is `src/render/CalibrationPromptImage.h`,
+made by `tools/calibration_prompt_image.py`. The reach scale is applied in `src/xr/HeadTracking.cpp`. The live
 measurements of Jin come from `src/game/CameraProbe.cpp` (`CalibrationJin`).
 
-## The step
+## At every start: the prompt
 
-1. Ask for it. Use **Help → Calibrate my body** in the launcher, which writes
-   `calibrate_now.txt` in the game folder. You can do this before starting the game or
-   while it runs. Or turn on **Body → Auto calibration** (`auto_calibrate.txt`); then the
-   gesture alone starts it at any time.
-2. In the game, with the headset on: stand up straight, hold both arms straight out to
-   the sides in a T, let go of the grips, and look straight ahead.
-3. Hold still. Both controllers give a short buzz when the hold starts and a tick each
-   second. After **2 s** (asked) or **3 s** (gesture alone), both give one long buzz. That
-   means it is done.
-4. The mod writes the files, removes `calibrate_now.txt`, and recenters the view (you are
-   upright and looking ahead, which is the right moment).
+1. **It waits for play.** At every start of the game, the prompt waits until the headset
+   has shown the game from Jin's eyes for 2 s without a break (`xr::GameInPlay`). That
+   means a first-person image, not a menu, a map, a load or a cutscene on the screen. The
+   panel's pipeline must also have been tried (made, or left out); it is made first of the
+   overlays, 3 s after the game's image first reaches the headset.
+2. **The panel.** A dark panel, 1 m by 0.5 m, appears 1.6 m ahead along the head's level
+   forward and 10 cm below the eyes. It stays fixed in the room (world-fixed, it does not
+   follow the head) and is drawn last over each eye's image, with no depth. It says
+   "Stand up straight / Hold your arms out in a T / Let go of the grips, look ahead, and
+   hold still for 2 seconds" next to a T-pose figure, with "B: skip" in the corner. Both
+   controllers buzz once as it appears. It fades in over 0.3 s.
+3. **The T.** While the T is held, a green bar fills over the 2 s hold, with a tick in the
+   controllers each second. If the hold breaks, the bar empties and the count starts again.
+4. **Done.** At the long buzz, the panel shows a check mark, "Done" and "Your body is
+   calibrated" for 2 s, then fades out. The files are written and the view recenters, as
+   below.
+5. **Skip.** B, or 20 s of play without a T, takes the panel away at once. The last
+   calibration (or the defaults) stays. The 20 s count only while the panel is shown in
+   play, and not while a T is being held. Note: B is also Jin's dodge, and the game still
+   gets it.
+
+A menu or load while the panel is up hides it and pauses its 20 s. It comes back after.
+The prompt appears **once per start of the game**. Putting the headset down and back on
+does not bring it back. **Help → Calibrate my body** in the launcher (`calibrate_now.txt`)
+brings it back: in play at once if the game runs, or at the next start. A skip or a
+calibration answers that request and removes the file.
+
+`no_calibration_prompt.txt` (launcher: Body → "Calibrate at every start", ticked by
+default) turns the prompt at the start off. If the panel's pipeline cannot be made, or
+`no_calibration_panel_pipeline.txt` leaves it out (the mod writes that file itself after a
+crash in the driver's shader compiler while making it, like the other overlays), the
+prompt still runs with buzzes only.
+
+## The T-pose gesture (any time, off by default)
+
+With **Body → Auto calibration** (`auto_calibrate.txt`), holding a T for **3 s** calibrates
+at any time, with the same buzzes and no panel. After a calibration, the gesture counts
+again only after the arms come down and 10 s have passed.
+
+## The pose
 
 Moving a hand or the head more than 5 cm starts the count again. Squeezing a grip,
-dropping or tilting the arms, or looking more than 25° up or down stops it. While a
-calibration is asked for, the log says every 5 s what is still missing
-(`calibrate: waiting for the T-pose: arms not level`). After a calibration, the gesture
-counts again only after the arms come down and 10 s have passed, so holding the T longer
-does not repeat it.
+dropping or tilting the arms, or looking more than 25° up or down stops it. While the
+prompt is up, the log says every 5 s what is still missing
+(`calibrate: waiting for the T-pose: arms not level`).
 
 What counts as the T-pose (`CheckTPose`): both controllers and the head are tracked, no
 grip is held, the grips are 1.0 to 2.4 m apart, level within 12 cm, between 5 cm above
@@ -194,45 +230,58 @@ height (stereo half-IPD × player eye ÷ Jin's eye) is a later option
 
 ## Headset test
 
-Build and deploy as usual, start a recording, then:
+Build and deploy as usual (the alpha's settings: the prompt is on), start a recording, then:
 
-1. **Baseline.** No `reach.txt`. With the default view, stand in a T, then touch your
-   chest, hip and the hilt. Note how far Jin's hands are from yours and whether his arms
-   are stretched.
-2. **Asked calibration.** In the launcher, Help → Calibrate my body. Start the game.
-   Once the game is running, the controllers buzz once (asked). Stand in a T, grips let go, look
-   ahead. Check the start buzz, one tick at 1 s, and the long buzz at 2 s. The view
+1. **Baseline.** With `no_calibration_prompt.txt` in the game folder and no `reach.txt`,
+   start the game and play: no panel. Stand in a T, then touch your chest, hip and the
+   hilt. Note how far Jin's hands are from yours and whether his arms are stretched.
+   Quit, and delete `no_calibration_prompt.txt`.
+2. **The prompt at the start.** Start the game. In the main menu and while loading: no
+   panel. About 2 s into play (once the panel's pipeline was made, 3 s after the first
+   image): one buzz, and the panel ahead, slightly below the eyes. Check that it is sharp
+   and readable, the same in both eyes (no double image), and fixed in the room: turn
+   the head, and it stays where it is.
+3. **The T.** Stand in a T, grips let go, look ahead. Check the bar filling over 2 s, a
+   tick at 1 s, the long buzz, the check mark and "Done" for 2 s, and the fade. The view
    recenters.
-3. **Log and files.** In `tsushimavr.log`, look for the `calibrate:` lines: eye height or
-   "no floor", span, drop, back, eye distance, Jin live or estimate, the reach scale, the
-   chase camera numbers, and "wrote N of N files". In the game folder, check
-   `calibration.ini`, `reach.txt`, the three camera files, `camera_boom.txt.before_calibration`
-   (it should hold 300), and that `calibrate_now.txt` is gone.
-4. **Body match.** Repeat the touches from step 1. Jin's hands should land on his chest,
+4. **Log and files.** In `tsushimavr.log`: `calibrate: the prompt's panel is ready`,
+   `calibrate: prompt shown`, the `calibrate:` lines of the result (eye height or "no
+   floor", span, drop, back, eye distance, Jin live or estimate, the reach scale, the chase
+   camera, "wrote N of N files"), and `calibrate: prompt done`. In the game folder:
+   `calibration.ini`, `reach.txt`, the three camera files, and
+   `camera_boom.txt.before_calibration` (it should hold 300).
+5. **Body match.** Repeat the touches from step 1. Jin's hands should land on his chest,
    hip and hilt where yours are on your own body. In a T his arms should be straight, not
    stretched.
-5. **Fights.** A few swings, blocks and parries, a bow draw, and a gadget from the body,
-   to check that the thresholds still feel right with the scale.
-6. **Fallback.** Run a finisher and a cutscene's edge, where Jin is briefly not read. The
-   view should not jump more than before.
-7. **Gesture.** Turn on Body → Auto calibration. Hold a T for 3 s: it calibrates again,
-   and `camera_boom.txt.before_calibration` still holds 300 (the files were the
-   calibration's own, so nothing new was copied aside).
-   Keep holding: it must not repeat. Lower the arms, wait 10 s, T again: it does.
-8. **Hand-set value.** Edit `camera_boom.txt` to 250, then calibrate again:
+6. **Skip with B.** Restart the game. When the panel shows, press B: it goes at once (Jin
+   dodges too). The log says `prompt skipped (B)`, and the files are unchanged.
+7. **Skip by waiting.** Restart. Let the panel stand 20 s without a T: it goes, and the log
+   says `prompt skipped (no T-pose in 20 s)`. Open the pause menu during it once: the
+   panel hides, and the 20 s pause.
+8. **Again from the launcher.** While playing, use Help → Calibrate my body: the panel
+   comes back within about 2 s. Calibrate again. No new `.before_calibration` is made,
+   because the files were the last calibration's own.
+9. **Hand-set value.** Edit `camera_boom.txt` to 250, then calibrate again:
    `camera_boom.txt.before_calibration` must now hold 250.
-9. **Launcher save.** Open the launcher and Save: the three camera files keep the measured
-   numbers, and `reach.txt` keeps its scale.
-10. **Undo.** Delete `reach.txt` in the game: the log says `reach scale 1.00`, and the
-    hands are as in step 1 again.
+10. **Fights and fallback.** A few swings, blocks and parries, a bow draw, a gadget from
+    the body, a finisher. Thresholds should still feel right with the scale, and the view
+    should not jump more than before when Jin is briefly not read.
+11. **Gesture.** Turn on Body → Auto calibration. Hold a T for 3 s in play: it calibrates
+    with buzzes (no panel). Keep holding: it must not repeat.
+12. **Launcher save and undo.** Save in the launcher: the camera files and `reach.txt` keep
+    their numbers. Delete `reach.txt` in the game: the log says `reach scale 1.00`.
+13. **No panel pipeline.** Put `no_calibration_panel_pipeline.txt` in the game folder and
+    restart: the log says the pipeline is left out; the prompt still buzzes when it would
+    show, and a T still calibrates.
 
-Report: the log's `calibrate:` lines, the player's real height, and whether step 4 felt
-right.
+Report: the log's `calibrate:` lines, the player's real height, a screenshot of the panel
+in the headset, and whether step 5 felt right.
 
 ## Next
 
-- Ship `auto_calibrate.txt` on, once the test passes (the owner's rule: features ship on).
-- Show the steps on the HUD panel, not only buzzes and the log.
+- A VR settings menu with "Recalibrate" (the owner, 2026-12-04: later).
+- Keep B from the game while the panel is up (today Jin also dodges).
+- Say why the T is not taken yet on the panel (the log has it: arms not level, a grip held).
 - Jin's shoulder width from the live pose (logged as `live`); replace the 17 cm estimate
   with the measured one.
 - A seated calibration (arms out, sitting): today the T works seated, but the recenter

@@ -270,8 +270,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"His arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"show_head.txt", Kind::On, L"Show his head", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
-        // Auto calibration (docs/AUTO-CALIBRATION.md): the gesture, and the reach scale it
-        // writes. Off until the owner has tried it in the headset.
+        // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt at every start (on: the
+        // owner, 2026-12-04), the gesture at any time (off), and the reach scale it writes.
+        {Tab::Body, L"no_calibration_prompt.txt", Kind::Off, L"Calibrate at every start: a panel asks for a T-pose (B skips)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration: hold a T-pose for 3 s to measure your body", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale, from calibration (1: the controllers as they are)", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
         {Tab::Body, L"hand_offset.txt", Kind::Numbers, L"Controller to wrist: length, depth (cm)", 2, {2.0f, 3.0f}, {-30.0f, -30.0f}, {30.0f, 30.0f}, Rule::None, true, false},

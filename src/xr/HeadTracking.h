@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/BowGrips.h"
+#include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
 #include "game/Reins.h"
 #include "game/TorsoGadgets.h"
@@ -195,5 +196,11 @@ bool RawHandPose(int hand, float position[3]);
 float FloorHeightMetres();
 // One buzz in both controllers, 0 to 1, for `durationNs`.
 void CueHands(float strength, uint64_t durationNs);
+// The calibration prompt (game/CalibrationPrompt.h): whether the headset shows the game in
+// play (from Jin's eyes, not a menu or a load, with the prompt's pipeline already tried), the
+// last B press (GetTickCount64, 0 none), and what to draw (kept for 500 ms; send it again).
+bool GameInPlay();
+uint64_t BPressTick();
+void SetCalibrationPrompt(const prompt::View& view, const prompt::Panel& panel);
 
 }  // namespace tsv::xr

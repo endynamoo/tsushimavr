@@ -51,6 +51,7 @@ add_library(tsushimavr SHARED
     src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
+    src/render/CalibrationPanel.cpp
     src/render/GadgetMesh.cpp
     src/render/GameDepthCopy.cpp
     src/render/Sparks.cpp
@@ -76,7 +77,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -1026,6 +1027,19 @@ target_include_directories(auto_calibrate_selftest PRIVATE src)
 target_compile_options(auto_calibrate_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(auto_calibrate_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(auto_calibrate_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the calibration prompt: its states (shown at the start, skipped by B or
+# after 20 s, "Done"), where the panel goes, its corners in an eye, and its image (header
+# only). Run:
+#   build\bin\calibration_prompt_selftest.exe
+add_executable(calibration_prompt_selftest tests/calibration_prompt_selftest.cpp)
+target_include_directories(calibration_prompt_selftest PRIVATE src)
+target_compile_options(calibration_prompt_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(calibration_prompt_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

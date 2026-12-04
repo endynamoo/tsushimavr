@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "game/AutoCalibrate.h"
 #include "game/CameraMath.h"
+#include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
 #include "xr/HeadTracking.h"
 
@@ -131,25 +132,35 @@ void Finish(const Session& session, const JinBody& jin) {
 
 void Run() {
     Session session;
+    prompt::Prompt prompted;
+    prompt::Panel panel;
     LARGE_INTEGER frequency{}, last{};
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&last);
     bool wasAsked = false;
     bool wasGesture = false;
     uint64_t lastWhyLog = 0;
+    uint64_t lastB = xr::BPressTick();
     JinBody jin = DefaultJin();
+    // At every start of the game: the prompt, unless no_calibration_prompt.txt.
+    if (!Exists(g_dir + L"no_calibration_prompt.txt")) {
+        prompted.Request();
+        Log("calibrate: the prompt waits for the game in play (no_calibration_prompt.txt turns "
+            "it off)");
+    } else {
+        Log("calibrate: no prompt at the start (no_calibration_prompt.txt)");
+    }
     while (g_running.load(std::memory_order_relaxed)) {
         const std::wstring askedPath = g_dir + L"calibrate_now.txt";
-        const bool asked = Exists(askedPath);
+        const bool fileAsked = Exists(askedPath);
         const bool gesture = Exists(g_dir + L"auto_calibrate.txt");
-        if (asked != wasAsked) {
-            Log("calibrate: %s", asked ? "asked (calibrate_now.txt): stand up straight, arms out "
-                                         "in a T, look ahead, hold still for 2 s"
-                                       : "no longer asked");
-            if (asked) {
-                xr::CueHands(0.5f, 120000000);
+        if (fileAsked != wasAsked) {
+            Log("calibrate: %s", fileAsked ? "asked (calibrate_now.txt): the prompt shows in play"
+                                           : "no longer asked");
+            if (fileAsked) {
+                prompted.Request();  // the launcher's "Calibrate my body" shows it too
             }
-            wasAsked = asked;
+            wasAsked = fileAsked;
         }
         if (gesture != wasGesture) {
             Log("calibrate: the T-pose gesture %s (auto_calibrate.txt)", gesture ? "ON" : "off");
@@ -160,7 +171,8 @@ void Run() {
         const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
                                             static_cast<double>(frequency.QuadPart));
         last = time;
-        if (!asked && !gesture && !session.Holding()) {
+        if (!fileAsked && !gesture && !session.Holding() &&
+            prompted.phase() == prompt::Phase::Off) {
             Sleep(250);
             continue;
         }
@@ -168,6 +180,8 @@ void Run() {
             Sleep(250);
             continue;
         }
+        // While the prompt is up, the T is taken as asked (2 s). A file alone waits for it.
+        const bool asked = prompted.Active();
         const Sample sample = Take();
         Chase chase;
         JinBody now;
@@ -177,7 +191,7 @@ void Run() {
             case Event::Started:
                 jin = now;
                 xr::CueHands(0.3f, 40000000);
-                Log("calibrate: holding the T-pose (%s)", asked ? "asked" : "gesture");
+                Log("calibrate: holding the T-pose (%s)", asked ? "prompted" : "gesture");
                 break;
             case Event::Second:
                 if (now.live) {
@@ -193,7 +207,7 @@ void Run() {
                     jin = now;
                 }
                 Finish(session, jin);
-                if (asked && !DeleteFileW(askedPath.c_str())) {
+                if (Exists(askedPath) && !DeleteFileW(askedPath.c_str())) {
                     Log("calibrate: could not remove calibrate_now.txt (error %lu)", GetLastError());
                 }
                 // Upright and looking ahead: the best moment to recenter, so crouching and
@@ -204,6 +218,44 @@ void Run() {
             default:
                 break;
         }
+        // The prompt: B (pressed since the last look) skips it while it asks for the T.
+        const uint64_t b = xr::BPressTick();
+        prompt::Input in;
+        in.dt = dt;
+        in.inPlay = xr::GameInPlay();
+        in.skip = b != lastB;
+        lastB = b;
+        in.holding = session.Holding();
+        in.progress = session.Held() / kHoldAskedS;
+        in.finished = event == Event::Finished && asked;
+        const prompt::Event shown = prompted.Update(in);
+        switch (shown) {
+            case prompt::Event::Show: {
+                cameramath::HeadSample head;
+                if (xr::LatestHead(&head)) {
+                    panel = prompt::Place(head.position, head.orientation);
+                }
+                xr::CueHands(0.5f, 120000000);
+                Log("calibrate: prompt shown: stand up straight, arms out in a T, look ahead "
+                    "(B or %.0f s without a T skips it)", prompt::kTimeoutS);
+                break;
+            }
+            case prompt::Event::Skipped:
+            case prompt::Event::TimedOut:
+                Log("calibrate: prompt %s: the last calibration (or the defaults) stays",
+                    prompt::EventName(shown));
+                if (Exists(askedPath)) {
+                    DeleteFileW(askedPath.c_str());  // the request is answered either way
+                }
+                break;
+            case prompt::Event::Finished:
+            case prompt::Event::Gone:
+                Log("calibrate: prompt %s", prompt::EventName(shown));
+                break;
+            default:
+                break;
+        }
+        xr::SetCalibrationPrompt(prompted.view(), panel);
         if (asked && !session.Holding()) {
             const uint64_t tick = GetTickCount64();
             if (tick - lastWhyLog >= 5000) {
