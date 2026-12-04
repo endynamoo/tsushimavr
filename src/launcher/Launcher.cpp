@@ -117,6 +117,7 @@ enum : int {
     kIdSkipHome,      // home: Skip launcher
     kIdSkipSettings,  // Settings' bottom bar: the same
     kIdCancelSkip,    // home: stop the countdown and open the launcher
+    kIdAutoUpdate,    // home: Auto update
     kIdSafeStart,     // home, in safe mode (--safe): play once with the extras off
     kIdPlayFlat,      // home, in safe mode: play flat
     kIdControls,      // home: open the Controls page
@@ -508,6 +509,7 @@ struct State {
     bool skipLauncher = false;  // Skip launcher: play after a 3 s countdown (LauncherCore.h DecideSkip)
     std::wstring updateSeen;    // the last release the launcher showed (an update is shown once)
     bool controlsSeen = false;  // the Controls page was shown once (ControlsTable.h ShowOnStart)
+    bool autoUpdate = false;    // Auto update: install a newer release by itself (Installer.h DecideAuto)
 };
 
 void LoadState(State* s) {
@@ -522,6 +524,7 @@ void LoadState(State* s) {
         std::string line = text.substr(start, end - start);
         start = end + 1;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (installer::AutoUpdateFromLine(line, &s->autoUpdate)) continue;
         const size_t equals = line.find('=');
         if (equals == std::string::npos) continue;
         const std::string key = line.substr(0, equals);
@@ -544,6 +547,7 @@ bool SaveState(const State& s) {
     text += "flat_profile=" + Utf8(ProfileText(s.flatProfile)) + "\n";
     text += std::string("advanced=") + (s.advanced ? "1" : "0") + "\n";
     text += std::string("skip_launcher=") + (s.skipLauncher ? "1" : "0") + "\n";
+    text += installer::AutoUpdateLine(s.autoUpdate);
     if (!s.updateSeen.empty()) text += "update_seen=" + Utf8(s.updateSeen) + "\n";
     text += controls::SeenLine(s.controlsSeen);
     text += KnownLine(Settings());
@@ -717,6 +721,7 @@ HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_ver
 Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
+HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
 HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
 int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
 int g_countdownWaits = 0; // seconds waited for the checks after the countdown
@@ -732,6 +737,10 @@ struct UpdateInfo {
 UpdateInfo g_update;
 bool g_installing = false;
 std::wstring g_installProgress;
+bool g_autoRun = false;     // the install running now was started by Auto update
+std::string g_autoTried;    // the release Auto update tried in this run (once a release)
+std::wstring g_autoNote;    // Auto update's line: why it waits, or why it failed (empty: none)
+std::wstring g_updatedNote; // "Updated to <tag>": this start came from a self-update (--updated)
 installer::FileLog* g_log = nullptr;
 std::vector<std::pair<uint32_t, uint32_t>> g_resolutions;
 std::map<HWND, COLORREF> g_textColors;  // statics that are not in the paper color
@@ -1075,9 +1084,10 @@ void ShowStatus() {
     const UpdateState us = g_update.state;
     if (f.gameFound && us != UpdateState::Off) {
         f.updateShown = true;
-        f.updateText = g_installing ? g_installProgress
-                                    : installer::UpdateLine(us, g_update.local, g_update.result.latest.tag,
-                                                            g_update.result.error);
+        f.updateText = g_installing           ? g_installProgress
+                       : !g_autoNote.empty() ? g_autoNote
+                                              : installer::UpdateLine(us, g_update.local, g_update.result.latest.tag,
+                                                                      g_update.result.error);
         f.updateLevel = us == UpdateState::UpToDate || us == UpdateState::Newer ? Level::Ok
                         : us == UpdateState::Checking                           ? Level::Waiting
                                                                                 : Level::Note;
@@ -1111,6 +1121,8 @@ void ShowStatus() {
         SetText(g_modeLine, SafeModeLine(g_startMode) + L"  \u00B7  " + mode, color::kNote);
     } else if (!g_skipNote.empty()) {
         SetText(g_modeLine, g_skipNote, color::kNote);
+    } else if (!g_updatedNote.empty()) {
+        SetText(g_modeLine, g_updatedNote + L"  ·  " + mode, color::kOk);
     } else {
         SetText(g_modeLine, mode, color::kDim);
     }
@@ -1126,6 +1138,7 @@ void ShowStatus() {
     ShowWindow(g_cancelSkip, counting ? SW_SHOW : SW_HIDE);
     for (HWND b : {g_safeStart, g_playFlat}) ShowWindow(b, g_startMode.safe && !counting ? SW_SHOW : SW_HIDE);
     Check(g_skipHome, g_state.skipLauncher);
+    Check(g_autoUpdate, g_state.autoUpdate);
     Check(g_skipSettings, g_state.skipLauncher);
 
     // The banner: only when there is something to install, or an install is running.
@@ -2108,16 +2121,20 @@ void BuildHomePage(HWND page) {
     // As wide as Play, under it (the owner, bout 135).
     const int footerWidth = 232;
     HWND footer = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-                                  S((kWidth - footerWidth) / 2), S(kHeight - 150), S(footerWidth), S(126), page, nullptr,
+                                  S((kWidth - footerWidth) / 2), S(kHeight - 160), S(footerWidth), S(150), page, nullptr,
                                   g_instance, nullptr);
     Tip(Text(footer, L"Headset", 16, 12, footerWidth - 32, 22, nullptr, color::kDim),
         L"The PC software your headset connects through: Virtual Desktop, SteamVR or Meta Quest Link. Quest Touch controllers.");
     g_headset = Make(footer, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 16, 38, footerWidth - 32, 300,
                      kIdHeadset);
     g_skipHome = Make(footer, L"BUTTON", L"Skip launcher",
-                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 86, footerWidth - 32, 26, kIdSkipHome);
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 80, footerWidth - 24, 26, kIdSkipHome);
+    g_autoUpdate = Make(footer, L"BUTTON", L"Auto update (recommended)",
+                        BS_AUTOCHECKBOX | WS_TABSTOP, 16, 108, footerWidth - 24, 26, kIdAutoUpdate);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
     Tip(g_skipHome, L"Next time, start the game right away after a 3 s countdown. Hold Shift while opening to see the launcher.");
+    Tip(g_autoUpdate, L"Join the rolling alpha: get the newest bug fixes and features as they ship. A newer release is "
+                      L"downloaded, checked and installed by itself, and the launcher starts again.");
     Tip(g_safeStart, L"Play once with the mod's extras off.");
     Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
 }
@@ -2807,10 +2824,12 @@ std::string Stamp() {
 
 // What an install may set aside (the development switches of older builds) and what it must
 // never touch (the player's settings and the launcher's own files).
-installer::Request MakeRequest(const std::wstring& game, const installer::Release& release, const std::string& sha) {
+installer::Request MakeRequest(const std::wstring& game, const installer::Release& release, const std::string& sha,
+                               bool onlyNewer = false) {
     installer::Request req;
     req.game = WithSlash(game);
     req.expectSha256 = sha;
+    req.onlyNewer = onlyNewer;
     req.tag = release.tag;
     req.asset = release.zip.name;
     req.stamp = Stamp();
@@ -2892,6 +2911,7 @@ struct InstallJob {
     std::wstring game;
     installer::Release release;
     bool writable = true;
+    bool onlyNewer = false;  // an update: InstallZip refuses a release not newer than the folder's
 };
 
 void PostProgress(void*, size_t done, size_t total) {
@@ -2952,7 +2972,7 @@ DWORD WINAPI InstallThread(LPVOID param) {
         WaitForSingleObject(lock, INFINITE);
         installer::WinFiles files;
         const installer::Result r =
-            installer::InstallZip(files, *g_log, zip, MakeRequest(job->game, job->release, job->release.zip.sha256));
+            installer::InstallZip(files, *g_log, zip, MakeRequest(job->game, job->release, job->release.zip.sha256, job->onlyNewer));
         ReleaseMutex(lock);
         CloseHandle(lock);
         out->ok = r.ok;
@@ -2975,6 +2995,23 @@ std::wstring DepText(const std::vector<installer::DepItem>& items) {
                 i.text + L"\n";
     }
     return text;
+}
+
+// The download, the checks and the install, in a thread. `autoRun`: started by Auto update.
+void BeginInstall(const installer::Release& release, bool writable, bool onlyNewer, bool autoRun) {
+    auto* job = new InstallJob{g_state.game, release, writable, onlyNewer};
+    g_installing = true;
+    g_autoRun = autoRun;
+    g_autoNote.clear();
+    g_installProgress = std::wstring(autoRun ? L"Auto update: downloading " : L"Downloading ") + Wide(release.tag) + L"...";
+    if (HANDLE thread = CreateThread(nullptr, 0, InstallThread, job, 0, nullptr)) {
+        CloseHandle(thread);
+    } else {
+        delete job;
+        g_installing = false;
+        g_autoRun = false;
+    }
+    ShowStatus();
 }
 
 void StartInstall() {
@@ -3005,26 +3042,105 @@ void StartInstall() {
     }
     if (MessageBoxW(g_window, text.c_str(), L"TsushimaVR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     g_log->Line("install: the player chose " + release.tag + " for " + installer::Utf8Of(g_state.game));
-    auto* job = new InstallJob{g_state.game, release, writable};
-    g_installing = true;
-    g_installProgress = L"Downloading " + tag + L"...";
-    if (HANDLE thread = CreateThread(nullptr, 0, InstallThread, job, 0, nullptr)) {
-        CloseHandle(thread);
-    } else {
-        delete job;
-        g_installing = false;
+    BeginInstall(release, writable, update, false);
+}
+
+// A developer's folder: launcher_dev.txt next to the launcher or in the game folder.
+bool DevFolder() {
+    return g_dev || (!g_state.game.empty() && Exists(WithSlash(g_state.game) + L"launcher_dev.txt"));
+}
+
+// Auto update (the home tick): after each update check, when the countdown ends or stops,
+// and when the tick is turned on. Installs only a newer release over a release install,
+// never a dev setup, never while the game runs or Skip launcher counts down, never with
+// administrator rights, and each release once a run. No question: the line says each step.
+void MaybeAutoUpdate() {
+    if (!g_update.result.hasLatest) {
+        g_autoNote.clear();
+        return;
     }
-    ShowStatus();
+    const installer::Release& release = g_update.result.latest;
+    installer::AutoInput in;
+    in.ticked = g_state.autoUpdate;
+    in.state = g_update.state;
+    in.dev = DevFolder();
+    in.counting = g_countdown >= 0;
+    in.installing = g_installing;
+    in.triedThisTag = g_autoTried == release.tag;
+    in.gameRunning = in.ticked && in.state == installer::UpdateState::Available && GameRunning();
+    std::vector<installer::DepItem> deps;
+    if (installer::DecideAuto(in) == installer::AutoWhy::Install) {
+        deps = InstallDeps(release, &in.writable);
+    }
+    const installer::AutoWhy why = installer::DecideAuto(in);
+    if (why == installer::AutoWhy::Busy) return;  // keep the line as it is (the failure, or the progress)
+    g_autoNote = installer::AutoNote(why, release.tag);
+    if (why != installer::AutoWhy::Install) {
+        if (!g_autoNote.empty()) g_log->Line("auto update: " + installer::Utf8Of(g_autoNote));
+        ShowStatus();
+        return;
+    }
+    g_autoTried = release.tag;
+    if (installer::DepsBlock(deps)) {
+        g_autoNote = L"Auto update " + Wide(release.tag) + L" stopped: ";
+        for (const installer::DepItem& d : deps) {
+            if (d.level == installer::DepLevel::Block) {
+                g_autoNote += d.text;
+                break;
+            }
+        }
+        g_log->Line("auto update: " + installer::Utf8Of(g_autoNote));
+        ShowStatus();
+        return;
+    }
+    g_log->Line("auto update: installing " + release.tag + " into " + installer::Utf8Of(g_state.game));
+    BeginInstall(release, in.writable, true, true);
+}
+
+// The launcher as the new version: only the game folder's TsushimaVR.exe, and only if it is
+// the one the installed manifest names (the installer checked the zip's copy before moving it
+// in; this checks what is on disk now). False: not started.
+bool RestartAsNew(const std::string& tag) {
+    const std::wstring game = WithSlash(g_state.game);
+    const std::wstring exe = game + L"TsushimaVR.exe";
+    const installer::Manifest m = installer::ParseManifest(ReadText(game + installer::kManifestPath));
+    const std::string want = m.ok ? installer::ManifestSha(m, L"TsushimaVR.exe") : std::string{};
+    const std::string data = ReadText(exe);
+    if (want.empty() || data.empty() || tsv::archive::Sha256Hex(data) != want) {
+        g_log->Line("restart: TsushimaVR.exe does not match the installed manifest: not started");
+        return false;
+    }
+    g_log->Line("restart: TsushimaVR.exe matches the manifest (sha256 " + want + "): starting it with --updated " + tag);
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    std::wstring command = L"\"" + exe + L"\" " + installer::kUpdatedArg + L" " + Wide(tag);
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, game.c_str(), &si, &pi)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    DestroyWindow(g_window);
+    return true;
 }
 
 void InstallDone(std::unique_ptr<InstallOutcome> out) {
     g_installing = false;
-    const std::wstring tag = Wide(g_update.result.latest.tag);
+    const bool autoRun = g_autoRun;
+    g_autoRun = false;
+    const std::string tagA = g_update.result.latest.tag;
+    const std::wstring tag = Wide(tagA);
     if (!out->ok) {
-        Message(L"TsushimaVR " + tag + L" was not installed: " + Wide(out->error) +
-                    L".\n\nNothing in the game folder was changed (or it was put back). The launcher log has each "
-                    L"step:\n" + g_log->Path(),
-                MB_ICONERROR);
+        if (autoRun) {
+            // No box: the line says why, the old install is as it was, and this release is not
+            // tried again in this run (the Update button still is there).
+            g_autoNote = L"Auto update " + tag + L" failed: " + Wide(out->error);
+            g_log->Line("auto update: failed: " + out->error);
+        } else {
+            Message(L"TsushimaVR " + tag + L" was not installed: " + Wide(out->error) +
+                        L".\n\nNothing in the game folder was changed (or it was put back). The launcher log has each "
+                        L"step:\n" + g_log->Path(),
+                    MB_ICONERROR);
+        }
         StartUpdateCheck();
         ShowStatus();
         return;
@@ -3039,21 +3155,17 @@ void InstallDone(std::unique_ptr<InstallOutcome> out) {
     for (const std::string& w : out->warnings) text += L"\n\n! " + Wide(w);
     if (!out->backup.empty()) text += L"\n\nThe files it replaced are in " + out->backup;
     const bool here = _wcsicmp(ExeDir().c_str(), WithSlash(g_state.game).c_str()) == 0;
+    if (autoRun) {
+        g_log->Line("auto update: " + tagA + " installed");
+        if (out->exeReplaced && here && RestartAsNew(tagA)) return;
+        g_autoNote = L"Updated to " + tag;
+        ShowStatus();
+        return;
+    }
     if (out->exeReplaced && here) {
         text += L"\n\nThe launcher starts again now, as the new version.";
         Message(text);
-        wchar_t self[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, self, MAX_PATH);
-        const std::wstring exe = g_state.game + L"TsushimaVR.exe";
-        STARTUPINFOW si{sizeof(si)};
-        PROCESS_INFORMATION pi{};
-        std::wstring command = L"\"" + exe + L"\"";
-        if (CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, g_state.game.c_str(), &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            DestroyWindow(g_window);
-            return;
-        }
+        if (RestartAsNew(tagA)) return;
     } else if (!here) {
         text += L"\n\nThe launcher is in the game folder too (TsushimaVR.exe): you can use that one from now on, "
                 L"or keep this one.";
@@ -3225,6 +3337,7 @@ void SkipTick() {
     g_skipNote = why == SkipWhy::Wait ? L"Skip launcher: the checks took too long, so here is the launcher." : SkipText(why);
     g_log->Line("skip launcher: not skipped (" + std::to_string(static_cast<int>(why)) + ")");
     ShowStatus();
+    MaybeAutoUpdate();  // the launcher stays open: an update may go in now
 }
 
 void CancelSkip() {
@@ -3232,6 +3345,7 @@ void CancelSkip() {
     g_countdown = -1;
     g_skipNote = L"Skip launcher is on: the countdown was stopped.";
     ShowStatus();
+    MaybeAutoUpdate();
 }
 
 // Play is the home screen, on the whole window; every other page is a section of Settings,
@@ -3457,7 +3571,18 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                         ShowStatus();
                     }
                     break;
+                case kIdAutoUpdate:
+                    if (code == BN_CLICKED) {
+                        g_state.autoUpdate = Checked(reinterpret_cast<HWND>(l));
+                        if (!g_state.game.empty()) SaveState(g_state);
+                        g_log->Line(std::string("auto update: turned ") + (g_state.autoUpdate ? "on" : "off"));
+                        if (!g_state.autoUpdate) g_autoNote.clear();
+                        ShowStatus();
+                        MaybeAutoUpdate();
+                    }
+                    break;
                 case kIdCheckUpdates:
+                    g_autoTried.clear();  // a check asked for: Auto update may try again
                     StartUpdateCheck();
                     ShowStatus();
                     break;
@@ -3540,6 +3665,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 g_update.result = *r;
                 g_update.state = r->ok ? r->state : installer::UpdateState::Failed;
                 ShowStatus();
+                MaybeAutoUpdate();
             }
             return 0;
         }
@@ -3690,6 +3816,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         LocalFree(args);
         if (handled) return code;
         if (!gameArg.empty()) g_gameOverride = WithSlash(gameArg);
+        // After a self-update: "Updated to <tag>" once (this start only), and no leftovers.
+        const std::string updated = installer::UpdatedTag(list);
+        if (!updated.empty()) g_updatedNote = L"Updated to " + Wide(updated);
+        for (const std::wstring& leftover : installer::SelfUpdateLeftovers(ExeDir())) DeleteFileW(leftover.c_str());
         g_startMode = StartModeFrom(list, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
     }
     installer::FileLog log;

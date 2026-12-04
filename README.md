@@ -34,7 +34,9 @@ gesture controls, and the launcher you can expect for the alpha release.
 
 **Download:** [TsushimaVR-alpha-v0.1.0-rc1.zip](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.0-alpha-rc1)
 (the release page has the install steps). Tested as a new player would install it, started
-from the launcher.
+from the launcher. Tick **Auto update (recommended)** on the launcher's home screen to join the
+rolling alpha: the newest bug fixes and features install themselves as they ship (see
+[docs/INSTALL.md](docs/INSTALL.md#updates)).
 
 **If you can see Jin's head or helmet in the headset, something is wrong:** please
 [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the launcher's report

@@ -66,11 +66,22 @@ any of them keeps them all as they are, through installs and updates too.
 
 Each time it opens, the launcher asks GitHub for the latest release (one small request).
 When there is a newer one, a banner says **Update available** with an **Update** button.
-Nothing is installed without that button, and never an older version. An update keeps your
+Nothing is installed without that button (or Auto update, below), and never an older version. An update keeps your
 settings; the files it replaces (and files of older versions that are no longer used) go to
 `TsushimaVR\backup-<date>` in the game folder, and if anything fails, everything is put back.
 **Settings**, **Help** shows the version and has **Check updates**. What the
 launcher did, step by step, is in `%LOCALAPPDATA%\TsushimaVR\launcher.log`.
+
+**Auto update (recommended)**: tick it on the home screen, under Skip launcher, to join the
+rolling alpha: you get the newest bug fixes and features as they ship. It is off until you
+tick it. When it is on and a newer release is out, the launcher downloads it, runs the same
+checks as the Update button (GitHub's SHA-256 of the zip, every file against the zip's
+manifest, nothing missing and nothing extra, GitHub's own servers only), installs it, and
+starts again as the new version ("Updated to <version>" under Play). It never installs an
+older or the same version, never while the game runs or Skip launcher counts down, never in
+a folder that needs administrator rights (press Update for that), and never in a developer's
+folder (`launcher_dev.txt`). If anything fails, the line under the banner says why and the
+old install stays as it was.
 
 A `d3d12.dll` or `dinput8.dll` in the game folder that is not the ASI loader TsushimaVR uses
 (another mod's) is left as it is; the launcher says so.

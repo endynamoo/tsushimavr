@@ -274,6 +274,7 @@ struct Fixture {
     std::string tag;
     std::string extraZipName;  // a file in the zip that the manifest does not list
     std::string badHashFor;    // a manifest line whose hash is wrong
+    std::string missingFromZip;  // a file the manifest lists that the zip lacks
     bool deflateAsi = false;
 };
 
@@ -306,6 +307,7 @@ std::string ManifestText(const Fixture& f) {
 std::string ZipOf(const Fixture& f) {
     std::vector<ZipItem> items;
     for (const auto& [name, data] : f.files) {
+        if (name == f.missingFromZip) continue;
         ZipItem it;
         it.name = name;
         it.data = data;
@@ -841,6 +843,16 @@ void TestRefused() {
         cases.push_back(c);
     }
     {
+        Case c{"refused: a file the manifest lists that the zip lacks", MakeRelease("2")};
+        c.f.missingFromZip = "TsushimaVR-INSTALL.md";
+        cases.push_back(c);
+    }
+    {
+        Case c{"refused: the manifest lists the launcher but the zip lacks it", MakeRelease("2")};
+        c.f.missingFromZip = "TsushimaVR.exe";
+        cases.push_back(c);
+    }
+    {
         Case c{"refused: a file that does not match the manifest", MakeRelease("2")};
         c.f.badHashFor = "tsushimavr.asi";
         cases.push_back(c);
@@ -892,6 +904,105 @@ void TestRefused() {
     FakeFiles fs = EmptyGame();
     Check("refused: no stamp", !InstallZip(fs, log, ZipOf(MakeRelease("2")), RequestFor("")).ok);
     Check("refused: not a zip", !InstallZip(fs, log, "junk", RequestFor("20261204-140001")).ok);
+}
+
+void TestAutoUpdate() {
+    // The tick's line in tsushimavr_launcher.ini: off by default, and it round-trips.
+    bool on = true;
+    Check("auto: off line", AutoUpdateLine(false) == "auto_update=0\n" && AutoUpdateFromLine(AutoUpdateLine(false), &on) && !on);
+    Check("auto: on line", AutoUpdateFromLine(AutoUpdateLine(true), &on) && on);
+    on = false;
+    Check("auto: CR LF", AutoUpdateFromLine("auto_update=1\r\n", &on) && on);
+    Check("auto: other lines are not it", !AutoUpdateFromLine("skip_launcher=1", &on) && !AutoUpdateFromLine("auto_updates=1", &on));
+    on = true;
+    Check("auto: junk is off", AutoUpdateFromLine("auto_update=yes", &on) && !on);
+
+    // The decision.
+    AutoInput go;
+    go.ticked = true;
+    go.state = UpdateState::Available;
+    Check("auto: ticked, newer, idle: install", DecideAuto(go) == AutoWhy::Install);
+    AutoInput x = go;
+    x.ticked = false;
+    Check("auto: not ticked", DecideAuto(x) == AutoWhy::Off);
+    for (UpdateState s : {UpdateState::UpToDate, UpdateState::Newer, UpdateState::NotInstalled, UpdateState::DevBuild,
+                          UpdateState::Unknown, UpdateState::Failed, UpdateState::Checking, UpdateState::NoRelease}) {
+        x = go;
+        x.state = s;
+        Check("auto: only Available installs", DecideAuto(x) == AutoWhy::NoUpdate);
+    }
+    x = go;
+    x.dev = true;
+    Check("auto: never over a dev setup", DecideAuto(x) == AutoWhy::DevFolder && !AutoNote(AutoWhy::DevFolder, "v1.0.0").empty());
+    x = go;
+    x.gameRunning = true;
+    Check("auto: not while the game runs", DecideAuto(x) == AutoWhy::GameRunning);
+    x = go;
+    x.counting = true;
+    Check("auto: not during the countdown", DecideAuto(x) == AutoWhy::Counting);
+    x = go;
+    x.installing = true;
+    Check("auto: not during an install", DecideAuto(x) == AutoWhy::Busy);
+    x = go;
+    x.triedThisTag = true;
+    Check("auto: once a release a run", DecideAuto(x) == AutoWhy::Busy);
+    x = go;
+    x.writable = false;
+    Check("auto: never asks for administrator rights", DecideAuto(x) == AutoWhy::NeedsAdmin);
+
+    // No downgrade, no same version, no unknown installed version.
+    Check("auto: newer rc", NotNewerError("v0.1.0-alpha-rc2", "v0.1.0-alpha-rc3").empty());
+    Check("auto: final after rc", NotNewerError("v0.1.0-alpha-rc2", "v0.1.0-alpha").empty());
+    Check("auto: rc10 after rc9", NotNewerError("v0.1.0-alpha-rc9", "v0.1.0-alpha-rc10").empty());
+    Check("auto: same refused", !NotNewerError("v0.1.0-alpha-rc2", "v0.1.0-alpha-rc2").empty());
+    Check("auto: older refused", !NotNewerError("v0.1.0-alpha-rc3", "v0.1.0-alpha-rc2").empty());
+    Check("auto: older minor refused", !NotNewerError("v0.2.0-alpha", "v0.1.9").empty());
+    Check("auto: unknown installed refused", !NotNewerError("", "v0.1.0-alpha-rc3").empty());
+    Check("auto: a release tag not a version refused", !NotNewerError("v0.1.0", "latest").empty());
+
+    // The installer refuses it too, with onlyNewer, before writing anything.
+    const auto attempt = [](const std::string& installedTag, const std::string& releaseTag, const std::string& manifestTag,
+                            bool* untouched) {
+        Fixture old = MakeRelease("1");
+        old.tag = installedTag;
+        FakeFiles fs = OldInstall(old);
+        const auto before = fs.Snapshot();
+        Fixture f = MakeRelease("2");
+        f.tag = manifestTag;
+        const std::string zip = ZipOf(f);
+        Request req = RequestFor("20261204-150000");
+        req.tag = releaseTag;
+        req.expectSha256 = archive::Sha256Hex(zip);
+        req.onlyNewer = true;
+        MemoryLog log;
+        fs.Put(kGame + L"d3d12.dll", "the pinned ASI loader");
+        const auto afterLoader = fs.Snapshot();
+        const Result r = InstallZip(fs, log, zip, req);
+        *untouched = fs.Snapshot() == afterLoader;
+        (void)before;
+        return r.ok;
+    };
+    bool untouched = false;
+    Check("auto: install refuses a downgrade", !attempt("v0.1.0-alpha-rc3", "v0.1.0-alpha-rc2", "", &untouched) && untouched);
+    Check("auto: install refuses the same version", !attempt("v0.1.0-alpha-rc2", "v0.1.0-alpha-rc2", "", &untouched) && untouched);
+    Check("auto: install refuses a manifest of another tag",
+          !attempt("v0.1.0-alpha-rc1", "v0.1.0-alpha-rc3", "v0.1.0-alpha-rc0", &untouched) && untouched);
+    Check("auto: install refuses over an unknown version", !attempt("", "v0.1.0-alpha-rc3", "", &untouched) && untouched);
+    Check("auto: install takes a newer one", attempt("v0.1.0-alpha-rc1", "v0.1.0-alpha-rc2", "v0.1.0-alpha-rc2", &untouched));
+
+    // The self-update's names and its argument.
+    const auto left = SelfUpdateLeftovers(L"D:\\Games\\Ghost\\");
+    Check("auto: leftovers", left.size() == 2 && left[0] == L"D:\\Games\\Ghost\\TsushimaVR.exe.old" &&
+                                 left[1] == L"D:\\Games\\Ghost\\TsushimaVR.exe.new");
+    Check("auto: --updated tag", UpdatedTag({L"TsushimaVR.exe", L"--updated", L"v0.1.0-alpha-rc3"}) == "v0.1.0-alpha-rc3");
+    Check("auto: --updated junk", UpdatedTag({L"x", L"--updated", L"..\\evil"}).empty() &&
+                                      UpdatedTag({L"x", L"--updated", L"v1.0.0 <b>"}).empty() &&
+                                      UpdatedTag({L"x", L"--updated"}).empty() && UpdatedTag({L"x"}).empty());
+    // The exe the restart starts is the one the manifest names.
+    Fixture f = MakeRelease("3");
+    const Manifest m = ParseManifest(ManifestText(f));
+    Check("auto: the manifest's launcher hash", ManifestSha(m, L"tsushimavr.exe") == archive::Sha256Hex("EXE 3") &&
+                                                    ManifestSha(m, L"nope.exe").empty());
 }
 
 void TestKeepAndBackups() {
@@ -979,6 +1090,7 @@ int main(int argc, char** argv) {
     TestRollback();
     TestRefused();
     TestKeepAndBackups();
+    TestAutoUpdate();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource();
 #endif
