@@ -37,6 +37,7 @@
 #include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
+#include "game/GameSound.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "game/MeleePhysics.h"
@@ -2078,6 +2079,7 @@ bool Start() {
         guard::Start(g_dir);
         camera::Start(g_dir);
         audio::Start(g_dir);
+        gamesound::Start(g_dir);  // the game's own sounds for the focus (docs/GAME-SOUND.md)
         debugtools::Start(g_dir);  // the Debug tab's newer diagnostics (src/debug/DebugTools.h)
     } else {
         Log("probe: unsupported build — pattern, page-guard and camera hooks skipped");
@@ -2105,6 +2107,7 @@ void Shutdown() {
     enemy::Stop();
     debugtools::Stop();
     audio::Stop();
+    gamesound::Stop();
     camera::Stop();
     guard::Stop();
     scan::Stop();

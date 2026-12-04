@@ -50,6 +50,7 @@
 #include "game/ArrowNock.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/GameSound.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
@@ -10706,6 +10707,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     cutsceneskip::NoteImage(kind == CameraKind::Scripted && site != kMenuReturn,
                             kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
+    // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
+    gamesound::Tick();
     g_lastView.store(view, std::memory_order_relaxed);
 
     const uint64_t frame = probe::FrameIndex();

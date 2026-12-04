@@ -158,6 +158,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
+        {L"sound_probe.txt", DebugGroup::Rendering, L"The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt (read when the game starts)"},
     };
     return all;
 }
@@ -230,6 +231,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // and the mark the mod leaves while a skip has the game's sound off.
         L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
         L"skip_seek.txt",  // the cutscene timeline probe (SkipSeekProbe.h)
+        L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
         L"react_solo.txt", L"recenter.txt", L"rein_mount.txt", L"ride_camera.txt", L"ride_steer.txt",

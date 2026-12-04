@@ -35,7 +35,7 @@ newer; `pefile` and `capstone` for `--exe`/`--asi` and `exe_diff.py` (and `numpy
    (`tools/analyze_pose_trace.py`).
 
    `plan_probe.txt` writes thousands of lines; leave it out of a long bout unless the plans
-   are the question. `standoff_probe.txt`, `audio_probe.txt` and `draw_trace.txt` are read
+   are the question. `standoff_probe.txt`, `audio_probe.txt`, `sound_probe.txt` and `draw_trace.txt` are read
    when the game starts: set them before Play.
 
 2. **Start the recording, then mark its start.** With `sync_marks.txt` on, the mod logs
@@ -100,6 +100,7 @@ that `tools/uninstall.ps1` removes it.
 | | `dred.txt` | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash |
 | | `debug_overlay.txt` | The body's debug lines over the view in the headset |
 | | `audio_probe.txt` | The game's audio listener and the sounds around it, once a second (read at start) |
+| | `sound_probe.txt` | The game's Wwise events, RTPCs and states within 0.5 s of each slow motion (a perfect parry or dodge), and a summary line: the IDs for `mushin_sound.txt` (read at start; [GAME-SOUND.md](GAME-SOUND.md)) |
 
 ### The newer probes (`src/debug/DebugTools.cpp`)
 

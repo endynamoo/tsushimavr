@@ -17,6 +17,7 @@ add_library(tsushimavr SHARED
     src/common/Ini.cpp
     src/core/GameBuild.cpp
     src/game/AudioProbe.cpp
+    src/game/GameSound.cpp
     src/game/CameraProbe.cpp
     src/game/CutsceneSkipGame.cpp
     src/game/SkipSeekProbe.cpp
@@ -371,6 +372,18 @@ add_executable(cutscene_skip_selftest tests/cutscene_skip_selftest.cpp)
 target_include_directories(cutscene_skip_selftest PRIVATE src)
 target_compile_options(cutscene_skip_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(cutscene_skip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's own sounds (src/game/GameSoundLogic.h, header only): the
+# settings in mushin_sound.txt, the sound probe's window and the focus's steps. Run:
+#   build\bin\game_sound_selftest.exe
+add_executable(game_sound_selftest tests/game_sound_selftest.cpp)
+target_include_directories(game_sound_selftest PRIVATE src)
+target_compile_options(game_sound_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(game_sound_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
