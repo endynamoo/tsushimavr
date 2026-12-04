@@ -731,9 +731,22 @@ std::atomic<bool> g_cutscenePov{true};  // no_cutscene_pov.txt turns it off
 std::mutex g_povSettingsMutex;
 cutscenepov::Settings g_povSettings;    // cutscene_pov.txt
 // The view in Jin's eyes during a cutscene, and when it was last posed. OnSetFov widens it
-// as it does the gameplay view; Jin's pose job then only hides his head.
+// as it does the gameplay view; Jin's pose job then hides his head, and gives the player a
+// share of his calm arms (PoseCutsceneArms).
 std::atomic<uintptr_t> g_povView{0};
 std::atomic<uint64_t> g_povTick{0};
+// cutscene_arms.txt (CutscenePov.h, ArmSettings): the player's arms in a cutscene from his
+// eyes. And where the view is, for the controllers: the eye (world cm), the XR-to-game turn
+// and the recenter's position, as HandFrame has them in play.
+std::mutex g_povArmsMutex;
+cutscenepov::ArmSettings g_povArms;  // under g_povArmsMutex
+struct PovHands {
+    uint64_t tick = 0;
+    float eye[3] = {};
+    float turn = 0.0f;
+    float recenter[3] = {};
+};
+PovHands g_povHands;  // under g_povArmsMutex
 
 bool CutscenePovActive() {
     return g_povView.load(std::memory_order_relaxed) &&
@@ -4979,6 +4992,129 @@ void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
 void PublishKnuckles(uintptr_t job, uintptr_t joints);
 void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& before, bool bowOut);
 
+// One arm, with nothing kept for play (PoseArmSafely keeps the elbow for the gadgets).
+bool PoseCutsceneArmSafely(uintptr_t joints, uint32_t count, int side,
+                           const nativearms::HandTarget& target,
+                           const nativearms::ElbowGuide& guide) {
+    __try {
+        return nativearms::PoseArm(reinterpret_cast<float*>(joints), count, side, target, guide);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A cutscene from his eyes (docs/CUTSCENE-POV.md, "Arms"): the player's tracked hands get a
+// share of his arms while the scene leaves them calm (cutscenepov::ArmBlend, cutscene_arms.txt).
+// The scene keeps the rest of his body. The controllers are placed as in play (PoseJinArms):
+// from the eye, turned from XR space by the view's heading.
+void PoseCutsceneArms(uintptr_t job, uintptr_t joints, uint32_t count) {
+    cutscenepov::ArmSettings settings;
+    PovHands hands;
+    {
+        std::lock_guard lock(g_povArmsMutex);
+        settings = g_povArms;
+        hands = g_povHands;
+    }
+    static std::mutex mutex;
+    static cutscenepov::ArmBlend blend[2];
+    static LARGE_INTEGER last{};
+    static uint64_t lastLog = 0;
+    static float most[2] = {}, fastest[2] = {};
+    static int posed[2] = {}, images = 0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    const uint64_t now = GetTickCount64();
+    float world[16]{};  // his root: rows forward, left, up, position
+    bool usable = settings.share > 0.0f && hands.tick != 0 && now - hands.tick <= 100 &&
+                  ReadFloats(job, world, 16);
+    for (int row = 0; row < 3 && usable; ++row) {
+        const float* axis = world + row * 4;
+        usable = std::fabs(nativearms::Dot(axis, axis) - 1.0f) < 0.02f;
+    }
+    float chest[(nativespine::kChest + 1) * 16]{};
+    nativespine::Torso torso;
+    usable = usable && ReadFloats(joints, chest, (nativespine::kChest + 1) * 16) &&
+             nativespine::ReadTorso(chest, nativespine::kChest + 1, &torso);
+    if (!usable) {
+        blend[0].Reset();
+        blend[1].Reset();
+        return;
+    }
+    const auto toModel = [&world](const float v[3], float out[3]) {
+        for (int row = 0; row < 3; ++row) {
+            out[row] = nativearms::Dot(v, world + row * 4);
+        }
+    };
+    ++images;
+    for (int side = 0; side < 2; ++side) {
+        const nativearms::ArmJoints& arm = nativearms::kArms[side];
+        float shoulder[3]{}, hand[3]{}, wrist[3]{};
+        const bool read = ReadFloats(joints + arm.upper * 0x40 + 0x30, shoulder, 3) &&
+                          ReadFloats(joints + arm.hand * 0x40 + 0x30, hand, 3);
+        for (int i = 0; i < 3; ++i) {
+            wrist[i] = read ? hand[i] - shoulder[i] : NAN;  // the scene's, before our edit
+        }
+        float position[3]{}, orientation[4]{};
+        const uint64_t tick = xr::HandPoseTickMs(side);
+        const bool tracked = tick != 0 && now - tick <= 100 &&
+                             xr::HandPose(side, position, orientation);
+        const float share = blend[side].Update(wrist, tracked, true, dt, settings);
+        most[side] = std::fmax(most[side], share);
+        fastest[side] = std::fmax(fastest[side], blend[side].speed());
+        if (!(share > 0.0f)) {
+            continue;
+        }
+        float stage[3], game[3], turned[3], grip[3], axes[3][3];
+        for (int i = 0; i < 3; ++i) {
+            stage[i] = position[i] - hands.recenter[i];
+        }
+        cameramath::StageToGame(stage, game);
+        cameramath::Yaw(hands.turn, game, turned);
+        for (int i = 0; i < 3; ++i) {
+            turned[i] = hands.eye[i] + turned[i] * 100.0f - world[12 + i];  // from his root
+        }
+        toModel(turned, grip);
+        for (int axis = 0; axis < 3; ++axis) {
+            float unit[3] = {0.0f, 0.0f, 0.0f};
+            unit[axis] = 1.0f;
+            cameramath::Rotate(orientation, unit, stage);
+            cameramath::StageToGame(stage, game);
+            cameramath::Yaw(hands.turn, game, turned);
+            toModel(turned, axes[axis]);
+        }
+        nativearms::HandTarget target = nativearms::TargetFromGrip(
+            side, grip, axes[0], axes[1], axes[2], g_palmLength.load(std::memory_order_relaxed),
+            g_palmDepth.load(std::memory_order_relaxed));
+        if (!BlendHandSafely(reinterpret_cast<const float*>(joints), count, side, share, &target,
+                             share)) {
+            continue;
+        }
+        nativearms::ElbowGuide guide;
+        nativespine::TorsoElbows(torso, side, &guide);
+        guide.start = g_liftStart.load(std::memory_order_relaxed) * 0.0174532925f;
+        guide.full = g_liftFull.load(std::memory_order_relaxed) * 0.0174532925f;
+        if (PoseCutsceneArmSafely(joints, count, side, target, guide)) {
+            ++posed[side];
+        }
+    }
+    if (now - lastLog >= 1000) {
+        lastLog = now;
+        Log("cutscene: arms (share %.2f): the player's share up to %.2f left, %.2f right; the "
+            "scene's wrists up to %.0f and %.0f cm/s; posed %d and %d of %d images",
+            settings.share, most[0], most[1], fastest[0], fastest[1], posed[0], posed[1],
+            images);
+        most[0] = most[1] = fastest[0] = fastest[1] = 0.0f;
+        posed[0] = posed[1] = images = 0;
+    }
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -5019,7 +5155,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         }
     }
     if (CutscenePovActive()) {
-        // A cutscene seen from his eyes: the game keeps his whole body; only the head goes.
+        // A cutscene seen from his eyes: the game keeps his body; the head goes, and the
+        // player has a share of his arms while the scene leaves them calm.
+        PoseCutsceneArms(job, joints, count);
         if (g_headJointsReady.load(std::memory_order_acquire) &&
             g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count)) {
             g_headHidden.fetch_add(1, std::memory_order_relaxed);
@@ -8802,11 +8940,11 @@ void EndCutsceneRun(const char* why) {
     g_povRunActive.store(false, std::memory_order_relaxed);
     const cutscenepov::Summary& sum = run.director.summary();
     Log("cutscene: ended after %.1f s (%s; camera +0x%X): in Jin's eyes %.1f s (%.0f%%), %d "
-        "switches, %d cuts, %d comfort exits, most shake %.0f cm/s, most turn %.0f deg/s; "
-        "first image: %s; last on the screen for: %s",
+        "switches, %d cuts, %d comfort exits, %d far shots, most shake %.0f cm/s, most turn "
+        "%.0f deg/s; first image: %s; last on the screen for: %s",
         sum.seconds, why, run.site, sum.povSeconds,
         sum.seconds > 0.0f ? 100.0f * sum.povSeconds / sum.seconds : 0.0f, sum.switches,
-        sum.cuts, sum.wild, sum.mostShake, sum.mostTurn / cutscenepov::kDegree,
+        sum.cuts, sum.wild, sum.farShots, sum.mostShake, sum.mostTurn / cutscenepov::kDegree,
         cutscenepov::ReasonText(sum.firstReason),
         sum.flatReason == cutscenepov::Reason::Pov ? "never"
                                                    : cutscenepov::ReasonText(sum.flatReason));
@@ -8999,6 +9137,19 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
     eye[14] = decision.eye[2];
     float centre[16];
     cameramath::ComposeView(eye, decision.facing, head, run.origin, centre);
+    if (decision.changed) {
+        xr::NoteCutsceneEyes();  // a short fade from black: no pop from the screen
+    }
+    {
+        // For the controllers in his pose job (PoseCutsceneArms), as HandFrame in play.
+        std::lock_guard armsLock(g_povArmsMutex);
+        g_povHands.tick = now;
+        g_povHands.turn = decision.facing - run.origin.yaw;
+        for (int i = 0; i < 3; ++i) {
+            g_povHands.eye[i] = decision.eye[i];
+            g_povHands.recenter[i] = run.origin.position[i];
+        }
+    }
     thread_local float t_povPose[16];
     capture::RenderedView rendered;
     const float halfIpd = xr::HalfIpdMetres();
@@ -12327,14 +12478,39 @@ void ControlThread() {
                     std::lock_guard lock(g_povSettingsMutex);
                     g_povSettings = settings;
                 }
-                Log("cutscene: settings%s: shots up to %.0f m from Jin, too hard past %.0f cm/s "
-                    "of shake or %.0f deg/s of turn, calm for %.1f s, the view turns with him "
-                    "at %.0f deg/s, lean %.0f cm; %d more cameras in his eyes, %d never; %d "
+                Log("cutscene: settings%s: shots up to %.0f m from Jin (the game's camera "
+                    "past it, his eyes again within %.0f m for %.1f s), too hard past %.0f "
+                    "cm/s of shake or %.0f deg/s of turn, calm for %.1f s, the view turns with "
+                    "him at %.0f deg/s, lean %.0f cm; %d more cameras in his eyes, %d never; %d "
                     "lines not understood",
                     text.empty() ? " (the defaults)" : " (cutscene_pov.txt)",
-                    settings.maxDistance * 0.01f, settings.wildShake,
+                    settings.maxDistance * 0.01f, settings.returnDistance * 0.01f,
+                    settings.returnSeconds, settings.wildShake,
                     settings.wildTurn / cutscenepov::kDegree, settings.calmSeconds,
                     settings.yawRate / cutscenepov::kDegree, settings.leanLimit, pov, flat, bad);
+            }
+        }
+        // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
+        // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
+        {
+            static std::string lastText = "?";
+            std::ifstream file(g_dir + L"cutscene_arms.txt");
+            const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
+                                                        std::istreambuf_iterator<char>())
+                                          : std::string();
+            if (text != lastText) {
+                lastText = text;
+                cutscenepov::ArmSettings arms;
+                const bool understood = cutscenepov::ParseArms(text.c_str(), &arms);
+                {
+                    std::lock_guard lock(g_povArmsMutex);
+                    g_povArms = arms;
+                }
+                Log("cutscene: arms%s: the player's share %.2f of calm arms (all of it under %.0f "
+                    "cm/s of the scene's wrist, none past %.0f)%s",
+                    text.empty() ? " (the defaults)" : " (cutscene_arms.txt)", arms.share,
+                    arms.calmSpeed, arms.busySpeed,
+                    understood ? "" : "; cutscene_arms.txt NOT understood, the defaults");
             }
         }
         // show_head.txt turns off the head-joint edit.

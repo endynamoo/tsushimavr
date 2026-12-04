@@ -25,7 +25,8 @@ enum class Reason : uint8_t {
     NotCinematic,  // an unknown scripted camera without the game's cutscene FOV code
     NoJin,         // Jin's pawn or skeleton cannot be read
     JinStill,      // his skeleton is not being posed (a stand-in plays him, or he is hidden)
-    JinFar,        // the shot is far from him (another place, or a stand-in)
+    JinFar,        // the shot is far from him: the game's camera is left to show it, so that
+                   // the engine does not draw (and stream) two places at once
     Wild,          // his head moves too hard to ride along (comfort)
 };
 
@@ -41,7 +42,7 @@ inline const char* ReasonText(Reason reason) {
         case Reason::NotCinematic: return "an unknown camera without the cutscene FOV code";
         case Reason::NoJin: return "Jin cannot be read";
         case Reason::JinStill: return "Jin's skeleton is not posed";
-        case Reason::JinFar: return "the shot is far from Jin";
+        case Reason::JinFar: return "the shot is far from Jin (the game's camera shows it)";
         case Reason::Wild: return "his head moves too hard (comfort)";
     }
     return "?";
@@ -52,7 +53,13 @@ constexpr int kListedSites = 8;
 
 // cutscene_pov.txt (all optional; see ParseLine): the comfort limits and the camera lists.
 struct Settings {
-    float maxDistance = 2500.0f;   // cm from the shot's camera to Jin's head
+    // cm from the shot's camera to Jin's head. Past it, the game's own camera (bout 131: the
+    // intro's frame rate fell by a third when a shot cut 15.6 m away while the view stayed
+    // in his eyes; docs/CUTSCENE-POV.md, "Far shots"). Back in his eyes only once the shot
+    // is within returnDistance for returnSeconds: no flicker at the edge.
+    float maxDistance = 1200.0f;
+    float returnDistance = 900.0f;
+    float returnSeconds = 0.4f;
     float headMaxAge = 0.15f;      // s since his skeleton was last posed
     float graceSeconds = 0.2f;     // a lost Jin keeps the last eye this long before the screen
     float cutDistance = 60.0f;     // cm in one image: a cut (teleport), snapped, not smoothed
@@ -98,8 +105,10 @@ inline bool AddSite(uint32_t (&sites)[kListedSites], uint32_t site) {
 }
 
 // One line of cutscene_pov.txt: "<name> <value>", '#' starts a comment. Names: pov <hex site>,
-// flat <hex site>, distance <cm>, shake <cm/s>, turn <deg/s>, calm <s>, yaw <deg/s> (0: the
-// view never turns with him), lean <cm>. Returns false for a line it does not understand.
+// flat <hex site>, distance <cm> (the return distance goes to 75% of it), return <cm> (at
+// most the distance), wait <s> (near this long before his eyes again), shake <cm/s>, turn
+// <deg/s>, calm <s>, yaw <deg/s> (0: the view never turns with him), lean <cm>. Returns false
+// for a line it does not understand.
 inline bool ParseLine(const char* line, Settings* settings) {
     while (*line == ' ' || *line == '\t') {
         ++line;
@@ -136,6 +145,11 @@ inline bool ParseLine(const char* line, Settings* settings) {
     }
     if (is("distance") && value >= 100.0f) {
         settings->maxDistance = value;
+        settings->returnDistance = value * 0.75f;
+    } else if (is("return") && value >= 50.0f) {
+        settings->returnDistance = value < settings->maxDistance ? value : settings->maxDistance;
+    } else if (is("wait") && value <= 10.0f) {
+        settings->returnSeconds = value;
     } else if (is("shake") && value >= 10.0f) {
         settings->wildShake = value;
         settings->calmShake = value * 0.4f;
@@ -178,7 +192,18 @@ struct Sample {
     float camera[3] = {};      // the shot's camera, world cm
 };
 
-// The reasons that do not depend on how he moves, in their order.
+// cm from the shot's camera to his head; NaN for a torn read.
+inline float ShotDistance(const Sample& s) {
+    float d2 = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float d = s.head[i] - s.camera[i];
+        d2 += d * d;
+    }
+    return std::sqrt(d2);
+}
+
+// The reasons that do not depend on how he moves, in their order. The Director adds the far
+// shot's hysteresis on top (a shot back within maxDistance may still be too far).
 inline Reason HardReason(const Sample& s, const Settings& settings) {
     if (!s.enabled) return Reason::Off;
     if (s.hold) return Reason::Hold;
@@ -189,12 +214,7 @@ inline Reason HardReason(const Sample& s, const Settings& settings) {
     if (!s.cinematic && !Listed(settings.povSites, s.site)) return Reason::NotCinematic;
     if (!s.jinRead) return Reason::NoJin;
     if (!(s.headAge <= settings.headMaxAge)) return Reason::JinStill;
-    float d2 = 0.0f;
-    for (int i = 0; i < 3; ++i) {
-        const float d = s.head[i] - s.camera[i];
-        d2 += d * d;
-    }
-    if (!(d2 <= settings.maxDistance * settings.maxDistance)) return Reason::JinFar;
+    if (!(ShotDistance(s) <= settings.maxDistance)) return Reason::JinFar;
     return Reason::Pov;
 }
 
@@ -288,6 +308,7 @@ struct Summary {
     int switches = 0;        // between the eyes and the screen
     int cuts = 0;
     int wild = 0;            // times it left his eyes for comfort
+    int farShots = 0;        // times it left his eyes for a far shot (the game's camera)
     float mostShake = 0.0f;
     float mostTurn = 0.0f;   // rad/s
     Reason firstReason = Reason::Off;   // of the first image
@@ -304,7 +325,25 @@ public:
         const float dt = s.dt > 0.0f && s.dt < 0.25f ? s.dt : 0.0f;
         summary_.seconds += dt;
         const bool wasPov = pov_;
+        // A far shot: the game's camera at once past maxDistance; his eyes again only after
+        // returnSeconds within returnDistance. Only a readable Jin moves it.
+        const float distance = ShotDistance(s);
+        if (s.jinRead && std::isfinite(distance)) {
+            if (!away_ && distance > settings.maxDistance) {
+                away_ = true;
+                near_ = 0.0f;
+                if (pov_) ++summary_.farShots;
+            } else if (away_) {
+                near_ = distance <= settings.returnDistance ? near_ + dt : 0.0f;
+                if (near_ >= settings.returnSeconds) {
+                    away_ = false;
+                }
+            }
+        }
         Reason hard = HardReason(s, settings);
+        if (hard == Reason::Pov && away_) {
+            hard = Reason::JinFar;
+        }
         // A Jin lost for a moment (a hitch, a skipped pose) keeps the last eye a little.
         const bool losable = hard == Reason::NoJin || hard == Reason::JinStill;
         if (pov_ && losable && grace_ + dt <= settings.graceSeconds) {
@@ -376,6 +415,7 @@ public:
     const Summary& summary() const { return summary_; }
     const Motion& motion() const { return motion_; }
     bool everPov() const { return everPov_; }
+    bool away() const { return away_; }  // a far shot: the game's camera until it is near
 
 private:
     static constexpr int kStorm = 8;
@@ -438,6 +478,8 @@ private:
     bool pov_ = false;
     bool wild_ = false;
     bool everPov_ = false;
+    bool away_ = false;
+    float near_ = 0.0f;   // s the far shot has been back within returnDistance
     float calm_ = 0.0f;
     float grace_ = 0.0f;
     float eye_[3] = {};
@@ -483,5 +525,127 @@ inline float AngleToHead(const float camera[16], const float head[3]) {
                       std::sqrt(length2);
     return std::acos(dot > 1.0f ? 1.0f : (dot < -1.0f ? -1.0f : dot)) / kDegree;
 }
+
+// The fade into his eyes (the comfort vignette's whole-view darkening): dark at once, held
+// for the first images (the far place may still be streaming in), then up. 0 is clear.
+constexpr float kFadeHoldMs = 80.0f;
+constexpr float kFadeEndMs = 330.0f;
+
+inline float EntryFade(float ms) {
+    if (!(ms >= 0.0f) || ms >= kFadeEndMs) return 0.0f;
+    if (ms < kFadeHoldMs) return 1.0f;
+    return 1.0f - (ms - kFadeHoldMs) / (kFadeEndMs - kFadeHoldMs);
+}
+
+// ------------------------------------------------------------------ arms in his eyes
+//
+// In a cutscene from his eyes the player's tracked arms get a share of Jin's arms over the
+// scene's animation (the owner, bout 131: "you should be able to wave a hand"), only while the
+// scene leaves his arms calm (he stands, sits or rides): the game's wrist about his shoulder
+// barely moves. A gesture, a grab or a fight moves it fast, and the arm goes back to the
+// scene at once, staying with it a little after. Never the body or the legs.
+struct ArmSettings {
+    float share = 0.5f;         // the player's most of an arm (0 off, 1 all of it)
+    float calmSpeed = 25.0f;    // cm/s of the game's wrist about the shoulder: calm, all of it
+    float busySpeed = 90.0f;    // cm/s: the scene uses the arm, none of it
+    float holdSeconds = 0.6f;   // a busy arm stays the scene's this long after it calms
+    float riseTau = 0.5f;       // s: the share comes in slowly
+    float fallTau = 0.08f;      // and goes at once
+    float speedTau = 0.1f;      // s: the wrist's speed is smoothed this much
+};
+
+// cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the share 0 to 1 (0 is off). No
+// file, or no number: the defaults. False for numbers out of range (nothing is changed).
+inline bool ParseArms(const char* text, ArmSettings* settings) {
+    float value[3] = {};
+    int count = 0;
+    const char* at = text;
+    while (count < 3) {
+        char* end = nullptr;
+        const float v = std::strtof(at, &end);
+        if (end == at) break;
+        value[count++] = v;
+        at = end;
+    }
+    if (count == 0) {
+        return true;
+    }
+    ArmSettings out = *settings;
+    if (!(value[0] >= 0.0f && value[0] <= 1.0f)) return false;
+    out.share = value[0];
+    if (count >= 3) {
+        if (!(value[1] >= 0.0f && value[2] > value[1] && value[2] <= 1000.0f)) return false;
+        out.calmSpeed = value[1];
+        out.busySpeed = value[2];
+    } else if (count == 2) {
+        return false;
+    }
+    *settings = out;
+    return true;
+}
+
+// The player's share of one arm for its calm: all of `share` at calmSpeed and below, none at
+// busySpeed and above, eased between.
+inline float CalmShare(float speed, const ArmSettings& settings) {
+    if (!(speed >= 0.0f)) return 0.0f;
+    const float span = settings.busySpeed - settings.calmSpeed;
+    float t = span > 0.0f ? (settings.busySpeed - speed) / span
+                          : (speed <= settings.calmSpeed ? 1.0f : 0.0f);
+    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    return settings.share * t * t * (3.0f - 2.0f * t);
+}
+
+// One arm's share, image by image.
+class ArmBlend {
+public:
+    void Reset() { *this = ArmBlend(); }
+
+    // `wrist`: the game's wrist from his shoulder (model space, cm), before any edit of ours.
+    // `tracked`: the player's controller for this hand is tracked. `pov`: the view is in his
+    // eyes. Returns the player's share of the arm now.
+    float Update(const float wrist[3], bool tracked, bool pov, float dt,
+                 const ArmSettings& settings) {
+        const bool finite =
+            std::isfinite(wrist[0]) && std::isfinite(wrist[1]) && std::isfinite(wrist[2]);
+        if (!finite || !(dt > 0.0f) || dt > 0.25f || !valid_) {
+            // A start (or a gap): the arm's speed is not known, so it starts from the scene.
+            valid_ = finite;
+            for (int i = 0; i < 3; ++i) last_[i] = finite ? wrist[i] : 0.0f;
+            speed_ = 0.0f;
+            share_ = 0.0f;
+            busy_ = 0.0f;
+            return 0.0f;
+        }
+        float d2 = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            const float d = wrist[i] - last_[i];
+            d2 += d * d;
+            last_[i] = wrist[i];
+        }
+        speed_ += (std::sqrt(d2) / dt - speed_) * Follow(dt, settings.speedTau);
+        if (speed_ >= settings.busySpeed) {
+            busy_ = settings.holdSeconds;
+        } else if (busy_ > 0.0f) {
+            busy_ = busy_ > dt ? busy_ - dt : 0.0f;
+        }
+        const float target =
+            tracked && pov && busy_ <= 0.0f ? CalmShare(speed_, settings) : 0.0f;
+        share_ += (target - share_) *
+                  Follow(dt, target > share_ ? settings.riseTau : settings.fallTau);
+        if (share_ < 0.001f) share_ = 0.0f;
+        return share_;
+    }
+
+    float speed() const { return speed_; }
+    float share() const { return share_; }
+    bool busy() const { return busy_ > 0.0f; }
+
+private:
+    bool valid_ = false;
+    float last_[3] = {};
+    float speed_ = 0.0f;
+    float share_ = 0.0f;
+    float busy_ = 0.0f;  // s the arm stays the scene's
+};
 
 }  // namespace tsv::cutscenepov
