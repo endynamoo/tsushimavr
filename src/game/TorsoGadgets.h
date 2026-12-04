@@ -90,9 +90,11 @@ inline constexpr Place kPlaces[kItems] = {
     {Item::Gourd, Anchor::Belt, {25.0f, -20.0f, 2.0f}, true, "on the belt at his right front"},
     // Bout 107 (the owner): "perhaps put kunai on a forearm": on the left forearm, taken by
     // the right hand across the body, far from the hilt at his left hip. Bout 108: "anchored on
-    // both ends and on the left side of the left forearm": flat on its outer side, the
-    // handles' ends 1 cm behind the wrist and the points 23 (the elbow is 24 back).
-    {Item::Kunai, Anchor::Wrist, {-5.0f, 4.5f, 0.0f}, true, "on the left forearm"},
+    // both ends and on the left side of the left forearm"; bout 109: "lay flat, anchored
+    // completely to the arms": flat on the back of the forearm (its outer, left side in a
+    // handshake grip), rolling with it, the handles' ends 1 cm behind the wrist and the points
+    // 23 (the elbow is 24 back).
+    {Item::Kunai, Anchor::Wrist, {-5.0f, 0.0f, 4.0f}, true, "on the left forearm"},
     {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
@@ -182,6 +184,11 @@ struct Body {
     // owner, bout 108: "anchored on both ends").
     bool elbowKnown = false;
     float elbow[3] = {};
+    // The back of the left hand (out of its palm): the forearm's own top, which turns with it.
+    // With it a thing on the forearm rolls with the arm, locked to it (the owner, bout 109:
+    // "lay flat, anchored completely to the arms"); without it his up is the top.
+    bool wristUpKnown = false;
+    float wristUp[3] = {0.0f, 0.0f, 1.0f};
 };
 
 // Jin standing at rest, the player upright, as the pose thread logged it in bouts 98 to 100
@@ -265,7 +272,7 @@ inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
                 return false;
             }
             // Along the forearm, elbow to wrist (along the fingers without the elbow); its up
-            // as near his up as can be.
+            // the back of the hand (as near his up as can be without it).
             float f[3] = {body.wristForward[0], body.wristForward[1], body.wristForward[2]};
             if (body.elbowKnown) {
                 const float arm[3] = {body.wrist[0] - body.elbow[0], body.wrist[1] - body.elbow[1],
@@ -282,6 +289,11 @@ inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
                 return false;
             }
             float u[3] = {0.0f, 0.0f, 1.0f};
+            if (body.wristUpKnown) {
+                for (int i = 0; i < 3; ++i) {
+                    u[i] = body.wristUp[i];
+                }
+            }
             for (int i = 0; i < 3; ++i) {
                 f[i] /= fl;
             }
@@ -365,10 +377,10 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
         out->at[i] = place[i];
     }
     if (item == Item::Kunai) {
-        // Along the left forearm, points toward the elbow, flat on its outer (left) side.
+        // Along the left forearm, points toward the elbow, flat on its back (the frame's up).
         for (int i = 0; i < 3; ++i) {
             z[i] = -f.forward[i];
-            x[i] = f.up[i];
+            x[i] = f.left[i];
         }
         if (!Unit(z)) {
             return false;

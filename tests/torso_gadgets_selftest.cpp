@@ -1135,8 +1135,26 @@ void TestWorn() {
     tg::Frame wrist;
     Check("worn: wrist frame", tg::AnchorFrame(armed, tg::Anchor::Wrist, &wrist));
     Check("worn: kunai on the forearm", tg::PlacePoint(armed, tg::kPlaces[Index(Item::Kunai)], place));
-    Check("worn: the kunai behind the wrist, on its left side",
-          place[0] < 30.0f && place[1] > 12.0f && Near(place[2], 110.0f, 0.5f));
+    Check("worn: the kunai behind the wrist, on the back of the forearm",
+          place[0] < 30.0f && Near(place[1], 10.0f, 0.5f) && place[2] > 113.0f);
+    {
+        // Bout 109: "anchored completely to the arms": the hand turned thumb up (its back to
+        // his left), the kunai turns with it, onto the arm's left side, still flat on it.
+        tg::Body rolled = armed;
+        rolled.wristUpKnown = true;
+        rolled.wristUp[0] = 0.0f;
+        rolled.wristUp[1] = 1.0f;
+        rolled.wristUp[2] = 0.0f;
+        tg::Frame turned;
+        float side[3];
+        tg::Pose flat;
+        Check("worn: rolled with the hand",
+              tg::AnchorFrame(rolled, tg::Anchor::Wrist, &turned) && turned.up[1] > 0.99f &&
+                  tg::PlacePoint(rolled, tg::kPlaces[Index(Item::Kunai)], side) &&
+                  side[1] > 13.0f && Near(side[2], 110.0f, 0.5f) &&
+                  tg::WornPose(Item::Kunai, turned, side, &flat) &&
+                  std::fabs(flat.y[1]) > 0.99f);
+    }
     {
         // Bout 108: "anchored on both ends": with the elbow known the forearm's own line is its
         // forward, whichever way the hand bends.
@@ -1155,7 +1173,8 @@ void TestWorn() {
         tg::Pose worn;
         Check("worn: the kunai along the forearm, both ends on it",
               tg::WornPose(Item::Kunai, line, onArm, &worn) && worn.z[0] < -0.85f &&
-                  worn.y[1] > 0.9f);
+                  std::fabs(worn.y[0] * line.up[0] + worn.y[1] * line.up[1] +
+                            worn.y[2] * line.up[2]) > 0.99f);
         bent.elbow[0] = 29.0f;  // 1 cm from the wrist: not a forearm, the fingers again
         bent.elbow[2] = 110.0f;
         Check("worn: no forearm, the fingers",

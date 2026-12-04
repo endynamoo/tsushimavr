@@ -5422,9 +5422,13 @@ torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& to
         if (leftHand) {
             body.wrist[i] = leftHand[12 + i];
             body.wristForward[i] = leftHand[i];
+            // Its Y is Z (away from the thumb) x X (the fingers): into the palm. The back of
+            // the hand is the other way.
+            body.wristUp[i] = -leftHand[4 + i];
         }
     }
     body.wristKnown = leftHand && leftTracked;
+    body.wristUpKnown = body.wristKnown;
     return body;
 }
 
