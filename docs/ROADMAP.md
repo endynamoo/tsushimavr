@@ -255,6 +255,22 @@ encounter, at a stable frame rate.
 
 ---
 
+## Beta: hand-to-hand combat
+
+The owner (2026-12-04, while testing the tanto): hand-to-hand combat is planned for the beta.
+The tanto is the backup when the katana is swatted away or lost (`TANTO.md`); with both blades
+gone, Jin should still be able to fight with his hands. Not started. What it can build on:
+
+- The hands already stop at the world and at Jin's body (`HandTouch.h`, `SelfTouch.h`), and the
+  blade's physics is made from a blade's numbers and its frame in the hand (`HeldBlade.h`), so a
+  fist can be one more "blade": short, round, held at the knuckles.
+- Real hits (`RealHit.cpp`) follow any blade's points and their speed; blocks (`BlockHit.cpp`)
+  any segment an attack must cross.
+- To find: whether the game has unarmed attacks or reactions to play for a punch's hit, and
+  how a hit without a weapon is made (damage, stagger, sounds).
+
+---
+
 ## Phase 6 — Distribution and polish
 
 - Installer (detects game folder, backs up, uninstalls), version check against pinned

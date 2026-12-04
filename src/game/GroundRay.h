@@ -13,7 +13,7 @@
 
 namespace tsv::groundray {
 
-inline constexpr int kItems = 2;  // 0 the katana, 1 the scabbard
+inline constexpr int kItems = 3;  // 0 the katana, 1 the scabbard, 2 the tanto
 
 // base: the game's image. If the game's code is not as expected, nothing is ever cast.
 void Install(uintptr_t base);

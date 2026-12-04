@@ -33,10 +33,11 @@ void TestConfig() {
     Check("config: an empty file is on, with the defaults",
           c.on && c.reach == kReachDefault && c.neck == kNeckDefault &&
               c.damage == kDamageDefault && c.crouch == kCrouchDefault &&
-              c.button == Button::Y && c.attach == kAttachDefault && c.assassinate && c.grip == 0.0f);
-    c = Parse(true, "reach 15\nneck 25, damage 0.25 crouch 30 grip -3 button rt attach 640");
+              c.button == Button::Y && c.attach == kAttachDefault && c.assassinate && c.grip == kGripDefault &&
+              c.weight == kWeightDefault && c.drop && c.spare == kSpareDefault);
+    c = Parse(true, "reach 15\nneck 25, damage 0.25 crouch 30 grip -3 button rt attach 640 weight 0.5 nodrop spare 700");
     Check("config: every word", c.reach == 15.0f && c.neck == 25.0f && c.damage == 0.25f &&
-                                    c.crouch == 30.0f && c.grip == -3.0f &&
+                                    c.crouch == 30.0f && c.grip == -3.0f && c.weight == 0.5f && !c.drop && c.spare == 700 &&
                                     c.button == Button::RightTrigger && c.attach == 640);
     c = Parse(true, "REACH 99 neck 2 damage -1 button z");
     Check("config: out of range keeps the default",
@@ -45,7 +46,12 @@ void TestConfig() {
     c = Parse(true, "damage 0 noassassinate button x");
     Check("config: no hits, no assassinations, X",
           c.damage == 0.0f && !c.assassinate && c.button == Button::X);
+    c = Parse(true, "");
+    Check("joint: 637 with the katana in its scabbard", AttachJoint(c, false) == 637);
+    Check("joint: 639 with the katana out (on 637)", AttachJoint(c, true) == 639);
     c = Parse(true, "attach 0");
+    Check("joint: attach 0 moves its own, katana out or not",
+          AttachJoint(c, true) == 0 && AttachJoint(c, false) == 0);
     Check("config: attach 0 moves its own joint", c.attach == 0);
     c = Parse(true, "attach 5000");
     Check("config: attach out of range keeps 637", c.attach == kAttachDefault);
@@ -133,8 +139,21 @@ void TestReverse() {
     Check("reverse: the handle in the fingers", std::fabs(handleZ - kGripMiddle) < 1e-4f);
     Check("reverse: the blade out of the little finger's side", tipZ < kGripMiddle - 30.0f);
     Check("reverse: the edge's side kept", m[5] == 1.0f && m[0] == -1.0f);
-    ReverseInGrip(-4.7f, 2.0f, m);
-    Check("reverse: grip moves the hand toward the pommel", std::fabs((-4.7f - 2.0f) * m[10] + m[14] - kGripMiddle) < 1e-4f);
+    ReverseInGrip(-4.7f, -2.0f, m);
+    Check("reverse: a grip below 0 moves the hand toward the pommel",
+          std::fabs((-4.7f - 2.0f) * m[10] + m[14] - kGripMiddle) < 1e-4f);
+    // Bout 156: "a little closer up against the guard": 2.5 cm by default.
+    ReverseInGrip(-4.7f, kGripDefault, m);
+    const float hand = -4.7f + kGripDefault;
+    Check("grip: by default the hand is 2.5 cm nearer the guard",
+          std::fabs(hand * m[10] + m[14] - kGripMiddle) < 1e-4f &&
+              std::fabs(HandOn(-4.7f, kGripDefault) - (-2.2f)) < 1e-4f);
+    // The guard (its 0) is then nearer the fingers' middle: 2.2 cm, from 4.7.
+    const float guardAt = kGuardZ * m[10] + m[14];
+    Check("grip: the guard 2.2 cm from the fingers' middle", std::fabs(guardAt - kGripMiddle + 2.2f) < 1e-4f);
+    Check("grip: never past the guard", HandOn(-4.7f, 20.0f) == kGuardZ);
+    Check("grip: never off the handle's end", HandOn(-4.7f, -20.0f) >= -9.4f + 0.99f);
+    Check("grip: NAN is the default", HandOn(-4.7f, NAN) == HandOn(-4.7f, kGripDefault));
 }
 
 void TestPriority() {
@@ -240,13 +259,15 @@ void TestDraw() {
     in.along[0] = 1.0f;  // across the mouth
     out = e.Update(in);
     Check("sheathe: across the mouth, it stays in the hand, lit", out.state == State::Held && out.nearMouth);
-    // Let go away from the sheath: it goes back by itself (no drop yet).
-    out = e.Update(Step(false, false, -30.0f));
-    Check("let go: back to its sheath", out.state == State::Returning && out.event == Event::PutBack);
+    // With `nodrop`, let go away from the sheath: it goes back by itself.
+    in = Step(false, false, -30.0f);
+    in.drop = false;
+    out = e.Update(in);
+    Check("nodrop: back to its sheath", out.state == State::Returning && out.event == Event::PutBack);
     for (int i = 0; i < 80; ++i) {
         out = e.Update(Step(false, false, 0.0f));
     }
-    Check("let go: home", out.state == State::Stored);
+    Check("nodrop: home", out.state == State::Stored);
 
     // A grip let go while it slides: back in.
     Draw f;
@@ -269,6 +290,83 @@ void TestDraw() {
     in.known = false;
     out = h.Update(in);
     Check("unknown: back to stored", out.state == State::Stored && !out.hold);
+}
+
+// Let go away from its sheath, it falls where it is, as the katana does (the owner after bout
+// 156), and a right grip near it takes it again.
+Draw Drawn() {
+    Draw d;
+    d.Update(Step(true, true, 0.0f));
+    d.Update(Step(true, false, -20.0f));
+    for (int i = 0; i < 20; ++i) {
+        d.Update(Step(true, false, -30.0f));
+    }
+    return d;
+}
+
+void TestDrop() {
+    Draw d = Drawn();
+    Draw::Output out = d.Update(Step(false, false, -30.0f));
+    Check("drop: let go in the hand, it falls", out.state == State::Dropped &&
+                                                    out.event == Event::Dropped && !out.hold);
+    out = d.Update(Step(false, false, -30.0f));
+    Check("drop: it lies there", out.state == State::Dropped && out.event == Event::None);
+    Check("drop: the hand is not kept on it", AnchorWeight(State::Dropped, 0.0f, 1.0f, 0.12f) == 0.0f);
+    // A game move (a finisher with the katana, say) leaves it where it lies.
+    Draw::Input in = Step(false, false, -30.0f);
+    in.gameMove = true;
+    out = d.Update(in);
+    Check("drop: a game move leaves it there", out.state == State::Dropped);
+    // A grip near it: back in the hand, from the ground, over its pull.
+    in = Step(true, false, -30.0f);
+    in.pickUp = true;
+    in.pickTime = 0.5f;
+    out = d.Update(in);
+    Check("pick up: in the hand again", out.state == State::Held && out.event == Event::PickedUp &&
+                                            out.hold && out.fromGround && out.turn == 0.0f);
+    for (int i = 0; i < 18; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("pick up: over its pull (0.5 s), not the draw's 0.16", out.turn < 1.0f && out.fromGround);
+    for (int i = 0; i < 30; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("pick up: in the hand", out.turn == 1.0f && !out.fromGround);
+    // A grip that is not near it does nothing.
+    d.Update(Step(false, false, -30.0f));
+    out = d.Update(Step(true, false, -30.0f));
+    Check("drop: a grip away from it takes nothing", out.state == State::Dropped);
+    // Given back (a death that reloads, fast travel): in its sheath.
+    in = Step(false, false, 0.0f);
+    in.giveBack = true;
+    out = d.Update(in);
+    Check("drop: given back, home", out.state == State::Stored && out.event == Event::Home);
+    // Riding: home too.
+    Draw r = Drawn();
+    r.Update(Step(false, false, -30.0f));
+    in = Step(false, false, 0.0f);
+    in.away = true;
+    out = r.Update(in);
+    Check("drop: riding, home", out.state == State::Stored);
+    // Jin dies with it in the hand: it falls.
+    Draw k = Drawn();
+    in = Step(true, false, -30.0f);
+    in.dead = true;
+    out = k.Update(in);
+    Check("death: it falls from his hand", out.state == State::Dropped && out.event == Event::Dropped);
+    // Dying while it slides out: back in its sheath.
+    Draw m;
+    m.Update(Step(true, true, 0.0f));
+    in = Step(true, false, -5.0f);
+    in.dead = true;
+    out = m.Update(in);
+    Check("death: sliding, back in", out.state == State::Returning || out.state == State::Stored);
+    // Let go while it still turns into the hand: back to its sheath, never a drop.
+    Draw n;
+    n.Update(Step(true, true, 0.0f));
+    n.Update(Step(true, false, -20.0f));
+    out = n.Update(Step(false, false, -20.0f));
+    Check("drop: not before it is in the hand", out.state == State::Returning);
 }
 
 void TestAnchor() {
@@ -374,6 +472,7 @@ int main() {
     TestPriority();
     TestPalm();
     TestReverse();
+    TestDrop();
     TestDraw();
     TestAnchor();
     TestHits();

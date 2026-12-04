@@ -1344,3 +1344,15 @@ set_target_properties(controls_guide_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the blade in the right hand (HeldBlade.h): the katana's numbers kept, and
+# the tanto's reverse grip at walls, the ground, Jin's body, blocks and its fall. Run:
+#   build/bin/held_blade_selftest.exe
+add_executable(held_blade_selftest tests/held_blade_selftest.cpp)
+target_include_directories(held_blade_selftest PRIVATE src)
+target_compile_options(held_blade_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(held_blade_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
