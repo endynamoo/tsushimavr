@@ -76,7 +76,7 @@ $names = @(
     'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
-    'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt',
+    'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
@@ -100,6 +100,7 @@ $names = @(
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
+    'no_calibration_prompt.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',

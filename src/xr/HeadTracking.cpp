@@ -38,6 +38,7 @@
 #include "core/ModSwitches.h"
 #include "game/BowPhysics.h"
 #include "game/AutoCalibrate.h"
+#include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
 #include "game/MeleePhysics.h"
 #include "game/ProxyInput.h"
@@ -49,6 +50,7 @@
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
 #include "render/GadgetMesh.h"
+#include "render/CalibrationPanel.h"
 #include "render/Highlight.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
@@ -127,6 +129,13 @@ std::atomic<uint64_t> g_cueNs{0};
 XrSpace g_stageSpace = XR_NULL_HANDLE;
 bool g_stageTried = false;
 std::atomic<float> g_floorHeight{NAN};
+// The calibration prompt (game/CalibrationPrompt.h): what the runtime asks to be drawn, and
+// when the game was last shown in play with the prompt's pipeline already tried.
+std::mutex g_promptMutex;
+prompt::View g_promptView;
+prompt::Panel g_promptPanel;
+uint64_t g_promptTick = 0;
+std::atomic<uint64_t> g_inPlayTick{0};
 std::atomic<float> g_handOrientation[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
 std::atomic<uint64_t> g_handPoseTick[2] = {0, 0};   // GetTickCount64 at the last valid pose
@@ -2420,12 +2429,12 @@ bool TrainingMode() {
 // (617.42, RTX 5070 Ti) crashed in its shader compiler three times (2026-12-03), and where
 // the driver, the runtime and overlay programs make theirs. On the XR thread instead:
 // - the blit, the only one that is needed, after the headset's first 3 frames;
-// - then the overlays, one by one: the scabbard's highlight 3 s after the game's image first
-//   reached the headset, the sparks 3 s later, the torso gadgets' meshes 3 s after that, and
-//   the HUD's quads (the floating UI, or hud.txt) last. Each can be left out
-//   (crash::PipelineAllowed: safe mode,
-//   no_highlight_pipeline.txt, no_sparks_pipeline.txt, no_gadget_meshes_pipeline.txt,
-//   no_hud_pipeline.txt);
+// - then the overlays, one by one: the calibration prompt's panel 3 s after the game's image
+//   first reached the headset (the prompt waits for it), the scabbard's highlight 3 s later,
+//   then the sparks, the torso gadgets' meshes, and the HUD's quads (the floating UI, or
+//   hud.txt) last, 3 s apart. Each can be left out (crash::PipelineAllowed: safe mode,
+//   no_calibration_panel_pipeline.txt, no_highlight_pipeline.txt, no_sparks_pipeline.txt,
+//   no_gadget_meshes_pipeline.txt, no_hud_pipeline.txt);
 // - the debug blit when debug_overlay.txt is first there, and the panel when it is first
 //   drawn (it is not, now);
 // - the window's copies of the sparks and the meshes (window_sparks.txt, for recordings)
@@ -2507,6 +2516,17 @@ bool MakeGadgetMeshes() {
 
 bool CreateHudLayer();  // the HUD in VR, below
 
+bool MakeCalibrationPanel() {
+    calpanel::Error error;  // the calibration prompt's panel (game/CalibrationPrompt.h)
+    if (calpanel::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("calibrate: the prompt's panel is ready");
+        return true;
+    }
+    Log("calibrate: the prompt's panel is NOT available, %s failed (0x%08X); the prompt is "
+        "only buzzes", error.step, static_cast<unsigned>(error.result));
+    return false;
+}
+
 // The HUD's panel has a swapchain of its own besides its pipeline (xr/HudLayer.cpp). OpenXR
 // lets a session make a swapchain at any time, so it waits here with the other overlays
 // instead of being made while the session is set up. It is drawn in play while the floating UI
@@ -2519,13 +2539,47 @@ struct Overlay {
     const char* name;
     bool (*make)();
 };
+// The calibration prompt's panel first: it is shown at every start, 2 s into play.
 constexpr Overlay kOverlays[] = {
+    {"calibration_panel", MakeCalibrationPanel},
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
 };
 constexpr int kOverlayCount = static_cast<int>(sizeof(kOverlays) / sizeof(kOverlays[0]));
+
+// The calibration prompt's panel in this eye, last over its image, if the runtime asks for it.
+void DrawCalibrationPrompt(const XrView& view) {
+    prompt::View shown;
+    prompt::Panel panel;
+    {
+        std::lock_guard lock(g_promptMutex);
+        if (!g_promptTick || GetTickCount64() - g_promptTick > 500) {
+            return;
+        }
+        shown = g_promptView;
+        panel = g_promptPanel;
+    }
+    if (!shown.visible || !(shown.alpha > 0.0f)) {
+        return;
+    }
+    prompt::Eye eye;
+    eye.position[0] = view.pose.position.x;
+    eye.position[1] = view.pose.position.y;
+    eye.position[2] = view.pose.position.z;
+    eye.orientation[0] = view.pose.orientation.x;
+    eye.orientation[1] = view.pose.orientation.y;
+    eye.orientation[2] = view.pose.orientation.z;
+    eye.orientation[3] = view.pose.orientation.w;
+    eye.tanLeft = std::tan(view.fov.angleLeft);
+    eye.tanRight = std::tan(view.fov.angleRight);
+    eye.tanDown = std::tan(view.fov.angleDown);
+    eye.tanUp = std::tan(view.fov.angleUp);
+    float corners[4][4];
+    prompt::Corners(panel, eye, corners);
+    calpanel::Draw(g_list, corners, shown.alpha, shown.done, shown.progress);
+}
 
 // Once a frame, on the XR thread, before anything is drawn. Makes one pipeline at most.
 void MakePipelines() {
@@ -3755,6 +3809,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  capture::SlotTexture(g_frames[stereo ? eye : 1].slot));
                 sparks::Draw(g_list, shown.sparks);
+                DrawCalibrationPrompt(overlayView);
             }
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
@@ -4162,6 +4217,11 @@ void ThreadMain() {
         const bool diagnosticView = ProjectionTest() || ProjectionSliceOne();
         const bool showVr = g_frames[1].slot >= 0 && g_frames[1].view.vr &&
                             g_frames[1].view.tanH > 0.0f && g_frames[1].view.tanV > 0.0f;
+        if (showVr && !diagnosticView && g_maker.nextOverlay > 0) {
+            // In play, and the prompt's panel was tried (made, or left out): the calibration
+            // prompt may show (AutoCalibration.cpp).
+            g_inPlayTick.store(GetTickCount64(), std::memory_order_relaxed);
+        }
         if (showVr && !diagnosticView) {
             // Show each image, and draw the body, with the pose and frustum the image
             // was rendered with. The runtime reprojects to the live head.
@@ -4545,6 +4605,20 @@ bool RawHandPose(int hand, float position[3]) {
 }
 
 float FloorHeightMetres() { return g_floorHeight.load(std::memory_order_relaxed); }
+
+bool GameInPlay() {
+    const uint64_t tick = g_inPlayTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+uint64_t BPressTick() { return g_dodgeTick.load(std::memory_order_relaxed); }
+
+void SetCalibrationPrompt(const prompt::View& view, const prompt::Panel& panel) {
+    std::lock_guard lock(g_promptMutex);
+    g_promptView = view;
+    g_promptPanel = panel;
+    g_promptTick = GetTickCount64();
+}
 
 void CueHands(float strength, uint64_t durationNs) {
     g_cueNs.store(durationNs, std::memory_order_relaxed);
