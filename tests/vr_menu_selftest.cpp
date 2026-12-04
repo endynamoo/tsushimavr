@@ -553,11 +553,15 @@ float MidU(const vrmenu::TabBox& b) { return 0.5f * (b.u0 + b.u1); }
 float MidV(const vrmenu::TabBox& b) { return 0.5f * (b.v0 + b.v1); }
 
 vrmenu::Layout ImageLayout() {
-    return vrmenu::MakeLayout(vrmenuimage::kTabLeft, vrmenuimage::kTabRight, vrmenuimage::kTabTop,
-                              vrmenuimage::kTabBottom, vrmenuimage::kCloseLeft,
-                              vrmenuimage::kCloseRight, vrmenuimage::kCloseTop,
-                              vrmenuimage::kCloseBottom, vrmenuimage::kWidth,
-                              vrmenuimage::kPageHeight);
+    vrmenu::Layout layout = vrmenu::MakeLayout(
+        vrmenuimage::kTabLeft, vrmenuimage::kTabRight, vrmenuimage::kTabTop,
+        vrmenuimage::kTabBottom, vrmenuimage::kCloseLeft, vrmenuimage::kCloseRight,
+        vrmenuimage::kCloseTop, vrmenuimage::kCloseBottom, vrmenuimage::kWidth,
+        vrmenuimage::kPageHeight);
+    layout.dontShow = vrmenu::TabUv(vrmenuimage::kDontLeft, vrmenuimage::kDontRight,
+                                    vrmenuimage::kDontTop, vrmenuimage::kDontBottom,
+                                    vrmenuimage::kWidth, vrmenuimage::kBannerHeight);
+    return layout;
 }
 
 // The fingertips, about where they are when pointing from the chest.
@@ -880,6 +884,217 @@ void TestPointing() {
 
 }  // namespace
 
+// The first opening (docs/FIRST-RUN-PLAN.md step 2): the wait for play, once a start, the
+// state file, the menu opened by itself with its strip, and Don't show again.
+void TestFirstOpening() {
+    using vrmenu::FirstOpen;
+    // The wait: 5 s of continuous play, the hands free.
+    {
+        FirstOpen first;
+        bool fired = false;
+        for (int i = 0; i < static_cast<int>(4.9f / kFrame); ++i) fired = fired || first.Update(false, true, true, kFrame);
+        Check("first: not before 5 s of play", !fired);
+        for (int i = 0; i < static_cast<int>(0.2f / kFrame); ++i) fired = fired || first.Update(false, true, true, kFrame);
+        Check("first: after 5 s of play", fired && first.done());
+        int more = 0;
+        for (int i = 0; i < 2000; ++i) more += first.Update(false, true, true, kFrame) ? 1 : 0;
+        Check("first: once a start", more == 0);
+    }
+    // A cutscene or the loading camera starts the wait again.
+    {
+        FirstOpen first;
+        bool fired = false;
+        for (int round = 0; round < 3; ++round) {
+            for (int i = 0; i < static_cast<int>(4.0f / kFrame); ++i) fired = fired || first.Update(false, true, true, kFrame);
+            fired = fired || first.Update(false, false, true, kFrame);  // a cutscene
+        }
+        Check("first: 3 x 4 s cut by cutscenes is not 5 s", !fired && first.played() == 0.0f);
+        for (int i = 0; i < static_cast<int>(5.1f / kFrame); ++i) fired = fired || first.Update(false, true, true, kFrame);
+        Check("first: then 5 s straight", fired);
+    }
+    // A hitch (a load) is not play.
+    {
+        FirstOpen first;
+        Check("first: a 10 s frame counts 0.1 s", !first.Update(false, true, true, 10.0f) && first.played() < 0.11f);
+    }
+    // Busy hands: it waits past 5 s until they are free.
+    {
+        FirstOpen first;
+        bool fired = false;
+        for (int i = 0; i < static_cast<int>(8.0f / kFrame); ++i) fired = fired || first.Update(false, true, false, kFrame);
+        Check("first: not while the hands are busy", !fired);
+        Check("first: at once when they are free", first.Update(false, true, true, kFrame));
+    }
+    // Seen: never; opened by clap first: not again this start.
+    {
+        FirstOpen first;
+        bool fired = false;
+        for (int i = 0; i < static_cast<int>(10.0f / kFrame); ++i) fired = fired || first.Update(true, true, true, kFrame);
+        Check("first: guide_seen=1, never", !fired);
+        FirstOpen clapped;
+        clapped.Shown();
+        for (int i = 0; i < static_cast<int>(10.0f / kFrame); ++i) fired = fired || clapped.Update(false, true, true, kFrame);
+        Check("first: opened by clap first, not by itself too", !fired);
+    }
+    // The state file.
+    {
+        using vrmenu::GuideSeenFromText;
+        using vrmenu::WithGuideSeen;
+        Check("state: no file, not seen", !GuideSeenFromText(""));
+        Check("state: seen", GuideSeenFromText("guide_seen=1\n") && GuideSeenFromText("a=2\r\nguide_seen=1"));
+        Check("state: other values", !GuideSeenFromText("guide_seen=0\n") && !GuideSeenFromText("guide_seen=10\n") &&
+                                         !GuideSeenFromText("xguide_seen=1\n"));
+        Check("state: saved from nothing", WithGuideSeen("") == "guide_seen=1\n");
+        const std::string kept = WithGuideSeen("a=2\r\nguide_seen=0\nb=3");
+        Check("state: other lines kept, one guide_seen", kept == "a=2\nb=3\nguide_seen=1\n" && GuideSeenFromText(kept));
+        Check("state: saved twice is the same", WithGuideSeen(kept) == kept);
+    }
+    // The strip: just over the panel, its width, the image's shape.
+    {
+        const prompt::Panel panel = vrmenu::Menu::Place(Prayer().head, Prayer().headQ);
+        const prompt::Panel strip = vrmenu::BannerOf(panel);
+        const float top = panel.centre[1] + panel.up[1];
+        const float stripBottom = strip.centre[1] - strip.up[1];
+        Check("strip: over the panel, a small gap", stripBottom > top && stripBottom - top < 0.02f);
+        Check("strip: the panel's width", std::fabs(strip.right[0] - panel.right[0]) < 1e-6f &&
+                                              std::fabs(strip.centre[0] - panel.centre[0]) < 1e-6f &&
+                                              std::fabs(strip.centre[2] - panel.centre[2]) < 1e-6f);
+        Check("strip: its rows' share", std::fabs(strip.up[1] / panel.up[1] - 96.0f / 896.0f) < 1e-5f);
+        Check("strip: the image's rows", vrmenuimage::kBannerHeight == static_cast<int>(vrmenu::kBannerRows) &&
+                                             vrmenuimage::kPageHeight == static_cast<int>(vrmenu::kPageRows) &&
+                                             vrmenuimage::kBannerTop % vrmenuimage::kBannerHeight == 0 &&
+                                             vrmenuimage::kHeight == vrmenuimage::kBannerTop + vrmenuimage::kBannerHeight);
+        std::vector<uint8_t> image(static_cast<size_t>(vrmenuimage::kWidth) * vrmenuimage::kHeight);
+        vrmenuimage::Decode(image.data());
+        auto inked = [&](int x0, int y0, int x1, int y1) {
+            int count = 0;
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x)
+                    count += image[static_cast<size_t>(vrmenuimage::kBannerTop + y) * vrmenuimage::kWidth + x] > 128;
+            return count;
+        };
+        Check("strip: the line is drawn", inked(40, 0, vrmenuimage::kDontLeft - 20, vrmenuimage::kBannerHeight) > 2000);
+        Check("strip: the button is drawn", inked(vrmenuimage::kDontLeft, vrmenuimage::kDontTop, vrmenuimage::kDontRight,
+                                                  vrmenuimage::kDontBottom) > 800);
+    }
+    // The menu opened by itself: On foot, the strip up; closed the usual ways.
+    using vrmenu::Target;
+    auto openByItself = [](vrmenu::Menu* menu) {
+        menu->SetLayout(ImageLayout());
+        Run(menu, Idle(), 0.1f);
+        vrmenu::Input in = Idle();
+        in.openGuide = true;
+        const vrmenu::Output out = menu->Update(in);
+        return out.event == vrmenu::Event::Opened;
+    };
+    {
+        vrmenu::Menu menu;
+        menu.SetLayout(ImageLayout());
+        Run(&menu, Clapping(), 0.4f);
+        Run(&menu, Idle(), 0.1f);
+        Run(&menu, Pointing(menu, 1, Target::Tab, 2, 0.0f), 0.05f);
+        Run(&menu, Pointing(menu, 1, Target::Tab, 2, 1.0f), kFrame);
+        Run(&menu, Clapping(), 0.4f);  // closed, on tab 2
+        Run(&menu, Idle(), 0.3f);
+        vrmenu::Input in = Idle();
+        in.openGuide = true;
+        const vrmenu::Output out = menu.Update(in);
+        Check("by itself: opens", out.event == vrmenu::Event::Opened && menu.open());
+        Check("by itself: on the On foot tab, its strip up", menu.tab() == 0 && menu.first());
+        Check("by itself: the pad is neutral", out.blockPad);
+    }
+    {
+        vrmenu::Menu menu;
+        vrmenu::Input in = Idle();
+        in.openGuide = true;
+        in.inPlay = false;
+        Check("by itself: not out of play", menu.Update(in).event == vrmenu::Event::None && !menu.open());
+        in.inPlay = true;
+        in.enabled = false;
+        Check("by itself: not with no_vr_menu.txt", menu.Update(in).event == vrmenu::Event::None && !menu.open());
+    }
+    {
+        vrmenu::Menu menu;
+        Check("close: opened", openByItself(&menu));
+        Run(&menu, Idle(), 0.3f);  // faded in
+        vrmenu::Input b = Idle();
+        b.b = true;
+        vrmenu::Output out = Run(&menu, b, kFrame);
+        Check("close: B, without Don't show again", !menu.open() && out.closedBy == vrmenu::CloseBy::B);
+        Check("close: the strip fades with the panel", menu.first() && menu.alpha() > 0.0f);
+        Run(&menu, Idle(), 0.3f);
+        bool opened = false;
+        Run(&menu, Clapping(), 0.4f, &opened);
+        Check("close: the clap opens it, without the strip", opened && menu.open() && !menu.first());
+    }
+    {
+        vrmenu::Menu menu;
+        openByItself(&menu);
+        bool closed = false;
+        Run(&menu, Clapping(), 0.4f, nullptr, &closed);
+        Check("close: a clap", closed && !menu.open());
+    }
+    {
+        vrmenu::Menu menu;
+        openByItself(&menu);
+        Run(&menu, Pointing(menu, 1, Target::Close, 0, 0.0f), 0.05f);
+        const vrmenu::Output out = Run(&menu, Pointing(menu, 1, Target::Close, 0, 1.0f), kFrame);
+        Check("close: pointed at Close", !menu.open() && out.closedBy == vrmenu::CloseBy::Pointer);
+    }
+    // Don't show again: pointed at on the strip, the trigger pulled.
+    {
+        vrmenu::Menu menu;
+        openByItself(&menu);
+        const prompt::Panel strip = vrmenu::BannerOf(menu.panel());
+        const vrmenu::TabBox& box = menu.layout().dontShow;
+        vrmenu::Input in = Idle();
+        in.ray[0] = RayTo(strip, MidU(box), MidV(box), kLeftTip);
+        Run(&menu, in, 0.05f);
+        Check("don't show: the ray on the button", menu.aim(0).onPanel && menu.aim(0).banner &&
+                                                       menu.aim(0).target == Target::DontShow);
+        in.hands.trigger[0] = 1.0f;
+        const vrmenu::Output out = Run(&menu, in, kFrame);
+        Check("don't show: clicked, closed", !menu.open() && out.event == vrmenu::Event::Closed &&
+                                                 out.closedBy == vrmenu::CloseBy::DontShow && out.clickHand == 0);
+        Check("don't show: its trigger is not the game's", out.blockHands);
+        // On the strip's line, not the button: nothing.
+        vrmenu::Menu other;
+        openByItself(&other);
+        vrmenu::Input text = Idle();
+        text.ray[1] = RayTo(vrmenu::BannerOf(other.panel()), 0.2f, 0.5f, kRightTip);
+        Run(&other, text, 0.05f);
+        text.hands.trigger[1] = 1.0f;
+        const vrmenu::Output none = Run(&other, text, kFrame);
+        Check("don't show: the line is not the button", other.open() && none.clickHand < 0 &&
+                                                            other.aim(1).banner && other.aim(1).target == Target::None);
+        // Opened by the clap: no strip, so nothing to point at over the panel.
+        vrmenu::Menu clapped;
+        OpenMenu(&clapped);
+        vrmenu::Input over = Idle();
+        over.ray[0] = RayTo(vrmenu::BannerOf(clapped.panel()), MidU(box), MidV(box), kLeftTip);
+        Run(&clapped, over, 0.05f);
+        Check("don't show: no strip after a clap", !clapped.aim(0).onPanel && clapped.aim(0).target == Target::None);
+    }
+    // Over starts: closed without it, it opens again next start; with it, never.
+    {
+        for (const bool dontShow : {false, true}) {
+            std::string file;  // tsushimavr_state.txt
+            int openings = 0;
+            for (int start = 0; start < 3; ++start) {
+                FirstOpen first;
+                const bool seen = vrmenu::GuideSeenFromText(file);
+                bool fired = false;
+                for (int i = 0; i < static_cast<int>(6.0f / kFrame); ++i) fired = fired || first.Update(seen, true, true, kFrame);
+                if (!fired) continue;
+                ++openings;
+                if (dontShow) file = vrmenu::WithGuideSeen(file);
+            }
+            Check(dontShow ? "starts: Don't show again, once" : "starts: closed without it, every start",
+                  openings == (dontShow ? 1 : 3));
+        }
+    }
+}
+
 int main() {
     TestShape();
     TestBusy();
@@ -890,6 +1105,7 @@ int main() {
     TestRay();
     TestTargets();
     TestPointing();
+    TestFirstOpening();
     std::printf("vr_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

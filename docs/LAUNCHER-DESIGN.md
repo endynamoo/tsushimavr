@@ -77,7 +77,7 @@ bottom bar with **Skip launcher**, **Save** and **Done** (Done is Back; Play sav
 | Section | `--page` | Players | With `launcher_dev.txt` | What is on it |
 |---|---|---|---|---|
 | (Home) | 0 | yes | yes | above |
-| Controls | 7 | yes | yes | every control in five tabs (On foot, Sword, Riding, Bow, gadgets, Menus), a card each: a looping clip of the action (or a drawing of the controller) over the name and one short line ([CONTROL-CLIPS.md](CONTROL-CLIPS.md)); opens by itself once, before the first Play (`controls_seen` in the State), and from the home screen's Controls button ([CONTROLS.md](CONTROLS.md)) |
+| Controls | 7 | yes | yes | every control in five tabs (On foot, Sword, Riding, Bow, gadgets, Menus), a card each: a looping clip of the action (or a drawing of the controller) over the name and one short line ([CONTROL-CLIPS.md](CONTROL-CLIPS.md)); opens by itself at the start, with a "Start here" line, Got it and a "Don't show again" tick, until that tick is ticked (`controls_seen` in the State), and from the home screen's Controls button ([CONTROLS.md](CONTROLS.md)) |
 | Graphics | 1 | yes | yes | the five preset cards, and under them the game's graphics for VR and for flat |
 | Comfort | 6 | yes | yes | turning (smooth or snap, the snap's fade) and the vignette ([COMFORT.md](COMFORT.md)) |
 | System | 4 | yes | yes | Game and Browse, This PC, Checks, Other, Copy report |

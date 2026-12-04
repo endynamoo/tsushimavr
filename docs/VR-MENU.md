@@ -197,6 +197,34 @@ Known risk: the closing clap with a ray on a tab clicks that tab before the clap
 (the triggers are pulled first). With the hands together at the chest the rays meet the
 panel's lower half, the page's text, so it should not happen; a tab changed then is harmless.
 
+### The first opening
+
+[FIRST-RUN-PLAN.md](FIRST-RUN-PLAN.md) step 2, with the owner's "Don't show again"
+(2026-12-04). Built on `feat/first-open`, **not tested in the headset yet.**
+
+- **When:** at each game start while `tsushimavr_state.txt` (the game folder, the mod's own
+  state: `key=value` lines) has no `guide_seen=1`. After 5 s of continuous play
+  (`vrmenu::kFirstWaitS`): the headset shows Jin's eyes (`ShowingGameplay`, so not the loading
+  or menu camera), no cutscene (`CutsceneDetected`), no standoff, no cutscene skip ring; any of
+  them starts the 5 s again, and a frame longer than 0.1 s counts 0.1 s. Then it opens as soon
+  as the hands are free (no sword, bow, gadget or reins, the menu closed, not all four
+  pressed). Once a start (`vrmenu::FirstOpen`); a clap opening before it counts.
+- **What:** the guide on the On foot tab, and a strip over the panel's top edge (the panel's
+  width, 96 px of the image, 12 px gap; `vrmenu::BannerOf`): "Prayer clap at your chest (both
+  grips and triggers) / opens this guide any time." and a **Don't show again** button. The
+  strip is a band of the image under the pages (`vrmenuimage::kBannerTop`, made by
+  `tools/vr_menu_image.py`), drawn as its own quad (`vrmenupanel::DrawBanner`, the same
+  shader: it reads the band as page `kBannerTop / kBannerHeight` of 96 rows).
+- **Closing:** Close (pointed), B or a clap, as always: it opens again at the next game start.
+  **Don't show again** (pointed, the trigger pulled; its own dot, lit box and click on the
+  strip) closes it and writes `guide_seen=1` (the file's other lines kept): it never opens by
+  itself again. The clap opens it any time, without the strip.
+- The uninstall script removes `tsushimavr_state.txt`.
+- Log: `vr menu: first opening waits for 5 s of play (no guide_seen=1)` (or `off
+  (guide_seen=1 in tsushimavr_state.txt)`), `vr menu: OPEN on tab 0 (by itself, the first
+  opening)`, `vr menu: closed (Don't show again)`, `vr menu: guide_seen=1 saved in
+  tsushimavr_state.txt`.
+
 ### The launcher
 
 - Settings, Hands tab: **"Motion controls guide in game: a prayer clap (both grips and
@@ -245,6 +273,7 @@ on the reins, standoff, cutscene skip. It is the line to read when the clap does
 | `tools/vr_menu_image.py` | Makes the pages from `ControlsTable.h` |
 | `src/xr/HeadTracking.cpp` | `UpdateVrMenu` in `PollActions` (before the reins, the sword, the bow and the gadgets see the grips), `PointerRay` (the aim pose action and spaces), `DrawVrMenu`, the lazy pipeline in `MakePipelines` |
 | `tests/vr_menu_selftest.cpp` | The clap's thresholds, its hold, the sword and two-handed grip, the menu, the tabs, the panel, the pages; pointing: the ray-panel hit (middle, corners, slanted, turned panel, misses), the pose's ray, the ray's strip, the tabs and Close under a hit, the click edge (let go first), both hands, the hover tick, Close keeping its trigger from the game, the stick and B while pointing |
+| `tests/vr_menu_selftest.cpp` (`TestFirstOpening`) | The first opening: the 5 s wait (cut by a cutscene, hitches, busy hands), once a start, `guide_seen` in the state file, the strip's place and image, opened by itself on On foot, closed by B, a clap, Close, and Don't show again; closed without it it opens every start, with it once |
 | `tests/prayer_pose_selftest.cpp` | The prayer pose's words, its ease in and out (0.3 s, gentle, hitches), the hands' place and turn through the mod's hand mapping, the blend |
 
 `src/xr/HeadTracking.cpp` also has the prayer pose's glue: `ReadPrayerPose`,
@@ -367,5 +396,22 @@ Start the game from TsushimaVR.exe with the default settings. Record it (the eye
 8. Open it again; the right stick and B. **Expect:** as before (tabs; B closes).
 9. Say where the dot lands against where the index points: too high or low, too far left or
    right. The fingertip's offset (`kAimTip`, 4 cm) and the aim pose are the knobs.
+
+Send the log lines that start with `vr menu:`.
+
+## Headset test (the first opening)
+
+Start the game from TsushimaVR.exe with the default settings, with no `tsushimavr_state.txt`
+in the game folder. Record it (the eye tag on).
+
+1. Load a save. **Expect:** nothing during the loading screen, the menus or a cutscene; about
+   5 s after Jin is yours, the guide opens by itself on On foot, with the strip over it
+   ("Prayer clap at your chest ... any time." and Don't show again).
+2. Close it with B. Quit the game and start it again. **Expect:** it opens again, 5 s into play.
+3. This time point at **Don't show again** and pull the trigger. **Expect:** its box lights
+   and a tick when pointed at; the guide closes; `tsushimavr_state.txt` has `guide_seen=1`.
+4. Clap. **Expect:** the guide, without the strip.
+5. Start the game again. **Expect:** it does not open by itself.
+6. Say whether the strip is easy to read and the button easy to hit, and whether 5 s is right.
 
 Send the log lines that start with `vr menu:`.

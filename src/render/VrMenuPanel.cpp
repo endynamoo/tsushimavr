@@ -176,6 +176,33 @@ void Draw(ID3D12GraphicsCommandList* list, const float corners[4][4], float alph
     Set(list, constants);
 }
 
+// The strip is read as "page" kBannerTop / kBannerHeight of kBannerHeight rows (the shader
+// starts a page at page * rows), so it has to start a whole number of strips down.
+static_assert(vrmenuimage::kBannerTop % vrmenuimage::kBannerHeight == 0, "the strip's rows");
+static_assert(vrmenuimage::kBannerHeight == static_cast<int>(vrmenu::kBannerRows) &&
+                  vrmenuimage::kPageHeight == static_cast<int>(vrmenu::kPageRows),
+              "the strip's shape (game/VrMenu.h BannerOf)");
+
+void DrawBanner(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha,
+                const Pointers& pointers) {
+    if (!list || !g_pso || !g_mask || !(alpha > 0.0f)) {
+        return;
+    }
+    Constants constants{};
+    std::memcpy(constants.corner, corners, sizeof(constants.corner));
+    constants.info[0] = alpha;
+    constants.info[1] = static_cast<float>(vrmenuimage::kBannerTop / vrmenuimage::kBannerHeight);
+    constants.info[2] = static_cast<float>(vrmenuimage::kBannerHeight);
+    Box(vrmenu::TabBox(), false, constants.tab);
+    Box(pointers.box[0], pointers.lit[0], constants.lit0);
+    Box(pointers.box[1], pointers.lit[1], constants.lit1);
+    constants.dots[0] = pointers.dot[0] ? pointers.u[0] : -2.0f;
+    constants.dots[1] = pointers.dot[0] ? pointers.v[0] : -2.0f;
+    constants.dots[2] = pointers.dot[1] ? pointers.u[1] : -2.0f;
+    constants.dots[3] = pointers.dot[1] ? pointers.v[1] : -2.0f;
+    Set(list, constants);
+}
+
 void DrawRay(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha) {
     if (!list || !g_pso || !g_mask || !(alpha > 0.0f)) {
         return;
@@ -194,11 +221,15 @@ void DrawRay(ID3D12GraphicsCommandList* list, const float corners[4][4], float a
 
 vrmenu::Layout MakeLayout() {
     static_assert(vrmenuimage::kPages == vrmenu::kTabs, "a page per tab");
-    return vrmenu::MakeLayout(vrmenuimage::kTabLeft, vrmenuimage::kTabRight, vrmenuimage::kTabTop,
-                              vrmenuimage::kTabBottom, vrmenuimage::kCloseLeft,
-                              vrmenuimage::kCloseRight, vrmenuimage::kCloseTop,
-                              vrmenuimage::kCloseBottom, vrmenuimage::kWidth,
-                              vrmenuimage::kPageHeight);
+    vrmenu::Layout layout = vrmenu::MakeLayout(
+        vrmenuimage::kTabLeft, vrmenuimage::kTabRight, vrmenuimage::kTabTop,
+        vrmenuimage::kTabBottom, vrmenuimage::kCloseLeft, vrmenuimage::kCloseRight,
+        vrmenuimage::kCloseTop, vrmenuimage::kCloseBottom, vrmenuimage::kWidth,
+        vrmenuimage::kPageHeight);
+    layout.dontShow = vrmenu::TabUv(vrmenuimage::kDontLeft, vrmenuimage::kDontRight,
+                                    vrmenuimage::kDontTop, vrmenuimage::kDontBottom,
+                                    vrmenuimage::kWidth, vrmenuimage::kBannerHeight);
+    return layout;
 }
 
 bool Ready() { return g_pso != nullptr; }

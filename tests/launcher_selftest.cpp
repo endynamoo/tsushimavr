@@ -915,7 +915,8 @@ void TestSource(const char* root) {
     // uninstall leaves none, and so that each is a setting, a diagnostic (the Debug tab) or a
     // development switch: a new switch has to be put in one of the three lists.
     std::set<std::string> known = {Narrow(tsv::modswitch::kFlatFile), Narrow(tsv::modswitch::kRuntimeFile),
-                                   "safe_mode.txt", "tsushimavr_progress.txt"};
+                                   "safe_mode.txt", "tsushimavr_progress.txt",
+                                   "tsushimavr_state.txt"};  // the mod's own state (game/VrMenu.h guide_seen)
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
     // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader

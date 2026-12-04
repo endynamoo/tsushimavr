@@ -2190,6 +2190,33 @@ void ReadControllerOverlay() {
 vrmenu::Menu g_vrMenu;
 vrmenu::Ray g_vrMenuRay[2];  // the pointers this frame (none while it is closed)
 bool g_vrMenuWanted = false;  // opened once: its pipeline is made (MakePipelines)
+// The first opening (game/VrMenu.h FirstOpen, docs/FIRST-RUN-PLAN.md step 2): guide_seen=1 in
+// tsushimavr_state.txt (read once), and the wait for 5 s of play.
+vrmenu::FirstOpen g_firstOpen;
+bool g_guideSeen = false;
+
+void ReadGuideSeen() {
+    static bool read = false;
+    if (read) {
+        return;
+    }
+    read = true;
+    bool exists = false;
+    g_guideSeen = vrmenu::GuideSeenFromText(ReadSmallFile(g_exeDir + vrmenu::kStateFile, &exists));
+    Log("vr menu: first opening %s", g_guideSeen ? "off (guide_seen=1 in tsushimavr_state.txt)"
+                                                 : "waits for 5 s of play (no guide_seen=1)");
+}
+
+// Don't show again: guide_seen=1 saved, the file's other lines kept.
+void SaveGuideSeen() {
+    g_guideSeen = true;
+    const std::wstring path = g_exeDir + vrmenu::kStateFile;
+    bool exists = false;
+    const std::string text = vrmenu::WithGuideSeen(ReadSmallFile(path, &exists));
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    Log("vr menu: guide_seen=1 saved in tsushimavr_state.txt%s", file ? "" : " (FAILED to write)");
+}
 bool g_vrMenuTried = false;
 
 // The prayer pose (game/PrayerPose.h): while the menu is open, Jin's hands are held together
@@ -2392,11 +2419,27 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
         hands.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
     }
     const bool all = vrmenu::AllPressed(hands);
-    if (all) {
+    ReadGuideSeen();
+    const bool waiting = !g_guideSeen && !g_firstOpen.done();
+    if (all || waiting) {
         in.busy = VrMenuBusy();  // only read when it could matter
+    }
+    if (waiting) {
+        // Play: Jin's eyes (no loading or menu camera), no cutscene, standoff or skip ring.
+        const bool gameplay = in.enabled && in.inPlay && !CutsceneDetected() && !in.busy.standoff &&
+                              !in.busy.skip;
+        const bool free = !g_vrMenu.open() && !in.busy.sword && !in.busy.bow && !in.busy.gadget &&
+                          !in.busy.reins && !all;
+        in.openGuide = g_firstOpen.Update(g_guideSeen, gameplay, free, dt);
     }
 
     const vrmenu::Output out = g_vrMenu.Update(in);
+    if (out.event == vrmenu::Event::Opened) {
+        g_firstOpen.Shown();  // once a start, by itself or by clap
+    }
+    if (out.event == vrmenu::Event::Closed && out.closedBy == vrmenu::CloseBy::DontShow) {
+        SaveGuideSeen();
+    }
     UpdatePrayerPose(out, hands.headQ, dt);
 
     // A clap nearly made: why not, once per squeeze (for the headset test).
@@ -2415,7 +2458,8 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
             g_vrMenuWanted = true;
             PulseHand(0, 0.5f, 40000000, haptics::Category::Menu);
             PulseHand(1, 0.5f, 40000000, haptics::Category::Menu);
-            Log("vr menu: OPEN on tab %d (prayer clap)%s", g_vrMenu.tab(),
+            Log("vr menu: OPEN on tab %d (%s)%s", g_vrMenu.tab(),
+                g_vrMenu.first() ? "by itself, the first opening" : "prayer clap",
                 vrmenupanel::Ready() ? "" : "; its panel is being made");
             break;
         case vrmenu::Event::Closed:
@@ -2427,6 +2471,7 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
                 out.closedBy == vrmenu::CloseBy::Clap      ? "prayer clap"
                 : out.closedBy == vrmenu::CloseBy::B       ? "B"
                 : out.closedBy == vrmenu::CloseBy::Off     ? "no_vr_menu.txt"
+                : out.closedBy == vrmenu::CloseBy::DontShow ? "Don't show again"
                 : out.closedBy == vrmenu::CloseBy::Pointer ? (out.clickHand == 0
                                                                   ? "Close, pointed at with the left hand"
                                                                   : "Close, pointed at with the right hand")
@@ -2497,9 +2542,17 @@ void DrawVrMenu(const XrView& view) {
     float corners[4][4];
     const prompt::Panel& panel = g_vrMenu.panel();
     prompt::Corners(panel, eye, corners);
-    vrmenupanel::Pointers pointers;
+    vrmenupanel::Pointers pointers, stripPointers;
     for (int hand = 0; hand < 2; ++hand) {
         const vrmenu::Aim& aim = g_vrMenu.aim(hand);
+        if (aim.banner) {  // on the first opening's strip
+            stripPointers.dot[hand] = aim.onPanel;
+            stripPointers.u[hand] = aim.u;
+            stripPointers.v[hand] = aim.v;
+            stripPointers.lit[hand] = aim.target == vrmenu::Target::DontShow;
+            stripPointers.box[hand] = g_vrMenu.layout().dontShow;
+            continue;
+        }
         pointers.dot[hand] = aim.onPanel;
         pointers.u[hand] = aim.u;
         pointers.v[hand] = aim.v;
@@ -2512,6 +2565,11 @@ void DrawVrMenu(const XrView& view) {
                                  : vrmenu::TabBox();
     }
     vrmenupanel::Draw(g_list, corners, alpha, g_vrMenu.tab(), pointers);
+    if (g_vrMenu.first()) {
+        float stripCorners[4][4];
+        prompt::Corners(vrmenu::BannerOf(panel), eye, stripCorners);
+        vrmenupanel::DrawBanner(g_list, stripCorners, alpha, stripPointers);
+    }
     // The rays, from each fingertip to its dot: a thin strip turned to face this eye.
     for (int hand = 0; hand < 2; ++hand) {
         const vrmenu::Aim& aim = g_vrMenu.aim(hand);

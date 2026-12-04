@@ -134,6 +134,40 @@ void TestSeen() {
     Check("start: once only", !ShowOnStart(true, false, false));
     Check("start: not while Skip launcher counts down", !ShowOnStart(false, false, true));
     Check("start: asked for", ShowOnStart(true, true, false) && ShowOnStart(true, true, true));
+    // The first view: the start line, Got it and Don't show again, when it opened by itself.
+    Check("first view: opened by itself, not seen", FirstView(false, true));
+    Check("first view: not when asked for", !FirstView(false, false));
+    Check("first view: not once seen", !FirstView(true, true) && !FirstView(true, false));
+    // Got it without the tick: it opens first on every start.
+    {
+        bool seen = false;
+        int firsts = 0;
+        for (int start = 0; start < 3; ++start) {
+            const bool opens = ShowOnStart(seen, false, false);
+            if (opens && FirstView(seen, opens)) ++firsts;
+            seen = SeenAfterFirstView(false);
+        }
+        Check("first view: unticked, every start", firsts == 3);
+    }
+    // With the tick: saved, and it never opens first again.
+    {
+        bool seen = false;
+        int firsts = 0;
+        for (int start = 0; start < 3; ++start) {
+            const bool opens = ShowOnStart(seen, false, false);
+            if (opens && FirstView(seen, opens)) {
+                ++firsts;
+                seen = SeenAfterFirstView(true);
+            }
+        }
+        Check("first view: ticked, only once", firsts == 1 && seen);
+        const std::string saved = SeenLine(seen);
+        Check("first view: ticked, saved", SeenFromText(saved) && !ShowOnStart(SeenFromText(saved), false, false));
+    }
+    Check("first view: the start line", std::wcsstr(kStartLine, L"Start here:") == kStartLine &&
+                                            std::wcsstr(kStartLine, L"Settings > Controls.") != nullptr);
+    Check("first view: Got it", std::wcscmp(kGotIt, L"Got it") == 0 &&
+                                    std::wcscmp(kDontShow, L"Don't show again") == 0);
     // The page is a section of Settings that players see.
     Check("page: Controls is 7", static_cast<int>(launcher::Page::Controls) == 7);
     Check("page: players see it", launcher::PageShown(launcher::Page::Controls, false) &&

@@ -121,6 +121,8 @@ enum : int {
     kIdSafeStart,     // home, in safe mode (--safe): play once with the extras off
     kIdPlayFlat,      // home, in safe mode: play flat
     kIdControls,      // home: open the Controls page
+    kIdGotIt,         // Controls, the first view only: home
+    kIdDontShow,      // Controls, the first view only: Don't show again (controls_seen)
     kIdSystemDetails, // System: show or hide the three cards (the summary by default)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
@@ -508,7 +510,7 @@ struct State {
     bool advanced = false;
     bool skipLauncher = false;  // Skip launcher: play after a 3 s countdown (LauncherCore.h DecideSkip)
     std::wstring updateSeen;    // the last release the launcher showed (an update is shown once)
-    bool controlsSeen = false;  // the Controls page was shown once (ControlsTable.h ShowOnStart)
+    bool controlsSeen = false;  // Don't show again was ticked on the Controls page (ControlsTable.h ShowOnStart)
     bool autoUpdate = false;    // Auto update: install a newer release by itself (Installer.h DecideAuto)
 };
 
@@ -1609,10 +1611,13 @@ void ShowComfort() {
 //
 // The clips (ControlClips.h) are GIFs played with GDI+: decoded only when their card is first
 // painted, advanced by one timer for the visible cards of the shown tab, and freed when the tab
-// changes or the page is left. It opens by itself once, before the first Play
-// (State::controlsSeen).
+// changes or the page is left. It opens by itself at the start until its first view's "Don't
+// show again" is ticked (State::controlsSeen).
 HWND g_controlsPanel = nullptr;
 std::vector<HWND> g_contextTabs;
+// The first view only (controls::FirstView): the start line, Got it, Don't show again.
+HWND g_startLine = nullptr, g_gotIt = nullptr, g_dontShow = nullptr;
+bool g_controlsByItself = false;  // the Controls page was opened by itself at the start
 
 constexpr int kControlsHeading = 34, kControlsLegend = 28, kControlsCardMin = 200, kControlsCardGap = 16,
               kControlsCardText = 58;
@@ -2008,10 +2013,19 @@ void ShowContext(int context) {
 
 // Settings, Controls: the tabs and the cards under them.
 void BuildControlsPage(HWND page) {
-    Text(page, L"Controls", 32, 24, 600, 36, g_title);
-    Text(page, L"Quest Touch controllers. Grip is the side button.", 32, 60, 720, 20, nullptr, color::kDim);
+    Text(page, L"Controls", 32, 24, 160, 36, g_title);
+    // The first view's header: the start line beside the title, Got it at the right and Don't
+    // show again under it, hidden until ShowPage shows them (docs/FIRST-RUN-PLAN.md step 1).
+    g_startLine = Text(page, controls::kStartLine, 196, 22, 424, 40);
+    g_gotIt = Button(page, controls::kGotIt, kWidth - kSideWidth - 32 - 120, 22, 120, 36, kIdGotIt);
+    g_dontShow = Make(page, L"BUTTON", controls::kDontShow, BS_AUTOCHECKBOX | WS_TABSTOP,
+                      kWidth - kSideWidth - 32 - 120, 62, 150, 24, kIdDontShow);
+    ShowWindow(g_startLine, SW_HIDE);
+    ShowWindow(g_gotIt, SW_HIDE);
+    ShowWindow(g_dontShow, SW_HIDE);
+    Text(page, L"Quest Touch controllers. Grip is the side button.", 32, 60, 580, 20, nullptr, color::kDim);
     Text(page, L"In game: prayer clap (both grips and triggers, hands together at your chest) opens this guide.", 32,
-         78, 720, 20, nullptr, color::kDim);
+         78, 580, 20, nullptr, color::kDim);
     for (int i = 0; i < kContextCount; ++i) {
         g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 128,
                                        100, 120, 36, kIdContextBase + i));
@@ -3378,10 +3392,12 @@ void ShowPage(int index) {
     if (index == kSystemPage) ShowSystem();
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
     ShowControlsClips(index == kControlsPage);  // the clips play only while it is shown
-    // Seen once, before the first Play: it does not open by itself again (ControlsTable.h).
-    if (index == kControlsPage && !g_state.controlsSeen) {
-        g_state.controlsSeen = true;
-        if (!g_state.game.empty()) SaveState(g_state);
+    // The first view's start line, Got it and Don't show again; gone once the page is left.
+    // Only the tick sets controls_seen (ControlsTable.h): unticked, it opens first next start.
+    g_controlsByItself = g_controlsByItself && index == kControlsPage;
+    const bool firstView = index == kControlsPage && controls::FirstView(g_state.controlsSeen, g_controlsByItself);
+    for (HWND control : {g_startLine, g_gotIt, g_dontShow}) {
+        if (control) ShowWindow(control, firstView ? SW_SHOW : SW_HIDE);
     }
 }
 
@@ -3495,7 +3511,10 @@ void BuildWindow(HWND window) {
     // the first time (ControlsTable.h ShowOnStart): before the first Play, not while Skip
     // launcher counts down.
     int open = static_cast<int>(OpenPage(first, g_dev));
-    if (!asked && controls::ShowOnStart(g_state.controlsSeen, false, g_countdown >= 0)) open = kControlsPage;
+    if (!asked && controls::ShowOnStart(g_state.controlsSeen, false, g_countdown >= 0)) {
+        open = kControlsPage;
+        g_controlsByItself = true;
+    }
     ShowPage(open);
 }
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -3554,6 +3573,15 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdPlay: Play(); break;
                 case kIdSettings: ShowPage(kGraphicsPage); break;
                 case kIdControls: ShowPage(kControlsPage); break;
+                case kIdGotIt: ShowPage(kPlayPage); break;
+                case kIdDontShow:
+                    if (code == BN_CLICKED) {
+                        g_state.controlsSeen = controls::SeenAfterFirstView(Checked(reinterpret_cast<HWND>(l)));
+                        if (!g_state.game.empty()) SaveState(g_state);
+                        g_log->Line(std::string("controls: don't show again ") +
+                                    (g_state.controlsSeen ? "ticked" : "unticked"));
+                    }
+                    break;
                 case kIdBack: ShowPage(kPlayPage); break;
                 case kIdHomeFix: RunFix(g_homeAction); break;
                 case kIdBanner: StartInstall(); break;

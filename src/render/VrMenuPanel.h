@@ -36,6 +36,11 @@ struct Pointers {
 void Draw(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha, int page,
           const Pointers& pointers);
 
+// The first opening's strip (vrmenu::BannerOf: the prayer clap's line and Don't show again),
+// its corners as the panel's; `pointers` in the strip's uv.
+void DrawBanner(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha,
+                const Pointers& pointers);
+
 // A pointer's ray: a thin strip whose corners come as the panel's (top at the panel, bottom at
 // the fingertip), drawn with the same pipeline, see-through, fading toward the hand.
 void DrawRay(ID3D12GraphicsCommandList* list, const float corners[4][4], float alpha);

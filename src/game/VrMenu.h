@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <string>
 
 #include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
@@ -20,6 +21,13 @@
 // clicks it (let go first: the clap's own pull never clicks). The right stick and B still work.
 //
 // no_vr_menu.txt turns it off (the launcher's "Motion controls guide in game").
+//
+// The first opening (docs/FIRST-RUN-PLAN.md step 2): on a game start whose
+// tsushimavr_state.txt has no guide_seen=1, the guide opens by itself on the On foot tab after
+// about 5 s of continuous play (FirstOpen), with a strip over the panel: "Prayer clap at your
+// chest ... opens this guide any time." and a "Don't show again" button. Closed without it, it
+// opens again at the next game start; clicked, guide_seen=1 is saved and it never opens by
+// itself again. The clap opens it any time.
 //
 // Pure: the gesture, the menu's states and tabs, and where the panel goes. xr/HeadTracking.cpp
 // runs it on the XR thread and render/VrMenuPanel.cpp draws it. Tested in
@@ -247,6 +255,7 @@ inline bool Inside(const TabBox& box, float u, float v) {
 struct Layout {
     TabBox tabs[kTabs];
     TabBox close;
+    TabBox dontShow;  // on the first opening's strip (BannerOf), in the strip's uv
 };
 
 // From the image's pixel boxes: kTabs lefts and rights, one top and bottom; the Close box.
@@ -353,7 +362,7 @@ inline bool RayStrip(const Ray& ray, float length, const float eye[3], prompt::P
     return true;
 }
 
-enum class Target { None, Tab, Close };
+enum class Target { None, Tab, Close, DontShow };
 
 // What one hand points at.
 struct Aim {
@@ -362,7 +371,28 @@ struct Aim {
     float distance = 0.0f;  // along the ray, m
     Target target = Target::None;
     int tab = -1;  // Target::Tab: which
+    bool banner = false;  // u, v are on the first opening's strip, not the panel
 };
+
+// --- The first opening's strip ----------------------------------------------------------
+//
+// A band of the image (render/VrMenuImage.h kBannerTop, kBannerHeight) drawn as its own quad
+// just over the panel's top edge, the panel's width, while the first opening is up.
+inline constexpr float kPageRows = 896.0f;   // the page's height in the image, px
+inline constexpr float kBannerRows = 96.0f;  // the strip's
+inline constexpr float kBannerGapRows = 12.0f;
+
+inline prompt::Panel BannerOf(const prompt::Panel& panel) {
+    prompt::Panel strip;
+    const float half = kBannerRows / kPageRows;  // its half height, in the panel's
+    const float lift = 1.0f + 2.0f * kBannerGapRows / kPageRows + half;
+    for (int i = 0; i < 3; ++i) {
+        strip.centre[i] = panel.centre[i] + panel.up[i] * lift;
+        strip.right[i] = panel.right[i];
+        strip.up[i] = panel.up[i] * half;
+    }
+    return strip;
+}
 
 inline bool SameTarget(const Aim& a, const Aim& b) {
     return a.target == b.target && (a.target != Target::Tab || a.tab == b.tab);
@@ -415,7 +445,7 @@ private:
 enum class Event { None, Opened, Closed, Tab };
 
 // What closed it, for the log.
-enum class CloseBy { None, Clap, B, Off, LeftPlay, Pointer };
+enum class CloseBy { None, Clap, B, Off, LeftPlay, Pointer, DontShow };
 
 struct Input {
     float dt = 0.0f;
@@ -426,6 +456,7 @@ struct Input {
     bool b = false;        // B held
     float stickX = 0.0f;   // the right stick
     Ray ray[2];            // each hand's pointer (left, right); the triggers are hands.trigger
+    bool openGuide = false;  // open it by itself now, the first opening (FirstOpen fired)
 };
 
 struct Output {
@@ -460,6 +491,11 @@ public:
         if (!open_) {
             if (fired) {
                 Open(in);
+                out.event = Event::Opened;
+            } else if (in.openGuide && allowed) {
+                Open(in);
+                tab_ = 0;  // On foot
+                first_ = true;
                 out.event = Event::Opened;
             }
         } else if (!in.enabled || !in.inPlay) {
@@ -507,6 +543,9 @@ public:
     const Clap& clap() const { return clap_; }
     // What each hand points at (nothing while closed).
     const Aim& aim(int hand) const { return aim_[hand & 1]; }
+    // The first opening (by itself): its strip is drawn over the panel, with Don't show again.
+    // It stays set while the panel fades out, until the next opening.
+    bool first() const { return first_; }
     // The tabs' and Close's boxes (render/VrMenuImage.h); until set, nothing can be clicked.
     void SetLayout(const Layout& layout) { layout_ = layout; }
     const Layout& layout() const { return layout_; }
@@ -514,6 +553,7 @@ public:
 private:
     void Open(const Input& in) {
         open_ = true;
+        first_ = false;
         stickArmed_ = std::fabs(in.stickX) < kStickRest;
         panel_ = Place(in.hands.head, in.hands.headQ);
         // The clap's triggers are still pulled: no click until each is let go.
@@ -525,7 +565,17 @@ private:
     // Each hand's ray: the dot, the tab or button under it, and its trigger's click.
     void Point(const Input& in, Output* out) {
         for (int hand = 0; hand < 2 && open_; ++hand) {
-            const Aim aim = AimAt(panel_, layout_, in.ray[hand]);
+            Aim aim = AimAt(panel_, layout_, in.ray[hand]);
+            if (!aim.onPanel && first_) {  // the first opening's strip, over the panel
+                Aim strip;
+                strip.onPanel =
+                    HitPanel(BannerOf(panel_), in.ray[hand], &strip.u, &strip.v, &strip.distance);
+                if (strip.onPanel) {
+                    strip.banner = true;
+                    if (Inside(layout_.dontShow, strip.u, strip.v)) strip.target = Target::DontShow;
+                    aim = strip;
+                }
+            }
             out->hoverTick[hand] = aim.target != Target::None && !SameTarget(aim, aim_[hand]);
             aim_[hand] = aim;
             const bool pulled = click_[hand].Update(in.hands.trigger[hand]);
@@ -533,10 +583,10 @@ private:
                 continue;  // a pull on the page's text, or off the panel: nothing
             }
             out->clickHand = hand;
-            if (aim.target == Target::Close) {
+            if (aim.target == Target::Close || aim.target == Target::DontShow) {
                 Close();
                 out->event = Event::Closed;
-                out->closedBy = CloseBy::Pointer;
+                out->closedBy = aim.target == Target::Close ? CloseBy::Pointer : CloseBy::DontShow;
                 handsHeldAfter_ = true;  // the trigger that closed it is not the game's
             } else if (aim.target == Target::Tab && aim.tab >= 0 && aim.tab < kTabs &&
                        aim.tab != tab_) {
@@ -572,6 +622,7 @@ public:
 private:
     Clap clap_;
     bool open_ = false;
+    bool first_ = false;
     int tab_ = 0;
     bool stickArmed_ = true;
     bool bWas_ = false;
@@ -583,5 +634,74 @@ private:
     Aim aim_[2];
     Click click_[2];
 };
+
+// --- The first opening -------------------------------------------------------------------
+//
+// Once a game start, while tsushimavr_state.txt (the game folder) has no guide_seen=1: after
+// kFirstWaitS of continuous play (in Jin's eyes, no cutscene, no loading or menu camera, no
+// standoff or skip ring), the guide opens by itself as soon as the hands are free and the menu
+// is closed. An opening by clap first counts too (Shown).
+inline constexpr float kFirstWaitS = 5.0f;
+
+class FirstOpen {
+public:
+    // `seen`: guide_seen=1. `gameplay`: play now (see above). `free`: nothing in the hands and
+    // the menu closed. True once, when it should open.
+    bool Update(bool seen, bool gameplay, bool free, float dt) {
+        if (seen || done_) return false;
+        if (!(dt > 0.0f)) dt = 0.0f;
+        if (dt > 0.1f) dt = 0.1f;  // a hitch is not play
+        if (!gameplay) {
+            played_ = 0.0f;
+            return false;
+        }
+        played_ += dt;
+        if (played_ < kFirstWaitS || !free) return false;
+        done_ = true;
+        return true;
+    }
+    // The guide was opened this start (by the clap): it does not open by itself as well.
+    void Shown() { done_ = true; }
+    bool done() const { return done_; }
+    float played() const { return played_; }
+
+private:
+    float played_ = 0.0f;
+    bool done_ = false;
+};
+
+// The mod's own state file in the game folder: key=value lines (the uninstaller removes it).
+inline constexpr const wchar_t* kStateFile = L"tsushimavr_state.txt";
+inline constexpr const char* kGuideSeenKey = "guide_seen";
+
+// One line of `text` from `start` (moved past it), without its '\r'.
+inline std::string NextLine(const std::string& text, size_t* start) {
+    size_t end = text.find('\n', *start);
+    if (end == std::string::npos) end = text.size();
+    std::string line = text.substr(*start, end - *start);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    *start = end + 1;
+    return line;
+}
+
+// guide_seen=1 on a line of `text`.
+inline bool GuideSeenFromText(const std::string& text) {
+    const std::string seen = std::string(kGuideSeenKey) + "=1";
+    for (size_t at = 0; at < text.size();) {
+        if (NextLine(text, &at) == seen) return true;
+    }
+    return false;
+}
+
+// `text` with guide_seen=1: any other guide_seen line dropped, the other lines kept.
+inline std::string WithGuideSeen(const std::string& text) {
+    const std::string prefix = std::string(kGuideSeenKey) + "=";
+    std::string out;
+    for (size_t at = 0; at < text.size();) {
+        const std::string line = NextLine(text, &at);
+        if (!line.empty() && line.compare(0, prefix.size(), prefix) != 0) out += line + "\n";
+    }
+    return out + prefix + "1\n";
+}
 
 }  // namespace tsv::vrmenu

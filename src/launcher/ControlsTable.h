@@ -273,15 +273,29 @@ inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof
 
 // --- The first launch ------------------------------------------------------------------------
 //
-// The Controls page opens by itself once, before the first Play: at the start of a launcher
-// whose State has no controls_seen=1 (tsushimavr_launcher.ini in the game folder), unless Skip
-// launcher is counting down to start the game (then it opens the next time the launcher stays
-// open). Showing the page sets the flag. --page 7 opens it whatever the flag says.
+// The Controls page opens by itself at the start of a launcher whose State has no
+// controls_seen=1 (tsushimavr_launcher.ini in the game folder), unless Skip launcher is
+// counting down to start the game (then it opens the next time the launcher stays open). Only
+// its "Don't show again" tick sets the flag (the owner, 2026-12-04): unticked, it opens first
+// on every start. --page 7 opens it whatever the flag says.
 inline constexpr const char* kSeenKey = "controls_seen";
 
 inline bool ShowOnStart(bool seen, bool forced, bool skipping) {
     return forced || (!seen && !skipping);
 }
+
+// The first view: the page opened by itself (ShowOnStart, the flag not set) shows one more line
+// in its header, a Got it button that leads home, and a "Don't show again" tick
+// (docs/FIRST-RUN-PLAN.md step 1). Opened from Settings or home, it is the plain page.
+inline constexpr const wchar_t* kStartLine =
+    L"Start here: how to play with your hands. You can open this again from Settings > Controls.";
+inline constexpr const wchar_t* kGotIt = L"Got it";
+inline constexpr const wchar_t* kDontShow = L"Don't show again";
+
+inline bool FirstView(bool seen, bool byItself) { return !seen && byItself; }
+
+// The flag after the first view: the tick's state, saved (unticked: it opens first again).
+inline bool SeenAfterFirstView(bool dontShowAgain) { return dontShowAgain; }
 
 // The flag's line in the State file, as SaveState writes it.
 inline std::string SeenLine(bool seen) {
