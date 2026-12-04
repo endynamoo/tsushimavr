@@ -517,9 +517,14 @@ void OnSpecUpdate(uintptr_t holder, uintptr_t spec, uintptr_t extra) {
     if (spec && !PersonOfSpec(spec)) {
         const uint32_t n = g_specSkips.fetch_add(1);
         if (n < 20 || n % 500 == 0) {
-            Log("guard: an enemy's move update skipped: his spec %llX has no person (it would "
-                "crash, +0xB1E620), %u so far",
-                static_cast<unsigned long long>(spec), n + 1);
+            // Whose: in bouts 95 to 108 it was always Jin's own move aimed at nobody (the B
+            // dodge, key 0000000006336454), not an enemy's (docs/JANK-LIST.md, cause 7).
+            uintptr_t owner = 0, vt = 0;
+            const bool jin = ReadValue(holder + 0x28, &owner) && owner >= 0x10000 &&
+                             ReadValue(owner, &vt) && vt == g_base + kHeroVtable;
+            Log("guard: %s move update skipped: his spec %llX has no person (it would crash, "
+                "+0xB1E620), %u so far",
+                jin ? "Jin's" : "an enemy's", static_cast<unsigned long long>(spec), n + 1);
         }
         return;
     }
