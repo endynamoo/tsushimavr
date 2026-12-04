@@ -15,6 +15,10 @@
 // or a two-handed grip never opens it. The same clap closes it, and B. While it is open the
 // game gets a neutral pad (the menu button still pauses the game); see Output.
 //
+// Pointing: while it is open, either hand's index finger casts a ray (its aim pose); a dot
+// where it meets the panel, the tab or Close button under it lit, and that hand's trigger
+// clicks it (let go first: the clap's own pull never clicks). The right stick and B still work.
+//
 // no_vr_menu.txt turns it off (the launcher's "Motion controls guide in game").
 //
 // Pure: the gesture, the menu's states and tabs, and where the panel goes. xr/HeadTracking.cpp
@@ -217,10 +221,201 @@ inline constexpr int kGuideTabs = 5;  // controls::Context::Count
 inline constexpr int kSettingsTab = kGuideTabs;
 inline constexpr int kTabs = kGuideTabs + 1;
 
+// --- Pointing (the owner, 2026-12-04: "let me point from the index finger with either hand,
+// so someone can click a button or close it more easily") ------------------------------------
+
+// A box in the panel's uv (0 to 1 across and down), from the image's pixels.
+struct TabBox {
+    float u0 = 0.0f, u1 = 0.0f, v0 = 0.0f, v1 = 0.0f;
+};
+
+inline TabBox TabUv(int left, int right, int top, int bottom, int width, int height) {
+    TabBox box;
+    box.u0 = static_cast<float>(left) / static_cast<float>(width);
+    box.u1 = static_cast<float>(right) / static_cast<float>(width);
+    box.v0 = static_cast<float>(top) / static_cast<float>(height);
+    box.v1 = static_cast<float>(bottom) / static_cast<float>(height);
+    return box;
+}
+
+inline bool Inside(const TabBox& box, float u, float v) {
+    return u >= box.u0 && u <= box.u1 && v >= box.v0 && v <= box.v1;
+}
+
+// What can be clicked on the panel: the tabs and the Close button (render/VrMenuImage.h's
+// boxes; vrmenupanel::MakeLayout). Empty boxes: nothing.
+struct Layout {
+    TabBox tabs[kTabs];
+    TabBox close;
+};
+
+// From the image's pixel boxes: kTabs lefts and rights, one top and bottom; the Close box.
+inline Layout MakeLayout(const int* tabLeft, const int* tabRight, int tabTop, int tabBottom,
+                         int closeLeft, int closeRight, int closeTop, int closeBottom, int width,
+                         int height) {
+    Layout layout;
+    for (int i = 0; i < kTabs; ++i) {
+        layout.tabs[i] = TabUv(tabLeft[i], tabRight[i], tabTop, tabBottom, width, height);
+    }
+    layout.close = TabUv(closeLeft, closeRight, closeTop, closeBottom, width, height);
+    return layout;
+}
+
+// The pointer's ray: from the index fingertip, along the pointing direction (OpenXR space).
+struct Ray {
+    bool valid = false;
+    float origin[3] = {};
+    float dir[3] = {0.0f, 0.0f, -1.0f};  // unit length
+};
+
+// The fingertip ahead of the pose's origin along its -Z. The aim pose's origin is at the
+// controller's front (about where the index's middle joint is when pointing); the grip pose's
+// is the middle of the fist, about 10 cm behind the tip of a straight index.
+inline constexpr float kAimTip = 0.04f;
+inline constexpr float kGripTip = 0.10f;
+inline constexpr float kRayMost = 3.0f;  // the panel further than this along a ray: no hit
+
+// A ray from a pose whose -Z points where the index points (OpenXR's aim pose, and its grip
+// pose: "-Z: parallel to the index finger pointing forward"), its origin moved `tip` ahead.
+inline Ray RayFromPose(const float position[3], const float orientation[4], float tip) {
+    static constexpr float kForward[3] = {0.0f, 0.0f, -1.0f};
+    Ray ray;
+    const float qq = orientation[0] * orientation[0] + orientation[1] * orientation[1] +
+                     orientation[2] * orientation[2] + orientation[3] * orientation[3];
+    if (!(qq > 0.25f) || !(qq < 4.0f)) {
+        return Ray();  // not a turn
+    }
+    const float qs = 1.0f / std::sqrt(qq);
+    const float q[4] = {orientation[0] * qs, orientation[1] * qs, orientation[2] * qs,
+                        orientation[3] * qs};
+    cameramath::Rotate(q, kForward, ray.dir);
+    const float length = std::sqrt(Dot3(ray.dir, ray.dir));
+    if (!(length > 1.0e-4f)) {
+        return Ray();
+    }
+    for (int i = 0; i < 3; ++i) {
+        ray.dir[i] /= length;
+        ray.origin[i] = position[i] + ray.dir[i] * tip;
+    }
+    ray.valid = true;
+    return ray;
+}
+
+// Where `ray` meets the panel's plane, in the panel's uv (u across from its left, v down from
+// its top), and how far along the ray. False if it misses: parallel, behind the fingertip,
+// past kRayMost, or outside the panel.
+inline bool HitPanel(const prompt::Panel& panel, const Ray& ray, float* u, float* v,
+                     float* distance) {
+    if (!ray.valid) return false;
+    const float* r = panel.right;
+    const float* w = panel.up;
+    const float n[3] = {r[1] * w[2] - r[2] * w[1], r[2] * w[0] - r[0] * w[2],
+                        r[0] * w[1] - r[1] * w[0]};
+    const float facing = Dot3(ray.dir, n);
+    if (!(std::fabs(facing) > 1.0e-8f)) return false;
+    float toCentre[3];
+    for (int i = 0; i < 3; ++i) toCentre[i] = panel.centre[i] - ray.origin[i];
+    const float t = Dot3(toCentre, n) / facing;
+    if (!(t >= 0.0f) || !(t <= kRayMost)) return false;
+    float local[3];
+    for (int i = 0; i < 3; ++i) local[i] = ray.origin[i] + ray.dir[i] * t - panel.centre[i];
+    const float rr = Dot3(r, r), ww = Dot3(w, w);
+    if (!(rr > 0.0f) || !(ww > 0.0f)) return false;
+    const float across = Dot3(local, r) / rr;  // -1 left edge, +1 right edge
+    const float upward = Dot3(local, w) / ww;  // +1 top edge, -1 bottom edge
+    if (!(std::fabs(across) <= 1.0f) || !(std::fabs(upward) <= 1.0f)) return false;
+    if (u) *u = 0.5f * (across + 1.0f);
+    if (v) *v = 0.5f * (1.0f - upward);
+    if (distance) *distance = t;
+    return true;
+}
+
+// A pointer's ray drawn as a thin strip from the fingertip to `length` along it, turned to
+// face `eye`: a Panel whose top edge is at the far end (the dot) and bottom at the fingertip.
+inline constexpr float kRayWidth = 0.004f;
+inline bool RayStrip(const Ray& ray, float length, const float eye[3], prompt::Panel* strip) {
+    if (!ray.valid || !(length > 0.0f) || !strip) return false;
+    float middle[3], toEye[3];
+    for (int i = 0; i < 3; ++i) {
+        middle[i] = ray.origin[i] + ray.dir[i] * (0.5f * length);
+        toEye[i] = eye[i] - middle[i];
+    }
+    const float* d = ray.dir;
+    float side[3] = {d[1] * toEye[2] - d[2] * toEye[1], d[2] * toEye[0] - d[0] * toEye[2],
+                     d[0] * toEye[1] - d[1] * toEye[0]};
+    const float size = std::sqrt(Dot3(side, side));
+    if (!(size > 1.0e-6f)) return false;  // looking straight down the ray
+    for (int i = 0; i < 3; ++i) {
+        strip->centre[i] = middle[i];
+        strip->right[i] = side[i] / size * (0.5f * kRayWidth);
+        strip->up[i] = d[i] * (0.5f * length);
+    }
+    return true;
+}
+
+enum class Target { None, Tab, Close };
+
+// What one hand points at.
+struct Aim {
+    bool onPanel = false;  // the ray meets the panel: a dot there
+    float u = 0.0f, v = 0.0f;
+    float distance = 0.0f;  // along the ray, m
+    Target target = Target::None;
+    int tab = -1;  // Target::Tab: which
+};
+
+inline bool SameTarget(const Aim& a, const Aim& b) {
+    return a.target == b.target && (a.target != Target::Tab || a.tab == b.tab);
+}
+
+// The tab or button at (u, v), if any.
+inline Target TargetAt(const Layout& layout, float u, float v, int* tab) {
+    if (tab) *tab = -1;
+    if (Inside(layout.close, u, v)) return Target::Close;
+    for (int i = 0; i < kTabs; ++i) {
+        if (Inside(layout.tabs[i], u, v)) {
+            if (tab) *tab = i;
+            return Target::Tab;
+        }
+    }
+    return Target::None;
+}
+
+inline Aim AimAt(const prompt::Panel& panel, const Layout& layout, const Ray& ray) {
+    Aim aim;
+    aim.onPanel = HitPanel(panel, ray, &aim.u, &aim.v, &aim.distance);
+    if (aim.onPanel) aim.target = TargetAt(layout, aim.u, aim.v, &aim.tab);
+    return aim;
+}
+
+// A hand's trigger as a click: it has to be let go (under kRelease) before a pull (kPress or
+// more) clicks, so the triggers held in the clap that opened the menu never click, nor does
+// a trigger held on.
+class Click {
+public:
+    bool Update(float trigger) {
+        if (trigger < kRelease) {
+            armed_ = true;
+            return false;
+        }
+        if (armed_ && trigger >= kPress) {
+            armed_ = false;
+            return true;
+        }
+        return false;
+    }
+    // Not armed until the trigger is let go (the menu opens with it pulled).
+    void Disarm() { armed_ = false; }
+    bool armed() const { return armed_; }
+
+private:
+    bool armed_ = false;
+};
+
 enum class Event { None, Opened, Closed, Tab };
 
 // What closed it, for the log.
-enum class CloseBy { None, Clap, B, Off, LeftPlay };
+enum class CloseBy { None, Clap, B, Off, LeftPlay, Pointer };
 
 struct Input {
     float dt = 0.0f;
@@ -230,6 +425,7 @@ struct Input {
     Busy busy;
     bool b = false;        // B held
     float stickX = 0.0f;   // the right stick
+    Ray ray[2];            // each hand's pointer (left, right); the triggers are hands.trigger
 };
 
 struct Output {
@@ -242,6 +438,10 @@ struct Output {
     // The game gets no B (it closed the menu, and is still held).
     bool blockB = false;
     Why why = Why::Buttons;  // of the gesture now
+    // Pointing: a hand that pulled its trigger on the panel now (-1: none), and a hand whose
+    // ray just came onto a tab or button it was not on (a light tick).
+    int clickHand = -1;
+    bool hoverTick[2] = {false, false};
 };
 
 class Menu {
@@ -284,12 +484,17 @@ public:
             } else if (std::fabs(in.stickX) < kStickRest) {
                 stickArmed_ = true;
             }
+            Point(in, &out);
+        }
+        if (!open_) {
+            aim_[0] = aim_[1] = Aim();
         }
         bHeldAfter_ = bHeldAfter_ && in.b;
+        handsHeldAfter_ = handsHeldAfter_ && any;
         const float step = kFadeS > 0.0f ? dt / kFadeS : 1.0f;
         fade_ = open_ ? std::fmin(1.0f, fade_ + step) : std::fmax(0.0f, fade_ - step);
         out.blockPad = open_;
-        out.blockHands = open_ || clap_.Building() || clap_.Latched();
+        out.blockHands = open_ || clap_.Building() || clap_.Latched() || handsHeldAfter_;
         out.blockB = open_ || bHeldAfter_;
         return out;
     }
@@ -300,12 +505,45 @@ public:
     float alpha() const { return fade_; }
     const prompt::Panel& panel() const { return panel_; }
     const Clap& clap() const { return clap_; }
+    // What each hand points at (nothing while closed).
+    const Aim& aim(int hand) const { return aim_[hand & 1]; }
+    // The tabs' and Close's boxes (render/VrMenuImage.h); until set, nothing can be clicked.
+    void SetLayout(const Layout& layout) { layout_ = layout; }
+    const Layout& layout() const { return layout_; }
 
 private:
     void Open(const Input& in) {
         open_ = true;
         stickArmed_ = std::fabs(in.stickX) < kStickRest;
         panel_ = Place(in.hands.head, in.hands.headQ);
+        // The clap's triggers are still pulled: no click until each is let go.
+        click_[0].Disarm();
+        click_[1].Disarm();
+        aim_[0] = aim_[1] = Aim();
+    }
+
+    // Each hand's ray: the dot, the tab or button under it, and its trigger's click.
+    void Point(const Input& in, Output* out) {
+        for (int hand = 0; hand < 2 && open_; ++hand) {
+            const Aim aim = AimAt(panel_, layout_, in.ray[hand]);
+            out->hoverTick[hand] = aim.target != Target::None && !SameTarget(aim, aim_[hand]);
+            aim_[hand] = aim;
+            const bool pulled = click_[hand].Update(in.hands.trigger[hand]);
+            if (!pulled || aim.target == Target::None) {
+                continue;  // a pull on the page's text, or off the panel: nothing
+            }
+            out->clickHand = hand;
+            if (aim.target == Target::Close) {
+                Close();
+                out->event = Event::Closed;
+                out->closedBy = CloseBy::Pointer;
+                handsHeldAfter_ = true;  // the trigger that closed it is not the game's
+            } else if (aim.target == Target::Tab && aim.tab >= 0 && aim.tab < kTabs &&
+                       aim.tab != tab_) {
+                tab_ = aim.tab;
+                out->event = Event::Tab;
+            }
+        }
     }
     void Close() { open_ = false; }
 
@@ -338,24 +576,12 @@ private:
     bool stickArmed_ = true;
     bool bWas_ = false;
     bool bHeldAfter_ = false;
+    bool handsHeldAfter_ = false;
     float fade_ = 0.0f;
     prompt::Panel panel_;
+    Layout layout_;
+    Aim aim_[2];
+    Click click_[2];
 };
-
-// --- The panel's tabs on the image ---------------------------------------------------------
-
-// The chosen tab's box in the panel's uv (0 to 1 across and down), from the image's pixels.
-struct TabBox {
-    float u0 = 0.0f, u1 = 0.0f, v0 = 0.0f, v1 = 0.0f;
-};
-
-inline TabBox TabUv(int left, int right, int top, int bottom, int width, int height) {
-    TabBox box;
-    box.u0 = static_cast<float>(left) / static_cast<float>(width);
-    box.u1 = static_cast<float>(right) / static_cast<float>(width);
-    box.v0 = static_cast<float>(top) / static_cast<float>(height);
-    box.v1 = static_cast<float>(bottom) / static_cast<float>(height);
-    return box;
-}
 
 }  // namespace tsv::vrmenu

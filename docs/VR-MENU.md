@@ -31,7 +31,8 @@ along it, one over or in front of the other, not across. After it fires, the cla
 every grip and trigger is let go before it can fire again, so holding it on does nothing more.
 
 The same clap closes the menu (nothing in the hands is checked then: the game has a neutral
-pad), and so does **B**. Leaving play (a cutscene, the map, a load) closes it too.
+pad), and so does **B**, and the **Close** button pointed at with either hand (see Pointing).
+Leaving play (a cutscene, the map, a load) closes it too.
 
 A haptic tick on both controllers when it opens (0.5, 40 ms) and closes (0.35, 30 ms); a
 light one on the right controller for each tab (0.25, 15 ms).
@@ -43,7 +44,8 @@ light one on the right controller for each tab (0.25, 15 ms).
 - **While the menu is open:** a neutral pad. Sticks centred, no buttons, **except the menu
   button**, which still reaches the game.
 - **After it closes:** the grips and triggers stay kept from the game until all of them are
-  let go; a B that closed it stays kept until it is let go.
+  let go; a B that closed it stays kept until it is let go; so does the trigger that clicked
+  Close.
 
 **The pause:** v1 does not pause the game. Pressing START for the player is not safe: it opens
 the game's own pause menu, which takes the floating screen, ends play, and so would close the
@@ -147,10 +149,53 @@ The text is baked offline, there is no font at run time: `tools/vr_menu_image.py
 buffer the first time the menu opens). The chosen tab's amber box is drawn by the shader from
 the tab boxes the tool writes. `--preview` writes `build/vr_menu_preview.png`.
 
+Each page has a **Close** button at its top right (a frame, a cross and "Close", baked into the
+image like the rest; its box is `kCloseLeft`/`kCloseRight`/`kCloseTop`/`kCloseBottom` in
+`VrMenuImage.h`), and the hint left of it says "Point a finger, pull its trigger" and "Right
+stick: tabs    B or clap: close".
+
 **After `ControlsTable.h` changes, run `python tools/vr_menu_image.py`**: `vr_menu_selftest`
 fails while the header's row counts differ from the table's.
 
 The table has a row for the clap itself (Menus: "Motion guide", "Prayer clap at your chest").
+
+### Pointing
+
+The owner (2026-12-04, after testing the menu): "The sticks are good, but also let me point
+from the index finger with either hand, so someone can click a button or close it more
+easily."
+
+**Branch `feat/vr-menu-pointer`. Not tested in the headset yet.**
+
+While the menu is open, **each controller casts a ray from the index fingertip** along where
+the index points:
+
+| What | Value | Where |
+|---|---|---|
+| The ray | the controller's **aim pose** (a new pose action, `/input/aim/pose`), its -Z; its origin moved 4 cm ahead, to about the fingertip. If the aim pose is not tracked, the grip pose's -Z (OpenXR: "parallel to the index finger pointing forward"), its origin moved 10 cm ahead | `vrmenu::RayFromPose`, `kAimTip`, `kGripTip`; `PointerRay` in HeadTracking.cpp |
+| Where it meets the panel | the panel's plane, inside its edges, at most 3 m along the ray, not behind the fingertip | `HitPanel`, `kRayMost` |
+| What is under it | the six tabs (Settings (coming) is one) and the Close button; nothing else on the page | `TargetAt`, `Layout` (from `VrMenuImage.h`, `vrmenupanel::MakeLayout`) |
+| The click | that hand's trigger pulled (0.5 or more) **after it was let go** (under 0.3) since the menu opened or since its last click: the triggers still held from the clap that opened it never click, nor a trigger held on | `vrmenu::Click` |
+
+- **Drawn:** a dot where each ray meets the panel (a warm white disc with a dark rim, about
+  5 mm), the tab or Close under it lit (grey on a dim tab or Close, brighter amber on the
+  chosen tab), and a thin ray (4 mm, see-through, fading toward the hand) from the fingertip
+  to the dot, as a second quad with the panel's pipeline (`vrmenupanel::DrawRay`,
+  `vrmenu::RayStrip`). A ray that misses the panel is not drawn.
+- **Either hand,** both at once: each has its own ray, dot and click; a trigger clicks only
+  what its own ray is on.
+- **A tab** clicked: that page. **Close** clicked: the menu closes, and the trigger that did it
+  is kept from the game until it is let go (Jin does not attack). A pull on the page's text or
+  off the panel does nothing.
+- **Feel:** a light tick (0.15, 10 ms) on a hand whose ray comes onto a tab or button it was
+  not on; a firmer one (0.6, 30 ms) on that hand when it clicks. A click replaces the menu's own
+  tab and close buzzes.
+- **The stick and B** work as before, with or without a ray on the panel.
+- **While closed:** the aim poses are not even read.
+
+Known risk: the closing clap with a ray on a tab clicks that tab before the clap's 0.3 s
+(the triggers are pulled first). With the hands together at the chest the rays meet the
+panel's lower half, the page's text, so it should not happen; a tab changed then is harmless.
 
 ### The launcher
 
@@ -175,6 +220,9 @@ prayer pose: in (0.30 s)
 pipeline: making vr_menu
 vr menu: the panel is ready
 vr menu: tab 1
+vr menu: the right hand points at the panel (0.61 m)
+vr menu: tab 3 (pointed, right hand)
+vr menu: closed (Close, pointed at with the left hand)
 vr menu: closed (B)
 prayer pose: out, the hands follow the controllers again
 ```
@@ -190,13 +238,13 @@ on the reins, standoff, cutscene skip. It is the line to read when the clap does
 
 | File | What |
 |---|---|
-| `src/game/VrMenu.h` | The clap, the menu's states and tabs, the panel's place (pure, tested) |
+| `src/game/VrMenu.h` | The clap, the menu's states and tabs, the panel's place, pointing (the ray, the hit, the targets, the click) (pure, tested) |
 | `src/game/PrayerPose.h` | The prayer pose: its words, its ease, where the hands go, the blend (pure, tested) |
-| `src/render/VrMenuPanel.h/.cpp`, `shaders/vr_menu.hlsl` | The panel's pipeline and drawing |
+| `src/render/VrMenuPanel.h/.cpp`, `shaders/vr_menu.hlsl` | The panel's pipeline and drawing: the page, the dots, the lit target, the rays |
 | `src/render/VrMenuImage.h` | The pages (generated) |
 | `tools/vr_menu_image.py` | Makes the pages from `ControlsTable.h` |
-| `src/xr/HeadTracking.cpp` | `UpdateVrMenu` in `PollActions` (before the reins, the sword, the bow and the gadgets see the grips), `DrawVrMenu`, the lazy pipeline in `MakePipelines` |
-| `tests/vr_menu_selftest.cpp` | The clap's thresholds, its hold, the sword and two-handed grip, the menu, the tabs, the panel, the pages |
+| `src/xr/HeadTracking.cpp` | `UpdateVrMenu` in `PollActions` (before the reins, the sword, the bow and the gadgets see the grips), `PointerRay` (the aim pose action and spaces), `DrawVrMenu`, the lazy pipeline in `MakePipelines` |
+| `tests/vr_menu_selftest.cpp` | The clap's thresholds, its hold, the sword and two-handed grip, the menu, the tabs, the panel, the pages; pointing: the ray-panel hit (middle, corners, slanted, turned panel, misses), the pose's ray, the ray's strip, the tabs and Close under a hit, the click edge (let go first), both hands, the hover tick, Close keeping its trigger from the game, the stick and B while pointing |
 | `tests/prayer_pose_selftest.cpp` | The prayer pose's words, its ease in and out (0.3 s, gentle, hitches), the hands' place and turn through the mod's hand mapping, the blend |
 
 `src/xr/HeadTracking.cpp` also has the prayer pose's glue: `ReadPrayerPose`,
@@ -220,10 +268,10 @@ manner (docs/CYBERPUNK-PARITY-PLAN.md, "Settings overlay": a separate both-eye p
 controller ray, drag and scroll, no input leaking to the world, never drawn into the game's
 own colour or frame generation inputs).
 
-1. **Pointing.** A ray from the right controller (its aim pose), a dot where it meets the
-   panel, the trigger to choose; the left stick or a drag to scroll. Touching a tab with a
-   fingertip (the hand's tip within 2 cm of the panel's plane, inside a tab's box) as a second
-   way. The right stick keeps working.
+1. **Pointing.** Done for the tabs and Close (see Pointing above): a ray from either hand,
+   a dot, the trigger to choose. Still to come: the left stick or a drag to scroll, and
+   touching a tab with a fingertip (the hand's tip within 2 cm of the panel's plane, inside a
+   tab's box) as a second way.
 2. **Text at run time.** Settings need values that change (numbers, on/off), so the panel
    moves from one baked image to a small atlas: the labels baked offline as now, the numbers
    and states from a baked glyph strip (digits, a few words), laid out on the CPU into quads.
@@ -298,3 +346,26 @@ Start the game from TsushimaVR.exe with the default settings. Record it (the eye
    follow yours as in v1; the log says "prayer pose: OFF".
 
 Send the log lines that start with `prayer pose:` and `vr menu:`.
+
+## Headset test (pointing)
+
+Start the game from TsushimaVR.exe with the default settings. Record it (the eye tag on).
+
+1. Open the menu with the clap and keep the triggers pulled. **Expect:** a ray from each
+   index fingertip to a dot on the panel; nothing clicks while the clap's triggers are held.
+2. Let go. Point the right hand at the Sword tab. **Expect:** the tab lights grey, a light tick
+   on the right controller. Move along the tabs: a tick on each new one, none while staying on
+   one, none on the page's text.
+3. Pull the right trigger on Sword. **Expect:** a firmer tick, the Sword page. Hold the
+   trigger and move to Riding: nothing more until it is let go and pulled again.
+4. Do the same with the left hand, on Bow, gadgets and on Settings. **Expect:** the same.
+5. Point both hands at once at different tabs. **Expect:** two dots, two rays, both tabs lit;
+   each trigger picks its own hand's tab.
+6. Pull a trigger on the page's text. **Expect:** nothing.
+7. Point at Close (top right) and pull. **Expect:** the menu closes, a firm tick; keep the
+   trigger held: Jin does not attack until it is let go and pulled again.
+8. Open it again; the right stick and B. **Expect:** as before (tabs; B closes).
+9. Say where the dot lands against where the index points: too high or low, too far left or
+   right. The fingertip's offset (`kAimTip`, 4 cm) and the aim pose are the knobs.
+
+Send the log lines that start with `vr menu:`.
