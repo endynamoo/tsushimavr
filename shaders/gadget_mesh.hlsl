@@ -20,13 +20,19 @@ cbuffer Constants : register(b0) {
     float4 eye;    // xyz: the eye, in the mesh's space
     float4 light;  // xyz: toward the light, in the mesh's space; w: the ambient share
     float4 tint;   // rgb: times the colour; a: alpha
-    float4 paint;  // x: the texture's share of the colour (1 or 0)
+    float4 paint;  // x: the texture's share of the colour (1 or 0); y: 1 lit by the scene
+                   // (the game's image is bound at t1); zw: 1 / the target's size
 };
 
 // Its bytes as stored, sRGB-encoded as the vertices' colours and the image are; mip mapped,
 // wrapping, anisotropic (the root signature's static sampler).
 Texture2D colourMap : register(t0);
 SamplerState colourSampler : register(s0);
+// The game's own image for this eye, as the blit stretched it over the target (so a pixel's
+// place in the target is its place in it). Read around a gadget, it is the light there: the
+// gadgets are lit by the scene (the owner, bout 119: "get these gadgets to actually be
+// shaded"). It does not hold the gadgets (they are drawn over its copy).
+Texture2D sceneImage : register(t1);
 
 struct VSIn {
     float3 position : POSITION;
@@ -56,8 +62,28 @@ VSOut VSMain(VSIn v) {
     return o;
 }
 
+float3 SceneAt(float2 at, int2 last) {
+    float3 c = sceneImage.Load(int3(clamp(int2(at), int2(0, 0), last), 0)).rgb;
+    return c * c;  // about linear (the image is sRGB-encoded)
+}
+
 float4 PSMain(VSOut i) : SV_TARGET {
     float3 texel = colourMap.Sample(colourSampler, i.uv).rgb;
     float3 base = lerp(i.color, texel, paint.x);
-    return float4(base * i.shade, PICK(i.facing > 0.0, tint.a, 0.0));
+    float3 flat = base * i.shade;
+    // The light around it: five reads of the game's image, here and 3% of its height away.
+    uint w = 1, h = 1;
+    sceneImage.GetDimensions(w, h);
+    float2 size = float2(max(w, 1u), max(h, 1u));
+    float2 at = i.position.xy * paint.zw * size;
+    int2 last = int2(size) - int2(1, 1);
+    float r = 0.03 * size.y;
+    float3 around = (SceneAt(at, last) + SceneAt(at + float2(r, 0.0), last) +
+                     SceneAt(at - float2(r, 0.0), last) + SceneAt(at + float2(0.0, r), last) +
+                     SceneAt(at - float2(0.0, r), last)) * 0.2;
+    // What lies around reflects about 0.18 of its light: the light is that over 0.18, at
+    // most 1.6 (a bright sky behind is not all on it). Its own shape's light on top.
+    float3 light = min(around * (1.0 / 0.18), float3(1.6, 1.6, 1.6));
+    float3 scene = sqrt(saturate(base * base * light * i.shade));
+    return float4(lerp(flat, scene, paint.y), PICK(i.facing > 0.0, tint.a, 0.0));
 }

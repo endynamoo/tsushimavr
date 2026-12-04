@@ -64,6 +64,10 @@ void AllowWindowPainters();
 bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,
              Frame out[2]);
 
+// The image in a slot Acquire returned (held until its next call), or null: shader-readable,
+// for the gadget meshes' light (gadgetmesh::Draw).
+ID3D12Resource* SlotTexture(int slot);
+
 struct Stats {
     uint64_t submitted = 0;
     uint64_t skipped = 0;

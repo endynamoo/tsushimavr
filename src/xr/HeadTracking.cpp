@@ -3364,8 +3364,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
                 highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
-                gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth,
-                                 g_swapchainHeight);  // the torso gadgets, worn or held
+                // The torso gadgets, worn or held, lit by this eye's game image around them.
+                gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
+                                 capture::SlotTexture(g_frames[stereo ? eye : 1].slot));
                 sparks::Draw(g_list, shown.sparks);
             }
         } else {

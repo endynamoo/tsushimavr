@@ -536,4 +536,13 @@ Stats GetStats() {
     return s.stats;
 }
 
+ID3D12Resource* SlotTexture(int slot) {
+    if (slot < 0 || slot >= kSlots) {
+        return nullptr;
+    }
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    return s.slots[slot].texture.Get();
+}
+
 }  // namespace tsv::capture

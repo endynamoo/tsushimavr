@@ -177,7 +177,8 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     const std::vector<Texture>& textures = models ? models->textures : noTextures;
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heapDesc.NumDescriptors = 1 + static_cast<UINT>(textures.size());
+    heapDesc.NumDescriptors = 1 + static_cast<UINT>(textures.size()) + kSceneViews;
+    sceneBase_ = 1 + static_cast<UINT>(textures.size());
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hr = device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&srvHeap_));
     if (FAILED(hr)) {
@@ -211,7 +212,13 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     range.NumDescriptors = 1;
     range.BaseShaderRegister = 0;
     range.OffsetInDescriptorsFromTableStart = 0;
-    D3D12_ROOT_PARAMETER parameters[2] = {};
+    D3D12_DESCRIPTOR_RANGE sceneRange = range;
+    sceneRange.BaseShaderRegister = 1;  // the scene's image (t1)
+    D3D12_ROOT_PARAMETER parameters[3] = {};
+    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[2].DescriptorTable.NumDescriptorRanges = 1;
+    parameters[2].DescriptorTable.pDescriptorRanges = &sceneRange;
+    parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameters[0].Constants.ShaderRegister = 0;
     parameters[0].Constants.Num32BitValues = kValues;
@@ -233,7 +240,7 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     sampler.ShaderRegister = 0;
     sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-    rootDesc.NumParameters = 2;
+    rootDesc.NumParameters = 3;
     rootDesc.pParameters = parameters;
     rootDesc.NumStaticSamplers = 1;
     rootDesc.pStaticSamplers = &sampler;
@@ -476,7 +483,8 @@ bool Painter::TexturesReady(uint32_t waitMs) {
 }
 
 void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
-                   D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height) {
+                   D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height,
+                   ID3D12Resource* scene) {
     if (!list || !pso_ || !srvHeap_ || shown.count <= 0 || !Depth(width, height)) {
         return;
     }
@@ -492,6 +500,30 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     list->IASetVertexBuffers(0, 1, &view_);
     const D3D12_GPU_DESCRIPTOR_HANDLE views = srvHeap_->GetGPUDescriptorHandleForHeapStart();
     const int textureCount = static_cast<int>(textures_.size());
+    // The scene's image in the next view of the ring (the null view, slot 0, without it).
+    D3D12_GPU_DESCRIPTOR_HANDLE sceneTable = views;
+    bool lit = false;
+    if (scene && device_ && width > 0 && height > 0) {
+        D3D12_RESOURCE_DESC desc = scene->GetDesc();
+        DXGI_FORMAT format = desc.Format;
+        if (format == DXGI_FORMAT_R8G8B8A8_TYPELESS) format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (format == DXGI_FORMAT_B8G8R8A8_TYPELESS) format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (format == DXGI_FORMAT_R10G10B10A2_TYPELESS) format = DXGI_FORMAT_R10G10B10A2_UNORM;
+        if (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
+            const UINT index = sceneBase_ + (sceneNext_++ % kSceneViews);
+            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+            view.Format = format;
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            view.Texture2D.MipLevels = 1;
+            D3D12_CPU_DESCRIPTOR_HANDLE slot = srvHeap_->GetCPUDescriptorHandleForHeapStart();
+            slot.ptr += static_cast<SIZE_T>(index) * srvSize_;
+            device_->CreateShaderResourceView(scene, &view, slot);
+            sceneTable.ptr += static_cast<UINT64>(index) * srvSize_;
+            lit = true;
+        }
+    }
+    list->SetGraphicsRootDescriptorTable(2, sceneTable);
     const int count = shown.count < kMostShown ? shown.count : kMostShown;
     for (int i = 0; i < count; ++i) {
         const Instance& item = shown.item[i];
@@ -508,7 +540,9 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         for (uint32_t p = drawn.first; p < drawn.first + drawn.count; ++p) {
             const Part& part = parts_[p];
             const bool own = textured && part.texture >= 0 && part.texture < textureCount;
-            const float paint[4] = {own ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+            const float paint[4] = {own ? 1.0f : 0.0f, lit ? 1.0f : 0.0f,
+                                    1.0f / static_cast<float>(width),
+                                    1.0f / static_cast<float>(height)};
             list->SetGraphicsRoot32BitConstants(0, 4, paint, kPaintAt);
             D3D12_GPU_DESCRIPTOR_HANDLE table = views;
             table.ptr += static_cast<UINT64>(own ? 1 + part.texture : 0) * srvSize_;
@@ -564,8 +598,8 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error, const wc
 bool Ready() { return Headset().Ready(); }
 
 void Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_CPU_DESCRIPTOR_HANDLE target,
-          uint32_t width, uint32_t height) {
-    Headset().Draw(list, shown, target, width, height);
+          uint32_t width, uint32_t height, ID3D12Resource* scene) {
+    Headset().Draw(list, shown, target, width, height, scene);
 }
 
 void Stop() { Headset().Stop(); }

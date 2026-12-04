@@ -56,8 +56,11 @@ public:
     // all. Changes the root signature, the pipeline, the topology, the vertex buffer and the
     // descriptor heaps (its own textures'): a draw after it that samples from a heap of its
     // own has to set that heap again.
+    // `scene`: the game's image the target was blitted from (shader-readable), to light the
+    // gadgets by; null for the old light.
     void Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
-              D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height);
+              D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height,
+              ID3D12Resource* scene = nullptr);
 
     // The GPU must not be using it.
     void Stop();
@@ -84,6 +87,11 @@ private:
     // texture, whose colour does not use it), then one view per texture.
     ID3D12DescriptorHeap* srvHeap_ = nullptr;
     UINT srvSize_ = 0;
+    // Views of the scene's image, after the textures': a ring, so an image still in flight
+    // keeps its own.
+    static constexpr UINT kSceneViews = 8;
+    UINT sceneBase_ = 0;
+    UINT sceneNext_ = 0;
     std::vector<ID3D12Resource*> textures_;
     bool texturesReady_ = false;
     // The copy to them, until it is done.
@@ -105,7 +113,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
                 const wchar_t* directory = nullptr, int* fromGame = nullptr);
 bool Ready();
 void Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_CPU_DESCRIPTOR_HANDLE target,
-          uint32_t width, uint32_t height);
+          uint32_t width, uint32_t height, ID3D12Resource* scene = nullptr);
 void Stop();
 
 }  // namespace tsv::gadgetmesh
