@@ -290,6 +290,11 @@ inline const std::vector<Setting>& Settings() {
         // headset-tested yet (docs/STANDOFF-STATUS.md).
         {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: hold the scabbard with the thumb on the thumb rest to start one, a real draw-cut strikes, then swing through the chain", 0, {}, {}, {}, Rule::None, false, true,
          "any"},  // the game decides: the mod's roster misses unaware enemies (bout 149)
+        // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
+        // (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
+        // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
+        {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
         {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, false, "all\n"},
         // Enemies and VR swings (2026-12-03; on by default: the owner's tailored setup).

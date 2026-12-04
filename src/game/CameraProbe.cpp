@@ -86,6 +86,7 @@
 #include "game/RealHit.h"
 #include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
+#include "game/MushinGame.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
@@ -2070,7 +2071,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     const bool click = in.thumb;
     const bool standoffStart = standoff::ThumbRest(
         last.hold[0], last.state == State::Stored || last.state == State::Sheathed, click);
-    in.thumb = in.thumb || standoff::TakeKickPush();
+    // mushin.txt: Mushin's kick outside standoffs pushes the hilt up the same way (MushinGame.h).
+    in.thumb = in.thumb || standoff::TakeKickPush() || mushin::TakeKickPush();
     in.standoff = standoff::FreezeDraw() || standoffStart;
     nativedraw::SwordDraw::Output out = sword.Update(in);
     {
@@ -2089,6 +2091,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         hands.click = click;
         hands.stickUp = xr::LeftStickUp();
         standoff::Drive(g_mainImageBase, hands);
+        // Mushin (MushinGame.h): the same kick outside a standoff, the focus, the strike.
+        mushin::Hands mh;
+        mh.known = hands.known;
+        mh.stored = hands.stored;
+        mh.held = hands.held;
+        mh.scabbard = hands.scabbard;
+        mh.click = hands.click;
+        mh.stickUp = hands.stickUp;
+        mh.handSpeed = hands.handSpeed;
+        mushin::Drive(g_mainImageBase, mh);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {
         float model[16], place[16];
@@ -13280,6 +13292,22 @@ void ControlThread() {
             }
             standoff::SetVr(exists, text);
         }
+        // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
+        {
+            std::ifstream file(g_dir + L"mushin.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            mushin::SetSettings(exists, text);
+        }
+        // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
+        mushin::SetGuardCut(GetFileAttributesW((g_dir + L"no_guard_cut.txt").c_str()) ==
+                            INVALID_FILE_ATTRIBUTES);
         realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
                        INVALID_FILE_ATTRIBUTES);
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>

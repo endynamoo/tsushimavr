@@ -15,6 +15,8 @@
 #include "game/AnimalKind.h"
 #include "game/BladeBlock.h"
 #include "game/ContactSparks.h"
+#include "game/CutsceneSkipGame.h"
+#include "game/Mushin.h"
 #include "game/NativeDrop.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
@@ -875,6 +877,11 @@ bool g_slowFromDodge = false;  // the window came after B
 void UpdateSlowMotion() {
     float scale = NAN;
     const bool known = g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale);
+    // The focus slot (the standoff's kick, Mushin) slows the game's time too: only a scale
+    // under it is the game's own slow motion (Mushin.h GameOwnScale).
+    if (known) {
+        scale = mushin::GameOwnScale(scale, clockslot::FocusScale());
+    }
     const ULONGLONG now = GetTickCount64();
     std::lock_guard guard(g_slowLock);
     const bool was = g_slow.slow();

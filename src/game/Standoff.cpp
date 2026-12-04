@@ -55,6 +55,7 @@ std::atomic<bool> g_kickArmed{false};  // KickTakesL3, for the pad's thread
 Starter g_starter;
 RestBeat g_beat;
 bool g_running = false;
+std::atomic<bool> g_runningAny{false};  // Running, for any thread
 // The cue's attackers are counted this often while a standoff runs (the roster is not free).
 constexpr uint64_t kCueEveryMs = 100;
 constexpr int kMostFoes = 48;
@@ -142,6 +143,8 @@ bool TakeKickPush() { return g_kickPush.exchange(false, std::memory_order_relaxe
 bool KickTakesL3() { return g_kickArmed.load(std::memory_order_relaxed) && Fresh(); }
 
 bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
+
+bool Running() { return g_runningAny.load(std::memory_order_relaxed) && Fresh(); }
 
 bool ThumbRest(bool scabbard, bool stored, bool click) {
     if (!g_on.load(std::memory_order_relaxed)) {
@@ -249,6 +252,7 @@ void Drive(uintptr_t base, const Hands& hands) {
         struck = false;
         g_starter = Starter();
         g_running = false;
+        g_runningAny.store(false, std::memory_order_relaxed);
         g_freeze.store(false, std::memory_order_relaxed);
         g_body.store(false, std::memory_order_relaxed);
         g_view.store(false, std::memory_order_relaxed);
@@ -261,6 +265,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     const uint32_t mask = g_phases.load(std::memory_order_relaxed);
     const Watch::State w = watch.Update(phase, now, mask);
     g_running = w.running;
+    g_runningAny.store(w.running, std::memory_order_relaxed);
     {
         StartInput start;
         start.now = now;

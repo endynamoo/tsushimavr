@@ -153,6 +153,8 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"hold-scabbard.gif"},
     {Group::Sword, L"Thumb push", L"Left stick click on scabbard", L"None",
      Hand::Left, Part::StickClick, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"thumb-push.gif"},
+    {Group::Sword, L"Mushin", L"Hold scabbard, push hilt up", L"None",
+     Hand::Left, Part::Stick, Spot::LeftHip, Motion::Push, L"mushin.txt", Status::New, Default::On, L"mushin.gif"},
     {Group::Sword, L"Sheathe", L"Slide the blade in, let go", L"D-pad right",
      Hand::Right, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"sheathe.gif"},
     {Group::Sword, L"Light attack", L"Swing", L"X",

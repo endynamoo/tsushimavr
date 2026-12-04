@@ -76,7 +76,8 @@ void TestTable() {
     // for the alpha the owner's five camera and stereo files, and not infinite_arrows.txt;
     // and standoffs.txt and blade_wipe.txt (on by default, the owner's rule); prop_hits.txt (2026-12-04).
     // intro_horde.txt (2026-12-04, on by default: the owner's rule). tanto.txt (2026-12-04).
-    Check("table: the tested settings", tested == 39);
+    // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule).
+    Check("table: the tested settings", tested == 40);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -205,11 +206,11 @@ void TestFiles() {
         Check("defaults: read back from their files",
               FromFile(s, FileWanted(s, Default(s)), FileText(s, Default(s))).on == Default(s).on);
     }
-    // The tested files are the defaults: as many as the table marks tested (38 for the alpha,
-    // and tanto.txt).
+    // The tested files are the defaults: as many as the table marks tested (40 for the alpha:
+    // tanto.txt and Mushin).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 39);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 40);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 

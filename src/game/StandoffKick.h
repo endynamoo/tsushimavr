@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "game/Mushin.h"
+
 // The standoff's kick (docs/STANDOFF-STATUS.md, the owner's design of 2026-12-04): pure logic,
 // no game code, tested in tests/standoff_input_selftest.cpp. Standoff.cpp ties it to the game.
 //
@@ -32,9 +34,10 @@ inline constexpr uint64_t kCutWaitDefaultMs = 6000;  // real s of slow time for 
 inline constexpr uint64_t kCutWaitLeastMs = 500;
 inline constexpr uint64_t kCutWaitMostMs = 10000;
 // A firm push up on the left stick is a kick; it must come back under kKickRearm first for the
-// next one to count (one push is one kick).
-inline constexpr float kKickStick = 0.7f;
-inline constexpr float kKickRearm = 0.3f;
+// next one to count (one push is one kick). The edge is Mushin's (Mushin.h KickEdge): the
+// standoff's kick and Mushin are one ability, with one kick and one clock slot (the focus slot).
+inline constexpr float kKickStick = mushin::kKickStick;
+inline constexpr float kKickRearm = mushin::kKickRearm;
 // After the draw-cut, the slow motion lasts until the game's strike is over (Hold's StrikeEnd,
 // or the standoff ends), and at most this long (real ms): the cut plays slowed, then time is
 // the game's again.
@@ -111,14 +114,9 @@ class Kick {
 public:
     KickOutput Update(const KickInput& in) {
         KickOutput out;
-        const bool clicked = in.click && !clickWas_;
-        clickWas_ = in.click;
-        const bool pushed = in.stickUp >= kKickStick && stickArmed_;
-        if (in.stickUp >= kKickStick) {
-            stickArmed_ = false;
-        } else if (in.stickUp < kKickRearm) {
-            stickArmed_ = true;
-        }
+        const mushin::Kicked edge = edge_.Update(in.click, in.stickUp);
+        const bool clicked = edge.kicked && !edge.byStick;
+        const bool pushed = edge.byStick;
         if (!in.running) {
             if (step_ != KickStep::Idle) {
                 out.restored = Restore::Ended;
@@ -187,8 +185,7 @@ private:
     KickStep step_ = KickStep::Idle;
     bool kicked_ = false;
     bool perfect_ = false;
-    bool clickWas_ = false;
-    bool stickArmed_ = false;  // a stick already pushed when it starts is no kick
+    mushin::KickEdge edge_;  // a stick already pushed when it starts is no kick
     uint64_t attackAt_ = 0;
     uint64_t slowAt_ = 0;
     uint64_t cutAt_ = 0;

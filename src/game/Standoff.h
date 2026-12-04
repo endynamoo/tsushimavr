@@ -70,4 +70,8 @@ bool KickTakesL3();
 // the player's, so the view stays in Jin's eyes ("screen" in standoffs.txt: not).
 bool KeepView();
 
+// Any thread: a game's standoff runs (Watch, with standoffs.txt on). Its kick is the focus then,
+// not Mushin's (MushinGame.h).
+bool Running();
+
 }  // namespace tsv::standoff
