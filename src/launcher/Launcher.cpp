@@ -3150,7 +3150,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     main.hInstance = instance;
     main.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     main.hbrBackground = g_sideBrush;
-    main.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    // The icon (Launcher.rc, id 1) at the sizes the title bar and the taskbar want.
+    main.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    main.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     if (!main.hIcon) main.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     main.lpszClassName = L"TsushimaVRLauncher";
     RegisterClassExW(&main);

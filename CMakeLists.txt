@@ -1004,7 +1004,7 @@ set_target_properties(torso_gadgets_selftest PROPERTIES
 # The launcher, TsushimaVR.exe: settings, the headset's runtime, VR or flat, the game's
 # graphics settings, and Steam. It is installed next to the game with the uninstall
 # script, which is copied here under its installed name.
-add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp src/launcher/PreGameCalibration.cpp)
+add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp src/launcher/PreGameCalibration.cpp src/launcher/Launcher.rc)
 target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/include)
 target_compile_definitions(tsushimavr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN

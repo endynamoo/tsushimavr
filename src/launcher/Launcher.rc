@@ -1,0 +1,4 @@
+// The launcher's icon (TsushimaVR.exe, the window and the taskbar). Made by
+// tools/make_icon.py; see assets/icon.
+#define IDI_APP 1
+IDI_APP ICON "../../assets/icon/tsushimavr.ico"
