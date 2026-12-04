@@ -13,6 +13,7 @@ namespace {
 
 safetyhook::InlineHook g_hook;
 std::atomic<int> g_grown{0};
+std::atomic<int> g_seen{0};  // every call through the hook, for the check in Install
 constexpr int kLoggedMax = 8;  // the driver makes dozens: the first few say enough
 
 // The module that holds `address`, by file name, and the address's offset in it.
@@ -34,11 +35,12 @@ bool FromDriver(uintptr_t address, wchar_t* name, size_t nameSize, uintptr_t* of
     return true;
 }
 
-// kernel32!CreateThread is a jump to KERNELBASE's, so the return address here is the
-// caller's: for the driver's _beginthreadex, inside nvwgf2umx.dll.
+// Hooked at kernel32's export, which the driver imports: the return address here is the
+// caller's (for the driver's _beginthreadex, inside nvwgf2umx.dll).
 HANDLE WINAPI OnCreateThread(LPSECURITY_ATTRIBUTES attributes, SIZE_T size,
                              LPTHREAD_START_ROUTINE start, LPVOID parameter, DWORD flags,
                              LPDWORD id) {
+    g_seen.fetch_add(1, std::memory_order_relaxed);
     const auto caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
     const ThreadStack stack = Ensure(size, flags);
     if (stack.changed) {
@@ -66,21 +68,35 @@ void Install(const std::wstring& dir) {
             "the stacks it asks for");
         return;
     }
-    HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
-    void* target = kernelbase ? reinterpret_cast<void*>(GetProcAddress(kernelbase, "CreateThread"))
-                              : nullptr;
+    // kernel32's own CreateThread, not KERNELBASE's: on Windows 11 (26300) kernel32's
+    // (CreateThreadStub) calls CreateRemoteThreadEx directly, so a hook on KERNELBASE's
+    // never saw the driver's threads (2026-12-04, the first try of this fix).
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    void* target = kernel32 ? reinterpret_cast<void*>(GetProcAddress(kernel32, "CreateThread"))
+                            : nullptr;
     if (!target) {
-        target = reinterpret_cast<void*>(&CreateThread);
+        Log("driverstack: kernel32!CreateThread not found: the driver's stacks stay as they are");
+        return;
     }
     g_hook = safetyhook::create_inline(target, reinterpret_cast<void*>(&OnCreateThread));
-    if (g_hook) {
-        Log("driverstack: CreateThread hooked: a thread the NVIDIA driver starts with a stack "
-            "under %zu KB gets %zu KB (no_driver_stack_fix.txt turns this off)",
-            kMinimumReserve / 1024, kMinimumReserve / 1024);
-    } else {
+    if (!g_hook) {
         Log("driverstack: CreateThread could not be hooked: the driver's stacks stay as "
             "they are");
+        return;
     }
+    // A thread of our own through kernel32's export, as the driver's go: the hook must see it.
+    const int before = g_seen.load(std::memory_order_relaxed);
+    const auto nothing = [](LPVOID) -> DWORD { return 0; };
+    const auto create = reinterpret_cast<decltype(&CreateThread)>(target);
+    if (HANDLE thread = create(nullptr, 0, nothing, nullptr, 0, nullptr)) {
+        WaitForSingleObject(thread, 1000);
+        CloseHandle(thread);
+    }
+    const bool seen = g_seen.load(std::memory_order_relaxed) > before;
+    Log("driverstack: kernel32!CreateThread hooked (check: %s): a thread the NVIDIA driver "
+        "starts with a stack under %zu KB gets %zu KB (no_driver_stack_fix.txt turns this off)",
+        seen ? "a test thread went through it" : "FAILED, a test thread did not go through it",
+        kMinimumReserve / 1024, kMinimumReserve / 1024);
 }
 
 void Remove() {

@@ -8,7 +8,8 @@
 // game's nor the mod's code on their stacks). The driver makes some of its threads with a
 // 64 KB stack (nvwgf2umx.dll+0x719BF1: _beginthreadex with 0x10000 bytes and
 // STACK_SIZE_PARAM_IS_A_RESERVATION), and its compiler overflowed one after ~53 KB, wanting
-// ~35 KB more at once. The mod hooks CreateThread and, when the call comes from the driver
+// ~35 KB more at once. The mod hooks kernel32's CreateThread (the driver's import; KERNELBASE's
+// is not on that path, see DriverStack.cpp) and, when the call comes from the driver
 // (nvwgf2umx*.dll or nvgpucomp*.dll), gives a reservation under kMinimumReserve that minimum.
 // It only reserves address space: the stack still commits page by page as it grows.
 // no_driver_stack_fix.txt in the game folder leaves the driver's stacks as they are.
