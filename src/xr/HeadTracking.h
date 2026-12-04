@@ -24,6 +24,8 @@ void Start();
 void Clash(blade::Guard guard, bool twoHands, float scale = 1.0f);
 // One pulse for the right hand, when its blade hits somebody, 0 to 1.
 void HitPulse(float strength);
+// One pulse in both hands, 0 to 1, for `ms`: a standoff's cue (StandoffInput.h Cue).
+void CuePulse(float strength, unsigned ms);
 // A short tick for the right hand, when its blade meets something solid (sparks.txt), 0 to 1.
 void TickPulse(float strength);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each

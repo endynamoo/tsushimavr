@@ -11,6 +11,8 @@
 #include "game/RealHit.h"
 #include "game/StandoffInput.h"
 #include "game/StandoffWatch.h"
+#include "debug/DebugTools.h"
+#include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::standoff {
@@ -31,6 +33,15 @@ std::atomic<uint32_t> g_phases{kAllPhases};
 std::atomic<bool> g_freeze{false};
 std::atomic<bool> g_body{false};
 std::atomic<uint64_t> g_tick{0};
+std::atomic<bool> g_firstPerson{true};
+std::atomic<bool> g_anyStart{false};
+std::atomic<bool> g_view{false};  // KeepView, for the camera's thread
+// The pose job's own (ThumbClick and Drive both run in DriveDraw, under its lock).
+Starter g_starter;
+bool g_running = false;
+// The cue's attackers are counted this often while a standoff runs (the roster is not free).
+constexpr uint64_t kCueEveryMs = 100;
+constexpr int kMostFoes = 48;
 
 template <typename T>
 bool ReadValue(uintptr_t address, T* out) {
@@ -71,12 +82,18 @@ void SetVr(bool exists, const std::string& text) {
     const Config c = ParseConfig(exists, text);
     const bool was = g_on.exchange(c.on, std::memory_order_relaxed);
     const uint32_t phasesWas = g_phases.exchange(c.phases, std::memory_order_relaxed);
-    if (was != c.on || (c.on && phasesWas != c.phases)) {
+    const bool firstWas = g_firstPerson.exchange(c.firstPerson, std::memory_order_relaxed);
+    const bool anyWas = g_anyStart.exchange(c.anyStart, std::memory_order_relaxed);
+    if (was != c.on ||
+        (c.on && (phasesWas != c.phases || firstWas != c.firstPerson || anyWas != c.anyStart))) {
         char list[32];
         PhaseList(c.phases, list, sizeof(list));
-        Log("standoff: standoffs.txt: hold the hilt, release with a draw-cut: %s (the wait is "
-            "phase %s of CStandoffHelper +0x%llX)",
-            c.on ? "ON" : "off", list, static_cast<unsigned long long>(kHelper));
+        Log("standoff: standoffs.txt: start with the thumb push, hold the hilt, release with a "
+            "draw-cut: %s (the wait is phase %s of CStandoffHelper +0x%llX; the view %s; the start "
+            "%s)",
+            c.on ? "ON" : "off", list, static_cast<unsigned long long>(kHelper),
+            c.firstPerson ? "in Jin's eyes" : "on the screen",
+            c.anyStart ? "on any thumb push (any)" : "facing enemies who allow it");
     }
 }
 
@@ -85,6 +102,51 @@ bool VrOn() { return g_on.load(std::memory_order_relaxed); }
 bool FreezeDraw() { return g_freeze.load(std::memory_order_relaxed) && Fresh(); }
 
 bool StrikeHasBody() { return g_body.load(std::memory_order_relaxed) && Fresh(); }
+
+bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
+
+bool ThumbClick(bool scabbard, bool stored) {
+    if (!g_on.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    StartInput in;
+    in.now = GetTickCount64();
+    in.thumbClick = true;
+    in.scabbard = scabbard;
+    in.stored = stored;
+    in.running = g_running;
+    in.anyStart = g_anyStart.load(std::memory_order_relaxed);
+    float gaze = 0.0f;
+    const bool gazeKnown = realhit::Gaze(&gaze);
+    static debugtools::NearFoe listed[kMostFoes];
+    static Foe foes[kMostFoes];
+    int everyone = 0;
+    int n = 0;
+    if (scabbard && stored && !g_running && !g_starter.starting()) {
+        n = debugtools::NearFoes(listed, kMostFoes, &everyone);
+        for (int i = 0; i < n; ++i) {
+            foes[i].dx = listed[i].dx;
+            foes[i].dy = listed[i].dy;
+            foes[i].flagsKnown = listed[i].flagsKnown;
+            foes[i].flags = listed[i].flags;
+            foes[i].attacking = listed[i].attacking;
+        }
+        if (gazeKnown) {
+            in.ahead = FoesAhead(foes, n, gaze);
+        }
+    }
+    const StartOutput out = g_starter.Update(in);
+    if (out.pressUp) {
+        input::PressDpadUp(kStartPressMs);
+    }
+    // TODO (bout): the roster may not see enemies who have not noticed Jin. Then every push
+    // logs "no enemy in front" with the roster's count, and "any" in standoffs.txt is the way.
+    Log("standoff: thumb push: %s (%d in front, nearest %.0f m, %d without AllowStandOff, %d "
+        "living of %d in the roster%s)",
+        StartWhyName(out.why), in.ahead.count, in.ahead.nearest / 100.0f, in.ahead.refused, n,
+        everyone, gazeKnown ? "" : ", the gaze not known");
+    return out.ours;
+}
 
 void Drive(uintptr_t base, const Hands& hands) {
     static Watch watch;
@@ -101,8 +163,11 @@ void Drive(uintptr_t base, const Hands& hands) {
             Log("standoff: standoffs.txt removed while Y was held: Y let go");
         }
         hold = Hold();
+        g_starter = Starter();
+        g_running = false;
         g_freeze.store(false, std::memory_order_relaxed);
         g_body.store(false, std::memory_order_relaxed);
+        g_view.store(false, std::memory_order_relaxed);
         return;
     }
     int32_t phase = kUnread;
@@ -111,6 +176,19 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
     const uint32_t mask = g_phases.load(std::memory_order_relaxed);
     const Watch::State w = watch.Update(phase, now, mask);
+    g_running = w.running;
+    {
+        StartInput start;
+        start.now = now;
+        start.running = w.running;
+        const StartOutput s = g_starter.Update(start);
+        if (s.started) {
+            Log("standoff: the thumb push started the game's standoff (phase %d)", phase);
+        } else if (s.refused) {
+            Log("standoff: the game did not start a standoff in %llu ms after D-pad up (phase %d)",
+                static_cast<unsigned long long>(kStartWaitMs), phase);
+        }
+    }
 
     // TODO (bout): the static reading says the phase is -1 between standoffs. If it is never
     // -1, nothing here ever runs, and the log says so once.
@@ -162,8 +240,47 @@ void Drive(uintptr_t base, const Hands& hands) {
     if (out.letGoY) {
         input::ReleaseY(static_cast<unsigned>(kReleaseUpMs));
     }
-    g_freeze.store(out.freezeDraw, std::memory_order_relaxed);
+    const bool starting = g_starter.starting();
+    g_freeze.store(out.freezeDraw || starting, std::memory_order_relaxed);
     g_body.store(out.gameBody, std::memory_order_relaxed);
+    {
+        Config c;
+        c.on = true;
+        c.firstPerson = g_firstPerson.load(std::memory_order_relaxed);
+        const bool view = KeepView(c, w.running, starting, out.gameBody);
+        if (view != g_view.exchange(view, std::memory_order_relaxed)) {
+            Log("standoff: the view %s",
+                view ? "stays in Jin's eyes through the game's standoff cameras" : "is the game's again");
+        }
+    }
+    // The cues: the attackers in Jin's ring, counted 10 times a second while it runs.
+    {
+        static Cue cue;
+        static int attackers = 0;
+        static uint64_t counted = 0;
+        if (!w.running) {
+            attackers = 0;
+        } else if (now - counted >= kCueEveryMs) {
+            counted = now;
+            static debugtools::NearFoe listed[kMostFoes];
+            int everyone = 0;
+            const int n = debugtools::NearFoes(listed, kMostFoes, &everyone);
+            attackers = 0;
+            for (int i = 0; i < n; ++i) {
+                attackers += listed[i].attacking ? 1 : 0;
+            }
+        }
+        const CueOut c = cue.Update(w.running, w.phaseChanged, attackers);
+        if (c.strength > 0.0f) {
+            xr::CuePulse(c.strength, c.ms);
+            if (c.attack) {
+                Log("standoff: cue: an enemy attacks (%d in Jin's ring), phase %d for %llu ms, %s, "
+                    "clock %d",
+                    attackers, phase, static_cast<unsigned long long>(w.sincePhase),
+                    StepName(hold.step()), clock);
+            }
+        }
+    }
 
     switch (out.event) {
     case Event::Holding:

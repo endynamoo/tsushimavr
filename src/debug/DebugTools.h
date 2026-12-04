@@ -46,4 +46,18 @@ void SwingRefused(const char* why, uintptr_t target);
 // most `most`. For the arrow's aim help (ArrowAssist.h).
 int EnemyPlaces(float (*out)[3], int most);
 
+// The same living enemies for a standoff's start and cues (Standoff.cpp): where each is from
+// Jin on the flat (cm), his AI's behaviour flags ([person+0xB8]+0x218, AllowStandOff 0x20000),
+// and whether he is in Jin's ring of incoming attacks and not waiting there. Only those the
+// roster finds: the wave directors' members and Jin's ring, target and partner, so enemies who
+// have not noticed Jin may be missing [to check in the headset]. Returns how many, at most
+// `most`; `*everyone` gets how many people the roster had, dead or alive.
+struct NearFoe {
+    float dx = 0.0f, dy = 0.0f;
+    bool flagsKnown = false;
+    uint32_t flags = 0;
+    bool attacking = false;
+};
+int NearFoes(NearFoe* out, int most, int* everyone);
+
 }  // namespace tsv::debugtools

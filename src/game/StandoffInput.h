@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -71,38 +72,61 @@ inline constexpr uint64_t kStrikeMaxMs = 2400;
 inline constexpr uint64_t kLongestMs = 60000;
 
 // --- standoffs.txt ------------------------------------------------------------------------
-// Empty: every phase 0 to 5 is the wait. "phases 2 3" (any order, spaces or commas): only
-// those. Anything else in it is ignored, so an empty file from the launcher is the default.
+// Words, in any order and on any line (spaces, commas or new lines between them). An empty
+// file, as the launcher makes it, is the default. Words it does not know are ignored.
+//   phases 2 3   only these phases (0 to 5) are the wait. The list ends at the first word that
+//                is not a number; a list with a phase out of range ("7", "12") is ignored.
+//   screen       the standoff's own camera stays on the virtual screen (the old way), not in
+//                Jin's eyes.
+//   any          the thumb push starts a standoff with no enemy known in front, and the game
+//                alone decides (for when the mod's list of enemies does not see unaware ones).
 struct Config {
     bool on = false;
     uint32_t phases = kAllPhases;
+    bool firstPerson = true;
+    bool anyStart = false;
 };
+
+inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
 
 inline Config ParseConfig(bool exists, const std::string& text) {
     Config c;
     c.on = exists;
-    const size_t at = text.find("phases");
-    if (at == std::string::npos) {
-        return c;
-    }
-    uint32_t mask = 0;
-    for (size_t i = at + 6; i < text.size(); ++i) {
-        const char ch = text[i];
-        if (ch >= '0' && ch < '0' + kPhases) {
-            // A single digit only: "12" is not a phase.
-            const bool alone = i + 1 >= text.size() || text[i + 1] < '0' || text[i + 1] > '9';
-            if (!alone) {
-                return c;
-            }
-            mask |= 1u << (ch - '0');
-        } else if (ch == '\n' || ch == '\r') {
-            break;
-        } else if (ch != ' ' && ch != ',' && ch != '\t') {
-            return c;  // not a list of phases: the default
+    constexpr int kMostWords = 32;
+    std::string words[kMostWords];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < kMostWords; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (!Spacing(ch)) {
+            word += ch;
+        } else if (!word.empty()) {
+            words[count++] = word;
+            word.clear();
         }
     }
-    if (mask != 0) {
-        c.phases = mask;
+    for (int i = 0; i < count; ++i) {
+        if (words[i] == "screen") {
+            c.firstPerson = false;
+        } else if (words[i] == "any") {
+            c.anyStart = true;
+        } else if (words[i] == "phases") {
+            uint32_t mask = 0;
+            bool bad = false;
+            int j = i + 1;
+            for (; j < count && words[j][0] >= '0' && words[j][0] <= '9'; ++j) {
+                const std::string& w = words[j];
+                if (w.size() != 1 || w[0] - '0' >= kPhases) {
+                    bad = true;
+                } else {
+                    mask |= 1u << (w[0] - '0');
+                }
+            }
+            if (!bad && mask != 0) {
+                c.phases = mask;
+            }
+            i = j - 1;
+        }
     }
     return c;
 }
@@ -382,6 +406,197 @@ inline const char* Grade(Way way, float speed) {
         return speed >= kPerfectSwing ? "perfect" : "soft";
     }
     return "draw-cut";
+}
+
+// --- The start: the thumb pushes the hilt up -----------------------------------------------
+// The owner (2026-12-03): the player starts a standoff with the body, not with a button
+// combination. The left hand holds the scabbard and the left stick click pushes the hilt up
+// with the thumb (the koiguchi: NativeDraw's thumb push), facing enemies. That press becomes
+// the game's own start, D-pad up. Anywhere else the thumb push stays what it was: the start of
+// a draw by hand.
+//
+// Facing enemies: a living enemy within kStartRange on the flat, within kStartCone of where the
+// player looks, who allows standoffs (his AI flags have AllowStandOff, when they can be read),
+// and none of them already attacking Jin (his attack ring; a fight is not a standoff).
+inline constexpr float kStartRange = 1500.0f;          // cm
+inline constexpr float kStartCone = 0.7853982f;        // rad (45 degrees either side)
+inline constexpr float kFightRange = 1000.0f;          // cm: an attacker this near is a fight
+inline constexpr uint32_t kAllowStandOff = 0x20000;    // RE-NOTES: [person+0xB8]+0x218
+// D-pad up is held this long, like the mod's other presses (the game misses a shorter one).
+inline constexpr unsigned kStartPressMs = 150;
+// If the helper's phase has not left -1 this long after the press, the game said no.
+inline constexpr uint64_t kStartWaitMs = 3000;
+
+struct Foe {
+    float dx = 0.0f, dy = 0.0f;  // from Jin, cm, in the world's flat axes
+    bool flagsKnown = false;
+    uint32_t flags = 0;          // his AI's behaviour flags
+    bool attacking = false;      // in Jin's attack ring, not waiting
+};
+
+struct Ahead {
+    int count = 0;           // facing, near, and allowed
+    int refused = 0;         // facing and near, but without AllowStandOff
+    bool fight = false;      // somebody near already attacks Jin
+    float nearest = -1.0f;   // cm, of those counted
+};
+
+// `gaze`: where the player looks, a heading (atan2(y, x)) in the world.
+inline Ahead FoesAhead(const Foe* foes, int n, float gaze) {
+    Ahead a;
+    const float look[2] = {std::cos(gaze), std::sin(gaze)};
+    for (int i = 0; i < n; ++i) {
+        const Foe& f = foes[i];
+        const float cm = std::sqrt(f.dx * f.dx + f.dy * f.dy);
+        if (f.attacking && cm <= kFightRange) {
+            a.fight = true;
+        }
+        if (cm > kStartRange || cm < 1.0f) {
+            continue;
+        }
+        const float along = (f.dx * look[0] + f.dy * look[1]) / cm;
+        if (along < std::cos(kStartCone)) {
+            continue;
+        }
+        if (f.flagsKnown && !(f.flags & kAllowStandOff)) {
+            ++a.refused;
+            continue;
+        }
+        ++a.count;
+        a.nearest = a.nearest < 0.0f || cm < a.nearest ? cm : a.nearest;
+    }
+    return a;
+}
+
+enum class StartWhy : uint8_t {
+    None,        // no thumb push now
+    Pressed,     // D-pad up goes to the game
+    InStandoff,  // one runs, or was just asked for
+    NoScabbard,  // the left hand does not hold the scabbard: no thumb push at all
+    Drawn,       // the sword is not in the scabbard
+    Fight,       // somebody already attacks Jin
+    NoFoe,       // nobody in front who allows it: the thumb push is the draw's, as before
+};
+
+inline const char* StartWhyName(StartWhy w) {
+    switch (w) {
+        case StartWhy::None: return "none";
+        case StartWhy::Pressed: return "D-pad up for the game's standoff";
+        case StartWhy::InStandoff: return "a standoff already runs";
+        case StartWhy::NoScabbard: return "the left hand does not hold the scabbard";
+        case StartWhy::Drawn: return "the sword is out";
+        case StartWhy::Fight: return "a fight, not a standoff";
+        case StartWhy::NoFoe: return "no enemy in front who allows a standoff";
+    }
+    return "?";
+}
+
+struct StartInput {
+    uint64_t now = 0;
+    bool thumbClick = false;  // the left stick click went down now
+    bool scabbard = false;    // the left hand holds the scabbard
+    bool stored = false;      // the katana is in it
+    bool running = false;     // Watch: a standoff runs
+    Ahead ahead;              // asked only on a click
+    bool anyStart = false;    // standoffs.txt "any"
+};
+
+struct StartOutput {
+    StartWhy why = StartWhy::None;  // for a click
+    bool pressUp = false;           // press D-pad up now
+    bool ours = false;              // this click is the standoff's, not a draw's
+    bool starting = false;          // waiting for the game to start it
+    bool started = false;           // the game started it (once)
+    bool refused = false;           // the game did not, in kStartWaitMs (once)
+};
+
+class Starter {
+public:
+    StartOutput Update(const StartInput& in) {
+        StartOutput out;
+        if (starting_ && in.running) {
+            starting_ = false;
+            out.started = true;
+        } else if (starting_ && in.now - pressedAt_ >= kStartWaitMs) {
+            starting_ = false;
+            out.refused = true;
+        }
+        if (in.thumbClick) {
+            out.why = !in.scabbard            ? StartWhy::NoScabbard
+                      : in.running || starting_ ? StartWhy::InStandoff
+                      : !in.stored            ? StartWhy::Drawn
+                      : in.ahead.fight        ? StartWhy::Fight
+                      : in.ahead.count == 0 && !in.anyStart ? StartWhy::NoFoe
+                                                            : StartWhy::Pressed;
+            if (out.why == StartWhy::Pressed) {
+                out.pressUp = true;
+                starting_ = true;
+                pressedAt_ = in.now;
+            }
+            // In a standoff (or its start) the push is the standoff's too: no draw starts.
+            out.ours = out.why == StartWhy::Pressed || out.why == StartWhy::InStandoff;
+        }
+        out.starting = starting_;
+        return out;
+    }
+
+    bool starting() const { return starting_; }
+
+private:
+    bool starting_ = false;
+    uint64_t pressedAt_ = 0;
+};
+
+// --- The cues: the controllers buzz with the enemy ----------------------------------------
+// The owner asked for VR cues, as for a quick-time event. The game's windup flag of the target
+// (IS_TARGET_IN_STANDOFF_WINDUP) is not found in memory yet, so for now:
+//   - a soft tick in both hands when the helper's phase changes in a standoff (its steps, as
+//     the game paces them);
+//   - a strong pulse when an enemy near enters Jin's attack ring during the wait: the attack
+//     is coming. A feint may be in the ring too [guess], so the pulse says "now or never" only
+//     as much as the game's own tells do; the player still reads him.
+inline constexpr float kPhaseTick = 0.3f;
+inline constexpr unsigned kPhaseTickMs = 40;
+inline constexpr float kAttackPulse = 0.9f;
+inline constexpr unsigned kAttackPulseMs = 120;
+
+struct CueOut {
+    float strength = 0.0f;  // 0: none
+    unsigned ms = 0;
+    bool attack = false;    // the strong one
+};
+
+class Cue {
+public:
+    CueOut Update(bool running, bool phaseChanged, int attackers) {
+        CueOut c;
+        if (!running) {
+            attackers_ = 0;
+            return c;
+        }
+        if (attackers > attackers_) {
+            c.strength = kAttackPulse;
+            c.ms = kAttackPulseMs;
+            c.attack = true;
+        } else if (phaseChanged) {
+            c.strength = kPhaseTick;
+            c.ms = kPhaseTickMs;
+        }
+        attackers_ = attackers;
+        return c;
+    }
+
+private:
+    int attackers_ = 0;
+};
+
+// --- The view: the standoff stays in Jin's eyes -------------------------------------------
+// While the game starts or runs a standoff, its own cameras (the approach, the face-off, the
+// strike) are treated as the player's: the view stays in Jin's head, from the headset, and the
+// floating UI's screen does not take over (it opens only for a scripted camera). "screen" in
+// standoffs.txt keeps the old virtual screen.
+inline bool KeepView(const Config& c, bool running, bool starting, bool strike) {
+    return c.on && c.firstPerson && (running || starting || strike);
 }
 
 }  // namespace tsv::standoff

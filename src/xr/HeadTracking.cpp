@@ -265,6 +265,8 @@ LARGE_INTEGER g_clashStart{};  // 0: none
 
 std::atomic<float> g_hitPulse{0.0f};
 std::atomic<float> g_tickPulse{0.0f};
+std::atomic<float> g_cuePulse{0.0f};  // both hands (CuePulse), with its length
+std::atomic<unsigned> g_cueMs{0};
 std::atomic<float> g_touchBuzz[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_touchBuzzTick[2] = {0, 0};
 
@@ -273,6 +275,12 @@ void BuzzHands() {
     const float hit = g_hitPulse.exchange(0.0f, std::memory_order_relaxed);
     if (hit > 0.0f) {
         PulseHand(1, std::min(1.0f, hit), 60000000);
+    }
+    const float cue = g_cuePulse.exchange(0.0f, std::memory_order_relaxed);
+    if (cue > 0.0f) {
+        const uint64_t ns = static_cast<uint64_t>(g_cueMs.load(std::memory_order_relaxed)) * 1000000u;
+        PulseHand(0, std::min(1.0f, cue), ns);
+        PulseHand(1, std::min(1.0f, cue), ns);
     }
     const float tick = g_tickPulse.exchange(0.0f, std::memory_order_relaxed);
     if (tick > 0.0f && !(hit > 0.0f)) {
@@ -4239,6 +4247,11 @@ void Clash(blade::Guard guard, bool twoHands, float scale) {
 }
 
 void HitPulse(float strength) { g_hitPulse.store(strength, std::memory_order_relaxed); }
+
+void CuePulse(float strength, unsigned ms) {
+    g_cueMs.store(ms, std::memory_order_relaxed);
+    g_cuePulse.store(strength, std::memory_order_relaxed);
+}
 
 void TickPulse(float strength) {
     // The strongest of those since the hands last buzzed.

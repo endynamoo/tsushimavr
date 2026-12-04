@@ -2423,6 +2423,14 @@ void SetGaze(float heading) {
     g_gazeTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
+bool Gaze(float* heading) {
+    if (GetTickCount64() - g_gazeTick.load(std::memory_order_relaxed) >= 500) {
+        return false;
+    }
+    *heading = g_gaze.load(std::memory_order_relaxed);
+    return true;
+}
+
 void NoteFoe(uintptr_t foe) {
     if (!foe) {
         return;

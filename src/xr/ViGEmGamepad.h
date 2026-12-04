@@ -63,6 +63,8 @@ unsigned long long LeftShoulderHoldLeft();
 void HoldY(unsigned ms);
 // Lets go of the mod's Y now, and keeps Y up for `ms` (the player's own too): the release.
 void ReleaseY(unsigned ms);
+// Holds D-pad up for `ms`: the game's standoff start, from the thumb push (Standoff.h).
+void PressDpadUp(unsigned ms);
 void PulseAttack();
 void FocusGame();
 

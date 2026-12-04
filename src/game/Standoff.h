@@ -5,7 +5,9 @@
 
 // Standoffs in VR, the game's side (docs/STANDOFF-PLAN.md, docs/STANDOFF-STATUS.md). The rules
 // are in StandoffInput.h. standoffs.txt turns it on (on by default: the owner's rule of
-// 2026-12-03, every gameplay feature ships on). While the game's CStandoffHelper says a
+// 2026-12-03, every gameplay feature ships on). The thumb push on the held scabbard, facing
+// enemies, starts the game's standoff; its cameras stay in Jin's eyes; the controllers buzz
+// on its steps and on the enemy's attack. While the game's CStandoffHelper says a
 // standoff waits, the right hand held still on the sheathed hilt (or a still drawn blade)
 // holds Y for the player, and a real fast draw-cut lets Y go: the game's own standoff strike,
 // judged by the game. The strike then has Jin's body, as the game's finishers do.
@@ -37,5 +39,15 @@ bool FreezeDraw();
 
 // Any thread: the game's standoff strike has Jin's body now (realhit::Finishing).
 bool StrikeHasBody();
+
+// The pose job, as the left stick click goes down with the left hand on the scabbard (the
+// thumb push, NativeDraw's koiguchi), before the draw by hand: facing enemies who allow it,
+// the click becomes the game's standoff start (D-pad up). Returns whether the click is the
+// standoff's (then no draw by hand starts from it); otherwise it is the draw's, as before.
+bool ThumbClick(bool scabbard, bool stored);
+
+// The camera's thread (KindOf): while the game starts or runs a standoff, its own cameras are
+// the player's, so the view stays in Jin's eyes ("screen" in standoffs.txt: not).
+bool KeepView();
 
 }  // namespace tsv::standoff
