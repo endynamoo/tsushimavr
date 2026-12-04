@@ -251,10 +251,11 @@ inline int Build(const Hand& hand, int side, const Box& box, bool fresh, Shape* 
     };
     button(42.0f, 27.0f, 7.5f, hand.secondary);
     button(35.0f, 46.0f, 7.5f, hand.primary);
-    add(31.0f, 66.0f, 9.0f, 5.0f, 5.0f, 0.5f, kPart, live(PartFill(false, hand.restTouch)), 1.0f,
-        kWhite);
+    // The owner (bout 151): the thumb rest and the menu button swapped, the rest turned 90 degrees.
+    add(56.0f, 68.0f, 9.0f, 5.0f, 5.0f, 0.5f + 1.5707963f, kPart,
+        live(PartFill(false, hand.restTouch)), 1.0f, kWhite);
     if (!mirror) {
-        button(56.0f, 68.0f, 4.5f, hand.menu);
+        button(31.0f, 66.0f, 4.5f, hand.menu);
     }
     return n;
 }

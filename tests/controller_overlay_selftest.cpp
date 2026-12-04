@@ -270,7 +270,7 @@ void TestBuild() {
     Check("build: X pressed is filled white, not pressed dark", after > 0.9f && before < 0.15f);
 
     // The thumb rest: touched is a light fill, between none and pressed.
-    UnitToPixel(p.boxes[1], 1, 31.0f, 66.0f, &x, &y);
+    UnitToPixel(p.boxes[1], 1, 56.0f, 68.0f, &x, &y);
     Hand rest;
     rest.restTouch = true;
     n = Build(idle, 1, p.boxes[1], true, shapes);
@@ -333,6 +333,7 @@ void TestBuild() {
     float worst = 0.0f;
     for (float uy = 2.0f; uy < kUnitsH - 2.0f; uy += 3.0f) {
         for (float ux = 2.0f; ux < 50.0f; ux += 3.0f) {
+            if ((ux - 31.0f) * (ux - 31.0f) + (uy - 66.0f) * (uy - 66.0f) < 49.0f) continue;  // the left's menu
             float lx, ly, rx, ry;
             UnitToPixel(p.boxes[0], 0, ux, uy, &lx, &ly);
             UnitToPixel(p.boxes[1], 1, ux, uy, &rx, &ry);
