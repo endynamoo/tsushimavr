@@ -25,102 +25,73 @@ Screenshots of the built version: `build\shots\*.png` (not committed; see "Testi
 
 ## Screens
 
-The window is 960 x 640 at 100% (it scales with Windows' DPI; at 150% it is 1440 x 960,
-which fits a 1080p screen). A side bar on the left, the page on the right, and a bottom
-bar with Save and Play that is always there.
+Since 2026-12-04 (the owner: "They just want a big fat Play button in front and a Settings
+menu where you can tweak stuff"), the launcher has two views: **Home** and **Settings**.
+The window is 960 x 640 at 100% and scales with Windows' DPI. Pictures of every view, from
+a fake game folder: `build\shots\*.png` (not committed; see "Testing").
+
+### Home (built)
 
 ```
-+------------------+-------------------------------------------------------------+
-| TsushimaVR       |  Ready to play in VR.                         [Check again] |
-| alpha, 33cbe63   |  Game folder  D:\Steam\...\Ghost of Tsushima    [Browse...] |
-|                  |                                                             |
-| > Play           |  ✓ Game version  Supported (v1053.9.0623.1807)              |
-|   Graphics       |  ✓ The mod       tsushimavr.asi is installed.               |
-|   Mod settings   |  ✓ ASI loader    d3d12.dll loads the mod.                   |
-|                  |  ✗ ViGEmBus      Missing: the controllers cannot... [Get ViGEmBus]
-|                  |  ✓ Visual C++    The 2015-2022 runtime is installed.        |
-|                  |  ✓ Headset       Windows' active runtime is Virtual Desktop.|
-|                  |                                                             |
-|                  |  How to play                                                |
-|                  |  +-----------+ +-----------+ +---------+ +--------+ +------+ |
-|                  |  |Recommended| |Performance| | Quality | | Custom | | Flat | |
-|   System         |  |VR. Very   | |VR. Lighter| |VR. 3840 | |VR, your| |On the| |
-|   Help and logs  |  |High, 1440p| |FSR Bal.   | |FSR Qual.| |own     | |screen| |
-|                  |  |Tested     | |Not tested | |Not test.| |Graphics| |Tested| |
-|                  |  +-----------+ +-----------+ +---------+ +--------+ +------+ |
-|                  |  Headset software [Windows' active runtime (Virtual Des.. v]|
-|                  |  The PC software your headset connects through...           |
-|                  +-------------------------------------------------------------+
-|                  |                                               [Save] [PLAY] |
-+------------------+-------------------------------------------------------------+
++--------------------------------------------------------------------------------+
+| TsushimaVR                                                        [ Settings ] |
+| alpha, v0.1.0-alpha-rc1                                                        |
+|                                                                                |
+|  ( Update available: v0.1.1 (you have v0.1.0-alpha-rc1).       [  Update  ] ) |
+|                                                                                |
+|                          +----------------------------+                        |
+|                          |            PLAY            |                        |
+|                          +----------------------------+                        |
+|                           VR  .  Recommended graphics                          |
+|                  ViGEmBus: Missing: the VR controllers cannot move Jin.        |
+|                       [ Get ViGEmBus ]   [ Check again ]                       |
+|                                                                                |
+| [x] Skip launcher: next time, start the game right away (hold Shift to see this)|
+| Headset software  [ Windows' active runtime (Virtual Desktop)             v ]  |
++--------------------------------------------------------------------------------+
 ```
 
-### Who sees which page (built)
+- **The banner** is there only when the launcher can install something: "Not installed",
+  "Update available", or a build that is not a release (Install / Update / Install release),
+  and while an install runs (its progress). Nothing else is ever shown in it.
+- **Play**: the big vermilion button. It saves everything (as before), warns about clashing
+  programs, offers safe mode after a failed start, and starts the game through Steam.
+- **The mode line**: VR and the card chosen in Settings, or Flat; in the safe mode launcher,
+  or after Skip launcher stopped, the reason, in amber.
+- **One status line and one fix** (`Home()` in `LauncherCore.h`): "Ready to play in VR.",
+  or the first thing that stops the chosen mode with its fix button (Install, Get ViGEmBus,
+  Browse...) and "(N more in Settings, System)". Check again only when there is a problem.
+- **Skip launcher** and **Headset software**, small, at the bottom.
 
-| Page | `--page` | Players | With `launcher_dev.txt` |
-|---|---|---|---|
-| Play | 0 | yes | yes |
-| Graphics | 1 | yes | yes |
-| Mod settings | 2 | no | yes |
-| Help and logs | 3 | yes | yes |
-| System | 4 | yes | yes |
-| Debug | 5 | no | yes |
+### Settings (built)
+
+A side bar with **Back to Play** and the sections, in the order of `SettingsPages()`; a
+bottom bar with **Skip launcher**, **Save** and **Done** (Done is Back; Play saves too).
+
+| Section | `--page` | Players | With `launcher_dev.txt` | What is on it |
+|---|---|---|---|---|
+| (Home) | 0 | yes | yes | above |
+| Graphics | 1 | yes | yes | the five preset cards, and under them the game's graphics for VR and for flat |
+| Comfort | 6 | yes | yes | ready for the turn mode and the vignette (feat/comfort) |
+| System | 4 | yes | yes | the game folder and Browse, This PC, Before Play, other programs and the last start, Copy report |
+| Help and logs | 3 | yes | yes | the version and Check for updates, the log, the report, the install guide, Uninstall |
+| Mod settings | 2 | no | yes | every mod setting (below) |
+| Debug | 5 | no | yes | the diagnostics (below) |
 
 `launcher_dev.txt` next to `TsushimaVR.exe` (`DevLauncher()`) makes it a development
-launcher. Without it (every player in the alpha) the side bar has Play and Graphics at the
-top and System and Help and logs at the bottom; Mod settings and Debug are not in it, and
-`ShowPage` and `--page` send a hidden page to Play (`PageShown`, `OpenPage` in
-`LauncherCore.h`, tested). Both hidden pages are still built, so Save and Play write every
-setting and diagnostic switch as the files had them: a player's Save changes none of them.
-A first start in a folder with none of the mod's settings writes the tested ones
-(`FirstStart`).
+launcher; players never see Mod settings or Debug, and `--page 2` or `5` opens Home
+(`PageShown`, `OpenPage`, `SettingsPages`, tested). Both hidden pages are still built, so
+Save and Play write every setting and switch as the files had them.
 
-### Play (built)
+The cards (Graphics):
 
-- **The summary line**: "Ready to play in VR.", "Ready to play flat.", "2 things to fix
-  before playing in VR.", "Find the game first." or "Checking...". Green when ready, red
-  when not.
-- **Game folder** with Browse, and **Check again** (after installing ViGEmBus, say).
-- **The checks**, one row each: a mark (✓ ✗ ! …), what, what was found, and a fix:
-
-  | Check | Problem when | Fix button |
-  |---|---|---|
-  | Game | not found through Steam or next to the launcher | Browse... |
-  | Game version | the exe's SHA-256 is not the pinned build: the mod stays off | none: wait for an update |
-  | The mod | `tsushimavr.asi` is missing | How to install (opens `TsushimaVR-INSTALL.md`) |
-  | ASI loader | no ASI loader in the game folder | How to install |
-  | ViGEmBus | the service is not installed | Get ViGEmBus (its releases page) |
-  | Visual C++ | the 2015-2022 x64 runtime DLLs are missing | Get the runtime (`aka.ms/vs/17/release/vc_redist.x64.exe`) |
-  | Headset | no OpenXR runtime is registered | none: "install your headset's PC software" |
-  | Game running | a note, not a problem: graphics change after it closes | none |
-
-  Flat only needs the game. VR needs everything. **Play** with something missing for VR
-  asks "VR will not work yet: ... Start the game anyway?" (No is the default).
-- **How to play**: five cards. One is lit.
-
-  | Card | Mode | Game graphics | Tested |
-  |---|---|---|---|
-  | Recommended | VR | Very High, 2560 x 1440 borderless, no upscaling, FSR native AA, lens effects off (`tools/vr_graphics.ps1`) | yes |
-  | Performance | VR | as Recommended, with FSR Balanced and the lighter effects (shadows, reflections, fog, particles) | not yet |
-  | Quality | VR | 3840 x 2160, FSR Quality, Very High | not yet |
-  | Custom | VR | what the Graphics page has; the card opens it | - |
-  | Flat | flat (`flat_mode.txt`) | the player's own, as before the launcher | yes |
-
-  A card is lit by `MatchPreset`: change a value on the Graphics page and Custom lights up.
-  The untested cards say so in amber. **Test Performance and Quality in the headset before
-  the beta** and mark them tested in `PresetText`.
-- **Headset software**: Windows' active OpenXR runtime, or any installed one
-  (`xr_runtime.txt`). Greyed out for Flat.
-
-### Graphics (built, restyled)
-
-As before: VR or Flat, "don't change my graphics", display mode, resolution, upscaler and
-its quality, AA, quality (Don't change, Very High, Very High with lighter shadows and
-effects), V-Sync and frame generation (flat only), lens effects, and "put back the graphics I
-had before". After the owner's feedback the words are plain: no "recommended", "tested" or
-"the game's preset" on this page; the cards on Play fill in the VR set. Graphics have no
-Default button: the cards are their defaults.
-
+| Card | Mode | Game graphics | Tested |
+|---|---|---|---|
+| Recommended | VR | Very High, 2560 x 1440 borderless, no upscaling, FSR native AA, lens effects off | yes |
+| Performance | VR | as Recommended, with FSR Balanced and the lighter effects | not yet |
+| Quality | VR | 3840 x 2160, FSR Quality, Very High | not yet |
+| Custom | VR | what is set below the cards | - |
+| Flat | flat (`flat_mode.txt`) | the player's own, as before the launcher | yes |
 ### Mod settings: one page (built)
 
 ```
@@ -248,17 +219,21 @@ folder's settings and the runtime's path.
 
 **First time** (built):
 
-1. Unzip into the game folder, open `TsushimaVR.exe`. It finds the game next to itself.
-2. The summary says what is missing. Each row has its button: Get ViGEmBus, Get the
-   runtime. Install, then **Check again**. The line turns green.
+1. Download `TsushimaVR.exe` from the release and open it (from anywhere). It finds the
+   game through Steam, and the banner says "Not installed": **Install** checks, asks,
+   downloads, verifies and installs (see "Install and update"). Or unzip the release's zip
+   into the game folder and open the launcher there, as before.
+2. The line under Play says what is missing, with its button (Get ViGEmBus ...). Install
+   it, then **Check again**. The line turns green.
 3. Pick the headset software if it is not Windows' active one.
 4. The **Recommended** card is lit already, and the mod settings are the defaults (the
    owner's tested ones).
 5. **Play**: the launcher writes the files and the graphics, starts Steam's
    `steam://rungameid/2215430`, and closes.
 
-**Returning player** (built): the launcher opens on Play with everything as it was saved.
-The line is green, the card is lit: one click on Play. To go flat, click **Flat**, Play.
+**Returning player** (built): Home, with everything as it was saved: one click on Play (or
+none, with Skip launcher). A new release shows its banner once. To go flat: Settings,
+Graphics, the **Flat** card; or the safe mode launcher's **Play flat**.
 
 **After a crash or a bug** (built): Help and logs (or System), **Copy a report**, paste it
 with what happened.
@@ -334,26 +309,108 @@ SystemInfo.h GpuLine, FindClashes, ...       <--  the System page's PC and progr
   (`tsushimavr.1.log` ...). The launcher reads the last 64 KB of the current one (shared
   read, so it works while the game runs).
 
-## Updates of the mod (later)
+## Install and update (built, 2026-12-04)
 
-Not for the alpha: the alpha is a zip, and a new zip is unzipped over the old one. For the
-beta:
+The owner: "have the exe do a git clone, do a dependency check, and set up the folder so
+that people don't have to take that whole folder and put it in their game folder. They can
+just run the exe and have it set it up and check the version and update it if it needs to
+be updated."
 
-1. The launcher reads `TsushimaVR\manifest.txt` (built: the commit in the side bar and the
-   report).
-2. **Check for an update** (later): one HTTPS GET (WinHTTP) of a small `latest.txt` from
-   the project's GitHub releases: the commit, the zip's URL and its SHA-256. Only when the
-   player presses the button, or once a day if they turn that on. No telemetry.
-3. **Update** (later): download the zip to `%TEMP%`, check its SHA-256, close if the game
-   runs, unzip over the game folder (keeping the setting files, which the zip only adds
-   when they are missing), and restart the launcher. The files that it replaces are the
-   ones in the manifest, so an update can also remove a file that a release dropped.
-4. The game build check already guards against a Steam update of the game: the mod stays
-   off, and the line says so.
+**Not a git clone, the release zip.** A player has no git and no compiler, and a clone is
+the source. A release zip (`tools/dev_release.ps1`) is the built artefact that passed every
+self-test, with `TsushimaVR\manifest.txt` naming each file's SHA-256, and GitHub's API gives
+the zip's own SHA-256 (the asset's `digest`). So the launcher installs releases:
 
+1. **Find the game** as before (Steam's libraries, or the folder it is in, or Browse). The
+   exe can run from anywhere: Downloads is fine.
+2. **Check the version** on each start, in a thread (`CheckForUpdate`): one GET of
+   `https://api.github.com/repos/endynamoo/tsushimavr/releases` (pre-releases count while
+   in alpha). The newest release with a `TsushimaVR-*.zip` and a SHA-256 is compared with
+   what the game folder has: the manifest's `tag:` (releases made with `-Tag`), or
+   `TsushimaVR\installed.txt` (what the launcher installed), or, for a release without a
+   tag, the tag's commit (`Accept: application/vnd.github.sha`). `Decide` gives Not
+   installed, Up to date, Update available, Newer than the latest (nothing: **never a
+   downgrade**), a development build (no manifest), or an unknown build. Offline or
+   GitHub's hourly limit: a quiet line on Help and logs, nothing else.
+3. **Install / Update** only from the player's button, never by itself. First the
+   **dependency check** (`DependencyCheck`): Windows 10 or 11, the graphics card, the game
+   (and that it is closed), its version (the pinned build v1053.9.1110.1020: another only
+   warns, the mod stays off), ViGEmBus, an OpenXR runtime, whether the folder can be written
+   (Program Files may need administrator rights: Windows asks, for the copy only), and free
+   disk space. Blocking items stop it; the rest are listed in the question.
+4. **Download** from `https://github.com/endynamoo/tsushimavr/releases/download/<tag>/<asset>`:
+   the URL is made from the tag and the asset's name (both checked as plain names), never
+   taken from the answer. WinHTTP, HTTPS only, TLS 1.2 or 1.3; redirects are followed by
+   the launcher and each host must be GitHub's own (`HostAllowed`: github.com,
+   objects.githubusercontent.com, release-assets.githubusercontent.com); answers have size
+   limits (4 MB for the API, 64 MB for the zip). The zip's size and SHA-256 must be the
+   release's.
+5. **Verify everything before the folder changes** (`InstallZip`): a strict zip reader
+   (`Archive.h`: store and DEFLATE only, no zip64, no encryption, limits on files and
+   sizes, a CRC for each file), every path a plain relative name in the game folder,
+   `TsushimaVR\` or `assets\` (no `..`, no drive, never the game's own files), and every
+   file's SHA-256 against the manifest inside, with nothing in the zip that the manifest
+   does not list.
+6. **Stage, back up, move**: the files are written to `TsushimaVR\update\` and read back;
+   then the old ones go to a dated **`TsushimaVR\backup-<date>\`**; then the new ones are
+   moved in. Any failure moves everything back (`rolling back` in the log). The two newest
+   backups are kept.
+7. **Clean up an older version safely**: what is set aside is only what is the mod's: the
+   new and the old manifest's files, the known files of older releases and development builds
+   (`KnownOldFiles`: `jin_body.obj`, `tsushimavr_cbv.bin` ...) and the development switches
+   (`DevSwitches()` but `launcher_dev.txt`). Never the player's settings (`Settings()`,
+   `flat_mode.txt`, `xr_runtime.txt`, `tsushimavr_launcher.ini`), never the game's files,
+   and never a `d3d12.dll` or `dinput8.dll` that is not the pinned ASI loader (by SHA-256):
+   another mod's is left, with a warning. The pinned loader as `dinput8.dll` (an older setup)
+   is set aside, so that the mod is not loaded twice.
+8. **After**: `installed.txt` (tag, commit, asset, date), the tested settings in a folder
+   that has none (as a first start), and the launcher restarts if it replaced itself (the
+   running exe is renamed into the backup, which Windows allows). From outside the game
+   folder, the launcher in the folder is the zip's own copy (the one its manifest names).
+
+**Administrator rights**: if the game folder cannot be written, the launcher keeps the
+verified zip in `%LOCALAPPDATA%\TsushimaVR\download\` and starts itself again with
+`runas` and `--install-zip <zip> --sha256 <hex> --tag <tag> --game <folder> --log <file>`:
+that process checks the zip again and does the copy only.
+
+**The log**: `%LOCALAPPDATA%\TsushimaVR\launcher.log` (each step, each file set aside or
+installed, every warning; it starts again over 1 MB). The report names it.
+
+**From the command line** (scripts and tests): `--install-zip <zip> --game <folder>`
+installs a zip on disk, and `--install-latest --game <folder>` checks GitHub and installs
+the latest if it is newer (exit 0 done or nothing to do, 1 failed, 2 no check, 3 needs
+administrator rights). `--game <folder>` uses that folder in the window too, and
+`--no-update-check` leaves GitHub out (pictures).
+
+**The release** (`tools/dev_release.ps1 -Tag v0.1.0-alpha-rc2`): writes `tag: <tag>` into
+the manifest, names the zip `TsushimaVR-<tag>.zip`, and puts the launcher next to it as
+`TsushimaVR-<tag>.exe`: **upload it as a second asset named `TsushimaVR.exe`**, the one
+file a new player downloads. The zip stays the asset the launcher installs.
+
+## Skip launcher and the safe mode launcher (built, 2026-12-04)
+
+**Skip launcher** (the owner: "it just picks the last good settings that were used and auto
+plays after the exe is run"): a tick on Home and in Settings' bottom bar, saved as
+`skip_launcher=1` in `tsushimavr_launcher.ini`. Opening `TsushimaVR.exe` then counts down
+3 seconds on Home ("Starting the game in 3...", with **Open the launcher** to stop) and
+plays as last set: the settings are the files in the game folder, as the last Play wrote
+them. `DecideSkip` (`LauncherCore.h`, tested) only plays after a start that reached the
+headset (`tsushimavr_progress.txt` at `first_xr_frame` or later; or flat), and opens the
+launcher with the reason for: Shift held, no game, the game running, a failed last start
+(safe mode is offered on Play as before), a safe mode start, a release not shown before
+(`update_seen=`: shown once, never installed by itself), or anything that stops VR. It
+waits (up to 15 s) for the game's version and the update check.
+
+**The safe mode launcher** (the owner: "in case something goes wrong and the user gets stuck
+in a loop, or in case they want to play the flat version"): `TsushimaVR-safe-mode.bat`
+(next to the launcher, in the zip; it runs `TsushimaVR.exe --safe`), or Shift held while
+the launcher opens. It never plays by itself, turns Skip launcher off (saved), says so on
+Home, and offers **Safe mode start** (the mod's safe mode: the extras off for one start)
+and **Play flat** under the Play button (`StartModeFrom`, tested). The installer makes no
+shortcuts: the `.bat` is the second way in.
 ## Later
 
-- **Updates** (above).
+- **A Start menu shortcut** for the launcher and the safe mode launcher (the installer makes none yet).
 - **Per-setting descriptions** on hover or under each row (a `hint` per `Setting`).
 - **Profiles of mod settings** (for example "comfort" with room scale off), as files in a
   folder, applied as a set. The file contract stays.
@@ -375,12 +432,20 @@ beta:
   (1845 checks at the time of writing).
 - **Pictures**, safely: copy `TsushimaVR.exe` into a folder with an empty
   `GhostOfTsushima.exe` (it then uses that folder as the game, and the hash is not the
-  supported one), set `TSUSHIMAVR_TEST_GRAPHICS_KEY`, start it with `--page N` (0 Play,
-  1 Graphics, 2 Mod settings, 3 Help, 4 System, 5 Debug), and capture the window with
+  supported one; or pass `--game <folder>`), set `TSUSHIMAVR_TEST_GRAPHICS_KEY`, start it with `--page N`
+  (0 Home, 1 Graphics, 2 Mod settings, 3 Help, 4 System, 5 Debug, 6 Comfort) and
+  `--no-update-check`, and capture the window with
   `PrintWindow` from a DPI-aware process. An empty `launcher_dev.txt` in that folder shows
   Mod settings and Debug; without it, 2 and 5 open Play. Posting `WM_COMMAND` with a
   card's id (320 to 324) shows a card chosen, and a Debug preset's (360 to 363) ticks its
   switches. Nothing is written unless Save or Play is pressed (the first start in a folder
   with no settings writes the tested ones).
+- `build\bin\installer_selftest.exe [zip]`: hashes, DEFLATE, the zip reader, JSON,
+  versions, the release list, the manifest, the decision, the dependency check, and installs
+  into a fake folder with fake network and files: fresh, over an old install (backups,
+  stale files, settings kept, loaders), rollback after a failure at any step, and zips that
+  must be refused. With a real release zip it installs that too.
+- **End to end**: `TsushimaVR.exe --install-latest --game build\fakegame --log build\fake_install.log`
+  (a folder with an empty `GhostOfTsushima.exe`; never the real game folder).
 - **As a new player**: `tools/dev_release.ps1 -Install` (see [RELEASE.md](RELEASE.md)).
 - **In the headset**: the Performance and Quality cards, then mark them tested.
