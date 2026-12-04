@@ -304,6 +304,7 @@ second, with no restart. Delete a file to return to the default.
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
+| `no_cutscene_pov.txt` | Never show a cutscene from Jin's eyes ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
 
 Other trigger files in the source are diagnostics: the launcher's Debug tab lists them, and
 [docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md) says how to run a debug bout and read its log, crash

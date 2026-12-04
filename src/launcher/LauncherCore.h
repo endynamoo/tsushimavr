@@ -182,6 +182,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_bend.txt",
         L"eye_tag.txt",
         L"launcher_dev.txt",
+        L"cutscene_pov.txt",  // POV cutscenes: limits and camera lists (docs/CUTSCENE-POV.md)
         L"react_solo.txt", L"recenter.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"training_mode.txt",
         L"unsupported_build.txt", L"view_patch.txt",
@@ -278,6 +279,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD's edges on a panel in front of you (follows the head)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
+        // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.
+        {Tab::Picture, L"no_cutscene_pov.txt", Kind::Off, L"Cutscenes from Jin's eyes when he is in them (else on the screen)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
     };
