@@ -45,6 +45,7 @@ constexpr uintptr_t kPostGlobal = 0x5B6040;
 // Wwise's exports (AK::SoundEngine).
 constexpr uintptr_t kPostEventId = 0xF20830;
 constexpr uintptr_t kPostEventName = 0xF20A70;
+constexpr uintptr_t kPostEventNameW = 0xF20B40;
 constexpr uintptr_t kSetRtpcValue = 0xF25C50;
 constexpr uintptr_t kResetRtpcValue = 0xF23710;
 constexpr uintptr_t kSetState = 0xF26140;
@@ -78,6 +79,8 @@ constexpr Code kPostGlobalCode{"PostGlobalEvent", kPostGlobal,
 constexpr Code kPostEventIdCode{"AK::PostEvent(id)", kPostEventId,
     {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x4C}};
 constexpr Code kPostEventNameCode{"AK::PostEvent(name)", kPostEventName,
+    {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x41}};
+constexpr Code kPostEventNameWCode{"AK::PostEvent(wide name)", kPostEventNameW,
     {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x41}};
 constexpr Code kSetRtpcCode{"AK::SetRTPCValue", kSetRtpcValue,
     {0x48, 0x83, 0xEC, 0x48, 0x0F, 0xB6, 0x44, 0x24, 0x78, 0x88, 0x44, 0x24, 0x30, 0x8B, 0x44, 0x24}};
@@ -125,6 +128,20 @@ bool CheckAll(const Code* const* codes, size_t n, const char* who) {
 bool SafeRead(const void* from, void* to, size_t size) {
     __try {
         std::memcpy(to, from, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A name the game passes (narrow or wide), read one character at a time up to its end or
+// `n - 1` characters, so a short string at the end of a page is read whole. False on a fault.
+template <typename Char>
+bool SafeReadName(const Char* from, Char* to, size_t n) {
+    __try {
+        size_t i = 0;
+        for (; i + 1 < n && from[i]; ++i) to[i] = from[i];
+        to[i] = 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -311,20 +328,113 @@ void TickFocus(uint64_t now) {
     }
 }
 
+// --- The block list (sound_block.txt) ---------------------------------------------------------
+//
+// The game's events the mod mutes (GameSoundLogic.h ParseBlockList): the PostEvent hooks drop
+// a listed event at the export's entry (it returns 0, "not played"). The hooks are in when the
+// file is there at start (or the defaults list something); the file is then read again live.
+
+// The list the hooks read, from any of the game's threads. A new list is published whole; the
+// old ones are kept (a reload is rare and small), so a hook never reads a freed list.
+std::atomic<const BlockList*> g_block{nullptr};
+std::vector<std::unique_ptr<BlockList>> g_blockLists;  // every list made (the game thread's)
+bool g_blockHooks = false;                              // the hooks read g_block
+uint64_t g_blockChecked = 0;
+FILETIME g_blockTime{};
+bool g_blockFile = false;
+
+std::mutex g_blockMutex;                       // the counts below
+std::map<uint32_t, uint32_t> g_blockedCounts;  // dropped in the last 10 s, by event
+std::map<uint32_t, uint64_t> g_blockedTotal;   // since start, by event
+uint64_t g_blockPeriodStart = 0;
+
+void PublishBlock(BlockList list) {
+    g_blockLists.push_back(std::make_unique<BlockList>(std::move(list)));
+    g_block.store(g_blockLists.back().get(), std::memory_order_release);
+}
+
+void LogBlock(const BlockList& b, bool file) {
+    std::string ids;
+    char buf[16];
+    for (size_t i = 0; i < b.ids.size() && i < 16; ++i) {
+        std::snprintf(buf, sizeof(buf), "%s0x%08X", i ? ", " : "", b.ids[i]);
+        ids += buf;
+    }
+    if (b.ids.size() > 16) ids += ", ...";
+    Log("soundblock: sound_block.txt %s: %s, %zu event(s) muted (%s)%s, %d word(s) not "
+        "understood",
+        file ? "read" : "absent (the mod's defaults)", b.enabled ? "on" : "OFF", b.ids.size(),
+        ids.empty() ? "none" : ids.c_str(), b.defaults ? "" : ", no defaults", b.errors);
+}
+
+// Reads sound_block.txt when it changed (at most twice a second). The game thread.
+void RefreshBlock(uint64_t now, bool force) {
+    if (!force && now - g_blockChecked < 500) return;
+    g_blockChecked = now;
+    const std::wstring path = g_dir + L"sound_block.txt";
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const bool exists = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0;
+    if (!force && exists == g_blockFile &&
+        (!exists || CompareFileTime(&data.ftLastWriteTime, &g_blockTime) == 0)) {
+        return;
+    }
+    g_blockFile = exists;
+    g_blockTime = exists ? data.ftLastWriteTime : FILETIME{};
+    BlockList list = exists ? ParseBlockList(ReadFileText(path)) : DefaultBlockList();
+    LogBlock(list, exists);
+    PublishBlock(std::move(list));
+}
+
+// The hooks: whether the game's post of `event` is dropped. Any thread; counts it.
+bool DropEvent(uint32_t event, const char* how, uint32_t caller) {
+    const BlockList* list = g_block.load(std::memory_order_acquire);
+    if (!list || !Blocked(*list, event)) return false;
+    bool first = false;
+    {
+        std::lock_guard lock(g_blockMutex);
+        ++g_blockedCounts[event];
+        first = g_blockedTotal[event]++ == 0;
+    }
+    if (first) {
+        Log("soundblock: muted event 0x%08X (%s, caller +0x%X): the first time this session",
+            event, how, caller);
+    }
+    return true;
+}
+
+void TickBlock(uint64_t now) {
+    if (!g_blockHooks) return;
+    RefreshBlock(now, false);
+    std::lock_guard lock(g_blockMutex);
+    if (!g_blockPeriodStart) g_blockPeriodStart = now;
+    if (now - g_blockPeriodStart < 10000) return;
+    g_blockPeriodStart = now;
+    if (g_blockedCounts.empty()) return;
+    std::string list;
+    char buf[40];
+    for (const auto& [event, count] : g_blockedCounts) {
+        std::snprintf(buf, sizeof(buf), "%s0x%08X x%u", list.empty() ? "" : ", ", event, count);
+        list += buf;
+    }
+    Log("soundblock: last 10 s muted %s", list.c_str());
+    g_blockedCounts.clear();
+}
+
 // --- The probe (sound_probe.txt) --------------------------------------------------------------
 
-bool g_probeOn = false;
+std::atomic<bool> g_probeOn{false};
 bool g_probeAll = false;  // "all" in the file: every call logged as it comes
 std::mutex g_probeMutex;
 CallLog g_calls;
 DropDetector g_drop;
 PendingDrops g_pending;
+FirstSeen g_firstSeen;                        // the "first time" lines
 std::map<uint32_t, uint32_t> g_eventCounts;  // the last 10 s
 uint32_t g_rtpcCount = 0, g_stateCount = 0, g_switchCount = 0, g_actionCount = 0;
 uint64_t g_periodStart = 0;
 
-SafetyHookMid g_hookEvent, g_hookEventName, g_hookRtpc, g_hookState, g_hookSwitch,
-    g_hookAction, g_hookPush, g_hookPop;
+SafetyHookMid g_hookEvent, g_hookEventName, g_hookEventNameW, g_hookRtpc, g_hookState,
+    g_hookSwitch, g_hookAction, g_hookPush, g_hookPop;
 
 uint32_t Rva(uintptr_t address) {
     const uintptr_t base = Base();
@@ -383,9 +493,13 @@ void Record(Call c) {
     if (t_ours) c.up = 0xFFFFFFFFu;
     std::lock_guard lock(g_probeMutex);
     g_calls.Add(c);
+    bool first = false;
     switch (c.kind) {
         case CallKind::Event:
-        case CallKind::EventName: ++g_eventCounts[c.id]; break;
+        case CallKind::EventName:
+            ++g_eventCounts[c.id];
+            first = g_firstSeen.Add(c.id);
+            break;
         case CallKind::Rtpc: ++g_rtpcCount; break;
         case CallKind::State: ++g_stateCount; break;
         case CallKind::Switch: ++g_switchCount; break;
@@ -396,9 +510,15 @@ void Record(Call c) {
     if (g_probeAll || c.kind == CallKind::State || c.kind == CallKind::Push ||
         c.kind == CallKind::Pop) {
         LogCall(c, "", c.ms);
+    } else if (first) {
+        // Each event the first time the session posts it: a rare cue (the red attack's
+        // warning) stands out among the ambient sounds (docs/GAME-SOUND.md, the probe bout).
+        LogCall(c, " first time:", c.ms);
     }
 }
 
+// PostEvent by ID: the probe's record (with sound_probe.txt) and the block list (with
+// sound_block.txt). A listed event returns 0 (AK_INVALID_PLAYING_ID: not played) at once.
 void OnPostEvent(SafetyHookContext& ctx) {
     Call c;
     c.kind = CallKind::Event;
@@ -409,21 +529,42 @@ void OnPostEvent(SafetyHookContext& ctx) {
         c.up = StackRva(ctx.rsp, 0x50);
         if (c.up == kPostGlobalRet) c.up = StackRva(ctx.rsp, 0xA0);
     }
-    Record(c);
+    if (g_probeOn.load(std::memory_order_relaxed)) Record(c);
+    if (g_blockHooks && DropEvent(c.id, "by ID", c.up ? c.up : c.ret)) ReturnAtEntry(ctx, 0);
 }
 
+// The name overloads (nothing in the game is known to call them; covered all the same): the
+// name's Wwise ID, as Wwise's own GetIDFromString makes it.
 void OnPostEventName(SafetyHookContext& ctx) {
     char name[96]{};
-    if (!SafeRead(reinterpret_cast<const void*>(ctx.rcx), name, sizeof(name) - 1)) return;
-    name[sizeof(name) - 1] = '\0';
+    if (!SafeReadName(reinterpret_cast<const char*>(ctx.rcx), name, std::size(name))) return;
     Call c;
     c.kind = CallKind::EventName;
     c.id = WwiseId(name);
     c.object = ctx.rdx;
     c.ret = StackRva(ctx.rsp, 0);
-    Record(c);
-    Log("soundprobe: event by name \"%s\" = 0x%08X object %llu ret +0x%X", name, c.id,
-        static_cast<unsigned long long>(c.object), c.ret);
+    if (g_probeOn.load(std::memory_order_relaxed)) {
+        Record(c);
+        Log("soundprobe: event by name \"%s\" = 0x%08X object %llu ret +0x%X", name, c.id,
+            static_cast<unsigned long long>(c.object), c.ret);
+    }
+    if (g_blockHooks && DropEvent(c.id, "by name", c.ret)) ReturnAtEntry(ctx, 0);
+}
+
+void OnPostEventNameW(SafetyHookContext& ctx) {
+    wchar_t name[96]{};
+    if (!SafeReadName(reinterpret_cast<const wchar_t*>(ctx.rcx), name, std::size(name))) return;
+    Call c;
+    c.kind = CallKind::EventName;
+    c.id = WwiseIdWide(name);
+    c.object = ctx.rdx;
+    c.ret = StackRva(ctx.rsp, 0);
+    if (g_probeOn.load(std::memory_order_relaxed)) {
+        Record(c);
+        Log("soundprobe: event by wide name \"%ls\" = 0x%08X object %llu ret +0x%X", name, c.id,
+            static_cast<unsigned long long>(c.object), c.ret);
+    }
+    if (g_blockHooks && DropEvent(c.id, "by wide name", c.ret)) ReturnAtEntry(ctx, 0);
 }
 
 void OnSetRtpc(SafetyHookContext& ctx) {
@@ -596,28 +737,63 @@ bool HookAt(SafetyHookMid* hook, const Code& code, Fn fn) {
     return true;
 }
 
-void StartProbe() {
-    const std::wstring path = g_dir + L"sound_probe.txt";
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
-    static const Code* const kCodes[] = {&kPostEventIdCode, &kPostEventNameCode, &kSetRtpcCode,
-                                         &kSetStateCode, &kSetSwitchCode, &kActionCode,
-                                         &kPushStateCode, &kPopStateCode};
-    if (!CheckAll(kCodes, std::size(kCodes), "soundprobe")) return;
-    g_probeAll = ReadFileText(path).find("all") != std::string::npos;
-    int ok = 0;
-    ok += HookAt(&g_hookEvent, kPostEventIdCode, &OnPostEvent);
-    ok += HookAt(&g_hookEventName, kPostEventNameCode, &OnPostEventName);
-    ok += HookAt(&g_hookRtpc, kSetRtpcCode, &OnSetRtpc);
-    ok += HookAt(&g_hookState, kSetStateCode, &OnSetState);
-    ok += HookAt(&g_hookSwitch, kSetSwitchCode, &OnSetSwitch);
-    ok += HookAt(&g_hookAction, kActionCode, &OnAction);
-    ok += HookAt(&g_hookPush, kPushStateCode, &OnPush);
-    ok += HookAt(&g_hookPop, kPopStateCode, &OnPop);
-    g_probeOn = ok > 0;
-    Log("soundprobe: %d of 8 hooks installed (PostEvent by ID and name, SetRTPCValue, SetState, "
-        "SetSwitch, ExecuteActionOnEvent, the game's state push and pop)%s; a report at each "
-        "drop of the time scale below %.1f",
-        ok, g_probeAll ? "; every call logged (all)" : "", kDropBelow);
+// The PostEvent hooks (by ID, name and wide name) serve both the probe and the block list; the
+// other probe hooks only the probe. Each function is byte-checked first; on a mismatch nothing
+// of that part is installed (one log line says so).
+void StartHooks() {
+    const std::wstring probePath = g_dir + L"sound_probe.txt";
+    const std::wstring blockPath = g_dir + L"sound_block.txt";
+    bool probe = GetFileAttributesW(probePath.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool blockFile = GetFileAttributesW(blockPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+    bool block = BlockHooksWanted(blockFile);
+    if (!block) {
+        Log("soundblock: off (no sound_block.txt, and the mod mutes nothing by default)");
+    }
+    if (!probe && !block) return;
+
+    static const Code* const kEventCodes[] = {&kPostEventIdCode, &kPostEventNameCode,
+                                              &kPostEventNameWCode};
+    static const Code* const kProbeCodes[] = {&kSetRtpcCode, &kSetStateCode, &kSetSwitchCode,
+                                              &kActionCode, &kPushStateCode, &kPopStateCode};
+    if (!CheckAll(kEventCodes, std::size(kEventCodes), block ? "soundblock" : "soundprobe")) {
+        return;
+    }
+    if (probe && !CheckAll(kProbeCodes, std::size(kProbeCodes), "soundprobe")) probe = false;
+    if (!probe && !block) return;
+
+    if (block) {
+        g_blockFile = blockFile;
+        RefreshBlock(GetTickCount64(), true);
+        g_blockHooks = true;
+    }
+    if (probe) {
+        g_probeAll = ReadFileText(probePath).find("all") != std::string::npos;
+        g_probeOn.store(true, std::memory_order_relaxed);
+    }
+    int events = 0;
+    events += HookAt(&g_hookEvent, kPostEventIdCode, &OnPostEvent);
+    events += HookAt(&g_hookEventName, kPostEventNameCode, &OnPostEventName);
+    events += HookAt(&g_hookEventNameW, kPostEventNameWCode, &OnPostEventNameW);
+    if (block) {
+        Log("soundblock: %d of 3 PostEvent hooks installed (by ID, name, wide name): the listed "
+            "events are dropped; sound_block.txt is read again when saved",
+            events);
+    }
+    if (probe) {
+        int ok = events;
+        ok += HookAt(&g_hookRtpc, kSetRtpcCode, &OnSetRtpc);
+        ok += HookAt(&g_hookState, kSetStateCode, &OnSetState);
+        ok += HookAt(&g_hookSwitch, kSetSwitchCode, &OnSetSwitch);
+        ok += HookAt(&g_hookAction, kActionCode, &OnAction);
+        ok += HookAt(&g_hookPush, kPushStateCode, &OnPush);
+        ok += HookAt(&g_hookPop, kPopStateCode, &OnPop);
+        g_probeOn.store(ok > 0, std::memory_order_relaxed);
+        Log("soundprobe: %d of 9 hooks installed (PostEvent by ID, name and wide name, "
+            "SetRTPCValue, SetState, SetSwitch, ExecuteActionOnEvent, the game's state push and "
+            "pop)%s; a report at each drop of the time scale below %.1f; each event logged the "
+            "first time it is posted",
+            ok, g_probeAll ? "; every call logged (all)" : "", kDropBelow);
+    }
 }
 
 }  // namespace
@@ -628,7 +804,7 @@ void Start(const std::wstring& dir) {
         std::lock_guard lock(g_focusMutex);
         RefreshSettings(GetTickCount64(), true);
     }
-    StartProbe();
+    StartHooks();
     g_started.store(true, std::memory_order_relaxed);
 }
 
@@ -636,13 +812,15 @@ void Stop() {
     g_started.store(false, std::memory_order_relaxed);
     g_hookEvent = {};
     g_hookEventName = {};
+    g_hookEventNameW = {};
     g_hookRtpc = {};
     g_hookState = {};
     g_hookSwitch = {};
     g_hookAction = {};
     g_hookPush = {};
     g_hookPop = {};
-    g_probeOn = false;
+    g_probeOn.store(false, std::memory_order_relaxed);
+    g_blockHooks = false;
 }
 
 void Tick() {
@@ -650,6 +828,7 @@ void Tick() {
     const uint64_t now = GetTickCount64();
     TickFocus(now);
     TickProbe(now);
+    TickBlock(now);
 }
 
 void PlayFocusStart() {

@@ -675,6 +675,17 @@ throwing or drinking them: [TORSO-GADGETS.md](TORSO-GADGETS.md).
 - **Telegraph contract**: every reactable attack has ≥ 600 ms windup, a distinct guard
   pose, a blade-line the player can see, and an audio cue. Unblockable attacks are
   marked by a red glint + unique sound, never by an unreadable instant hit.
+- **No glints and no warning sounds in VR, by design (the owner's call, 2026-12-04).**
+  After a fight: "Good instinct on removing the glints ... It's a good move and I want to
+  keep it", and "also remove the sound cues that come with the red hits". In VR the enemy's
+  body and blade are the telegraph (the contract above, minus the game's flat-screen
+  markers). The game's blue glint (an attack to parry) and red glint (unblockable: dodge)
+  are not in the eyes: with the floating UI, the eyes get the game's image from **before
+  its UI pass** in play (docs/FLOATING-UI.md, "The eyes"), and the glints are not in that
+  image. Their sounds go through the block list `sound_block.txt` (docs/GAME-SOUND.md, "The
+  attack warnings"): the red attack's event ID is still to be named by one probe bout, then
+  it goes in the mod's default list. Keep both off; a future option to bring them back would
+  be an accessibility setting, off by default.
 - **Enemy archetypes** (per style counter): swordsman (Stone), shield (Water), spearman
   (Wind), brute (Moon), archer (dodge/cover), assassin (Ghost).
 - **Reactions**: stagger, guard break, disarm (intercept), knockdown (Moon heavy).

@@ -1,11 +1,14 @@
 // Offline checks for the game's own sounds (src/game/GameSoundLogic.h): the settings in
 // mushin_sound.txt, the sound probe's window around the game's slow motion, and the focus's
-// start and end steps. docs/GAME-SOUND.md.
+// start and end steps, and the block list of the events the mod mutes (sound_block.txt).
+// docs/GAME-SOUND.md.
 //
 //   build\bin\game_sound_selftest.exe
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "game/GameSoundLogic.h"
@@ -205,6 +208,83 @@ void TestFocus() {
           quick.Next(10, 15000) == Step::None);
 }
 
+void TestBlockList() {
+    const BlockList none = DefaultBlockList();
+    Check("block: on by default", none.enabled);
+    Check("block: the defaults are what the mod mutes with no file",
+          none.ids.size() == kDefaultBlocked.size());
+    Check("block: nothing muted with no file while the defaults are empty",
+          !kDefaultBlocked.empty() || !Blocked(none, 0x12345678u));
+    Check("block: no hooks without the file while the defaults are empty",
+          BlockHooksWanted(false) == !kDefaultBlocked.empty());
+    Check("block: hooks with the file", BlockHooksWanted(true));
+
+    const BlockList b = ParseBlockList(
+        "# the red attack's warning\r\n"
+        "0x1A2B3C4D\n"
+        "305419896   # decimal\n"
+        "@Play_Unblockable_Warning\n"
+        "0xDEADBEEF 0xCAFEF00D\n"
+        "0x1A2B3C4D\n"
+        "\n");
+    Check("block: hex", Blocked(b, 0x1A2B3C4Du));
+    Check("block: decimal", Blocked(b, 0x12345678u));
+    Check("block: a name is its Wwise ID",
+          Blocked(b, WwiseId("play_unblockable_warning")));
+    Check("block: two on a line", Blocked(b, 0xDEADBEEFu) && Blocked(b, 0xCAFEF00Du));
+    Check("block: a repeat once", b.ids.size() == 5 + kDefaultBlocked.size());
+    Check("block: sorted", std::is_sorted(b.ids.begin(), b.ids.end()));
+    Check("block: no errors", b.errors == 0);
+    Check("block: another event plays", !Blocked(b, 0x1A2B3C4Eu));
+    Check("block: event 0 is never dropped", !Blocked(b, 0));
+
+    const BlockList bad = ParseBlockList("0x\n0\nzz\n0x100000000\n@\n0x11\n");
+    Check("block: bad words are errors", bad.errors == 5);
+    Check("block: the good one stays", Blocked(bad, 0x11u));
+
+    const BlockList off = ParseBlockList("0x11\noff\n");
+    Check("block: off mutes nothing", !Blocked(off, 0x11u) && !off.enabled);
+    const BlockList on = ParseBlockList("off\non 0x11\n");
+    Check("block: on after off", Blocked(on, 0x11u));
+
+    const BlockList own = ParseBlockList("nodefaults 0x11");
+    Check("block: nodefaults keeps only the file's", own.ids.size() == 1 && !own.defaults);
+
+    std::string many;
+    for (uint32_t i = 1; i <= kMaxBlocked + 3; ++i) many += std::to_string(i) + "\n";
+    const BlockList full = ParseBlockList(many);
+    Check("block: at most kMaxBlocked from the file",
+          full.ids.size() >= kMaxBlocked && full.errors == 3);
+
+    Check("block: a wide name hashes as the narrow one",
+          WwiseIdWide(L"Play_Unblockable_Warning") == WwiseId("play_unblockable_warning"));
+    Check("block: the wide None", WwiseIdWide(L"None") == kStateNone);
+}
+
+// A stand-in for safetyhook's x64 context: the registers ReturnAtEntry touches.
+struct FakeContext {
+    uint64_t rax = 0x55, rcx = 0x1A2B3C4D, rsp = 0x7FF000, trampoline_rsp = 0x7FEFF8,
+             rip = 0x1234;
+};
+
+void TestReturnAtEntry() {
+    FakeContext ctx;
+    ReturnAtEntry(ctx, 0);
+    Check("skip: the result is 0 (AK_INVALID_PLAYING_ID)", ctx.rax == 0);
+    Check("skip: the stub's ret pops the caller's return address",
+          ctx.trampoline_rsp == ctx.rsp);
+    Check("skip: the arguments and rsp untouched", ctx.rcx == 0x1A2B3C4D && ctx.rsp == 0x7FF000);
+}
+
+void TestFirstSeen() {
+    FirstSeen seen(3);
+    Check("first: new", seen.Add(7));
+    Check("first: again is not new", !seen.Add(7));
+    Check("first: another", seen.Add(3) && seen.Add(9));
+    Check("first: full: nothing more", !seen.Add(11) && seen.size() == 3);
+    Check("first: old ones still known", !seen.Add(3) && !seen.Add(9));
+}
+
 }  // namespace
 
 int main() {
@@ -213,6 +293,9 @@ int main() {
     TestDrop();
     TestWindow();
     TestFocus();
+    TestBlockList();
+    TestReturnAtEntry();
+    TestFirstSeen();
     std::printf("game_sound_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

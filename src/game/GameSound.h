@@ -14,7 +14,14 @@
 //
 // The probe (sound_probe.txt in the game folder at startup, a dev switch): watches the game's
 // Wwise calls and, at each drop of the game's time scale below 0.5 (a perfect parry or dodge),
-// logs every call within half a second of it and a summary line.
+// logs every call within half a second of it and a summary line; and each event the first time
+// the session posts it.
+//
+// The block list (sound_block.txt in the game folder at startup, read again live; or the mod's
+// own defaults, GameSoundLogic.h kDefaultBlocked): the game's events the mod mutes, dropped at
+// AK::SoundEngine::PostEvent (by ID, name and wide name). The attack warnings (the red glint's
+// sound) are off in VR by design (docs/COMBAT-DESIGN.md). Off when the file is absent and the
+// defaults are empty.
 namespace tsv::gamesound {
 
 // Startup (Probe.cpp): `dir` is the game folder (ends in a backslash).
