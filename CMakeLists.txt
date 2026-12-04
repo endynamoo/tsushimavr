@@ -498,6 +498,18 @@ set_target_properties(standoff_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the tanto: tanto.txt, which blade a grip takes, its draw and put-away,
+# its hits and the assassination's trigger (header only). Run:
+#   build/bin/tanto_selftest.exe
+add_executable(tanto_selftest tests/tanto_selftest.cpp)
+target_include_directories(tanto_selftest PRIVATE src)
+target_compile_options(tanto_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(tanto_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for standoffs in VR, the pure part (header only). Run:
 #   build\bin\standoff_input_selftest.exe
 add_executable(standoff_input_selftest tests/standoff_input_selftest.cpp)

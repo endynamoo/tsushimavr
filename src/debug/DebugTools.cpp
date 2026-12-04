@@ -647,6 +647,19 @@ int NearFoes(NearFoe* out, int most, int* everyone) {
     return n;
 }
 
+bool InFight(uintptr_t who) {
+    static Roster roster;  // large: not on the stack
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    Build(&roster);
+    for (int i = 0; i < roster.count; ++i) {
+        if (roster.people[i].who == who) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void OnMissButton() {
     if (!g_missOn.load(std::memory_order_relaxed)) {
         return;

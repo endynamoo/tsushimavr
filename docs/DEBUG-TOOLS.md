@@ -89,7 +89,8 @@ that `tools/uninstall.ps1` removes it.
 | Enemy AI and directors | `wave_trace.txt` | The enemy directors' waves twice a second: each member's role and order |
 | | `enemy_census.txt` | Every second: the enemies near Jin (below) |
 | | `enemy_scan.txt` | One search of memory for characters near the view (used up; `enemy_scan_<tick>.txt`) |
-| Body, hand-overs and IK | `jin_states.txt` | Jin's states as they change: who has his body (below) |
+| Body, hand-overs and IK | `tanto_probe.txt` | Every 2 s, Jin's carried things: type, joint, place, box, shared joints (TANTO.md) |
+| | `jin_states.txt` | Jin's states as they change: who has his body (below) |
 | | `pose_trace.txt` | 20 s of camera updates and presents to `pose_trace.bin` (used up) |
 | | `rig_scan.txt` | Searches once a second for camera and rig objects near the head |
 | | `bone_parent_probe.txt` | The bone parents of each new pose job |

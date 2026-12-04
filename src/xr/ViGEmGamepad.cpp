@@ -201,6 +201,7 @@ std::atomic<uint64_t> g_holdYUntil{0};
 std::atomic<uint64_t> g_releaseYUntil{0};
 std::atomic<uint64_t> g_pressUpUntil{0};
 std::atomic<uint64_t> g_pressRightUntil{0};
+std::atomic<uint64_t> g_pressRtUntil{0};
 }  // namespace
 
 void PressDpadUp(unsigned ms) {
@@ -209,6 +210,10 @@ void PressDpadUp(unsigned ms) {
 
 void PressDpadRight(unsigned ms) {
     g_pressRightUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void PressRightTrigger(unsigned ms) {
+    g_pressRtUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
 void HoldY(unsigned ms) {
@@ -298,6 +303,9 @@ void Update(const GamepadState& state) {
     }
     if (GetTickCount64() < g_pressRightUntil.load(std::memory_order_relaxed)) {
         effective.dpadRight = true;  // the blade wipe's start (BladeWipe.h)
+    }
+    if (GetTickCount64() < g_pressRtUntil.load(std::memory_order_relaxed)) {
+        effective.rightTrigger = 1.0f;  // the tanto's assassination (Tanto.h)
     }
     const bool modY = GetTickCount64() < g_holdYUntil.load(std::memory_order_relaxed);
     if (GetTickCount64() < g_releaseYUntil.load(std::memory_order_relaxed)) {

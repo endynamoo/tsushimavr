@@ -1,0 +1,434 @@
+#pragma once
+
+// The tanto: Jin's short blade at his waist, taken by hand like the katana, and the start of
+// the game's own assassination with it (tanto.txt, docs/TANTO.md). No game or Windows code
+// here, so it can be tested on its own (tanto_selftest).
+//
+// The owner (2026-12-04): "Get the tanto 100% parity with the katana: grab the smaller white
+// sword like the katana. It should be really hard for it to interfere with the katana: the
+// preference should be the katana, unless you're crouched, then the preference is the
+// tanto." And: "Use the tanto to initiate assassinations: come up to an enemy and put it next
+// to his neck, and play the assassination animation." Later the same day: it does damage in
+// regular combat, less than the katana (`damage`, half by default), and gets NO finishers.
+//
+// What is a GUESS until a headset bout with tanto_probe.txt confirms it (docs/TANTO.md):
+//   - the tanto is the carried thing of type 6 (RE-NOTES.md: "6 is probably the tanto
+//     (amount 20) [live, in one session]"), on joint 594 (RE-NOTES.md: "A second pair on
+//     joint 594 may be the tanto and its sheath");
+//   - like the katana, the blade runs along the thing's +Z, the handle toward -Z, and the
+//     guard near its 0 (its box, read live, gives the ends; kHandleEnd and kTipEnd if not);
+//   - the game's assassination is Y (Triangle on a PlayStation pad) near an unaware enemy;
+//   - an enemy is unaware when no list of the mod has him in a fight with Jin;
+//   - his neck is kNeckAbove over his feet.
+
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+namespace tsv::tanto {
+
+inline constexpr int32_t kType = 6;        // GUESS: the carried thing's type (RE-NOTES.md)
+inline constexpr uint32_t kJoint = 594;    // GUESS: the joint it hangs on, for the probe only
+inline constexpr float kHandleEnd = -10.0f;  // GUESS: cm on its Z, if its box cannot be read
+inline constexpr float kTipEnd = 26.0f;
+inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.h: 148 to 153)
+
+// --- tanto.txt ----------------------------------------------------------------------------
+// On while the file is there (the launcher makes it, on by default). Words, in any order and
+// on any line; an empty file is the default. A number out of its range keeps the default.
+//   reach <cm>    how far from its handle the right hand takes it (4 to 40; 12)
+//   neck <cm>     how near its tip must be to an unaware enemy's neck (5 to 60; 20)
+//   damage <x>    its real hits' damage, of the katana's (0 to 2; 0.5). 0: no hits at all
+//   crouch <cm>   how far the player's head is down for "crouched" (5 to 80; 20)
+//   grip <cm>     moves it along its blade in the hand (-20 to 20; 0), for the headset test
+//   button y|x|rt the game's assassination button (y)
+//   attach <joint> an experiment: hang it on that joint while in the hand, not on its own
+//                 (for when its own joint also carries its sheath); 0 is off (0 to 1023)
+//   noassassinate no assassinations, only the blade
+enum class Button { Y, X, RightTrigger };
+
+inline constexpr float kReachDefault = 12.0f;
+inline constexpr float kNeckDefault = 20.0f;
+inline constexpr float kDamageDefault = 0.5f;
+inline constexpr float kCrouchDefault = 20.0f;
+
+struct Config {
+    bool on = false;
+    float reach = kReachDefault;
+    float neck = kNeckDefault;
+    float damage = kDamageDefault;
+    float crouch = kCrouchDefault;
+    float grip = 0.0f;
+    Button button = Button::Y;
+    uint32_t attach = 0;
+    bool assassinate = true;
+};
+
+inline const char* ButtonName(Button b) {
+    return b == Button::X ? "X" : b == Button::RightTrigger ? "RT" : "Y";
+}
+
+inline Config Parse(bool exists, const std::string& text) {
+    Config c;
+    c.on = exists;
+    std::string words[64];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < 64; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',') {
+            if (!word.empty()) {
+                words[count++] = word;
+                word.clear();
+            }
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+    }
+    const auto number = [&](int at, float low, float high, float* out) {
+        if (at >= count) {
+            return;
+        }
+        char* end = nullptr;
+        const float v = std::strtof(words[at].c_str(), &end);
+        if (end && *end == '\0' && std::isfinite(v) && v >= low && v <= high) {
+            *out = v;
+        }
+    };
+    for (int i = 0; i < count; ++i) {
+        const std::string& w = words[i];
+        if (w == "reach") {
+            number(i + 1, 4.0f, 40.0f, &c.reach);
+        } else if (w == "neck") {
+            number(i + 1, 5.0f, 60.0f, &c.neck);
+        } else if (w == "damage") {
+            number(i + 1, 0.0f, 2.0f, &c.damage);
+        } else if (w == "crouch") {
+            number(i + 1, 5.0f, 80.0f, &c.crouch);
+        } else if (w == "grip") {
+            number(i + 1, -20.0f, 20.0f, &c.grip);
+        } else if (w == "attach") {
+            float joint = 0.0f;
+            number(i + 1, 0.0f, 1023.0f, &joint);
+            c.attach = static_cast<uint32_t>(joint);
+        } else if (w == "button" && i + 1 < count) {
+            const std::string& b = words[i + 1];
+            c.button = b == "x" ? Button::X : b == "rt" ? Button::RightTrigger
+                                            : b == "y" ? Button::Y
+                                                       : c.button;
+        } else if (w == "noassassinate") {
+            c.assassinate = false;
+        }
+    }
+    return c;
+}
+
+// --- Which blade a right grip takes -------------------------------------------------------
+// The owner: the katana first, unless the player is crouched; then the tanto. And "really
+// hard for it to interfere with the katana": standing, the tanto is taken only with the
+// katana out of its reach by kStandMargin more, or not on his body to take.
+inline constexpr float kStandMargin = 10.0f;
+
+enum class Pick { None, Katana, Tanto };
+
+struct Reach {
+    float katana = -1.0f;  // cm from the right hand to where the katana is taken, -1 none
+    float katanaLimit = 0.0f;
+    bool katanaFree = false;  // on his body to take (stored, or shown in the scabbard)
+    float tanto = -1.0f;      // cm from the right hand to the tanto's handle, -1 none
+    float tantoLimit = kReachDefault;
+    bool tantoFree = false;   // in its sheath, the right hand empty
+    bool crouched = false;
+};
+
+inline Pick Choose(const Reach& r) {
+    const bool katanaIn = r.katanaFree && r.katana >= 0.0f && r.katana <= r.katanaLimit;
+    const bool tantoIn = r.tantoFree && r.tanto >= 0.0f && r.tanto <= r.tantoLimit;
+    if (!tantoIn) {
+        return katanaIn ? Pick::Katana : Pick::None;
+    }
+    if (r.crouched) {
+        return Pick::Tanto;
+    }
+    if (katanaIn) {
+        return Pick::Katana;
+    }
+    // Standing: a hand on its way to the katana's hilt passes the tanto. Only clearly away
+    // from the hilt (or with no katana to take) is it the tanto's.
+    const bool katanaNear =
+        r.katanaFree && r.katana >= 0.0f && r.katana <= r.katanaLimit + kStandMargin;
+    return katanaNear ? Pick::None : Pick::Tanto;
+}
+
+// Crouched: the player's head is that much lower than standing (the legs' drop, cm).
+inline bool Crouched(float drop, float limit, bool riding) {
+    return !riding && std::isfinite(drop) && drop >= limit;
+}
+
+// The middle of its handle, on its Z: half way from the guard (0) to the handle's end.
+// `boxLow` is the low Z of its box; NAN (or a box that makes no sense) uses kHandleEnd.
+inline float HandleMiddle(float boxLow) {
+    const float end = std::isfinite(boxLow) && boxLow < -2.0f && boxLow > -40.0f ? boxLow
+                                                                               : kHandleEnd;
+    return 0.5f * end;
+}
+inline float TipOf(float boxHigh) {
+    return std::isfinite(boxHigh) && boxHigh > 8.0f && boxHigh < 60.0f ? boxHigh : kTipEnd;
+}
+
+// --- Drawing it, holding it and putting it back --------------------------------------------
+// As the katana (NativeDraw.h): grip the handle, pull it out along its sheath, free after 60%
+// of its blade, turned into the hand; put it back by bringing the tip to the mouth in line,
+// sliding it in, and letting go with most of it inside. Unlike the katana it is never dropped
+// yet: let go anywhere else, it goes back to its sheath by itself (docs/TANTO.md, left to do).
+enum class State { Stored, Sliding, Held, Inserting, Returning };
+enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame };
+
+inline const char* StateName(State s) {
+    switch (s) {
+        case State::Stored: return "in its sheath";
+        case State::Sliding: return "sliding out";
+        case State::Held: return "IN THE HAND";
+        case State::Inserting: return "going in";
+        case State::Returning: return "going back";
+    }
+    return "?";
+}
+
+inline constexpr float kFree = 0.6f;       // of the blade, pulled out: it comes free
+inline constexpr float kDeep = 0.4f;       // at most this much out, let go: it is put away
+inline constexpr float kMouth = 6.0f;      // cm from the mouth's line for the tip to go in
+inline constexpr float kNearMouth = 14.0f; // cm: the sheath lights up
+inline constexpr float kAlign = 0.82f;     // cos 35 degrees: in line enough to go in
+inline constexpr float kTurnTime = 0.16f;  // s from the sheath's line into the hand
+inline constexpr float kBackSpeed = 120.0f;  // cm/s back into the sheath by itself
+inline constexpr float kOutPast = 4.0f;    // cm past the tip: pulled back out of the mouth
+
+class Draw {
+public:
+    // Places are in the sheath's frame (where the tanto rests, its +Z to the tip).
+    struct Input {
+        float dt = 0.0f;
+        bool known = false;     // the tanto and its sheath can be read
+        bool grip = false;      // the right grip (the tanto's press: see Choose)
+        bool take = false;      // that grip went down with the tanto picked
+        bool handValid = false;
+        float hand[3] = {};     // the player's right wrist
+        bool bladeKnown = false;
+        float tip[3] = {};      // the tanto in the hand: its tip
+        float along[3] = {};    // and its +Z, a unit vector
+        float length = kTipEnd; // cm from the guard to the tip
+        bool gameMove = false;  // the game has Jin's body: it is the game's at once
+        bool away = false;      // dead, riding: back into the sheath
+    };
+    struct Output {
+        State state = State::Stored;
+        Event event = Event::None;
+        float travel = 0.0f;  // cm out of the sheath, along it
+        float turn = 0.0f;    // 0 on the sheath's line, 1 in the hand
+        bool hold = false;    // the right hand closes on it
+        bool nearMouth = false;  // in the hand with its tip near the mouth: light it up
+    };
+
+    Output Update(const Input& in) {
+        Output out;
+        const float dt = in.dt >= 0.0f && in.dt <= 0.5f ? in.dt : 0.0f;
+        const float length = in.length > 1.0f ? in.length : kTipEnd;
+        if (!in.known || in.gameMove) {
+            const bool was = state_ != State::Stored;
+            *this = Draw{};
+            out.event = was ? (in.gameMove ? Event::ByGame : Event::Home) : Event::None;
+            return out;
+        }
+        if (in.away && (state_ == State::Sliding || state_ == State::Held ||
+                        state_ == State::Inserting)) {
+            Back(&out);
+        }
+        switch (state_) {
+            case State::Stored:
+                if (in.take && in.grip && in.handValid) {
+                    state_ = State::Sliding;
+                    start_ = in.hand[2];
+                    travel_ = 0.0f;
+                    out.event = Event::Took;
+                }
+                break;
+            case State::Sliding:
+                if (!in.grip) {
+                    Back(&out);
+                } else if (in.handValid) {
+                    travel_ = std::fmax(0.0f, start_ - in.hand[2]);
+                    if (travel_ >= kFree * length) {
+                        state_ = State::Held;
+                        turn_ = 0.0f;
+                        out.event = Event::Freed;
+                    }
+                }
+                break;
+            case State::Held: {
+                turn_ = std::fmin(1.0f, turn_ + dt / kTurnTime);
+                travel_ = length + kOutPast;
+                const float radial = in.bladeKnown ? std::hypot(in.tip[0], in.tip[1]) : 1.0e9f;
+                const bool lined = in.bladeKnown && in.along[2] >= kAlign;
+                const bool atMouth = radial <= kMouth && in.tip[2] >= -3.0f && in.tip[2] <= 3.0f;
+                out.nearMouth = in.grip && in.bladeKnown && radial <= kNearMouth &&
+                                in.tip[2] >= -kNearMouth && in.tip[2] <= 4.0f;
+                if (!in.grip) {
+                    Back(&out);
+                } else if (atMouth && lined && turn_ >= 1.0f && in.handValid) {
+                    state_ = State::Inserting;
+                    start_ = in.hand[2];
+                    travel_ = length;
+                    out.event = Event::Inserting;
+                }
+                break;
+            }
+            case State::Inserting:
+                out.nearMouth = true;
+                if (in.handValid) {
+                    travel_ = std::fmax(0.0f, length - (in.hand[2] - start_));
+                }
+                if (travel_ > length + kOutPast) {
+                    state_ = State::Held;  // pulled back out
+                    turn_ = 1.0f;
+                } else if (travel_ <= 0.5f) {
+                    *this = Draw{};
+                    out.event = Event::Sheathed;
+                    out.state = State::Stored;
+                    return out;
+                } else if (!in.grip) {
+                    const bool deep = travel_ <= kDeep * length;
+                    state_ = State::Returning;
+                    turn_ = 0.0f;
+                    out.event = deep ? Event::Sheathed : Event::PutBack;
+                }
+                break;
+            case State::Returning:
+                if (turn_ > 0.0f) {
+                    turn_ = std::fmax(0.0f, turn_ - dt / kTurnTime);
+                } else {
+                    travel_ = std::fmax(0.0f, travel_ - kBackSpeed * dt);
+                    if (travel_ <= 0.0f) {
+                        *this = Draw{};
+                        out.event = out.event == Event::None ? Event::Home : out.event;
+                        return out;
+                    }
+                }
+                break;
+        }
+        out.state = state_;
+        out.travel = travel_;
+        out.turn = turn_;
+        out.hold = in.grip && (state_ == State::Sliding || state_ == State::Held ||
+                               state_ == State::Inserting);
+        return out;
+    }
+
+    State state() const { return state_; }
+
+private:
+    void Back(Output* out) {
+        if (state_ == State::Held) {
+            out->event = Event::PutBack;  // turns back out of the hand first
+        } else if (state_ == State::Sliding) {
+            out->event = Event::PutBack;
+            turn_ = 0.0f;
+        }
+        state_ = State::Returning;
+    }
+
+    State state_ = State::Stored;
+    float start_ = 0.0f;
+    float travel_ = 0.0f;
+    float turn_ = 0.0f;
+};
+
+// --- Real hits -----------------------------------------------------------------------------
+// The owner: it does damage, less than the katana, and has no finishers (the game's own
+// moves: finisher, counter, execution). `scale` is tanto.txt's `damage`.
+inline float HitAmount(float amount, float scale) {
+    if (!std::isfinite(amount) || !std::isfinite(scale) || scale <= 0.0f) {
+        return 0.0f;
+    }
+    return amount * std::fmin(scale, 2.0f);
+}
+inline bool AllowsGameMove(bool tantoInHand) { return !tantoInHand; }
+
+// --- The assassination ----------------------------------------------------------------------
+// Crouched, the tanto in the hand, its tip within `neck` cm of an unaware enemy's neck: the
+// game's assassination button, once. Once for each approach: not again until the tip has been
+// away from every neck (by kRearmExtra more) for kRearmMs, and never sooner than kCooldownMs
+// after the last. Never on an enemy who is aware of Jin.
+inline constexpr float kRearmExtra = 15.0f;
+inline constexpr uint64_t kRearmMs = 500;
+inline constexpr uint64_t kCooldownMs = 2500;
+
+struct Foe {
+    uint64_t id = 0;
+    float neck = 1.0e9f;  // cm from the tanto's tip to his neck
+    bool aware = true;    // unknown is aware
+    bool alive = false;
+};
+
+class AssassinGate {
+public:
+    // Returns the enemy to assassinate now, or 0. `armed`: crouched with the tanto in the
+    // hand and assassinations on. `why`, if not null, gets why not (a literal).
+    uint64_t Update(uint64_t now, bool armed, const Foe* foes, int count, float neck,
+                    const char** why = nullptr) {
+        const char* reason = "";
+        float nearest = 1.0e9f;
+        uint64_t best = 0;
+        bool awareNear = false;
+        for (int i = 0; i < count; ++i) {
+            const Foe& f = foes[i];
+            if (!f.alive || !std::isfinite(f.neck)) {
+                continue;
+            }
+            nearest = std::fmin(nearest, f.neck);
+            if (f.neck <= neck && f.aware) {
+                awareNear = true;
+            }
+            if (f.neck <= neck && !f.aware && (best == 0 || f.neck < bestNeck_)) {
+                best = f.id;
+                bestNeck_ = f.neck;
+            }
+        }
+        if (nearest <= neck + kRearmExtra) {
+            near_ = now;
+        } else if (latched_ && (near_ == 0 || now - near_ >= kRearmMs)) {
+            latched_ = false;  // the approach is over
+        }
+        uint64_t fire = 0;
+        if (!armed) {
+            reason = "not armed";
+        } else if (latched_) {
+            reason = "once an approach";
+        } else if (last_ != 0 && now - last_ < kCooldownMs) {
+            reason = "too soon";
+        } else if (best == 0) {
+            reason = awareNear ? "he is aware" : "no neck near";
+        } else {
+            fire = best;
+            latched_ = true;
+            last_ = now;
+            near_ = now;
+        }
+        if (why) {
+            *why = reason;
+        }
+        return fire;
+    }
+
+    bool latched() const { return latched_; }
+
+private:
+    bool latched_ = false;
+    uint64_t near_ = 0;
+    uint64_t last_ = 0;
+    float bestNeck_ = 0.0f;
+};
+
+}  // namespace tsv::tanto
