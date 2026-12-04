@@ -25,6 +25,7 @@
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/Sides.h"
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
 #include "game/Standoff.h"
@@ -279,6 +280,20 @@ bool MayHit(uintptr_t weapon, uintptr_t target, bool* may) {
         return false;
     }
 }
+
+// The game's side of a person (Sides.h), or -1.
+int SideOf(uintptr_t person) {
+    if (!person || !g_ready.load(std::memory_order_relaxed)) {
+        return -1;
+    }
+    __try {
+        return Function<SideFn>(kSideOfTarget)(person);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+std::mutex g_sidesLock;
+sides::Hostile g_hostile;  // under g_sidesLock; reset when Jin changes (a load)
 
 bool ReactingToJin(uintptr_t foe);
 bool SoloReactingNow(uintptr_t foe);
@@ -1840,6 +1855,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (judged == animal::Target::None) {
         return false;
     }
+    // One of Jin's own (Sides.h): the blade passes him by, and the next ray goes on.
+    if (judged == animal::Target::Person && IsAlly(target)) {
+        Why("an ally (his side is Jin's)", target, vtable);
+        return false;
+    }
     if (judged == animal::Target::OwnHorse) {
         Why(seen.target == seen.mount ? "the horse Jin rides" : "Jin's own horse", target, vtable);
         return false;
@@ -2690,6 +2710,23 @@ void SetGuardBreak(bool on) {
 
 bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
 
+void NoteAttackerOfJin(uintptr_t attacker) {
+    const int side = SideOf(attacker);
+    std::lock_guard lock(g_sidesLock);
+    if (g_hostile.NoteAttacker(attacker, side)) {
+        Log("real hit: the enemies are side %d of the game's (%d different attackers of Jin, "
+            "none of side %d): side %d is Jin's, and his blade and guard leave them alone",
+            g_hostile.hostile(), g_hostile.attackers(g_hostile.hostile()),
+            3 - g_hostile.hostile(), 3 - g_hostile.hostile());
+    }
+}
+
+bool IsAlly(uintptr_t person) {
+    const int side = SideOf(person);
+    std::lock_guard lock(g_sidesLock);
+    return g_hostile.Ally(side);
+}
+
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]) {
     std::lock_guard guard(g_lock);
     g_tick = model && world ? GetTickCount64() : 0;
@@ -2715,6 +2752,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (jin && g_jin.exchange(jin, std::memory_order_relaxed) != jin) {
         g_seen.store(0, std::memory_order_relaxed);  // after a load, for example
         g_followed = 0;
+        std::lock_guard sides(g_sidesLock);
+        g_hostile.Reset();
     }
     if (jin) {
         uintptr_t mount = 0;

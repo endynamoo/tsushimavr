@@ -16,6 +16,7 @@
 #include "game/BladeBlock.h"
 #include "game/ContactSparks.h"
 #include "game/NativeDrop.h"
+#include "game/RealHit.h"
 #include "game/Recoil.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -66,8 +67,11 @@ struct Weapon {
     int32_t type = -1;     // the game's type of it, or -1
 };
 
-// Windows that opened or closed, from any thread, for the camera update to pick up.
-constexpr int kPending = 16;
+// Windows that opened or closed, from any thread, for the camera update to pick up. Every
+// fighter's, allies' too, until TakeWindows keeps the enemies near Jin: in a big fight (the
+// intro's beach, bout 133) 16 could be overwritten before a camera update took them, and a
+// block now waits for its window (MayPressBeforeWindow).
+constexpr int kPending = 64;
 std::atomic<uint64_t> g_pending[kPending];  // the weapon, and bit 0 = open
 std::atomic<uint32_t> g_pendingNext{0};
 std::atomic<bool> g_gameParry{false};
@@ -482,6 +486,10 @@ void TakeWindows(uintptr_t jin, double now) {
         if (dx * dx + dy * dy + dz * dz > kNearJin * kNearJin) {
             continue;
         }
+        // An ally's swing at a Mongol beside Jin is no attack on him (Sides.h).
+        if (realhit::IsAlly(owner)) {
+            continue;
+        }
         Weapon* weapon = Follow(address);
         if (open && !weapon->open) {
             weapon->openedAt = now;
@@ -496,6 +504,21 @@ void TakeWindows(uintptr_t jin, double now) {
             weapon->landed = false;
         }
         weapon->open = open;
+    }
+}
+
+// A block that waits for its attack's hit window (BladeBlock.h MayPressBeforeWindow): how
+// many, said at most every 5 s.
+uint32_t g_early = 0;
+double g_earlyLog = 0.0;
+void NoteEarly(uintptr_t owner, double now) {
+    ++g_early;
+    if (now - g_earlyLog >= 5.0) {
+        g_earlyLog = now;
+        Log("parry: %u block(s) waited for the attack's hit window (no LB before it; the last "
+            "by %llX)",
+            g_early, static_cast<unsigned long long>(owner));
+        g_early = 0;
     }
 }
 
@@ -547,6 +570,14 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         guard = blade::Against(guard, mine, at.move);
     }
     if (guard == blade::Guard::None || (weapon->pressed && guard == blade::Guard::Block)) {
+        return;
+    }
+    // Its window as the weapon has it now, too, in case the event was not taken yet.
+    uint8_t windowByte = 0;
+    const bool windowOpen = weapon->open || (ReadValue(weapon->weapon + kWindow, &windowByte) &&
+                                             windowByte == 1);
+    if (!blade::MayPressBeforeWindow(guard, windowOpen, byPoint)) {
+        NoteEarly(owner, now);
         return;
     }
     const float lead = g_lead[guard == blade::Guard::Perfect ? 0
@@ -654,6 +685,9 @@ void Land(Weapon* weapon, uintptr_t owner, double now) {
 void TakeBlocked(double now) {
     for (std::atomic<uintptr_t>& slot : g_blocked) {
         const uintptr_t attacker = slot.exchange(0, std::memory_order_acquire);
+        if (attacker) {
+            realhit::NoteAttackerOfJin(attacker);  // the game blocked his hit on Jin
+        }
         if (!attacker || !HasBlade()) {
             continue;
         }
@@ -695,6 +729,7 @@ bool Meets(uintptr_t request) {
     if (owner == g_jin) {
         return false;
     }
+    realhit::NoteAttackerOfJin(owner);  // his hit is on Jin: an enemy (Sides.h)
     Weapon* weapon = Follow(address);
     const double now = Now();
     if (g_gameParry.load(std::memory_order_relaxed) && weapon->pressed &&
@@ -1081,7 +1116,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
             continue;
         }
         const uintptr_t owner = OwnerOf(weapon.weapon);
-        if (tick - weapon.tick > kFollowMs || !owner || owner == jin) {
+        if (tick - weapon.tick > kFollowMs || !owner || owner == jin || realhit::IsAlly(owner)) {
             weapon = Weapon();
         } else {
             Look(&weapon, now);

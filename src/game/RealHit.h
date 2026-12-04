@@ -104,4 +104,11 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands);
 // Any thread: Jin has no health left. He hits nobody, and lets go of the katana.
 bool JinIsDead();
 
+// Allies (Sides.h). `attacker`'s attack was on Jin (BlockHit: its hit request, or a hit the
+// game blocked), so his side is the enemies'.
+void NoteAttackerOfJin(uintptr_t attacker);
+// Whether this person is on Jin's side, as the attacks on Jin tell so far (false while that
+// is not known). His blade's swings are no attack on Jin, and Jin's blade passes him by.
+bool IsAlly(uintptr_t person);
+
 }  // namespace tsv::realhit
