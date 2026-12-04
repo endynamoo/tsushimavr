@@ -517,9 +517,14 @@ void OnSpecUpdate(uintptr_t holder, uintptr_t spec, uintptr_t extra) {
     if (spec && !PersonOfSpec(spec)) {
         const uint32_t n = g_specSkips.fetch_add(1);
         if (n < 20 || n % 500 == 0) {
-            Log("guard: an enemy's move update skipped: his spec %llX has no person (it would "
-                "crash, +0xB1E620), %u so far",
-                static_cast<unsigned long long>(spec), n + 1);
+            // Whose: in bouts 95 to 108 it was always Jin's own move aimed at nobody (the B
+            // dodge, key 0000000006336454), not an enemy's (docs/JANK-LIST.md, cause 7).
+            uintptr_t owner = 0, vt = 0;
+            const bool jin = ReadValue(holder + 0x28, &owner) && owner >= 0x10000 &&
+                             ReadValue(owner, &vt) && vt == g_base + kHeroVtable;
+            Log("guard: %s move update skipped: his spec %llX has no person (it would crash, "
+                "+0xB1E620), %u so far",
+                jin ? "Jin's" : "an enemy's", static_cast<unsigned long long>(spec), n + 1);
         }
         return;
     }
@@ -2631,8 +2636,14 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     "once (step closer to him and swing again)");
                 return;
             }
+            // Jin's own melee move: its end with nothing landed is the move's miss (GameMove.h
+            // kMoveOverMs), not 1.6 s later.
+            int32_t jinMove = gamemove::kMoveStateUnknown;
+            if (!slotKnown || !ReadValue(slotHolder + gamemove::kMoveStateOffset, &jinMove)) {
+                jinMove = gamemove::kMoveStateUnknown;
+            }
             const gamemove::Event event =
-                g_move.Update(now, MoveValue(g_move.kind(), target), action);
+                g_move.Update(now, MoveValue(g_move.kind(), target), action, jinMove);
             if (g_move.actionAfter() >= 0 || fakeattack::EndSufferingResult() > 0) {
                 g_moveActed.store(true, std::memory_order_relaxed);
             }
@@ -2673,11 +2684,17 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
                 g_missedAt.store(now, std::memory_order_relaxed);
                 // Handed back at once: the pull and the game's hold on his body end here.
-                char why[96];
+                char why[128];
                 if (event == gamemove::Event::NotStarted) {
                     std::snprintf(why, sizeof(why),
                                   "X started nothing in %u ms (Jin's action is still %lld)",
                                   g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
+                } else if (g_move.missedByJinsMove()) {
+                    std::snprintf(why, sizeof(why),
+                                  "it did not land: Jin's own move ended %llu ms after X (his "
+                                  "action changed %lld ms after X)",
+                                  static_cast<unsigned long long>(g_move.jinsMoveEndedAfter()),
+                                  static_cast<long long>(g_move.actionAfter()));
                 } else {
                     std::snprintf(why, sizeof(why),
                                   "it did not land (Jin's action changed %lld ms after X)",

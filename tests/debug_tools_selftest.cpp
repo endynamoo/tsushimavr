@@ -87,6 +87,16 @@ void TestVerdicts() {
     m = Summarize(fast.data(), static_cast<int>(fast.size()));
     Check("summary: the nearest", m.nearestCm == 300.0f && m.nearest == 0xABC);
     Check("verdict: never near", Has(Verdict(m, 4300), "never came near an enemy"));
+    // Bouts 95 and 108: the nearest image came 50 ms after L3 (the window runs past it).
+    {
+        MissSummary after = m;
+        after.nearestMs = 4350;
+        const std::string v = Verdict(after, 4300);
+        Check("verdict: an image after L3 is -0.05 s, not 18446744073709552",
+              Has(v, "-0.05 s before L3") && !Has(v, "18446"));
+        Check("verdict: seconds before, signed",
+              SecondsBefore(4300, 3300) == 1.0 && SecondsBefore(4300, 4350) == -0.05);
+    }
 
     // Near, fast, and the rays met nothing.
     fast[10].nearestCm = 40.0f;
