@@ -1219,6 +1219,25 @@ void TestMiss() {
     Check("miss: none when it goes in", p.out.state == State::Sliding && p.out.miss == 0);
 }
 
+// Bout 108: in the game's dash strike its animation swept the blade past the mouth with the
+// grip held, and the katana was sheathed. While the game has his body, nothing goes in.
+void TestGameMove() {
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(50);
+    p.in.gameMove = true;
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(300);
+    Check("game move: the blade at the mouth does not go in", p.out.state == State::Held);
+    p.in.gameMove = false;
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(50);
+    Blade(&p, 70.0f, 0.0f, 0.0f);
+    p.Run(50);
+    Check("game move: once it is over, it goes in", p.out.state == State::Sliding);
+}
+
 // Nothing but the player's own draw puts it in his hand, or takes it out of it.
 void TestGate() {
     {
@@ -2895,6 +2914,7 @@ int main() {
     TestScabbard();
     TestShowTarget();
     TestMiss();
+    TestGameMove();
     TestGate();
     TestHolster();
     TestSideways();

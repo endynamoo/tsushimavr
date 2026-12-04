@@ -407,6 +407,10 @@ public:
         bool canPickScabbard = false;  // the left hand can take the dropped scabbard
         bool giveBack = false;   // fast travel
         bool busy = false;       // the bow is being used: do not ask for the sword
+        // The game has Jin's body (a finisher, a counter's dash strike, a pair): its animation
+        // swings the blade, and that is never the player putting it away (bout 108: the dash
+        // strike swept the blade past the mouth with the grip held, and it was sheathed).
+        bool gameMove = false;
         float curve = kCurve;    // the blade's radius, see ValidCurve
         float level = kLevel;    // where that is level
         bool turned = false;     // the scabbard joint is turned half way (TurnHalf)
@@ -1111,7 +1115,7 @@ private:
     bool Enters(const Input& in) {
         nearMouth_ = false;
         miss_ = 0;
-        if (scabDropped_ || !in.bladeValid || !known_[1] ||
+        if (scabDropped_ || in.gameMove || !in.bladeValid || !known_[1] ||
             !nativesword::Carry(in.blade, base_, kIdentity, blade_)) {
             return false;
         }

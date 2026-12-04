@@ -1791,6 +1791,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.valid[0] && nativesword::Carry(leftHand, scabbard, kIdentity, in.leftHand);
     in.thumb = xr::LeftStickHeld();
     in.asked = xr::StowAsked();
+    in.gameMove = HeroInFinisher();  // the game's animation has the blade: no sheathing
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
     in.aim = g_anchors.load(std::memory_order_relaxed);
     in.anchors = g_anchors.load(std::memory_order_relaxed);
