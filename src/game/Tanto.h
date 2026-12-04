@@ -43,6 +43,9 @@ inline constexpr uint32_t kNoJoint = 0xFFFFFFFFu;  // a carried thing on no join
 // While out, on the katana's drawn joint (nativesword::kProps[0]). It is free then: the right
 // hand that would hold the katana holds the tanto.
 inline constexpr uint32_t kAttachDefault = 637;
+// While the katana is on 637 (drawn, or dropped where it fell: NativeDraw.h's Dropped), the
+// tanto out of its sheath, or lying where it fell, hangs on this one instead (tanto.txt `spare`).
+inline constexpr uint32_t kSpareDefault = 639;
 inline constexpr float kHandleEnd = -10.0f;  // GUESS: cm on its Z, if its box cannot be read
 inline constexpr float kTipEnd = 26.0f;
 inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.h: 148 to 153)
@@ -62,6 +65,9 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   button y|x|rt the game's assassination button (y)
 //   attach <joint> the joint it hangs on while out of its sheath (0 to 1023; 637, the
 //                 katana's drawn one). 0: its own joint is moved, only if nothing else is on it
+//   spare <joint> the joint it hangs on instead while the katana is out of its scabbard (drawn,
+//                 or dropped: the katana is on 637 then); 1 to 1023, 639 (the left hand's: the
+//                 bow's when it is out; a GUESS that nothing else is on it otherwise)
 //   noassassinate no assassinations, only the blade
 enum class Button { Y, X, RightTrigger };
 
@@ -83,6 +89,7 @@ struct Config {
     bool drop = true;
     Button button = Button::Y;
     uint32_t attach = kAttachDefault;
+    uint32_t spare = kSpareDefault;
     bool assassinate = true;
 };
 
@@ -137,6 +144,10 @@ inline Config Parse(bool exists, const std::string& text) {
             float joint = static_cast<float>(c.attach);
             number(i + 1, 0.0f, 1023.0f, &joint);
             c.attach = static_cast<uint32_t>(joint);
+        } else if (w == "spare") {
+            float joint = static_cast<float>(c.spare);
+            number(i + 1, 1.0f, 1023.0f, &joint);
+            c.spare = static_cast<uint32_t>(joint);
         } else if (w == "button" && i + 1 < count) {
             const std::string& b = words[i + 1];
             c.button = b == "x" ? Button::X : b == "rt" ? Button::RightTrigger
@@ -147,6 +158,12 @@ inline Config Parse(bool exists, const std::string& text) {
         }
     }
     return c;
+}
+
+// The joint it hangs on while out of its sheath: `attach`, or `spare` while the katana is on
+// 637 too (out of its scabbard: drawn, or dropped where it fell). 0: its own joint.
+inline uint32_t AttachJoint(const Config& c, bool katanaOut) {
+    return c.attach && katanaOut ? c.spare : c.attach;
 }
 
 // --- Which blade a right grip takes -------------------------------------------------------
@@ -307,10 +324,12 @@ inline float TipOf(float boxHigh) {
 // --- Drawing it, holding it and putting it back --------------------------------------------
 // As the katana (NativeDraw.h): grip the handle, pull it out along its sheath, free after 60%
 // of its blade, turned into the hand; put it back by bringing the tip to the mouth in line,
-// sliding it in, and letting go with most of it inside. Unlike the katana it is never dropped
-// yet: let go anywhere else, it goes back to its sheath by itself (docs/TANTO.md, left to do).
-enum class State { Stored, Sliding, Held, Inserting, Returning };
-enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame };
+// sliding it in, and letting go with most of it inside. Let go anywhere else, it falls where it
+// is, as the katana does (NativeDrop.h; the owner after bout 156: "the drop/stick-in-ground
+// behaviour if it's lost"), and a right grip near its handle takes it again; with `nodrop` it
+// goes back to its sheath by itself instead. Riding, it goes back; on Jin's death it falls.
+enum class State { Stored, Sliding, Held, Inserting, Returning, Dropped };
+enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp };
 
 inline const char* StateName(State s) {
     switch (s) {
@@ -319,6 +338,7 @@ inline const char* StateName(State s) {
         case State::Held: return "IN THE HAND";
         case State::Inserting: return "going in";
         case State::Returning: return "going back";
+        case State::Dropped: return "DROPPED";
     }
     return "?";
 }
@@ -347,7 +367,12 @@ public:
         float along[3] = {};    // and its +Z, a unit vector
         float length = kTipEnd; // cm from the guard to the tip
         bool gameMove = false;  // the game has Jin's body: it is the game's at once
-        bool away = false;      // dead, riding: back into the sheath
+        bool away = false;      // riding: back into the sheath
+        bool dead = false;      // Jin died: it falls (or with `nodrop` goes back)
+        bool drop = true;       // tanto.txt: let go away from the sheath, it falls
+        bool pickUp = false;    // dropped: a right grip went down near its handle
+        float pickTime = 0.0f;  // s for it to come from the ground to the hand
+        bool giveBack = false;  // dropped: back in its sheath (a death, a load, fast travel)
     };
     struct Output {
         State state = State::Stored;
@@ -356,20 +381,24 @@ public:
         float turn = 0.0f;    // 0 on the sheath's line, 1 in the hand
         bool hold = false;    // the right hand closes on it
         bool nearMouth = false;  // in the hand with its tip near the mouth: light it up
+        bool fromGround = false;  // turning into the hand from where it fell, not its sheath
     };
 
     Output Update(const Input& in) {
         Output out;
         const float dt = in.dt >= 0.0f && in.dt <= 0.5f ? in.dt : 0.0f;
         const float length = in.length > 1.0f ? in.length : kTipEnd;
-        if (!in.known || in.gameMove) {
+        // A game move leaves a dropped one where it lies.
+        if (!in.known || (in.gameMove && state_ != State::Dropped)) {
             const bool was = state_ != State::Stored;
             *this = Draw{};
             out.event = was ? (in.gameMove ? Event::ByGame : Event::Home) : Event::None;
             return out;
         }
-        if (in.away && (state_ == State::Sliding || state_ == State::Held ||
-                        state_ == State::Inserting)) {
+        if (in.dead && in.drop && state_ == State::Held) {
+            Drop(&out);  // as the katana: it leaves his hand where he falls
+        } else if ((in.away || in.dead) && (state_ == State::Sliding || state_ == State::Held ||
+                                            state_ == State::Inserting)) {
             Back(&out);
         }
         switch (state_) {
@@ -394,14 +423,17 @@ public:
                 }
                 break;
             case State::Held: {
-                turn_ = std::fmin(1.0f, turn_ + dt / kTurnTime);
+                turn_ = std::fmin(1.0f, turn_ + dt / turnTime_);
+                fromGround_ = fromGround_ && turn_ < 1.0f;
                 travel_ = length + kOutPast;
                 const float radial = in.bladeKnown ? std::hypot(in.tip[0], in.tip[1]) : 1.0e9f;
                 const bool lined = in.bladeKnown && in.along[2] >= kAlign;
                 const bool atMouth = radial <= kMouth && in.tip[2] >= -3.0f && in.tip[2] <= 3.0f;
                 out.nearMouth = in.grip && in.bladeKnown && radial <= kNearMouth &&
                                 in.tip[2] >= -kNearMouth && in.tip[2] <= 4.0f;
-                if (!in.grip) {
+                if (!in.grip && in.drop && turn_ >= 1.0f) {
+                    Drop(&out);  // let go away from its sheath: it falls where it is
+                } else if (!in.grip) {
                     Back(&out);
                 } else if (atMouth && lined && turn_ >= 1.0f && in.handValid) {
                     state_ = State::Inserting;
@@ -431,6 +463,20 @@ public:
                     out.event = deep ? Event::Sheathed : Event::PutBack;
                 }
                 break;
+            case State::Dropped:
+                if (in.giveBack || in.away) {
+                    *this = Draw{};
+                    out.event = Event::Home;
+                    return out;
+                }
+                if (in.pickUp && in.grip) {
+                    state_ = State::Held;
+                    turn_ = 0.0f;
+                    turnTime_ = std::fmax(kTurnTime, std::fmin(2.0f, in.pickTime));
+                    fromGround_ = true;
+                    out.event = Event::PickedUp;
+                }
+                break;
             case State::Returning:
                 if (turn_ > 0.0f) {
                     turn_ = std::fmax(0.0f, turn_ - dt / kTurnTime);
@@ -447,6 +493,7 @@ public:
         out.state = state_;
         out.travel = travel_;
         out.turn = turn_;
+        out.fromGround = fromGround_;
         out.hold = in.grip && (state_ == State::Sliding || state_ == State::Held ||
                                state_ == State::Inserting);
         return out;
@@ -455,6 +502,14 @@ public:
     State state() const { return state_; }
 
 private:
+    void Drop(Output* out) {
+        state_ = State::Dropped;
+        turn_ = 0.0f;
+        turnTime_ = kTurnTime;
+        fromGround_ = false;
+        out->event = Event::Dropped;
+    }
+
     void Back(Output* out) {
         if (state_ == State::Held) {
             out->event = Event::PutBack;  // turns back out of the hand first
@@ -469,6 +524,8 @@ private:
     float start_ = 0.0f;
     float travel_ = 0.0f;
     float turn_ = 0.0f;
+    float turnTime_ = kTurnTime;  // s into the hand: longer from the ground (its pull)
+    bool fromGround_ = false;
 };
 
 // How much the drawn right hand is kept on its handle (0 to 1): from the take until it is
@@ -482,6 +539,7 @@ inline float AnchorWeight(State state, float turn, float was, float dt) {
         case State::Inserting: return std::fmin(1.0f, was + step);
         case State::Held: return std::fmin(was, std::fmax(0.0f, 1.0f - turn));
         case State::Returning:
+        case State::Dropped:
         case State::Stored: return std::fmax(0.0f, was - step);
     }
     return 0.0f;
