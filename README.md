@@ -251,7 +251,7 @@ is better for every report.
 | Tester | Roles |
 |---|---|
 | notagameaddict | Tester, QA, Designer |
-| phoenx | Tester, QA, Designer |
+| phoenx | Tester, QA, Designer, Software Engineer |
 
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->
