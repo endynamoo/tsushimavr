@@ -7,7 +7,10 @@ seconds, and you see a little circle that fills in and says 'Skipping cutscene'.
 
 **Status: built and tested offline only (`cutscene_skip_selftest`, 95 checks). Not seen in
 the game or the headset yet.** The skip is the game's own fast-forward, not the game's own
-skip: see [What the game has](#what-the-game-has) for why.
+skip: see [What the game has](#what-the-game-has) for why. The true skip (a jump to the scene's
+end) waits for one live capture of the game's own skip:
+[the skip probe](#the-skip-probe-skip_probetxt-2026-12-04) and its
+[headset test](#headset-test-the-games-own-skip-caught-skip_probetxt).
 
 Code: the logic in [`src/game/CutsceneSkip.h`](../src/game/CutsceneSkip.h) (header only,
 tested), the game side in [`src/game/CutsceneSkipGame.cpp`](../src/game/CutsceneSkipGame.cpp),
@@ -171,6 +174,113 @@ START once (`input::PressStart`, 120 ms) instead of the fast-forward, so the pla
 the game's own skip in the pause menu if the scene registered one. Not again within 3 s;
 without the file nothing changes.
 
+### The skip probe (skip_probe.txt, 2026-12-04)
+
+The owner: "Right now we're fast-forwarding and we need to skip. Don't try to wire it around
+fast-forwarding. Just figure out the wire to skip it." Static reading did not find the wire
+(below), so the probe catches the game's own skip **live, in one bout**: the player skips a
+scene the game's way once, and the log names what the scripts did. Code:
+[`SkipProbe.h`](../src/game/SkipProbe.h) (pure, `skip_probe_selftest`, 180 checks) and
+[`SkipProbeGame.cpp`](../src/game/SkipProbeGame.cpp). Logging only; nothing is written to the
+game. **No TrueSkip yet**: it waits for this capture.
+
+**What it hooks** [static, build v1053.9.1110.1020; each hook byte-checked, its reads under
+SEH; none seen in the game yet]:
+
+- **(d) every native a script calls**, by name. The VM's interpreter (`+0x712981`) calls natives
+  through two functions, and the compiled script carries the native's function pointer inline:
+  `+0x7120E0(vm, op, obj)` reads a dword (the argument count) at `Align8(ip)`, then the function
+  at `Align8(that + 4)`; `+0x711EB0(vm, op, obj)` reads a signature pointer at `Align8(ip)`, then
+  the function 8 after it (`ip` = `[vm + 0x10]`). A method gets `(obj, args, n)`, a static
+  one `([vm + 0x88], args, n)`; the result is written to `args[0]`. Both are mid-hooked at
+  their first instruction. **High confidence**: these are the only two `call [r9]` of the VM.
+  - Names come from the natives' descriptors in .data, written by the registrar
+    `+0xE7070..+0x32ADF1`: `+0` name, `+8` signature (`+0x11A6DB0` + 16 x n), `+0x10` id, `+0x18`
+    -1, `+0x20` type, **`+0x28` the function** (0 for a property: `+0x38` is then its offset).
+    Checked: `U_RAND` takes two floats and returns one; `TRY_FAST_TRAVEL` is `+0xCEAC60` as
+    RE-NOTES.md has it; `FIRE_AMMO` is a property (offset 0x788, no function), so the
+    function next to `AIM_AT_TARGET` (it calls the bow's launch `+0x8734E0`) is its own: no
+    "shift by one" here. 1805 descriptors with a function were parsed offline; the mod scans
+    `+0x1800000..+0x1900000` at runtime for all of them.
+  - The ids are not hashes of the names (`CONVERSATION_BLACKBOARD` and `STEP_BLACKBOARD` share
+    `0x2C304B5EE3AA21`; `SKIP_TIME` is `0x2CF6F6D27`), so a name cannot be worked out from an id.
+  - Natives with SKIP in the name: `SKIP_TIME` (`+0xCE5F40` -> `+0x9ED910`, one float),
+    `IS_ABILITY_LISTED_SKIP_UNKNOWN`; and the talk's property accessors
+    `DISABLE_CAN_SKIP_CUTSCENE` (`+0xCF1C30`, `+0xCFB170`, -> `+0x8C1990`). No
+    `SKIP_CUTSCENE`-like verb exists: the skip is script work, as the probe will show.
+- **(a) every message a script sends by name, and every event the game posts to a script**:
+  `+0x8441B0(context, id, kind)` finds a member (kind `0x17`) by id along the context's class
+  chain (`[ctx + 0x20]` the class, `[ctx + 0x18]` the parent, `+0x843B40` the search) and
+  returns `[ctx + 0x78]` + its place, or 0. Inline-hooked (the result and the return address
+  are logged). Its callers name the door: `+0x71370A` a script reads a member by name (the
+  VM's dynamic send), `+0x7E0858` / `+0x7E0971` / `+0x7E0AB1` the game posts an event
+  (`+0x7E0810(component, event, ...)`: the event's id from the rows at `+0x1802B60`, 198 rows
+  of `{id, 0, signature}`, row 0x13 = `0xAEC0D3FA174063B5`), `+0x7E06D7` the game asks whether
+  a script handles one. **High confidence** it is the only lookup by id; **medium** that the
+  candidate's messages go through it (they could be calls linked at load).
+- **(b) the UI screens and (c) the input layers: not hooked**, only seen through (a) and (d)
+  (natives with MENU, PAUSE, INPUT or SCREEN in the name are logged) and through the main
+  view's camera (the menu camera, a scripted camera, the gameplay camera, logged at each
+  change). [static] The screen names start at `+0x17BB800` (`OverlayTitleE3` 0): `PauseMenu`
+  57, `SimplePauseMenu` 58, `PlaceholderCutscene` 78, `PhotoMode` 79, `MovieText` 80,
+  **`SkipCutscene` 81**, `ConfirmationPopup` 82, `BlackScreen` 84 (low confidence that the
+  place is the id: no code reads these names, nor the input layers' at `+0x17CA4C0`). The
+  whole table at `+0x17BA778` (953 names: screens, messages, ...) is reached by no code. Also
+  found: the **cinematic flags** (`+0x82C240` names them): 0x1 HandsOff, **0x2 NoPause**, 0x4
+  Letterbox, 0x8 TakeFive, 0x10 HideHud, 0x20 DisableGlints, 0x40 DisableRumble, **0x80
+  SimplePauseMenu**: a scene can turn the pause off or ask for the simple pause menu. Where
+  they are kept was not found.
+
+**Windows.** The probe opens one window at a time:
+- **the pause menu**: from the menu camera until 10 s (`after`) after it is gone: the menu's
+  own skip (pick it, a fade, a warp, play) falls in it;
+- **a cutscene**: from a scripted camera until 3 s (`tail`) after the gameplay camera is back
+  (a skip prompt outside the menu falls in it); its report lists only the NEW ones and those
+  first called in its last 8 s (`recent`);
+- **the held A** (the mod's fast-forward), when none is open.
+
+In a window every distinct native and lookup is noted once, with its first call and its number
+of calls; at the window's end they are logged in the order of their first call. **NEW** marks
+one never called before in this start of the game: the skip's own are the NEW ones of the window
+where the player picked the game's skip. Outside the windows, natives with SKIP, END, STOP,
+FADE, CUTSCENE, CINEMA, MOVIE, WARP, TANDEM, CONVERS, TALK, LETTERBOX, BLACK, SEQUENCE, PAUSE,
+MENU, INPUT, SCREEN, CHECKPOINT, RESTART or TELEPORT in the name are logged at their first call.
+
+`skip_probe.txt` (a dev switch in the game folder, off with no file, read twice a second; the
+hooks go in the first time it is there and stay idle without it):
+
+```
+                 # an empty file: the defaults
+words SKIP WARP  # outside a window, log the first call of natives with these words
+all              # outside a window, log the first call of every native
+after 10         # s a pause-menu window stays open after the menu (0 to 120)
+tail 3           # s a cutscene window stays open after the gameplay camera is back (0 to 60)
+recent 8         # s: a cutscene window reports what was first called this long before its end
+lines 600        # the most lines of one window's report (10 to 5000)
+```
+
+Log lines (all `skipprobe:`):
+- `skipprobe: hooks: the VM's native calls +0x7120E0 ready, +0x711EB0 ready; the script's member
+  lookup +0x8441B0 ready; N native descriptors named (M functions); the event rows read (198)`
+  (`NOT (the code differs)` on another build).
+- `skipprobe: the main view now: the menu camera (window 3)`, at each change of camera.
+- `skipprobe: window 4 opened: the pause menu (a cutscene was playing)`.
+- `skipprobe: the held A fired (the mod's fast-forward starts)`.
+- `skipprobe: window 4 (the pause menu) closed after 14.2 s (the menu closed): 85 natives and 213
+  lookups were called, 12 of them NEW ...`, then one line each:
+  - `skipprobe: w4 +3.512 s NEW native WARP_TO_LOBBY +0xCFA340 (count form) x1`
+  - `skipprobe: w4 +3.498 s NEW lookup id 0x... kind 0x17 found, from +0x71370A (a script reads
+    a member by name), event row 0x13, context 0x... x2`
+- `skipprobe: first call (window 0) native TRIGGER_FADE +0xCED1C0 (count form) x1`.
+- `skipprobe: N natives and lookups seen in this start (0 not kept: the table is full)`, every
+  30 s.
+
+**What comes next.** The NEW lines of the skip's window give the message (its id, the door it
+went through and the context it went to) and the natives the scene's script ran (a fade, a warp,
+the conversation's end). TrueSkip then sends that message to the current candidate (the
+context logged), or calls those natives, from the hold of A before the fast-forward, behind
+`skip_true.txt` until it is verified.
+
 ### The game's fast-forward (used)
 
 - **`+0x56F440` is SetTimeScaleSlot(clock, slot, scale)** [static, high confidence: read
@@ -274,11 +384,47 @@ The form: did the ring show and fill (yes or no); was it comfortable where it wa
 skip work, and how long did it take; anything broken after it (what); did the sound come back;
 did any A reach the game when it should not have, or not reach it when it should.
 
+## Headset test: the game's own skip, caught (skip_probe.txt)
+
+One bout, about 10 minutes. The point: skip a scene **the game's way** once, with the probe on.
+
+Before: deploy with an empty `skip_probe.txt` in the game folder, `cutscene_skip.txt` and
+`skip_candidate.txt` absent. Start the recording, then the game from `TsushimaVR.exe`.
+- Expect at once: `skipprobe: ON (skip_probe.txt) ...`, `skipprobe: settings: 21 words ...`
+  and `skipprobe: hooks: ... +0x7120E0 ready, +0x711EB0 ready; ... +0x8441B0 ready; N native
+  descriptors named ...; the event rows read (198)`. If any says NOT, stop and send the log.
+
+1. **A scene the game lets you skip.** The intro's scenes offer no skip (bouts 132 and 134).
+   Load a save past the intro, in a story mission of Act 1 with a scene ahead, or one where
+   "RESTART FROM LAST CHECKPOINT" in the pause menu replays a scene you have seen (a replayed
+   scene is the likeliest to be skippable). Play 20 s first (a quiet start for the log).
+2. **The control (no skip).** In the scene, press START (the pause menu), look at the menu for
+   a skip entry (say aloud what entries it has), and RESUME without skipping. Let the scene go
+   on for 15 s.
+   - Expect: `skipprobe: window N opened: the pause menu (a cutscene was playing)`, then, about
+     10 s after the menu, `skipprobe: window N (the pause menu) closed ...` and its lines.
+3. **The game's skip.** Press START again and pick the skip (for example "SKIP CUTSCENE"),
+   confirm it if asked. Say "now" at the moment you confirm. Then stand still in play for 15 s.
+   - Expect: the scene ends the game's way (a fade, Jin where the scene leaves him); a window
+     that closes about 10 s after the menu, with **NEW** lines: those are the skip.
+   - If no skip entry is in the menu: press each other button once in the scene (B, X, Y, the
+     view button, the touchpad click) and say which one; a skip prompt of the game's own may
+     show. Pick it if it does.
+4. **Optional: the mod's fast-forward, for comparison.** In a later scene hold A for 2 s.
+   - Expect: `skipprobe: the held A fired ...` and a window of its own (if none was open).
+
+Send: `Select-String -Path tsushimavr.log -Pattern 'skipprobe:|skip:|cutscene:'`, the moments
+you said "now", and the menu's entries in step 2.
+
+The form: did the pause menu in the scene have a skip entry (its name); did the skip work (yes
+or no; what came after it: a fade, a load, where Jin stood); any hitch or stutter with the probe
+on (it hooks every native call of the scripts).
+
 ## Not done yet
 
-- **The game's own skip** (the scene's script, its warp target): not reachable from native
-  code (see above). A next step would be the script VM's message send, to send the scene the
-  message the pause menu sends; its name is not known.
+- **The game's own skip** (the scene's script, its warp target): the probe above catches it in
+  one bout; TrueSkip (behind `skip_true.txt`, tried before the fast-forward) is built from
+  what it logs.
 - **Forcing "skippable"**: the scripts read `DISABLE_CAN_SKIP_CUTSCENE` by its name hash.
 - **Movies**: if the movie player does not follow the clock, a movie is not skipped.
 - **Dialogue with choices**: a cutscene's quick A still reaches the game (as a tap); a held A

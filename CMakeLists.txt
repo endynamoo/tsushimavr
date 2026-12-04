@@ -21,6 +21,7 @@ add_library(tsushimavr SHARED
     src/game/CameraProbe.cpp
     src/game/CutsceneSkipGame.cpp
     src/game/SkipSeekProbe.cpp
+    src/game/SkipProbeGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -372,6 +373,19 @@ add_executable(cutscene_skip_selftest tests/cutscene_skip_selftest.cpp)
 target_include_directories(cutscene_skip_selftest PRIVATE src)
 target_compile_options(cutscene_skip_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(cutscene_skip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the skip probe (src/game/SkipProbe.h, header only): skip_probe.txt, where a
+# native's function is in the script's code, the descriptor check, the table of calls and the
+# windows. Run:
+#   build\bin\skip_probe_selftest.exe
+add_executable(skip_probe_selftest tests/skip_probe_selftest.cpp)
+target_include_directories(skip_probe_selftest PRIVATE src)
+target_compile_options(skip_probe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(skip_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
