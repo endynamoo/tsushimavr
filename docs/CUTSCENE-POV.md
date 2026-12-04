@@ -97,6 +97,7 @@ first reason that holds sends it to the screen. The order:
 |---|---|
 | `off (no_cutscene_pov.txt)` | the switch is off |
 | `cutscene_hold.txt` | the manual hold: always the game's shot |
+| `skipping the cutscene (held A)` | a skip runs ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)): the game's shot, sped up |
 | `no headset view` | no head pose, or the headset is not in use |
 | `the menu camera` | `+0xA38D31`: the title screen and the pause menu |
 | `a camera listed as flat in cutscene_pov.txt` | a `flat <site>` line |

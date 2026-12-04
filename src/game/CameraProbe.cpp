@@ -49,6 +49,7 @@
 #include "game/AutoCalibration.h"
 #include "game/ArrowNock.h"
 #include "game/CutscenePov.h"
+#include "game/CutsceneSkipGame.h"
 #include "game/FingerPose.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
@@ -9878,6 +9879,7 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
     sample.site = site;
     sample.enabled = g_cutscenePov.load(std::memory_order_relaxed);
     sample.hold = g_cutsceneHold.load(std::memory_order_relaxed);
+    sample.skipping = cutsceneskip::Skipping();  // held A: the game's shot, sped up
     sample.immersive = immersive;
     // The game's cutscene FOV code ran since this cutscene began (it runs right after the
     // pose, so a cutscene's first image only has it from the list of known cameras).
@@ -10029,6 +10031,11 @@ void OnSetPose(SafetyHookContext& ctx) {
     if (kind == CameraKind::Other) {
         return;  // shadow, reflection and tool views stay untouched
     }
+    // The cutscene skip (held A, docs/CUTSCENE-SKIP.md): what the main view shows, and the
+    // game's clock slot set here, on the game's thread.
+    cutsceneskip::NoteImage(kind == CameraKind::Scripted && site != kMenuReturn,
+                            kind == CameraKind::Player,
+                            kind == CameraKind::Scripted && site == kMenuReturn);
     g_lastView.store(view, std::memory_order_relaxed);
 
     const uint64_t frame = probe::FrameIndex();
@@ -13349,6 +13356,9 @@ void ControlThread() {
                     settings.yawRate / cutscenepov::kDegree, settings.leanLimit, pov, flat, bad);
             }
         }
+        // cutscene_skip.txt: the held A that skips a cutscene (docs/CUTSCENE-SKIP.md). No file:
+        // on, with its defaults; "off" turns it off.
+        cutsceneskip::ReadSettings(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {

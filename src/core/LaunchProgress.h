@@ -163,6 +163,8 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     // the calibration prompt's panel (game/CalibrationPrompt.h); without it, only buzzes
     {"calibration_panel", L"no_calibration_panel_pipeline.txt"},
     {"vignette", L"no_vignette_pipeline.txt"},    // the comfort vignette (comfort_vignette.txt)
+    // the cutscene skip's ring (game/CutsceneSkip.h); without it, holding A still skips
+    {"skip_ring", L"no_skip_ring_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

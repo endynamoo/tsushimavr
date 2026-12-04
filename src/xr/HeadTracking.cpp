@@ -42,6 +42,8 @@
 #include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
 #include "game/CutscenePov.h"
+#include "game/CutsceneSkip.h"
+#include "game/CutsceneSkipGame.h"
 #include "game/MeleePhysics.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
@@ -53,6 +55,7 @@
 #include "game/StandoffProbe.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
+#include "render/SkipRing.h"
 #include "render/Highlight.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
@@ -2034,6 +2037,17 @@ void PollActions(XrTime time) {
 
     input::GamepadState pad{};
     pad.a = BoolState(g_aAction, g_handPaths[1]);
+    {
+        // A held for 2 s in a cutscene skips it (docs/CUTSCENE-SKIP.md): while it is held there,
+        // the game does not get it; a quick press still reaches the game, as a tap.
+        bool tapA = false;
+        if (cutsceneskip::OnInput(pad.a, &tapA)) {
+            pad.a = false;
+        }
+        if (tapA) {
+            input::PressA();
+        }
+    }
     pad.b = BoolState(g_bAction, g_handPaths[1]);
     // X and Y are on the left controller. Reading them with the right-hand path
     // always returned false.
@@ -2824,6 +2838,17 @@ bool MakeGadgetMeshes() {
 
 bool CreateHudLayer();  // the HUD in VR, below
 
+bool MakeSkipRing() {
+    skipring::Error error;  // the cutscene skip's ring (game/CutsceneSkip.h)
+    if (skipring::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("skip: the ring is ready");
+        return true;
+    }
+    Log("skip: the ring is NOT available, %s failed (0x%08X); holding A still skips",
+        error.step, static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeCalibrationPanel() {
     calpanel::Error error;  // the calibration prompt's panel (game/CalibrationPrompt.h)
     if (calpanel::Initialize(g_device, g_swapchainFormat, &error)) {
@@ -2868,6 +2893,7 @@ constexpr Overlay kOverlays[] = {
     {"sparks", MakeSparks},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
+    {"skip_ring", MakeSkipRing},
 };
 constexpr int kOverlayCount = static_cast<int>(sizeof(kOverlays) / sizeof(kOverlays[0]));
 
@@ -2901,6 +2927,63 @@ void DrawCalibrationPrompt(const XrView& view) {
     float corners[4][4];
     prompt::Corners(panel, eye, corners);
     calpanel::Draw(g_list, corners, shown.alpha, shown.done, shown.progress);
+}
+
+// The cutscene skip's ring in this eye, last over its image (game/CutsceneSkip.h). In the
+// player's eyes (`vr`): head-locked, lower centre, 1.5 m ahead, from the head between the two
+// eyes. On the screen (the game's camera): a fixed place in the image, lower centre, so that
+// it is on the floating screen. While the skip runs, the image is dimmed under it.
+void DrawSkipRing(const XrView* views, uint32_t eye, bool stereo, bool vr) {
+    float fill = 0.0f, alpha = 0.0f;
+    bool skipping = false;
+    if (!skipring::Ready() || !cutsceneskip::Ring(&fill, &alpha, &skipping)) {
+        return;
+    }
+    if (skipping) {
+        skipring::Dim(g_list, alpha);
+    }
+    float corners[4][4];
+    if (vr) {
+        const XrView& view = views[stereo ? eye : 1];
+        const XrPosef& a = views[0].pose;
+        const XrPosef& b = views[1].pose;
+        // In stereo, the head between the eyes; in mono both eyes show the right eye's image.
+        const float head[3] = {stereo ? 0.5f * (a.position.x + b.position.x) : b.position.x,
+                               stereo ? 0.5f * (a.position.y + b.position.y) : b.position.y,
+                               stereo ? 0.5f * (a.position.z + b.position.z) : b.position.z};
+        const float headQ[4] = {b.orientation.x, b.orientation.y, b.orientation.z,
+                                b.orientation.w};
+        const cutsceneskip::Quad quad = cutsceneskip::Place(head, headQ);
+        prompt::Panel panel;
+        for (int i = 0; i < 3; ++i) {
+            panel.centre[i] = quad.centre[i];
+            panel.right[i] = quad.right[i];
+            panel.up[i] = quad.up[i];
+        }
+        prompt::Eye shownEye;
+        shownEye.position[0] = view.pose.position.x;
+        shownEye.position[1] = view.pose.position.y;
+        shownEye.position[2] = view.pose.position.z;
+        shownEye.orientation[0] = view.pose.orientation.x;
+        shownEye.orientation[1] = view.pose.orientation.y;
+        shownEye.orientation[2] = view.pose.orientation.z;
+        shownEye.orientation[3] = view.pose.orientation.w;
+        shownEye.tanLeft = std::tan(view.fov.angleLeft);
+        shownEye.tanRight = std::tan(view.fov.angleRight);
+        shownEye.tanDown = std::tan(view.fov.angleDown);
+        shownEye.tanUp = std::tan(view.fov.angleUp);
+        prompt::Corners(panel, shownEye, corners);
+    } else {
+        const float xs[4] = {-1.0f, 1.0f, -1.0f, 1.0f};
+        const float ys[4] = {1.0f, 1.0f, -1.0f, -1.0f};
+        for (int c = 0; c < 4; ++c) {
+            corners[c][0] = cutsceneskip::kScreenX + xs[c] * cutsceneskip::kScreenHalfW;
+            corners[c][1] = cutsceneskip::kScreenY + ys[c] * cutsceneskip::kScreenHalfH;
+            corners[c][2] = 0.5f;
+            corners[c][3] = 1.0f;
+        }
+    }
+    skipring::Draw(g_list, corners, alpha, fill, skipping);
 }
 
 // Once a frame, on the XR thread, before anything is drawn. Makes one pipeline at most.
@@ -4162,6 +4245,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 }
                 DrawCalibrationPrompt(overlayView);
             }
+            DrawSkipRing(views, eye, stereo, shown.vr);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
             const float right[4] = {0.05f, 0.05f, 0.25f, 1.0f};

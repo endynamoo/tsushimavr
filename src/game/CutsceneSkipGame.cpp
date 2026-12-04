@@ -1,0 +1,418 @@
+#include "game/CutsceneSkipGame.h"
+
+#include <windows.h>
+
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "common/Log.h"
+#include "game/CutsceneSkip.h"
+#include "platform/PatternScan.h"
+
+namespace tsv::cutsceneskip {
+namespace {
+
+// --- The game's clock (docs/CUTSCENE-SKIP.md, "What the game has") ----------------------------
+//
+// +0x149EDF0 is the game's clock object (+0x149EDF4, the 1440-a-second clock of RE-NOTES.md,
+// is its field +4). +0x56F440 is SetTimeScaleSlot(clock, slot, scale): it stores the scale
+// in the slot (+0x84 + 4 * slot, 28 slots), then makes each of the clock's five time scales
+// (+0x30, +0x20, +0x50, +0x10, +0x40) the product of max(slot, 1) times the least slot under 1,
+// over the slots up to 0, 9, 0x18, 0x1A and 0x1B. +0x10 is the scale the mod reads as the
+// game's (SlowMotion.h: 0.1 after a perfect parry, 0 in a pause). Every slot over 1 multiplies:
+// the engine's own fast-forward. The game itself uses slots 0, 2, 4, 6, 7, 8, 9 (the pause:
+// 0), 0x10, 0x15 (a script's time scale), 0x16, 0x18, 0x19, 0x1A and 0x1B; 1, 3 and 5 are
+// never written, and the slots up to 8 are in every scale but +0x30 (real time).
+constexpr uintptr_t kSetTimeScaleSlot = 0x56F440;
+constexpr uintptr_t kClock = 0x149EDF0;
+constexpr uintptr_t kClockScale = 0x10;   // the game's scale (+0x149EE00)
+constexpr uintptr_t kSlotScales = 0x84;   // float[28]
+constexpr uintptr_t kSlotCalls = 0xF8;    // a callback per slot (null for an unused slot)
+constexpr int kSlotCount = 28;
+constexpr int kCandidateSlots[] = {5, 3, 1};
+// SetTimeScaleSlot's first instructions on build v1053.9.1110.1020: movsxd r10, edx; mov r8,
+// rcx; movss xmm5, [rcx + r10*4 + 0x84]. Another build that moved it is not called.
+constexpr uint8_t kSetSlotBytes[] = {0x4C, 0x63, 0xD2, 0x4C, 0x8B, 0xC1, 0xF3, 0x42,
+                                     0x0F, 0x10, 0xAC, 0x91, 0x84, 0x00, 0x00, 0x00};
+
+using SetTimeScaleSlotFn = void(__fastcall*)(void* clock, int slot, float scale);
+
+uintptr_t Base() { return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); }
+
+// -1 not checked yet, 0 not this game's code, 1 ready.
+std::atomic<int> g_available{-1};
+
+bool CheckCode() {
+    int state = g_available.load(std::memory_order_relaxed);
+    if (state >= 0) return state == 1;
+    const auto* code = reinterpret_cast<const uint8_t*>(Base() + kSetTimeScaleSlot);
+    const bool same = std::memcmp(code, kSetSlotBytes, sizeof(kSetSlotBytes)) == 0;
+    g_available.store(same ? 1 : 0, std::memory_order_relaxed);
+    if (same) {
+        Log("skip: the game's time-scale slots found (SetTimeScaleSlot +0x%X, clock +0x%X)",
+            static_cast<unsigned>(kSetTimeScaleSlot), static_cast<unsigned>(kClock));
+    } else {
+        Log("skip: NOT available: the code at +0x%X is not SetTimeScaleSlot (another game "
+            "build?); A is left alone in cutscenes",
+            static_cast<unsigned>(kSetTimeScaleSlot));
+    }
+    return same;
+}
+
+float* SlotScales() { return reinterpret_cast<float*>(Base() + kClock + kSlotScales); }
+void* const* SlotCalls() { return reinterpret_cast<void* const*>(Base() + kClock + kSlotCalls); }
+float ClockScale() { return *reinterpret_cast<const float*>(Base() + kClock + kClockScale); }
+
+// --- Shared state -------------------------------------------------------------------------
+
+std::mutex g_settingsMutex;
+Settings g_settings;
+
+std::atomic<uint64_t> g_seenScripted{0};
+std::atomic<uint64_t> g_seenGameplay{0};
+std::atomic<uint64_t> g_seenMenu{0};
+
+std::atomic<float> g_wantScale{1.0f};     // the slot as the XR thread wants it
+std::atomic<bool> g_skipping{false};
+std::atomic<uint64_t> g_lastGameApply{0};  // the game thread's last look at the slot
+
+// The slot in use and what was last put in it (the game thread's, or the fallback's).
+std::mutex g_slotMutex;
+int g_slot = -1;
+float g_applied = 1.0f;
+bool g_slotRefused = false;
+
+std::atomic<float> g_ringFill{0.0f};
+std::atomic<float> g_ringAlpha{0.0f};
+std::atomic<bool> g_ringSkipping{false};
+
+Settings CurrentSettings() {
+    std::lock_guard lock(g_settingsMutex);
+    return g_settings;
+}
+
+// Picks a slot that the game does not use (exactly 1, with no callback). Under g_slotMutex.
+bool PickSlot() {
+    if (g_slot >= 0) return true;
+    if (g_slotRefused) return false;
+    const float* scales = SlotScales();
+    void* const* calls = SlotCalls();
+    for (const int slot : kCandidateSlots) {
+        if (slot < kSlotCount && scales[slot] == 1.0f && calls[slot] == nullptr) {
+            g_slot = slot;
+            Log("skip: using the game's clock slot %d (scale %.2f now)", slot, ClockScale());
+            return true;
+        }
+    }
+    g_slotRefused = true;
+    Log("skip: NOT available: no free clock slot (slots 5, 3, 1 = %.2f, %.2f, %.2f)", scales[5],
+        scales[3], scales[1]);
+    return false;
+}
+
+// Puts `scale` in the slot through the game's own function (it recomputes the clock's
+// scales). Under g_slotMutex. `who` names the thread for the log.
+void PutScale(float scale, const char* who) {
+    if (!CheckCode() || !PickSlot()) return;
+    float* scales = SlotScales();
+    const float before = scales[g_slot];
+    if (before == scale && g_applied == scale) return;
+    const auto set = reinterpret_cast<SetTimeScaleSlotFn>(Base() + kSetTimeScaleSlot);
+    set(reinterpret_cast<void*>(Base() + kClock), g_slot, scale);
+    if (g_applied != scale || before != scale) {
+        Log("skip: the game's clock slot %d %.2f -> %.2f (%s); the game's time scale now %.2f",
+            g_slot, before, scale, who, ClockScale());
+    }
+    g_applied = scale;
+}
+
+// --- The game's sound while skipping (cutscene_skip.txt "mute 0" keeps it) -----------------------
+//
+// Windows keeps an app's mute across its starts, so a mute is marked in the game folder
+// (kMuteMark) until it is undone: a start that finds the mark unmutes the game's sessions.
+
+constexpr const wchar_t* kMuteMark = L"cutscene_skip_muted.txt";
+
+std::wstring g_dir;
+std::atomic<bool> g_wantMute{false};
+std::atomic<bool> g_recoverMute{false};  // the mark was there at this start
+std::mutex g_muteMutex;
+std::vector<ISimpleAudioVolume*> g_muted;  // the sessions this mod muted (to unmute)
+
+// Every audio session of this process on the default output, or none.
+std::vector<ISimpleAudioVolume*> OwnSessions() {
+    std::vector<ISimpleAudioVolume*> out;
+    IMMDeviceEnumerator* devices = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&devices)))) {
+        return out;
+    }
+    IMMDevice* device = nullptr;
+    IAudioSessionManager2* manager = nullptr;
+    IAudioSessionEnumerator* sessions = nullptr;
+    int count = 0;
+    const DWORD self = GetCurrentProcessId();
+    if (SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &device)) &&
+        SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                   reinterpret_cast<void**>(&manager))) &&
+        SUCCEEDED(manager->GetSessionEnumerator(&sessions)) &&
+        SUCCEEDED(sessions->GetCount(&count))) {
+        for (int i = 0; i < count; ++i) {
+            IAudioSessionControl* control = nullptr;
+            IAudioSessionControl2* control2 = nullptr;
+            if (FAILED(sessions->GetSession(i, &control))) continue;
+            DWORD pid = 0;
+            ISimpleAudioVolume* volume = nullptr;
+            if (SUCCEEDED(control->QueryInterface(IID_PPV_ARGS(&control2))) &&
+                SUCCEEDED(control2->GetProcessId(&pid)) && pid == self &&
+                SUCCEEDED(control->QueryInterface(IID_PPV_ARGS(&volume)))) {
+                out.push_back(volume);
+            }
+            if (control2) control2->Release();
+            control->Release();
+        }
+    }
+    if (sessions) sessions->Release();
+    if (manager) manager->Release();
+    if (device) device->Release();
+    devices->Release();
+    return out;
+}
+
+// Makes the sessions what g_wantMute says now (whatever order the threads come in).
+void ApplyMute() {
+    std::lock_guard lock(g_muteMutex);
+    const bool want = g_wantMute.load(std::memory_order_relaxed);
+    if (want && g_muted.empty()) {
+        for (ISimpleAudioVolume* volume : OwnSessions()) {
+            BOOL already = FALSE;
+            if (SUCCEEDED(volume->GetMute(&already)) && !already &&
+                SUCCEEDED(volume->SetMute(TRUE, nullptr))) {
+                g_muted.push_back(volume);
+            } else {
+                volume->Release();
+            }
+        }
+        if (!g_muted.empty()) {
+            std::ofstream(g_dir + kMuteMark) << "The mod muted the game while it skipped a "
+                                                "cutscene; the next start unmutes it.\n";
+        }
+        Log("skip: the game's sound muted (%zu of its sessions)", g_muted.size());
+    } else if (!want && !g_muted.empty()) {
+        for (ISimpleAudioVolume* volume : g_muted) {
+            volume->SetMute(FALSE, nullptr);
+            volume->Release();
+        }
+        Log("skip: the game's sound back (%zu sessions)", g_muted.size());
+        g_muted.clear();
+        DeleteFileW((g_dir + kMuteMark).c_str());
+    }
+}
+
+// After a start that found the mark (the game ended in a skip): unmute every session of the
+// game once, and take the mark away.
+void RecoverMute() {
+    std::lock_guard lock(g_muteMutex);
+    int unmuted = 0;
+    for (ISimpleAudioVolume* volume : OwnSessions()) {
+        BOOL muted = FALSE;
+        if (SUCCEEDED(volume->GetMute(&muted)) && muted &&
+            SUCCEEDED(volume->SetMute(FALSE, nullptr))) {
+            ++unmuted;
+        }
+        volume->Release();
+    }
+    DeleteFileW((g_dir + kMuteMark).c_str());
+    Log("skip: cutscene_skip_muted.txt found: the last start ended while a skip had the sound "
+        "off; %d of the game's sessions unmuted",
+        unmuted);
+}
+
+// On a thread of its own, so that COM is never started on the XR or the game's threads.
+template <typename Work>
+void OnComThread(Work work) {
+    std::thread([work] {
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        work();
+        if (SUCCEEDED(com)) CoUninitialize();
+    }).detach();
+}
+
+void Mute(bool mute) {
+    g_wantMute.store(mute, std::memory_order_relaxed);
+    OnComThread(ApplyMute);
+}
+
+// --- The XR thread's state ----------------------------------------------------------------
+
+Hold g_hold;
+Run g_run;
+LARGE_INTEGER g_lastInput{};
+bool g_mutedBySkip = false;
+uint64_t g_lastSkipLog = 0;
+float g_ringShown = 0.0f;  // the ring's alpha, eased
+
+}  // namespace
+
+void NoteImage(bool scripted, bool gameplay, bool menu) {
+    const uint64_t now = GetTickCount64();
+    if (scripted) g_seenScripted.store(now, std::memory_order_relaxed);
+    if (gameplay) g_seenGameplay.store(now, std::memory_order_relaxed);
+    if (menu) g_seenMenu.store(now, std::memory_order_relaxed);
+    // The slot, on the game's thread. Also put back if the game reset it (an area load).
+    const float want = g_wantScale.load(std::memory_order_relaxed);
+    g_lastGameApply.store(now, std::memory_order_relaxed);
+    std::lock_guard lock(g_slotMutex);
+    if (want != g_applied || (g_slot >= 0 && want != 1.0f && SlotScales()[g_slot] != want)) {
+        PutScale(want, "the game's thread");
+    }
+}
+
+bool OnInput(bool a, bool* tapA) {
+    *tapA = false;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = g_lastInput.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart -
+                                                                  g_lastInput.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    g_lastInput = time;
+    const uint64_t now = GetTickCount64();
+
+    Settings settings = CurrentSettings();
+    if (g_available.load(std::memory_order_relaxed) == 0) settings.on = false;
+
+    Seen seen;
+    seen.scripted = g_seenScripted.load(std::memory_order_relaxed);
+    seen.gameplay = g_seenGameplay.load(std::memory_order_relaxed);
+    seen.menu = g_seenMenu.load(std::memory_order_relaxed);
+    seen.movie = patterns::MovieTick();
+    const bool cutscene = CutsceneNow(seen, now);
+
+    const Phase before = g_hold.phase();
+    const float heldBefore = g_hold.held();
+    const HoldOutput hold = g_hold.Update(a, cutscene, dt, settings);
+    if (before != Phase::Holding && g_hold.phase() == Phase::Holding) {
+        Log("skip: A held in a cutscene (%s): hold %.1f s to skip",
+            seen.movie != 0 && now - seen.movie <= kFreshMs ? "a pre-rendered movie"
+                                                            : "a scripted camera",
+            settings.holdSeconds);
+    }
+    if (hold.tapA) {
+        Log("skip: a quick A (%.2f s) in a cutscene: sent to the game", heldBefore);
+    }
+    if (hold.cancelled) {
+        Log("skip: let go after %.1f s of %.1f: no skip%s", heldBefore, settings.holdSeconds,
+            cutscene ? "" : " (the cutscene ended)");
+    }
+    if (hold.fire) {
+        Log("skip: A held %.1f s: skipping the cutscene (the game's clock x%.1f until the "
+            "gameplay camera is back)",
+            settings.holdSeconds, settings.speed);
+    }
+
+    const RunOutput run = g_run.Update(hold.fire, seen, now, settings);
+    if (run.resumed) {
+        Log("skip: the next scene began within %.1f s: skipping it too", settings.chainSeconds);
+    }
+    if (run.ended != End::None) {
+        Log("skip: ended after %.1f s (%s); skip %d of this start", g_run.lastSeconds(),
+            EndText(run.ended), g_run.skips());
+    }
+    g_wantScale.store(run.scale, std::memory_order_relaxed);
+    g_skipping.store(g_run.active(), std::memory_order_relaxed);
+    if (g_run.active() && now - g_lastSkipLog >= 1000) {
+        g_lastSkipLog = now;
+        std::lock_guard lock(g_slotMutex);
+        Log("skip: %.1f s in, the game's time scale %.2f (slot %d = %.2f)", g_run.seconds(now),
+            CheckCode() ? ClockScale() : -1.0f, g_slot,
+            g_slot >= 0 ? SlotScales()[g_slot] : -1.0f);
+    }
+    // If the game's thread has not looked for a second (a loading screen, a movie without the
+    // camera), the end of a skip is put back from here.
+    if (run.scale == 1.0f && now - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
+        std::lock_guard lock(g_slotMutex);
+        if (g_applied != 1.0f) PutScale(1.0f, "the XR thread, the game's thread was quiet");
+    }
+
+    // The sound.
+    const bool wantMute = g_run.active() && settings.mute;
+    if (wantMute != g_mutedBySkip) {
+        g_mutedBySkip = wantMute;
+        Mute(wantMute);
+    }
+    // A mark from a start that ended in a skip: unmute once the game has its sound up (20 s
+    // after this start's first input frame), unless a skip runs.
+    static uint64_t firstInput = 0;
+    if (!firstInput) firstInput = now;
+    if (!g_run.active() && now - firstInput > 20000 &&
+        g_recoverMute.exchange(false, std::memory_order_relaxed)) {
+        OnComThread(RecoverMute);
+    }
+
+    // The ring: the hold (or its drain), then full while the skip runs; eased in and out.
+    const bool skipping = g_run.active();
+    const float target = skipping || hold.ring > 0.0f ? 1.0f : 0.0f;
+    const float step = dt / 0.15f;
+    g_ringShown = target > g_ringShown ? std::min(target, g_ringShown + step)
+                                       : std::max(target, g_ringShown - step);
+    g_ringFill.store(skipping ? 1.0f : hold.ring, std::memory_order_relaxed);
+    g_ringAlpha.store(g_ringShown, std::memory_order_relaxed);
+    g_ringSkipping.store(skipping, std::memory_order_relaxed);
+    return hold.keepA;
+}
+
+bool Skipping() { return g_skipping.load(std::memory_order_relaxed); }
+
+bool Ring(float* fill, float* alpha, bool* skipping) {
+    *fill = g_ringFill.load(std::memory_order_relaxed);
+    *alpha = g_ringAlpha.load(std::memory_order_relaxed);
+    *skipping = g_ringSkipping.load(std::memory_order_relaxed);
+    return *alpha > 0.0f;
+}
+
+void ReadSettings(const std::wstring& dir) {
+    static std::string lastText = "?";
+    std::ifstream file(dir + L"cutscene_skip.txt");
+    const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
+                                                std::istreambuf_iterator<char>())
+                                  : std::string();
+    static bool first = true;
+    if (first) {
+        first = false;
+        g_dir = dir;
+        if (GetFileAttributesW((dir + kMuteMark).c_str()) != INVALID_FILE_ATTRIBUTES) {
+            g_recoverMute.store(true, std::memory_order_relaxed);
+        }
+    }
+    if (text == lastText) return;
+    lastText = text;
+    int bad = 0;
+    const Settings settings = Parse(text, &bad);
+    {
+        std::lock_guard lock(g_settingsMutex);
+        g_settings = settings;
+    }
+    const bool code = CheckCode();
+    Log("skip: settings%s: %s; hold A %.1f s in a cutscene (a press under %.2f s still reaches "
+        "the game), then the game's clock x%.1f until the gameplay camera is back (at most %.0f "
+        "s; a next scene within %.1f s too), sound %s; %d lines not understood%s",
+        text.empty() ? " (the defaults)" : " (cutscene_skip.txt)",
+        settings.on ? "ON (\"off\" in cutscene_skip.txt turns it off)" : "off",
+        settings.holdSeconds, settings.tapSeconds, settings.speed, settings.maxSeconds,
+        settings.chainSeconds, settings.mute ? "muted" : "kept", bad,
+        code ? "" : "; NOT available on this game build");
+}
+
+}  // namespace tsv::cutsceneskip
