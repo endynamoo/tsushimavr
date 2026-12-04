@@ -107,6 +107,7 @@ struct Config {
     uint64_t kickWindowMs = kKickWindowDefaultMs;
     float slow = kSlowDefault;
     uint64_t cutWaitMs = kCutWaitDefaultMs;
+    bool graded = false;  // "graded": the kick is judged against the attack (StandoffKick.h)
 };
 
 // A number word ("600", "0.2"), or false.
@@ -146,6 +147,8 @@ inline Config ParseConfig(bool exists, const std::string& text) {
             c.firstPerson = false;
         } else if (words[i] == "any") {
             c.anyStart = true;
+        } else if (words[i] == "graded") {
+            c.graded = true;
         } else if (words[i] == "stick") {
             c.stickStart = true;
         } else if (words[i] == "hold") {

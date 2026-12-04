@@ -28,7 +28,7 @@ inline constexpr uint64_t kKickWindowMostMs = 3000;
 inline constexpr float kSlowDefault = 0.2f;
 inline constexpr float kSlowLeast = 0.05f;
 inline constexpr float kSlowMost = 1.0f;
-inline constexpr uint64_t kCutWaitDefaultMs = 3000;
+inline constexpr uint64_t kCutWaitDefaultMs = 6000;  // real s of slow time for the draw-cut
 inline constexpr uint64_t kCutWaitLeastMs = 500;
 inline constexpr uint64_t kCutWaitMostMs = 10000;
 // A firm push up on the left stick is a kick; it must come back under kKickRearm first for the
@@ -89,6 +89,10 @@ struct KickInput {
     uint64_t windowMs = kKickWindowDefaultMs;
     float slow = kSlowDefault;
     uint64_t cutWaitMs = kCutWaitDefaultMs;
+    // `graded` in standoffs.txt: the kick itself is judged against the attack (early, feint,
+    // late let Y go). Off by default (bout 150, the owner: "the blade goes up and time slows
+    // down, but I remain quick"): every kick slows time and the draw-cut is the timing.
+    bool graded = false;
 };
 
 struct KickOutput {
@@ -132,7 +136,8 @@ public:
             out.kicked = true;
             out.byStick = pushed && !clicked;
             out.sinceAttack = attackAt_ ? in.now - attackAt_ : 0;
-            out.grade = attackAt_ == 0                       ? KickGrade::Early
+            out.grade = !in.graded                           ? KickGrade::Perfect
+                        : attackAt_ == 0                     ? KickGrade::Early
                         : in.attackers <= 0                  ? KickGrade::Feint
                         : in.now - attackAt_ <= in.windowMs ? KickGrade::Perfect
                                                              : KickGrade::Late;

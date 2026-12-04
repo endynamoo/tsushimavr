@@ -797,16 +797,16 @@ void TestChain() {
 
 void TestKickConfig() {
     Config c = ParseConfig(true, "");
-    Check("kick config: defaults", c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 3000);
+    Check("kick config: defaults", c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 6000);
     c = ParseConfig(true, "kick window 450\nslow 0.3\ncut wait 2.5\nany");
     Check("kick config: kick window, slow, cut wait",
           c.kickWindowMs == 450 && c.slow == 0.3f && c.cutWaitMs == 2500 && c.anyStart);
     c = ParseConfig(true, "kick window 50 slow 2 cut wait 30");
     Check("kick config: out of range: the defaults",
-          c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 3000);
+          c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 6000);
     c = ParseConfig(true, "slow fast cut wait x kick window");
     Check("kick config: not numbers: the defaults",
-          c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 3000);
+          c.kickWindowMs == 600 && c.slow == 0.2f && c.cutWaitMs == 6000);
     c = ParseConfig(true, "slowonly slow 0.1");
     Check("kick config: slowonly is not slow", c.slowOnly && c.slow == 0.1f);
 }
@@ -823,6 +823,7 @@ struct KickBout {
     KickBout() {
         in.now = 50000;
         in.running = in.waiting = in.scabbard = true;
+        in.graded = true;  // these checks are of the graded kick; ungraded below
     }
     void Once() {
         in.now += 11;
@@ -988,7 +989,7 @@ void TestKickSlow() {
         KickBout b;
         b.Attack();
         b.Click();
-        b.Run(2900);
+        b.Run(5900);
         Check("slow: still slowed before the cut wait", b.out.scale == 0.2f && b.restores == 0);
         b.Run(200);
         Check("slow: no draw-cut in the cut wait: time back, Y not let go by the kick",
@@ -1065,7 +1066,19 @@ void TestHoldFromStart() {
 
 }  // namespace
 
+// Bout 150: by default every kick slows time; the draw-cut is the timing.
+void TestKickUngraded() {
+    KickBout b;
+    b.in.graded = false;
+    b.in.cutWaitMs = kCutWaitDefaultMs;
+    b.Run(300);
+    b.Click();
+    Check("ungraded: a kick before any attack slows time", b.slows == 1 && b.letGo == 0 &&
+                                                              b.lastGrade == KickGrade::Perfect);
+}
+
 int main() {
+    TestKickUngraded();
     TestKickConfig();
     TestKickGrades();
     TestKickSlow();

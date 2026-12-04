@@ -48,6 +48,7 @@ std::atomic<bool> g_slowOnly{false};
 std::atomic<uint64_t> g_kickWindow{kKickWindowDefaultMs};
 std::atomic<float> g_slowScale{kSlowDefault};
 std::atomic<uint64_t> g_cutWait{kCutWaitDefaultMs};
+std::atomic<bool> g_kickGraded{false};
 std::atomic<bool> g_kickPush{false};   // TakeKickPush, for the next image's draw by hand
 std::atomic<bool> g_kickArmed{false};  // KickTakesL3, for the pad's thread
 // The pose job's own (ThumbRest and Drive both run in DriveDraw, under its lock).
@@ -106,6 +107,7 @@ void SetVr(bool exists, const std::string& text) {
     const uint64_t windowWas = g_kickWindow.exchange(c.kickWindowMs, std::memory_order_relaxed);
     const float scaleWas = g_slowScale.exchange(c.slow, std::memory_order_relaxed);
     const uint64_t cutWaitWas = g_cutWait.exchange(c.cutWaitMs, std::memory_order_relaxed);
+    g_kickGraded.store(c.graded, std::memory_order_relaxed);
     if (was != c.on ||
         (c.on && (phasesWas != c.phases || firstWas != c.firstPerson || anyWas != c.anyStart ||
                   stickWas != c.stickStart || tapWas != c.chainTap || mostWas != c.chainMost ||
@@ -395,6 +397,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     ki.windowMs = g_kickWindow.load(std::memory_order_relaxed);
     ki.slow = g_slowScale.load(std::memory_order_relaxed);
     ki.cutWaitMs = g_cutWait.load(std::memory_order_relaxed);
+    ki.graded = g_kickGraded.load(std::memory_order_relaxed);
     g_kickArmed.store(kick.armed(ki), std::memory_order_relaxed);
     const KickOutput ko = kick.Update(ki);
     if (ko.kicked) {
@@ -419,7 +422,7 @@ void Drive(uintptr_t base, const Hands& hands) {
             static_cast<unsigned long long>(heldMs), KickGradeName(ko.grade));
     }
     if (ko.slowOn) {
-        Log("standoff: slow time x%.2f (perfect kick), Y stays held: draw-cut within %.1f s",
+        Log("standoff: slow time x%.2f (the kick), Y stays held: draw-cut within %.1f s",
             ki.slow, ki.cutWaitMs / 1000.0);
     }
     if (ko.cut) {
