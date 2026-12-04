@@ -670,6 +670,48 @@ void TestDiagnostics() {
                                   at(L"system:") < at(L"setting files:") && at(L"setting files:") < at(L"[12:00] hello"));
 }
 
+// The version under the name.
+void TestVersionLine() {
+    const std::string sha = "4f29bcb11edaa0ba4273bb43781b7e4b6a3fba2e";
+    Check("version: a release candidate", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0") == L"Alpha 0.1.0 RC1  ·  build 4f29bcb");
+    Check("version: an alpha", VersionLine("v0.2.0-alpha", sha, "0.1.0") == L"Alpha 0.2.0  ·  build 4f29bcb");
+    Check("version: a beta", VersionLine("v1.0.0-beta.2", sha, "0.1.0") == L"Beta 1.0.0  ·  build 4f29bcb");
+    Check("version: no tag: the build's own", VersionLine("", "8d99c4e", "0.1.0") == L"Alpha 0.1.0  ·  build 8d99c4e");
+    Check("version: nothing known", VersionLine("", "", "0.1.0") == L"Alpha 0.1.0  ·  build dev");
+    Check("version: a tag that is not a version", VersionLine("dev-20261203-faf12e0", "faf12e0", "0.1.0") ==
+                                                      L"Alpha 0.1.0  ·  build faf12e0");
+    Check("version: no parentheses", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0").find(L'(') == std::wstring::npos);
+}
+
+// The Headset list: plain names of the supported runtimes, no paths, no "Windows default".
+void TestHeadsets() {
+    const std::wstring vd = L"C:\\Program Files\\Virtual Desktop Streamer\\OpenXR\\virtualdesktop-openxr.json";
+    const std::wstring steam = L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\SteamVR\\steamxr_win64.json";
+    const std::wstring meta = L"C:\\Program Files\\Oculus\\Support\\oculus-runtime\\oculus_openxr_64.json";
+    const std::wstring pimax = L"C:\\Program Files\\Pimax\\Runtime\\pimax-openxr.json";
+    const auto list = HeadsetList({steam, pimax, vd, meta}, vd);
+    Check("headsets: the supported ones, in order", list.size() == 3 && list[0].name == L"Virtual Desktop" &&
+                                                        list[1].name == L"SteamVR" && list[2].name == L"Meta Quest Link");
+    bool plain = true;
+    for (const HeadsetEntry& e : list) {
+        plain = plain && e.name.find(L'\\') == std::wstring::npos && e.name.find(L"Windows") == std::wstring::npos &&
+                e.name.find(L'(') == std::wstring::npos;
+    }
+    Check("headsets: plain names", plain);
+    Check("headsets: Windows' active is shown first by default", HeadsetPick(list, L"", vd) == 0);
+    Check("headsets: the player's choice", HeadsetPick(list, steam, vd) == 1);
+    Check("headsets: a choice that is gone falls back to Windows'", HeadsetPick(list, L"C:\\gone.json", vd) == 0);
+    Check("headsets: Windows' own needs no file", HeadsetRuntime(list, 0, vd).empty());
+    Check("headsets: another is written", HeadsetRuntime(list, 1, vd) == steam && HeadsetRuntime(list, 2, vd) == meta);
+    Check("headsets: out of range", HeadsetRuntime(list, -1, vd).empty() && HeadsetRuntime(list, 9, vd).empty());
+    const auto other = HeadsetList({steam, pimax}, pimax);
+    Check("headsets: an unsupported active one is still named", other.size() == 2 && other[1].name == L"Pimax" &&
+                                                                    HeadsetPick(other, L"", pimax) == 1);
+    Check("headsets: none", HeadsetList({}, L"").empty() && HeadsetPick({}, L"", L"") == -1);
+    const auto twice = HeadsetList({steam, L"D:\\SteamVR\\steamxr_win64.json"}, L"D:\\SteamVR\\steamxr_win64.json");
+    Check("headsets: one entry a name, Windows' path", twice.size() == 1 && twice[0].path == L"D:\\SteamVR\\steamxr_win64.json");
+}
+
 // Skip launcher: plays after a good start only, and opens the launcher for anything the
 // player must see.
 void TestSkip() {
@@ -912,6 +954,8 @@ int main(int argc, char** argv) {
     TestDiagnostics();
     TestPages();
     TestSkip();
+    TestHeadsets();
+    TestVersionLine();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else

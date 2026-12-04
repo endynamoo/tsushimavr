@@ -8,6 +8,7 @@
 //
 // Every setting here is one of the mod's files in the game folder (docs/LAUNCHER-SETTINGS.md).
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -557,6 +558,95 @@ inline std::wstring RuntimeName(const std::wstring& path) {
     if (has(L"alvr")) return L"ALVR";
     const size_t slash = path.find_last_of(L"\\/");
     return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+// --- The version under the name ---------------------------------------------------------
+//
+// "Alpha 0.1.0 RC1 · build 4f29bcb": the release in the game folder (its tag and commit), or
+// else this launcher's own (the version and commit it was built with). The owner, bout 135:
+// "give a version number so users know exactly what build they're on".
+inline std::wstring VersionLine(const std::string& tag, const std::string& commit, const std::string& builtVersion) {
+    std::string t = tag;
+    if (!t.empty() && (t[0] == 'v' || t[0] == 'V')) t.erase(0, 1);
+    std::string number, pre;
+    const size_t dash = t.find('-');
+    number = t.substr(0, dash);
+    if (dash != std::string::npos) pre = t.substr(dash + 1);
+    const bool numberOk = !number.empty() && std::all_of(number.begin(), number.end(), [](char c) {
+        return (c >= '0' && c <= '9') || c == '.';
+    });
+    if (!numberOk) {
+        number = builtVersion;
+        pre.clear();
+    }
+    std::string lower;
+    for (char c : pre) lower += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    std::wstring stage = lower.find("beta") != std::string::npos ? L"Beta" : L"Alpha";
+    std::wstring line = stage + L" " + std::wstring(number.begin(), number.end());
+    const size_t rc = lower.find("rc");
+    if (rc != std::string::npos) {
+        std::string n;
+        for (size_t i = rc + 2; i < lower.size() && lower[i] >= '0' && lower[i] <= '9'; ++i) n += lower[i];
+        line += L" RC" + std::wstring(n.begin(), n.end());
+    }
+    const std::string shortCommit = commit.substr(0, 7);
+    line += L"  ·  build " + (shortCommit.empty() ? std::wstring(L"dev") : std::wstring(shortCommit.begin(), shortCommit.end()));
+    return line;
+}
+
+// --- The Headset list on the home screen ------------------------------------------------
+//
+// Plain names only (the owner, bout 135: no "Windows default", no paths): the runtimes the
+// mod supports today (docs/INSTALL.md: Virtual Desktop, tested; SteamVR; Meta Quest Link),
+// one entry each, and Windows' active one by name even when it is another. Paths are only in
+// the report and the log.
+
+struct HeadsetEntry {
+    std::wstring name;
+    std::wstring path;  // the runtime's manifest
+};
+
+inline const std::vector<const wchar_t*>& SupportedRuntimes() {
+    static const std::vector<const wchar_t*> names = {L"Virtual Desktop", L"SteamVR", L"Meta Quest Link"};
+    return names;
+}
+
+inline bool SamePath(const std::wstring& a, const std::wstring& b) { return !a.empty() && Lower(a) == Lower(b); }
+
+inline std::vector<HeadsetEntry> HeadsetList(const std::vector<std::wstring>& paths, const std::wstring& active) {
+    std::vector<HeadsetEntry> list;
+    for (const wchar_t* supported : SupportedRuntimes()) {
+        HeadsetEntry entry;
+        for (const std::wstring& path : paths) {
+            if (RuntimeName(path) != supported) continue;
+            // Windows' active one when two have the same name.
+            if (entry.path.empty() || SamePath(path, active)) entry = {supported, path};
+        }
+        if (!entry.path.empty()) list.push_back(entry);
+    }
+    bool listed = active.empty();
+    for (const HeadsetEntry& e : list) listed = listed || SamePath(e.path, active);
+    if (!listed) list.push_back({RuntimeName(active), active});
+    return list;
+}
+
+// The entry to show: the player's choice (xr_runtime.txt), else Windows' active one. -1 when
+// the list is empty.
+inline int HeadsetPick(const std::vector<HeadsetEntry>& list, const std::wstring& chosen, const std::wstring& active) {
+    for (const std::wstring& want : {chosen, active}) {
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (SamePath(list[i].path, want)) return static_cast<int>(i);
+        }
+    }
+    return list.empty() ? -1 : 0;
+}
+
+// What xr_runtime.txt should hold for the shown entry: empty for Windows' active one (the
+// mod then follows Windows), else its path.
+inline std::wstring HeadsetRuntime(const std::vector<HeadsetEntry>& list, int index, const std::wstring& active) {
+    if (index < 0 || index >= static_cast<int>(list.size())) return {};
+    const std::wstring& path = list[static_cast<size_t>(index)].path;
+    return SamePath(path, active) ? std::wstring{} : path;
 }
 
 // --- The game's graphics settings ------------------------------------------------------

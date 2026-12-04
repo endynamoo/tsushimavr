@@ -1544,36 +1544,52 @@ bool CollectSettings(std::vector<Value>* values, std::wstring* problems) {
 
 // --- Play and Graphics pages -----------------------------------------------------------
 
+// The Headset list: plain names (LauncherCore.h HeadsetList); the player's choice or Windows'
+// active one shown, without a word about which.
+std::vector<HeadsetEntry> g_headsets;
+
 void FillHeadsets() {
     SendMessageW(g_headset, CB_RESETCONTENT, 0, 0);
-    const std::wstring first = L"Windows default" +
-                               (g_runtimes.active.empty() ? L"" : L": " + RuntimeName(g_runtimes.active));
-    SendMessageW(g_headset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(first.c_str()));
-    int pick = 0;
-    for (size_t i = 0; i < g_runtimes.paths.size(); ++i) {
-        const std::wstring name = RuntimeName(g_runtimes.paths[i]) + L"   " + g_runtimes.paths[i];
-        SendMessageW(g_headset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
-        if (!g_state.runtime.empty() && _wcsicmp(g_state.runtime.c_str(), g_runtimes.paths[i].c_str()) == 0) {
-            pick = static_cast<int>(i) + 1;
-        }
+    g_headsets = HeadsetList(g_runtimes.paths, g_runtimes.active);
+    for (const HeadsetEntry& e : g_headsets) {
+        SendMessageW(g_headset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(e.name.c_str()));
     }
-    Pick(g_headset, pick);
+    Pick(g_headset, HeadsetPick(g_headsets, g_state.runtime, g_runtimes.active));
 }
-
 void ShowCards() {
     for (HWND card : g_cards) InvalidateRect(card, nullptr, FALSE);
     EnableWindow(g_headset, g_preset != Preset::Flat);
     ShowStatus();
 }
 
-HWND g_homeRelease = nullptr;  // the release, under the name on the home screen
+HWND g_homeRelease = nullptr;  // the version, under the name on the home screen
+
+#ifndef TSUSHIMAVR_VERSION
+#define TSUSHIMAVR_VERSION "0.1.0"
+#endif
+#ifndef TSUSHIMAVR_COMMIT
+#define TSUSHIMAVR_COMMIT ""
+#endif
+
+// "Alpha 0.1.0 RC1  ·  build 4f29bcb": the release in the game folder, or this launcher's own
+// build (LauncherCore.h VersionLine).
+std::wstring HomeVersion() {
+    const std::wstring& game = g_state.game;
+    if (!game.empty()) {
+        const installer::Local local = installer::ReadLocal(Exists(game + L"tsushimavr.asi"), ReadText(game + kManifest),
+                                                            ReadText(game + installer::kInstalledPath));
+        if (local.manifest) return VersionLine(local.tag, local.commit, TSUSHIMAVR_VERSION);
+    }
+    return VersionLine("", TSUSHIMAVR_COMMIT, TSUSHIMAVR_VERSION);
+}
 
 // The home screen: the name, Settings, the Install/Update banner when there is one, the big
 // Play button with one line under it (and one fix when something stops VR), and the headset's
 // software, small. Everything else is in Settings.
 void BuildHomePage(HWND page) {
-    Text(page, L"TsushimaVR", 48, 36, 400, 40, g_title);
-    g_homeRelease = Text(page, L"", 50, 80, 400, 20, g_small, color::kDim);
+    Make(page, L"STATIC", L"TsushimaVR", SS_CENTER | SS_NOPREFIX, 200, 30, kWidth - 400, 40, 0, g_title);
+    g_homeRelease = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 200, 74, kWidth - 400, 22, 0, g_small);
+    g_textColors[g_homeRelease] = color::kDim;
     Button(page, L"Settings", kWidth - 48 - 132, 40, 132, 40, kIdSettings);
 
     g_banner = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_CLIPSIBLINGS, S(48), S(128),
@@ -1597,14 +1613,17 @@ void BuildHomePage(HWND page) {
     g_safeStart = Button(page, L"Safe start", kWidth / 2 - 210, kHomeButtonsTop + 52, 200, 40, kIdSafeStart);
     g_playFlat = Button(page, L"Play flat", kWidth / 2 + 10, kHomeButtonsTop + 52, 200, 40, kIdPlayFlat);
     // The footer: a quiet card with the headset's software and Skip launcher.
-    HWND footer = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, S(48),
-                                  S(kHeight - 132), S(kWidth - 96), S(100), page, nullptr, g_instance, nullptr);
-    Tip(Text(footer, L"Headset", 24, 20, 150, 22, nullptr, color::kDim),
+    // As wide as Play, under it (the owner, bout 135).
+    const int footerWidth = 232;
+    HWND footer = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                                  S((kWidth - footerWidth) / 2), S(kHeight - 150), S(footerWidth), S(126), page, nullptr,
+                                  g_instance, nullptr);
+    Tip(Text(footer, L"Headset", 16, 12, footerWidth - 32, 22, nullptr, color::kDim),
         L"The PC software your headset connects through: Virtual Desktop, SteamVR or Meta Quest Link. Quest Touch controllers.");
-    g_headset = Make(footer, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 180, 16, 440, 300,
+    g_headset = Make(footer, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 16, 38, footerWidth - 32, 300,
                      kIdHeadset);
     g_skipHome = Make(footer, L"BUTTON", L"Skip launcher",
-                      BS_AUTOCHECKBOX | WS_TABSTOP, 24, 60, kWidth - 96 - 48, 26, kIdSkipHome);
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 86, footerWidth - 32, 26, kIdSkipHome);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
     Tip(g_skipHome, L"Next time, start the game right away after a 3 s countdown. Hold Shift while opening to see the launcher.");
     Tip(g_safeStart, L"Play once with the mod's extras off.");
@@ -1749,10 +1768,7 @@ std::wstring BuildText() {
 
 // The runtime picked under Headset software, or empty for Windows' active one.
 std::wstring ChosenRuntime() {
-    const int headset = g_headset ? Picked(g_headset) : 0;
-    return headset > 0 && headset <= static_cast<int>(g_runtimes.paths.size())
-               ? g_runtimes.paths[static_cast<size_t>(headset) - 1]
-               : std::wstring{};
+    return g_headset ? HeadsetRuntime(g_headsets, Picked(g_headset), g_runtimes.active) : std::wstring{};
 }
 
 std::vector<preflight::Item> Preflight() {
@@ -2065,8 +2081,7 @@ bool Save(bool quiet) {
     }
     ReadProfile();
     g_state.flat = g_preset == Preset::Flat;
-    const int headset = Picked(g_headset);
-    g_state.runtime = headset > 0 ? g_runtimes.paths[static_cast<size_t>(headset) - 1] : L"";
+    g_state.runtime = ChosenRuntime();
     g_state.advanced = Checked(g_advanced);
 
     std::wstring failed;
@@ -2472,7 +2487,7 @@ void InstallDone(std::unique_ptr<InstallOutcome> out) {
     g_update.local = LocalNow(g_state.game);
     g_update.state = installer::Decide(g_update.local, &g_update.result.latest, g_update.result.latestCommit);
     const std::wstring release = ReleaseText();
-    SetWindowTextW(g_homeRelease, (L"alpha, " + release).c_str());
+    SetWindowTextW(g_homeRelease, HomeVersion().c_str());
     std::wstring text = L"TsushimaVR " + tag + L" is installed.";
     for (const std::string& w : out->warnings) text += L"\n\n! " + Wide(w);
     if (!out->backup.empty()) text += L"\n\nThe files it replaced are in " + out->backup;
@@ -2763,7 +2778,7 @@ void BuildWindow(HWND window) {
     g_editingFlat = g_state.flat;
     ShowProfile();
     const std::wstring release = ReleaseText();
-    SetWindowTextW(g_homeRelease, release.empty() ? L"alpha, development build" : (L"alpha, " + release).c_str());
+    SetWindowTextW(g_homeRelease, HomeVersion().c_str());
     // The update check: not with --no-update-check (pictures and tests offline).
     bool check = true;
     int first = 0;
