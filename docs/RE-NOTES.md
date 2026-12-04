@@ -1695,6 +1695,12 @@ fit):
 | SYSTEMIC_MIN_SPACING | `+0x1D8` float | 0 | `+0x9F56AE`, the larger of it and the pool's `+0x2C` |
 | SCRAM_MIN_DISTANCE | `+0x1DC` float | 0 | `+0x9FBE80`, `+0x9FED9C` |
 
+- [static, 2026-12-04, re-read on the current exe] The pawn count's only `inc` is at
+  `+0x6984C1`, in `+0x6984B0` (slot `0x60` of the CStep, CStepSwap and CHorse vtables: "add to
+  the world", rcx the character), and its only `dec` at `+0x69893F`, in `+0x698720` (slot
+  `0x130` of CStep and CStepSwap: "take out of the world"). The mod hooks both for its list of
+  every character (src/debug/AllFoes.h, debugtools::AllFoesNear). The offsets in the next line
+  are an older reading.
 - The pawn count is the int at `+0x33C9648`. Only `+0x6983C1` adds to it and only
   `+0x69883F` takes from it; `+0x6983B0` is slot 12 of the person, pawn and horse vtables,
   so it very likely counts every spawned pawn, villagers and horses too (inferred).

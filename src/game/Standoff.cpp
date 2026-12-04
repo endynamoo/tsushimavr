@@ -11,13 +11,16 @@
 #include "common/Log.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameMove.h"
+#include "game/GameSound.h"
 #include "game/RealHit.h"
 #include "game/SlowMotion.h"
 #include "game/StandoffChain.h"
 #include "game/StandoffDash.h"
+#include "game/StandoffGhost.h"
 #include "game/StandoffInput.h"
 #include "game/StandoffKick.h"
 #include "game/StandoffWatch.h"
+#include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -50,6 +53,11 @@ std::atomic<bool> g_slowOnly{false};
 std::atomic<bool> g_chainDash{true};
 std::atomic<float> g_dismember{kDismemberDefault};
 std::atomic<bool> g_dashOn{false};  // DashChainOn
+std::atomic<bool> g_ghostOn{true};    // standoffs.txt without "noghost"
+std::atomic<bool> g_ghostLive{false}; // GhostOn
+// The thumb's start found that the game would refuse (StandoffGhost.h RefusedAtStart): the
+// ghost begins on Drive's next image. The pose job's own (ThumbRest and Drive, one lock).
+GhostWhy g_ghostBegin = GhostWhy::None;
 // TakeChainStrike: the pose job's strike, for RealHit's camera update.
 std::mutex g_strikeLock;
 ChainStrike g_strike;
@@ -103,6 +111,36 @@ bool Fresh() {
     return at != 0 && GetTickCount64() - at <= kStaleMs;
 }
 
+// Every living enemy near Jin, aware or not (debugtools::AllFoesNear, AllFoes.h), as the dash
+// chain's targets: those not too far above or below for a dash on the flat.
+int DashFoes(DashFoe* foes, int most, debugtools::FoeCount* count) {
+    static debugtools::NearFoe listed[kMostFoes];
+    const int n = debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, count);
+    int k = 0;
+    for (int i = 0; i < n && k < most; ++i) {
+        if (allfoes::Dashable(listed[i].dz)) {
+            foes[k].who = listed[i].who;
+            foes[k].dx = listed[i].dx;
+            foes[k].dy = listed[i].dy;
+            ++k;
+        }
+    }
+    return k;
+}
+
+// "3 near (1 aware, 2 unaware; 47 in the world)" for the log.
+void FoeWords(int dashable, const debugtools::FoeCount& c, char* out, size_t size) {
+    if (c.hooked) {
+        std::snprintf(out, size, "%d near, %d of them for a dash (%d aware, %d unaware; %d characters "
+                      "in the world, %d in the census)",
+                      c.listed, dashable, c.aware, c.unaware, c.world, c.roster);
+    } else {
+        std::snprintf(out, size, "%d near, %d of them for a dash (the census only: %d in it; the "
+                      "world's hooks are not in)",
+                      c.listed, dashable, c.roster);
+    }
+}
+
 }  // namespace
 
 void SetVr(bool exists, const std::string& text) {
@@ -117,6 +155,7 @@ void SetVr(bool exists, const std::string& text) {
     const bool slowWas = g_slowOnly.exchange(c.slowOnly, std::memory_order_relaxed);
     const bool dashWas = g_chainDash.exchange(c.chainDash, std::memory_order_relaxed);
     const float dismemberWas = g_dismember.exchange(c.dismember, std::memory_order_relaxed);
+    const bool ghostWas = g_ghostOn.exchange(c.ghost, std::memory_order_relaxed);
     const uint64_t windowWas = g_kickWindow.exchange(c.kickWindowMs, std::memory_order_relaxed);
     const float scaleWas = g_slowScale.exchange(c.slow, std::memory_order_relaxed);
     const uint64_t cutWaitWas = g_cutWait.exchange(c.cutWaitMs, std::memory_order_relaxed);
@@ -126,7 +165,7 @@ void SetVr(bool exists, const std::string& text) {
                   stickWas != c.stickStart || tapWas != c.chainTap || mostWas != c.chainMost ||
                   slowWas != c.slowOnly || windowWas != c.kickWindowMs || scaleWas != c.slow ||
                   cutWaitWas != c.cutWaitMs || dashWas != c.chainDash ||
-                  dismemberWas != c.dismember))) {
+                  dismemberWas != c.dismember || ghostWas != c.ghost))) {
         char list[32];
         PhaseList(c.phases, list, sizeof(list));
         Log("standoff: standoffs.txt: start with the thumb on the thumb rest, hold the hilt, "
@@ -151,6 +190,13 @@ void SetVr(bool exists, const std::string& text) {
                 c.chainMost, kDashReach / 100.0f, static_cast<double>(kDashStrikeMs),
                 kDashIdleMs / 1000.0, c.dismember);
         }
+        Log("standoff: the GHOST standoff %s (when the game refuses: no standoff %llu ms after "
+            "D-pad up, or enemies in front who do not allow one, archers and the alerted, or a "
+            "fight): the kick (L3) slows time x%.2f free of Resolve, the draw-cut and each hard "
+            "swing after it dash-strike the nearest, then the next, enemy, aware or not, up to "
+            "%d%s",
+            c.ghost ? "ON" : "off (noghost)", static_cast<unsigned long long>(kGhostAfterMs),
+            c.slow, c.chainMost < 1 ? 1 : c.chainMost, c.ghost ? " (noghost turns it off)" : "");
     }
 }
 
@@ -169,6 +215,8 @@ bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
 bool Running() { return g_runningAny.load(std::memory_order_relaxed) && Fresh(); }
 
 bool DashChainOn() { return g_dashOn.load(std::memory_order_relaxed) && Fresh(); }
+
+bool GhostOn() { return g_ghostLive.load(std::memory_order_relaxed) && Fresh(); }
 
 bool TakeChainStrike(ChainStrike* out) {
     std::lock_guard lock(g_strikeLock);
@@ -216,14 +264,18 @@ bool ThumbRest(bool scabbard, bool stored, bool click) {
     in.stored = stored;
     in.running = g_running;
     in.anyStart = g_anyStart.load(std::memory_order_relaxed);
+    const bool ghostOn = g_ghostOn.load(std::memory_order_relaxed);
+    in.ghostAfterMs = ghostOn ? kGhostAfterMs : 0;
     float gaze = 0.0f;
     const bool gazeKnown = realhit::Gaze(&gaze);
     static debugtools::NearFoe listed[kMostFoes];
     static Foe foes[kMostFoes];
-    int everyone = 0;
+    debugtools::FoeCount counted;
     int n = 0;
-    if (scabbard && stored && !g_running && !g_starter.starting()) {
-        n = debugtools::NearFoes(listed, kMostFoes, &everyone);
+    // Every enemy near, aware of Jin or not (AllFoes.h): the census alone had nobody in bout
+    // 156 with two archers and a brute in front.
+    if (scabbard && stored && !g_running && !g_starter.starting() && !g_ghostLive.load()) {
+        n = debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
         for (int i = 0; i < n; ++i) {
             foes[i].dx = listed[i].dx;
             foes[i].dy = listed[i].dy;
@@ -235,25 +287,36 @@ bool ThumbRest(bool scabbard, bool stored, bool click) {
             in.ahead = FoesAhead(foes, n, gaze);
         }
     }
+    // The ghost's own standoff runs: as a game's would, it answers "a standoff already runs".
+    in.running = in.running || g_ghostLive.load(std::memory_order_relaxed);
     const StartOutput out = g_starter.Update(in);
     if (out.pressUp) {
         input::PressDpadUp(kStartPressMs);
         g_beat.Spend();  // one D-pad up a hold: the thumb is lifted before the next
     }
+    // The game would refuse (archers, the alerted, a fight): the ghost standoff, no D-pad up.
+    const GhostWhy refused = RefusedAtStart(ghostOn, out.why, in.ahead);
+    if (refused != GhostWhy::None) {
+        g_ghostBegin = refused;
+        g_beat.Spend();
+    }
     // A repeat of this hold's beat (the player turned with the thumb down) is logged only
     // when its answer changes.
     static StartWhy whyWas = StartWhy::None;
     if (!beat.retry || out.why != whyWas) {
-        // TODO (bout): the roster may not see enemies who have not noticed Jin. Then every
-        // beat logs "no enemy in front" with the roster's count, and "any" is the way.
-        Log("standoff: thumb rest (%s): %s (%d in front, nearest %.0f m, %d without "
-            "AllowStandOff, %d living of %d in the roster%s)",
-            ThumbByName(beat.by), StartWhyName(out.why), in.ahead.count,
-            in.ahead.nearest / 100.0f, in.ahead.refused, n, everyone,
+        // The list is every enemy near, aware or not (AllFoes.h, since bout 156); "any" stays
+        // for when it is not (the world's hooks not in: the census only).
+        char foesSaid[200];
+        FoeWords(n, counted, foesSaid, sizeof(foesSaid));
+        Log("standoff: thumb rest (%s): %s%s (%d in front, nearest %.0f m, %d without "
+            "AllowStandOff; %s%s)",
+            ThumbByName(beat.by), StartWhyName(out.why),
+            refused != GhostWhy::None ? ": the GHOST standoff instead" : "", in.ahead.count,
+            in.ahead.nearest / 100.0f, in.ahead.refused, foesSaid,
             gazeKnown ? "" : ", the gaze not known");
     }
     whyWas = out.why;
-    return out.pressUp;
+    return out.pressUp || refused != GhostWhy::None;
 }
 
 void Drive(uintptr_t base, const Hands& hands) {
@@ -262,6 +325,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     static Kick kick;
     static Chain chain;
     static DashChain dash;
+    static Ghost ghost;
     static DismemberRoll roll;
     static SwingWatch swings;
     static bool struck = false;  // the first strike's Y went up in this standoff
@@ -289,6 +353,12 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         dash = DashChain();
         g_dashOn.store(false, std::memory_order_relaxed);
+        if (ghost.active()) {
+            Log("standoff: the GHOST standoff is over: standoffs.txt removed");
+        }
+        ghost = Ghost();
+        g_ghostLive.store(false, std::memory_order_relaxed);
+        g_ghostBegin = GhostWhy::None;
         {
             std::lock_guard lock(g_strikeLock);
             g_strikePending = false;
@@ -315,9 +385,12 @@ void Drive(uintptr_t base, const Hands& hands) {
         StartInput start;
         start.now = now;
         start.running = w.running;
+        start.ghostAfterMs = g_ghostOn.load(std::memory_order_relaxed) ? kGhostAfterMs : 0;
         const StartOutput s = g_starter.Update(start);
         if (s.started) {
             Log("standoff: the thumb push started the game's standoff (phase %d)", phase);
+        } else if (s.ghost) {
+            g_ghostBegin = GhostWhy::NoStart;
         } else if (s.refused) {
             Log("standoff: the game did not start a standoff in %llu ms after D-pad up (phase %d)",
                 static_cast<unsigned long long>(kStartWaitMs), phase);
@@ -485,38 +558,100 @@ void Drive(uintptr_t base, const Hands& hands) {
         Log("standoff: time restored (%s), phase %d, clock %d", RestoreName(ko.restored), phase,
             clock);
     }
+    // The ghost standoff (StandoffGhost.h): the game refused (or would), so the mod's own runs.
+    const bool aborting =
+        clockslot::CutsceneNow(now) || clockslot::MenuNow(now) || realhit::JinIsDead();
+    GhostOutput go;
+    {
+        GhostInput gi;
+        gi.now = now;
+        gi.begin = g_ghostBegin;
+        g_ghostBegin = GhostWhy::None;
+        gi.on = g_ghostOn.load(std::memory_order_relaxed);
+        gi.stored = hands.known && hands.stored;
+        gi.scabbard = hands.scabbard;
+        gi.held = hands.known && hands.held;
+        gi.handSpeed = hands.handSpeed;
+        gi.click = hands.click;
+        gi.abort = aborting;
+        gi.gameStandoff = w.running;
+        gi.chainActive = dash.active();
+        gi.slow = ki.slow;
+        gi.cutWaitMs = ki.cutWaitMs;
+        go = ghost.Update(gi);
+        const int most = g_chainMost.load(std::memory_order_relaxed);
+        switch (go.event) {
+            case GhostEvent::Began:
+                xr::CuePulse(0.6f, 120);
+                Log("standoff: the game refused (%s): the GHOST standoff begins: kick (L3, the "
+                    "scabbard held) for the focus, x%.2f free of Resolve, then draw-cut: a dash "
+                    "strike to the nearest enemy in front, and each hard swing after it the next, "
+                    "up to %d (noghost in standoffs.txt turns it off), clock %d",
+                    GhostWhyName(go.why), gi.slow, most < 1 ? 1 : most, clock);
+                break;
+            case GhostEvent::Kicked:
+                g_kickPush.store(true, std::memory_order_relaxed);  // the hilt comes up
+                xr::CuePulse(1.0f, 220);
+                gamesound::PlayFocusStart();
+                Log("standoff: GHOST KICK by L3: time x%.2f (the standoff's slot, free), draw-cut "
+                    "within %.1f s",
+                    gi.slow, gi.cutWaitMs / 1000.0);
+                break;
+            case GhostEvent::DrawCut:
+                Log("standoff: GHOST DRAW-CUT at %.0f cm/s%s: the first dash strike", gi.handSpeed,
+                    go.kickByDrawCut ? " before any kick (time slowed from now)" : "");
+                break;
+            case GhostEvent::Ended:
+                Log("standoff: the GHOST standoff is over (%s) after %.1f s, clock %d",
+                    GhostEndName(go.end), (now - ghost.beganAt()) / 1000.0, clock);
+                gamesound::PlayFocusEnd();
+                break;
+            case GhostEvent::None:
+                break;
+        }
+        g_ghostLive.store(ghost.active(), std::memory_order_relaxed);
+        if (ghost.kickArmed()) {
+            g_kickArmed.store(true, std::memory_order_relaxed);  // L3 is the ghost's kick
+        }
+    }
+
     // The dash chain (StandoffDash.h): after the perfect kick's kill, each hard swing dashes to
-    // the next nearest enemy. It outlives the game's standoff, and keeps the time slowed.
+    // the next nearest enemy. It outlives the game's standoff, and keeps the time slowed. The
+    // ghost's draw-cut opens it at once and is its first strike.
     const bool chainDash = g_chainDash.load(std::memory_order_relaxed);
     {
         DashInput di;
         di.now = now;
         di.released = released && chainDash && kick.perfect();
         di.gameBody = out.gameBody;
-        di.abort = clockslot::CutsceneNow(now) || clockslot::MenuNow(now) || realhit::JinIsDead();
+        di.abort = aborting;
         di.most = g_chainMost.load(std::memory_order_relaxed);
         di.swing = swing;
-        static debugtools::NearFoe listed[kMostFoes];
+        di.open = go.strike;
+        di.force = go.strike;
+        if (go.strike && di.most < 1) {
+            di.most = 1;  // "chain 0": the ghost's draw-cut alone
+        }
         static DashFoe foes[kMostFoes];
         int living = 0;
-        int everyone = 0;
+        debugtools::FoeCount counted;
         float heading = 0.0f;
         const bool headingKnown = realhit::Gaze(&heading);
-        if (dash.WantsTarget(now, swing, di.most)) {
-            living = debugtools::NearFoes(listed, kMostFoes, &everyone);
-            for (int i = 0; i < living; ++i) {
-                foes[i].who = listed[i].who;
-                foes[i].dx = listed[i].dx;
-                foes[i].dy = listed[i].dy;
-            }
+        if (dash.WantsTarget(now, swing, di.most, di.force)) {
+            // Every enemy near, aware of Jin or not (AllFoes.h), archers too.
+            living = DashFoes(foes, kMostFoes, &counted);
             float apart = 0.0f;
+            const bool fresh = !dash.active();  // a new chain: nobody struck yet
             const int pick = PickNext(foes, living, headingKnown, heading, kDashReach,
-                                      dash.struck(), dash.struckCount(), &apart);
+                                      fresh ? nullptr : dash.struck(),
+                                      fresh ? 0 : dash.struckCount(), &apart);
             if (pick >= 0) {
                 di.target = foes[pick].who;
                 di.apart = apart;
             }
         }
+        char foesSaid[200];
+        FoeWords(living, counted, foesSaid, sizeof(foesSaid));
         const DashOutput dout = dash.Update(di);
         switch (dout.event) {
         case DashEvent::Armed: {
@@ -546,18 +681,20 @@ void Drive(uintptr_t base, const Hands& hands) {
                 g_strike = strike;
                 g_strikePending = true;
             }
-            Log("standoff chain: STRIKE %d of %d on %llX, %.1f m away: the dash (a swing %s at "
-                "%.0f cm/s over %.0f cm; %d living of %d in the roster, %s), phase %d, clock %d",
+            Log("standoff chain: STRIKE %d of %d on %llX, %.1f m away: the dash (%s%s at %.0f "
+                "cm/s; %s, %s), phase %d, clock %d",
                 dout.count, di.most, static_cast<unsigned long long>(dout.target),
-                dout.apart / 100.0f, swingaim::Name(swing.way), swing.speed, swing.travel, living,
-                everyone, headingKnown ? "in front of the head" : "the gaze not known", phase,
-                clock);
+                dout.apart / 100.0f, di.force ? "the ghost's draw-cut" : "a swing ",
+                di.force ? "" : swingaim::Name(swing.way),
+                di.force ? hands.handSpeed : swing.speed, foesSaid,
+                headingKnown ? "in front of the head" : "the gaze not known", phase, clock);
             break;
         }
         case DashEvent::NoTarget:
-            Log("standoff chain: a swing at %.0f cm/s, but no living enemy not yet struck within "
-                "%.0f m in front (%d living of %d in the roster): no strike",
-                swing.speed, kDashReach / 100.0f, living, everyone);
+            Log("standoff chain: %s at %.0f cm/s, but no living enemy not yet struck within %.0f "
+                "m in front (%s): no strike",
+                di.force ? "the ghost's draw-cut" : "a swing",
+                di.force ? hands.handSpeed : swing.speed, kDashReach / 100.0f, foesSaid);
             break;
         case DashEvent::Thrust:
             Log("standoff chain: a fast %s at %.0f cm/s is not a cut: no strike",
@@ -575,6 +712,9 @@ void Drive(uintptr_t base, const Hands& hands) {
         float scale = ko.scale;
         if (dout.slow && ki.slow < scale) {
             scale = ki.slow;
+        }
+        if (go.scale < scale) {
+            scale = go.scale;  // the ghost's kick
         }
         static bool heldWas = false;
         const bool held = dout.slow && !(ko.scale < 1.0f);

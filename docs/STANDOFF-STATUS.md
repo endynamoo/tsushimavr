@@ -19,6 +19,133 @@ Everything after the start is built and tested offline only. What the feature re
 game is still the static reading, marked **[guess]** below. Each part says whether it is
 **UNTESTED IN GAME** and whether it **NEEDS A PROBE BOUT** before it can be trusted.
 
+## The ghost standoff and every enemy near (after bout 156, branch `feat/ghost-standoff`, UNTESTED IN GAME)
+
+> "The standoff sometimes doesn't trigger, with archers and groups of 3." "Even with archers,
+> I want the standoff to trigger. I want Jin to feel like a legendary samurai who
+> dash-strikes enemies. He died and came back as the Ghost of Tsushima."
+
+**What bout 156 showed** (17:15:44 to 17:15:50, two archers and a brute who had not seen Jin):
+the thumb rest sent D-pad up (`any`), but the game never began its standoff (no phase change,
+`the game did not start a standoff in 3000 ms`). Then Mushin ran, and each draw-cut said `no
+enemy within 8.0 m in front (0 living of 0 in the roster)`. Two causes:
+
+1. **The mod did not see unaware enemies.** Its list (the census: the directors' waves, Jin's
+   ring of incoming attacks, his target and partner) holds only those who fight Jin.
+2. **The game refuses some standoffs**: with archers, and with groups that are alerted (the
+   flat game does the same: no standoff prompt there).
+
+### Every enemy near: `debugtools::AllFoesNear` (src/debug/AllFoes.h)
+
+Every character the game puts in its world goes through one function, and every one it takes
+out through another [static, from the exe, build v1053.9.1110.1020]:
+
+| | Function | Where | Why it is that |
+|---|---|---|---|
+| add | `+0x6984B0` | slot `0x60` of the CStep and CStepSwap vtables (CHorse's too) | the only `inc` of the pawn count `+0x33C9648` (`+0x6984C1`) |
+| take | `+0x698720` | slot `0x130` of the CStep and CStepSwap vtables | the only `dec` of the pawn count (`+0x69893F`) |
+
+The pawn count is known to stay balanced in play (42 to 46 for minutes in bouts 11 to 13,
+RE-NOTES "Open-world spawns"), so the two are paired. The mod hooks both at their first
+instruction (a mid hook; `rcx` is the character), only if their first bytes and both vtables'
+slots are as on the pinned build, and keeps the pointers in a fixed lock-free set of 1024. It
+writes nothing to the game. Each read is SEH-guarded, and a pointer is believed only while its
+vtable is still CStep's or CStepSwap's (a freed one is passed over).
+
+Who counts (`allfoes::Judge`, tested): a CStep or CStepSwap within 20 m on the flat, not an
+animal (archetype flag 0x2), not a villager (0x20000: PedMale and PedFemale only), not the Hero
+archetype, alive (health over 0, life state not 2 or 3), not an ally (RealHit's learned sides),
+and hostile: in the census (he fights Jin), or of the hostile side by the game's `+0x847D80`.
+The hostile side is RealHit's learned one, else **side 2**: the enemies were side 2 both times
+it was learned (2026-12-04 16:16:37 and 16:21:16) [live]. The census's people come first
+(`aware`), the others after (`unaware`). The dash targets drop those over 2.5 m above or below
+Jin (a tower's archer: the dash is on the flat).
+
+**How sure:** the two functions and their slots are [static] and certain as code; that every
+spawned enemy goes through them is [inferred] from the pawn count (balanced, the only add and
+take); that the side test sorts Mongols from villagers is [live] for side 2 and [guess] for
+bandits (if their team is not the Mongols', they are side 1 and listed only once they fight).
+The log at start says `debug: the world's characters ...: hooks at +0x6984B0 and +0x698720
+ready`; if not ready, the list is the census, as before.
+
+Who uses it: the standoff's start (enemies in front, and who refuses), the dash chain's
+targets, and Mushin's dash. The ring cues (who attacks Jin) still use the census.
+
+### The ghost standoff (src/game/StandoffGhost.h, on by default, `noghost` turns it off)
+
+- **When.** The thumb rest sent D-pad up and the game's phase is still -1 after **1 s**; or at
+  once, with no D-pad up, when the game would refuse: the enemies in front do not allow a
+  standoff (no AllowStandOff: archers, the alerted), or one near already attacks Jin.
+  `standoff: the game refused (<why>): the GHOST standoff begins ...`
+- **The kick** (L3, the scabbard held, the sword in it): the focus, time x`slow` (0.2) through
+  the standoff's own slot, free of Resolve. The hilt comes up, the deep pulse and the focus
+  sound. `standoff: GHOST KICK by L3: ...`. L3 is then not Mushin's or the test marker.
+- **The draw-cut** (the drawn blade, the right wrist at 300 cm/s or more, as Mushin's): the
+  first dash strike, to the nearest enemy in front (+-90 degrees, 8 m), aware or not, archers
+  too. Then each hard swing (500 cm/s, a cut) dashes to the next, up to `chain N` (5): the
+  dash chain (below), opened at once by the draw-cut (`DashInput.open`, `force`). It always
+  lands when the ray reaches him, at Mushin's damage (6 times), through his guard: a basic
+  enemy dies. A draw-cut before any kick strikes too, slowed from then.
+- **The end.** The chain over (3 s without a strike, or all struck); 10 s with no kick and no
+  draw-cut; the cut wait after the kick with no draw-cut; the game's own standoff beginning
+  after all (it takes over); Jin's death, a menu or a cutscene.
+  `standoff: the GHOST standoff is over (<why>) after N s`.
+- **The view** stays as it is (no game camera takes it); the game's own standoff still stays in
+  Jin's eyes as before.
+- Mushin's kick waits while the ghost runs (`standoff::GhostOn`).
+
+### One stab, one body (src/game/SecondTarget.h)
+
+> "I stabbed somebody really easily twice and it killed 2 people both times."
+
+**A bug, not the intended cleave.** The blade's rays reach 90 cm past the drawn tip and 20 cm
+to each side (BladeReach.h), and five of them run along the whole blade and its reach, so that
+swings land. A swing may hit up to 8 people, once each (Swing.h). So a stab into one enemy went
+on: the next images' rays, starting inside him or passing him by 20 cm, met the enemy right
+BEHIND him within the reach, and he took the whole hit too. In Mushin's focus or the dash chain
+every real hit is 6 times the weapon's, and outside them a killing stab is the game's finisher:
+both died. The log of bout 156 does not hold the moment; the cause is from the code.
+
+Now: the first person a swing meets may be met anywhere in its reach, as before; after him a
+**thrust meets nobody else** (the blade is in the first body), and a **cut meets another only
+with the drawn blade itself** (up to 10 cm past its tip): a real cut through two side by side
+still cleaves. Refused: `real hit: swing N at X not taken: it already hit 1 this swing, and a
+stab stays in the first body (70 cm past the drawn tip)`. The other paths were checked and hit
+one person each: the dash chain's strike (`ChainDashHit`, a ray to its own target, refused if
+anything else is in between), Mushin's strike (X aimed at its target, its fallback hit on him
+only). In the dash chain the player's own blade, swung hard, may still cut a second enemy with
+the real blade at 6 times: that is the intended cleave.
+
+### The headset test (bout 157)
+
+`standoffs.txt` (empty, or with `any`) and `mushin.txt` in the game folder. Deploy, start the
+game from the launcher, start the recording.
+
+1. **The log at start:** `debug: the world's characters ...: hooks ... ready` and
+   `standoff: the GHOST standoff ON`.
+2. **Archers and a group, unaware.** Walk up to a group with archers that has not seen Jin.
+   Hold the scabbard, thumb on the thumb rest. The line `standoff: thumb rest ...` must now
+   count them: `N near ... (0 aware, N unaware; M characters in the world ...)`. Either D-pad
+   up and, 1 s later, `the game refused (no standoff began after D-pad up)`, or at once
+   `the game refused (the enemies in front do not allow one ...)`: **the GHOST standoff
+   begins** (a light pulse).
+3. **The kick.** Click L3: `GHOST KICK by L3`, the hilt up, the world slowed. Is it?
+4. **The draw-cut.** Draw and cut fast: `GHOST DRAW-CUT`, then `standoff chain: STRIKE 1 of 5
+   on ..., the dash (the ghost's draw-cut ...)`: does Jin dash to the nearest and kill him?
+5. **The next.** A hard swing per enemy: `STRIKE 2 of 5`, ... Archers too? Brutes take more.
+6. **The end.** `the GHOST standoff is over (the dash chain is over)`, the time back to normal.
+7. **A real standoff still works.** Swordsmen alone, unaware: the game's standoff as before
+   (`the thumb push started the game's standoff`), no ghost.
+8. **Mushin's dash.** Outside a standoff, L3 then a draw-cut toward an unaware enemy: `Mushin:
+   DRAW-CUT ... the dash strike on ... (N near ... unaware ...)`, not `no enemy`.
+9. **One stab, one body.** Stab an enemy standing in front of another (in Mushin, too): only
+   the first dies; the log may say `not taken: ... a stab stays in the first body`.
+10. `noghost` in standoffs.txt: the refusal only logged, as before.
+
+**What to send back:** every `standoff:`, `standoff chain:`, `Mushin:` and `debug: the world's`
+line, and any `not taken` line. If `0 unaware` while unaware enemies stood in front, the world's
+list is missing them: say who they were (archers, a brute...).
+
 ## How it plays
 
 1. **Start** (tested in bout 146). Walk up to enemies. Hold the scabbard with the left grip
@@ -364,14 +491,27 @@ strike, all struck, the idle from the opening, a swing at nobody not keeping it 
 `chain 0`, the cap) and **the dismember roll** (one seed one sequence, another seed another,
 about 35% under 0.35, draws in [0, 1), seed 0, chance 0 and 1, reseeding).
 All 80 self-tests pass, and the log formats check passes.
+Since the ghost standoff (307 checks): **its word** (`noghost`), **its start** (D-pad up then the
+ghost after 1 s and once, the game's standoff in time: no ghost, `noghost`: the old 3 s refusal,
+refused at once for archers or a fight, nobody at all, no scabbard, the sword out, an archer in
+front counted as refused), **its life** (noghost, not while the game's runs, the kick and its
+slow time, a held L3 once, a slow draw and an untracked hand no strike, the draw-cut, over with
+the chain; no kick in 10 s, no cut in the cut wait, no kick without the scabbard, a draw-cut
+before the kick, the game's standoff taking over, an abort, off) and **the chain opened by it**
+(open and strike on one image, the next swing to the next one, no target, opened alone, not on
+an abort or with 0, a new chain after an old one). `all_foes_selftest` (68 checks): the world's
+set (add, twice, remove, snapshot, full), who counts (an unaware archer, dead, downed, an animal,
+villagers, the Hero, the sides learned or not, the census, an ally, 20 m, no place), in front
+and the dash's height, and one stab, one body. All 85 self-tests pass.
 
 ## What is not done, and why
 
 - **The kick's grade is the mod's**, from Jin's attack ring, not the game's windup flag. If
   perfect kicks come too soon or too late, tune `kick window`; if feints are graded perfect,
   the ring is not enough (the windup flag is the fix).
-- **The roster may not see unaware enemies.** If every beat logs "no enemy in front" with
-  enemies in front, use `any` until a better source is found.
+- **Unaware enemies** are now seen (`AllFoesNear`, the ghost standoff section above) if the
+  world's hooks are ready; bandits of another team than the Mongols' may still be missed until
+  they fight Jin [guess]. `any` stays for that.
 - **Which phases are the wait**, whether -1 is "no standoff", and **whether Y is the strike**
   are [guess]es for the probe bout.
 - **The game's windup flag** for the cue (`IS_TARGET_IN_STANDOFF_WINDUP`) is not found. The

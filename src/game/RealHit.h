@@ -129,5 +129,10 @@ void NoteAttackerOfJin(uintptr_t attacker);
 bool IsAlly(uintptr_t person);
 // Whether this person is of the side that attacks Jin (false while that is not known).
 bool IsEnemy(uintptr_t person);
+// Any thread: the game's side of a person (+0x847D80: 0 no team, 1 or 2, 3 or 4 a hero), -1 if
+// it cannot be asked yet; and the side that attacks Jin as learned (1 or 2), 0 while not known.
+// For debugtools::AllFoesNear (AllFoes.h).
+int SideOfPerson(uintptr_t person);
+int HostileSide();
 
 }  // namespace tsv::realhit

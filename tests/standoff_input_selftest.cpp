@@ -8,6 +8,7 @@
 
 #include "game/StandoffChain.h"
 #include "game/StandoffDash.h"
+#include "game/StandoffGhost.h"
 #include "game/StandoffInput.h"
 
 using namespace tsv::standoff;
@@ -1350,7 +1351,338 @@ void TestDismemberRoll() {
     Check("dismember: reseeding repeats it", first == again);
 }
 
+// --- The ghost standoff (StandoffGhost.h) ------------------------------------------------
+
+void TestGhostConfig() {
+    Config c = ParseConfig(true, "");
+    Check("ghost config: on by default", c.ghost);
+    c = ParseConfig(true, "noghost");
+    Check("ghost config: noghost turns it off", !c.ghost && c.on);
+    c = ParseConfig(true, "any\nnoghost chain 3");
+    Check("ghost config: with other words", !c.ghost && c.anyStart && c.chainMost == 3);
+}
+
+void TestGhostStart() {
+    // D-pad up, and no standoff: after kGhostAfterMs the ghost's turn, not the 3 s refusal.
+    Starter s;
+    StartInput in;
+    in.now = 1000;
+    in.gesture = true;
+    in.scabbard = true;
+    in.stored = true;
+    in.anyStart = true;
+    in.ghostAfterMs = kGhostAfterMs;
+    StartOutput o = s.Update(in);
+    Check("ghost start: D-pad up first", o.pressUp && s.starting());
+    in.gesture = false;
+    in.now = 1000 + kGhostAfterMs - 1;
+    o = s.Update(in);
+    Check("ghost start: still waiting just under 1 s", !o.ghost && !o.refused && s.starting());
+    in.now = 1000 + kGhostAfterMs;
+    o = s.Update(in);
+    Check("ghost start: no standoff in 1 s: the ghost", o.ghost && !o.refused && !s.starting());
+    in.now += 5000;
+    o = s.Update(in);
+    Check("ghost start: once", !o.ghost && !o.refused);
+    // The game's own begins within the second: no ghost.
+    Starter s2;
+    in.now = 1000;
+    in.gesture = true;
+    o = s2.Update(in);
+    in.gesture = false;
+    in.now = 1500;
+    in.running = true;
+    o = s2.Update(in);
+    Check("ghost start: the game's standoff began: no ghost", o.started && !o.ghost);
+    // noghost: the old 3 s refusal, only logged.
+    Starter s3;
+    in.running = false;
+    in.ghostAfterMs = 0;
+    in.now = 1000;
+    in.gesture = true;
+    o = s3.Update(in);
+    in.gesture = false;
+    in.now = 1000 + kGhostAfterMs;
+    o = s3.Update(in);
+    Check("ghost start: noghost: no ghost at 1 s", !o.ghost && !o.refused);
+    in.now = 1000 + kStartWaitMs;
+    o = s3.Update(in);
+    Check("ghost start: noghost: refused at 3 s", o.refused && !o.ghost);
+    // Refused at once: archers (no AllowStandOff) or a fight.
+    Ahead a;
+    a.refused = 2;
+    Check("ghost start: enemies who do not allow it: the ghost at once",
+          RefusedAtStart(true, StartWhy::NoFoe, a) == GhostWhy::NotAllowed);
+    Check("ghost start: noghost: nothing", RefusedAtStart(false, StartWhy::NoFoe, a) == GhostWhy::None);
+    Check("ghost start: a fight: the ghost", RefusedAtStart(true, StartWhy::Fight, Ahead()) == GhostWhy::Fight);
+    Check("ghost start: nobody at all: no ghost", RefusedAtStart(true, StartWhy::NoFoe, Ahead()) == GhostWhy::None);
+    Check("ghost start: D-pad up is not refused", RefusedAtStart(true, StartWhy::Pressed, a) == GhostWhy::None);
+    Check("ghost start: no scabbard: no ghost", RefusedAtStart(true, StartWhy::NoScabbard, a) == GhostWhy::None);
+    Check("ghost start: the sword out: no ghost", RefusedAtStart(true, StartWhy::Drawn, a) == GhostWhy::None);
+    // FoesAhead counts an archer without AllowStandOff as refused.
+    Foe archer;
+    archer.dx = 600.0f;
+    archer.flagsKnown = true;
+    archer.flags = 0;
+    const Ahead seen = FoesAhead(&archer, 1, 0.0f);
+    Check("ghost start: an archer in front is refused, not counted", seen.count == 0 && seen.refused == 1);
+}
+
+GhostInput GhostIdle(uint64_t now) {
+    GhostInput in;
+    in.now = now;
+    in.on = true;
+    in.stored = true;
+    in.scabbard = true;
+    in.slow = 0.2f;
+    in.cutWaitMs = 3000;
+    return in;
+}
+
+void TestGhostLife() {
+    Ghost g;
+    GhostInput in = GhostIdle(1000);
+    GhostOutput o = g.Update(in);
+    Check("ghost life: off without a reason", o.event == GhostEvent::None && !g.active() && o.scale == 1.0f);
+    in.begin = GhostWhy::NoStart;
+    in.on = false;
+    o = g.Update(in);
+    Check("ghost life: noghost: never begins", !g.active());
+    in.on = true;
+    in.gameStandoff = true;
+    o = g.Update(in);
+    Check("ghost life: not while the game's runs", !g.active());
+    in.gameStandoff = false;
+    o = g.Update(in);
+    Check("ghost life: begins", o.event == GhostEvent::Began && o.why == GhostWhy::NoStart && g.active() &&
+                                     g.kickArmed() && o.scale == 1.0f);
+    in.begin = GhostWhy::None;
+    // The kick: L3 down, once.
+    in.now = 1500;
+    in.click = true;
+    o = g.Update(in);
+    Check("ghost life: the kick slows", o.event == GhostEvent::Kicked && o.kickPush && o.scale == 0.2f &&
+                                            g.step() == GhostStep::Slow && !g.kickArmed());
+    in.now = 1520;
+    o = g.Update(in);
+    Check("ghost life: a held L3 is one kick", o.event == GhostEvent::None && o.scale == 0.2f);
+    in.click = false;
+    // A slow draw is no cut.
+    in.now = 2000;
+    in.stored = false;
+    in.held = true;
+    in.handSpeed = 100.0f;
+    o = g.Update(in);
+    Check("ghost life: a slow draw is no strike", o.event == GhostEvent::None && !o.strike);
+    // An untracked hand is no cut.
+    in.handSpeed = 1.0e9f;
+    o = g.Update(in);
+    Check("ghost life: an untracked hand is no strike", !o.strike);
+    // The draw-cut.
+    in.now = 2100;
+    in.handSpeed = 450.0f;
+    o = g.Update(in);
+    Check("ghost life: the draw-cut strikes", o.event == GhostEvent::DrawCut && o.strike && !o.kickByDrawCut &&
+                                                  g.step() == GhostStep::Chain && o.scale == 0.2f);
+    // The chain opens on that image and lives; the ghost stays.
+    in.now = 2120;
+    in.chainActive = true;
+    o = g.Update(in);
+    Check("ghost life: no second strike of its own", !o.strike && g.active());
+    in.now = 5000;
+    in.chainActive = false;
+    o = g.Update(in);
+    Check("ghost life: over with the chain", o.event == GhostEvent::Ended && o.end == GhostEnd::ChainOver &&
+                                                  !g.active() && o.scale == 1.0f);
+}
+
+void TestGhostEnds() {
+    // No kick and no draw-cut.
+    {
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NotAllowed;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 1000 + kGhostWaitMs - 1;
+        GhostOutput o = g.Update(in);
+        Check("ghost ends: waiting just under 10 s", g.active());
+        in.now = 1000 + kGhostWaitMs;
+        o = g.Update(in);
+        Check("ghost ends: no kick in 10 s", o.event == GhostEvent::Ended && o.end == GhostEnd::NoKick);
+    }
+    // A kick and no draw-cut.
+    {
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::Fight;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 1100;
+        in.click = true;
+        g.Update(in);
+        in.click = false;
+        in.now = 1100 + 2999;
+        GhostOutput o = g.Update(in);
+        Check("ghost ends: slowed until the cut wait", g.step() == GhostStep::Slow && o.scale == 0.2f);
+        in.now = 1100 + 3000;
+        o = g.Update(in);
+        Check("ghost ends: no draw-cut in the cut wait", o.event == GhostEvent::Ended && o.end == GhostEnd::NoCut &&
+                                                             o.scale == 1.0f);
+    }
+    // A kick without the scabbard held is none.
+    {
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.scabbard = false;
+        in.now = 1100;
+        in.click = true;
+        GhostOutput o = g.Update(in);
+        Check("ghost ends: no kick without the scabbard", o.event == GhostEvent::None && g.step() == GhostStep::Wait);
+    }
+    // A draw-cut before any kick strikes too.
+    {
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 1200;
+        in.stored = false;
+        in.held = true;
+        in.handSpeed = 900.0f;
+        GhostOutput o = g.Update(in);
+        Check("ghost ends: a draw-cut before the kick strikes", o.strike && o.kickByDrawCut && o.scale == 0.2f);
+        // The chain never opened (no target): over after the grace.
+        in.now = 1500;
+        o = g.Update(in);
+        Check("ghost ends: no chain seen: over", o.event == GhostEvent::Ended && o.end == GhostEnd::ChainOver);
+    }
+    // The game's own begins late: it takes over.
+    {
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 1300;
+        in.gameStandoff = true;
+        GhostOutput o = g.Update(in);
+        Check("ghost ends: the game's standoff takes over", o.event == GhostEvent::Ended &&
+                                                               o.end == GhostEnd::GameStandoff);
+    }
+    // Death, a menu, a cutscene; standoffs.txt removed.
+    {
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.abort = true;
+        GhostOutput o = g.Update(in);
+        Check("ghost ends: aborted", o.event == GhostEvent::Ended && o.end == GhostEnd::Aborted);
+        in.abort = false;
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.on = false;
+        o = g.Update(in);
+        Check("ghost ends: off", o.event == GhostEvent::Ended && o.end == GhostEnd::Off);
+    }
+}
+
+void TestGhostDash() {
+    // The ghost's draw-cut opens the dash chain and is its first strike, on one image.
+    DashChain d;
+    DashInput in;
+    in.now = 9000;
+    in.most = 5;
+    in.open = true;
+    in.force = true;
+    Check("ghost dash: the forced strike wants a target while off", d.WantsTarget(in.now, SwingSeen(), in.most, true));
+    Check("ghost dash: no force, no swing: no target", !d.WantsTarget(in.now, SwingSeen(), in.most, false));
+    in.target = 0xA1;
+    in.apart = 600.0f;
+    DashOutput o = d.Update(in);
+    Check("ghost dash: opened and struck at once", o.event == DashEvent::Strike && o.count == 1 &&
+                                                       o.target == 0xA1 && o.slow &&
+                                                       d.step() == DashStep::Strike);
+    // A hard swing after it strikes the next, not the same one.
+    in.open = in.force = false;
+    in.target = 0;
+    in.now += kDashNextMs;
+    SwingSeen cut;
+    cut.swing = true;
+    cut.cut = true;
+    cut.speed = 700.0f;
+    Check("ghost dash: the next swing wants a target", d.WantsTarget(in.now, cut, in.most, false));
+    DashFoe foes[2];
+    foes[0].who = 0xA1;
+    foes[0].dx = 100.0f;
+    foes[1].who = 0xA2;
+    foes[1].dx = 400.0f;
+    const int pick = PickNext(foes, 2, true, 0.0f, kDashReach, d.struck(), d.struckCount());
+    Check("ghost dash: the next is not the one struck", pick == 1);
+    in.swing = cut;
+    in.target = 0xA2;
+    o = d.Update(in);
+    Check("ghost dash: strike 2", o.event == DashEvent::Strike && o.count == 2 && o.target == 0xA2);
+    // A forced strike with nobody: no target, the chain stays open for swings.
+    DashChain e;
+    in = DashInput();
+    in.now = 100;
+    in.most = 5;
+    in.open = in.force = true;
+    o = e.Update(in);
+    Check("ghost dash: no target: open, no strike", o.event == DashEvent::NoTarget && e.step() == DashStep::Open &&
+                                                        o.count == 0);
+    // Opened without a strike (force off): Opened.
+    DashChain f;
+    in = DashInput();
+    in.now = 100;
+    in.most = 5;
+    in.open = true;
+    o = f.Update(in);
+    Check("ghost dash: opened alone", o.event == DashEvent::Opened && f.step() == DashStep::Open);
+    // Never on an abort, never with chain 0.
+    DashChain g;
+    in.abort = true;
+    o = g.Update(in);
+    Check("ghost dash: not on an abort", !g.active());
+    in.abort = false;
+    in.most = 0;
+    o = g.Update(in);
+    Check("ghost dash: not with most 0", !g.active());
+    // An old chain's count does not stop a new forced one.
+    DashChain h;
+    in = DashInput();
+    in.now = 100;
+    in.most = 1;
+    in.open = in.force = true;
+    in.target = 0xB1;
+    h.Update(in);
+    in.open = in.force = false;
+    in.target = 0;
+    in.now += kDashStrikeMs;
+    o = h.Update(in);
+    Check("ghost dash: all struck: closed", o.event == DashEvent::Closed && !h.active());
+    Check("ghost dash: a new forced strike after it wants a target", h.WantsTarget(in.now, SwingSeen(), 1, true));
+    in.open = in.force = true;
+    in.target = 0xB2;
+    in.now += 10;
+    o = h.Update(in);
+    Check("ghost dash: a new chain strikes again", o.event == DashEvent::Strike && o.count == 1 && o.target == 0xB2);
+}
+
 int main() {
+    TestGhostConfig();
+    TestGhostStart();
+    TestGhostLife();
+    TestGhostEnds();
+    TestGhostDash();
     TestDashConfig();
     TestDashPick();
     TestDashPull();

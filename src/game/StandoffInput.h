@@ -96,6 +96,7 @@ inline constexpr uint64_t kLongestMs = 60000;
 //                600). StandoffKick.h.
 //   slow <scale> the game's time after a perfect kick (0.05 to 1; 0.2).
 //   cut wait <s> how long (real seconds) the slowed time waits for the draw-cut (0.5 to 10; 3).
+//   noghost      no ghost standoff (StandoffGhost.h) when the game refuses one: only the log.
 inline constexpr int kChainMostDefault = 5;
 inline constexpr int kChainMostLimit = 5;
 struct Config {
@@ -113,6 +114,7 @@ struct Config {
     bool graded = false;  // "graded": the kick is judged against the attack (StandoffKick.h)
     bool chainDash = true;   // the dash chain (StandoffDash.h); "gamechain": the game's own
     float dismember = 0.35f; // "dismember p": a dash chain kill's chance to dismember
+    bool ghost = true;       // the ghost standoff when the game refuses ("noghost": none)
 };
 
 // A number word ("600", "0.2"), or false.
@@ -162,6 +164,8 @@ inline Config ParseConfig(bool exists, const std::string& text) {
             c.slowOnly = true;
         } else if (words[i] == "gamechain") {
             c.chainDash = false;
+        } else if (words[i] == "noghost") {
+            c.ghost = false;
         } else if (words[i] == "dismember" && i + 1 < count) {
             double v = 0.0;
             if (NumberWord(words[i + 1], &v)) {
@@ -609,6 +613,9 @@ struct StartInput {
     bool running = false;     // Watch: a standoff runs
     Ahead ahead;              // asked only for a gesture
     bool anyStart = false;    // standoffs.txt "any"
+    // The ghost standoff (StandoffGhost.h): after D-pad up, this long without the game's
+    // standoff is the game's refusal (0: wait kStartWaitMs and only log it).
+    uint64_t ghostAfterMs = 0;
 };
 
 struct StartOutput {
@@ -618,6 +625,7 @@ struct StartOutput {
     bool starting = false;          // waiting for the game to start it
     bool started = false;           // the game started it (once)
     bool refused = false;           // the game did not, in kStartWaitMs (once)
+    bool ghost = false;             // the game did not, in ghostAfterMs: the ghost's turn (once)
 };
 
 class Starter {
@@ -627,6 +635,9 @@ public:
         if (starting_ && in.running) {
             starting_ = false;
             out.started = true;
+        } else if (starting_ && in.ghostAfterMs > 0 && in.now - pressedAt_ >= in.ghostAfterMs) {
+            starting_ = false;
+            out.ghost = true;
         } else if (starting_ && in.now - pressedAt_ >= kStartWaitMs) {
             starting_ = false;
             out.refused = true;

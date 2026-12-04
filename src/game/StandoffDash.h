@@ -155,6 +155,11 @@ struct DashInput {
     SwingSeen swing;
     uintptr_t target = 0;    // the next enemy (PickNext), when WantsTarget said so; 0: none
     float apart = 0.0f;      // cm to him
+    // The ghost standoff (StandoffGhost.h): its draw-cut opens the chain at once, with no
+    // gap and no game's strike before it (`open`), and is itself the first strike (`force`: a
+    // strike now, with no swing of the chain's needed).
+    bool open = false;
+    bool force = false;
 };
 
 struct DashOutput {
@@ -176,8 +181,25 @@ public:
         return step_ == DashStep::Open || (step_ == DashStep::Strike && now - strikeAt_ >= kDashNextMs);
     }
 
+    // Whether the caller must pick a target this image: a swing may strike (WantsTarget), or
+    // the ghost's draw-cut forces one.
+    bool WantsTarget(uint64_t now, const SwingSeen& swing, int most, bool force) const {
+        if (force && most > 0 &&
+            (step_ == DashStep::Off || (step_ != DashStep::Armed && count_ < most))) {
+            return true;  // Off: Update opens it first (`open`), with a fresh count
+        }
+        return WantsTarget(now, swing, most);
+    }
+
     DashOutput Update(const DashInput& in) {
         DashOutput out;
+        bool opened = false;
+        if (step_ == DashStep::Off && in.open && in.most > 0 && !in.abort) {
+            step_ = DashStep::Open;
+            startAt_ = lastAt_ = in.now;
+            count_ = 0;
+            opened = true;
+        }
         if (step_ == DashStep::Off) {
             if (in.released && in.most > 0 && !in.abort) {
                 step_ = DashStep::Armed;
@@ -197,7 +219,8 @@ public:
             }
         } else {
             const bool striking = step_ == DashStep::Strike;
-            const bool mayStrike = WantsTarget(in.now, in.swing, in.most);
+            const bool mayStrike =
+                (in.force && count_ < in.most) || WantsTarget(in.now, in.swing, in.most);
             if (mayStrike && in.target) {
                 ++count_;
                 if (count_ <= kDashMostStruck) {
@@ -221,6 +244,9 @@ public:
             } else if (!striking && in.now - lastAt_ >= kDashIdleMs) {
                 Close(&out, DashEnd::Idle);
             }
+        }
+        if (opened && out.event == DashEvent::None) {
+            out.event = DashEvent::Opened;
         }
         out.count = count_;
         out.slow = step_ != DashStep::Off;
