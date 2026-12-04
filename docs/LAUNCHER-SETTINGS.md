@@ -105,6 +105,8 @@ setting:
 | How long a hand takes to glide onto the reins, and back | `kTake` and `kLeave` of `Hold` in `ReinAnchor.h` | 0.15 s and 0.25 s | not set yet |
 | How far past what the steering uses a controller goes before its hand lets go of the reins, and comes back to take them again | `kLetGo` and `kRetake` of `Hold` in `ReinAnchor.h` | 25 cm and 15 cm | not set yet |
 | How near the game's own fist has to be to the rein's end to be the grip (else the made one) | `kGameNear` in `ReinAnchor.h` | 12 cm | not set yet |
+| Grab the reins to get on the horse (presses Y once) and let go of them to get off (Y after 1 s with no hand on them; ReinMount.h, docs/REINS-STATUS.md) | `no_rein_mount.txt` turns it off; `rein_mount.txt` with "<mount button> <dismount button> <let go s> <reach on foot cm> <after a weapon s>" | on (Y, Y, 1, 25, 3) | buttons Y, B, A or X; 0.2 to 10, 5 to 60, 0 to 20; not tested in the game |
+| In the saddle, how far past the reins' reach a press still takes them when nothing else is nearer | the 12th number of `reins.txt` | 26 cm | 5 to 60, not under the reach |
 | How much deeper in the palm the scabbard is than in the game | `kHoldDeeper` in `NativeDraw.h` | 2.4 cm | confirmed |
 | Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | confirmed |
 | What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |

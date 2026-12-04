@@ -182,7 +182,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_bend.txt",
         L"eye_tag.txt",
         L"launcher_dev.txt",
-        L"react_solo.txt", L"recenter.txt", L"ride_camera.txt", L"ride_steer.txt",
+        L"react_solo.txt", L"recenter.txt", L"rein_mount.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"training_mode.txt",
         L"unsupported_build.txt", L"view_patch.txt",
     };
@@ -269,6 +269,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep him upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
+        // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
+        {Tab::Movement, L"no_rein_mount.txt", Kind::Off, L"Grab the reins to get on the horse, let go of them to get off", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},

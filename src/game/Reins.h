@@ -29,17 +29,29 @@
 // Who wins a grip (priority, highest first):
 //   1. what the hand already holds: the drawn sword or its handle (right), the scabbard
 //      (left), a gadget, the bow (LT or the left grip). Those hands never take the reins.
-//   2. the reins, for a press that starts within `reach` of them while riding.
-//   3. everything else (the sword's draw at the hilt, the bow grips, the gadgets), as before.
+//   2. the reins, for a press that starts within `reach` of them while riding, whatever
+//      gadget is near (bouts 106 to 108, the owner: a grip pressed at the reins took a kunai
+//      and hurt the horse; the kunai lies on the left forearm, by a left hand on them). The left hand
+//      takes them whatever the scabbard's anchor says (it took the scabbard there): in the
+//      saddle the sword is drawn with the right hand alone (HorseSword.h). Only the right
+//      hand gives way, to the hilt, when the press is nearer the hilt than the reins, so that
+//      the horse's one-handed draw keeps working.
+//   3. a press within `guard` of them (further than `reach`) that is nearer the reins than
+//      the hilt (right) and any gadget the hand takes: the reins too.
+//   4. everything else (the sword's draw at the hilt, the bow grips, the gadgets), as before.
 // A grip that holds the reins reaches nothing else: not the game (LB/RB), the sword, the
-// bow, nor the gadgets.
+// bow, nor the gadgets. One hand is enough (the owner: "Should just be one grip, either
+// or"): either one holds and steers them alone, by moving to a side.
+//
+// Getting on and off with them is ReinMount.h: a grip that took the reins on foot and is
+// still held when he is in the saddle holds them (Input::carry) without a new press.
 //
 // Later (not now): a flick of both hands (mushing) for the gallop. Output::gallop is its
 // place: HeadTracking presses the stick click (L3) while it is true, as the game's gallop.
 //
 // reins.txt (all numbers optional, each out of range keeps its default):
 //   <forward cm> <up cm> <half width cm> <reach cm> <pull cm> <side cm> <brake start cm>
-//   <brake full cm> <go 0-1> <dead cm> <smooth s>
+//   <brake full cm> <go 0-1> <dead cm> <smooth s> <guard cm>
 //
 // Tuned after bout 65 (2026-12-03). The hands held the reins 29 to 37 cm ahead of the hips
 // and 20 to 25 above them, while the bar was 10 up; and the hilt, in the saddle, was taken
@@ -68,13 +80,14 @@ struct Config {
     float go = 1.0f;          // the stick sent forward while held (0: the stick gives speed)
     float dead = 3.0f;        // cm of a hand's drift (sideways, or one pulled) that steers nothing
     float smooth = 0.2f;      // s over which the steer follows the hands (0: at once)
+    float guard = 26.0f;      // past `reach`, a press nearer the reins than anything else
 };
 
 inline bool Same(const Config& a, const Config& b) {
     return a.on == b.on && a.forward == b.forward && a.up == b.up &&
            a.halfWidth == b.halfWidth && a.reach == b.reach && a.pull == b.pull &&
            a.side == b.side && a.brakeStart == b.brakeStart && a.brakeFull == b.brakeFull &&
-           a.go == b.go && a.dead == b.dead && a.smooth == b.smooth;
+           a.go == b.go && a.dead == b.dead && a.smooth == b.smooth && a.guard == b.guard;
 }
 
 inline bool In(float v, float low, float high) {
@@ -100,6 +113,10 @@ inline Config Parse(bool exists, const float* n, int count) {
     take(8, 0.0f, 1.0f, &c.go);
     take(9, 0.0f, 15.0f, &c.dead);
     take(10, 0.0f, 1.0f, &c.smooth);
+    take(11, 5.0f, 60.0f, &c.guard);
+    if (c.guard < c.reach) {
+        c.guard = c.reach;
+    }
     if (c.brakeFull < c.brakeStart + 2.0f) {
         c.brakeFull = c.brakeStart + 2.0f;
     }
@@ -117,6 +134,10 @@ struct Pose {
     // right, the scabbard for the left), -1 when nothing is near or known. A press nearer
     // to that than to the reins is not theirs.
     float other[2] = {-1.0f, -1.0f};
+    // cm from each hand to the nearest gadget it would take (TorsoGadgets.h), -1 none.
+    float gadget[2] = {-1.0f, -1.0f};
+    // On foot: cm from each controller to the reins of his horse (ReinMount.h), -1 unknown.
+    float foot[2] = {-1.0f, -1.0f};
 };
 
 // Turns `in` (Jin's model space: x forward, y left, z up) by `angle` radians counter-clockwise
@@ -158,7 +179,7 @@ inline float Distance(const Config& c, const float hips[3], const float p[3]) {
     return std::sqrt(sum);
 }
 
-enum class Event { None, Near, Took, Busy, Nearer, LetGo, Dismounted };
+enum class Event { None, Near, Took, Carried, Busy, Nearer, Gadget, LetGo, Dismounted };
 enum class Mode { Free, Go, Left, Right, Slow, Stop };
 
 inline const char* ModeName(Mode m) {
@@ -177,6 +198,9 @@ struct Input {
     Pose pose;
     bool grip[2] = {};  // the player's grips
     bool busy[2] = {};  // the hand already holds something (see the priority above)
+    // The grip took the reins on foot to get on (ReinMount.h) and is still held: in the
+    // saddle it holds them without a new press, wherever the hand is.
+    bool carry[2] = {};
     float dt = 0.0f;    // s since the last update, for the smoothing (0: none)
 };
 
@@ -209,6 +233,7 @@ public:
             out.distance[side] =
                 valid ? Distance(c, in.pose.hips, in.pose.hand[side]) : -1.0f;
             const bool within = out.distance[side] >= 0.0f && out.distance[side] <= c.reach;
+            const bool guarded = out.distance[side] >= 0.0f && out.distance[side] <= c.guard;
             const bool press = in.grip[side] && !gripWas_[side];
             if (held_[side]) {
                 if (!riding) {
@@ -222,18 +247,23 @@ public:
                         offset_[side][i] = in.pose.hand[side][i] - grab_[side][i];
                     }
                 }
-            } else if (riding && press && within) {
-                const float other = in.pose.other[side];
+            } else if (riding && valid && in.grip[side] && in.carry[side] && !in.busy[side]) {
+                Take(side, in);  // the grip that got him on
+                out.event[side] = Event::Carried;
+            } else if (riding && press && guarded) {
+                // Only the right hand gives way to the hilt (the left takes the reins, not the
+                // scabbard: the draw in the saddle is the right hand's alone).
+                const float other = side == 1 ? in.pose.other[side] : -1.0f;
+                const float gadget = in.pose.gadget[side];
+                const float d = out.distance[side];
                 if (in.busy[side]) {
                     out.event[side] = Event::Busy;
-                } else if (other >= 0.0f && other < out.distance[side]) {
-                    out.event[side] = Event::Nearer;  // the hilt or the scabbard takes it
+                } else if (other >= 0.0f && other < d) {
+                    out.event[side] = Event::Nearer;  // the hilt takes it
+                } else if (!within && gadget >= 0.0f && gadget < d) {
+                    out.event[side] = Event::Gadget;  // past the reach: nearest wins
                 } else {
-                    held_[side] = true;
-                    for (int i = 0; i < 3; ++i) {
-                        grab_[side][i] = in.pose.hand[side][i];
-                        offset_[side][i] = 0.0f;
-                    }
+                    Take(side, in);
                     out.event[side] = Event::Took;
                 }
             } else if (riding && within && !near_[side] && !in.grip[side] && !in.busy[side]) {
@@ -269,6 +299,14 @@ public:
     }
 
 private:
+    void Take(int side, const Input& in) {
+        held_[side] = true;
+        for (int i = 0; i < 3; ++i) {
+            grab_[side][i] = in.pose.hand[side][i];
+            offset_[side][i] = 0.0f;
+        }
+    }
+
     static float Clamp(float v) {
         return std::isfinite(v) ? std::fmax(-1.0f, std::fmin(1.0f, v)) : 0.0f;
     }

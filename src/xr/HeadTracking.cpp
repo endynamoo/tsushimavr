@@ -42,6 +42,7 @@
 #include "game/RoomMove.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/ReinMount.h"
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
 #include "render/GadgetMesh.h"
@@ -1335,11 +1336,11 @@ void ReadReins() {
     read = now;
     const std::wstring path = g_exeDir + L"reins.txt";
     const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    float numbers[11] = {};
+    float numbers[12] = {};
     int count = 0;
     if (exists) {
         std::ifstream file(path);
-        while (file && count < 11 && file >> numbers[count]) {
+        while (file && count < 12 && file >> numbers[count]) {
             ++count;
         }
     }
@@ -1352,9 +1353,10 @@ void ReadReins() {
                 "each side; a grip pressed within %.0f cm takes them. Pull one side %.0f cm "
                 "back (or both hands %.0f cm to a side) for a full turn; both back %.0f cm "
                 "slows, %.0f stops; held, it goes at %.2f; %.0f cm of drift steers nothing, "
-                "and the steer follows over %.2f s",
+                "and the steer follows over %.2f s; within %.0f cm a press nearer them than "
+                "the hilt or a gadget takes them too",
                 next.forward, next.up, next.halfWidth, next.reach, next.pull, next.side,
-                next.brakeStart, next.brakeFull, next.go, next.dead, next.smooth);
+                next.brakeStart, next.brakeFull, next.go, next.dead, next.smooth, next.guard);
         } else {
             Log("reins: off (no reins.txt)");
         }
@@ -1364,6 +1366,81 @@ void ReadReins() {
 
 const char* ReinGrip(int side) {
     return side == 0 ? "LG" : "RG";
+}
+
+// Getting on and off with the reins (game/ReinMount.h): no_rein_mount.txt turns it off,
+// rein_mount.txt may name the buttons and the times. Only PollActions' thread.
+reinmount::Config g_mountConfig;
+reinmount::Mount g_mount;
+reinmount::Output g_mountOut;  // the last update's, for the button (PressReinButton)
+
+void ReadReinMount() {
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    const bool off = GetFileAttributesW((g_exeDir + L"no_rein_mount.txt").c_str()) !=
+                     INVALID_FILE_ATTRIBUTES;
+    char text[256] = {};
+    {
+        std::ifstream file(g_exeDir + L"rein_mount.txt");
+        if (file) {
+            file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
+        }
+    }
+    const reinmount::Config next = reinmount::Parse(!off, text);
+    static bool logged = false;
+    if (!logged || !reinmount::Same(next, g_mountConfig)) {
+        logged = true;
+        if (next.on) {
+            Log("reins: getting on and off with them ON: on foot a grip within %.0f cm of his "
+                "horse's reins presses %s to get on; riding, no hand on them for %.1f s (%.1f "
+                "after the sword, the bow or a gadget) presses %s to get off",
+                next.reach, reinmount::ButtonName(next.mount), next.letGo,
+                std::fmax(next.letGo, next.afterWeapon), reinmount::ButtonName(next.dismount));
+        } else {
+            Log("reins: getting on and off with them off (no_rein_mount.txt)");
+        }
+    }
+    g_mountConfig = next;
+}
+
+// The cm from each hand to the nearest gadget it would take now (within its reach), or -1.
+void NearestGadgets(float out[2]) {
+    namespace tg = torsogadgets;
+    out[0] = out[1] = -1.0f;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_gadgetMutex);
+    if (!g_gadgetConfig.on || g_gadgetReachTick == 0 || now - g_gadgetReachTick > 200 ||
+        !g_gadgetReach.known) {
+        return;
+    }
+    for (int side = 0; side < 2; ++side) {
+        for (int i = 0; i < tg::kItems; ++i) {
+            const tg::Item item = tg::kPlaces[i].item;
+            const float d = g_gadgetReach.distance[side][i];
+            if (tg::kPlaces[i].built && tg::HandTakes(item, side) && d >= 0.0f &&
+                d <= tg::ItemReach(g_gadgetConfig, item) && (out[side] < 0.0f || d < out[side])) {
+                out[side] = d;
+            }
+        }
+    }
+}
+
+// The mount's or dismount's button (ReinMount.h), after the sword's buttons, which drop Y
+// while the sword is put away.
+void PressReinButton(input::GamepadState* pad) {
+    if (!g_mountOut.press) {
+        return;
+    }
+    switch (g_mountOut.button) {
+        case reinmount::Button::Y: pad->y = true; break;
+        case reinmount::Button::B: pad->b = true; break;
+        case reinmount::Button::A: pad->a = true; break;
+        case reinmount::Button::X: pad->x = true; break;
+    }
 }
 
 // Takes the grips that hold the reins out of `pad`, so that nothing after this sees them.
@@ -1395,6 +1472,65 @@ void TakeReins(input::GamepadState* pad) {
     in.busy[0] = sword.scabbard || bow || g_gadgetGrip[0].load(std::memory_order_relaxed);
     in.busy[1] = sword.handle || (sword.known && !sword.stored) || bow ||
                  g_gadgetGrip[1].load(std::memory_order_relaxed);
+    NearestGadgets(in.pose.gadget);
+    // Getting on and off (ReinMount.h), with the reins' last update; then the reins, which
+    // a grip that got him on holds without a new press.
+    ReadReinMount();
+    {
+        reinmount::Input mount;
+        mount.now = now;
+        mount.riding = !in.pose.known ? -1 : in.pose.riding ? 1 : 0;
+        mount.reinsHeld = config.on && g_reins.last().any();
+        mount.weaponOut = (sword.known && !sword.stored) || bow;
+        for (int side = 0; side < 2; ++side) {
+            mount.grip[side] = in.grip[side];
+            mount.busy[side] = in.busy[side];
+            mount.foot[side] = in.pose.foot[side];
+            mount.other[side] = in.pose.other[side];
+            mount.gadget[side] = in.pose.gadget[side];
+        }
+        g_mountOut = g_mount.Update(g_mountConfig, mount);
+        const reinmount::Output& m = g_mountOut;
+        const int side = m.side >= 0 && m.side < 2 ? m.side : 0;
+        switch (m.event) {
+            case reinmount::Event::Mount:
+                Log("reins: %s took his horse's reins on foot (%.0f cm from them): %s to get on%s",
+                    ReinGrip(side), mount.foot[side], reinmount::ButtonName(g_mountConfig.mount),
+                    m.press ? "" : " (not pressed: too soon after the last press)");
+                PulseHand(side, 0.5f, 35000000);
+                break;
+            case reinmount::Event::Refused:
+                Log("reins: %s pressed %.0f cm from his horse's reins, but %s: not taken",
+                    ReinGrip(side), mount.foot[side],
+                    mount.busy[side] ? "the hand holds something"
+                                     : "the sword is drawn or the bow is up");
+                break;
+            case reinmount::Event::Elsewhere:
+                Log("reins: %s pressed %.0f cm from his horse's reins, but %.0f cm from the %s "
+                    "and %.0f from a gadget: that takes it",
+                    ReinGrip(side), mount.foot[side], mount.other[side],
+                    side == 0 ? "scabbard" : "hilt", mount.gadget[side]);
+                break;
+            case reinmount::Event::Carried:
+                Log("reins: %s, which got him on, holds the reins in the saddle", ReinGrip(side));
+                break;
+            case reinmount::Event::Armed:
+                Log("reins: held on this ride: no hand on them for %.1f s gets him off",
+                    g_mountConfig.letGo);
+                break;
+            case reinmount::Event::Dismount:
+                Log("reins: no hand on the reins for %.1f s: %s to get off", m.free,
+                    reinmount::ButtonName(g_mountConfig.dismount));
+                PulseHand(0, 0.3f, 25000000);
+                PulseHand(1, 0.3f, 25000000);
+                break;
+            case reinmount::Event::None:
+                break;
+        }
+        for (int s2 = 0; s2 < 2; ++s2) {
+            in.carry[s2] = m.carry[s2];
+        }
+    }
     const reins::Output out = g_reins.Update(config, in);
     for (int side = 0; side < 2; ++side) {
         g_reinHeldTick[side].store(out.held[side] ? now : 0, std::memory_order_relaxed);
@@ -1413,6 +1549,15 @@ void TakeReins(input::GamepadState* pad) {
                     ReinGrip(side), out.distance[side], at[0], at[1], at[2], in.pose.hips[0],
                     in.pose.hips[1], in.pose.hips[2]);
                 PulseHand(side, 0.5f, 35000000);
+                break;
+            case reins::Event::Carried:
+                Log("reins: %s holds the reins from getting on (%.0f cm from them)",
+                    ReinGrip(side), out.distance[side]);
+                break;
+            case reins::Event::Gadget:
+                Log("reins: %s pressed %.0f cm from the reins, past their %.0f, and %.0f cm from "
+                    "a gadget: that takes it",
+                    ReinGrip(side), out.distance[side], config.reach, in.pose.gadget[side]);
                 break;
             case reins::Event::Busy:
                 Log("reins: %s pressed %.0f cm from the reins, but the hand holds %s: not taken",
@@ -1452,8 +1597,8 @@ void TakeReins(input::GamepadState* pad) {
             in.pose.hand[0][2], in.pose.hand[1][0], in.pose.hand[1][1], in.pose.hand[1][2],
             in.pose.hips[0], in.pose.hips[1], in.pose.hips[2]);
     }
-    pad->leftShoulder = pad->leftShoulder && !out.held[0];
-    pad->rightShoulder = pad->rightShoulder && !out.held[1];
+    pad->leftShoulder = pad->leftShoulder && !out.held[0] && !g_mountOut.swallow[0];
+    pad->rightShoulder = pad->rightShoulder && !out.held[1] && !g_mountOut.swallow[1];
 }
 
 // While the reins are held, the hands give the left stick (and later the gallop).
@@ -1738,6 +1883,7 @@ void PollActions(XrTime time) {
     PlayBow(&pad, right.x, right.y, grips);
     PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
     PlayHorseCall(&pad);
+    PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
     BuzzHands();  // after the sword's pulses, which keep it waiting
     input::Update(pad);
 
