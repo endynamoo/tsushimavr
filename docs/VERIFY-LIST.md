@@ -11,7 +11,7 @@
 | 5 | VR menu opens and closes on a prayer clap | yes, "good start" | yes: OPEN/closed x2 | **verified** (animation coming) |
 | 6 | Controller overlay shows in the recording | yes | yes, in a recorded frame | **verified** (new layout not checked, you skipped it) |
 | 7 | Tanto draw (reverse grip, palm UP at it) | yes, "very good" (hand a bit far from the guard) | — | **verified**; physics, blocks, closer grip being built |
-| 8 | Crouch button view | stays up, should follow | yes: "the game crouches" x3 | **not yet**: camera rework building |
+| 8 | Crouch button view (eye anchor) | stays up, should follow | — | next restart: follows Jin down in ~0.25 s, auto-centre stays on; `camera_legacy.txt` = old camera |
 | 9 | Mushin (left stick click) | — | not run yet | next restart |
 | 10 | Mushin parry sound | — | not run yet | next restart |
 | 11 | Standoff dash chain (up to 5) | — | not run yet | next restart |
@@ -27,7 +27,7 @@
 
 ## Being built
 - Tanto parity: collisions (body, trees, world), weight, blocking in reverse grip, the hand closer to the guard, reduced damage.
-- Camera rework (eye anchor): crouch follows down smoothly; `camera_legacy.txt` switches back to the old camera.
+- VR menu: point with the index finger, trigger clicks, a Close button.
 
 ## Beta
 - Hand-to-hand combat.
