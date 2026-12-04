@@ -6,6 +6,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
 #include "render/SparkMath.h"
+#include "xr/FloatingUi.h"
 
 struct ID3D12CommandQueue;
 struct ID3D12DescriptorHeap;
@@ -18,6 +19,9 @@ namespace tsv::capture {
 // framed itself (menus, cutscenes); those belong on the virtual screen.
 struct RenderedView {
     bool vr = false;
+    // Why it is not shown from the head, for the floating UI's switch and its log. An image
+    // with no record of the camera at all is a menu, the map or a loading screen.
+    floatui::Why why = floatui::Why::NoCamera;
     cameramath::HeadSample head;
     float tanH = 0.0f;  // half-angle tangents of the rendered frustum
     float tanV = 0.0f;

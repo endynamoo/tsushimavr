@@ -16,6 +16,13 @@
 // direction lazily, like the Cyberpunk 2077 VR mods: it stays put while the head looks
 // around a little, and glides back in front when the head has turned far, or after a few
 // seconds looking elsewhere.
+//
+// With the floating UI (FloatingUi.h, on unless no_floating_ui.txt) the HUD is shown in play
+// whether or not hud.txt is there, and by default as parts (layout = 1): each corner of the
+// image, and the subtitles' strip at the bottom, on a small quad of its own, spread around
+// the place the player looks: the health and resolve below on the left, the tools and
+// prompts below on the right, the objective above. Each part faces the eyes, so its text is
+// square to them, and the middle of the view has nothing in it. layout = 0 is the band above.
 
 #include <cmath>
 #include <cstdio>
@@ -35,6 +42,8 @@ struct Settings {
     float smooth = 0.35f;     // s: how slowly it glides back
     float tilt = -6.0f;       // degrees below the head's pitch
     bool followPitch = true;  // also follow the head up and down
+    int layout = 1;           // 1: the parts (kParts quads); 0: the band, one quad
+    float spread = 1.0f;      // 0.5 to 2: how far the parts are from the middle
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -55,6 +64,8 @@ inline Settings Valid(Settings s) {
     s.threshold = Clamp(s.threshold, 5.0f, 120.0f);
     s.smooth = Clamp(s.smooth, 0.02f, 3.0f);
     s.tilt = Clamp(s.tilt, -45.0f, 45.0f);
+    s.layout = s.layout == 0 ? 0 : 1;
+    s.spread = Clamp(s.spread, 0.5f, 2.0f);
     return s;
 }
 
@@ -88,6 +99,8 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "smooth")) s.smooth = value;
         else if (!std::strcmp(name, "tilt")) s.tilt = value;
         else if (!std::strcmp(name, "follow_pitch")) s.followPitch = value != 0.0f;
+        else if (!std::strcmp(name, "layout")) s.layout = value != 0.0f ? 1 : 0;
+        else if (!std::strcmp(name, "spread")) s.spread = value;
     }
     return Valid(s);
 }
@@ -168,31 +181,96 @@ struct Quad {
     float height;
 };
 
-// The quad in front of the eyes (head = the point between them), facing them. imageTanH
-// and imageTanV are the half-width and half-height tangents of the game's image, which
-// sets the quad's shape.
-inline Quad Place(const Settings& s, const Anchor& a, const float head[3], float imageTanH,
-                  float imageTanV) {
+// A quad `distance` ahead of the eyes (head = the point between them) at that yaw and pitch
+// (radians), facing them.
+inline Quad PlaceAt(float distance, float yaw, float pitch, const float head[3]) {
     Quad quad{};
-    const float pitch = Clamp(a.pitch + s.tilt * kDeg, -80.0f * kDeg, 80.0f * kDeg);
+    pitch = Clamp(pitch, -80.0f * kDeg, 80.0f * kDeg);
     const float cp = std::cos(pitch), sp = std::sin(pitch);
-    const float cy = std::cos(a.yaw), sy = std::sin(a.yaw);
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
     // Ahead at that yaw and pitch: yaw turns -Z towards -X.
     const float ahead[3] = {-sy * cp, sp, -cy * cp};
-    for (int i = 0; i < 3; ++i) quad.position[i] = head[i] + ahead[i] * s.distance;
+    for (int i = 0; i < 3; ++i) quad.position[i] = head[i] + ahead[i] * distance;
     // Yaw about +Y, then pitch about the turned +X: q = qYaw * qPitch.
-    const float hy = 0.5f * a.yaw, hp = 0.5f * pitch;
+    const float hy = 0.5f * yaw, hp = 0.5f * pitch;
     const float yw = std::cos(hy), yy = std::sin(hy);
     const float pw = std::cos(hp), px = std::sin(hp);
     quad.orientation[0] = yw * px;
     quad.orientation[1] = yy * pw;
     quad.orientation[2] = -yy * px;
     quad.orientation[3] = yw * pw;
-    quad.width = 2.0f * s.distance * std::tan(0.5f * s.size * kDeg);
-    const float aspect = imageTanH > 0.0f && imageTanV > 0.0f ? imageTanV / imageTanH : 0.9f;
-    quad.height = quad.width * Clamp(aspect, 0.3f, 3.0f);
     return quad;
 }
+
+// The game image's height over its width as the eyes see it.
+inline float ImageAspect(float imageTanH, float imageTanV) {
+    const float aspect = imageTanH > 0.0f && imageTanV > 0.0f ? imageTanV / imageTanH : 0.9f;
+    return Clamp(aspect, 0.3f, 3.0f);
+}
+
+// The quad in front of the eyes (head = the point between them), facing them. imageTanH
+// and imageTanV are the half-width and half-height tangents of the game's image, which
+// sets the quad's shape.
+inline Quad Place(const Settings& s, const Anchor& a, const float head[3], float imageTanH,
+                  float imageTanV) {
+    Quad quad = PlaceAt(s.distance, a.yaw, a.pitch + s.tilt * kDeg, head);
+    quad.width = 2.0f * s.distance * std::tan(0.5f * s.size * kDeg);
+    quad.height = quad.width * ImageAspect(imageTanH, imageTanV);
+    return quad;
+}
+
+// --- The parts (layout = 1) ------------------------------------------------------------------
+
+// A part of the image (u0, v0 to u1, v1, from 0 to 1, v down) and where its middle is shown,
+// in degrees from the anchor (yaw: left positive; pitch: up positive), before the spread.
+struct Part {
+    const char* name;
+    float u0, v0, u1, v1;
+    float yaw, pitch;
+};
+
+inline constexpr int kParts = 5;
+
+// Ghost of Tsushima's HUD: health, resolve and the tools at the bottom left; the prompts,
+// arrows and the selected tool's count at the bottom right; the objective and the notices
+// at the top left; the pick-ups and the wind's prompts at the top right; the subtitles at
+// the bottom in the middle. The parts below are lower than the ones above, where the eyes
+// glance down without the head (a dashboard's place); none is in the middle of the view.
+// The shader (shaders/hud.hlsl) has the same rectangles: change both together.
+inline const Part* Parts() {
+    static const Part parts[kParts] = {
+        {"bottom left", 0.00f, 0.70f, 0.32f, 1.00f, 17.0f, -15.0f},
+        {"bottom right", 0.68f, 0.70f, 1.00f, 1.00f, -17.0f, -15.0f},
+        {"top left", 0.00f, 0.00f, 0.32f, 0.25f, 17.0f, 11.0f},
+        {"top right", 0.68f, 0.00f, 1.00f, 0.25f, -17.0f, 11.0f},
+        {"subtitles", 0.32f, 0.80f, 0.68f, 1.00f, 0.0f, -17.0f},
+    };
+    return parts;
+}
+
+// One part's quad: as big as it is in the band's quad (`size` degrees for the whole image),
+// moved to its own place around the anchor, and facing the eyes.
+inline Quad PlacePart(const Settings& s, const Anchor& a, const float head[3], float imageTanH,
+                      float imageTanV, const Part& p) {
+    const float yaw = a.yaw + p.yaw * s.spread * kDeg;
+    const float pitch = a.pitch + (s.tilt + p.pitch * s.spread) * kDeg;
+    Quad quad = PlaceAt(s.distance, yaw, pitch, head);
+    const float du = p.u1 - p.u0, dv = p.v1 - p.v0;
+    quad.width = 2.0f * s.distance * std::tan(0.5f * du * s.size * kDeg);
+    quad.height = du > 0.0f ? quad.width * dv / du * ImageAspect(imageTanH, imageTanV) : 0.0f;
+    return quad;
+}
+
+// How much of a pixel (u, v) a part keeps: 1 inside it, fading over `feather` (in u and v) at
+// its rim, so that each part reads as a card with soft edges and not a cut-out of the world.
+// The shader (shaders/hud.hlsl) does the same.
+inline float PartAlpha(float u, float v, const Part& p, float feather) {
+    const float inside = std::fmin(std::fmin(u - p.u0, p.u1 - u), std::fmin(v - p.v0, p.v1 - v));
+    const float t = Clamp(inside / (feather > 1.0e-6f ? feather : 1.0e-6f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+inline constexpr float kPartFeather = 0.012f;
 
 // How much of a pixel of the image (u, v from 0 to 1) the quad keeps, before the key: 1 in
 // the band along each side, fading to 0 towards the middle. The shader does the same.

@@ -101,6 +101,10 @@ bool LatestHead(cameramath::HeadSample* out);
 // The camera hook decides per image whether the gameplay camera is in control.
 bool ImmersiveWanted();
 
+// The floating UI (FloatingUi.h, docs/FLOATING-UI.md): on unless no_floating_ui.txt is in the
+// game folder (looked at once a second on the XR thread). Any thread.
+bool FloatingUiOn();
+
 // Player-requested recenter (hold the right stick click). The camera recenters
 // when the count changes.
 void RequestRecenter();

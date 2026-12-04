@@ -1,13 +1,12 @@
 #include "xr/HudLayer.h"
 
-#include <d3dcompiler.h>
-
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <vector>
 
 #include "common/Log.h"
+#include "render/ShaderSet.h"
 #include "xr/HudLayout.h"
 
 namespace tsv::xr::hudlayer {
@@ -32,66 +31,15 @@ hud::Settings g_settings;
 hud::Anchor g_anchor;
 LARGE_INTEGER g_lastLayer{};
 
-const char* kShader = R"(
-cbuffer Hud : register(b0) {
-    float band;
-    float opacity;
-    float key;
-    float pad;
-};
-Texture2D<float4> source : register(t0);
-SamplerState linearSampler : register(s0);
+bool g_floating = true;  // the floating UI is on: the HUD is shown without hud.txt
+bool g_fileThere = false;  // hud.txt
 
-struct VSOut {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
-
-VSOut VSMain(uint id : SV_VertexID) {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    VSOut output;
-    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    output.uv = uv;
-    return output;
-}
-
-// HudLayout.h BandAlpha, then the key. Premultiplied: the runtime blends with the alpha.
-float4 PSMain(VSOut input) : SV_Target {
-    float2 uv = input.uv;
-    float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    float feather = band * 0.25;
-    float a = 1.0 - smoothstep(band - feather, band, edge);
-    float3 color = source.Sample(linearSampler, uv).rgb;
-    if (key > 0.0) {
-        float bright = max(color.r, max(color.g, color.b));
-        a *= smoothstep(key, min(key + 0.1, 1.0), bright);
-    }
-    a *= opacity;
-    return float4(color * a, a);
-}
-)";
-
+// The shaders: shaders/hud.hlsl (render/ShaderSet.h), DXIL built with the mod. They used to be
+// compiled here from HLSL to DXBC at run time, with a branch, which is what a tester's NVIDIA
+// driver overflowed its compiler's stack on (2026-12-03).
 bool CreatePipeline(DXGI_FORMAT format) {
-    ID3DBlob* vs = nullptr;
-    ID3DBlob* ps = nullptr;
+    HRESULT hr = S_OK;
     ID3DBlob* error = nullptr;
-    HRESULT hr = D3DCompile(kShader, std::strlen(kShader), "hud", nullptr, nullptr, "VSMain",
-                            "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &error);
-    if (SUCCEEDED(hr)) {
-        if (error) error->Release();
-        error = nullptr;
-        hr = D3DCompile(kShader, std::strlen(kShader), "hud", nullptr, nullptr, "PSMain",
-                        "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &error);
-    }
-    if (FAILED(hr)) {
-        Log("hud: shader compile failed: %s",
-            error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
-        if (error) error->Release();
-        if (vs) vs->Release();
-        return false;
-    }
-    if (error) error->Release();
-
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     range.NumDescriptors = 1;
@@ -125,16 +73,12 @@ bool CreatePipeline(DXGI_FORMAT format) {
         Log("hud: root signature failed (0x%08X)", static_cast<unsigned>(hr));
         if (error) error->Release();
         if (signature) signature->Release();
-        vs->Release();
-        ps->Release();
         return false;
     }
     signature->Release();
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = g_root;
-    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pso.SampleMask = UINT_MAX;
     pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -144,13 +88,14 @@ bool CreatePipeline(DXGI_FORMAT format) {
     pso.NumRenderTargets = 1;
     pso.RTVFormats[0] = format;
     pso.SampleDesc = {1, 0};
-    hr = g_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&g_pso));
-    vs->Release();
-    ps->Release();
+    shaders::Kind kind = shaders::Kind::Dxil;
+    const char* step = "pipeline";
+    hr = shaders::CreatePipeline(g_device, pso, "hud", &g_pso, &kind, &step);
     if (FAILED(hr)) {
-        Log("hud: PSO failed (0x%08X)", static_cast<unsigned>(hr));
+        Log("hud: %s failed (0x%08X)", step, static_cast<unsigned>(hr));
         return false;
     }
+    Log("hud: pipeline ready (shaders %s)", shaders::KindName(kind));
     return true;
 }
 
@@ -160,10 +105,12 @@ void ReadSettings() {
                            std::istreambuf_iterator<char>());
     g_settings = hud::Parse(text);
     Log("hud: settings distance=%.2f m size=%.0f deg band=%.2f opacity=%.2f key=%.2f "
-        "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d",
+        "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
+        "layout=%s spread=%.2f",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
-        g_settings.tilt, g_settings.followPitch ? 1 : 0);
+        g_settings.tilt, g_settings.followPitch ? 1 : 0,
+        g_settings.layout ? "parts" : "band", g_settings.spread);
 }
 
 }  // namespace
@@ -228,33 +175,48 @@ bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_
         rtv.ptr += g_rtvSize;
     }
     g_ready = true;
-    Log("hud: layer ready %ux%u format=%d images=%u (on with hud.txt)", g_width, g_height,
-        static_cast<int>(format), count);
+    Log("hud: layer ready %ux%u format=%d images=%u (on with the floating UI or hud.txt)",
+        g_width, g_height, static_cast<int>(format), count);
     return true;
+}
+
+void SetFloating(bool on) {
+    if (on != g_floating) {
+        g_floating = on;
+        Log("hud: the floating UI is %s", on ? "on: the HUD is shown in play" : "off");
+        g_anchor = hud::Anchor{};
+    }
 }
 
 bool Wanted() {
     static uint64_t lastCheck = 0;
-    static bool on = false;
     static FILETIME lastWrite{};
+    static bool read = false;
     const uint64_t now = GetTickCount64();
-    if (now - lastCheck < 1000) {
-        return on && g_ready;
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        const bool there = GetFileAttributesExW((g_dir + L"hud.txt").c_str(),
+                                                GetFileExInfoStandard, &data) != 0;
+        if (there != g_fileThere) {
+            g_fileThere = there;
+            Log("hud: hud.txt %s", there ? "there" : "gone (the defaults)");
+            g_anchor = hud::Anchor{};
+            if (!there) {
+                // Without the file, the defaults: as an empty hud.txt.
+                g_settings = hud::Parse("");
+                lastWrite = {};
+            }
+        }
+        if (there && CompareFileTime(&data.ftLastWriteTime, &lastWrite) != 0) {
+            lastWrite = data.ftLastWriteTime;
+            ReadSettings();
+        } else if (!read) {
+            ReadSettings();  // logs the defaults once
+        }
+        read = true;
     }
-    lastCheck = now;
-    WIN32_FILE_ATTRIBUTE_DATA data{};
-    const bool there =
-        GetFileAttributesExW((g_dir + L"hud.txt").c_str(), GetFileExInfoStandard, &data) != 0;
-    if (there != on) {
-        on = there;
-        Log("hud: %s", on ? "ON (hud.txt)" : "OFF");
-        g_anchor = hud::Anchor{};
-    }
-    if (on && CompareFileTime(&data.ftLastWriteTime, &lastWrite) != 0) {
-        lastWrite = data.ftLastWriteTime;
-        ReadSettings();
-    }
-    return on && g_ready;
+    return (g_floating || g_fileThere) && g_ready;
 }
 
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
@@ -296,7 +258,8 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     ID3D12DescriptorHeap* heaps[] = {heap};
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootDescriptorTable(0, source);
-    const float constants[4] = {g_settings.band, g_settings.opacity, g_settings.key, 0.0f};
+    const float constants[4] = {g_settings.band, g_settings.opacity, g_settings.key,
+                                static_cast<float>(g_settings.layout)};
     list->SetGraphicsRoot32BitConstants(1, 4, constants, 0);
     list->SetPipelineState(g_pso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -314,12 +277,12 @@ void Release() {
     g_acquired = false;
 }
 
-bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
-           float imageTanH, float imageTanV, XrCompositionLayerQuad* quad) {
-    if (!g_drawn || !quad) {
-        return false;
+int Layers(XrSpace space, const float head[3], const float headOrientation[4],
+           float imageTanH, float imageTanV, XrCompositionLayerQuad* quads, int maxQuads) {
+    if (!g_drawn || !quads || maxQuads < 1) {
+        return 0;
     }
-    g_drawn = false;  // one frame's drawing, one quad
+    g_drawn = false;  // one frame's drawing, one set of quads
     LARGE_INTEGER frequency{};
     LARGE_INTEGER now{};
     QueryPerformanceFrequency(&frequency);
@@ -338,21 +301,38 @@ bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
         Log("hud: anchor %s (%d) head yaw=%.0f pitch=%.0f deg", firstPlace ? "placed" : "gliding",
             g_anchor.glides, yaw / hud::kDeg, pitch / hud::kDeg);
     }
-    const hud::Quad placed = hud::Place(g_settings, g_anchor, head, imageTanH, imageTanV);
-    *quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
-    quad->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-    quad->space = space;
-    quad->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    quad->subImage.swapchain = g_swapchain;
-    quad->subImage.imageRect.offset = {0, 0};
-    quad->subImage.imageRect.extent = {static_cast<int32_t>(g_width),
-                                       static_cast<int32_t>(g_height)};
-    quad->subImage.imageArrayIndex = 0;
-    quad->pose.position = {placed.position[0], placed.position[1], placed.position[2]};
-    quad->pose.orientation = {placed.orientation[0], placed.orientation[1],
-                              placed.orientation[2], placed.orientation[3]};
-    quad->size = {placed.width, placed.height};
-    return true;
+    const auto fill = [&](XrCompositionLayerQuad* quad, const hud::Quad& placed, float u0,
+                          float v0, float u1, float v1) {
+        *quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+        quad->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        quad->space = space;
+        quad->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        quad->subImage.swapchain = g_swapchain;
+        const int32_t x0 = static_cast<int32_t>(u0 * g_width + 0.5f);
+        const int32_t y0 = static_cast<int32_t>(v0 * g_height + 0.5f);
+        const int32_t x1 = static_cast<int32_t>(u1 * g_width + 0.5f);
+        const int32_t y1 = static_cast<int32_t>(v1 * g_height + 0.5f);
+        quad->subImage.imageRect.offset = {x0, y0};
+        quad->subImage.imageRect.extent = {x1 > x0 ? x1 - x0 : 1, y1 > y0 ? y1 - y0 : 1};
+        quad->subImage.imageArrayIndex = 0;
+        quad->pose.position = {placed.position[0], placed.position[1], placed.position[2]};
+        quad->pose.orientation = {placed.orientation[0], placed.orientation[1],
+                                  placed.orientation[2], placed.orientation[3]};
+        quad->size = {placed.width, placed.height};
+    };
+    // The parts need a quad each; a runtime that takes fewer layers gets the band.
+    if (g_settings.layout == 1 && maxQuads >= hud::kParts) {
+        const hud::Part* parts = hud::Parts();
+        for (int i = 0; i < hud::kParts; ++i) {
+            fill(&quads[i],
+                 hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
+                 parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
+        }
+        return hud::kParts;
+    }
+    fill(&quads[0], hud::Place(g_settings, g_anchor, head, imageTanH, imageTanV), 0.0f, 0.0f,
+         1.0f, 1.0f);
+    return 1;
 }
 
 void Destroy() {

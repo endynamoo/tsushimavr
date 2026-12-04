@@ -159,7 +159,7 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"sparks", L"no_sparks_pipeline.txt"},        // the sparks of a block
     {"panel", L"no_panel_pipeline.txt"},          // the old world-space menu (not drawn now)
     {"gadget_meshes", L"no_gadget_meshes_pipeline.txt"},  // the torso gadgets' meshes
-    {"hud", L"no_hud_pipeline.txt"},              // the HUD's panel (hud.txt)
+    {"hud", L"no_hud_pipeline.txt"},              // the HUD's quads (the floating UI, hud.txt)
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

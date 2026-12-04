@@ -6,8 +6,10 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "xr/FloatingUi.h"
 #include "xr/HorseBack.h"
 #include "xr/HudLayer.h"
+#include "xr/HudLayout.h"
 #include "xr/RideSteer.h"
 #include "xr/StickShift.h"
 
@@ -122,6 +124,12 @@ std::atomic<bool> g_headPoseValid{false};
 std::atomic<uint32_t> g_headSeq{0};  // seqlock around g_headSample (XR thread writes)
 cameramath::HeadSample g_headSample;
 std::atomic<bool> g_immersive{false};
+// The floating UI (FloatingUi.h): on unless no_floating_ui.txt; the XR thread looks once a
+// second. The cylinder extension, if the runtime has it, curves its screen; the runtime's
+// most layers says whether the HUD's parts fit.
+std::atomic<bool> g_floatingUi{true};
+bool g_cylinderExtension = false;
+uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
 std::atomic<uint64_t> g_stickClickTick{0};
 std::atomic<uint64_t> g_stickTouchTick{0};
@@ -2183,7 +2191,8 @@ bool TrainingMode() {
 // - the blit, the only one that is needed, after the headset's first 3 frames;
 // - then the overlays, one by one: the scabbard's highlight 3 s after the game's image first
 //   reached the headset, the sparks 3 s later, the torso gadgets' meshes 3 s after that, and
-//   the HUD's panel (hud.txt) last. Each can be left out (crash::PipelineAllowed: safe mode,
+//   the HUD's quads (the floating UI, or hud.txt) last. Each can be left out
+//   (crash::PipelineAllowed: safe mode,
 //   no_highlight_pipeline.txt, no_sparks_pipeline.txt, no_gadget_meshes_pipeline.txt,
 //   no_hud_pipeline.txt);
 // - the debug blit when debug_overlay.txt is first there, and the panel when it is first
@@ -2269,7 +2278,8 @@ bool CreateHudLayer();  // the HUD in VR, below
 
 // The HUD's panel has a swapchain of its own besides its pipeline (xr/HudLayer.cpp). OpenXR
 // lets a session make a swapchain at any time, so it waits here with the other overlays
-// instead of being made while the session is set up. It is drawn only while hud.txt is there.
+// instead of being made while the session is set up. It is drawn in play while the floating UI
+// is on (no_floating_ui.txt turns it off) or hud.txt is there.
 bool MakeHud() { return CreateHudLayer(); }
 
 // The overlays in the order they are made, with the names that crash::PipelineAllowed and
@@ -2837,6 +2847,7 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     capture::RenderedView view = camera::RenderedViewFor(probe::FrameIndex());
     if (!g_immersive.load(std::memory_order_relaxed)) {
         view.vr = false;
+        view.why = floatui::Why::Unfocused;
     }
     cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(width),
                               static_cast<float>(height), &view.tanH, &view.tanV);
@@ -2866,21 +2877,173 @@ void RecordHud(bool haveGame) {
     hudlayer::Record(g_list, g_srvHeap, srv);
 }
 
-// At the end of the frame: the quad, if it was drawn, at the live head.
-bool HudQuad(const XrView* views, uint32_t viewCount, XrCompositionLayerQuad* quad) {
+// At the end of the frame: the quads, if they were drawn, at the live head.
+int HudQuads(const XrView* views, uint32_t viewCount, XrCompositionLayerQuad* quads,
+             int maxQuads) {
     if (viewCount < 2) {
-        return false;
+        return 0;
     }
     const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
                            (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
                            (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
     const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
                                   views[0].pose.orientation.z, views[0].pose.orientation.w};
-    return hudlayer::Layer(g_space, head, orientation, g_frames[1].view.tanH,
-                           g_frames[1].view.tanV, quad);
+    return hudlayer::Layers(g_space, head, orientation, g_frames[1].view.tanH,
+                            g_frames[1].view.tanV, quads, maxQuads);
 }
 
 // --- end of the HUD in VR ------------------------------------------------------------------
+
+// --- The floating UI's screen (FloatingUi.h, docs/FLOATING-UI.md) ---------------------------
+// When the game is not shown from the head (a menu, the map, a loading screen, a cutscene, a
+// dialogue), its whole image is on a big screen that stays put in the room, placed in front
+// of the head when it opens. The runtime draws it as a layer of its own and keeps it still as
+// the head moves, which is what makes it readable and comfortable; nothing else is drawn, so
+// the room around it is black. no_floating_ui.txt gives the old screen: 1.6 x 0.9 m, 2 m
+// ahead of where the headset was centred.
+
+struct FloatingScreen {
+    floatui::ScreenSettings settings;
+    floatui::Screen screen;
+    floatui::Switches switches;
+    LARGE_INTEGER last{};
+    bool flickerLogged = false;
+};
+FloatingScreen g_floating;  // XR thread only
+
+// Once a second: no_floating_ui.txt, and the screen's numbers (floating_screen.txt).
+void UpdateFloatingUi() {
+    static uint64_t lastCheck = 0;
+    static FILETIME lastWrite{};
+    static bool read = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck < 1000) {
+        return;
+    }
+    lastCheck = now;
+    const bool on = GetFileAttributesW((g_exeDir + L"no_floating_ui.txt").c_str()) ==
+                    INVALID_FILE_ATTRIBUTES;
+    if (g_floatingUi.exchange(on, std::memory_order_relaxed) != on || !read) {
+        Log("floating ui: %s", on ? "ON (no_floating_ui.txt turns it off)"
+                                  : "OFF (no_floating_ui.txt): the old screen, the HUD only "
+                                    "with hud.txt");
+        g_floating.screen = floatui::Screen{};
+    }
+    hudlayer::SetFloating(on);
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const std::wstring path = g_exeDir + L"floating_screen.txt";
+    const bool there =
+        GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0;
+    const FILETIME stamp = there ? data.ftLastWriteTime : FILETIME{};
+    if (!read || CompareFileTime(&stamp, &lastWrite) != 0) {
+        read = true;
+        lastWrite = stamp;
+        std::string text;
+        if (there) {
+            std::ifstream file(path, std::ios::binary);
+            text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+        g_floating.settings = floatui::Parse(text);
+        const floatui::ScreenSettings& s = g_floating.settings;
+        Log("floating ui: screen %.2f m wide at %.2f m (%.0f deg), %s, %.0f deg below the eyes; "
+            "glides back after %.1f s past %.0f deg or %.2f m; placed again after %.1f s closed "
+            "(%s)",
+            s.width, s.distance, 2.0f * std::atan(0.5f * s.width / s.distance) / floatui::kDeg,
+            s.curve ? (g_cylinderExtension ? "curved" : "flat (no cylinder layers)") : "flat",
+            s.drop, s.followAfter, s.followAngle, s.followMove, s.reopenGap,
+            there ? "floating_screen.txt" : "the defaults");
+    }
+}
+
+bool FloatingUiOnHere() { return g_floatingUi.load(std::memory_order_relaxed); }
+
+// The screen's layer for this frame (show: the game image is not shown from the head). Fills
+// one of quad or cylinder and returns it.
+const XrCompositionLayerBaseHeader* ScreenLayer(const XrView* views, uint32_t viewCount,
+                                                bool show, XrCompositionLayerQuad* quad,
+                                                XrCompositionLayerCylinderKHR* cylinder) {
+    LARGE_INTEGER now{};
+    LARGE_INTEGER frequency{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    FloatingScreen& f = g_floating;
+    float dt = 0.0f;
+    if (f.last.QuadPart != 0) {
+        dt = static_cast<float>(static_cast<double>(now.QuadPart - f.last.QuadPart) /
+                                static_cast<double>(frequency.QuadPart));
+    }
+    f.last = now;
+
+    // Which state the player is in, and why, for the log. One line a change, or one line
+    // a second while it flickers.
+    const floatui::Why why = show ? g_frames[1].view.why : floatui::Why::Play;
+    const float before = f.switches.since;
+    const floatui::Why was = f.switches.last;
+    if (f.switches.Note(why, dt)) {
+        if (!f.switches.Flickering()) {
+            f.flickerLogged = false;
+            Log("floating ui: %s -> %s (after %.1f s)", floatui::WhyName(was),
+                floatui::WhyName(why), before);
+        } else if (!f.flickerLogged) {
+            f.flickerLogged = true;
+            Log("floating ui: flickering between play and the screen (%d switches in a "
+                "second; now %s)", f.switches.inSecond, floatui::WhyName(why));
+        }
+    }
+
+    quad->space = g_space;
+    quad->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad->subImage.swapchain = g_eyeSwapchain[1];
+    quad->subImage.imageRect.offset = {0, 0};
+    quad->subImage.imageRect.extent = {static_cast<int32_t>(g_swapchainWidth),
+                                       static_cast<int32_t>(g_swapchainHeight)};
+    quad->subImage.imageArrayIndex = 0;
+    if (!FloatingUiOnHere() || viewCount < 2) {
+        // The old screen, fixed where the headset was centred.
+        quad->pose.orientation = {0.0f, 0.0f, 0.0f, 1.0f};
+        quad->pose.position = {0.0f, 0.0f, -2.0f};
+        quad->size = {1.6f, 0.9f};
+        return reinterpret_cast<const XrCompositionLayerBaseHeader*>(quad);
+    }
+
+    const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                           (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                           (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+    const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
+                                  views[0].pose.orientation.z, views[0].pose.orientation.w};
+    const floatui::Event event =
+        f.screen.Update(f.settings, show, head, floatui::Yaw(orientation), dt);
+    if (event != floatui::Event::None) {
+        Log("floating ui: screen %s (%s); placed %d times, glided %d; facing %.0f deg from "
+            "(%.2f, %.2f, %.2f)",
+            floatui::EventName(event), floatui::WhyName(why), f.screen.placements,
+            f.screen.glides, f.screen.yaw / floatui::kDeg, f.screen.origin[0],
+            f.screen.origin[1], f.screen.origin[2]);
+    }
+    const float aspect = floatui::ImageAspect(g_frames[1].width, g_frames[1].height);
+    if (f.settings.curve && g_cylinderExtension) {
+        const floatui::Curved c = floatui::PlaceCurved(f.settings, f.screen, aspect);
+        *cylinder = {XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+        cylinder->space = g_space;
+        cylinder->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        cylinder->subImage = quad->subImage;
+        cylinder->pose.position = {c.position[0], c.position[1], c.position[2]};
+        cylinder->pose.orientation = {c.orientation[0], c.orientation[1], c.orientation[2],
+                                      c.orientation[3]};
+        cylinder->radius = c.radius;
+        cylinder->centralAngle = c.centralAngle;
+        cylinder->aspectRatio = c.aspectRatio;
+        return reinterpret_cast<const XrCompositionLayerBaseHeader*>(cylinder);
+    }
+    const floatui::Flat flat = floatui::PlaceFlat(f.settings, f.screen, aspect);
+    quad->pose.position = {flat.position[0], flat.position[1], flat.position[2]};
+    quad->pose.orientation = {flat.orientation[0], flat.orientation[1], flat.orientation[2],
+                              flat.orientation[3]};
+    quad->size = {flat.width, flat.height};
+    return reinterpret_cast<const XrCompositionLayerBaseHeader*>(quad);
+}
+
+// --- end of the floating UI's screen -------------------------------------------------------
 
 bool CreateSwapchain() {
     uint32_t viewCount = 0;
@@ -3448,9 +3611,14 @@ bool TryCreateSession() {
     uint32_t written = 0;
     xrEnumerateInstanceExtensionProperties(nullptr, extensionCount, &written, extensions);
     bool d3d12 = false;
+    bool cylinder = false;
     for (uint32_t i = 0; i < written; ++i) {
         if (std::strcmp(extensions[i].extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) {
             d3d12 = true;
+        }
+        if (std::strcmp(extensions[i].extensionName,
+                        XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) {
+            cylinder = true;
         }
     }
     delete[] extensions;
@@ -3459,9 +3627,13 @@ bool TryCreateSession() {
         return false;
     }
 
-    const char* enabled[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    // The floating UI's curved screen is a cylinder layer (XR_KHR_composition_layer_cylinder):
+    // asked for only when the runtime lists it, so a runtime without it still starts, with a
+    // flat screen.
+    const char* enabled[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME,
+                             XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME};
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
-    createInfo.enabledExtensionCount = 1;
+    createInfo.enabledExtensionCount = cylinder ? 2 : 1;
     createInfo.enabledExtensionNames = enabled;
     std::snprintf(createInfo.applicationInfo.applicationName,
                   XR_MAX_APPLICATION_NAME_SIZE, "TsushimaVR");
@@ -3473,11 +3645,22 @@ bool TryCreateSession() {
     if (!Check(xrCreateInstance(&createInfo, &g_instance), "xrCreateInstance")) {
         return false;
     }
+    g_cylinderExtension = cylinder;
+    Log("xr: cylinder layers %s (the floating UI's screen is %s)",
+        cylinder ? "available" : "not offered by the runtime", cylinder ? "curved" : "flat");
 
     XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
     systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     if (!Check(xrGetSystem(g_instance, &systemInfo, &g_system), "xrGetSystem")) {
         return false;
+    }
+    {
+        XrSystemProperties properties{XR_TYPE_SYSTEM_PROPERTIES};
+        if (XR_SUCCEEDED(xrGetSystemProperties(g_instance, g_system, &properties)) &&
+            properties.graphicsProperties.maxLayerCount > 0) {
+            g_maxLayers = properties.graphicsProperties.maxLayerCount;
+        }
+        Log("xr: the runtime takes up to %u layers a frame", g_maxLayers);
     }
     crash::Mark(progress::Stage::Headset);
 
@@ -3814,51 +3997,35 @@ void ThreadMain() {
             projection.views = projectionViews;
         }
 
-        const bool stereo = false;  // the virtual screen is always mono
-        XrCompositionLayerQuad quadLeft{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        XrCompositionLayerQuad quadRight{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        auto setupQuad = [](XrCompositionLayerQuad& quad, XrEyeVisibility eye,
-                            uint32_t index) {
-            quad.space = g_space;
-            quad.eyeVisibility = eye;
-            quad.subImage.swapchain = g_eyeSwapchain[index];
-            quad.subImage.imageRect.offset = {0, 0};
-            quad.subImage.imageRect.extent = {static_cast<int32_t>(g_swapchainWidth),
-                                              static_cast<int32_t>(g_swapchainHeight)};
-            quad.subImage.imageArrayIndex = 0;
-            quad.pose.orientation.x = 0.0f;
-            quad.pose.orientation.y = 0.0f;
-            quad.pose.orientation.z = 0.0f;
-            quad.pose.orientation.w = 1.0f;
-            quad.pose.position.x = 0.0f;
-            quad.pose.position.y = 0.0f;
-            quad.pose.position.z = -2.0f;
-            quad.size.width = 1.6f;
-            quad.size.height = 0.9f;
-        };
-        setupQuad(quadLeft, stereo ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_BOTH,
-                  stereo ? 0 : 1);
-        if (stereo) {
-            setupQuad(quadRight, XR_EYE_VISIBILITY_RIGHT, 1);
-        }
-
-        const XrCompositionLayerBaseHeader* layers[2] = {
-            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLeft),
-            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadRight)};
         const bool firstPerson = showVr || diagnosticView;
-        // The HUD in VR: its quad over the projection, in gameplay only.
-        XrCompositionLayerQuad hudQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const bool hud =
-            rendered && showVr && !diagnosticView && HudQuad(views, viewCount, &hudQuad);
-        const XrCompositionLayerBaseHeader* firstPersonLayers[2] = {
-            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection),
-            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuad)};
+        UpdateFloatingUi();
+        // Not shown from the head: the game image on the screen (the floating UI's, or the
+        // old one with no_floating_ui.txt).
+        XrCompositionLayerQuad screenQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        XrCompositionLayerCylinderKHR screenCylinder{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+        const XrCompositionLayerBaseHeader* screenLayer =
+            ScreenLayer(views, viewCount, rendered && !firstPerson, &screenQuad, &screenCylinder);
+        // The HUD in VR: its quads over the projection, in gameplay only. The parts need a
+        // layer each, besides the projection.
+        XrCompositionLayerQuad hudQuads[hud::kParts];
+        const int hudRoom =
+            static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kParts)
+                                             : 0);
+        const int hudCount = rendered && showVr && !diagnosticView
+                                 ? HudQuads(views, viewCount, hudQuads, hudRoom)
+                                 : 0;
+        const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kParts] = {
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
+        for (int i = 0; i < hudCount; ++i) {
+            firstPersonLayers[1 + i] =
+                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
+        }
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount =
-            rendered ? (firstPerson ? (hud ? 2u : 1u) : (stereo ? 2u : 1u)) : 0u;
-        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : layers) : nullptr;
+            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) : 0u;
+        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : &screenLayer) : nullptr;
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         static bool firstFrame = false;
         if (!firstFrame && rendered && XR_SUCCEEDED(endResult)) {
@@ -4168,6 +4335,10 @@ bool LatestHead(cameramath::HeadSample* out) {
         }
     }
     return false;
+}
+
+bool FloatingUiOn() {
+    return g_floatingUi.load(std::memory_order_relaxed);
 }
 
 bool ImmersiveWanted() {
