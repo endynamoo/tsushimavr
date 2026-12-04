@@ -65,6 +65,10 @@ void HoldY(unsigned ms);
 void ReleaseY(unsigned ms);
 // Holds D-pad up for `ms`: the game's standoff start, from the thumb push (Standoff.h).
 void PressDpadUp(unsigned ms);
+// Holds D-pad right for `ms`: the game's own put-away of the sword, whose animation starts
+// with the flick after a fight (blade_wipe.txt, BladeWipe.h). Not the player's own D-pad right
+// (xr::StowAsked), so the mod draws the sword again if the game puts it away.
+void PressDpadRight(unsigned ms);
 void PulseAttack();
 void FocusGame();
 

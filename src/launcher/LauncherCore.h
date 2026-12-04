@@ -203,6 +203,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"no_ground_rays.txt", Kind::Off, L"Dropped items lie along the ground", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_blade_stick.txt", Kind::Off, L"The katana can stick in the ground", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"physical_sword.txt", Kind::On, L"The drawn katana stops at solid things", 0, {}, {}, {}, Rule::None, false, true},
+        // On by default (the owner's rule of 2026-12-03); not headset-tested yet (docs/BLADE-WIPE.md).
+        {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Wipe the blade: the left hand pinches the drawn blade and slides to the tip, the game's own move flicks it", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Sword, L"no_sword_body.txt", Kind::Off, L"The drawn katana stops at Jin's own body", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_highlight.txt", Kind::Off, L"Highlight on the scabbard", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Combat, L"no_arrow_assist.txt", Kind::Off, L"An arrow near an enemy is helped onto him a little", 0, {}, {}, {}, Rule::None, false, false},

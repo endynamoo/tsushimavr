@@ -404,7 +404,10 @@ inline float ToSegment(const float p[3], const float a[3], const float b[3]) {
 
 // The game's own fingers in each grip of the anchors, from the same recording as those
 // (2026-12-01): how far each joint is bent, in degrees.
-enum Grips { kRightHilt, kLeftHilt, kLeftScabbard, kGripCount };
+// kLeftBlade: the left hand pinching the blade's back to wipe it (BladeWipe.h). Not measured:
+// the game has no such grip. The fingers curl over a blade about 0.8 cm thick, and the thumb
+// lies on the far flat; its base is the game's own.
+enum Grips { kRightHilt, kLeftHilt, kLeftScabbard, kLeftBlade, kGripCount };
 struct GripPose {
     int side;
     float bend[kFingers][3];
@@ -424,7 +427,9 @@ inline constexpr GripPose kGripPoses[kGripCount] = {
     // The scabbard is 2.4 cm deeper in the palm than in the recording, which puts the four
     // fingers within 0.5 cm of it. The thumb is in kThumbPoses.
     {0, {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {0, 0, 0}},
-     true, {0, 0, 0}, {0, 0, 0}}};
+     true, {0, 0, 0}, {0, 0, 0}},
+    {0, {{30, 45, 30}, {35, 50, 30}, {40, 55, 35}, {45, 55, 40}, {10, 25, 30}},
+     false, {0, 0, 0}, {0, 0, 0}}};
 
 // The thumb on the scabbard: wrapped round it (73 degrees), ready to push, and flat with
 // its tip beside the guard, as it pushes that up. The recorded thumb is near the flat one.

@@ -40,6 +40,7 @@ render scale for the headset.
 | Blade weight (1 is the lighter one that the player chose) | `sword_weight.txt` | 1 | 0 (off) to 2 |
 | Blade weight with both hands, as a share of that | `kBothHands` in `NativeWeight.h` | 0.6 | confirmed |
 | The drawn katana stops at Jin's own body (SWORD-BODY.md) | `no_sword_body.txt` turns it off | on | on or off |
+| Wipe the blade (BLADE-WIPE.md): the left grip on the drawn blade, past the guard, pinches it; sliding toward the tip starts the game's own put-away (its flick) and Jin's arms, not his legs, follow it as far as the hand has pushed | `blade_wipe.txt`, words on any line: "none" (no game move, the anchor only) or "stow", "follow <ms>", "right <0-1>", "left <0-1>", "probe" | off (on in the launcher's defaults: stow, 1200, 0.85, 0) | 200 to 5000 ms, 0 to 1; not tested in the game yet |
 | Scabbard highlight | `no_highlight.txt` turns it off | on | on or off |
 | Keep the sword in the moved hand | `no_sword_hold.txt` turns it off | on | on or off |
 | Turn the sword and scabbard half way | `no_sword_turn.txt` turns it off | on | on or off |

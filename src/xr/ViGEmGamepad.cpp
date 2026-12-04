@@ -198,10 +198,15 @@ std::atomic<uint64_t> g_releaseLbUntil{0};
 std::atomic<uint64_t> g_holdYUntil{0};
 std::atomic<uint64_t> g_releaseYUntil{0};
 std::atomic<uint64_t> g_pressUpUntil{0};
+std::atomic<uint64_t> g_pressRightUntil{0};
 }  // namespace
 
 void PressDpadUp(unsigned ms) {
     g_pressUpUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void PressDpadRight(unsigned ms) {
+    g_pressRightUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
 void HoldY(unsigned ms) {
@@ -281,6 +286,9 @@ void Update(const GamepadState& state) {
     // while the sword is put away: the standoff's is meant for the game.
     if (GetTickCount64() < g_pressUpUntil.load(std::memory_order_relaxed)) {
         effective.dpadUp = true;
+    }
+    if (GetTickCount64() < g_pressRightUntil.load(std::memory_order_relaxed)) {
+        effective.dpadRight = true;  // the blade wipe's start (BladeWipe.h)
     }
     const bool modY = GetTickCount64() < g_holdYUntil.load(std::memory_order_relaxed);
     if (GetTickCount64() < g_releaseYUntil.load(std::memory_order_relaxed)) {

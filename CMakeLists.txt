@@ -595,6 +595,17 @@ set_target_properties(hilt_anchor_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for wiping the blade with the left hand (blade_wipe.txt). Run:
+#   build\bin\blade_wipe_selftest.exe
+add_executable(blade_wipe_selftest tests/blade_wipe_selftest.cpp)
+target_include_directories(blade_wipe_selftest PRIVATE src)
+target_compile_options(blade_wipe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blade_wipe_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for hands that stop at Jin's own body. Run:
 #   build\bin\self_touch_selftest.exe
 add_executable(self_touch_selftest tests/self_touch_selftest.cpp)
