@@ -159,6 +159,11 @@ uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
 std::atomic<uint64_t> g_stickClickTick{0};
 std::atomic<uint64_t> g_stickTouchTick{0};
+// The left thumb's sensors, for the standoff's start (LeftThumbSensors): -1 not there, 0, 1.
+std::atomic<int> g_leftRestSensor{-1};
+std::atomic<int> g_leftStickSensor{-1};
+std::atomic<float> g_leftStickAmount{0.0f};
+std::atomic<uint64_t> g_thumbSensorTick{0};
 std::atomic<uint64_t> g_stowTick{0};
 std::atomic<uint64_t> g_startPress{0};
 std::atomic<uint64_t> g_yPress{0};
@@ -655,6 +660,9 @@ bool LeftThumbRests(bool click) {
             now[i] = state.currentState ? 1 : 0;
         }
     }
+    g_leftStickSensor.store(now[0], std::memory_order_relaxed);
+    g_leftRestSensor.store(now[1], std::memory_order_relaxed);
+    g_thumbSensorTick.store(GetTickCount64(), std::memory_order_relaxed);
     static int last[3] = {-2, -2, -2};
     if (now[0] != last[0] || now[1] != last[1] || (click ? 1 : 0) != last[2]) {
         last[0] = now[0];
@@ -2063,6 +2071,7 @@ void PollActions(XrTime time) {
     pad.leftStickX = left.x;
     pad.leftStickY = left.y;
     roommove::SetStick(std::sqrt(left.x * left.x + left.y * left.y));
+    g_leftStickAmount.store(std::sqrt(left.x * left.x + left.y * left.y), std::memory_order_relaxed);
     // The stick goes through unrotated. The game moves Jin relative to the main
     // view, which already faces where the player looks (measured 2026-11-29: with
     // a gaze correction here, travel was off by exactly that correction).
@@ -5109,6 +5118,15 @@ bool LeftStickHeld() {
 bool LeftStickTouched() {
     const uint64_t tick = g_stickTouchTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool LeftThumbSensors(int* rest, int* stickTouch, float* stick) {
+    const uint64_t tick = g_thumbSensorTick.load(std::memory_order_relaxed);
+    const bool fresh = tick != 0 && GetTickCount64() - tick <= 200;
+    *rest = fresh ? g_leftRestSensor.load(std::memory_order_relaxed) : -1;
+    *stickTouch = fresh ? g_leftStickSensor.load(std::memory_order_relaxed) : -1;
+    *stick = fresh ? g_leftStickAmount.load(std::memory_order_relaxed) : 0.0f;
+    return fresh;
 }
 
 bool StowAsked() {

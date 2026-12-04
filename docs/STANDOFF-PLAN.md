@@ -4,6 +4,17 @@
 here was run in the game. Marks: **[static]** read in the exe, **[guess]** inferred, not
 seen live. Offsets are from the image base (the port to build 1110.1020 updated them).
 
+## The owner's design, 2026-12-04: the thumb rest, then a chain of swings
+
+This replaces the start below (the left stick click) and adds the chain. "Grip it and then
+your thumb stays on the thumb rest, and that'll kick up a slow motion, and then we QTE through
+enemies with VR motion swings. And we'll tween through the animations like we have been doing
+for the finishers." The start is the left grip on the scabbard with the thumb resting on the
+thumb rest for a beat (L3 never: it is the owner's test marker); the first strike stays as
+built; after it, each real swing taps Y for the game's next chained kill, with the finishers'
+ease. The mod has no slow motion of its own (no writer of the time scale is known). What is
+built is in [STANDOFF-STATUS.md](STANDOFF-STATUS.md).
+
 ## The owner's direction, 2026-12-03 night: a VR quick-time event
 
 "Implementing standoff with our scabbard + left stick, and it stays in VR while playing, like

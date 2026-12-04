@@ -3,12 +3,15 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "common/Log.h"
 #include "game/GameMove.h"
 #include "game/RealHit.h"
+#include "game/SlowMotion.h"
+#include "game/StandoffChain.h"
 #include "game/StandoffInput.h"
 #include "game/StandoffWatch.h"
 #include "debug/DebugTools.h"
@@ -36,8 +39,13 @@ std::atomic<uint64_t> g_tick{0};
 std::atomic<bool> g_firstPerson{true};
 std::atomic<bool> g_anyStart{false};
 std::atomic<bool> g_view{false};  // KeepView, for the camera's thread
-// The pose job's own (ThumbClick and Drive both run in DriveDraw, under its lock).
+std::atomic<bool> g_stickStart{false};
+std::atomic<bool> g_chainTap{true};
+std::atomic<int> g_chainMost{kChainMostDefault};
+std::atomic<bool> g_slowOnly{false};
+// The pose job's own (ThumbRest and Drive both run in DriveDraw, under its lock).
 Starter g_starter;
+RestBeat g_beat;
 bool g_running = false;
 // The cue's attackers are counted this often while a standoff runs (the roster is not free).
 constexpr uint64_t kCueEveryMs = 100;
@@ -84,16 +92,25 @@ void SetVr(bool exists, const std::string& text) {
     const uint32_t phasesWas = g_phases.exchange(c.phases, std::memory_order_relaxed);
     const bool firstWas = g_firstPerson.exchange(c.firstPerson, std::memory_order_relaxed);
     const bool anyWas = g_anyStart.exchange(c.anyStart, std::memory_order_relaxed);
+    const bool stickWas = g_stickStart.exchange(c.stickStart, std::memory_order_relaxed);
+    const bool tapWas = g_chainTap.exchange(c.chainTap, std::memory_order_relaxed);
+    const int mostWas = g_chainMost.exchange(c.chainMost, std::memory_order_relaxed);
+    const bool slowWas = g_slowOnly.exchange(c.slowOnly, std::memory_order_relaxed);
     if (was != c.on ||
-        (c.on && (phasesWas != c.phases || firstWas != c.firstPerson || anyWas != c.anyStart))) {
+        (c.on && (phasesWas != c.phases || firstWas != c.firstPerson || anyWas != c.anyStart ||
+                  stickWas != c.stickStart || tapWas != c.chainTap || mostWas != c.chainMost ||
+                  slowWas != c.slowOnly))) {
         char list[32];
         PhaseList(c.phases, list, sizeof(list));
-        Log("standoff: standoffs.txt: start with the thumb push, hold the hilt, release with a "
-            "draw-cut: %s (the wait is phase %s of CStandoffHelper +0x%llX; the view %s; the start "
-            "%s)",
+        Log("standoff: standoffs.txt: start with the thumb on the thumb rest, hold the hilt, "
+            "release with a draw-cut, then chain with swings: %s (the wait is phase %s of "
+            "CStandoffHelper +0x%llX; the view %s; the start %s, by %s; the chain: up to %d, %s%s)",
             c.on ? "ON" : "off", list, static_cast<unsigned long long>(kHelper),
             c.firstPerson ? "in Jin's eyes" : "on the screen",
-            c.anyStart ? "on any thumb push (any)" : "facing enemies who allow it");
+            c.anyStart ? "on any thumb beat (any)" : "facing enemies who allow it",
+            c.stickStart ? "the left stick's touch (stick)" : "the thumb rest (the stick's touch without one)",
+            c.chainMost, c.chainTap ? "a swing taps Y" : "hold and release Y (hold)",
+            c.slowOnly ? ", only in the game's slow motion (slowonly)" : "");
     }
 }
 
@@ -105,13 +122,38 @@ bool StrikeHasBody() { return g_body.load(std::memory_order_relaxed) && Fresh();
 
 bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
 
-bool ThumbClick(bool scabbard, bool stored) {
+bool ThumbRest(bool scabbard, bool stored, bool click) {
     if (!g_on.load(std::memory_order_relaxed)) {
+        g_beat = RestBeat();
+        return false;
+    }
+    RestInput rest;
+    rest.now = GetTickCount64();
+    rest.scabbard = scabbard;
+    rest.stored = stored;
+    rest.click = click;
+    rest.stickOnly = g_stickStart.load(std::memory_order_relaxed);
+    xr::LeftThumbSensors(&rest.rest, &rest.stickTouch, &rest.stick);
+    const RestOutput beat = g_beat.Update(rest);
+    {
+        static int byWas = -1;
+        if (beat.resting && static_cast<int>(beat.by) != byWas) {
+            byWas = static_cast<int>(beat.by);
+            Log("standoff: the start reads %s (thumb rest %d, stick touch %d; -1 is not there)",
+                ThumbByName(beat.by), rest.rest, rest.stickTouch);
+        }
+    }
+    if (beat.clicked) {
+        Log("standoff: the left stick click while the thumb rested: no start for %llu ms (L3 is "
+            "the test marker)",
+            static_cast<unsigned long long>(kClickBlockMs));
+    }
+    if (!beat.fire) {
         return false;
     }
     StartInput in;
-    in.now = GetTickCount64();
-    in.thumbClick = true;
+    in.now = rest.now;
+    in.gesture = true;
     in.scabbard = scabbard;
     in.stored = stored;
     in.running = g_running;
@@ -138,19 +180,30 @@ bool ThumbClick(bool scabbard, bool stored) {
     const StartOutput out = g_starter.Update(in);
     if (out.pressUp) {
         input::PressDpadUp(kStartPressMs);
+        g_beat.Spend();  // one D-pad up a hold: the thumb is lifted before the next
     }
-    // TODO (bout): the roster may not see enemies who have not noticed Jin. Then every push
-    // logs "no enemy in front" with the roster's count, and "any" in standoffs.txt is the way.
-    Log("standoff: thumb push: %s (%d in front, nearest %.0f m, %d without AllowStandOff, %d "
-        "living of %d in the roster%s)",
-        StartWhyName(out.why), in.ahead.count, in.ahead.nearest / 100.0f, in.ahead.refused, n,
-        everyone, gazeKnown ? "" : ", the gaze not known");
-    return out.ours;
+    // A repeat of this hold's beat (the player turned with the thumb down) is logged only
+    // when its answer changes.
+    static StartWhy whyWas = StartWhy::None;
+    if (!beat.retry || out.why != whyWas) {
+        // TODO (bout): the roster may not see enemies who have not noticed Jin. Then every
+        // beat logs "no enemy in front" with the roster's count, and "any" is the way.
+        Log("standoff: thumb rest (%s): %s (%d in front, nearest %.0f m, %d without "
+            "AllowStandOff, %d living of %d in the roster%s)",
+            ThumbByName(beat.by), StartWhyName(out.why), in.ahead.count,
+            in.ahead.nearest / 100.0f, in.ahead.refused, n, everyone,
+            gazeKnown ? "" : ", the gaze not known");
+    }
+    whyWas = out.why;
+    return out.pressUp;
 }
 
 void Drive(uintptr_t base, const Hands& hands) {
     static Watch watch;
     static Hold hold;
+    static Chain chain;
+    static SwingWatch swings;
+    static bool struck = false;  // the first strike's Y went up in this standoff
     static uint64_t firstRead = 0;
     static bool everIdle = false;
     static bool toldNeverIdle = false;
@@ -163,6 +216,9 @@ void Drive(uintptr_t base, const Hands& hands) {
             Log("standoff: standoffs.txt removed while Y was held: Y let go");
         }
         hold = Hold();
+        chain = Chain();
+        swings = SwingWatch();
+        struck = false;
         g_starter = Starter();
         g_running = false;
         g_freeze.store(false, std::memory_order_relaxed);
@@ -223,10 +279,24 @@ void Drive(uintptr_t base, const Hands& hands) {
         Log("standoff: END (phase %d), clock %d, Jin's action %lld", phase, clock, JinAction(base));
     }
 
+    // The chain's swings are watched all the time, so their speed is known when it opens.
+    float forward[2] = {0.0f, 0.0f};
+    {
+        float gaze = 0.0f;
+        if (realhit::Gaze(&gaze)) {
+            forward[0] = std::cos(gaze);
+            forward[1] = std::sin(gaze);
+        }
+    }
+    const SwingSeen swing = swings.Update(now, hands.at, hands.tracked, forward);
+    const bool chainTap = g_chainTap.load(std::memory_order_relaxed);
+
     Input in;
     in.now = now;
     in.running = w.running;
-    in.waiting = w.waiting;
+    // With the chain by swings, the first strike is Hold's only: after it, no still hand
+    // holds Y again in this standoff (a held Y then would be a press the game never asked for).
+    in.waiting = w.waiting && !(chainTap && struck);
     in.stored = hands.known && hands.stored;
     in.handle = hands.known && hands.stored && hands.handle;
     in.held = hands.known && hands.held;
@@ -240,9 +310,45 @@ void Drive(uintptr_t base, const Hands& hands) {
     if (out.letGoY) {
         input::ReleaseY(static_cast<unsigned>(kReleaseUpMs));
     }
+    const bool released = out.event == Event::Release;
+    if (released) {
+        struck = true;
+        swings.Disarm();  // the draw-cut itself is not the chain's first swing
+    }
+
+    // The game's time scale (SlowMotion.h), read only: the mod has no slow motion of its own.
+    float scale = NAN;
+    const bool scaleKnown = ReadValue(base + slowmotion::kTimeScale, &scale) && std::isfinite(scale);
+    const bool slow = scaleKnown && scale > 0.0f && scale < slowmotion::kSlow;
+    {
+        static bool slowWas = false;
+        if (w.running && slow != slowWas) {
+            Log("standoff: the game's time is %s (scale %.2f), %s, chain %s, clock %d",
+                slow ? "SLOWED" : "back at full speed", scale, StepName(hold.step()),
+                ChainStepName(chain.step()), Clock(base));
+        }
+        slowWas = w.running && slow;
+    }
+
+    ChainInput ci;
+    ci.now = now;
+    ci.running = w.running;
+    ci.released = released && chainTap;
+    ci.swing = swing;
+    ci.slow = slow;
+    ci.most = g_chainMost.load(std::memory_order_relaxed);
+    ci.slowOnly = g_slowOnly.load(std::memory_order_relaxed);
+    const ChainOutput co = chain.Update(ci);
+    if (co.tapY) {
+        input::HoldY(kChainTapMs);  // a lease that is never renewed: a tap
+    }
+    if (!w.running && !chain.active() && hold.step() == Step::Off) {
+        struck = false;
+    }
+
     const bool starting = g_starter.starting();
-    g_freeze.store(out.freezeDraw || starting, std::memory_order_relaxed);
-    g_body.store(out.gameBody, std::memory_order_relaxed);
+    g_freeze.store(out.freezeDraw || co.gameBody || starting, std::memory_order_relaxed);
+    g_body.store(out.gameBody || co.gameBody, std::memory_order_relaxed);
     {
         Config c;
         c.on = true;
@@ -317,6 +423,40 @@ void Drive(uintptr_t base, const Hands& hands) {
             phase, clock, JinAction(base));
         break;
     case Event::None:
+        break;
+    }
+
+    // The chain: every step with the numbers to tune it (the swing's speed and way, the game's
+    // time scale, the phase).
+    switch (co.event) {
+    case ChainEvent::Armed:
+        Log("standoff: chain: armed by the first strike (up to %d, %s), phase %d, clock %d",
+            ci.most, ci.slowOnly ? "only in slow motion" : "any time", phase, clock);
+        break;
+    case ChainEvent::Opened:
+        Log("standoff: chain: OPEN, swings cut from now, phase %d, time scale %.2f, clock %d",
+            phase, scaleKnown ? scale : -1.0f, clock);
+        break;
+    case ChainEvent::Cut:
+        Log("standoff: chain: CUT %d, Y tapped: a swing %s at %.0f cm/s over %.0f cm (%.0f "
+            "deg), phase %d, time scale %.2f, clock %d, Jin's action %lld",
+            co.count, swingaim::Name(swing.way), swing.speed, swing.travel, swing.degrees, phase,
+            scaleKnown ? scale : -1.0f, clock, JinAction(base));
+        break;
+    case ChainEvent::Thrust:
+        Log("standoff: chain: a fast %s at %.0f cm/s is not a cut: ignored",
+            swingaim::Name(swing.way), swing.speed);
+        break;
+    case ChainEvent::NotSlow:
+        Log("standoff: chain: a swing at %.0f cm/s with the game's time not slowed (scale %.2f): "
+            "ignored (slowonly)",
+            swing.speed, scaleKnown ? scale : -1.0f);
+        break;
+    case ChainEvent::Closed:
+        Log("standoff: chain: over after %d cut(s): %s (phase %d), clock %d", co.count,
+            ChainEndName(co.end), phase, clock);
+        break;
+    case ChainEvent::None:
         break;
     }
 }

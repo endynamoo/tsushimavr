@@ -2957,7 +2957,7 @@ void TestStandoff() {
         Player p;  // the standoff's start: the scabbard held, the thumb pushes the hilt up
         p.in.grip[0] = true;
         p.Run(100);
-        p.in.standoff = true;  // the click is the standoff's (Starter)
+        p.in.standoff = true;  // the thumb rest's start (Standoff.cpp ThumbRest), shown as a push
         p.in.thumb = true;
         p.Run(300);
         Check("standoff: the thumb push starts no draw", p.out.state == State::Stored && p.drawPresses == 0);

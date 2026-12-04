@@ -271,7 +271,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03: every gameplay feature ships on); not
         // headset-tested yet (docs/STANDOFF-STATUS.md).
-        {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: the thumb push on the held scabbard starts one, hold the hilt still, a real draw-cut strikes", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: hold the scabbard with the thumb on the thumb rest to start one, a real draw-cut strikes, then swing through the chain", 0, {}, {}, {}, Rule::None, false, true},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
         {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, false, "all\n"},
         // Enemies and VR swings (2026-12-03; on by default: the owner's tailored setup).
