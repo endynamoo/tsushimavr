@@ -1167,7 +1167,7 @@ void TestWorn() {
               framed && turned.up[1] > 0.99f &&
                   tg::PlacePoint(rolled, tg::kPlaces[Index(Item::Kunai)], side) &&
                   side[1] > 12.0f && side[2] > 113.0f &&
-                  tg::WornPose(Item::Kunai, turned, side, &flat) && along(flat.y, n) > 0.99f);
+                  tg::WornPose(Item::Kunai, turned, side, &flat) && along(flat.x, n) > 0.99f);
     }
     {
         // Bout 108: "anchored on both ends": with the elbow known the forearm's own line is its
@@ -1190,7 +1190,7 @@ void TestWorn() {
                   [&] {
                       float n[3];
                       outward(line, n);
-                      return along(worn.y, n) > 0.99f;
+                      return along(worn.x, n) > 0.99f;
                   }());
         bent.elbow[0] = 29.0f;  // 1 cm from the wrist: not a forearm, the fingers again
         bent.elbow[2] = 110.0f;

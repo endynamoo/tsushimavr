@@ -400,6 +400,13 @@ inline bool WornPose(Item item, const Frame& f, const float place[3], Pose* out)
         if (!Unit(x)) {
             return false;
         }
+        // Bout 113 (the owner): "rotate it 1/2 pi from its z axis": a quarter turn about its
+        // own length, its width now out of the forearm.
+        float turned[3];
+        Cross(z, x, turned);
+        for (int i = 0; i < 3; ++i) {
+            x[i] = turned[i];
+        }
         Cross(z, x, y);
     } else if (item == Item::Gourd) {
         for (int i = 0; i < 3; ++i) {
