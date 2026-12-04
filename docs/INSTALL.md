@@ -32,15 +32,16 @@ D3D hooks in the game folder (ReShade and the like) are warnings.
 1. Close the game.
 2. Unzip everything in the zip into the game's folder, next to `GhostOfTsushima.exe`. In
    Steam: right-click the game, **Manage**, **Browse local files**.
-3. Open `TsushimaVR.exe` in that folder. Its **Play** and **System** pages show whether everything above
-   is there.
-4. Choose **In VR**, and your headset's software under **Headset**, then press **Play**.
-   The game starts through Steam.
+3. Open `TsushimaVR.exe` in that folder. Its **Play** page says in one line whether you can
+   play, and lists what is missing, each with a button to fix it (**Get ViGEmBus**, **Get the
+   runtime**). After installing something, press **Check again**.
+4. Leave the **Recommended** card chosen, pick your headset's software under **Headset
+   software**, and press **Play**. The game starts through Steam.
 
 The first time the launcher opens in a game folder with no TsushimaVR settings, it puts in
 the tested ones: the setup the mod is developed and tested with. A folder that already has
-any of them keeps them all as they are. In the alpha the launcher shows only **Play**,
-**Graphics** and **System**: the mod's own settings are not open to change yet.
+any of them keeps them all as they are. In the alpha the **Mod settings** page is not shown:
+the mod's own settings are not open to change yet.
 
 ## Graphics settings
 
@@ -51,7 +52,13 @@ back, and so does uninstalling.
 
 ## Play flat
 
-Choose **Flat** on the launcher's Play page. The mod then does nothing at all.
+Choose the **Flat** card on the launcher's Play page. The mod then does nothing at all.
+
+## When something goes wrong
+
+On the launcher's **Help and logs** page, **Copy a report** copies what the launcher found
+and the end of the mod's log (`tsushimavr.log` in the game folder). Paste it into your bug
+report, with what you did and what went wrong.
 
 ## Troubleshooting
 
@@ -90,8 +97,8 @@ game folder, and the launcher's report (**System** tab, **Copy report**).
 
 ## Uninstall
 
-Close the game, then press **Uninstall...** in the launcher, or double-click
-`TsushimaVR-uninstall.bat` in the game folder. It puts back your own graphics settings and
+Close the game, then press **Uninstall...** on the launcher's **Help and logs** page, or
+double-click `TsushimaVR-uninstall.bat` in the game folder. It puts back your own graphics settings and
 removes the mod's files. The ASI loader (`d3d12.dll`) is removed too, unless another mod
 still needs it. ViGEmBus stays installed, as other programs use
 them: remove them in Windows' **Installed apps** if nothing else needs them.
