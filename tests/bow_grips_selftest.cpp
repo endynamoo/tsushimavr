@@ -400,9 +400,9 @@ void TestSpots() {
         const grips::Spot* spot;
         float fromEye[3];
     };
-    const Old old[3] = {{&grips::kBowSpot, {-12.0f, 16.0f, -22.0f}},
-                        {&grips::kShoulderQuiver, {-12.0f, -16.0f, -22.0f}},
-                        {&grips::kHipQuiver, {-10.0f, -22.0f, -68.0f}}};
+    // (The hip quiver moved in bout 121 to where the owner reaches for it.)
+    const Old old[2] = {{&grips::kBowSpot, {-12.0f, 16.0f, -22.0f}},
+                        {&grips::kShoulderQuiver, {-12.0f, -16.0f, -22.0f}}};
     for (const Old& o : old) {
         float was[3], now[3];
         for (int i = 0; i < 3; ++i) {
@@ -431,15 +431,17 @@ void TestSpots() {
     tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], sticky);
     tg::PlacePoint(rest, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], smoke);
     // Bout 106: the gadgets moved to his right, away from the hilt (TorsoGadgets.h kPlaces).
-    Check("spots: the hip quiver 27 cm from the gourd", Near(Apart(hip, gourd), 27.1f, 0.1f));
-    Check("spots: the hip quiver behind the gourd, a little to its right, as high",
-          Near(gourd[0] - hip[0], 27.0f, 0.01f) && Near(gourd[1] - hip[1], 2.0f, 0.01f) &&
-              Near(hip[2] - gourd[2], 1.0f, 0.01f));
+    // Bout 121: the gourd low on the right hip, the quiver behind it, higher.
+    Check("spots: the hip quiver over 25 cm from the gourd", Apart(hip, gourd) > 25.0f);
+    Check("spots: the hip quiver behind the gourd and higher",
+          gourd[0] - hip[0] > 15.0f && hip[2] - gourd[2] > 15.0f);
     Check("spots: the hip quiver over 25 cm from the smoke bomb", Apart(hip, smoke) > 25.0f);
     // The kunai is on the left forearm (bout 107): it moves with the arm, not near the bow's spot.
     (void)kunai;
-    Check("spots: the shoulder quiver over 30 cm from the sticky bomb",
-          Apart(shoulder, sticky) > 30.0f);
+    // Bout 121: the smoke bomb is over his right shoulder now; the shoulder quiver (not the
+    // default) shares that place with it.
+    Check("spots: the shoulder quiver over 25 cm from the sticky bomb",
+          Apart(shoulder, sticky) > 25.0f);
     Check("spots: the shoulder quiver mirrors the bow",
           Near(shoulder[0], bow[0], 1e-4f) && Near(shoulder[1], -bow[1], 1e-4f) &&
               Near(shoulder[2], bow[2], 1e-4f));
@@ -475,7 +477,7 @@ void TestSpots() {
           Near(at[0], rest.chest[0] - 16.0f, 1e-3f) && Near(at[1], -3.0f, 1e-3f));
     grips::SpotPoint(turned, grips::kHipQuiver, at);
     Check("spots: turned, the quiver still on his right (now +X)",
-          Near(at[0], rest.hips[0] + 22.0f, 1e-3f) && Near(at[1], -2.0f, 1e-3f));
+          Near(at[0], rest.hips[0] + 11.1f, 1e-3f) && Near(at[1], -17.7f, 1e-3f));
 
     // Leaning forward 30 degrees: the bow leans with the chest, the quiver stays level.
     const float s = std::sin(0.5236f), c = std::cos(0.5236f);

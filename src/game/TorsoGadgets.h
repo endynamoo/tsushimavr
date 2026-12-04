@@ -87,7 +87,9 @@ struct Place {
 // away from the hilt (which lies across his belly from the left hip), the gourd still out of
 // the hip quiver's 25 cm reach (BowGrips.h).
 inline constexpr Place kPlaces[kItems] = {
-    {Item::Gourd, Anchor::Belt, {25.0f, -20.0f, 2.0f}, true, "on the belt at his right front"},
+    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
+    // presses each, within 2 cm).
+    {Item::Gourd, Anchor::Belt, {3.7f, -23.3f, -5.7f}, true, "low on his right hip"},
     // Bout 107 (the owner): "perhaps put kunai on a forearm": on the left forearm, taken by
     // the right hand across the body, far from the hilt at his left hip. Bout 108: "anchored on
     // both ends and on the left side of the left forearm"; bout 109: "lay flat, anchored
@@ -101,11 +103,15 @@ inline constexpr Place kPlaces[kItems] = {
     // higher floated (the owner: "probably wasn't that, we need additional occluders"): on the
     // bracer's surface, 6.5 cm from its line, with occluders as thick as the armoured arm.
     {Item::Kunai, Anchor::Wrist, {-3.0f, 3.25f, 5.63f}, true, "on the left forearm"},
-    {Item::Sticky, Anchor::Chest, {22.0f, -14.0f, -4.0f}, true, "in the chest pouch, right"},
+    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
+    // presses each, within 2 cm).
+    {Item::Sticky, Anchor::Chest, {19.2f, -17.1f, 6.2f}, true, "on his right chest"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
     {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
-    {Item::Smoke, Anchor::Chest, {20.0f, -30.0f, -6.0f}, true, "at his right flank, in front"},
+    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
+    // presses each, within 2 cm).
+    {Item::Smoke, Anchor::Chest, {-6.6f, -12.9f, 34.4f}, true, "over his right shoulder"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };

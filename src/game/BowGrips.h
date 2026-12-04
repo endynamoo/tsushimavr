@@ -148,7 +148,8 @@ struct Spot {
 
 inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-3.0f, 16.0f, 18.0f}};
 inline constexpr Spot kShoulderQuiver = {torsogadgets::Anchor::Chest, {-3.0f, -16.0f, 18.0f}};
-inline constexpr Spot kHipQuiver = {torsogadgets::Anchor::Belt, {-2.0f, -22.0f, 3.0f}};
+// Bout 121: where the owner's right grip pressed for it (three presses, within 2 cm).
+inline constexpr Spot kHipQuiver = {torsogadgets::Anchor::Belt, {-17.7f, -11.1f, 13.6f}};
 
 // With the sword out, the bow only from a left hand this close (cm): LG is also the guard.
 inline constexpr float kSwordOutReach = 15.0f;

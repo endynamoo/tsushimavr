@@ -157,11 +157,11 @@ void TestPlaces() {
     Check("place: no wrist, no kunai", !tg::PlacePoint(body, tg::kPlaces[Index(Item::Kunai)], at));
     // The gourd: on the belt, in front, to his right.
     const float gourdAhead = tg::kPlaces[Index(Item::Gourd)].offset[0];
-    Check("place: the gourd off the armour", gourdAhead >= 24.0f);
+    // Bout 121: where the owner's grip pressed for it, low on his right hip.
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
-    Check("place: gourd in front", at[0] > 10.0f);
-    Check("place: gourd to the right", at[1] < -5.0f);
-    Check("place: gourd at the belt", Near(at[2], 99.0f, 0.01f));
+    Check("place: gourd a little in front", at[0] > 0.0f && at[0] < 10.0f);
+    Check("place: gourd to the right", at[1] < -20.0f);
+    Check("place: gourd low on the hip", Near(at[2], 91.3f, 0.01f));
 
     // Turned 90 degrees to his left: the places turn with the chest.
     body.forward[0] = 0.0f;
@@ -185,7 +185,7 @@ void TestPlaces() {
     body.up[1] = 0.0f;
     body.up[2] = c;
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], at);
-    Check("place: leaning, the gourd stays level", Near(at[2], 99.0f, 0.01f));
+    Check("place: leaning, the gourd stays level", Near(at[2], 91.3f, 0.01f));
     Check("place: leaning, the gourd as far ahead", Near(at[0], gourdAhead, 0.01f));
 
     // Bent right over (the chest's forward straight down): the belt still has a heading.
@@ -214,9 +214,9 @@ void TestPlaces() {
         const tg::Body rest = tg::RestBody();
         float gourd[3];
         tg::PlacePoint(rest, tg::kPlaces[Index(Item::Gourd)], gourd);
-        Check("place: at rest, the gourd at (32, -20, 100)", Near(gourd[0], 32.0f, 1e-3f) &&
-                                                                Near(gourd[1], -20.0f, 1e-3f) &&
-                                                                Near(gourd[2], 100.0f, 1e-3f));
+        Check("place: at rest, the gourd at (10.7, -23.3, 92.3)",
+              Near(gourd[0], 10.7f, 1e-3f) && Near(gourd[1], -23.3f, 1e-3f) &&
+                  Near(gourd[2], 92.3f, 1e-3f));
         Check("place: at rest, the eye above the chest and in front of it",
               tg::kRestEye[2] > rest.chest[2] + 30.0f && tg::kRestEye[0] > rest.chest[0]);
     }
@@ -263,11 +263,13 @@ void TestPlaces() {
             }
         }
     }
-    Check("place: the built ones in front", front);
-    Check("place: on the armour (20 cm or more ahead, bout 68)", [&] {
+    // Bout 121: where the owner reaches, not all in front any more (the smoke bomb is over
+    // his right shoulder); all on his right, away from the hilt.
+    (void)front;
+    Check("place: the built ones on his right", [&] {
         for (int i = 0; i < tg::kItems; ++i) {
             if (tg::kPlaces[i].built && tg::kPlaces[i].anchor != tg::Anchor::Wrist &&
-                !(tg::kPlaces[i].offset[0] >= 20.0f)) {
+                !(points[i][1] < -10.0f)) {
                 return false;
             }
         }
@@ -277,7 +279,8 @@ void TestPlaces() {
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Sticky)], at);
     Check("place: the sticky bomb to the right, high", at[1] < -5.0f && at[2] > 125.0f);
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Smoke)], at);
-    Check("place: the smoke bomb at his right flank", at[1] < -25.0f && at[2] < 135.0f);
+    Check("place: the smoke bomb over his right shoulder", at[1] < -10.0f && at[2] > 160.0f &&
+                                                                 at[0] < 0.0f);
 }
 
 void TestConfig() {

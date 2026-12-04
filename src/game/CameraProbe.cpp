@@ -6533,6 +6533,38 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
         }
         rgWas = rg;
+        // And for the other gadgets (the owner, after the kunai: "we can do the same thing for
+        // the rest"): each grip's press in the chest's and the belt's frames, as kPlaces
+        // offsets (forward, left, up cm).
+        static bool gripWas[2] = {};
+        for (int side = 0; side < 2; ++side) {
+            const bool g = xr::GripHeld(side);
+            if (g && !gripWas[side] && valid[side] && spotLogs < 120) {
+                float in[2][3] = {};
+                bool got[2] = {};
+                const tg::Anchor anchors[2] = {tg::Anchor::Chest, tg::Anchor::Belt};
+                for (int a = 0; a < 2; ++a) {
+                    tg::Frame f;
+                    if (tg::AnchorFrame(body, anchors[a], &f)) {
+                        float d[3];
+                        for (int k = 0; k < 3; ++k) {
+                            d[k] = grips[side][k] - f.at[k];
+                        }
+                        in[a][0] = d[0] * f.forward[0] + d[1] * f.forward[1] + d[2] * f.forward[2];
+                        in[a][1] = d[0] * f.left[0] + d[1] * f.left[1] + d[2] * f.left[2];
+                        in[a][2] = d[0] * f.up[0] + d[1] * f.up[1] + d[2] * f.up[2];
+                        got[a] = true;
+                    }
+                }
+                ++spotLogs;
+                Log("gadget spot: %s pressed at chest {%.1f, %.1f, %.1f}%s and belt {%.1f, %.1f, "
+                    "%.1f}%s (forward, left, up cm)",
+                    side == 0 ? "LG" : "RG", in[0][0], in[0][1], in[0][2],
+                    got[0] ? "" : " (not known)", in[1][0], in[1][1], in[1][2],
+                    got[1] ? "" : " (not known)");
+            }
+            gripWas[side] = g;
+        }
     }
     tg::Reaches reach;
     reach.known = true;
