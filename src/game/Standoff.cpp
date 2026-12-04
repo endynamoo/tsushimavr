@@ -58,6 +58,7 @@ std::atomic<uint64_t> g_kickWindow{kKickWindowDefaultMs};
 std::atomic<float> g_slowScale{kSlowDefault};
 std::atomic<uint64_t> g_cutWait{kCutWaitDefaultMs};
 std::atomic<bool> g_kickGraded{false};
+constexpr bool kTelegraphHaptics = false;  // the standoff's step and attack buzzes
 std::atomic<bool> g_kickPush{false};   // TakeKickPush, for the next image's draw by hand
 std::atomic<bool> g_kickArmed{false};  // KickTakesL3, for the pad's thread
 // The pose job's own (ThumbRest and Drive both run in DriveDraw, under its lock).
@@ -420,7 +421,9 @@ void Drive(uintptr_t base, const Hands& hands) {
         attackers = counted;
         const CueOut c = cue.Update(w.running, w.phaseChanged, attackers);
         if (c.strength > 0.0f) {
-            xr::CuePulse(c.strength, c.ms);
+            // No telegraphs in VR (the owner, 2026-12-04: "take all telegraphs out ... guess where
+            // the enemy's going to swing from"): the attack is still noted, but never buzzed.
+            if (kTelegraphHaptics) xr::CuePulse(c.strength, c.ms);
             if (c.attack) {
                 attackNow = true;
                 Log("standoff: cue: an enemy attacks (%d in Jin's ring), phase %d for %llu ms, %s, "
