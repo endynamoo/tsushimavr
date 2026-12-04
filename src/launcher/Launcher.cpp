@@ -864,7 +864,7 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         else if (hot) Fill(dc, r, color::kField);
         if (chosen) Fill(dc, RECT{r.left, r.top, r.left + S(3), r.bottom}, color::kAccent);
         RECT t = r;
-        t.left += S(22);
+        t.left += S(SystemChild(static_cast<Page>(id - kIdNavBase)) ? 44 : 22);  // System's children, indented
         Write(dc, text, t, chosen || hot ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER,
               chosen ? g_bold : nullptr);
     } else if (IsContextTab(id)) {
@@ -2992,6 +2992,11 @@ void ShowPage(int index) {
     g_page = index;
     const bool home = index == kPlayPage;
     for (HWND control : g_settingsChrome) ShowWindow(control, home ? SW_HIDE : SW_SHOW);
+    for (size_t i = 0; i < g_nav.size(); ++i) {  // System's children only under an open System
+        if (g_nav[i] && !home) {
+            ShowWindow(g_nav[i], NavShown(static_cast<Page>(i), static_cast<Page>(index)) ? SW_SHOW : SW_HIDE);
+        }
+    }
     for (size_t i = 0; i < g_pages.size(); ++i) {
         ShowWindow(g_pages[i], static_cast<int>(i) == index ? SW_SHOW : SW_HIDE);
     }
@@ -3025,7 +3030,6 @@ void BuildWindow(HWND window) {
     int y = 128;
     for (Page page : SettingsPages(g_dev)) {
         const size_t i = static_cast<size_t>(page);
-        if (page == Page::Mod) y += 24;  // the developers' pages, apart
         g_nav[i] = Button(window, PageName(page), 0, y, kSideWidth, 40, kIdNavBase + static_cast<int>(i));
         g_settingsChrome.push_back(g_nav[i]);
         y += 42;

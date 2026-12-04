@@ -949,6 +949,18 @@ inline std::vector<Page> SettingsPages(bool dev) {
 
 inline bool InSettings(Page page) { return page != Page::Play && page != Page::Count; }
 
+// The side bar as a tree (the owner, 2026-12-04: "combine them all into System, and make
+// Help, Mod and Debug children that you click into once you are in System"): Controls,
+// Graphics, Comfort, System; System's children show, indented, only while System or one
+// of them is open.
+inline bool SystemChild(Page page) {
+    return page == Page::Help || page == Page::Mod || page == Page::Debug;
+}
+
+inline bool NavShown(Page item, Page open) {
+    return !SystemChild(item) || open == Page::System || SystemChild(open);
+}
+
 // The page to open for --page N: Play if N is not a page, or not one this launcher shows.
 inline Page OpenPage(int asked, bool dev) {
     if (asked < 0 || asked >= static_cast<int>(Page::Count)) return Page::Play;

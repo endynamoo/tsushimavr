@@ -804,6 +804,14 @@ void TestPages() {
               PageShown(p, false) == (p != Page::Mod && p != Page::Debug));
     }
     Check("pages: not Count", !PageShown(Page::Count, true) && !PageShown(Page::Count, false));
+    Check("tree: Help, Mod and Debug are System's", SystemChild(Page::Help) && SystemChild(Page::Mod) &&
+                                                       SystemChild(Page::Debug) && !SystemChild(Page::System));
+    Check("tree: children hidden under Controls", !NavShown(Page::Debug, Page::Controls) &&
+                                                     NavShown(Page::Graphics, Page::Controls));
+    Check("tree: children shown in System and in each other", NavShown(Page::Help, Page::System) &&
+                                                                 NavShown(Page::Mod, Page::Debug));
+    Check("tree: the top four always", NavShown(Page::Controls, Page::Help) && NavShown(Page::System, Page::Graphics) &&
+                                           NavShown(Page::Comfort, Page::Mod));
     Check("pages: the old numbers", static_cast<int>(Page::Play) == 0 && static_cast<int>(Page::Graphics) == 1 &&
                                         static_cast<int>(Page::Mod) == 2 && static_cast<int>(Page::Help) == 3);
     Check("pages: --page for players", OpenPage(0, false) == Page::Play && OpenPage(1, false) == Page::Graphics &&
