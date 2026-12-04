@@ -32,6 +32,9 @@ void Update(const GamepadState& state);
 // Presses A or B for the player, long enough for the game to see it.
 void PressA();
 void PressB();
+// Presses START (the menu button) for the player, 120 ms: the pause menu, where the game
+// offers its own cutscene skip (skip_candidate.txt, docs/CUTSCENE-SKIP.md).
+void PressStart();
 // Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
 void PressAttack(unsigned ms);
 // Lets go of X now (a held X whose move the mod refused).

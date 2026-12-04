@@ -150,6 +150,26 @@ the game clock's seconds against real ones, every field of the owner, the actor,
 `[owner + 0x38]` and `[[owner + 0x38] + 0x2F8]` (0x800 bytes each) that moved like a clock two
 seconds in a row (its rate a real second and a game second), and the subtitles' voice lines
 with their audio positions. Read only.
+**(c) More on the candidate (2026-12-04)** [static]:
+- `DISABLE_CAN_SKIP_CUTSCENE` and `SKIP_CUTSCENE_WARP_TARGET` are fields of the **talk**
+  (conversation scene) data, between `FORCE_HERO_DISMOUNT` and `TALK_GAME_MODS`,
+  `TALKER_TRANSFORM`; their descriptors are at `+0x18B7848` and `+0x18B78D0` (the second
+  type's at `+0x18C02F0`). No code reads either descriptor but the registration itself: the
+  scripts read them. Their 64-bit ids (`0xFCD49820B5B72E57`, `0x50DF8B5E77210A37`) are not
+  FNV-1/1a, xxh64 or xxh3 of the names: ids, not name hashes.
+- The message names (`OnRegisterSkippableCutsceneCandidate` at `+0x17BC090`), the input
+  layer names (`+0x17CA4C0`) and `SkipCutscene` (`+0x17BBA88`, between the UI screens
+  `MovieText` and `ConfirmationPopup`) sit in big tables of name pointers that no code reaches
+  directly (only the enum-to-name functions at `+0x8320A0` and `+0x8322B0`, through
+  reflection). No native receiver of the candidate, no "current skippable cutscene" global
+  and no native skip call was found.
+- `SkipCutscene` next to `ConfirmationPopup` and `BlackScreen` suggests the game's skip is a
+  **UI screen**, offered from the pause menu [guess].
+
+`skip_candidate.txt` (a dev switch, read twice a second): a completed hold of A presses
+START once (`input::PressStart`, 120 ms) instead of the fast-forward, so the player can pick
+the game's own skip in the pause menu if the scene registered one. Not again within 3 s;
+without the file nothing changes.
 
 ### The game's fast-forward (used)
 

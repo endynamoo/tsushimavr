@@ -191,6 +191,7 @@ void Stop() {
 namespace {
 std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
+std::atomic<uint64_t> g_pressStartUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
@@ -266,6 +267,10 @@ void PressB() {
     g_pressBUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
+void PressStart() {
+    g_pressStartUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
+}
+
 void Update(const GamepadState& state) {
     if (!g_client || !g_pad) {
         return;
@@ -281,6 +286,9 @@ void Update(const GamepadState& state) {
     }
     if (GetTickCount64() < g_pressBUntil.load(std::memory_order_relaxed)) {
         effective.b = true;
+    }
+    if (GetTickCount64() < g_pressStartUntil.load(std::memory_order_relaxed)) {
+        effective.start = true;  // the pause menu (PressStart, skip_candidate.txt)
     }
     // A standoff's Y (HoldY), after SwordButtons, which keeps the player's Y from the game
     // while the sword is put away: the standoff's is meant for the game.
