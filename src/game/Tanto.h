@@ -11,12 +11,18 @@
 // to his neck, and play the assassination animation." Later the same day: it does damage in
 // regular combat, less than the katana (`damage`, half by default), and gets NO finishers.
 //
-// What is a GUESS until a headset bout with tanto_probe.txt confirms it (docs/TANTO.md):
-//   - the tanto is the carried thing of type 6 (RE-NOTES.md: "6 is probably the tanto
-//     (amount 20) [live, in one session]"), on joint 594 (RE-NOTES.md: "A second pair on
-//     joint 594 may be the tanto and its sheath");
+// Seen in bout 152 (tanto_probe.txt, 2026-12-04): the carried thing of type 6 is on joint
+// 594 at his front right, its box Z -9.4 to 36.1 and Y -3.4 to 3.4 (a short blade: the katana's
+// is -23.7 to 85.6), its place that joint's own (0 to 3 cm, one image late). A thing of type
+// 42 hangs on 594 too, as type 41 does on the katana's 592: their sheaths, probably. So moving
+// 594 would take the sheath along: the tanto is put on joint 637 while it is out
+// (kAttachDefault), as the game does with the drawn katana, and that joint is moved. Things
+// that are on no joint (inventory) read joint -1 and the identity.
+// Still a GUESS until a headset bout confirms it (docs/TANTO.md):
+//   - that type 6 is the tanto (its box fits; RE-NOTES.md: "6 is probably the tanto");
 //   - like the katana, the blade runs along the thing's +Z, the handle toward -Z, and the
 //     guard near its 0 (its box, read live, gives the ends; kHandleEnd and kTipEnd if not);
+//   - that the game shows it on 637 once its +0xF0 says so (it does for the katana);
 //   - the game's assassination is Y (Triangle on a PlayStation pad) near an unaware enemy;
 //   - an enemy is unaware when no list of the mod has him in a fight with Jin;
 //   - his neck is kNeckAbove over his feet.
@@ -30,7 +36,11 @@
 namespace tsv::tanto {
 
 inline constexpr int32_t kType = 6;        // GUESS: the carried thing's type (RE-NOTES.md)
-inline constexpr uint32_t kJoint = 594;    // GUESS: the joint it hangs on, for the probe only
+inline constexpr uint32_t kJoint = 594;    // the joint it hangs on (bout 152), with its sheath
+inline constexpr uint32_t kNoJoint = 0xFFFFFFFFu;  // a carried thing on no joint
+// While out, on the katana's drawn joint (nativesword::kProps[0]). It is free then: the right
+// hand that would hold the katana holds the tanto.
+inline constexpr uint32_t kAttachDefault = 637;
 inline constexpr float kHandleEnd = -10.0f;  // GUESS: cm on its Z, if its box cannot be read
 inline constexpr float kTipEnd = 26.0f;
 inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.h: 148 to 153)
@@ -44,8 +54,8 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   crouch <cm>   how far the player's head is down for "crouched" (5 to 80; 20)
 //   grip <cm>     moves it along its blade in the hand (-20 to 20; 0), for the headset test
 //   button y|x|rt the game's assassination button (y)
-//   attach <joint> an experiment: hang it on that joint while in the hand, not on its own
-//                 (for when its own joint also carries its sheath); 0 is off (0 to 1023)
+//   attach <joint> the joint it hangs on while out of its sheath (0 to 1023; 637, the
+//                 katana's drawn one). 0: its own joint is moved, only if nothing else is on it
 //   noassassinate no assassinations, only the blade
 enum class Button { Y, X, RightTrigger };
 
@@ -62,7 +72,7 @@ struct Config {
     float crouch = kCrouchDefault;
     float grip = 0.0f;
     Button button = Button::Y;
-    uint32_t attach = 0;
+    uint32_t attach = kAttachDefault;
     bool assassinate = true;
 };
 
@@ -110,7 +120,7 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "grip") {
             number(i + 1, -20.0f, 20.0f, &c.grip);
         } else if (w == "attach") {
-            float joint = 0.0f;
+            float joint = static_cast<float>(c.attach);
             number(i + 1, 0.0f, 1023.0f, &joint);
             c.attach = static_cast<uint32_t>(joint);
         } else if (w == "button" && i + 1 < count) {
@@ -344,6 +354,22 @@ private:
     float travel_ = 0.0f;
     float turn_ = 0.0f;
 };
+
+// How much the drawn right hand is kept on its handle (0 to 1): from the take until it is
+// free and turned into the hand, and on its way in, as the katana's anchor does (the owner,
+// bout 152: "my hand slid right through it"). Eased in over kAnchorIn, out as it turns.
+inline constexpr float kAnchorIn = 0.12f;  // s
+inline float AnchorWeight(State state, float turn, float was, float dt) {
+    const float step = dt > 0.0f && dt <= 0.5f ? dt / kAnchorIn : 0.0f;
+    switch (state) {
+        case State::Sliding:
+        case State::Inserting: return std::fmin(1.0f, was + step);
+        case State::Held: return std::fmin(was, std::fmax(0.0f, 1.0f - turn));
+        case State::Returning:
+        case State::Stored: return std::fmax(0.0f, was - step);
+    }
+    return 0.0f;
+}
 
 // --- Real hits -----------------------------------------------------------------------------
 // The owner: it does damage, less than the katana, and has no finishers (the game's own

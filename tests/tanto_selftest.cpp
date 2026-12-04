@@ -32,7 +32,7 @@ void TestConfig() {
     Check("config: an empty file is on, with the defaults",
           c.on && c.reach == kReachDefault && c.neck == kNeckDefault &&
               c.damage == kDamageDefault && c.crouch == kCrouchDefault &&
-              c.button == Button::Y && c.attach == 0 && c.assassinate && c.grip == 0.0f);
+              c.button == Button::Y && c.attach == kAttachDefault && c.assassinate && c.grip == 0.0f);
     c = Parse(true, "reach 15\nneck 25, damage 0.25 crouch 30 grip -3 button rt attach 640");
     Check("config: every word", c.reach == 15.0f && c.neck == 25.0f && c.damage == 0.25f &&
                                     c.crouch == 30.0f && c.grip == -3.0f &&
@@ -44,6 +44,10 @@ void TestConfig() {
     c = Parse(true, "damage 0 noassassinate button x");
     Check("config: no hits, no assassinations, X",
           c.damage == 0.0f && !c.assassinate && c.button == Button::X);
+    c = Parse(true, "attach 0");
+    Check("config: attach 0 moves its own joint", c.attach == 0);
+    c = Parse(true, "attach 5000");
+    Check("config: attach out of range keeps 637", c.attach == kAttachDefault);
     c = Parse(true, "hits reach");
     Check("config: a word with no number, and an unknown word", c.on && c.reach == kReachDefault);
 }
@@ -194,6 +198,22 @@ void TestDraw() {
     Check("unknown: back to stored", out.state == State::Stored && !out.hold);
 }
 
+void TestAnchor() {
+    float w = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        w = AnchorWeight(State::Sliding, 0.0f, w, 0.05f);
+    }
+    Check("anchor: on the handle while it slides", w == 1.0f);
+    Check("anchor: eased in", AnchorWeight(State::Sliding, 0.0f, 0.0f, 0.06f) == 0.5f);
+    Check("anchor: kept while it turns, then gone", AnchorWeight(State::Held, 0.25f, 1.0f, 0.01f) == 0.75f &&
+                                                       AnchorWeight(State::Held, 1.0f, 0.75f, 0.01f) == 0.0f);
+    Check("anchor: not taken back as it turns", AnchorWeight(State::Held, 0.0f, 0.2f, 0.01f) == 0.2f);
+    Check("anchor: on the way in", AnchorWeight(State::Inserting, 1.0f, 0.0f, 0.12f) == 1.0f);
+    Check("anchor: let go", AnchorWeight(State::Returning, 0.0f, 1.0f, 0.12f) == 0.0f &&
+                                AnchorWeight(State::Stored, 0.0f, 0.0f, 1.0f) == 0.0f);
+    Check("anchor: a bad dt changes nothing", AnchorWeight(State::Sliding, 0.0f, 0.3f, NAN) == 0.3f);
+}
+
 void TestHits() {
     Check("hits: half of the katana's", HitAmount(25.0f, 0.5f) == 12.5f);
     Check("hits: 0 is none", HitAmount(25.0f, 0.0f) == 0.0f);
@@ -280,6 +300,7 @@ int main() {
     TestConfig();
     TestPriority();
     TestDraw();
+    TestAnchor();
     TestHits();
     TestAssassination();
     std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);

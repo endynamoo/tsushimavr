@@ -1202,6 +1202,15 @@ bool HipsHighSafely(const float* joints, const float up[3]) {
     }
 }
 
+// His hips' height over his root (cm), NAN if it cannot be read.
+float HipsHeightSafely(const float* joints, const float up[3]) {
+    __try {
+        return nativearms::Dot(joints + nativelegs::kHips * 16 + 12, up);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NAN;
+    }
+}
+
 bool StraightenSafely(float* joints, uint32_t count, float turn, float amount,
                       const float up[3]) {
     __try {
@@ -1559,8 +1568,13 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             }
             const bool uprightOn = g_uprightOn.load(std::memory_order_relaxed) &&
                                    !g_bodyTest.load(std::memory_order_relaxed);
+            // Also in the game's crouch (its button): upright, and with it the auto-centre,
+            // used to need standing hips (NativePosture.h UprightAllowed).
             const float onFoot = posture.Update(
-                (walk.following() || standing) && HipsHighSafely(matrices, up) && uprightOn,
+                (walk.following() || standing) &&
+                    nativeposture::UprightAllowed(HipsHeightSafely(matrices, up), up[2],
+                                                  roll.rolling()) &&
+                    uprightOn,
                 riding != 0, dt);
             const float inSaddle =
                 seat.Update(uprightOn && g_seatOn.load(std::memory_order_relaxed),
@@ -3920,6 +3934,8 @@ struct TantoPose {
     float grip = 0.0f;
     bool crouched = false;
     bool nearMouth = false;
+    uintptr_t item = 0;     // its thing, to see where the game shows it
+    float anchor = 0.0f;    // how much the drawn right hand is kept on its handle
 };
 std::mutex g_tantoPoseMutex;
 TantoPose g_tantoPose;
@@ -3970,20 +3986,23 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     for (int i = 0; i < n && !thing; ++i) {
         thing = things[i].type == tanto::kType && things[i].placed ? &things[i] : nullptr;
     }
+    // Its own joint (594, with its sheath): while it is put on another one (`attach`), the
+    // one it came from. Its sheath stays there, and so does where it is put back.
+    const uint32_t own = !thing ? 0 : attachedItem == thing->item ? attachedFrom : thing->joint;
     float objModel[16]{}, jointModel[16]{};
-    const bool known = thing && thing->joint < count &&
+    const bool known = thing && own < count &&
                        nativesword::Carry(thing->world, root, kIdentity, objModel) &&
-                       ReadFloats(joints + thing->joint * 0x40, jointModel, 16) &&
+                       ReadFloats(joints + own * 0x40, jointModel, 16) &&
                        nativesword::Rigid(jointModel);
-    // Its joint may be moved only if nothing else hangs on it, and it is none of the joints
-    // the mod already moves for the katana, the scabbard, the bow and the hands.
+    // Its own joint may be moved only if nothing else hangs on it (bout 152: type 42, its
+    // sheath, does), and it is none of the joints the mod already moves for the katana, the
+    // scabbard, the bow and the hands.
     int32_t sharedWith = -1;
     for (int i = 0; known && i < n; ++i) {
-        if (&things[i] != thing && things[i].joint == thing->joint) {
+        if (&things[i] != thing && things[i].joint == own) {
             sharedWith = things[i].type;
         }
     }
-    const uint32_t own = thing ? thing->joint : 0;
     const bool reserved = own == nativedraw::kScabbard || own == nativesword::kProps[0] ||
                           own == nativesword::kProps[1] || own == nativesword::kHands[0] ||
                           own == nativesword::kHands[1] || own == 5;  // 5: the bow's, on his back
@@ -4063,19 +4082,40 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
 
-    // tanto.txt `attach`: the thing hangs on that joint while it is out of its sheath.
-    if (cfg.attach && thing && out.state != State::Stored && !attachedItem &&
-        cfg.attach < count) {
-        uint32_t value = cfg.attach;
-        attachedFrom = thing->joint;
-        if (WriteBytesSafe(thing->item + 0xF0, &value, 4)) {
+    // tanto.txt `attach` (637 by default): while it is out of its sheath, the thing hangs on
+    // that joint (its +0xF0, which the game itself changes from 592 to 637 for the katana's
+    // draw), and PoseTanto moves that joint. Its own joint keeps its sheath. Written again in
+    // any image where it is not that (in case the game puts it back), and counted.
+    static uint32_t rewrites = 0;
+    static uint64_t rewriteLog = 0;
+    if (cfg.attach && thing && known && out.state != State::Stored && cfg.attach < count &&
+        cfg.attach != own) {
+        uint32_t on = tanto::kNoJoint;
+        ReadBytes(thing->item + 0xF0, &on, 4);
+        if (attachedItem != thing->item) {
             attachedItem = thing->item;
-            Log("tanto: attach: moved from joint %u to joint %u while out", attachedFrom, value);
+            attachedFrom = own;
+            rewrites = 0;
+            Log("tanto: put on joint %u while out (from its own %u, with its sheath)", cfg.attach,
+                own);
+        } else if (on != cfg.attach) {
+            ++rewrites;
+        }
+        if (on != cfg.attach) {
+            const uint32_t value = cfg.attach;
+            WriteBytesSafe(thing->item + 0xF0, &value, 4);
+        }
+        const uint64_t tick = GetTickCount64();
+        if (rewrites && tick - rewriteLog >= 1000) {
+            rewriteLog = tick;
+            Log("tanto: the game put it back on joint %u: written again %u times", on, rewrites);
+            rewrites = 0;
         }
     }
-    if (attachedItem && (out.state == State::Stored || !cfg.on)) {
+    if (attachedItem && (out.state == State::Stored || !cfg.on || !thing ||
+                         thing->item != attachedItem)) {
         WriteBytesSafe(attachedItem + 0xF0, &attachedFrom, 4);
-        Log("tanto: attach: back on joint %u", attachedFrom);
+        Log("tanto: back on its own joint %u", attachedFrom);
         attachedItem = 0;
     }
 
@@ -4146,6 +4186,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     takenCrouched = takenCrouched && out.state != State::Stored;
     p.crouched = reach.crouched || takenCrouched;
     p.nearMouth = out.nearMouth;
+    p.item = thing ? thing->item : 0;
+    // The drawn right hand on its handle, from the take until it is in the hand (PoseJinArms).
+    p.anchor = tanto::AnchorWeight(out.state, out.turn, p.anchor, dt);
     if (out.state == State::Stored) {
         g_tantoHeldKnown = false;
     }
@@ -4192,11 +4235,16 @@ void TantoProbe(uintptr_t job, uintptr_t joints, uint32_t count) {
         const CarriedThing& t = things[i];
         int shares = 0;
         for (int j = 0; j < n; ++j) {
-            shares += j != i && things[j].joint == t.joint ? 1 : 0;
+            shares += j != i && t.joint != tanto::kNoJoint && things[j].joint == t.joint ? 1 : 0;
         }
         float model[16]{}, joint[16]{};
         const bool placed = t.placed && rooted &&
                             nativesword::Carry(t.world, root, kIdentity, model);
+        if (t.joint == tanto::kNoJoint) {  // not on Jin (his inventory): nothing to place
+            Log("tanto probe:   %d %llX type %d on no joint", i,
+                static_cast<unsigned long long>(t.item), t.type);
+            continue;
+        }
         const bool jointRead = t.joint < count && ReadFloats(joints + t.joint * 0x40, joint, 16);
         const float gap = placed && jointRead
                               ? std::hypot(model[12] - joint[12], model[13] - joint[13],
@@ -4207,7 +4255,11 @@ void TantoProbe(uintptr_t job, uintptr_t joints, uint32_t count) {
             "to %.1f",
             i, static_cast<unsigned long long>(t.item), static_cast<unsigned long long>(t.vtable),
             t.vtable == kCarriedThingVtable ? "" : " (NOT a carried thing's)", t.type,
-            t.type == tanto::kType ? " (the tanto?)" : t.type == 7 ? " (the katana)" : "",
+            t.type == tanto::kType ? " (the tanto)"
+            : t.type == 7          ? " (the katana)"
+            : t.type == 41         ? " (the katana's scabbard?)"
+            : t.type == 42         ? " (the tanto's sheath?)"
+                                   : "",
             t.joint, shares ? " (SHARED)" : "", model[12], model[13], model[14], model[8],
             model[9], model[10], gap, t.boxed ? t.box[2] : 0.0f, t.boxed ? t.box[6] : 0.0f,
             t.boxed ? t.box[1] : 0.0f, t.boxed ? t.box[5] : 0.0f);
@@ -4273,6 +4325,20 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count) {
         const float* to = p.state == State::Held && handOk ? held : frozenKnown ? frozen : line;
         nativedraw::Blend(line, to, nativedraw::SmoothStep(0.0f, 1.0f, p.turn), shown);
     }
+    // Where the game showed it, against where the last image put it (its place is read one
+    // image late): whether moving its joint moves it. Once a second while it is out.
+    static float putWas[3] = {};
+    static bool putKnown = false;
+    static uint64_t shownLog = 0;
+    float seen[3]{};
+    if (putKnown && p.item && ReadFloats(p.item + 0x180, seen, 3) && now - shownLog >= 1000) {
+        shownLog = now;
+        uint32_t on = tanto::kNoJoint;
+        ReadBytes(p.item + 0xF0, &on, 4);
+        Log("tanto: %s (%s), shown %.1f cm from where the mod put it (on joint %u)",
+            tanto::StateName(p.state), p.safe ? "moved" : "NOT moved",
+            std::hypot(seen[0] - putWas[0], seen[1] - putWas[1], seen[2] - putWas[2]), on);
+    }
     bool written = false;
     if (p.safe && p.joint < count) {
         float joint[16];
@@ -4296,6 +4362,13 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count) {
     nativedraw::ToModel(handleModel, root, feed.handle);
     nativedraw::ToModel(tipModel, root, feed.tip);
     feed.held = p.state == State::Held && written;
+    {
+        const float origin[3] = {0.0f, 0.0f, 0.0f};
+        float at[3];
+        nativedraw::ToModel(origin, shown, at);
+        nativedraw::ToModel(at, root, putWas);
+        putKnown = written;
+    }
     if (feed.held && feed.config.damage > 0.0f) {
         float model[swing::kPoints][3], world[swing::kPoints][3];
         for (int i = 0; i < swing::kPoints; ++i) {
@@ -4331,6 +4404,28 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count) {
     std::lock_guard blade(g_bladeMutex);
     g_glowLine = glowLine;
     g_glowTick = GetTickCount64();
+}
+
+// The drawn right hand on the tanto's handle while it slides out or in (the katana's anchor,
+// hilt::Grip, at the tanto's place on its sheath's line): its target, and how much of it.
+bool TantoHandle(nativearms::HandTarget* hand, float* share) {
+    TantoPose p;
+    {
+        std::lock_guard pose(g_tantoPoseMutex);
+        p = g_tantoPose;
+    }
+    *share = p.anchor;
+    if (!(p.anchor > 0.0f) || !p.tick || GetTickCount64() - p.tick > 100 ||
+        !nativesword::Rigid(p.sheath)) {
+        return false;
+    }
+    float along[16], line[16];
+    nativedraw::AlongCurve(p.travel, 0.0f, along);
+    nativedraw::Compose(along, p.sheath, line);
+    // In the hand it is the katana's grip moved by `grip` along the blade: the same here.
+    const float back[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -p.grip, 1};
+    nativedraw::Compose(back, line, line);
+    return hilt::Grip(line, 0.0f, hand);
 }
 
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
@@ -4578,6 +4673,17 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 target.wrist[i] += (held[i] - target.wrist[i]) * draw.weight;
             }
         }
+        // The same on the tanto's handle while it slides (tanto.txt; bout 152: "my hand slid
+        // right through it"). The katana's hand is never on it then.
+        if (side == 1 && !anchored && !(draw.weight > 0.0f) &&
+            g_anchors.load(std::memory_order_relaxed)) {
+            nativearms::HandTarget onTanto{};
+            float share = 0.0f;
+            if (TantoHandle(&onTanto, &share)) {
+                hilt::Glide(onTanto, share, &target);
+                anchored = true;
+            }
+        }
         float swordBuzz = 0.0f;
         // recoil.txt: the hand that holds the drawn blade goes back with its push, and the
         // blade with it. Not while the game has his arms, or in its finisher or counter.
@@ -4751,6 +4857,42 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
                                upright);
     float head[3];
     nativeturn::TurnedPoint(hips, upright, turn, head);
+    // The game's crouch (its button) does not take the view down with his head: the player's
+    // own head decides (NativePosture.h StandingHead). On foot only.
+    {
+        static std::mutex standingMutex;
+        static nativeposture::StandingHead standing;
+        static LARGE_INTEGER standingTime{};
+        static int said = -1;
+        std::lock_guard lock(standingMutex);
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = static_cast<float>(static_cast<double>(time.QuadPart - standingTime.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        standingTime = time;
+        const bool onFoot = HeroRiding() == 0 && !HeroAirborne() && !HeroInFinisher() &&
+                            g_control.load(std::memory_order_relaxed) >= 1.0f;
+        const float hipsUp = nativearms::Dot(hips, up);
+        const float headUp = nativearms::Dot(head, up);
+        const float used = standing.Update(hipsUp, headUp, onFoot, dt);
+        if (std::isfinite(used) && used != headUp) {
+            for (int i = 0; i < 3; ++i) {
+                head[i] += up[i] * (used - headUp);
+            }
+        }
+        const int now = standing.crouched() ? 1 : 0;
+        if (now != said) {
+            said = now;
+            if (now) {
+                Log("view: the game crouches Jin (hips %.0f cm up): the view stays at his "
+                    "standing height (%.0f cm, his head %.0f cm lower); the player's head "
+                    "decides", hipsUp, standing.standing(), standing.standing() - headUp);
+            } else {
+                Log("view: the view follows his head again (hips %.0f cm up)", hipsUp);
+            }
+        }
+    }
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t logNow = GetTickCount64();
     uint64_t logged = lastLog.load(std::memory_order_relaxed);

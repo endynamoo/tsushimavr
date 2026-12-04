@@ -28,7 +28,12 @@ in `RealHit.cpp`. **Nothing here has been seen in the headset yet.**
     gadgets and the game's RB never see it (as a gadget's press).
 - **Draw**: the right grip at its handle takes it; pulled out along its sheath (60% of its
   blade) it comes free and turns into the hand in 0.16 s, at the katana's own grip of the
-  right hand (`hilt::SwordFromHand`), moved along the blade by `grip`.
+  right hand (`hilt::SwordFromHand`), moved along the blade by `grip`. From the take, Jin's
+  drawn right hand is kept on its handle (the katana's anchor, `hilt::Grip`, with
+  `anchors.txt`), until it has turned into the hand, and again on its way in.
+- **How it is moved** (after bout 152): its thing is put on joint 637 while it is out (its
+  `+0xF0`, as the game does for the katana's draw; `attach`), and 637 is moved, so its sheath
+  (type 42, on its own joint 594) stays on the belt. It goes back on 594 in its sheath.
 - **Hold**: the right hand closes on it as on the katana's hilt (the fingers' hilt pose).
 - **Put away**: its tip at the sheath's mouth, in line (within 35 degrees), it goes in; slid
   in with the hand, and let go with most of it inside (40% or less out), it is put away. The
@@ -54,19 +59,18 @@ in `RealHit.cpp`. **Nothing here has been seen in the headset yet.**
 
 | What | The guess | Confidence | How the bout tells |
 |---|---|---|---|
-| Which thing is the tanto | carried thing type **6** (RE-NOTES.md: "6 is probably the tanto (amount 20) [live, in one session]") | medium | the probe's row with type 6: on joint ~594, at his waist, a box about 30 to 40 cm long |
-| Its joint | **594** (RE-NOTES.md: "A second pair on joint 594 may be the tanto and its sheath") | low | the probe's `joint` column, and `(SHARED)` |
-| Its sheath on the same joint | not known: if it is, moving the joint moves the sheath too | - | `(SHARED)` in the probe, or `tanto: its joint N also carries a thing of type T: it is NOT moved`; or, if the sheath is part of his clothes, the sheath leaves his belt with the blade (see the headset test, step 3) |
+| Which thing is the tanto | carried thing type **6** | high (bout 152: on joint 594 at his front right, box Z -9.4 to 36.1, Y -3.4 to 3.4: a short blade) | - |
+| Its joint | **594**, shared with type **42** (its sheath, as type 41 is the katana's on 592) | high for the sharing, medium that 42 is the sheath | the probe |
+| The game shows it on 637 once its `+0xF0` says so | it does for the katana | medium | `tanto: ... shown N cm from where the mod put it (on joint 637)` once a second while it is out: about 0 to 3 cm means it works; `the game put it back on joint N` means the game resets it |
+| Things on no joint | joint -1 (0xFFFFFFFF) and the identity: his inventory, not on his body | high | the probe says `on no joint` |
 | Its frame | like the katana: blade along +Z, handle toward -Z, guard near 0 | medium | box Z (low negative, high 25 to 35) |
 | The assassination button | **Y** (Triangle) | low to medium | `button x` or `button rt` in `tanto.txt` if Y does a heavy attack instead |
 | Unaware | no list of the mod has him in a fight with Jin (the directors' waves, Jin's ring of incoming attacks, his target, his partner, the enemies Jin fought) | medium | the `tanto: ...'s neck N cm from the tip (alive, unaware, AI flags ...)` lines, against what the enemy did |
 | His neck | 150 cm over his feet (Damage.h: 148 to 153); his skeleton is not read | medium | the same lines: the distance while the tip is at his neck |
 | The game allows it then | not read: the mod presses only near an unaware enemy | - | whether the game plays its assassination, or a heavy attack (which would draw the katana) |
 
-If the joint is shared, `attach <joint>` in `tanto.txt` is an experiment: while it is out, the
-tanto's thing is put on that joint (its `+0xF0`, as the game does for the katana's draw), and
-that joint is moved instead; it is put back on its own when it is in its sheath again. Which
-joint is free is not known: try none without the probe's list.
+`attach <joint>` in `tanto.txt` picks the joint it is put on while out (637); `attach 0` moves
+its own joint instead, which the mod refuses while its sheath is on it.
 
 ## The log
 
@@ -75,8 +79,12 @@ joint is free is not known: try none without the probe's list.
   `... standing: neither`.
 - `tanto: TAKEN (...)`, `FREE, in the hand`, `its tip in the mouth`, `PUT AWAY by hand`,
   `let go ...: it goes back to its sheath by itself`, `back in its sheath`.
-- `tanto: its joint N also carries a thing of type T: it is NOT moved`, `its place on joint N
-  is not learnt yet` (it learns where it sits on its joint while Jin stands still).
+- `tanto: put on joint 637 while out (from its own 594, with its sheath)`, `back on its own
+  joint 594`, `the game put it back on joint N: written again K times`.
+- `tanto: IN THE HAND (moved), shown N cm from where the mod put it (on joint 637)`, once a
+  second while it is out: the check that it really moves.
+- With `attach 0` only: `tanto: its joint N also carries a thing of type T: it is NOT moved`,
+  `its place on joint N is not learnt yet` (it learns where it sits while Jin stands still).
 - `tanto: a real hit does X (the katana's Y, times 0.50)`.
 - `tanto: <enemy>'s neck N cm from the tip (alive, unaware, AI flags ...): no assassination,
   <why>`, then `tanto: ASSASSINATE <enemy> ...` and `finisher: the game's assassination`.
@@ -85,8 +93,6 @@ joint is free is not known: try none without the probe's list.
 ## Left to do (for parity)
 
 - Dropping it (the katana falls where it is let go, NativeDrop.h): the tanto goes back.
-- The hand is not anchored to its handle during the draw, as the katana's is (anchors.txt);
-  the blade slides along the sheath while the hand moves freely.
 - It does not stop at walls or at Jin's body (BladeTouch.h, SwordBody.h), has no weight
   (NativeWeight.h), no recoil, no wipe, and the left hand cannot hold it with the right.
 - The sheath does not turn or come off his belt (the katana's scabbard does).
