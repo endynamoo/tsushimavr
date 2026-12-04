@@ -18,7 +18,7 @@ only; **[live]** = seen in the running game.
 |---|---|
 | `PostEvent(AkUniqueID, AkGameObjectID, flags, callback, cookie, externals...)` | `+0xF20830` |
 | `PostEvent(const char*, ...)` (by name; nothing in the game calls it) | `+0xF20A70` |
-| `PostEvent(const wchar_t*, ...)` | `+0xF20B40` |
+| `PostEvent(const wchar_t*, ...)` (by wide name) | `+0xF20B40` |
 | `SetRTPCValue(AkRtpcID, float, AkGameObjectID, AkTimeMs, curve, bypass)` | `+0xF25C50` |
 | `ResetRTPCValue(AkRtpcID, AkGameObjectID, AkTimeMs, curve, bypass)` | `+0xF23710` |
 | `SetRTPCValueByPlayingID(...)` | `+0xF25D60` |
@@ -134,7 +134,7 @@ in without a rebuild or a restart. Each read logs `gamesound: mushin_sound.txt r
 
 ## The probe: sound_probe.txt [dev switch, read at startup]
 
-Hooks (mid hooks at the entries, each byte-checked) PostEvent by ID and by name, SetRTPCValue,
+Hooks (mid hooks at the entries, each byte-checked) PostEvent by ID, by name and by wide name, SetRTPCValue,
 SetState, SetSwitch, ExecuteActionOnEvent, and the game's state push and pop. It keeps the last
 2 s of calls. When the game's time scale (`+0x149EE00`) drops below 0.5 (a pause, 0, is not a
 drop), it waits half a second and logs every call within ±0.5 s of the drop, then a summary:
@@ -151,7 +151,9 @@ soundprobe: around the slow-mo: events 0x..., 0x...; rtpc 0x... -> 1.000; states
 
 The time is relative to the moment the mod saw the drop (once an image, so ±25 ms). An RTPC is
 shown only when its value on its object changes. States, pushes and pops are also logged as they
-come; with `all` in the file, every call is. Every 10 s: `soundprobe: last 10 s: ...` with the
+come; with `all` in the file, every call is. Each event is also logged the first time the
+session posts it (`soundprobe: first time: ...`; up to 8192 IDs), which is how a rare cue, such
+as the red attack's warning, is found (below). Every 10 s: `soundprobe: last 10 s: ...` with the
 most posted events. The mod's own calls say `(the mod's own)`.
 
 ### The probe bout (do this)
@@ -177,9 +179,135 @@ most posted events. The mod's own calls say `(the mod's own)`.
 If the event plays on Jin's object (not 4), the focus posts it on object 4 (the global, 2D
 object) unless `object` says otherwise; Jin's object ID is per session, so 4 is the default.
 
+## The attack warnings: off in VR (sound_block.txt)
+
+The owner, 2026-12-04, after a fight: "Good instinct on removing the glints ... I want to keep
+it", and "also remove the sound cues that come with the red hits". In VR the glints and their
+sounds are **off by design** ([COMBAT-DESIGN.md](COMBAT-DESIGN.md), section 6). The glints are
+not in the eyes (below); their sounds are muted by the block list.
+
+### The block list
+
+`sound_block.txt` in the game folder: the game's events the mod mutes. Each listed event is
+dropped where the game posts it, at the entry of `AK::SoundEngine::PostEvent` by ID
+(`+0xF20830`), by name (`+0xF20A70`) and by wide name (`+0xF20B40`). A mid hook at the entry
+sets `rax = 0` and makes the hook's stub return straight to the caller
+(`GameSoundLogic.h ReturnAtEntry`: `trampoline_rsp = rsp`, so the stub's `ret` pops the
+caller's return address). The caller gets `AK_INVALID_PLAYING_ID` ("not played"), as for an
+unknown event; Wwise never sees the call. Only the game's thin wrapper calls the ID export, so
+every event the game posts passes it. The name overloads hash the name the way Wwise's
+`GetIDFromString` does (FNV-1 of the lower-case name) and drop it the same way.
+
+```
+# sound_block.txt: one or more IDs a line, '#' starts a comment
+0x1A2B3C4D                  # an event ID in hex
+305419896                   # or decimal
+@play_unblockable_warning   # or a name: its Wwise ID (FNV-1 of the lower-case name)
+nodefaults                  # mute only the IDs here, not the mod's own list
+off                         # mute nothing (the file and the hooks stay)
+```
+
+- **Off when absent.** Without the file, and while the mod's own list (`GameSoundLogic.h
+  kDefaultBlocked`) is empty, no hook is installed at all (`soundblock: off ...` in the log).
+  When the default list has an ID, the hooks go in without the file.
+- **Live.** With the file there at start, it is read again when saved (checked twice a
+  second): an ID from a probe bout is muted at once, in the same session.
+- **Byte-checked and SEH-safe.** The three exports' first 16 bytes are checked first (another
+  build: nothing installed, one line says so). Names are read one character at a time under a
+  structured-exception guard. The list the hooks read is published whole and never freed, so
+  a hook on an audio thread never reads a list being changed.
+- **Log.** `soundblock: sound_block.txt read: on, N event(s) muted (0x..., ...)` at each read;
+  `soundblock: muted event 0x... (by ID, caller +0x...): the first time this session` at each
+  ID's first drop; and every 10 s with drops, `soundblock: last 10 s muted 0x... xN`.
+- Tests: `game_sound_selftest` (the file's words, hex, decimal, names, several a line, repeats,
+  bad words, `off`, `on`, `nodefaults`, the cap of 256, the wide-name hash, the stub's return,
+  and the probe's first-time list).
+
+### The red attack's sound: its ID is not known yet
+
+Static search, 2026-12-04 (the current exe, a scratch copy read with pefile and capstone):
+
+- **No event names in the exe.** Wwise events are posted by ID; the exe has no strings like
+  "unblockable", "attack_warn", "glint" or "danger" for sounds. The glint strings it has are a
+  script's sequence flag (`DisableGlints`, below), the loot glint natives (`GLINT_OBJECT`,
+  `SET_GLINT_COLOR`, `DISABLE_GLINT`: the shine on things to pick up), a cinematic object's
+  `DISABLE_GLINT_KIND`, and render tuning (`SWORD_GLINT_HDR_BRIGHTNESS`, "a value of 0 turns
+  off the glint"; `SwordGlintLightRgb`, `SwordGlintLightSize`, `SwordGlintOffset*`: a light
+  on a sword).
+- **No hard-coded ID.** About 9700 likely names (`play_`, `ui_`, `sfx_`, `combat_`, `hud_`,
+  `npc_` ... × `unblockable`, `glint`, `red_glint`, `attack_warning`, `parry_window`,
+  `danger`, `telegraph` ... × `_red`, `_blue`, `_start` ...) hashed with FNV-1 match none of
+  the 61 579 32-bit immediates in the code (`mov r32, imm32`, `mov [rsp+x], imm32`,
+  `cmp r32, imm32`), while `none` (`0x2CA33BDB`) is found. The warning is posted from data
+  (the attack's animation or effect), not from code with a constant.
+- `FORCE_UNBLOCKABLE_ATTACKS` and the ability's unblockable tags (`+0x87AA70`,
+  [RE-NOTES.md](RE-NOTES.md)) decide whether a hit can be blocked; neither posts a sound.
+
+Confidence that the ID can be found statically: low. So the default list is empty, and one
+probe bout names the event:
+
+### The probe bout for the red attack's sound (do this)
+
+1. Put an empty `sound_probe.txt` **and** an empty `sound_block.txt` in the game folder (the
+   launcher's Debug tab has `sound_probe.txt`), start the game from the launcher, load a save
+   near enemies that make unblockable attacks (brutes, spearmen, the Mongol leaders; the red
+   glint).
+2. The probe logs each event **the first time** the session posts it:
+   `soundprobe: first time: +0 ms event 0x........ (...) object ... ret +0xAC8CF8 up +0x......`.
+   Stand still 20 s first, so the ambient sounds, footsteps and voices are seen and stop being
+   "first".
+3. Get **one red attack**: when the red glint's sound plays, say "now" (the recording keeps
+   the time; the log's clock is the same). Dodge it. Wait 5 s. Then a second red attack, and
+   one blue one (an attack to parry) for contrast.
+4. In `tsushimavr.log`: the `first time` lines within about 0.3 s **before** the first red
+   attack's sound (the warning comes before the blow) are the candidates; the one whose
+   `up` is the same at the second red attack (the 10 s lines count it: `0x... x2`) and that
+   was not in the blue one's moment is the red warning. Its object is the enemy's (not 4).
+5. Put it in `sound_block.txt` (`0x........  # the red attack's warning`) and save: muted at
+   once. Get one more red attack: the log says `soundblock: muted event 0x... (by ID ...)`
+   and the sound is gone. If the blue glint's sound is a distinct event, list it too (the owner
+   wants no warning cues).
+6. Then the ID goes into `GameSoundLogic.h kDefaultBlocked`, so it is muted with no file.
+
+If the red warning is not a distinct event (a switch on a shared "glint" event, or a sound in
+the attack's own swing), the probe shows a `switch` line at that moment instead, and the block
+list would mute the whole event; the next step would then be a switch filter.
+
+### The glints themselves (the picture)
+
+- **Not in the eyes in play** [log, high]: with the floating UI, the eyes get the game's image
+  from before its UI pass whenever the view is the head's and the frame has a pair. In bout
+  155's play, every image did (`116 of 116 ... 116 gave the eyes the world without the UI`,
+  second after second). The owner saw no glint in the fight.
+- **Why** [medium]: the glints are most likely drawn in the game's UI pass, as the cutscene's
+  letterbox bars are (bout 131, [FLOATING-UI.md](FLOATING-UI.md)). Support: the game's own
+  sequence flags put them next to the HUD: the flag enum at `+0x82C240` is `HandsOff 0x1`,
+  `NoPause 0x2`, `Letterbox 0x4`, `TakeFive 0x8`, `HideHud 0x10`, **`DisableGlints 0x20`**,
+  `DisableRumble 0x40`, `SimplePauseMenu 0x80`. Against it: the render tuning
+  `SWORD_GLINT_*` describes an HDR light on a sword (exposure, size in cm, offsets from the
+  edge), which would be drawn in the scene; it may be another glint (the katana's sun glint).
+  `LensFlares = 0` in the game's registry settings may also play a part. Not confirmed with a
+  draw trace.
+- **The HUD's quads** may still show one: the HUD split keeps whatever the UI pass changed in
+  the quads' rectangles (the outer thirds of the image's top and bottom rows), so a glint on
+  an enemy near the image's edge could float on a quad. Not filtered: the glint is not
+  separable from the HUD there without knowing its draw.
+- **The floating screen** (menus, map, cutscenes) shows the whole image; no fight happens
+  there.
+- **A game-side switch** [lead, not done]: the `DisableGlints` sequence flag (0x20) is how the
+  game itself turns the glints off in its scripted scenes. Setting it for the whole game would
+  remove them everywhere, the quads too. Where the active sequences' flags are read is not
+  found yet. No registry value or menu setting turns the glints off (the game's settings under
+  `HKCU\Software\Sucker Punch Productions\Ghost of Tsushima DIRECTOR'S CUT` have none).
+
+**Headset check:** with `no_clean_world.txt` in the game folder (the eyes get the presented
+image), fight an enemy that glints: glints in the eyes then and not without the file confirm
+the UI pass. Then remove the file. `hud_trace.txt` and an L3 press at a glint show its draws.
+
 ## Not done / not known
 
 - The whoosh's event ID (the probe bout names it).
+- The red attack's warning event ID (its probe bout, above), and the blue one's.
 - The names of the IDs (FNV-1 guesses for "slowmo", "parry", "focus" and the like did not match).
 - Whether the game also slows Wwise's own playback rate in the slow motion (a pitch RTPC?). If the
   probe shows an RTPC moving with the scale, `rtpc` lines replay it.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -9,8 +10,9 @@
 #include <vector>
 
 // The pure part of the game's own sounds for the mod (GameSound.cpp, docs/GAME-SOUND.md):
-// the settings in mushin_sound.txt and the sound probe's window around the game's slow motion
-// (sound_probe.txt). Tested in tests/game_sound_selftest.cpp. No game memory here.
+// the settings in mushin_sound.txt, the sound probe's window around the game's slow motion
+// (sound_probe.txt), and the block list of the game's events the mod mutes (sound_block.txt).
+// Tested in tests/game_sound_selftest.cpp. No game memory here.
 namespace tsv::gamesound {
 
 // The game's audio state for its slow motion after a perfect parry or a perfect dodge
@@ -348,6 +350,125 @@ public:
 private:
     std::vector<uint64_t> pending_;
 };
+
+// --- The block list (sound_block.txt): the game's events the mod mutes ------------------------
+//
+// The owner, 2026-12-04: "remove the sound cues that come with the red hits". The game's attack
+// warnings (the red glint's sound before an unblockable attack, the blue one's) are off in VR by
+// design (docs/COMBAT-DESIGN.md). Each event listed is dropped where the game posts it
+// (AK::SoundEngine::PostEvent by ID, by name and by wide name): the call returns "not played"
+// (AK_INVALID_PLAYING_ID, 0) without Wwise ever seeing it.
+
+// The events muted with no file. Empty: the red attack's warning has no known ID yet (no name
+// for it in the exe, and the event is posted from data; docs/GAME-SOUND.md says how the probe
+// names it). When it is known, it goes here, and the hook is then on with no file.
+inline constexpr std::array<uint32_t, 0> kDefaultBlocked{};
+inline constexpr size_t kMaxBlocked = 256;
+
+// Wwise's ID of a wide name (PostEvent's wchar_t overload): the same FNV-1 of the lower-case
+// name. Wwise turns the name into narrow characters first; a character above 0x7F is taken as
+// its low byte (no game event name has one).
+inline uint32_t WwiseIdWide(const wchar_t* name) {
+    uint32_t h = 2166136261u;
+    for (const wchar_t* p = name; *p; ++p) {
+        wchar_t c = *p;
+        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        h *= 16777619u;
+        h ^= static_cast<uint8_t>(c);
+    }
+    return h;
+}
+
+struct BlockList {
+    bool enabled = true;          // "off" in the file: nothing muted (not even the defaults)
+    bool defaults = true;         // "nodefaults": only the file's own IDs
+    std::vector<uint32_t> ids;    // sorted, distinct, never 0
+    int errors = 0;               // words not understood (or past kMaxBlocked)
+};
+
+// The file's text. '#' starts a comment; each other word is one of:
+//   <id>          an event to mute: 0x-hex, decimal, or @name (Wwise's ID of the name)
+//   off           mute nothing at all (the file stays, the hook stays in, nothing is dropped)
+//   nodefaults    mute only the IDs in the file, not the mod's own list (kDefaultBlocked)
+// Several IDs may share a line. 0 and IDs over 32 bits are errors. At most kMaxBlocked IDs.
+inline BlockList ParseBlockList(const std::string& text) {
+    BlockList b;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) nl = text.size();
+        std::string line = text.substr(pos, nl - pos);
+        pos = nl + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        for (const std::string& w : detail::Words(detail::Trim(line))) {
+            if (w == "off") {
+                b.enabled = false;
+            } else if (w == "on") {
+                b.enabled = true;
+            } else if (w == "nodefaults") {
+                b.defaults = false;
+            } else {
+                uint32_t id = 0;
+                if (detail::ParseId32(w, &id) && id != 0 && b.ids.size() < kMaxBlocked) {
+                    b.ids.push_back(id);
+                } else {
+                    ++b.errors;
+                }
+            }
+        }
+        if (nl == text.size()) break;
+    }
+    if (b.defaults) b.ids.insert(b.ids.end(), kDefaultBlocked.begin(), kDefaultBlocked.end());
+    std::sort(b.ids.begin(), b.ids.end());
+    b.ids.erase(std::unique(b.ids.begin(), b.ids.end()), b.ids.end());
+    return b;
+}
+
+// The list without the file: the mod's own defaults.
+inline BlockList DefaultBlockList() { return ParseBlockList(std::string()); }
+
+// Whether the game's post of `event` is dropped.
+inline bool Blocked(const BlockList& b, uint32_t event) {
+    return b.enabled && event != 0 && std::binary_search(b.ids.begin(), b.ids.end(), event);
+}
+
+// How a mid hook at a function's first instruction makes the function return at once with
+// `value` (safetyhook's x64 context; a template so the selftest can use a stand-in). At the
+// entry, [rsp] is the caller's return address. The hook's stub ends with `lea rsp, [rsp + 8];
+// pop rsp; ret`: it loads rsp from trampoline_rsp and returns to what is on top of it. So
+// trampoline_rsp = rsp returns straight to the caller with rsp + 8, as the function's own `ret`
+// would; rax is its result. The function's body (and the trampoline) never run, and no
+// non-volatile register is touched.
+template <typename Context>
+void ReturnAtEntry(Context& ctx, uint64_t value) {
+    ctx.rax = value;
+    ctx.trampoline_rsp = ctx.rsp;
+}
+
+// The probe's "first time" lines: each event ID the first time the game posts it in the
+// session (a rare warning cue stands out among the ambient sounds). At most `cap` IDs.
+class FirstSeen {
+public:
+    explicit FirstSeen(size_t cap = 8192) : cap_(cap) {}
+    // True the first time `id` is seen (while there is room).
+    bool Add(uint32_t id) {
+        auto it = std::lower_bound(ids_.begin(), ids_.end(), id);
+        if (it != ids_.end() && *it == id) return false;
+        if (ids_.size() >= cap_) return false;
+        ids_.insert(it, id);
+        return true;
+    }
+    size_t size() const { return ids_.size(); }
+
+private:
+    size_t cap_;
+    std::vector<uint32_t> ids_;
+};
+
+// Whether the PostEvent hooks are worth installing at start: the file is there (even empty or
+// "off": it is read live, so IDs can be added in the game), or the defaults mute something.
+inline bool BlockHooksWanted(bool fileThere) { return fileThere || !kDefaultBlocked.empty(); }
 
 // --- The focus's own life (GameSound.cpp) ---------------------------------------------------
 
