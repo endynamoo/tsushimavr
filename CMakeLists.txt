@@ -51,6 +51,7 @@ add_library(tsushimavr SHARED
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
     src/render/GadgetMesh.cpp
+    src/render/GameDepthCopy.cpp
     src/render/Sparks.cpp
     src/render/ShaderSet.cpp
     src/render/PoseTrace.cpp
@@ -387,7 +388,7 @@ set_target_properties(native_posture_selftest PROPERTIES
 
 # Offline checks for the D3D12 draw trace's records and summary (header only). Run:
 #   build\bin\draw_trace_selftest.exe
-add_executable(draw_trace_selftest tests/draw_trace_selftest.cpp)
+add_executable(draw_trace_selftest tests/draw_trace_selftest.cpp tests/draw_trace_vtable.cpp)
 target_include_directories(draw_trace_selftest PRIVATE src)
 target_compile_options(draw_trace_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(draw_trace_selftest PROPERTIES
@@ -740,6 +741,23 @@ target_compile_definitions(gadget_mesh_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMI
 target_compile_options(gadget_mesh_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(gadget_mesh_selftest PRIVATE d3d12 d3dcompiler dxgi ole32 windowscodecs)
 set_target_properties(gadget_mesh_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's depth (render/GameDepth.h, render/GameDepthCopy.h,
+# docs/GAME-DEPTH-PLAN.md): the projection's math, the copy of a depth plane of the game's format,
+# and the gadget meshes hidden behind it, on the software device. Run:
+#   build\bin\game_depth_selftest.exe          (TSV_D3D12_DEBUG=1: with the debug layer)
+add_executable(game_depth_selftest tests/game_depth_selftest.cpp src/render/GameDepthCopy.cpp
+               src/render/GadgetMesh.cpp src/render/ShaderSet.cpp)
+target_include_directories(game_depth_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(game_depth_selftest tsv_shaders)
+target_compile_definitions(game_depth_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(game_depth_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(game_depth_selftest PRIVATE d3d12 d3dcompiler dxgi ole32)
+set_target_properties(game_depth_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

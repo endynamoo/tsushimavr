@@ -1,7 +1,8 @@
 // The torso gadgets' meshes (render/GadgetMesh.h): lit from above, with a depth of their own.
 // A face turned away from the eye gets alpha 0, and blending leaves the image as it was there.
 // A part with a texture of the game's (paint.x 1) takes its colour from it; one without (0)
-// from its vertices.
+// from its vertices. With the game's depth for the image (t2; not fed in the game yet), a pixel behind
+// the game's own surface (a wall, an enemy, Jin) gets alpha 0 too (docs/GAME-DEPTH-PLAN.md).
 //
 // Straight code only, in the form render/ShaderSet.h's other shaders were made safe in for a
 // tester's NVIDIA driver: no loops, no indexing, no branches, no discard. The texture is
@@ -22,6 +23,9 @@ cbuffer Constants : register(b0) {
     float4 tint;   // rgb: times the colour; a: alpha
     float4 paint;  // x: the texture's share of the colour (1 or 0); y: 1 lit by the scene
                    // (the game's image is bound at t1); zw: 1 / the target's size
+    float4 depth;  // the game's depth at t2 (render/GameDepth.h): its distance from the eye is
+                   // x / (d * y + z) cm; w: how far behind that a pixel still shows (cm), 1e30
+                   // when the game's depth is not used (game_depth.txt)
 };
 
 // Its bytes as stored, sRGB-encoded as the vertices' colours and the image are; mip mapped,
@@ -33,6 +37,9 @@ SamplerState colourSampler : register(s0);
 // gadgets are lit by the scene (the owner, bout 119: "get these gadgets to actually be
 // shaded"). It does not hold the gadgets (they are drawn over its copy).
 Texture2D sceneImage : register(t1);
+// The game's own depth for this eye's image (reverse-Z, R32_FLOAT), copied from its depth
+// buffer at present; a null view (all 0: the sky, nothing in front) when there is none.
+Texture2D<float> gameDepth : register(t2);
 
 struct VSIn {
     float3 position : POSITION;
@@ -47,6 +54,7 @@ struct VSOut {
     float3 shade : TEXCOORD1;  // the light and the tint, times the colour
     float2 uv : TEXCOORD2;
     float facing : TEXCOORD0;
+    float viewCm : TEXCOORD3;  // the distance along the view (clip w), cm
 };
 
 VSOut VSMain(VSIn v) {
@@ -59,6 +67,7 @@ VSOut VSMain(VSIn v) {
     o.shade = tint.rgb * lit;
     o.uv = v.uv;
     o.facing = dot(n, eye.xyz - v.position);
+    o.viewCm = o.position.w;
     return o;
 }
 
@@ -85,5 +94,14 @@ float4 PSMain(VSOut i) : SV_TARGET {
     // most 1.6 (a bright sky behind is not all on it). Its own shape's light on top.
     float3 light = min(around * (1.0 / 0.18), float3(1.6, 1.6, 1.6));
     float3 scene = sqrt(saturate(base * base * light * i.shade));
-    return float4(lerp(flat, scene, paint.y), PICK(i.facing > 0.0, tint.a, 0.0));
+    // The game's surface at this pixel: a mesh behind it by more than depth.w is not shown
+    // (alpha 0 leaves the game's image). step, not a branch: 1 where it shows.
+    uint dw = 1, dh = 1;
+    gameDepth.GetDimensions(dw, dh);
+    float2 dsize = float2(max(dw, 1u), max(dh, 1u));
+    int2 dtexel = clamp(int2(i.position.xy * paint.zw * dsize), int2(0, 0), int2(dsize) - int2(1, 1));
+    float d = gameDepth.Load(int3(dtexel, 0));
+    float gameCm = depth.x / (d * depth.y + depth.z);
+    float keep = step(i.viewCm, gameCm + depth.w);
+    return float4(lerp(flat, scene, paint.y), PICK(i.facing > 0.0, tint.a, 0.0) * keep);
 }

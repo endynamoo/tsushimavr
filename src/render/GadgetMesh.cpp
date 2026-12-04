@@ -90,10 +90,13 @@ struct Constants {
     float light[4];
     float tint[4];
     float paint[4];  // x: 1 where the part's texture is drawn, 0 for its vertices' colours
+    float depth[4];  // the game's depth: render/GameDepth.h Params
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
 constexpr UINT kPaintAt = offsetof(Constants, paint) / sizeof(float);
-static_assert(kValues == 32 && kPaintAt == 28);
+constexpr UINT kDepthAt = offsetof(Constants, depth) / sizeof(float);
+static_assert(kValues == 36 && kPaintAt == 28 && kDepthAt == 32);
+constexpr DXGI_FORMAT kGameDepthView = DXGI_FORMAT_R32_FLOAT;
 
 bool Painter::Fail(Error* error, const char* step, HRESULT result) {
     if (error) {
@@ -177,8 +180,9 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     const std::vector<Texture>& textures = models ? models->textures : noTextures;
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heapDesc.NumDescriptors = 1 + static_cast<UINT>(textures.size()) + kSceneViews;
+    heapDesc.NumDescriptors = 1 + static_cast<UINT>(textures.size()) + kSceneViews + 1 + kSceneViews;
     sceneBase_ = 1 + static_cast<UINT>(textures.size());
+    depthBase_ = sceneBase_ + kSceneViews;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hr = device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&srvHeap_));
     if (FAILED(hr)) {
@@ -192,6 +196,13 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     nullView.Texture2D.MipLevels = 1;
     device->CreateShaderResourceView(nullptr, &nullView,
                                      srvHeap_->GetCPUDescriptorHandleForHeapStart());
+    // The game's depth when there is none: a null view, which reads 0 (the sky: nothing in
+    // front of the meshes).
+    D3D12_SHADER_RESOURCE_VIEW_DESC nullDepth = nullView;
+    nullDepth.Format = kGameDepthView;
+    D3D12_CPU_DESCRIPTOR_HANDLE nullDepthSlot = srvHeap_->GetCPUDescriptorHandleForHeapStart();
+    nullDepthSlot.ptr += static_cast<SIZE_T>(depthBase_) * srvSize_;
+    device->CreateShaderResourceView(nullptr, &nullDepth, nullDepthSlot);
     // Textures that cannot be made leave their parts in their vertices' colours; the meshes
     // are still drawn.
     if (!textures.empty()) {
@@ -214,7 +225,13 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     range.OffsetInDescriptorsFromTableStart = 0;
     D3D12_DESCRIPTOR_RANGE sceneRange = range;
     sceneRange.BaseShaderRegister = 1;  // the scene's image (t1)
-    D3D12_ROOT_PARAMETER parameters[3] = {};
+    D3D12_DESCRIPTOR_RANGE depthRange = range;
+    depthRange.BaseShaderRegister = 2;  // the game's depth (t2)
+    D3D12_ROOT_PARAMETER parameters[4] = {};
+    parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[3].DescriptorTable.NumDescriptorRanges = 1;
+    parameters[3].DescriptorTable.pDescriptorRanges = &depthRange;
+    parameters[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[2].DescriptorTable.NumDescriptorRanges = 1;
     parameters[2].DescriptorTable.pDescriptorRanges = &sceneRange;
@@ -240,7 +257,7 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     sampler.ShaderRegister = 0;
     sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-    rootDesc.NumParameters = 3;
+    rootDesc.NumParameters = 4;
     rootDesc.pParameters = parameters;
     rootDesc.NumStaticSamplers = 1;
     rootDesc.pStaticSamplers = &sampler;
@@ -484,7 +501,7 @@ bool Painter::TexturesReady(uint32_t waitMs) {
 
 void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
                    D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height,
-                   ID3D12Resource* scene) {
+                   ID3D12Resource* scene, const GameDepthInput* gameDepth) {
     if (!list || !pso_ || !srvHeap_ || shown.count <= 0 || !Depth(width, height)) {
         return;
     }
@@ -524,6 +541,28 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         }
     }
     list->SetGraphicsRootDescriptorTable(2, sceneTable);
+    // The game's depth in the next view of its ring (its null view without it).
+    D3D12_GPU_DESCRIPTOR_HANDLE depthTable = views;
+    depthTable.ptr += static_cast<UINT64>(depthBase_) * srvSize_;
+    gamedepth::Params depthParams = gamedepth::MakeParams(false);
+    if (gameDepth && gameDepth->texture && device_ &&
+        gameDepth->texture->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
+        const UINT index = depthBase_ + 1 + (depthNext_++ % kSceneViews);
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = kGameDepthView;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MipLevels = 1;
+        D3D12_CPU_DESCRIPTOR_HANDLE slot = srvHeap_->GetCPUDescriptorHandleForHeapStart();
+        slot.ptr += static_cast<SIZE_T>(index) * srvSize_;
+        device_->CreateShaderResourceView(gameDepth->texture, &view, slot);
+        depthTable = views;
+        depthTable.ptr += static_cast<UINT64>(index) * srvSize_;
+        depthParams = gameDepth->params;
+    }
+    list->SetGraphicsRootDescriptorTable(3, depthTable);
+    const float depthValues[4] = {depthParams.x, depthParams.y, depthParams.z, depthParams.w};
+    list->SetGraphicsRoot32BitConstants(0, 4, depthValues, kDepthAt);
     const int count = shown.count < kMostShown ? shown.count : kMostShown;
     for (int i = 0; i < count; ++i) {
         const Instance& item = shown.item[i];
@@ -598,8 +637,9 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error, const wc
 bool Ready() { return Headset().Ready(); }
 
 void Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_CPU_DESCRIPTOR_HANDLE target,
-          uint32_t width, uint32_t height, ID3D12Resource* scene) {
-    Headset().Draw(list, shown, target, width, height, scene);
+          uint32_t width, uint32_t height, ID3D12Resource* scene,
+          const GameDepthInput* gameDepth) {
+    Headset().Draw(list, shown, target, width, height, scene, gameDepth);
 }
 
 void Stop() { Headset().Stop(); }

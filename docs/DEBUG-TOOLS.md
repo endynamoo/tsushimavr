@@ -95,7 +95,7 @@ that `tools/uninstall.ps1` removes it.
 | | `bone_parent_probe.txt` | The bone parents of each new pose job |
 | Input and markers | `sync_marks.txt` | `mark: N` every second, and each switch file that comes or goes (below) |
 | | `miss_mark.txt` | L3 after a swing that should have hit (below) |
-| Rendering, audio and crashes | `draw_trace.txt` | The draw calls of a few frames to `draw_trace_<n>.log`, when the file is saved again in the game (read at start) |
+| Rendering, audio and crashes | `draw_trace.txt` | The draw calls of a few frames to `draw_trace_<n>.log`, when the file is saved again in the game (read at start); with barriers, discards, copies and the depth targets' state at each present ([GAME-DEPTH-PLAN.md](GAME-DEPTH-PLAN.md)) |
 | | `dred.txt` | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash |
 | | `debug_overlay.txt` | The body's debug lines over the view in the headset |
 | | `audio_probe.txt` | The game's audio listener and the sounds around it, once a second (read at start) |

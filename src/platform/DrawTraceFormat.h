@@ -38,7 +38,149 @@ enum Kind : uint16_t {
     kBeginEvent,      // a[0] = metadata | size << 32, a[1..4] = first 32 bytes of the data
     kEndEvent,        //
     kMarker,          // as kBeginEvent
+    // Added for the game's depth (docs/GAME-DEPTH-PLAN.md): where its states change.
+    kBarrier,         // one D3D12_RESOURCE_BARRIER: a[0] = PackBarrier(type, flags, index,
+                      // count); transition: a[1] = resource, a[2] = subresource, a[3] = before,
+                      // a[4] = after; aliasing: a[1] = before, a[2] = after; UAV: a[1] = resource
+    kTextureBarrier,  // one D3D12_TEXTURE_BARRIER (ID3D12GraphicsCommandList7::Barrier):
+                      // a[0] = PackBarrier(1, flags, index, count), a[1] = resource,
+                      // a[2] = layout before | after << 32, a[3] = access before | after << 32,
+                      // a[4] = PackTextureRange
+    kDiscard,         // a[0] = resource, a[1] = first subresource | count << 32 (~0: all)
+    kCopy,            // a[0] = destination, a[1] = source, a[2] = destination subresource |
+                      // source subresource << 32 (~0: whole or a buffer), a[3] = 1 region, 0 all
 };
+
+// The command list methods the trace hooks, as vtable slots of ID3D12GraphicsCommandList
+// (ID3D12GraphicsCommandList7 for Barrier). tests/draw_trace_vtable.cpp checks them against
+// the SDK's own C vtables.
+namespace slot {
+constexpr size_t kClose = 9;
+constexpr size_t kReset = 10;
+constexpr size_t kDrawInstanced = 12;
+constexpr size_t kDrawIndexedInstanced = 13;
+constexpr size_t kCopyTextureRegion = 16;
+constexpr size_t kCopyResource = 17;
+constexpr size_t kRSSetViewports = 21;
+constexpr size_t kSetPipelineState = 25;
+constexpr size_t kResourceBarrier = 26;
+constexpr size_t kExecuteBundle = 27;
+constexpr size_t kIASetIndexBuffer = 43;
+constexpr size_t kOMSetRenderTargets = 46;
+constexpr size_t kClearDepthStencilView = 47;
+constexpr size_t kDiscardResource = 51;
+constexpr size_t kSetMarker = 56;
+constexpr size_t kBeginEvent = 57;
+constexpr size_t kEndEvent = 58;
+constexpr size_t kExecuteIndirect = 59;
+constexpr size_t kBarrier7 = 80;  // ID3D12GraphicsCommandList7::Barrier
+}  // namespace slot
+
+// kBarrier's a[0]: type 8 | flags 8 | index in the call 16 | barriers in the call 32.
+inline uint64_t PackBarrier(uint32_t type, uint32_t flags, uint32_t index, uint32_t count) {
+    return (type & 0xFFu) | ((flags & 0xFFu) << 8) | (static_cast<uint64_t>(index & 0xFFFFu) << 16) |
+           (static_cast<uint64_t>(count) << 32);
+}
+inline uint32_t BarrierType(uint64_t a) { return static_cast<uint32_t>(a & 0xFF); }
+inline uint32_t BarrierFlags(uint64_t a) { return static_cast<uint32_t>((a >> 8) & 0xFF); }
+inline uint32_t BarrierIndex(uint64_t a) { return static_cast<uint32_t>((a >> 16) & 0xFFFF); }
+inline uint32_t BarrierCount(uint64_t a) { return static_cast<uint32_t>(a >> 32); }
+
+// kTextureBarrier's a[4]: first subresource or mip 32 | first plane 8 | planes 8 | flags 8.
+inline uint64_t PackTextureRange(uint32_t indexOrFirstMip, uint32_t firstPlane, uint32_t planes,
+                                 uint32_t flags) {
+    return indexOrFirstMip | (static_cast<uint64_t>(firstPlane & 0xFF) << 32) |
+           (static_cast<uint64_t>(planes & 0xFF) << 40) | (static_cast<uint64_t>(flags & 0xFF) << 48);
+}
+
+// kClearDepth's a[4]: flags 8 | stencil 8 | the depth's float bits << 32.
+inline uint64_t PackClear(uint32_t flags, uint32_t stencil, uint32_t depthBits) {
+    return (flags & 0xFFu) | ((stencil & 0xFFu) << 8) | (static_cast<uint64_t>(depthBits) << 32);
+}
+
+constexpr uint32_t kAllSubresources = 0xFFFFFFFFu;  // D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES
+
+// D3D12_RESOURCE_STATES as text: "COMMON", or its bits by name joined by '|'.
+inline std::string StateText(uint32_t states) {
+    if (states == 0) return "COMMON";
+    if (states == 0xAC3) return "GENERIC_READ";
+    static const struct {
+        uint32_t bit;
+        const char* name;
+    } kBits[] = {{0x1, "VERTEX_AND_CONSTANT_BUFFER"},
+                 {0x2, "INDEX_BUFFER"},
+                 {0x4, "RENDER_TARGET"},
+                 {0x8, "UNORDERED_ACCESS"},
+                 {0x10, "DEPTH_WRITE"},
+                 {0x20, "DEPTH_READ"},
+                 {0x40, "NON_PIXEL_SHADER_RESOURCE"},
+                 {0x80, "PIXEL_SHADER_RESOURCE"},
+                 {0x100, "STREAM_OUT"},
+                 {0x200, "INDIRECT_ARGUMENT"},
+                 {0x400, "COPY_DEST"},
+                 {0x800, "COPY_SOURCE"},
+                 {0x1000, "RESOLVE_DEST"},
+                 {0x2000, "RESOLVE_SOURCE"},
+                 {0x400000, "RAYTRACING_ACCELERATION_STRUCTURE"},
+                 {0x1000000, "SHADING_RATE_SOURCE"}};
+    std::string out;
+    uint32_t left = states;
+    for (const auto& b : kBits) {
+        if (states & b.bit) {
+            if (!out.empty()) out += '|';
+            out += b.name;
+            left &= ~b.bit;
+        }
+    }
+    if (left) {
+        char rest[24];
+        std::snprintf(rest, sizeof(rest), "%s0x%X", out.empty() ? "" : "|", left);
+        out += rest;
+    }
+    return out;
+}
+
+// D3D12_BARRIER_LAYOUT as text.
+inline std::string LayoutText(uint32_t layout) {
+    static const char* const kNames[] = {
+        "COMMON",  // also PRESENT
+        "GENERIC_READ",
+        "RENDER_TARGET",
+        "UNORDERED_ACCESS",
+        "DEPTH_STENCIL_WRITE",
+        "DEPTH_STENCIL_READ",
+        "SHADER_RESOURCE",
+        "COPY_SOURCE",
+        "COPY_DEST",
+        "RESOLVE_SOURCE",
+        "RESOLVE_DEST",
+        "SHADING_RATE_SOURCE",
+        "VIDEO_DECODE_READ",
+        "VIDEO_DECODE_WRITE",
+        "VIDEO_PROCESS_READ",
+        "VIDEO_PROCESS_WRITE",
+        "VIDEO_ENCODE_READ",
+        "VIDEO_ENCODE_WRITE",
+        "DIRECT_QUEUE_COMMON",
+        "DIRECT_QUEUE_GENERIC_READ",
+        "DIRECT_QUEUE_UNORDERED_ACCESS",
+        "DIRECT_QUEUE_SHADER_RESOURCE",
+        "DIRECT_QUEUE_COPY_SOURCE",
+        "DIRECT_QUEUE_COPY_DEST",
+        "COMPUTE_QUEUE_COMMON",
+        "COMPUTE_QUEUE_GENERIC_READ",
+        "COMPUTE_QUEUE_UNORDERED_ACCESS",
+        "COMPUTE_QUEUE_SHADER_RESOURCE",
+        "COMPUTE_QUEUE_COPY_SOURCE",
+        "COMPUTE_QUEUE_COPY_DEST",
+        "VIDEO_QUEUE_COMMON",
+    };
+    if (layout == 0xFFFFFFFFu) return "UNDEFINED";
+    if (layout < sizeof(kNames) / sizeof(kNames[0])) return kNames[layout];
+    char text[24];
+    std::snprintf(text, sizeof(text), "layout%u", layout);
+    return text;
+}
 
 // 64 bytes, so one cache line per record.
 struct Record {
@@ -230,10 +372,61 @@ inline std::string FormatRecord(const Record& r) {
     }
     case kClearDepth: {
         const std::string view = ViewText(r.a[1], r.a[2], r.a[3]);
-        std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX CLEARDEPTH dsv=0x%llX flags=%llu %s", seq, t,
-                      list, u(0), u(4), view.c_str());
+        std::snprintf(line, sizeof(line),
+                      "%llu t%u L=0x%llX CLEARDEPTH dsv=0x%llX flags=%llu depth=%g stencil=%llu %s", seq,
+                      t, list, u(0), u(4) & 0xFF, FloatBits(r.a[4] >> 32), (u(4) >> 8) & 0xFF,
+                      view.c_str());
         return line;
     }
+    case kBarrier: {
+        const uint32_t type = BarrierType(r.a[0]);
+        const uint32_t flags = BarrierFlags(r.a[0]);
+        const char* split = flags == 1 ? " BEGIN_ONLY" : flags == 2 ? " END_ONLY" : "";
+        if (type == 0) {
+            const std::string before = StateText(static_cast<uint32_t>(r.a[3]));
+            const std::string after = StateText(static_cast<uint32_t>(r.a[4]));
+            char sub[16] = "all";
+            if (static_cast<uint32_t>(r.a[2]) != kAllSubresources) {
+                std::snprintf(sub, sizeof(sub), "%u", static_cast<uint32_t>(r.a[2]));
+            }
+            std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX BARRIER[%u/%u] res=0x%llX sub=%s %s -> %s%s",
+                          seq, t, list, BarrierIndex(r.a[0]), BarrierCount(r.a[0]), u(1), sub,
+                          before.c_str(), after.c_str(), split);
+        } else if (type == 1) {
+            std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX BARRIER[%u/%u] ALIASING 0x%llX -> 0x%llX%s",
+                          seq, t, list, BarrierIndex(r.a[0]), BarrierCount(r.a[0]), u(1), u(2), split);
+        } else {
+            std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX BARRIER[%u/%u] UAV res=0x%llX%s", seq, t,
+                          list, BarrierIndex(r.a[0]), BarrierCount(r.a[0]), u(1), split);
+        }
+        return line;
+    }
+    case kTextureBarrier: {
+        const std::string before = LayoutText(static_cast<uint32_t>(r.a[2]));
+        const std::string after = LayoutText(static_cast<uint32_t>(r.a[2] >> 32));
+        std::snprintf(line, sizeof(line),
+                      "%llu t%u L=0x%llX TEXBARRIER[%u/%u] res=0x%llX sub=%lld planes=%llu+%llu %s -> %s "
+                      "access=0x%llX->0x%llX flags=%llu",
+                      seq, t, list, BarrierIndex(r.a[0]), BarrierCount(r.a[0]), u(1),
+                      static_cast<long long>(static_cast<int32_t>(r.a[4] & 0xFFFFFFFF)),
+                      (u(4) >> 32) & 0xFF, (u(4) >> 40) & 0xFF, before.c_str(), after.c_str(),
+                      u(3) & 0xFFFFFFFF, u(3) >> 32, (u(4) >> 48) & 0xFF);
+        return line;
+    }
+    case kDiscard:
+        if (r.a[1] == ~0ull) {
+            std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX DISCARD res=0x%llX all", seq, t, list, u(0));
+        } else {
+            std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX DISCARD res=0x%llX sub=%llu+%llu", seq, t,
+                          list, u(0), u(1) & 0xFFFFFFFF, u(1) >> 32);
+        }
+        return line;
+    case kCopy:
+        std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX %s dst=0x%llX/%lld src=0x%llX/%lld", seq, t,
+                      list, r.a[3] ? "COPYREGION" : "COPYRESOURCE", u(0),
+                      static_cast<long long>(static_cast<int32_t>(r.a[2] & 0xFFFFFFFF)), u(1),
+                      static_cast<long long>(static_cast<int32_t>(r.a[2] >> 32)));
+        return line;
     case kPipeline:
         std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX PSO 0x%llX", seq, t, list, u(0));
         return line;
@@ -317,6 +510,268 @@ struct ListState {
     bool bound = false;
     uint64_t ib = 0, ibSize = 0, ibFormat = 0, pso = 0;
 };
+
+// The depth targets' states (docs/GAME-DEPTH-PLAN.md): every barrier, discard and copy that
+// touches a resource bound or cleared as a depth target, in the order the GPU runs them (a
+// list's, when it is executed), and each one's state at every present. records must be sorted
+// by seq. `maxEvents`: lines shown per depth target.
+inline std::string DepthStates(const std::vector<Record>& records, size_t maxEvents = 120) {
+    struct Depth {
+        uint64_t view = 0;
+        uint64_t firstSeq = ~0ull;
+        uint64_t binds = 0, draws = 0, clears = 0;
+        uint32_t clearFlags = 0;
+        float clearDepth = 0.0f;
+        std::map<uint32_t, uint32_t> state;  // subresource (kAllSubresources: all) -> state
+        bool known = false;
+        bool layouts = false;  // its states are enhanced barriers' layouts
+        bool colour = false;   // an R32_FLOAT render target, not a depth target
+        uint64_t mismatches = 0, aliased = 0, discards = 0, copiedFrom = 0, copiedTo = 0;
+        uint64_t events = 0;
+        std::string text;
+    };
+    std::map<uint64_t, Depth> depths;
+    for (const Record& r : records) {
+        uint64_t resource = 0, view = 0;
+        if (r.kind == kTargets && r.a[1] && r.a[2]) {
+            resource = r.a[2];
+            view = r.a[3];
+        } else if (r.kind == kClearDepth && r.a[1]) {
+            resource = r.a[1];
+            view = r.a[2];
+        } else if (r.kind == kRtv && r.a[2] && UnpackView(r.a[3]).format == 41) {
+            // An R32_FLOAT colour target: perhaps the game's own linear copy of its depth.
+            resource = r.a[2];
+            view = r.a[3];
+        }
+        if (resource) {
+            Depth& d = depths[resource];
+            if (r.seq < d.firstSeq) {
+                d.firstSeq = r.seq;
+                d.view = view;
+            }
+            d.colour = d.colour || r.kind == kRtv;
+        }
+    }
+    if (depths.empty()) return "\n## depth targets: none seen\n";
+
+    // Per list: the bound depth target (for its draws) and what it asks of the depth targets
+    // since its last reset, played when it is executed.
+    std::map<uint64_t, uint64_t> bound;
+    std::map<uint64_t, std::vector<const Record*>> pending;
+    int frame = 0;  // as Summarize: the first present starts frame 0
+    bool presented = false;
+    char line[400];
+    const auto Note = [&](Depth& d, const std::string& text) {
+        if (d.events++ < maxEvents) {
+            d.text += text;
+        }
+    };
+    const auto SetState = [&](Depth& d, uint32_t sub, uint32_t before, uint32_t after, const char* what,
+                              uint64_t list) {
+        // The state it was in before, as the trace knows it.
+        uint32_t had = 0;
+        bool haveHad = false;
+        if (d.known) {
+            auto it = d.state.find(sub);
+            if (it == d.state.end()) it = d.state.find(kAllSubresources);
+            if (it != d.state.end()) {
+                had = it->second;
+                haveHad = true;
+            }
+        }
+        const bool mismatch = haveHad && had != before;
+        d.mismatches += mismatch ? 1 : 0;
+        if (sub == kAllSubresources) d.state.clear();
+        d.state[sub] = after;
+        d.known = true;
+        char subText[16] = "all";
+        if (sub != kAllSubresources) std::snprintf(subText, sizeof(subText), "%u", sub);
+        const std::string b = d.layouts ? LayoutText(before) : StateText(before);
+        const std::string a = d.layouts ? LayoutText(after) : StateText(after);
+        std::snprintf(line, sizeof(line), "  f%d L=0x%llX %s sub=%s %s -> %s%s\n", frame,
+                      static_cast<unsigned long long>(list), what, subText, b.c_str(), a.c_str(),
+                      mismatch ? "  (MISMATCH: the trace had it elsewhere)" : "");
+        Note(d, line);
+    };
+    const auto Play = [&](const Record& e) {
+        switch (e.kind) {
+        case kBarrier: {
+            const uint32_t type = BarrierType(e.a[0]);
+            if (type == 0) {
+                auto it = depths.find(e.a[1]);
+                if (it == depths.end()) break;
+                const uint32_t flags = BarrierFlags(e.a[0]);
+                if (flags == 1) {  // a split barrier's start: the state changes at its end
+                    std::snprintf(line, sizeof(line), "  f%d L=0x%llX split barrier begins -> %s\n", frame,
+                                  static_cast<unsigned long long>(e.list),
+                                  StateText(static_cast<uint32_t>(e.a[4])).c_str());
+                    Note(it->second, line);
+                    break;
+                }
+                SetState(it->second, static_cast<uint32_t>(e.a[2]), static_cast<uint32_t>(e.a[3]),
+                         static_cast<uint32_t>(e.a[4]), flags == 2 ? "TRANSITION(end)" : "TRANSITION",
+                         e.list);
+            } else if (type == 1) {
+                for (int k = 1; k <= 2; ++k) {
+                    auto it = depths.find(e.a[k]);
+                    if (it == depths.end()) continue;
+                    ++it->second.aliased;
+                    std::snprintf(line, sizeof(line),
+                                  "  f%d L=0x%llX ALIASING 0x%llX -> 0x%llX  (shares memory: its contents "
+                                  "are not kept)\n",
+                                  frame, static_cast<unsigned long long>(e.list),
+                                  static_cast<unsigned long long>(e.a[1]),
+                                  static_cast<unsigned long long>(e.a[2]));
+                    Note(it->second, line);
+                }
+            }
+            break;
+        }
+        case kTextureBarrier: {
+            auto it = depths.find(e.a[1]);
+            if (it == depths.end()) break;
+            it->second.layouts = true;
+            const int32_t sub = static_cast<int32_t>(e.a[4] & 0xFFFFFFFF);
+            SetState(it->second, sub < 0 ? kAllSubresources : static_cast<uint32_t>(sub),
+                     static_cast<uint32_t>(e.a[2]), static_cast<uint32_t>(e.a[2] >> 32), "LAYOUT",
+                     e.list);
+            break;
+        }
+        case kDiscard: {
+            auto it = depths.find(e.a[0]);
+            if (it == depths.end()) break;
+            ++it->second.discards;
+            std::snprintf(line, sizeof(line), "  f%d L=0x%llX DISCARD  (its contents are undefined after)\n",
+                          frame, static_cast<unsigned long long>(e.list));
+            Note(it->second, line);
+            break;
+        }
+        case kCopy: {
+            for (int k = 0; k <= 1; ++k) {
+                auto it = depths.find(e.a[k]);
+                if (it == depths.end()) continue;
+                (k == 0 ? it->second.copiedTo : it->second.copiedFrom) += 1;
+                std::snprintf(line, sizeof(line), "  f%d L=0x%llX %s %s 0x%llX\n", frame,
+                              static_cast<unsigned long long>(e.list),
+                              e.a[3] ? "COPYREGION" : "COPYRESOURCE", k == 0 ? "from" : "to",
+                              static_cast<unsigned long long>(e.a[1 - k]));
+                Note(it->second, line);
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    };
+
+    for (const Record& r : records) {
+        switch (r.kind) {
+        case kPresent: {
+            for (auto& [resource, d] : depths) {
+                std::string states;
+                for (const auto& [sub, s] : d.state) {
+                    char head[24] = "all";
+                    if (sub != kAllSubresources) std::snprintf(head, sizeof(head), "sub%u", sub);
+                    states += std::string(states.empty() ? "" : ", ") + head + "=" +
+                              (d.layouts ? LayoutText(s) : StateText(s));
+                }
+                std::snprintf(line, sizeof(line), "  ----- present %llu: %s\n",
+                              static_cast<unsigned long long>(r.a[0]),
+                              d.known ? states.c_str() : "not known yet (no barrier executed)");
+                d.text += line;  // always shown, past maxEvents too
+            }
+            frame += presented ? 1 : 0;
+            presented = true;
+            break;
+        }
+        case kReset:
+            pending[r.list].clear();
+            bound[r.list] = 0;
+            break;
+        case kTargets:
+            bound[r.list] = r.a[1] ? r.a[2] : 0;
+            if (r.a[1] && r.a[2]) ++depths[r.a[2]].binds;
+            break;
+        case kClearDepth:
+            if (r.a[1]) {
+                Depth& d = depths[r.a[1]];
+                ++d.clears;
+                d.clearFlags = static_cast<uint32_t>(r.a[4] & 0xFF);
+                d.clearDepth = FloatBits(r.a[4] >> 32);
+            }
+            break;
+        case kDraw:
+        case kDrawIndexed:
+        case kIndirect: {
+            const uint64_t depth = bound[r.list];
+            if (depth) {
+                auto it = depths.find(depth);
+                if (it != depths.end()) ++it->second.draws;
+            }
+            break;
+        }
+        case kBarrier:
+        case kTextureBarrier:
+        case kDiscard:
+        case kCopy:
+            pending[r.list].push_back(&r);
+            break;
+        case kExecuteList: {
+            auto it = pending.find(r.list);
+            if (it == pending.end()) break;
+            for (const Record* e : it->second) Play(*e);
+            it->second.clear();  // executed once; a list run again without a reset is rare
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    // The main view's depth: the most draws.
+    uint64_t main = 0, most = 0;
+    for (const auto& [resource, d] : depths) {
+        if (!d.colour && d.draws > most) {
+            most = d.draws;
+            main = resource;
+        }
+    }
+    std::string out =
+        "\n## depth targets: barriers, discards and copies in execution order, and the state at "
+        "each present\n";
+    std::vector<std::pair<uint64_t, const Depth*>> ordered;
+    for (const auto& [resource, d] : depths) ordered.emplace_back(resource, &d);
+    std::sort(ordered.begin(), ordered.end(),
+              [](const auto& a, const auto& b) { return a.second->firstSeq < b.second->firstSeq; });
+    for (const auto& [resource, dp] : ordered) {
+        const Depth& d = *dp;
+        const View v = UnpackView(d.view);
+        std::snprintf(line, sizeof(line),
+                      "%s 0x%llX %ux%u arr=%u fmt=%u(%s) ms=%u | binds=%llu draws=%llu clears=%llu "
+                      "(last flags=%u depth=%g) mismatches=%llu aliased=%llu discards=%llu "
+                      "copied-from=%llu copied-to=%llu events=%llu%s\n",
+                      d.colour ? "r32-colour" : "depth", static_cast<unsigned long long>(resource),
+                      v.width, v.height, v.arraySize, v.format,
+                      FormatName(v.format), v.samples, static_cast<unsigned long long>(d.binds),
+                      static_cast<unsigned long long>(d.draws), static_cast<unsigned long long>(d.clears),
+                      d.clearFlags, d.clearDepth, static_cast<unsigned long long>(d.mismatches),
+                      static_cast<unsigned long long>(d.aliased),
+                      static_cast<unsigned long long>(d.discards),
+                      static_cast<unsigned long long>(d.copiedFrom),
+                      static_cast<unsigned long long>(d.copiedTo),
+                      static_cast<unsigned long long>(d.events),
+                      resource == main ? "  <MAIN VIEW? most draws>" : "");
+        out += line;
+        out += d.text;
+        if (d.events > maxEvents) {
+            std::snprintf(line, sizeof(line), "  ... %llu more\n",
+                          static_cast<unsigned long long>(d.events - maxEvents));
+            out += line;
+        }
+    }
+    return out;
+}
 
 // The summary at the top of a trace file. records must be sorted by seq.
 inline std::string Summarize(const std::vector<Record>& records, size_t maxCandidates = 400) {
@@ -538,6 +993,7 @@ inline std::string Summarize(const std::vector<Record>& records, size_t maxCandi
                   candidateCount < maxCandidates ? candidateCount : maxCandidates);
     Append(out, line);
     out += candidates;
+    out += DepthStates(records);
     return out;
 }
 

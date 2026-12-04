@@ -1,0 +1,493 @@
+// Offline checks for the game's depth (docs/GAME-DEPTH-PLAN.md): the projection's math
+// (render/GameDepth.h), the copy of a depth plane of the game's own format into an R32 texture
+// (render/GameDepthCopy.h), and the gadget meshes hidden behind it (shaders/gadget_mesh.hlsl,
+// both kinds of shader), on the software device.
+//   build\bin\game_depth_selftest.exe
+// With TSV_D3D12_DEBUG set (and the Graphics Tools installed), the D3D12 debug layer checks the
+// copies' formats and barriers too.
+
+#include <d3d12.h>
+#include <d3d12sdklayers.h>
+#include <dxgi1_4.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <utility>
+#include <vector>
+
+#include "render/GadgetMesh.h"
+#include "render/GadgetMeshData.h"
+#include "render/GameDepth.h"
+#include "render/GameDepthCopy.h"
+#include "render/ShaderSet.h"
+
+using namespace tsv;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float relative) {
+    return std::fabs(a - b) <= relative * std::fmax(std::fabs(a), std::fabs(b));
+}
+
+// ---------------------------------------------------------------- math
+
+// The game's projection as View::RebuildProjection (+0x8083A0) builds it, row vectors:
+// clip = (x, y, z, 1) * M with z the distance along the view.
+void GameClip(float x, float y, float z, float tanH, float tanV, float n, float f, float clip[4]) {
+    const float m[4][4] = {{1.0f / tanH, 0, 0, 0},
+                           {0, 1.0f / tanV, 0, 0},
+                           {0, 0, -n / (f - n), 1.0f},
+                           {0, 0, n * f / (f - n), 0}};
+    const float p[4] = {x, y, z, 1.0f};
+    for (int c = 0; c < 4; ++c) {
+        clip[c] = p[0] * m[0][c] + p[1] * m[1][c] + p[2] * m[2][c] + p[3] * m[3][c];
+    }
+}
+
+void TestProjection() {
+    using namespace gamedepth;
+    Check("reverse-Z: the near plane is 1", Near(DeviceDepth(kGameNearCm), 1.0f, 1e-6f));
+    Check("reverse-Z: the far plane is 0", std::fabs(DeviceDepth(kGameFarCm)) < 1e-6f);
+    Check("reverse-Z: nearer is more", DeviceDepth(30.0f) > DeviceDepth(60.0f) &&
+                                           DeviceDepth(60.0f) > DeviceDepth(1000.0f));
+    // The matrix the game builds gives the same depth, and w is the distance.
+    bool same = true, w = true;
+    for (float z : {10.0f, 25.0f, 40.0f, 333.0f, 5000.0f, 2.0e6f}) {
+        float clip[4];
+        GameClip(3.0f, -2.0f, z, 1.2f, 0.9f, kGameNearCm, kGameFarCm, clip);
+        same = same && Near(clip[2] / clip[3], DeviceDepth(z), 1e-5f);
+        w = w && clip[3] == z;
+    }
+    Check("projection: z / w is DeviceDepth", same);
+    Check("projection: w is the distance along the view", w);
+    // Back to cm, both ways the code has it.
+    const Params on = MakeParams(true);
+    bool back = true, shader = true;
+    for (float z : {10.0f, 12.5f, 40.0f, 100.0f, 1000.0f, 1.0e5f}) {
+        const float d = DeviceDepth(z);
+        back = back && Near(LinearCm(d), z, 1e-4f);
+        shader = shader && Near(ShaderCm(d, on), z, 1e-4f);
+    }
+    Check("linear: LinearCm undoes DeviceDepth", back);
+    Check("linear: the shader's form is the same", shader);
+    Check("linear: the sky (0) is the far plane", Near(ShaderCm(0.0f, on), kGameFarCm, 1e-5f));
+}
+
+void TestKeep() {
+    using namespace gamedepth;
+    const Params on = MakeParams(true, 3.0f);
+    Check("keep: a wall in front hides", Keep(40.0f, DeviceDepth(30.0f), on) == 0.0f);
+    Check("keep: a wall behind shows", Keep(40.0f, DeviceDepth(60.0f), on) == 1.0f);
+    Check("keep: within the bias shows", Keep(40.0f, DeviceDepth(38.0f), on) == 1.0f);
+    Check("keep: past the bias hides", Keep(40.0f, DeviceDepth(36.5f), on) == 0.0f);
+    Check("keep: the sky shows", Keep(40.0f, 0.0f, on) == 1.0f);
+    const Params off = MakeParams(false);
+    Check("keep: off shows in front of a wall", Keep(40.0f, DeviceDepth(11.0f), off) == 1.0f);
+    Check("keep: off shows on the near plane", Keep(500.0f, 1.0f, off) == 1.0f);
+    Check("keep: off's w", off.w == kOff);
+}
+
+void TestSettings() {
+    using namespace gamedepth;
+    Check("settings: no file, off", !ParseSettings(false, "5").on);
+    const Settings plain = ParseSettings(true, "");
+    Check("settings: an empty file, on with the defaults",
+          plain.on && plain.biasCm == kDefaultBiasCm && plain.nearCm == kGameNearCm &&
+              plain.farCm == kGameFarCm);
+    Check("settings: a bias", ParseSettings(true, "5\n").biasCm == 5.0f);
+    const Settings all = ParseSettings(true, "1.5 12 1e6");
+    Check("settings: near and far", all.biasCm == 1.5f && all.nearCm == 12.0f && all.farCm == 1.0e6f);
+    Check("settings: a negative bias is refused", ParseSettings(true, "-4").biasCm == kDefaultBiasCm);
+    Check("settings: far not past near is refused",
+          ParseSettings(true, "2 10 50").farCm == kGameFarCm);
+    Check("settings: words are ignored", ParseSettings(true, "on please").biasCm == kDefaultBiasCm);
+    Check("settings: params off when off", ParamsFor(ParseSettings(false, "")).w == kOff);
+    Check("settings: params on", ParamsFor(ParseSettings(true, "2")).w == 2.0f);
+}
+
+void TestTexelsAndPlan() {
+    using namespace gamedepth;
+    int x = 0, y = 0;
+    // A 2688 x 2880 eye over a 2560 x 1440 depth: the middle is the middle.
+    Texel(1344.0f, 1440.0f, 1.0f / 2688.0f, 1.0f / 2880.0f, 2560, 1440, &x, &y);
+    Check("texel: the middle", x == 1280 && y == 720);
+    Texel(-5.0f, 99999.0f, 1.0f / 2688.0f, 1.0f / 2880.0f, 2560, 1440, &x, &y);
+    Check("texel: clamped", x == 0 && y == 1439);
+    Check("plan: the game's D32_FLOAT_S8X24_UINT", PlanCopy(kD32FloatS8).ok &&
+                                                       PlanCopy(kD32FloatS8).subresource == 0 &&
+                                                       PlanCopy(kD32FloatS8).textureFormat == kR32Typeless &&
+                                                       PlanCopy(kD32FloatS8).viewFormat == kR32Float);
+    Check("plan: D32_FLOAT", PlanCopy(kD32Float).ok);
+    Check("plan: D24 is not (its plane is not R32)", !PlanCopy(45).ok);
+    Check("plan: D16 is not", !PlanCopy(55).ok);
+}
+
+// The meshes' clip w is the distance along the view, as the game's is (both in cm).
+void TestMeshW() {
+    constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    gadgetmesh::Placed placed;
+    placed.shape = gadgetmesh::kGourd;
+    placed.origin[0] = 40.0f;
+    placed.origin[1] = 5.0f;
+    placed.origin[2] = 3.0f;
+    gadgetmesh::Instance in;
+    Check("mesh w: projected", gadgetmesh::Project(placed, kCamera, 1.0f, 1.0f, 1.0f, &in));
+    Check("mesh w: the origin's w is its distance along the view", in.row[3][3] == 40.0f);
+    Check("mesh w: w grows along the view only",
+          in.row[3][0] == 1.0f && in.row[3][1] == 0.0f && in.row[3][2] == 0.0f);
+}
+
+// ---------------------------------------------------------------- the software device
+
+bool g_debugLayer = false;
+
+void EnableDebugLayer() {
+    ID3D12Debug* debug = nullptr;
+    if (GetEnvironmentVariableA("TSV_D3D12_DEBUG", nullptr, 0) > 0 &&
+        SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
+        debug->EnableDebugLayer();
+        debug->Release();
+        g_debugLayer = true;
+        std::printf("d3d12 debug layer on\n");
+    }
+}
+
+constexpr UINT kSize = 256;
+constexpr float kBlue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+constexpr float kWallLeftCm = 30.0f;   // in front of a mesh at 40 cm
+constexpr float kWallRightCm = 60.0f;  // behind it
+
+struct Bench {
+    ID3D12Device* device = nullptr;
+    ID3D12CommandQueue* queue = nullptr;
+    ID3D12CommandAllocator* allocator = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    ID3D12DescriptorHeap* rtvHeap = nullptr;
+    ID3D12DescriptorHeap* dsvHeap = nullptr;
+    ID3D12Resource* target = nullptr;
+    ID3D12Resource* gameDepth = nullptr;  // as the game's: D32_FLOAT_S8X24_UINT, DEPTH_WRITE
+    ID3D12Resource* readback = nullptr;
+    ID3D12Fence* fence = nullptr;
+    UINT64 fenceValue = 0;
+
+    bool Setup() {
+        IDXGIFactory4* factory = nullptr;
+        IDXGIAdapter* adapter = nullptr;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) ||
+            FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+            std::printf("FAIL no software device\n");
+            return false;
+        }
+        D3D12_COMMAND_QUEUE_DESC queueDesc{};
+        D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1};
+        D3D12_DESCRIPTOR_HEAP_DESC dsvDesc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
+        D3D12_HEAP_PROPERTIES own{D3D12_HEAP_TYPE_DEFAULT}, back{D3D12_HEAP_TYPE_READBACK};
+        D3D12_RESOURCE_DESC image{};
+        image.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        image.Width = kSize;
+        image.Height = kSize;
+        image.DepthOrArraySize = 1;
+        image.MipLevels = 1;
+        image.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        image.SampleDesc = {1, 0};
+        image.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE clear{DXGI_FORMAT_R8G8B8A8_UNORM, {0.0f, 0.0f, 1.0f, 1.0f}};
+        D3D12_RESOURCE_DESC depth = image;
+        depth.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+        depth.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        // The game clears its main depth to 0 (reverse-Z); the walls are cleared to other
+        // values on purpose (DebugLayerClean lets that warning pass).
+        D3D12_CLEAR_VALUE depthClear{};
+        depthClear.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+        depthClear.DepthStencil.Depth = 0.0f;
+        D3D12_RESOURCE_DESC buffer{};
+        buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer.Width = static_cast<UINT64>(kSize) * 4 * kSize;
+        buffer.Height = 1;
+        buffer.DepthOrArraySize = 1;
+        buffer.MipLevels = 1;
+        buffer.SampleDesc = {1, 0};
+        buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue))) ||
+            FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                  IID_PPV_ARGS(&allocator))) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                             nullptr, IID_PPV_ARGS(&list))) ||
+            FAILED(list->Close()) ||
+            FAILED(device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&rtvHeap))) ||
+            FAILED(device->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&dsvHeap))) ||
+            FAILED(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &image,
+                                                   D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
+                                                   IID_PPV_ARGS(&target))) ||
+            FAILED(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &depth,
+                                                   D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear,
+                                                   IID_PPV_ARGS(&gameDepth))) ||
+            FAILED(device->CreateCommittedResource(&back, D3D12_HEAP_FLAG_NONE, &buffer,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(&readback))) ||
+            FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) {
+            std::printf("FAIL could not set up the test\n");
+            return false;
+        }
+        device->CreateRenderTargetView(target, nullptr, rtvHeap->GetCPUDescriptorHandleForHeapStart());
+        device->CreateDepthStencilView(gameDepth, nullptr, dsvHeap->GetCPUDescriptorHandleForHeapStart());
+        return true;
+    }
+
+    bool Begin() {
+        return SUCCEEDED(allocator->Reset()) && SUCCEEDED(list->Reset(allocator, nullptr));
+    }
+
+    bool Finish() {
+        bool ok = SUCCEEDED(list->Close());
+        ID3D12CommandList* lists[] = {list};
+        queue->ExecuteCommandLists(1, lists);
+        ok = ok && SUCCEEDED(queue->Signal(fence, ++fenceValue));
+        ok = ok && SUCCEEDED(fence->SetEventOnCompletion(fenceValue, nullptr));
+        ok = ok && SUCCEEDED(device->GetDeviceRemovedReason());
+        if (g_debugLayer) {
+            Check("d3d12 debug layer: no warning or error", DebugLayerClean());
+        }
+        return ok;
+    }
+
+    // The game's depth as a wall: 30 cm on the left half, 60 cm on the right; its stencil 7.
+    void ClearWalls() {
+        const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap->GetCPUDescriptorHandleForHeapStart();
+        const D3D12_RECT left{0, 0, LONG(kSize / 2), LONG(kSize)};
+        const D3D12_RECT right{LONG(kSize / 2), 0, LONG(kSize), LONG(kSize)};
+        list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                                    gamedepth::DeviceDepth(kWallLeftCm), 7, 1, &left);
+        list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                                    gamedepth::DeviceDepth(kWallRightCm), 7, 1, &right);
+    }
+
+    // Reads 4-byte texels of `texture` (in `state`) back, rows packed.
+    bool Read(ID3D12Resource* texture, D3D12_RESOURCE_STATES state, std::vector<uint32_t>* out) {
+        if (!Begin()) return false;
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = texture;
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = state;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(1, &barrier);
+        const D3D12_RESOURCE_DESC desc = texture->GetDesc();
+        D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+        to.pResource = readback;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint.Footprint = {desc.Format, kSize, kSize, 1, kSize * 4};
+        from.pResource = texture;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        list->ResourceBarrier(1, &barrier);
+        if (!Finish()) return false;
+        void* data = nullptr;
+        if (FAILED(readback->Map(0, nullptr, &data))) return false;
+        out->resize(static_cast<size_t>(kSize) * kSize);
+        std::memcpy(out->data(), data, out->size() * 4);
+        readback->Unmap(0, nullptr);
+        return true;
+    }
+
+    bool DebugLayerClean() {
+        ID3D12InfoQueue* info = nullptr;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&info)))) {
+            return true;
+        }
+        int bad = 0;
+        for (UINT64 i = 0; i < info->GetNumStoredMessages(); ++i) {
+            SIZE_T size = 0;
+            info->GetMessage(i, nullptr, &size);
+            std::vector<uint8_t> bytes(size);
+            D3D12_MESSAGE* message = reinterpret_cast<D3D12_MESSAGE*>(bytes.data());
+            if (SUCCEEDED(info->GetMessage(i, message, &size)) &&
+                message->Severity <= D3D12_MESSAGE_SEVERITY_WARNING &&
+                message->ID != D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE) {
+                ++bad;
+                std::printf("  d3d12: %s\n", message->pDescription);
+            }
+        }
+        info->ClearStoredMessages();
+        info->Release();
+        return bad == 0;
+    }
+};
+
+float AsFloat(uint32_t bits) {
+    float f = 0.0f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
+
+// The copy of the depth plane, both ways, twice each (the second copy finds its texture in
+// PIXEL_SHADER_RESOURCE): every texel the game's depth value, bit for bit.
+void TestCopy(Bench& bench) {
+    const struct {
+        gamedepth::CopyWay way;
+        const char* name;
+    } ways[] = {{gamedepth::CopyWay::Direct, "direct"}, {gamedepth::CopyWay::Buffer, "via a buffer"}};
+    const float left = gamedepth::DeviceDepth(kWallLeftCm);
+    const float right = gamedepth::DeviceDepth(kWallRightCm);
+    uint32_t leftBits = 0, rightBits = 0;
+    std::memcpy(&leftBits, &left, 4);
+    std::memcpy(&rightBits, &right, 4);
+    for (const auto& w : ways) {
+        gamedepth::DepthCopy copy;
+        for (int round = 0; round < 2; ++round) {
+            char name[96];
+            std::snprintf(name, sizeof(name), "copy (%s, round %d): recorded", w.name, round + 1);
+            bool recorded = bench.Begin();
+            if (recorded) {
+                bench.ClearWalls();
+                recorded = copy.Record(bench.device, bench.list, bench.gameDepth,
+                                       D3D12_RESOURCE_STATE_DEPTH_WRITE, w.way);
+                recorded = bench.Finish() && recorded;
+            }
+            Check(name, recorded);
+            std::vector<uint32_t> texels;
+            std::snprintf(name, sizeof(name), "copy (%s, round %d): read back", w.name, round + 1);
+            const bool read = recorded && bench.Read(copy.Texture(),
+                                                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &texels);
+            Check(name, read);
+            if (!read) continue;
+            int wrong = 0;
+            for (UINT y = 0; y < kSize; ++y) {
+                for (UINT x = 0; x < kSize; ++x) {
+                    wrong += texels[y * kSize + x] != (x < kSize / 2 ? leftBits : rightBits);
+                }
+            }
+            std::snprintf(name, sizeof(name), "copy (%s, round %d): every texel the game's depth",
+                          w.name, round + 1);
+            if (wrong) {
+                std::printf("  %s: %d texels wrong; (10,10)=%g (200,10)=%g\n", w.name, wrong,
+                            AsFloat(texels[10 * kSize + 10]), AsFloat(texels[10 * kSize + 200]));
+            }
+            Check(name, wrong == 0);
+            std::snprintf(name, sizeof(name), "copy (%s, round %d): back in cm", w.name, round + 1);
+            Check(name, Near(gamedepth::LinearCm(AsFloat(texels[10 * kSize + 10])), kWallLeftCm, 1e-4f) &&
+                            Near(gamedepth::LinearCm(AsFloat(texels[10 * kSize + 200])), kWallRightCm,
+                                 1e-4f));
+        }
+        Check("copy: the texture's size", copy.Width() == kSize && copy.Height() == kSize);
+        copy.Stop();
+    }
+    // Not a depth plane it can copy: nothing recorded.
+    gamedepth::DepthCopy copy;
+    if (bench.Begin()) {
+        Check("copy: a colour target is refused",
+              !copy.Record(bench.device, bench.list, bench.target, D3D12_RESOURCE_STATE_RENDER_TARGET));
+        bench.Finish();
+    }
+}
+
+// The gourd 40 cm ahead, over a wall at 30 cm on the left and 60 cm on the right: with the
+// game's depth it shows on the right only; without, on both.
+void TestHidden(Bench& bench) {
+    constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    gadgetmesh::Shown shown;
+    gadgetmesh::Placed gourd;
+    gourd.shape = gadgetmesh::kGourd;
+    gourd.origin[0] = 40.0f;
+    gadgetmesh::Project(gourd, kCamera, 1.0f, 1.0f, 1.0f, &shown.item[shown.count++]);
+    const shaders::Kind kinds[2] = {shaders::Kind::Dxil, shaders::Kind::Dxbc};
+    for (const shaders::Kind kind : kinds) {
+        gadgetmesh::Painter painter;
+        painter.OnlyShaders(kind);
+        gadgetmesh::Error error;
+        char name[128];
+        std::snprintf(name, sizeof(name), "hidden (%s): painter", shaders::KindName(kind));
+        if (!painter.InitializeWith(bench.device, DXGI_FORMAT_R8G8B8A8_UNORM, nullptr, &error)) {
+            std::printf("  %s failed (0x%08X)\n", error.step, static_cast<unsigned>(error.result));
+            Check(name, false);
+            continue;
+        }
+        gamedepth::DepthCopy copy;
+        // 0: no depth given; 1: given, off; 2: on.
+        int changed[3][2] = {};
+        for (int mode = 0; mode < 3; ++mode) {
+            bool ok = bench.Begin();
+            if (ok) {
+                const D3D12_CPU_DESCRIPTOR_HANDLE rtv = bench.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+                bench.ClearWalls();
+                ok = copy.Record(bench.device, bench.list, bench.gameDepth,
+                                 D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                const D3D12_VIEWPORT viewport{0, 0, float(kSize), float(kSize), 0, 1};
+                const D3D12_RECT scissor{0, 0, LONG(kSize), LONG(kSize)};
+                bench.list->RSSetViewports(1, &viewport);
+                bench.list->RSSetScissorRects(1, &scissor);
+                bench.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                bench.list->ClearRenderTargetView(rtv, kBlue, 0, nullptr);
+                gadgetmesh::GameDepthInput input;
+                input.texture = copy.Texture();
+                input.params = gamedepth::MakeParams(mode == 2, 3.0f);
+                painter.Draw(bench.list, shown, rtv, kSize, kSize, nullptr,
+                             mode == 0 ? nullptr : &input);
+                ok = bench.Finish() && ok;
+            }
+            std::vector<uint32_t> image;
+            ok = ok && bench.Read(bench.target, D3D12_RESOURCE_STATE_RENDER_TARGET, &image);
+            std::snprintf(name, sizeof(name), "hidden (%s): drawn, mode %d", shaders::KindName(kind), mode);
+            Check(name, ok);
+            if (!ok) continue;
+            for (UINT y = 0; y < kSize; ++y) {
+                for (UINT x = 0; x < kSize; ++x) {
+                    const uint32_t p = image[y * kSize + x];
+                    const bool blue = (p & 0xFF) < 15 && ((p >> 16) & 0xFF) > 240;
+                    changed[mode][x < kSize / 2 ? 0 : 1] += blue ? 0 : 1;
+                }
+            }
+        }
+        std::printf("  %s: changed pixels left/right: none %d/%d, off %d/%d, on %d/%d\n",
+                    shaders::KindName(kind), changed[0][0], changed[0][1], changed[1][0],
+                    changed[1][1], changed[2][0], changed[2][1]);
+        std::snprintf(name, sizeof(name), "hidden (%s): without the game's depth, both halves",
+                      shaders::KindName(kind));
+        Check(name, changed[0][0] > 500 && changed[0][1] > 500);
+        std::snprintf(name, sizeof(name), "hidden (%s): given but off, as without",
+                      shaders::KindName(kind));
+        Check(name, changed[1][0] == changed[0][0] && changed[1][1] == changed[0][1]);
+        std::snprintf(name, sizeof(name), "hidden (%s): on, hidden behind the near wall",
+                      shaders::KindName(kind));
+        Check(name, changed[2][0] == 0);
+        std::snprintf(name, sizeof(name), "hidden (%s): on, shown in front of the far wall",
+                      shaders::KindName(kind));
+        Check(name, changed[2][1] == changed[0][1]);
+        copy.Stop();
+        painter.Stop();
+    }
+}
+
+}  // namespace
+
+int main() {
+    EnableDebugLayer();
+    TestProjection();
+    TestKeep();
+    TestSettings();
+    TestTexelsAndPlan();
+    TestMeshW();
+    Bench bench;
+    if (bench.Setup()) {
+        TestCopy(bench);
+        TestHidden(bench);
+    } else {
+        Check("software device", false);
+    }
+    std::printf("game_depth: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}
