@@ -78,13 +78,25 @@ inline constexpr uint64_t kLongestMs = 60000;
 //                is not a number; a list with a phase out of range ("7", "12") is ignored.
 //   screen       the standoff's own camera stays on the virtual screen (the old way), not in
 //                Jin's eyes.
-//   any          the thumb push starts a standoff with no enemy known in front, and the game
+//   any          the thumb's start sends D-pad up with no enemy known in front, and the game
 //                alone decides (for when the mod's list of enemies does not see unaware ones).
+//   stick        start with the thumb resting on the left stick (touched, not clicked), even
+//                when the controller has a thumb rest (StandoffChain.h has the chain's words).
+//   hold         the chain (StandoffChain.h) is the first strike's again: a still hand holds Y
+//                and a swing lets it go, instead of a swing tapping Y.
+//   chain N      at most N chained kills by swings after the first (0 to 5, 0: none; 3).
+//   slowonly     a chained swing counts only while the game's time is slowed.
+inline constexpr int kChainMostDefault = 3;
+inline constexpr int kChainMostLimit = 5;
 struct Config {
     bool on = false;
     uint32_t phases = kAllPhases;
     bool firstPerson = true;
     bool anyStart = false;
+    bool stickStart = false;
+    bool chainTap = true;
+    int chainMost = kChainMostDefault;
+    bool slowOnly = false;
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -110,6 +122,18 @@ inline Config ParseConfig(bool exists, const std::string& text) {
             c.firstPerson = false;
         } else if (words[i] == "any") {
             c.anyStart = true;
+        } else if (words[i] == "stick") {
+            c.stickStart = true;
+        } else if (words[i] == "hold") {
+            c.chainTap = false;
+        } else if (words[i] == "slowonly") {
+            c.slowOnly = true;
+        } else if (words[i] == "chain") {
+            if (i + 1 < count && words[i + 1].size() == 1 && words[i + 1][0] >= '0' &&
+                words[i + 1][0] - '0' <= kChainMostLimit) {
+                c.chainMost = words[i + 1][0] - '0';
+                ++i;
+            }
         } else if (words[i] == "phases") {
             uint32_t mask = 0;
             bool bad = false;
@@ -408,12 +432,14 @@ inline const char* Grade(Way way, float speed) {
     return "draw-cut";
 }
 
-// --- The start: the thumb pushes the hilt up -----------------------------------------------
-// The owner (2026-12-03): the player starts a standoff with the body, not with a button
-// combination. The left hand holds the scabbard and the left stick click pushes the hilt up
-// with the thumb (the koiguchi: NativeDraw's thumb push), facing enemies. That press becomes
-// the game's own start, D-pad up. Anywhere else the thumb push stays what it was: the start of
-// a draw by hand.
+// --- The start: the thumb rests on the held scabbard ----------------------------------------
+// The owner (2026-12-04): "Grip it and then your thumb stays on the thumb rest". The left grip
+// holds the scabbard, and the left thumb rests on the controller's thumb rest (its capacitive
+// touch, not a click) for kRestBeatMs, facing enemies: that is the game's own start, D-pad up,
+// and NativeDraw shows the thumb pushing the hilt up (the koiguchi). The left stick click (L3)
+// never starts it: the owner uses L3 as a test marker, so a click blocks the start for
+// kClickBlockMs. A controller with no thumb-rest sensor (its touch action is not there) uses
+// the thumb resting on the left stick instead: touched, not clicked, and not pushed.
 //
 // Facing enemies: a living enemy within kStartRange on the flat, within kStartCone of where the
 // player looks, who allows standoffs (his AI flags have AllowStandOff, when they can be read),
@@ -469,13 +495,13 @@ inline Ahead FoesAhead(const Foe* foes, int n, float gaze) {
 }
 
 enum class StartWhy : uint8_t {
-    None,        // no thumb push now
+    None,        // no start gesture now
     Pressed,     // D-pad up goes to the game
     InStandoff,  // one runs, or was just asked for
-    NoScabbard,  // the left hand does not hold the scabbard: no thumb push at all
+    NoScabbard,  // the left hand does not hold the scabbard
     Drawn,       // the sword is not in the scabbard
     Fight,       // somebody already attacks Jin
-    NoFoe,       // nobody in front who allows it: the thumb push is the draw's, as before
+    NoFoe,       // nobody in front who allows it: nothing happens
 };
 
 inline const char* StartWhyName(StartWhy w) {
@@ -493,18 +519,18 @@ inline const char* StartWhyName(StartWhy w) {
 
 struct StartInput {
     uint64_t now = 0;
-    bool thumbClick = false;  // the left stick click went down now
+    bool gesture = false;     // the thumb's beat on the held scabbard is complete now (RestBeat)
     bool scabbard = false;    // the left hand holds the scabbard
     bool stored = false;      // the katana is in it
     bool running = false;     // Watch: a standoff runs
-    Ahead ahead;              // asked only on a click
+    Ahead ahead;              // asked only for a gesture
     bool anyStart = false;    // standoffs.txt "any"
 };
 
 struct StartOutput {
-    StartWhy why = StartWhy::None;  // for a click
+    StartWhy why = StartWhy::None;  // for a gesture
     bool pressUp = false;           // press D-pad up now
-    bool ours = false;              // this click is the standoff's, not a draw's
+    bool ours = false;              // this gesture is the standoff's (no draw by hand from it)
     bool starting = false;          // waiting for the game to start it
     bool started = false;           // the game started it (once)
     bool refused = false;           // the game did not, in kStartWaitMs (once)
@@ -521,7 +547,7 @@ public:
             starting_ = false;
             out.refused = true;
         }
-        if (in.thumbClick) {
+        if (in.gesture) {
             out.why = !in.scabbard            ? StartWhy::NoScabbard
                       : in.running || starting_ ? StartWhy::InStandoff
                       : !in.stored            ? StartWhy::Drawn
@@ -533,7 +559,7 @@ public:
                 starting_ = true;
                 pressedAt_ = in.now;
             }
-            // In a standoff (or its start) the push is the standoff's too: no draw starts.
+            // In a standoff (or its start) the gesture is the standoff's too: no draw starts.
             out.ours = out.why == StartWhy::Pressed || out.why == StartWhy::InStandoff;
         }
         out.starting = starting_;
@@ -545,6 +571,86 @@ public:
 private:
     bool starting_ = false;
     uint64_t pressedAt_ = 0;
+};
+
+// The thumb's beat. Each image, from the pose job: whether the left grip holds the scabbard,
+// the sword is in it, and the left thumb's sensors. Fires once when the thumb has rested for
+// kRestBeatMs, then again every kRestRetryMs while it stays (the player may turn to face the
+// enemies with the thumb already down), until Spend: a D-pad up went out, and the thumb must
+// be lifted (or the scabbard let go) before the next.
+inline constexpr uint64_t kRestBeatMs = 400;
+inline constexpr uint64_t kRestRetryMs = 1000;
+inline constexpr uint64_t kClickBlockMs = 1000;
+// The fallback on the stick: the stick pushed further than this is walking, not resting.
+inline constexpr float kRestingStick = 0.25f;
+
+enum class ThumbBy : uint8_t { Rest, Stick };
+
+inline const char* ThumbByName(ThumbBy by) {
+    return by == ThumbBy::Rest ? "the thumb rest" : "the left stick touched (no thumb-rest sensor)";
+}
+
+struct RestInput {
+    uint64_t now = 0;
+    bool scabbard = false;   // the left grip holds the scabbard
+    bool stored = false;     // the katana is in it
+    int rest = -1;           // the left thumb rest's touch: -1 no such sensor, 0 or 1
+    int stickTouch = -1;     // the left stick's touch: -1 no such sensor, 0 or 1
+    float stick = 0.0f;      // how far the left stick is pushed, 0 to 1
+    bool click = false;      // the left stick click (L3) is down
+    bool stickOnly = false;  // standoffs.txt "stick"
+};
+
+struct RestOutput {
+    bool fire = false;       // the beat is complete: a start gesture now
+    bool retry = false;      // ... and it is a repeat within this hold
+    bool resting = false;    // the thumb rests on the held scabbard now (counting or fired)
+    bool clicked = false;    // L3 went down while it rested: blocked
+    ThumbBy by = ThumbBy::Rest;
+};
+
+class RestBeat {
+public:
+    RestOutput Update(const RestInput& in) {
+        RestOutput out;
+        out.by = in.rest >= 0 && !in.stickOnly ? ThumbBy::Rest : ThumbBy::Stick;
+        const bool thumb = out.by == ThumbBy::Rest
+                               ? in.rest == 1
+                               : in.stickTouch == 1 && !in.click && in.stick < kRestingStick;
+        if (in.click) {
+            out.clicked = down_;
+            blockedUntil_ = in.now + kClickBlockMs;
+        }
+        const bool down = in.scabbard && in.stored && thumb && in.now >= blockedUntil_;
+        if (!down) {
+            down_ = spent_ = false;
+            fired_ = 0;
+            return out;
+        }
+        if (!down_) {
+            down_ = true;
+            since_ = in.now;
+            fired_ = 0;
+        }
+        out.resting = true;
+        if (!spent_ && in.now - since_ >= kRestBeatMs &&
+            (fired_ == 0 || in.now - fired_ >= kRestRetryMs)) {
+            out.fire = true;
+            out.retry = fired_ != 0;
+            fired_ = in.now;
+        }
+        return out;
+    }
+
+    // A D-pad up went out from this hold: no more until the thumb is lifted.
+    void Spend() { spent_ = true; }
+
+private:
+    bool down_ = false;
+    bool spent_ = false;
+    uint64_t since_ = 0;
+    uint64_t fired_ = 0;
+    uint64_t blockedUntil_ = 0;
 };
 
 // --- The cues: the controllers buzz with the enemy ----------------------------------------

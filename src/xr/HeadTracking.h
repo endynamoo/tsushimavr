@@ -46,6 +46,11 @@ bool GadgetHasGrip(int hand);
 bool LeftStickHeld();
 // The same for a thumb on the left stick, clicked or not.
 bool LeftStickTouched();
+// The left thumb's capacitive sensors, as the pad last read them (the standoff's start,
+// StandoffInput.h RestBeat): the thumb rest's touch and the stick's touch, each -1 when the
+// controller has no such sensor (or nothing fresh was read), else 0 or 1; and how far the
+// left stick is pushed, 0 to 1. Returns false when the reading is old (all -1 then).
+bool LeftThumbSensors(int* rest, int* stickTouch, float* stick);
 // True for 6 s after the player presses D-pad right, the game's way to put a weapon away.
 bool StowAsked();
 // GetTickCount64 when START or Y was last pressed, or 0.

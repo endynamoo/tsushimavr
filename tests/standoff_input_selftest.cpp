@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/StandoffChain.h"
 #include "game/StandoffInput.h"
 
 using namespace tsv::standoff;
@@ -355,36 +356,36 @@ void TestStart() {
     in.stored = true;
     in.ahead.count = 2;
     StartOutput o = s.Update(in);
-    Check("start: nothing without a click", o.why == StartWhy::None && !o.pressUp && !o.ours);
-    in.thumbClick = true;
+    Check("start: nothing without the gesture", o.why == StartWhy::None && !o.pressUp && !o.ours);
+    in.gesture = true;
     o = s.Update(in);
-    Check("start: the thumb push facing enemies presses D-pad up",
+    Check("start: the thumb beat facing enemies presses D-pad up",
           o.why == StartWhy::Pressed && o.pressUp && o.ours && o.starting);
     in.now += 100;
     o = s.Update(in);
-    Check("start: a second push while starting is the standoff's, no new press",
+    Check("start: a second beat while starting is the standoff's, no new press",
           o.why == StartWhy::InStandoff && !o.pressUp && o.ours);
-    in.thumbClick = false;
+    in.gesture = false;
     in.now += 500;
     in.running = true;
     o = s.Update(in);
     Check("start: the game started it", o.started && !o.starting);
-    in.thumbClick = true;
+    in.gesture = true;
     o = s.Update(in);
-    Check("start: a push in a standoff is its own, no draw", o.why == StartWhy::InStandoff && o.ours && !o.pressUp);
+    Check("start: a beat in a standoff is its own, no draw", o.why == StartWhy::InStandoff && o.ours && !o.pressUp);
     in.running = false;
-    in.thumbClick = true;
+    in.gesture = true;
     in.now += 5000;
     o = s.Update(in);
     Check("start: pressed again after it", o.pressUp);
-    in.thumbClick = false;
+    in.gesture = false;
     in.now += kStartWaitMs + 1;
     o = s.Update(in);
     Check("start: the game said no in time", o.refused && !o.starting);
-    in.thumbClick = true;
+    in.gesture = true;
     in.ahead.count = 0;
     o = s.Update(in);
-    Check("start: nobody in front: the draw's push, as before", o.why == StartWhy::NoFoe && !o.ours && !o.pressUp);
+    Check("start: nobody in front: nothing", o.why == StartWhy::NoFoe && !o.ours && !o.pressUp);
     in.anyStart = true;
     o = s.Update(in);
     Check("start: 'any' lets the game decide", o.pressUp);
@@ -436,6 +437,362 @@ void TestView() {
     Check("view: off without standoffs.txt", !KeepView(c, true, true, true));
 }
 
+// The words of 2026-12-04: the start's sensor and the chain.
+void TestChainConfig() {
+    Config c = ParseConfig(true, "");
+    Check("config: by default the thumb rest, a chain of 3 by taps, any time",
+          !c.stickStart && c.chainTap && c.chainMost == 3 && !c.slowOnly);
+    c = ParseConfig(true, "stick\nhold chain 2, slowonly");
+    Check("config: stick, hold, chain 2, slowonly",
+          c.stickStart && !c.chainTap && c.chainMost == 2 && c.slowOnly);
+    c = ParseConfig(true, "chain 0");
+    Check("config: chain 0: no chain", c.chainMost == 0);
+    c = ParseConfig(true, "chain 9");
+    Check("config: chain 9 is too many: the default", c.chainMost == kChainMostDefault);
+    c = ParseConfig(true, "chain");
+    Check("config: chain with no number: the default", c.chainMost == kChainMostDefault);
+    c = ParseConfig(true, "chain 5 screen");
+    Check("config: chain 5, and the next word still read", c.chainMost == 5 && !c.firstPerson);
+}
+
+RestInput Resting(uint64_t now, int rest, int stickTouch = 0) {
+    RestInput in;
+    in.now = now;
+    in.scabbard = true;
+    in.stored = true;
+    in.rest = rest;
+    in.stickTouch = stickTouch;
+    return in;
+}
+
+void TestRestBeat() {
+    {
+        RestBeat b;
+        RestOutput o = b.Update(Resting(1000, 1));
+        Check("rest: the thumb down starts the beat, no start yet", o.resting && !o.fire && o.by == ThumbBy::Rest);
+        o = b.Update(Resting(1000 + kRestBeatMs - 1, 1));
+        Check("rest: not before the beat", !o.fire);
+        o = b.Update(Resting(1000 + kRestBeatMs, 1));
+        Check("rest: the beat is complete: the start", o.fire && !o.retry);
+        o = b.Update(Resting(1000 + kRestBeatMs + 100, 1));
+        Check("rest: once", !o.fire);
+        o = b.Update(Resting(1000 + kRestBeatMs + kRestRetryMs, 1));
+        Check("rest: again a second later while it stays (no D-pad up went out)", o.fire && o.retry);
+        b.Spend();
+        o = b.Update(Resting(1000 + kRestBeatMs + 3 * kRestRetryMs, 1));
+        Check("rest: spent: no more in this hold", !o.fire && o.resting);
+        o = b.Update(Resting(6000, 0));
+        Check("rest: the thumb lifted", !o.resting && !o.fire);
+        b.Update(Resting(6100, 1));
+        o = b.Update(Resting(6100 + kRestBeatMs, 1));
+        Check("rest: a new hold starts again", o.fire && !o.retry);
+    }
+    {
+        RestBeat b;
+        RestInput in = Resting(1000, 0, 1);
+        b.Update(in);
+        in.now += 2000;
+        Check("rest: with a thumb rest, a touch on the stick does not count", !b.Update(in).fire);
+        in = Resting(1000, 1);
+        in.scabbard = false;
+        b.Update(in);
+        in.now += 2000;
+        Check("rest: no scabbard in the hand, no start", !b.Update(in).fire);
+        in.scabbard = true;
+        in.stored = false;
+        in.now += 2000;
+        b.Update(in);
+        in.now += 2000;
+        Check("rest: the sword out, no start", !b.Update(in).fire);
+    }
+    {
+        RestBeat b;  // L3 is the owner's test marker: it never starts one, and blocks a moment
+        b.Update(Resting(1000, 1));
+        RestInput in = Resting(1200, 1);
+        in.click = true;
+        RestOutput o = b.Update(in);
+        Check("rest: L3 while resting is told, and is no start", o.clicked && !o.fire && !o.resting);
+        o = b.Update(Resting(1000 + kRestBeatMs, 1));
+        Check("rest: blocked after L3, though the beat would be complete", !o.fire);
+        o = b.Update(Resting(1200 + kClickBlockMs, 1));
+        Check("rest: after the block the beat counts again from zero", o.resting && !o.fire);
+        o = b.Update(Resting(1200 + kClickBlockMs + kRestBeatMs, 1));
+        Check("rest: and starts after a full beat", o.fire);
+    }
+    {
+        RestBeat b;  // no thumb-rest sensor: the thumb resting on the stick
+        RestInput in = Resting(1000, -1, 1);
+        in.stick = 0.1f;
+        RestOutput o = b.Update(in);
+        Check("rest: no sensor: the stick's touch is the thumb", o.resting && o.by == ThumbBy::Stick);
+        in.now += kRestBeatMs;
+        Check("rest: no sensor: it starts", b.Update(in).fire);
+        RestBeat c;
+        in = Resting(1000, -1, 1);
+        in.stick = 0.6f;  // walking
+        c.Update(in);
+        in.now += 2000;
+        Check("rest: no sensor: a pushed stick is walking, not resting", !c.Update(in).fire);
+        RestBeat d;
+        in = Resting(1000, -1, 1);
+        in.click = true;
+        d.Update(in);
+        in.now += 2000;
+        in.click = true;
+        Check("rest: no sensor: a click is never the start", !d.Update(in).fire);
+        RestBeat e;
+        in = Resting(1000, 0, 1);
+        in.stickOnly = true;
+        Check("rest: 'stick' uses the stick even with a thumb rest", e.Update(in).by == ThumbBy::Stick);
+        in.now += kRestBeatMs;
+        Check("rest: 'stick' starts", e.Update(in).fire);
+        RestBeat f;
+        in = Resting(1000, -1, -1);
+        f.Update(in);
+        in.now += 2000;
+        Check("rest: no sensor at all: never", !f.Update(in).fire);
+    }
+}
+
+// The right hand at 72 images a second, Jin facing +x (his right is -y).
+struct Hand {
+    SwingWatch watch;
+    uint64_t now = 1000;
+    float at[3] = {0.0f, 0.0f, 120.0f};
+    float forward[2] = {1.0f, 0.0f};
+    bool tracked = true;
+    SwingSeen last;
+    int swings = 0;
+
+    // Moves at `speed` cm/s along `dir` for `ms`; counts the swings seen.
+    void Move(const float dir[3], float speed, uint64_t ms) {
+        for (uint64_t t = 0; t < ms; t += 14) {
+            now += 14;
+            for (int i = 0; i < 3; ++i) {
+                at[i] += dir[i] * speed * 0.014f;
+            }
+            const SwingSeen s = watch.Update(now, at, tracked, forward);
+            if (s.swing) {
+                last = s;
+                ++swings;
+            }
+        }
+    }
+    void Still(uint64_t ms) {
+        const float none[3] = {0, 0, 0};
+        Move(none, 0.0f, ms);
+    }
+};
+
+void TestSwing() {
+    const float right[3] = {0.0f, -1.0f, 0.0f};
+    const float ahead[3] = {1.0f, 0.0f, 0.0f};
+    const float down[3] = {0.0f, 0.0f, -1.0f};
+    {
+        Hand h;
+        h.Move(right, 800.0f, 200);
+        Check("swing: a fast hand from the start is not a swing until it slowed", h.swings == 0);
+        h.Still(200);
+        Check("swing: still: armed", h.watch.armed());
+        h.Move(right, 800.0f, 300);
+        Check("swing: a fast cut to the right is one swing", h.swings == 1 && h.last.cut &&
+                                                             h.last.way == tsv::swingaim::Way::ToRight);
+        Check("swing: its speed and travel", h.last.speed >= kChainHand && h.last.travel >= 15.0f);
+        h.Move(right, 800.0f, 300);
+        Check("swing: one swing is one cut", h.swings == 1);
+        h.Still(200);
+        h.Move(down, 900.0f, 200);
+        Check("swing: after slowing, an overhead cut", h.swings == 2 && h.last.cut &&
+                                                       h.last.way == tsv::swingaim::Way::Down);
+        h.Still(200);
+        h.Move(ahead, 900.0f, 200);
+        Check("swing: a thrust is a swing, not a cut", h.swings == 3 && !h.last.cut &&
+                                                       h.last.way == tsv::swingaim::Way::Thrust);
+        h.Still(200);
+        h.Move(right, 300.0f, 400);
+        Check("swing: a slow move is no swing", h.swings == 3);
+    }
+    {
+        Hand h;
+        h.Still(200);
+        const float jump[3] = {0.0f, -40.0f, 0.0f};
+        h.now += 14;
+        for (int i = 0; i < 3; ++i) {
+            h.at[i] += jump[i];
+        }
+        const SwingSeen s = h.watch.Update(h.now, h.at, true, h.forward);
+        Check("swing: a jump of the tracking is no swing", !s.swing);
+        h.Still(100);
+        h.tracked = false;
+        h.Move(right, 900.0f, 200);
+        Check("swing: an untracked hand never swings", h.swings == 0);
+    }
+    {
+        Hand h;
+        h.forward[0] = h.forward[1] = 0.0f;
+        h.Still(200);
+        h.Move(ahead, 900.0f, 200);
+        Check("swing: Jin's facing not known: any fast swing is a cut",
+              h.swings == 1 && h.last.cut && h.last.way == tsv::swingaim::Way::None);
+    }
+    {
+        Hand h;
+        h.Still(200);
+        h.watch.Disarm();
+        h.Move(right, 900.0f, 100);
+        Check("swing: disarmed (the draw-cut): not counted", h.swings == 0);
+        h.Still(200);
+        h.Move(right, 900.0f, 200);
+        Check("swing: after slowing it counts", h.swings == 1);
+    }
+}
+
+SwingSeen ACut() {
+    SwingSeen s;
+    s.swing = true;
+    s.cut = true;
+    s.way = tsv::swingaim::Way::ToRight;
+    s.speed = 900.0f;
+    return s;
+}
+
+void TestChain() {
+    ChainInput in;
+    in.now = 10000;
+    in.running = true;
+    Chain c;
+    in.swing = ACut();
+    ChainOutput o = c.Update(in);
+    Check("chain: off before the first strike, a swing does nothing", o.event == ChainEvent::None && !o.tapY);
+    in.swing = SwingSeen();
+    in.released = true;
+    o = c.Update(in);
+    Check("chain: the first strike arms it", o.event == ChainEvent::Armed && c.step() == ChainStep::Armed && c.active());
+    in.released = false;
+    in.now += 300;
+    in.swing = ACut();
+    o = c.Update(in);
+    Check("chain: the draw-cut's follow-through is not a cut", !o.tapY && c.step() == ChainStep::Armed);
+    in.swing = SwingSeen();
+    in.now = 10000 + kChainGapMs;
+    o = c.Update(in);
+    Check("chain: open after the gap", o.event == ChainEvent::Opened && c.step() == ChainStep::Open && !o.gameBody);
+    in.now += 500;
+    in.swing = ACut();
+    o = c.Update(in);
+    Check("chain: a cut taps Y, and the game has his body", o.tapY && o.event == ChainEvent::Cut &&
+                                                             o.count == 1 && o.gameBody);
+    const uint64_t cut1 = in.now;
+    in.now = cut1 + kChainNextMs - 1;
+    o = c.Update(in);
+    Check("chain: no second cut in the same breath", !o.tapY && o.count == 1 && o.gameBody);
+    in.now = cut1 + kChainNextMs;
+    o = c.Update(in);
+    Check("chain: a quick next cut while the last kill plays", o.tapY && o.count == 2 && o.gameBody);
+    in.swing = SwingSeen();
+    in.now += kStrikeMinMs;
+    o = c.Update(in);
+    Check("chain: his body back between kills", c.step() == ChainStep::Open && !o.gameBody);
+    in.swing = ACut();
+    in.swing.cut = false;
+    in.swing.way = tsv::swingaim::Way::Thrust;
+    in.now += 100;
+    o = c.Update(in);
+    Check("chain: a thrust is not a cut", o.event == ChainEvent::Thrust && !o.tapY && o.count == 2);
+    in.swing = ACut();
+    in.slowOnly = true;
+    in.now += 100;
+    o = c.Update(in);
+    Check("chain: slowonly, the game not slowed: ignored", o.event == ChainEvent::NotSlow && !o.tapY);
+    in.slow = true;
+    o = c.Update(in);
+    Check("chain: slowonly, slowed: the third cut", o.tapY && o.count == 3);
+    const uint64_t cut3 = in.now;
+    in.now = cut3 + kChainNextMs + 10;
+    o = c.Update(in);
+    Check("chain: all of it cut: no fourth", !o.tapY && o.count == 3);
+    in.swing = SwingSeen();
+    in.now = cut3 + kStrikeMinMs;
+    o = c.Update(in);
+    Check("chain: the last kill keeps his body past its least", o.gameBody && c.step() == ChainStep::Cut);
+    in.now = cut3 + kStrikeMaxMs;
+    o = c.Update(in);
+    Check("chain: done after the last kill", o.event == ChainEvent::Closed && o.end == ChainEnd::AllCut &&
+                                             c.step() == ChainStep::Done && !o.gameBody);
+    in.swing = ACut();
+    in.now += 100;
+    o = c.Update(in);
+    Check("chain: done: a swing does nothing", !o.tapY && c.active());
+    in.running = false;
+    o = c.Update(in);
+    Check("chain: the standoff over: off", c.step() == ChainStep::Off && !c.active());
+    {
+        Chain d;  // no next enemy comes
+        ChainInput i;
+        i.now = 1000;
+        i.running = true;
+        i.released = true;
+        d.Update(i);
+        i.released = false;
+        i.now += kChainGapMs;
+        d.Update(i);
+        i.now += kChainIdleMs;
+        o = d.Update(i);
+        Check("chain: idle: no next enemy came", o.event == ChainEvent::Closed && o.end == ChainEnd::Idle &&
+                                                d.step() == ChainStep::Done);
+    }
+    {
+        Chain d;  // no chain skill: the standoff ends after the first kill
+        ChainInput i;
+        i.now = 1000;
+        i.running = true;
+        i.released = true;
+        d.Update(i);
+        i.released = false;
+        i.running = false;
+        i.now += 200;
+        o = d.Update(i);
+        Check("chain: the standoff ended while armed", o.end == ChainEnd::StandoffOver && d.step() == ChainStep::Off);
+    }
+    {
+        Chain d;  // the standoff ends during a cut: the kill keeps his body for its least
+        ChainInput i;
+        i.now = 1000;
+        i.running = true;
+        i.released = true;
+        d.Update(i);
+        i.released = false;
+        i.now += kChainGapMs;
+        d.Update(i);
+        i.swing = ACut();
+        i.now += 10;
+        d.Update(i);
+        const uint64_t at = i.now;
+        i.swing = SwingSeen();
+        i.running = false;
+        i.now = at + 100;
+        o = d.Update(i);
+        Check("chain: ended in a cut: the body stays the game's", o.gameBody);
+        i.now = at + kStrikeMinMs;
+        o = d.Update(i);
+        Check("chain: then given back", !o.gameBody && o.end == ChainEnd::StandoffOver && d.step() == ChainStep::Off);
+    }
+    {
+        Chain d;
+        ChainInput i;
+        i.now = 1000;
+        i.running = true;
+        i.released = true;
+        i.most = 0;
+        d.Update(i);
+        Check("chain: chain 0: never", d.step() == ChainStep::Off);
+        i.most = 3;
+        i.running = false;
+        d.Update(i);
+        Check("chain: a release after the standoff ended: never", d.step() == ChainStep::Off);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -448,6 +805,10 @@ int main() {
     TestHold();
     TestRelease();
     TestStrike();
+    TestChainConfig();
+    TestRestBeat();
+    TestSwing();
+    TestChain();
     std::printf("standoff_input: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -2031,20 +2031,21 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                              !in.leftOnHilt && !(in.leftToHilt < leftDistance);
     }
     // standoffs.txt: in a standoff a pull on the hilt is the draw-cut that lets Y go, and the
-    // game draws for its strike (Standoff.h). From the last image's step. The thumb push on
-    // the held scabbard, facing enemies who allow it, starts the game's standoff instead of a
-    // draw by hand (ThumbClick); anywhere else it is the start of a draw, as before.
-    static bool thumbWas = false;
-    const bool click = in.thumb && !thumbWas;
-    thumbWas = in.thumb;
-    const bool standoffClick =
-        click && last.hold[0] &&
-        standoff::ThumbClick(true, last.state == State::Stored || last.state == State::Sheathed);
-    in.standoff = standoff::FreezeDraw() || standoffClick;
+    // game draws for its strike (Standoff.h). From the last image's step. The left thumb
+    // resting on the thumb rest for a beat with the scabbard held, facing enemies who allow it,
+    // starts the game's standoff (ThumbRest); the left stick click (L3) never does, and stays
+    // the draw's thumb push as before. When the start goes out, the thumb is shown pushing the
+    // hilt up (NativeDraw's koiguchi), with no draw behind it.
+    const bool standoffStart = standoff::ThumbRest(
+        last.hold[0], last.state == State::Stored || last.state == State::Sheathed, in.thumb);
+    in.thumb = in.thumb || standoffStart;
+    in.standoff = standoff::FreezeDraw() || standoffStart;
     nativedraw::SwordDraw::Output out = sword.Update(in);
     {
         standoff::Hands hands;
         hands.known = out.state != State::Unknown;
+        hands.tracked = valid[1];
+        std::memcpy(hands.at, hand, sizeof(hands.at));
         hands.stored = out.state == State::Stored || out.state == State::Sheathed;
         hands.handle = out.hold[1];
         hands.held = out.state == State::Held;

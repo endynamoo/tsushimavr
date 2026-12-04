@@ -4,13 +4,16 @@
 #include <string>
 
 // Standoffs in VR, the game's side (docs/STANDOFF-PLAN.md, docs/STANDOFF-STATUS.md). The rules
-// are in StandoffInput.h. standoffs.txt turns it on (on by default: the owner's rule of
-// 2026-12-03, every gameplay feature ships on). The thumb push on the held scabbard, facing
-// enemies, starts the game's standoff; its cameras stay in Jin's eyes; the controllers buzz
-// on its steps and on the enemy's attack. While the game's CStandoffHelper says a
+// are in StandoffInput.h and StandoffChain.h. standoffs.txt turns it on (on by default: the
+// owner's rule of 2026-12-03, every gameplay feature ships on). The left grip on the scabbard
+// with the thumb resting on the thumb rest for a beat, facing enemies, starts the game's
+// standoff (the left stick click never does); its cameras stay in Jin's eyes; the controllers
+// buzz on its steps and on the enemy's attack. While the game's CStandoffHelper says a
 // standoff waits, the right hand held still on the sheathed hilt (or a still drawn blade)
 // holds Y for the player, and a real fast draw-cut lets Y go: the game's own standoff strike,
-// judged by the game. The strike then has Jin's body, as the game's finishers do.
+// judged by the game. The strike then has Jin's body, as the game's finishers do. After it,
+// the chain: each real swing of the right hand taps Y for the game's next chained kill, which
+// has his body the same way.
 //
 // The probe (standoff_probe.txt, StandoffProbe.h) is separate and logs only.
 namespace tsv::standoff {
@@ -23,6 +26,8 @@ bool VrOn();
 // DriveDraw, after the draw by hand).
 struct Hands {
     bool known = false;      // the sword's state is known
+    bool tracked = false;    // the right hand is tracked
+    float at[3] = {};        // the right wrist in the world, cm (the chain's swings)
     bool stored = false;     // in the scabbard, as the player sees it
     bool handle = false;     // the right hand holds its hilt there
     bool held = false;       // drawn, in the right hand
@@ -40,11 +45,13 @@ bool FreezeDraw();
 // Any thread: the game's standoff strike has Jin's body now (realhit::Finishing).
 bool StrikeHasBody();
 
-// The pose job, as the left stick click goes down with the left hand on the scabbard (the
-// thumb push, NativeDraw's koiguchi), before the draw by hand: facing enemies who allow it,
-// the click becomes the game's standoff start (D-pad up). Returns whether the click is the
-// standoff's (then no draw by hand starts from it); otherwise it is the draw's, as before.
-bool ThumbClick(bool scabbard, bool stored);
+// The pose job, each image before the draw by hand: the left grip on the scabbard
+// (`scabbard`) with the sword in it (`stored`), and the left thumb on the thumb rest for a
+// beat (StandoffInput.h RestBeat; the left stick touched without a thumb-rest sensor), facing
+// enemies who allow it: the game's standoff start (D-pad up). `click`: the left stick click
+// (L3) is down, which never starts one. Returns true on the image D-pad up goes out:
+// NativeDraw then shows the thumb pushing the hilt up (the koiguchi), and no draw starts.
+bool ThumbRest(bool scabbard, bool stored, bool click);
 
 // The camera's thread (KindOf): while the game starts or runs a standoff, its own cameras are
 // the player's, so the view stays in Jin's eyes ("screen" in standoffs.txt: not).
