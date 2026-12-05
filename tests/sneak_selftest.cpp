@@ -168,6 +168,33 @@ void TestGiveUp() {
     Check("give up: one press a second at most", presses == 1, static_cast<float>(presses));
 }
 
+void TestNotice() {
+    // +0x9560D0's rate for Jin, crouched: times notice.
+    Check("notice: halves a crouched Jin's rate",
+          std::fabs(NoticeRate(2.0f, 0.5f, true, true) - 1.0f) < 1e-6f,
+          NoticeRate(2.0f, 0.5f, true, true));
+    Check("notice: standing, the game's own", NoticeRate(2.0f, 0.5f, false, true) == 2.0f);
+    Check("notice: another target (an ally, an animal), the game's own",
+          NoticeRate(2.0f, 0.5f, true, false) == 2.0f);
+    Check("notice: 1 changes nothing", NoticeRate(2.0f, 1.0f, true, true) == 2.0f);
+    Check("notice: never under 0.1", std::fabs(NoticeRate(2.0f, 0.0f, true, true) - 0.2f) < 1e-6f,
+          NoticeRate(2.0f, 0.0f, true, true));
+    Check("notice: never over 1", NoticeRate(2.0f, 3.0f, true, true) == 2.0f);
+    Check("notice: a bad notice is 1", NoticeRate(2.0f, std::nanf(""), true, true) == 2.0f);
+    // Only a fill: no rate, a negative one or a bad one is left alone.
+    Check("notice: 0 stays 0", NoticeRate(0.0f, 0.5f, true, true) == 0.0f);
+    Check("notice: a drain is left alone", NoticeRate(-1.0f, 0.5f, true, true) == -1.0f);
+    Check("notice: NaN is left alone", std::isnan(NoticeRate(std::nanf(""), 0.5f, true, true)));
+    // The keeper's crouch, published each pose: older than 0.5 s it is not trusted.
+    Check("fresh: just published", CrouchFresh(true, 1000, 1200));
+    Check("fresh: 0.5 s old", CrouchFresh(true, 1000, 1500));
+    Check("fresh: stale after 0.5 s", !CrouchFresh(true, 1000, 1501));
+    Check("fresh: never published", !CrouchFresh(true, 0, 100));
+    Check("fresh: standing", !CrouchFresh(false, 1000, 1100));
+    Check("fresh: a clock behind", !CrouchFresh(true, 1000, 900));
+    Check("settings: notice 0.5 by default", Parse("").notice == 0.5f);
+}
+
 }  // namespace
 
 int main() {
@@ -176,6 +203,7 @@ int main() {
     TestBody();
     TestRestore();
     TestGiveUp();
+    TestNotice();
     std::printf("sneak: self-test %s checks=%d failures=%d\n", g_failures ? "FAILED" : "PASSED",
                 g_checks, g_failures);
     return g_failures ? 1 : 0;

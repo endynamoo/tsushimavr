@@ -1946,3 +1946,48 @@ All [static], from the pinned exe; used by the skip probe (`skip_probe.txt`,
   `+0x7E0858`, `+0x7E0971` and `+0x7E0AB1` (the events' ids at `+0x1802B60`, 198 rows).
 - **Cinematic flags** (`+0x82C240` names them): 0x1 HandsOff, 0x2 NoPause, 0x4 Letterbox, 0x8
   TakeFive, 0x10 HideHud, 0x20 DisableGlints, 0x40 DisableRumble, 0x80 SimplePauseMenu.
+
+## Enemy awareness: the meter's fill (2026-12-05, static)
+
+Found for sneak.txt `notice` (docs/SNEAK.md, `src/game/SneakNotice.cpp`). Static only (pefile
+and capstone on build v1053.9.0623.1807); not yet seen live.
+
+**How it was found.** The exe keeps aware.cpp's assert paths (`d:\g1\code\ne\aware.cpp:1947`,
+`:5384`, `:5452`): their references (`+0x953476`, `+0x95A8E9`, `+0x94EA1A`) put aware.cpp at
+about `+0x948000` to `+0x95B000`. The tuning schema names `STEALTHY_TARGET_AWARENESS_BUILDUP_MULTIPLIER`,
+`SWIMMING_TARGET_AWARENESS_MULTIPLIER`, `MOUNTED_TARGET_AWARENESS_MULTIPLIER` and
+`KEEN_EYED_AWARENESS_MULTIPLIER` are registered (static init `+0xE7070`, at `+0x223B04` ...)
+with the offsets 0x2F4, 0x2F8, 0x2FC, 0x300 of a tuning block whose pointer is the global
+`+0x35034A0`. The only function that multiplies by three of them is `+0x9560D0`; its users led to
+the meter.
+
+- **`+0x9560D0` (onlooker, awareness, sense, target) -> float: a sight-range scale, not the
+  fill.** A base lerped from `[sense + 0x68]` to `[sense + 0x6C]` by `+0x957970`, times SWIMMING
+  (+0x2F8, a swimming target), a curve, STEALTHY (+0x2F4, when the hero has status 0x21E) and
+  MOUNTED (+0x2FC). Its result is passed as xmm2 to the cone test `+0x950920`, which multiplies
+  it by the sense's reach `[sense + 0x60]`: it scales how far an onlooker can perceive the target.
+  Callers `+0x9495A5` (the per-sense loop, with `+0x950DB0`) and `+0x94D11A` (a would-see test).
+  Confidence it is a range scale: medium-high (read from the code; the names say "buildup").
+- **The meter: a record per onlooker and target**: the target at `+0x70`, sight on at `+0x98` /
+  `+0x99`, the other sense on at `+0x9A`, and the meter (0 to 1) at **`+0xA8`**. It is set through `+0x94F5E0(awareness, record, value, 0)`, which clamps (`minss` to
+  a constant, `maxss` with the old `[record + 0xA8]`: on this path the meter only rises) and stores
+  `+0xA8`.
+- **The fill, two paths the same** (`+0x95413D` and `+0x9593FF`):
+  `rate = max(0, sight +0x94EAE0(awareness, record, sense), other +0x94F0D0(...))`, then
+  `mulss xmm6, [+0x149EDF8]` (dt: the float after the game clock `+0x149EDF4`),
+  `addss xmm6, [rbx + 0xA8]`, then `+0x94F5E0`. The hooks are at those `mulss` (**`+0x9541DA`**,
+  **`+0x959461`**): xmm6 is the rate per second, rbx the record. Confidence: high that this is a
+  fill of `+0xA8` by rate times dt; medium that `+0xA8` is the meter the player sees (it is the
+  only value the setter writes, and both paths feed it).
+- **`+0x94EAE0`: the sight rate.** `1 / (time from a distance curve)` (`divss`), then for the hero
+  (type 15) curves on two of his stats (`+0x8EB220` with 0x35 and 0xC3), a cap when he has status
+  0x9D, the multiplier at tuning `+0x2F0` when `+0x8E8C80` says so, and the floors at
+  `[table + 0]`, `[+4]`, `[+8]`. `+0x94F0D0` has the same shape for the other sense (likely
+  hearing).
+- Not found: the decay (`AWARENESS_DECAY_RATE` is a script function's name, type 1, at
+  `+0x2240D4`, not a tuning field), and which status is "crouched" (0x21E or 0x9D are candidates:
+  the game's own stealthy multiplier keys on 0x21E).
+- **The mod** (`SneakNotice.cpp`): mid hooks at `+0x9541DA` and `+0x959461`, each made only if the
+  69 bytes from the first rate's call (`+0x9541A5`, `+0x95942C`) to the `addss` are as above. When
+  the crouch keeper reads Jin crouched (fresh within 0.5 s) and `[rbx + 0x70]` is Jin
+  (`[+0x34DBC30]`), xmm6 is times `notice`. A register only; no memory writes.

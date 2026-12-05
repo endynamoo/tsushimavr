@@ -102,6 +102,7 @@
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
+#include "game/SneakNotice.h"
 #include "game/SelfTouch.h"
 #include "game/SwingGate.h"
 #include "game/Scabbard.h"
@@ -5543,6 +5544,8 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         settings = g_sneak;
     }
     const bool crouched = sense.Update(hipsUp, onFoot, dt);
+    // The enemies' noticing (SneakNotice.cpp) is scaled while this reads him crouched.
+    sneak::PublishCrouch(crouched && onFoot && sense.known());
     const int now = !sense.known() || !onFoot ? -1 : crouched ? 1 : 0;
     if (now != said && now >= 0) {
         Log("sneak: the game's crouch %s (hips %.0f cm up; crouched at or under %.0f, standing "
@@ -14328,9 +14331,10 @@ void ControlThread() {
                 g_sneak = settings;
                 g_sneakSaid = true;
             }
+            sneak::SetNotice(settings.notice);
             if (changed) {
-                Log("sneak: keep=%d body=%d body_drop=%.0f cm notice=%.2f (the enemies' noticing "
-                    "is not found in the game yet: notice changes nothing, docs/SNEAK.md)",
+                Log("sneak: keep=%d body=%d body_drop=%.0f cm notice=%.2f (the rate the enemies' "
+                    "awareness of Jin fills, times notice while he is crouched)",
                     settings.keep ? 1 : 0, settings.body ? 1 : 0, settings.bodyDrop,
                     settings.notice);
             }
@@ -15801,6 +15805,8 @@ void Start(const std::wstring& moduleDir) {
                           INVALID_FILE_ATTRIBUTES);
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
+    // The enemies' noticing while Jin is crouched (sneak.txt notice, docs/SNEAK.md).
+    sneak::InstallNotice(reinterpret_cast<uintptr_t>(base));
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
@@ -15863,6 +15869,7 @@ void Stop() {
     standoff::Remove();
     attackers::Remove();
     enemies::Remove();
+    sneak::RemoveNotice();
 }
 
 bool TopUpGadget(int item) {

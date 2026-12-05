@@ -66,25 +66,32 @@ the file, the defaults:
 | `keep` | 1 | Put back a crouch that ended with no button (0: off) |
 | `body` | 1 | The player's own crouch crouches Jin (0: off, "looks only" as before) |
 | `body_drop` | 25 | cm the player's head is down for "crouched" (10 to 80) |
-| `notice` | 0.5 | The enemies' noticing while crouched (0.1 to 1): **not found yet, changes nothing** |
+| `notice` | 0.5 | How fast the enemies' awareness of Jin fills while he is crouched (0.1 to 1; 1: the game's own) |
 
-## The enemies' noticing: not found
+## The enemies' noticing (on by default: half while crouched)
 
 The owner asked for the enemies' detection to be slower while Jin is crouched (`notice`, half).
-No detection, suspicion or awareness rate of the game's AI is known to the mod: `docs/RE-NOTES.md`
-has the AI's flags (`BattleAwareness`, `AwareOfAttacker`), not a rate or a meter. Static RE of
-the executable was out of this change's reach (no game files read), so `notice` is read and
-logged and changes nothing. To find it (static first, byte-checked writes only):
+Code: `src/game/SneakNotice.cpp`, the math `Sneak.h NoticeRate`; the RE is in
+`docs/RE-NOTES.md`, "Enemy awareness: the meter's fill".
 
-1. The awareness meter is UI: the game must feed it a 0-to-1 value per enemy. With
-   `hud_trace.txt` the UI pass's draws are known; the meter's draw takes its fill from a
-   per-enemy float. A memory search for a float rising 0 to 1 on one enemy while he notices
-   Jin (in the census's person, near the AI block at `[person + 0xB8]`, whose flags are at
-   `+0x218`) gives the field.
-2. A write breakpoint on that field (DebugTools) gives the function that raises it; its rate
-   is a constant or a tuning value multiplied by dt. Scaling the increment by `notice` while
-   the crouch is on (`sneak::CrouchSense`) is then a hook at that write, checked against the
-   bytes as RoomMove's hook is.
+- **What it scales.** Each enemy keeps an awareness meter of each target (0 to 1, at
+  `[record + 0xA8]`), filled each update by `rate * dt`, where the rate is the larger of his
+  sight's (`+0x94EAE0`) and his other sense's (`+0x94F0D0`, likely hearing). Two mid hooks
+  (`+0x9541DA`, `+0x959461`) multiply that rate by `notice` when the target is Jin and the crouch
+  keeper reads him crouched (its read of his hips, `CrouchSense`, no older than 0.5 s). With the
+  default 0.5 a meter takes twice as long to fill. The game's own stealthy multiplier still
+  applies on top. Standing, riding, other targets (allies, animals) and the meter's decay are
+  untouched. In registers only: no memory writes.
+- **Checked against the bytes.** Each hook is made only if 69 bytes of the game's code around
+  it are as expected; otherwise the log says so and `notice` changes nothing.
+- **Confidence.** High that this is a meter filled by rate times dt for one target; medium
+  that it is the meter the player sees over a head (static only, not seen live). The first
+  candidate, `+0x9560D0` (where the game's STEALTHY, SWIMMING and MOUNTED multipliers are
+  applied), turned out to scale how far an enemy can perceive, not how fast he notices: it is
+  left alone.
+- **The log.** `sneak: notice hooks at +0x9541DA and +0x959461 (...): 2 of 2 installed` at the
+  start, and while it scales, at most once a second: `sneak: notice 0.50: an enemy's awareness
+  of crouched Jin fills at 0.400/s, not 0.800/s (N scaled so far)`.
 
 ## To check in the headset
 
@@ -97,5 +104,12 @@ logged and changes nothing. To find it (static first, byte-checked writes only):
   attackers.
 - Sneak up on an unaware enemy: his awareness meter shows over his head (the prompts in the
   world), and the assassination prompt shows.
+- Crouch in sight of an unaware enemy at the same distance as before: his meter should take
+  about twice as long to fill (`notice 0.5`), and the log has `sneak: notice 0.50: an enemy's
+  awareness of crouched Jin fills at ...` about once a second while one is watching. Stand up
+  in the same spot: it fills at the game's speed and those lines stop. `notice 1` in sneak.txt
+  gives the game's own back for a side-by-side.
+- The start of the log has `sneak: notice hooks at +0x9541DA and +0x959461 (...): 2 of 2
+  installed`. If it says 0 of 2, the game's code differs and nothing is scaled.
 - Swim and climb while crouched: no stray B (watch for `sneak: B pressed` in water; the keeper
   has no swimming check yet).
