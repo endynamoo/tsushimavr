@@ -956,6 +956,22 @@ void TestSource(const char* root) {
 
 // Settings new to a folder get their defaults once (2026-12-04: an older build's folder
 // never got the features added since).
+// What a player's install turns on is never a probe (the owner, 2026-12-04: "users don't need
+// debug probes"): no tested setting is on the Debug page or a development switch.
+void TestNoProbesShipped() {
+    for (const Setting& s : Settings()) {
+        if (!s.tested) continue;
+        Check("ship: no tested setting on the Debug page", s.tab != Tab::Debug);
+        for (const wchar_t* dev : DevSwitches()) {
+            Check("ship: no tested setting is a development switch", std::wcscmp(s.file, dev) != 0);
+        }
+        const std::wstring name = s.file;
+        Check("ship: nothing named probe, trace or scan is on by default",
+              name.find(L"probe") == std::wstring::npos && name.find(L"trace") == std::wstring::npos &&
+                  name.find(L"scan") == std::wstring::npos);
+    }
+}
+
 void TestNewDefaults() {
     const std::vector<Setting>& all = Settings();
     const std::string line = KnownLine(all);
@@ -1008,6 +1024,7 @@ int main(int argc, char** argv) {
     TestHeadsets();
     TestVersionLine();
     TestNewDefaults();
+    TestNoProbesShipped();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
