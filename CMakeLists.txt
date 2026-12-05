@@ -344,6 +344,18 @@ set_target_properties(floating_ui_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for young Jin's rig and the game's stopped time in play (src/game/HeroRig.h,
+# src/xr/FreezePrompt.h, header only; docs/FLASHBACK.md). Run:
+#   build\bin\hero_rig_selftest.exe
+add_executable(hero_rig_selftest tests/hero_rig_selftest.cpp)
+target_include_directories(hero_rig_selftest PRIVATE src)
+target_compile_options(hero_rig_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hero_rig_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the HUD split's rules (src/render/HudSplitRules.h, header only). Run:
 #   build\bin\hud_split_selftest.exe
 add_executable(hud_split_selftest tests/hud_split_selftest.cpp)

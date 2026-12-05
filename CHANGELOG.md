@@ -6,6 +6,19 @@ has releases.
 
 ## [Unreleased]
 
+### The first mission's flashback in young Jin's eyes, and no stuck tutorial (not tried in the headset yet)
+
+- **Young Jin** (the flashback's sparring with Lord Shimura, bout 174): his skeleton is not
+  the grown Jin's 655 joints, so the mod left his pose alone and the view hung on the game's
+  chase camera. Now, if his joint 18 is where a head is (`src/game/HeroRig.h`), the view is
+  in his eyes (12 cm forward, his head is not hidden), and none of the mod's body is used:
+  the game's buttons play the sparring. Cutscenes stay on the floating screen there.
+  `hero: Jin's skeleton has N joints` logs the rig.
+- **A tutorial that stops the game's time** ("Point L to target enemies with your sword
+  attacks" on the beach waited for an attack, and the mod's swing could not give one):
+  while the time is stopped in play, X, Y, LB and LT are the game's as on a pad, and a
+  swing of the right hand presses X (`src/xr/FreezePrompt.h`). docs/FLASHBACK.md.
+
 ### The focus sounds like the game's slow motion (not tried in the headset yet)
 
 - **`gamesound::PlayFocusStart()` and `PlayFocusEnd()`** for Mushin: the game's own audio

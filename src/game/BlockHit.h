@@ -107,6 +107,9 @@ bool CounterWindow();
 void CounterUsed();
 // The game's slow motion, for any reason: enemies do not guard then.
 bool SlowMotion();
+// Any thread: the game's time scale now (SlowMotion.h), read afresh; NAN if it can not be.
+// 0 in a pause menu, and in a tutorial's prompt that waits for a button (FreezePrompt.h).
+float GameTimeScale();
 // Whether the open counter window came after a dodge (B): the game's dash strike.
 bool CounterIsDodge();
 
