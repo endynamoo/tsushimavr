@@ -1024,6 +1024,17 @@ set_target_properties(shadow_distance_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for steady render (header only). Run:
+#   build\bin\steady_render_selftest.exe
+add_executable(steady_render_selftest tests/steady_render_selftest.cpp)
+target_include_directories(steady_render_selftest PRIVATE src)
+target_compile_options(steady_render_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(steady_render_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for more attackers at once (header only). Run:
 #   build\bin\more_attackers_selftest.exe
 add_executable(more_attackers_selftest tests/more_attackers_selftest.cpp)

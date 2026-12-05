@@ -97,7 +97,7 @@ $names = @(
     'eye_offset.txt', 'hand_offset.txt', 'elbow_lift.txt', 'room_scale.txt',
     'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
-    'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'more_attackers.txt',
+    'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'steady_render.txt', 'no_steady_render.txt', 'more_attackers.txt',
     'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'standoffs.txt', 'mushin.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'game_parry.txt',
     'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',

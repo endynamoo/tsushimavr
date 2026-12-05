@@ -253,6 +253,14 @@ anti-aliasing names near `+0x1485588` are Off, SMAA, SMAAT2x, TAA, DLAA, FSR and
 XeAA, in that order [static]. `AA=5` removed the jagged edges, and
 `DynamicResolutionTargetFPS=0` is dynamic resolution off [screen].
 
+**Environment volumes** (cutscene quality and shading; [STEADY-RENDER.md](STEADY-RENDER.md)):
+353 values, names at `+0x181E2D0`, notes at `+0x181EE00`, types at `+0x1261B30`, defaults at
+`+0x181F9F0` [static]. `+0x61B5A0(owner)` blends the owner's volumes and copies the result to
+`owner + 0x110 + number * 0x20` (value at `+0`, number at `+0x10`, type at `+0x14`) [static].
+Cutscenes ("polycuts") raise `DOF_HIGH_QUALITY`, `TERRAIN_POM_QUALITY`, `TERRAIN_CLOSEUP_MODE`,
+`FUR_SHELL_COUNT_MAX` and the `LOD_ADJUST_*` multipliers through their volumes (the notes
+say so; which ones a cutscene sets is not seen live yet).
+
 ### Audio
 
 `AK::SoundEngine::SetPosition` is `+0xF25A90` (body `+0xF25AB0`). Objects 0

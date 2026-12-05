@@ -149,5 +149,9 @@ inline constexpr float kHordeTough = 3.0f;  // Jin's damage on story-battle enem
 // Mongol's hit on a samurai ally near Jin does <ally harm> times the damage (IntroHorde.h
 // Harms). Also notes the samurai the Mongols hit, to count the allies.
 void HordeHit(uintptr_t target, uintptr_t hit);
+// Any thread: whether the last fight the horde counted is a big battle. Unlike the damage
+// rule's flag, it stays through the battle's cutscenes, until the fight is over or
+// intro_horde.txt is off (steady render's distance caps, SteadyRender.h).
+bool HordeBigBattle();
 
 }  // namespace tsv::enemies
