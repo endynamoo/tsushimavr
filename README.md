@@ -19,6 +19,8 @@ night of 2026-12-03.** · **Total working hours so far: 75.**
 
 ## The full update lands before midnight (2026-12-04): this is the alpha
 
+**The last rolling candidate is out:** [v0.1.0-alpha-rc.20261204.2152](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.0-alpha-rc.20261204.2152). The next release is the Alpha.
+
 - An updated launcher, and the jank ripped out.
 - Offense complete; defense in progress.
 - Gadgets in your hands.
