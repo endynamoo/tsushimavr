@@ -38,6 +38,7 @@ using std::min;
 #include "core/ModSwitches.h"
 #include "core/LaunchProgress.h"
 #include "launcher/Installer.h"
+#include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
 #include "launcher/ControlsTable.h"
 #include "launcher/InstallerWin.h"
@@ -54,6 +55,8 @@ int WriteTested(const std::wstring& folder);  // below the window code
 namespace {
 
 using namespace tsv::launcher;
+namespace controlart = tsv::controlart;
+namespace controlleroverlay = tsv::controlleroverlay;
 namespace clips = tsv::clips;
 namespace controls = tsv::controls;
 namespace modswitch = tsv::modswitch;
@@ -1604,8 +1607,9 @@ void ShowComfort() {
 // Every control (ControlsTable.h, docs/CONTROLS.md) under five tabs by where the player is
 // (controls::Context), as a grid of cards like the README's clips: a short looping clip of the
 // action on top, the name in bold and the gesture in the dim color under it (the owner,
-// 2026-12-04). A control without its clip (none named, or not recorded yet) shows a drawing of
-// the controller with the part it uses lit, or of the body for a motion. Marks: a filled amber
+// 2026-12-04). Under the clip, or in its place when there is none, the recordings' controller
+// overlay (ControlArt.h): both controllers, L and R, the parts it uses lit, tags for where and
+// what; a figure for a motion of the body. The clip is drawn at its own size. Marks: a filled amber
 // dot, untested; an amber ring, changing; "Off", off until turned on; named once at the
 // bottom. The cards are painted, not controls, and scroll in the panel.
 //
@@ -1620,7 +1624,7 @@ HWND g_startLine = nullptr, g_gotIt = nullptr, g_dontShow = nullptr;
 bool g_controlsByItself = false;  // the Controls page was opened by itself at the start
 
 constexpr int kControlsHeading = 34, kControlsLegend = 28, kControlsCardMin = 200, kControlsCardGap = 16,
-              kControlsCardText = 58;
+              kControlsCardText = 58, kControlsArtStrip = 84;
 constexpr UINT_PTR kClipTimer = 2;  // on the panel: the clips' frames
 constexpr UINT kClipTick = 20;      // ms; GIF delays are in 10 ms steps, the clips' 66 ms
 // GDI+'s FrameDimensionTime: a GIF's frames in time.
@@ -1644,7 +1648,7 @@ struct ControlsLayout {
     std::vector<clips::Place> places;
     clips::Grid grid;
     int height = 0;
-    bool untested = false, changing = false, off = false;
+    bool untested = false, changing = false, off = false, letGo = false;
 };
 
 ControlsLayout LayOutControls(int width) {
@@ -1671,8 +1675,9 @@ ControlsLayout LayOutControls(int width) {
         l.untested = l.untested || c.status == Status::New;
         l.changing = l.changing || c.status == Status::Changing;
         l.off = l.off || c.def == Default::Option;
+        l.letGo = l.letGo || controlart::ArtOf(c).letGo;
     }
-    l.grid = clips::CardGrid(width, S(kControlsCardMin), S(kControlsCardGap), S(kControlsCardText));
+    l.grid = clips::CardGrid(width, S(kControlsCardMin), S(kControlsCardGap), S(kControlsCardText), S(kControlsArtStrip));
     l.places = clips::PlaceItems(l.grid, heading, S(kControlsHeading), &l.height);
     return l;
 }
@@ -1730,99 +1735,131 @@ Clip* ClipOf(const controls::Control& c) {
     return nullptr;
 }
 
-void FreeClips() { g_clips.clear(); }
+void FreeArts();
+void FreeClips() {
+    g_clips.clear();
+    FreeArts();
+}
 
-// The drawing for a control without a clip: a Touch controller seen from above (the ring, the
-// face with the stick and two buttons, the handle) with the part it uses in vermilion, one for
-// each hand it takes; or a figure for a motion of the body (walking, looking, crouching, a T).
-void DrawController(HDC dc, int cx, int cy, int s, bool left, controls::Part part) {
-    using controls::Part;
-    const auto X = [&](double f) { return cx + static_cast<int>((left ? -1 : 1) * (f - 0.5) * s); };
-    const auto Y = [&](double f) { return cy + static_cast<int>((f - 0.5) * s); };
-    const auto rect = [&](double l, double t, double r, double b) {
-        int a = X(l), c = X(r);
-        if (a > c) std::swap(a, c);
-        return RECT{a, Y(t), c, Y(b)};
+// The controller picture of a card (ControlArt.h): the recordings' overlay, both controllers,
+// the parts the control uses lit; a figure for a motion of the body. Rasterized on the CPU the
+// first time a card is painted at a size, then kept until the tab changes.
+struct ArtImage {
+    int w = 0, h = 0;
+    HBITMAP bitmap = nullptr;
+    controlart::ArtPlace place;
+};
+std::map<const controls::Control*, ArtImage> g_arts;
+
+void FreeArts() {
+    for (auto& [c, art] : g_arts) {
+        if (art.bitmap) DeleteObject(art.bitmap);
+    }
+    g_arts.clear();
+}
+
+constexpr int kArtLetter = 14, kArtTag = 18, kArtTagWidth = 96;
+
+const ArtImage& ArtOfCard(const controls::Control& c, int w, int h) {
+    ArtImage& art = g_arts[&c];
+    if (art.bitmap && art.w == w && art.h == h) return art;
+    if (art.bitmap) DeleteObject(art.bitmap);
+    art = ArtImage{};
+    art.w = w;
+    art.h = h;
+    if (w <= 0 || h <= 0) return art;
+    const controlart::Art a = controlart::ArtOf(c);
+    art.place = controlart::PlaceArt(a.body, {0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)},
+                                     static_cast<float>(S(kArtLetter)), static_cast<float>(S(kArtTag)),
+                                     static_cast<float>(S(kArtTagWidth)));
+    controlleroverlay::Shape shapes[controlart::kMaxShapes];
+    const int n = controlart::BuildArt(a, art.place, shapes);
+    const float under[3] = {GetRValue(color::kField) / 255.0f, GetGValue(color::kField) / 255.0f,
+                            GetBValue(color::kField) / 255.0f};
+    std::vector<float> rgb(static_cast<size_t>(w) * h * 3);
+    controlart::Rasterize(shapes, n, w, h, under, rgb.data());
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;  // top down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    art.bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!art.bitmap || !bits) return art;
+    auto* px = static_cast<uint8_t*>(bits);
+    for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            const float v = std::clamp(rgb[i * 3 + (2 - k)], 0.0f, 1.0f);  // BGR
+            px[i * 4 + k] = static_cast<uint8_t>(std::lround(v * 255.0f));
+        }
+        px[i * 4 + 3] = 255;
+    }
+    return art;
+}
+
+// The picture in `box`: the bitmap, the L and R letters under the controllers, and the tags
+// (where on the body, what to do) as small pills.
+void DrawArt(HDC dc, const RECT& box, const controls::Control& c) {
+    const int w = box.right - box.left, h = box.bottom - box.top;
+    const ArtImage& art = ArtOfCard(c, w, h);
+    if (!art.bitmap) return;
+    HDC source = CreateCompatibleDC(dc);
+    HGDIOBJ old = SelectObject(source, art.bitmap);
+    BitBlt(dc, box.left, box.top, w, h, source, 0, 0, SRCCOPY);
+    SelectObject(source, old);
+    DeleteDC(source);
+    const controlart::Art a = controlart::ArtOf(c);
+    const controlart::ArtPlace& p = art.place;
+    const auto R = [&](const controlart::Rect& r) {
+        return RECT{box.left + static_cast<int>(r.x), box.top + static_cast<int>(r.y),
+                    box.left + static_cast<int>(r.right()), box.top + static_cast<int>(r.bottom())};
     };
-    const COLORREF line = color::kDim, lit = color::kAccent, face = color::kField;
-    // The handle under the face, the grip on its side.
-    Box(dc, rect(0.38, 0.42, 0.64, 1.0), part == Part::Grip ? lit : face, line, 2, 14);
-    // The trigger, at the front of the handle.
-    if (part == Part::Trigger) Box(dc, rect(0.46, 0.40, 0.58, 0.56), lit, lit, 1, 6);
-    // The ring and the face.
-    Box(dc, rect(0.04, 0.0, 0.96, 0.60), face, line, 2, 0, true);
-    Box(dc, rect(0.20, 0.10, 0.80, 0.50), face, line, 1, 0, true);
-    // The stick, the buttons, the thumb rest and the menu button.
-    const bool stick = part == Part::Stick || part == Part::StickClick;
-    Box(dc, rect(0.30, 0.19, 0.46, 0.35), stick ? lit : face, stick ? lit : line, 2, 0, true);
-    if (part == Part::StickClick) Box(dc, rect(0.26, 0.15, 0.50, 0.39), CLR_NONE, lit, 1, 0, true);
-    const bool lower = left ? part == Part::X : part == Part::A;
-    const bool upper = left ? part == Part::Y : part == Part::B;
-    Box(dc, rect(0.56, 0.27, 0.66, 0.37), lower ? lit : face, lower ? lit : line, 1, 0, true);
-    Box(dc, rect(0.62, 0.15, 0.72, 0.25), upper ? lit : face, upper ? lit : line, 1, 0, true);
-    if (part == Part::ThumbRest) Box(dc, rect(0.50, 0.38, 0.66, 0.46), lit, lit, 1, 0, true);
-    if (part == Part::Menu) Box(dc, rect(0.50, 0.40, 0.56, 0.46), lit, lit, 1, 0, true);
-}
-
-void DrawFigure(HDC dc, int cx, int cy, int s, controls::Motion motion) {
-    using controls::Motion;
-    HPEN pen = CreatePen(PS_SOLID, S(3), color::kDim);
-    HGDIOBJ old = SelectObject(dc, pen);
-    const auto P = [&](double x, double y) { return POINT{cx + static_cast<int>(x * s), cy + static_cast<int>(y * s)}; };
-    const auto line = [&](POINT a, POINT b) {
-        MoveToEx(dc, a.x, a.y, nullptr);
-        LineTo(dc, b.x, b.y);
-    };
-    const bool crouch = motion == Motion::Crouch;
-    const double top = crouch ? -0.18 : -0.42, hip = crouch ? 0.18 : 0.08;
-    const POINT head = P(0, top + 0.08);
-    Box(dc, RECT{head.x - s / 10, head.y - s / 10, head.x + s / 10, head.y + s / 10},
-        motion == Motion::Look ? color::kAccent : color::kField, motion == Motion::Look ? color::kAccent : color::kDim,
-        2, 0, true);
-    SelectObject(dc, pen);
-    const POINT neck = P(0, top + 0.2), seat = P(0, hip);
-    line(neck, seat);
-    if (motion == Motion::TPose) {
-        HPEN accent = CreatePen(PS_SOLID, S(3), color::kAccent);
-        SelectObject(dc, accent);
-        line(P(-0.42, top + 0.24), P(0.42, top + 0.24));
-        SelectObject(dc, pen);
-        DeleteObject(accent);
-    } else {
-        line(P(0, top + 0.24), P(-0.16, hip - 0.02));
-        line(P(0, top + 0.24), P(0.16, hip - 0.02));
+    if (!a.body) {
+        for (int s = 0; s < 2; ++s) {
+            // The hand it uses in the text's colour, the other dim.
+            Write(dc, s == 0 ? L"L" : L"R", R(p.letters[s]), a.hands[s].used ? color::kPaper : color::kDim,
+                  DT_SINGLELINE | DT_CENTER | DT_VCENTER, g_small);
+        }
     }
-    if (crouch) {
-        line(seat, P(-0.16, 0.30));
-        line(P(-0.16, 0.30), P(-0.12, 0.45));
-        line(seat, P(0.16, 0.30));
-        line(P(0.16, 0.30), P(0.12, 0.45));
-    } else if (motion == Motion::Walk) {
-        line(seat, P(-0.18, 0.45));
-        line(seat, P(0.16, 0.45));
-    } else {
-        line(seat, P(-0.08, 0.45));
-        line(seat, P(0.08, 0.45));
+    // The tags: beside the picture one per line, or under it side by side, centred.
+    std::vector<const wchar_t*> tags;
+    if (a.body) tags.push_back(L"body, no button");
+    if (a.spotTag) tags.push_back(a.spotTag);
+    if (a.actionTag && !(a.body && a.motion == controls::Motion::None)) tags.push_back(a.actionTag);
+    HGDIOBJ oldFont = SelectObject(dc, g_small);
+    std::vector<int> widths;
+    int total = 0;
+    for (const wchar_t* t : tags) {
+        SIZE size{};
+        GetTextExtentPoint32W(dc, t, static_cast<int>(std::wcslen(t)), &size);
+        widths.push_back(size.cx + S(14));
+        total += size.cx + S(14) + S(6);
     }
-    SelectObject(dc, old);
-    DeleteObject(pen);
-}
-
-void DrawPlaceholder(HDC dc, const RECT& box, const controls::Control& c) {
-    using controls::Hand;
-    const int s = std::min(box.right - box.left, box.bottom - box.top) * 3 / 5;
-    const int cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
-    if (c.hand == Hand::None || c.part == controls::Part::None) {
-        DrawFigure(dc, cx, cy, s, c.motion);
-    } else if (c.hand == Hand::Both || c.hand == Hand::Either) {
-        DrawController(dc, cx - s * 11 / 20, cy, s * 4 / 5, true, c.part);
-        DrawController(dc, cx + s * 11 / 20, cy, s * 4 / 5, false, c.part);
-    } else {
-        DrawController(dc, cx, cy, s, c.hand == Hand::Left, c.part);
+    SelectObject(dc, oldFont);
+    const RECT area = R(p.tags);
+    const int tagH = S(kArtTag);
+    int x = p.beside ? area.left : area.left + std::max(0, static_cast<int>(area.right - area.left - total + S(6)) / 2);
+    int y = p.beside ? area.top + std::max(0, static_cast<int>(area.bottom - area.top) - static_cast<int>(tags.size()) * (tagH + S(4))) / 2
+                     : area.top;
+    for (size_t i = 0; i < tags.size(); ++i) {
+        const RECT pill{x, y, std::min(static_cast<int>(area.right), x + widths[i]), y + tagH};
+        const bool spot = tags[i] == a.spotTag;
+        Box(dc, pill, color::kInk, spot ? color::kNote : color::kLine, 1, tagH);
+        Write(dc, tags[i], pill, spot ? color::kNote : color::kDim, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS,
+              g_small);
+        if (p.beside) {
+            y += tagH + S(4);
+        } else {
+            x += widths[i] + S(6);
+        }
     }
 }
 
-// Paints the part of the panel in `dirty` (client pixels).
+// Paints the part of the panel in `dirty` (client pixels). The cards are drawn into a bitmap of
+// their own, the panel without the legend, so nothing of them can run into the legend (GDI+
+// resets the DC's clip when it draws a clip).
 void PaintControls(HWND window, HDC dc, const RECT& dirty) {
     using namespace controls;
     RECT client;
@@ -1832,13 +1869,15 @@ void PaintControls(HWND window, HDC dc, const RECT& dirty) {
     if (l.items.empty()) return;
     const int view = ControlsView(window);
     const int dot = S(7);
-    {
-        Gdiplus::Graphics graphics(dc);
-        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+    if (view > 0 && client.right > 0) {
+        HDC cards = CreateCompatibleDC(dc);
+        HBITMAP bitmap = CreateCompatibleBitmap(dc, client.right, view);
+        HGDIOBJ oldBitmap = SelectObject(cards, bitmap);
+        HGDIOBJ oldFont = SelectObject(cards, g_font);
+        Fill(cards, RECT{0, 0, client.right, view}, color::kInk);
+        Gdiplus::Graphics graphics(cards);
+        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        graphics.SetClip(Gdiplus::Rect(0, 0, client.right, view));
-        const int saved = SaveDC(dc);
-        IntersectClipRect(dc, 0, 0, client.right, view);
         for (size_t i = 0; i < l.items.size(); ++i) {
             const clips::Place& p = l.places[i];
             const RECT card{p.x, p.y - g_controlsScroll, p.x + p.w, p.y - g_controlsScroll + p.h};
@@ -1846,67 +1885,93 @@ void PaintControls(HWND window, HDC dc, const RECT& dirty) {
             if (card.bottom <= 0 || card.top >= view || !IntersectRect(&overlap, &card, &dirty)) continue;
             if (!l.items[i]) {
                 RECT t{card.left, card.top + S(8), card.right, card.bottom - S(4)};
-                Write(dc, GroupName(l.groups[i]), t, color::kDim, DT_SINGLELINE | DT_BOTTOM, g_small);
-                Fill(dc, RECT{card.left, card.bottom - S(4) - 1, card.right, card.bottom - S(4)}, color::kLine);
+                Write(cards, GroupName(l.groups[i]), t, color::kDim, DT_SINGLELINE | DT_BOTTOM, g_small);
+                Fill(cards, RECT{card.left, card.bottom - S(4) - 1, card.right, card.bottom - S(4)}, color::kLine);
                 continue;
             }
             const Control& c = *l.items[i];
-            const RECT clipBox{card.left, card.top, card.right, card.top + l.grid.clipHeight};
-            Box(dc, clipBox, color::kField, color::kField, 1, 10);
-            if (Clip* clip = ClipOf(c)) {
+            const RECT mediaBox{card.left, card.top, card.right, card.top + l.grid.mediaHeight()};
+            Box(cards, mediaBox, color::kField, color::kField, 1, 10);
+            Clip* clip = ClipOf(c);
+            const clips::Media media = clips::LayOutMedia(
+                {mediaBox.left, mediaBox.top, mediaBox.right - mediaBox.left, mediaBox.bottom - mediaBox.top},
+                l.grid.clipHeight, clip ? static_cast<int>(clip->image->GetWidth()) : 0,
+                clip ? static_cast<int>(clip->image->GetHeight()) : 0, std::max(1, (g_dpi + 48) / 96));  // 175%: 2
+            if (clip) {
                 if (clip->delays.size() > 1) {
                     clip->image->SelectActiveFrame(&kFrameTime, static_cast<UINT>(clip->play.frame));
                 }
-                const clips::Place fit = clips::Fit(static_cast<int>(clip->image->GetWidth()),
-                                                    static_cast<int>(clip->image->GetHeight()),
-                                                    {clipBox.left, clipBox.top, clipBox.right - clipBox.left,
-                                                     clipBox.bottom - clipBox.top});
-                graphics.DrawImage(clip->image.get(), fit.x, fit.y, fit.w, fit.h);
-            } else {
-                DrawPlaceholder(dc, clipBox, c);
+                // Whole screen pixels per GIF pixel: nearest, sharp; made smaller: smooth.
+                const int gifW = static_cast<int>(clip->image->GetWidth());
+                const bool native = media.clipAt.w >= gifW && media.clipAt.w % gifW == 0;
+                graphics.SetInterpolationMode(native ? Gdiplus::InterpolationModeNearestNeighbor
+                                                     : Gdiplus::InterpolationModeHighQualityBicubic);
+                graphics.DrawImage(clip->image.get(), media.clipAt.x, media.clipAt.y, media.clipAt.w, media.clipAt.h);
             }
-            // The name (with its mark and "Off") and the gesture under the clip.
-            const int nameTop = clipBox.bottom + S(8);
+            DrawArt(cards, RECT{media.art.x, media.art.y, media.art.x + media.art.w, media.art.y + media.art.h}, c);
+            // The name (with its mark and "Off") and the gesture under the picture.
+            const int nameTop = mediaBox.bottom + S(8);
             int nameLeft = card.left + S(2);
             const int middle = nameTop + S(11);
             const RECT mark{nameLeft, middle - dot / 2, nameLeft + dot, middle - dot / 2 + dot};
-            if (c.status == Status::New) Box(dc, mark, color::kNote, color::kNote, 1, 4, true);
-            if (c.status == Status::Changing) Box(dc, mark, color::kInk, color::kNote, 2, 4, true);
+            if (c.status == Status::New) Box(cards, mark, color::kNote, color::kNote, 1, 4, true);
+            if (c.status == Status::Changing) Box(cards, mark, color::kInk, color::kNote, 2, 4, true);
             if (c.status != Status::Tested) nameLeft += dot + S(7);
             const int offWidth = c.def == Default::Option ? S(30) : 0;
             RECT name{nameLeft, nameTop, card.right - offWidth, nameTop + S(22)};
-            Write(dc, c.label, name, color::kPaper, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, g_bold);
+            Write(cards, c.label, name, color::kPaper, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, g_bold);
             if (offWidth) {
                 RECT t{card.right - offWidth, nameTop, card.right, nameTop + S(22)};
-                Write(dc, L"Off", t, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_RIGHT, g_small);
+                Write(cards, L"Off", t, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_RIGHT, g_small);
             }
             RECT how{card.left + S(2), name.bottom + S(2), card.right, name.bottom + S(24)};
-            Write(dc, c.how, how, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            Write(cards, c.how, how, color::kDim, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
-        RestoreDC(dc, saved);
+        BitBlt(dc, 0, 0, client.right, view, cards, 0, 0, SRCCOPY);
+        SelectObject(cards, oldFont);
+        SelectObject(cards, oldBitmap);
+        DeleteObject(bitmap);
+        DeleteDC(cards);
     }
 
-    // The marks this tab uses, named once, under the cards. Its strip is filled again: GDI+
-    // resets the DC's clip when it draws a clip, so a card's text may have run into it.
+    // The marks this tab uses and how to read the pictures, named once, under the cards.
     int x = 0;
     const int top = view;
     Fill(dc, RECT{0, top, client.right, client.bottom}, color::kInk);
     Fill(dc, RECT{0, top, client.right, top + 1}, color::kLine);
+    const int middle = top + S(kControlsLegend) / 2;
     const auto legend = [&](int kind, const wchar_t* text) {
-        const int middle = top + S(kControlsLegend) / 2;
         const RECT mark{x + S(2), middle - dot / 2, x + S(2) + dot, middle - dot / 2 + dot};
         int textLeft = x + S(16);
         if (kind == 0) Box(dc, mark, color::kNote, color::kNote, 1, 4, true);
         if (kind == 1) Box(dc, mark, color::kInk, color::kNote, 2, 4, true);
         if (kind == 2) textLeft = x;
+        if (kind == 3) {  // pressed: white in an amber ring
+            Box(dc, RECT{x, middle - S(6), x + S(12), middle + S(6)}, color::kInk, RGB(255, 184, 51), 2, 12, true);
+            Box(dc, RECT{x + S(3), middle - S(3), x + S(9), middle + S(3)}, color::kPaper, color::kPaper, 1, 6, true);
+        }
+        if (kind == 4) {  // let go: an amber arrow up
+            HPEN pen = CreatePen(PS_SOLID, S(2), RGB(255, 184, 51));
+            HGDIOBJ old = SelectObject(dc, pen);
+            const int ax = x + S(6);
+            MoveToEx(dc, ax, middle + S(6), nullptr);
+            LineTo(dc, ax, middle - S(6));
+            MoveToEx(dc, ax - S(4), middle - S(2), nullptr);
+            LineTo(dc, ax, middle - S(6));
+            LineTo(dc, ax + S(5), middle - S(1));
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        }
         RECT t{textLeft, top, textLeft + S(260), client.bottom};
         Write(dc, text, t, color::kDim, DT_SINGLELINE | DT_VCENTER, g_small);
         HGDIOBJ old = SelectObject(dc, g_small);
         SIZE size{};
         GetTextExtentPoint32W(dc, text, static_cast<int>(std::wcslen(text)), &size);
         SelectObject(dc, old);
-        x = textLeft + size.cx + S(28);
+        x = textLeft + size.cx + S(22);
     };
+    legend(3, L"Press, hold");
+    if (l.letGo) legend(4, L"Let go");
     if (l.untested) legend(0, L"Not tested yet");
     if (l.changing) legend(1, L"Changing soon");
     if (l.off) legend(2, L"Off by default");
@@ -2023,7 +2088,7 @@ void BuildControlsPage(HWND page) {
     ShowWindow(g_startLine, SW_HIDE);
     ShowWindow(g_gotIt, SW_HIDE);
     ShowWindow(g_dontShow, SW_HIDE);
-    Text(page, L"Quest Touch controllers. Grip is the side button.", 32, 60, 580, 20, nullptr, color::kDim);
+    Text(page, L"L is the left controller, R the right. Grip is the side button.", 32, 60, 580, 20, nullptr, color::kDim);
     Text(page, L"In game: prayer clap (both grips and triggers, hands together at your chest) opens this guide.", 32,
          78, 580, 20, nullptr, color::kDim);
     for (int i = 0; i < kContextCount; ++i) {

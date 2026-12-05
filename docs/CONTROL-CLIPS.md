@@ -1,6 +1,6 @@
 # Control clips
 
-The launcher's Controls page shows each control as a card: a short looping clip of the action on top, the name and the gesture under it (the owner, 2026-12-04: "Draw sword, and above it the GIF of drawing the sword"). This is the list of every control, its clip file and what to record, so that the missing ones can be recorded in one session. The names are `clip` in `src/launcher/ControlsTable.h` (checked by `controls_guide_selftest`); a control without a clip (`-`) or whose clip is not there yet shows a drawing of the controller or the body instead.
+The launcher's Controls page shows each control as a card: a short looping clip of the action on top, the name and the gesture under it (the owner, 2026-12-04: "Draw sword, and above it the GIF of drawing the sword"). This is the list of every control, its clip file and what to record, so that the missing ones can be recorded in one session. The names are `clip` in `src/launcher/ControlsTable.h` (checked by `controls_guide_selftest`); a control without a clip (`-`) or whose clip is not there yet shows the recordings' controller overlay in its place (both controllers, L and R, the parts it uses lit: `src/launcher/ControlArt.h`), or a figure for a motion of the body; a card with a clip shows the overlay under the clip.
 
 ## Recording
 
@@ -31,7 +31,7 @@ python tools/auto_control_clips.py build\housekeeping\build\launcher\build\clips
 4. It cuts `build\clips_controls\<clip>.gif` and `<clip>.mp4` with cut_control_clip.py's one-eye cut, and keeps a clip that is there unless `--force` (delete one clip's .gif to redo only that one).
 5. `build\clips_controls\REPORT.md` lists what was cut (bout, log time, video offset) and every card still without a clip with what to record: the next session's list.
 
-Then look at every new clip before it ships (a log event is not always a good picture: the right moment, but the hands may be out of view), and look at the page as a player would: `TsushimaVR.exe --page 7 --controls-tab N --no-update-check` in a fake game folder (an empty `GhostOfTsushima.exe`, the clips in `TsushimaVR\clips\`). It also cuts `draw-tanto`, `motion-guide` and `skip-cutscene`, which have no card (or no `clip`) in ControlsTable.h yet. `--selftest` checks the log rules and the time conversion.
+Then look at every new clip before it ships (a log event is not always a good picture: the right moment, but the hands may be out of view), and look at the page as a player would: `TsushimaVR.exe --page 7 --controls-tab N --no-update-check` in a fake game folder (an empty `GhostOfTsushima.exe`, the clips in `TsushimaVR\clips\`). `draw-tanto`, `motion-guide` and `skip-cutscene` have their cards now (Draw tanto, Motion guide, Skip cutscene). `--selftest` checks the log rules and the time conversion.
 
 ## Where they go
 
@@ -49,18 +49,18 @@ Then look at every new clip before it ships (a log event is not always a good pi
 | Walk | Step in your room | `walk.gif` | Take two or three real steps in the room; Jin steps with you. |
 | Turn | Right stick | `turn.gif` | Smooth turn with the right stick, the view sweeping round; 2 s. |
 | Look | Turn your head | `look.gif` | Turn your head left and right over a view; the body stays. |
-| Run | Click left stick | `run.gif` | Click the left stick while moving: Jin breaks into a run. |
+| Run | Press left stick in | `run.gif` | Click the left stick while moving: Jin breaks into a run. |
 | Jump, climb | A button | `jump-climb.gif` | Press A at a ledge or wall: Jin jumps and climbs. |
 | Interact | Y button | `interact.gif` | Press Y at a door or item: Jin opens or picks it up. |
 | Crouch | Crouch for real | `crouch.gif` | Crouch for real: Jin's body lowers with you. |
-| D-pad | Right click held, left stick | - | No clip: the controller drawing shows the button. |
-| R3 | Tap right stick click | - | No clip: the controller drawing shows the button. |
+| D-pad | Hold right stick in, tilt left | - | No clip: the controller drawing shows the button. |
+| R3 | Tap the right stick in | - | No clip: the controller drawing shows the button. |
 
 ### Comfort
 
 | Control | Gesture | Clip | What to record |
 |---|---|---|---|
-| Recenter | Hold right stick click | `recenter.gif` | Hold the right stick click: the view snaps back in front of Jin. |
+| Recenter | Hold right stick in | `recenter.gif` | Hold the right stick click: the view snaps back in front of Jin. |
 | Calibrate | Arms out in a T at start | `calibrate.gif` | At the start prompt, hold the arms out in a T until it is done. |
 | Skip calibration | B button | `skip-calibration.gif` | At the start prompt, press B: the prompt goes away. |
 | Snap turn | Flick right stick | `snap-turn.gif` | With snap turn on, flick the right stick twice: the view jumps by steps. |
@@ -72,7 +72,7 @@ Then look at every new clip before it ships (a log event is not always a good pi
 |---|---|---|---|
 | Draw sword | Grip the hilt, pull | `draw-sword.gif` | Right hand to the hilt, grip, pull the katana out and up. |
 | Hold scabbard | Left grip on the scabbard | `hold-scabbard.gif` | Left grip on the scabbard at the left hip, lift it a little. |
-| Thumb push | Left stick click on scabbard | `thumb-push.gif` | Left hand on the scabbard, click the left stick: the guard pops out. |
+| Thumb push | Left stick in, at scabbard | `thumb-push.gif` | Left hand on the scabbard, click the left stick: the guard pops out. |
 | Mushin | Hold scabbard, push hilt up | `mushin.gif` | Near enemies, left hand on the scabbard, push the left stick up: the hilt pops, the world slows; draw and cut: Jin dashes to the nearest enemy and cuts him down. |
 | Sheathe | Slide the blade in, let go | `sheathe.gif` | Slide the blade back into the scabbard and let go. |
 | Light attack | Swing | `light-attack.gif` | One clean swing into an enemy: the hit lands. |
@@ -117,7 +117,7 @@ Then look at every new clip before it ships (a log event is not always a good pi
 | Gallop | Flick the reins | `gallop.gif` | Flick the reins with both hands: the horse gallops. |
 | Let go | Reins drop, horse stops | `let-go.gif` | Let go of the reins while riding: the horse stops. |
 | Dismount | Y button | `dismount.gif` | Press Y on the horse: Jin gets off. |
-| Stick steer | Left stick, it always wins | `stick-steer.gif` | Riding, steer with the left stick. |
+| Stick steer | Left stick beats the reins | `stick-steer.gif` | Riding, steer with the left stick. |
 | Stick back up | Left stick straight back | `stick-back-up.gif` | Riding, pull the left stick straight back: the horse backs up. |
 | Saddle draw | Grip the hilt, pull | `saddle-draw.gif` | Riding, reach to the hilt and draw the katana. |
 | Air draw | Draw while jumping off | `air-draw.gif` | Jump off the horse and draw in the air, onto an enemy. |
@@ -128,7 +128,7 @@ Then look at every new clip before it ships (a log event is not always a good pi
 |---|---|---|---|
 | Take bow | Left grip behind left shoulder | `take-bow.gif` | Left hand behind the left shoulder, grip: the bow comes out. |
 | Take arrow | Right grip at right hip | `take-arrow.gif` | Right hand to the right hip, grip: an arrow. (Wait for the quiver at the lower back.) |
-| Draw | Arrow to the string, pull | `draw.gif` | Arrow to the string, pull back to the face. |
+| Draw bow | Arrow to the string, pull | `draw.gif` | Arrow to the string, pull back to the face. |
 | Aim | Point the bow | `aim.gif` | Point the drawn bow at a target. |
 | Shoot | Let go of the arrow | `shoot.gif` | Let go of the arrow: it flies into an enemy. |
 | Put bow away | Let go of the bow | `put-bow-away.gif` | Let go of the bow: it goes back on the shoulder. |
