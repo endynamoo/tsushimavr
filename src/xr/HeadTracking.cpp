@@ -13,6 +13,7 @@
 #include "xr/HudLayout.h"
 #include "xr/RideSteer.h"
 #include "xr/StickShift.h"
+#include "xr/FreezePrompt.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -37,6 +38,7 @@
 
 #include "common/Log.h"
 #include "core/ModSwitches.h"
+#include "game/BlockHit.h"
 #include "game/BowPhysics.h"
 #include "game/AutoCalibrate.h"
 #include "game/CalibrationPrompt.h"
@@ -2050,6 +2052,48 @@ bool ShowingGameplay() {
     return g_frames[1].slot >= 0 && g_frames[1].view.vr;
 }
 
+// The game's time stopped in play (FreezePrompt.h): reads its time scale and the right
+// controller's speed, and logs each freeze and each swing that pressed X.
+freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
+    static float lastHand[3] = {};
+    static LARGE_INTEGER lastTime{};
+    static float speed = NAN;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const uint64_t ms = static_cast<uint64_t>((time.QuadPart - lastTime.QuadPart) * 1000 /
+                                              frequency.QuadPart);
+    float hand[3], orientation[4];
+    const uint64_t handTick = HandPoseTickMs(1);
+    const uint64_t now = GetTickCount64();
+    if (handTick != 0 && now - handTick <= 100 && HandPose(1, hand, orientation)) {
+        if (ms >= 30) {  // over a few frames: the tick's own steps are too coarse
+            speed = lastTime.QuadPart != 0 && ms <= 200 ? freeze::Speed(lastHand, hand, ms) : NAN;
+            std::memcpy(lastHand, hand, sizeof(lastHand));
+            lastTime = time;
+        }
+    } else {
+        speed = NAN;
+        lastTime.QuadPart = 0;
+    }
+    const float scale = blockhit::GameTimeScale();
+    const freeze::Output out = prompt.Update(scale, gameplay, speed, now);
+    if (out.started) {
+        Log("freeze: the game stopped its time in play (a tutorial's prompt waits for a button): "
+            "X, Y, LB and LT are the game's as on a pad, and a swing of the right hand presses X "
+            "(attack, toward the left stick)");
+    }
+    if (out.swung) {
+        Log("freeze: a swing (%.1f m/s) pressed X for the game", speed);
+    }
+    static bool was = false;
+    if (was && !prompt.frozen()) {
+        Log("freeze: the game's time runs again (scale %.2f)", scale);
+    }
+    was = prompt.frozen();
+    return out;
+}
+
 // Whether the vignette's pipeline is needed: the vignette is on, the snap's fade, or the fade
 // into Jin's eyes in a cutscene (once the first one was asked for).
 bool VignetteWanted() {
@@ -2894,6 +2938,14 @@ void PollActions(XrTime time) {
         if (g_swordTick != 0 && GetTickCount64() - g_swordTick <= 200) {
             sword = g_sword;
         }
+    }
+    // The game's time stopped in play: a tutorial's prompt waits for a button (FreezePrompt.h,
+    // docs/FLASHBACK.md). Its buttons are its own then, and a swing is its attack.
+    static freeze::Prompt freezePrompt;
+    const freeze::Output frozen = FreezeUpdate(freezePrompt, gameplay);
+    if (frozen.frozen) {
+        sword = SwordState{};  // not known: SwordButtons and KeepLeftTrigger leave the pad be
+        pad.x = pad.x || frozen.pressX;
     }
     static SwordButtons swordButtons;
     static SwordState lastSword;

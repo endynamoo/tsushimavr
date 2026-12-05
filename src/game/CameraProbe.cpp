@@ -62,6 +62,7 @@
 #include "game/ContactSparks.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
+#include "game/HeroRig.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
 #include "game/NativeSpine.h"
@@ -789,6 +790,8 @@ struct HeadOffset {
 };
 std::mutex g_headOffsetMutex;
 HeadOffset g_headOffset;
+// When the head above came last from another rig than the grown Jin's (HeroRig.h), or 0.
+std::atomic<uint64_t> g_foreignHeadTick{0};
 
 // The eye anchor (EyeAnchor.h, docs/EYE-ANCHOR.md). camera_legacy.txt gives back the old
 // camera, untouched; eye_anchor.txt tunes it; eye_sphere_hide.txt hides only what of the head
@@ -5645,6 +5648,57 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
     }
 }
 
+// Logs each change of Jin's rig (HeroRig.h): its joint count and what the mod makes of it.
+void NoteHeroRig(uint32_t count, herorig::Verdict verdict) {
+    static std::atomic<uint64_t> said{0};
+    const uint64_t key = (static_cast<uint64_t>(count) << 8) | static_cast<uint64_t>(verdict);
+    if (said.exchange(key, std::memory_order_relaxed) != key) {
+        Log("hero: Jin's skeleton has %u joints: %s", count, herorig::VerdictName(verdict));
+    }
+}
+
+// Whether Jin's newest pose was another rig's whose head the view hangs on (HeroRig.h): only
+// the view is his then, none of the mod's body.
+bool HeroRigForeign() {
+    const uint64_t tick = g_foreignHeadTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 250;
+}
+
+// Another rig than the grown Jin's (young Jin in the flashback, docs/FLASHBACK.md): if its
+// joint 18 is a head, publish it for the camera as PublishHeadOffset does, without the body
+// turn, the upright or the crouch, which are made for the grown rig. Nothing is edited.
+void PublishForeignHead(uintptr_t job, uintptr_t joints, uint32_t count) {
+    float chain[herorig::kChain][3];
+    bool read = count >= herorig::kChain && count <= 4096;
+    for (uint32_t joint = 0; read && joint < herorig::kChain; ++joint) {
+        read = ReadFloats(joints + joint * 0x40 + 0x30, chain[joint], 3);
+    }
+    const herorig::Verdict verdict = herorig::Check(count, read ? chain : nullptr);
+    NoteHeroRig(count, verdict);
+    float world[16]{};
+    if (verdict != herorig::Verdict::Head || !ReadFloats(job, world, 16)) {
+        g_foreignHeadTick.store(0, std::memory_order_relaxed);
+        return;
+    }
+    const float* head = chain[herorig::kHead];
+    HeadOffset offset;
+    offset.tick = GetTickCount64();
+    for (int i = 0; i < 3; ++i) {
+        offset.value[i] = head[0] * world[i] + head[1] * world[4 + i] + head[2] * world[8 + i];
+        if (!std::isfinite(offset.value[i])) {
+            g_foreignHeadTick.store(0, std::memory_order_relaxed);
+            return;
+        }
+        offset.follow[i] = offset.value[i];
+    }
+    offset.crouch = false;
+    {
+        std::lock_guard lock(g_headOffsetMutex);
+        g_headOffset = offset;  // not g_rawHead: no cutscene in his eyes without a hidden head
+    }
+    g_foreignHeadTick.store(offset.tick, std::memory_order_relaxed);
+}
+
 // The left image's finished pose, reused for the right image of the same pair. Jin and
 // his horse have one each.
 struct HeldPose {
@@ -7340,8 +7394,11 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
     const uint32_t count = static_cast<uint32_t>(countField);
     if (count != kHeroJoints) {
+        PublishForeignHead(job, joints, count);  // young Jin in the flashback (HeroRig.h)
         return;
     }
+    NoteHeroRig(count, herorig::Verdict::Grown);
+    g_foreignHeadTick.store(0, std::memory_order_relaxed);
     PublishHeadOffset(job, joints);  // before any edit
     const int poseTest = g_poseTest.load(std::memory_order_relaxed);
     if (poseTest == 1 || poseTest == 3 || (poseTest == 2 && NextImageIsRightEye())) {
@@ -11848,8 +11905,12 @@ void OnSetPose(SafetyHookContext& ctx) {
             origin = recenter;
             restHead = recenterHead;
         }
+        // Young Jin in the flashback (HeroRig.h): the view on his head, none of the body.
+        const bool foreignRig = onHero && HeroRigForeign();
+        const bool bodyHero = onHero && !foreignRig;
         if (onHero) {
-            const float eyeForward = g_eyeForward.load(std::memory_order_relaxed);
+            const float eyeForward = g_eyeForward.load(std::memory_order_relaxed) +
+                                     (foreignRig ? herorig::kEyeForwardCm : 0.0f);
             eye[12] += std::cos(facing) * eyeForward;
             eye[13] += std::sin(facing) * eyeForward;
             eye[14] += g_eyeUp.load(std::memory_order_relaxed);
@@ -11863,10 +11924,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
-        TouchHands(onHero ? view : 0, centre, now);
-        TouchSwordWorld(onHero ? view : 0, centre, now);
+        TouchHands(bodyHero ? view : 0, centre, now);
+        TouchSwordWorld(bodyHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
-        const bool jinKnown = ReadJin(onHero ? view : 0, &jin, &ignore);
+        const bool jinKnown = ReadJin(bodyHero ? view : 0, &jin, &ignore);
         hitlog::Sample(jinKnown ? jin : 0);
         hitlog::WatchTags();
         hitlog::AimScan(jinKnown ? jin : 0);
@@ -11879,15 +11940,15 @@ void OnSetPose(SafetyHookContext& ctx) {
                         g_leftOnHilt.load(std::memory_order_relaxed) &&
                             g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
         blockhit::LogSparks();
-        FollowSteps(onHero, lean, centre, head, facing - origin.yaw, now);
+        FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now);
         const float gaze = nativespine::GazeHeading(centre);
         // intro_horde.txt: more Mongols in the big story battles, where the head does not look
         // (MoreEnemies.cpp).
-        enemies::HordeTick(centre + 12, gaze, onHero);
+        enemies::HordeTick(centre + 12, gaze, bodyHero);
         {
             // The left stick steers the horse from its own heading, not from the view.
             const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
-            const bool riding = onHero && horseTick != 0 && now - horseTick <= 200 &&
+            const bool riding = bodyHero && horseTick != 0 && now - horseTick <= 200 &&
                                 HeroRiding() == 1;
             xr::SetRideSteer(riding ? g_horseHeading.load(std::memory_order_relaxed) : NAN,
                              gaze, g_horseByStick.load(std::memory_order_relaxed));
@@ -11913,7 +11974,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             nextEye = 0;
             std::memcpy(t_pose, centre, sizeof(t_pose));
         }
-        if (onHero) {
+        if (bodyHero) {
             HandFrame frame;
             frame.tick = now;
             frame.turn = facing - origin.yaw;
@@ -12073,7 +12134,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             rendered.vr ? 1 : 0, site, heading * 57.2957795f, eye[12], eye[13], eye[14],
             tangents[0], tangents[1], g_nativeFov.load(std::memory_order_relaxed),
             g_gazeMinusCamera.load(std::memory_order_relaxed) * 57.2957795f,
-            onHero ? "jin" : "boom",
+            !onHero ? "boom" : HeroRigForeign() ? "young jin (the view only)" : "jin",
             static_cast<unsigned long long>(g_headHidden.load(std::memory_order_relaxed)));
         if (onHero && HeroRiding() == 1) {
             Log("ride: eye height smoothed by up to %.1f cm in the last second, upper body "

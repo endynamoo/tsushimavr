@@ -999,6 +999,11 @@ bool SlowMotion() {
     return g_scaleKnown ? g_slow.slow() : false;
 }
 
+float GameTimeScale() {
+    float scale = NAN;
+    return g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale) ? scale : NAN;
+}
+
 void CounterUsed() {
     g_perfectTick.store(0, std::memory_order_relaxed);
     std::lock_guard guard(g_slowLock);
