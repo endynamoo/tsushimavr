@@ -2268,7 +2268,9 @@ void UpdatePrayerPose(const vrmenu::Output& out, const float headQ[4], float dt)
         float right[3];
         vrmenu::Level(headQ, g_prayerForward, right);
     }
-    const bool want = g_vrMenu.open() && g_prayerConfig.on;
+    // Only when the player clapped it open: the guide's own first opening came while the
+    // hands held weapons, and pulled them together (bout 165).
+    const bool want = g_vrMenu.open() && !g_vrMenu.first() && g_prayerConfig.on;
     const bool was = g_prayerEase.Active();
     g_prayerShare = g_prayerEase.Update(want, dt, g_prayerConfig.ease);
     if (want && out.event == vrmenu::Event::Opened) {
