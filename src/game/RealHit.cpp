@@ -33,6 +33,7 @@
 #include "game/SecondTarget.h"
 #include "game/Standoff.h"
 #include "game/StandoffDash.h"
+#include "game/RayBatch.h"
 #include "game/SwingGate.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
@@ -3325,6 +3326,86 @@ bool BladeInHand() {
     return g_tick != 0 && GetTickCount64() - g_tick <= 100;
 }
 
+namespace {
+
+static_assert(swing::kMostRays <= raybatch::kRays, "RayBatch.h holds an image's rays");
+
+// The images whose rays were posted to the game's threads (RayBatch.h), oldest first.
+raybatch::Pending<swing::kPoints> g_deferred;
+raybatch::Ask g_deferredAsk;                                 // the camera's thread only
+raybatch::Answer<groundray::BladeHit> g_deferredAnswer;      // the camera's thread only
+uint32_t g_deferredId = 0;
+
+void PostDeferred(uintptr_t ignore, bool props, const swing::Ray* rays, int count,
+                  const float world[swing::kPoints][3]) {
+    raybatch::Ask& ask = g_deferredAsk;
+    ask.id = ++g_deferredId;
+    ask.count = count;
+    ask.ignore = ignore;
+    ask.props = props;
+    raybatch::Posted<swing::kPoints>* posted = g_deferred.Add(ask.id);
+    posted->swing = g_swing.number();
+    posted->count = count;
+    std::memcpy(posted->last, g_last, sizeof(posted->last));
+    std::memcpy(posted->world, world, sizeof(posted->world));
+    for (int i = 0; i < count; ++i) {
+        std::memcpy(ask.from[i], rays[i].from, sizeof(ask.from[i]));
+        std::memcpy(ask.to[i], rays[i].to, sizeof(ask.to[i]));
+        ask.use[i] = g_swing.speed(rays[i].point) >= swing::kTouch;
+        posted->point[i] = rays[i].point;
+    }
+    groundray::PostBlade(ask);
+}
+
+// Judges the answers that came, as the loop in Update judges its own rays: in order, the
+// first that Meet takes ends it; breakables where the blade met nothing it took. Only for
+// the swing they were made in, while it has not hit yet.
+void TakeDeferred(uintptr_t jin, uintptr_t ignore) {
+    static bool told = false;
+    raybatch::Answer<groundray::BladeHit>& answer = g_deferredAnswer;
+    for (int n = 0; n < g_deferred.count();) {
+        raybatch::Posted<swing::kPoints>& p = g_deferred.at(n);
+        if (p.swing != g_swing.number() || g_swing.spent()) {
+            g_deferred.Remove(n);
+            continue;
+        }
+        if (!groundray::TakeBlade(p.id, &answer)) {
+            ++n;
+            continue;
+        }
+        if (!told) {
+            told = true;
+            Log("real hit: no ray of the game's on this thread (%lu) yet: the swing rays are "
+                "cast on the game's own threads, an image later (RayBatch.h)",
+                GetCurrentThreadId());
+        }
+        bool hit = false;
+        const int count = answer.count < p.count ? answer.count : p.count;
+        for (int i = 0; i < count && !hit && !g_failed.load(); ++i) {
+            if (answer.hit[i]) {
+                const groundray::BladeHit& ray = answer.blade[i];
+                const int point = i < 3 * swing::kReach ? p.point[i]
+                                                        : swing::Nearest(p.world, ray.at);
+                hit = Meet(jin, ignore, ray, point, p.last[point], p.world[point], p.world[0],
+                           p.world[swing::kPoints - 1]);
+            }
+            if (!hit && answer.prop[i]) {
+                const groundray::BladeHit& ray = answer.propHit[i];
+                const int point = i < 3 * swing::kReach ? p.point[i]
+                                                        : swing::Nearest(p.world, ray.at);
+                MeetProp(jin, answer.prop[i], answer.propType[i], ray, point, p.last[point],
+                         p.world[point], p.world[0], p.world[swing::kPoints - 1]);
+            }
+        }
+        if (hit) {
+            debugtools::SwingRays(count, true);  // miss_mark.txt
+        }
+        g_deferred.Remove(n);
+    }
+}
+
+}  // namespace
+
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
@@ -3550,7 +3631,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     const swinggate::Shut shut = swinggate::WhyShut(
         dead, g_on.load(std::memory_order_relaxed), g_ready.load(std::memory_order_relaxed),
-        g_failed.load(), jin && ignore, known, groundray::CanCast());
+        g_failed.load(), jin && ignore, known,
+        groundray::CanCast() || groundray::CanDefer());  // RayBatch.h: or on the game's threads
     {
         // With the blade in his hand but the path shut, once a second, and once as it opens
         // (bout 163: no swing was seen for a minute, and the log never said why).
@@ -3577,6 +3659,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         }
     }
     if (shut != swinggate::Shut::Open) {
+        g_deferred.Clear();
         Stop();
         // The swing is over with the blade out of the hand (put away, dropped, the bow out),
         // and so is a fake attack of it: no blade, no swing (the combat arbiter).
@@ -3639,6 +3722,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             most = std::fmax(most, std::fabs(world[i][k] - g_last[i][k]));
         }
     }
+    TakeDeferred(jin, ignore);  // the rays of earlier images, cast on the game's threads
     if (g_lastKnown && most < 0.001f) {
         return;  // the other image of a stereo pair
     }
@@ -3650,7 +3734,13 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         const int count = swing::Rays(g_last, world, rays);
         bool hit = false;
         const bool props = g_props.load(std::memory_order_relaxed);
-        for (int i = 0; i < count && !hit && !g_failed.load(); ++i) {
+        // No ray of the game's on this thread yet (bout 163): the hook at the start of the
+        // game's ray function casts them on its own thread, and TakeDeferred judges them.
+        const bool here = groundray::CanCast();
+        if (!here) {
+            PostDeferred(ignore, props, rays, count, world);
+        }
+        for (int i = 0; i < count && here && !hit && !g_failed.load(); ++i) {
             groundray::BladeHit ray;
             if (g_swing.speed(rays[i].point) < swing::kTouch) {
                 continue;
@@ -3674,7 +3764,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 }
             }
         }
-        debugtools::SwingRays(count, hit);  // miss_mark.txt
+        debugtools::SwingRays(count, hit);  // miss_mark.txt (posted ones: judged later)
         LARGE_INTEGER done{};
         QueryPerformanceCounter(&done);
         g_slowest = std::fmax(g_slowest,

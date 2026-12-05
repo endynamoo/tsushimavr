@@ -1392,3 +1392,14 @@ set_target_properties(held_blade_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
+#   build/bin/ray_batch_selftest.exe
+add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)
+target_include_directories(ray_batch_selftest PRIVATE src)
+target_compile_options(ray_batch_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ray_batch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)

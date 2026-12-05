@@ -10,6 +10,7 @@
 
 #include "game/BladeLayers.h"
 #include "game/NativeDrop.h"
+#include "game/RayBatch.h"
 
 namespace tsv::groundray {
 
@@ -50,6 +51,17 @@ bool CastBlade(const float from[3], const float to[3], uintptr_t ignore, BladeHi
 // The same, and also what others than Jin carry: shields, for example.
 bool CastCarried(const float from[3], const float to[3], uintptr_t ignore, uintptr_t jin,
                  BladeHit* out);
+
+// Rays for a thread that may not cast (RayBatch.h, bout 163): a hook at the start of the
+// game's ray function casts them on its own thread, when the game has cast there before, and
+// before its own ray uses the thread's memory. Each answer has CastBlade's and CastProp's.
+// Also the dropped items' questions above (AnswerAll), with the last `ignore` it was given.
+bool CanDefer();  // the hook is in
+void PostBlade(const raybatch::Ask& ask);
+bool TakeBlade(uint32_t id, raybatch::Answer<BladeHit>* out);
+// For the log: images cast by the hook, and questions dropped unanswered.
+unsigned DeferredCast();
+unsigned DeferredDropped();
 
 // What stops the drawn sword (BladeTouch.h): things with any of `mask`'s flags (the hands
 // use 0x2), but not people, horses or other animals (it cuts them, RealHit.cpp), not what
