@@ -6,6 +6,46 @@ has releases.
 
 ## [Unreleased]
 
+## [0.1.0-alpha] - not released yet (after PR #32)
+
+The Alpha. For players: [docs/RELEASE-NOTES-v0.1.0-alpha.md](docs/RELEASE-NOTES-v0.1.0-alpha.md).
+What the release still waits for: [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md) ("What
+blocks the release").
+
+### Since the last candidate (v0.1.0-alpha-rc.20261204.2152)
+
+None of these has been seen in the headset yet, unless it says so.
+
+- **Controls page and VR guide** (e998e61): every card has the recordings' controller
+  overlay, both hands, the used parts lit. New rows: Draw tanto, Skip cutscene.
+- **The scabbard and the tanto's sheath are solid** (9c9c47d): the katana stops at them and
+  at the other blade where it lies. The left grip takes the tanto's sheath. A held scabbard
+  blocks, and hits people for blunt damage (never a finisher).
+- **Cutscene skip** (f267b31): A always reaches the game, so a scene that waits for A goes
+  on. Holding A for 2 s still skips.
+- **Cutscenes in Jin's eyes keep near things** (6c5ffe2, 142c86f, 1141a17): the mod's views
+  have their own near plane, now 16.5 cm, and the shots' depth of field is off in his eyes.
+  `view_near.txt` and `cutscene_dof.txt` are development switches.
+- **Mushin is locked on a new game until the first standoff** (8460954). A loaded save has
+  it from the start.
+- **The first mission's flashback** (5be342c): the view is in young Jin's eyes; the game's
+  buttons play the sparring.
+- **A tutorial that stops time no longer hangs** (5be342c, 261ad3a): while the game's time
+  is stopped, X, Y, LB and LT reach the game as on a pad, a swing presses X, and each swing
+  with the stick let go aims the next eighth of the compass, so a few swings find a target
+  the game asks for.
+- **Prompts and markers in your eyes out of a fight** (5cdace4): quest markers and the
+  interact symbols show again; in a fight the view stays clean. `hud.txt` keys: `prompts`,
+  `fight_clean`, `fight_radius`, `prompts_ease`.
+- **Easier sneaking** (5cdace4): the mod's crouch line is fixed (82 cm), and your own
+  crouch crouches Jin with B. `sneak.txt` is a development switch.
+- **Tools** (7927a0a): `tools/record_game_audio.py` records the game's sound for clips.
+- **Release checks** (this release): `launcher_selftest` checks that the new development
+  switches never ship and that the frozen tutorial's buttons have no switch file. The
+  uninstaller removes the mod's preview image in `%TEMP%\tsushimavr` too.
+
+### In detail (newest first; the first entry is since the last candidate too)
+
 ### The first mission's flashback in young Jin's eyes, and no stuck tutorial (not tried in the headset yet)
 
 - **Young Jin** (the flashback's sparring with Lord Shimura, bout 174): his skeleton is not

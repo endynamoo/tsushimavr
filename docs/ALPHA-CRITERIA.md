@@ -4,7 +4,64 @@
 be advertised. These are its goals as of 2026-12-01, with the additions of 2026-12-02, updated after the combat update (PR #19). They replace the list of
 2026-11-21, which is in the history of this file.
 
-## In the alpha
+## Audit for the Alpha v0.1.0 (2026-12-05, `feat/alpha-next` at 159b5d2)
+
+Each goal below checked against the code and the docs at that commit. **Met** = built and
+seen working in the headset. **Partly** = built, but not all of it is seen in the headset,
+or a part is still to do. **Open** = not built.
+
+### What blocks the release
+
+1. **The README still says "not a player release yet"** ("Players: stand by just one more
+   day", "Development build ... pre-alpha source"), and links to docs/STATUS.md, which is
+   from 2026-12-01 ("Not ready for players", "VR menus do not work"). Both need the Alpha's
+   words before the tag. The player's page is docs/RELEASE-NOTES-v0.1.0-alpha.md.
+2. **One headset bout of the build since the last candidate.** These are on by default and
+   not seen in the headset: the frozen tutorial's buttons (261ad3a, 5be342c; without them the
+   intro mission's "Point L to target" prompt stops the game), young Jin's flashback view
+   (5be342c), prompts and markers in the eyes out of a fight and the crouch keeper (5cdace4),
+   the near plane at 16.5 cm (6c5ffe2, 1141a17), the scabbard's colliders (9c9c47d), and A in
+   a cutscene (f267b31). A crash or a stuck mission in any of them is a release blocker.
+3. **The clean-folder install of the release zip** (docs/RELEASE.md, `dev_release.ps1
+   -Install` and then `-RestoreDev`), started from the launcher. It was done for rc1, not yet
+   for this build. The owner runs it: it touches the game folder.
+
+The open goals below (surfaces, the head in the shadow, VR interactions, enemies who block
+real swings) are not done. Whether they hold the release is the owner's call: the README
+already says "defense in progress", and the release notes list them as known issues.
+
+### Goal by goal
+
+| Goal | At HEAD | Evidence |
+|---|---|---|
+| Hands do not go through things | Met | `hand_touch.txt`, `self_touch.txt` (HandTouch.h); headset 2026-12-02 |
+| Haptic feedback for touches | Met | 5a7d0bf (combat haptics, one policy) |
+| The fingers' bends | Met | `fingers.txt`, headset 2026-12-02 |
+| The three surface problems (rocks, ornaments, flat things) | **Open** | Plan only: docs/SURFACES-PLAN.md (68c6bff) |
+| Real hits | Met | `real_hits.txt`, `damage_by_hit.txt`; 540c3f5 (rays on the game's threads). Shields: real hits through guards in Mushin only (af46d6c) |
+| Physical blocks and parries | Met, without sound | `game_parry.txt` approved 2026-12-02; blocks have no sound of their own (ACCESSIBILITY-PLAN.md 4.10); arrows: `arrow_deflect.txt` |
+| Finishers and counters | Met | `finishers.txt`; misses hand back fast (16c3567). The dash strike: Mushin's (af46d6c), not in the headset |
+| Enemies who guard | **Partly** | `fake_guard.txt`, `fake_events.txt` on: some classes play the paired deflect, most do not (JANK-LIST.md 4); asked-for evades did not play in bouts 94 to 123 (JANK-LIST.md 5); X can go to another enemy (JANK-LIST.md 2) |
+| The bow with the hands | Partly | `vr_bow.txt`; seen in the headset (README clip `bow-assisted-shot.gif`, c15f150); the README calls it rough |
+| Gadgets (kunai, bombs, healing) | Met, rough | `torso_gadgets.txt`; gourd, kunai, sticky and smoke bombs in the headset (README clips, c15f150); shading needs work |
+| Animals can be attacked | Met | `animal_hits.txt`; blocking animals' attacks still to do |
+| Blocking arrows by swinging | Partly | `arrow_deflect.txt` built; not confirmed in the headset in the docs |
+| Standoffs | Partly | `standoffs.txt` (`any`): the start is verified (VERIFY-LIST.md 2), the kick and the draw-cut chain are reworked and not retested (VERIFY-LIST.md 3, STANDOFF-STATUS.md) |
+| Jin's head in his shadow | **Open** | Plan and a read-only draw trace only: HEAD-SHADOW-PLAN.md (f78e8e1, 6eb709c) |
+| Smoother riding | Met | Left stick steers (headset 2026-12-02). The reins that follow the hands are on and not in the headset (CHANGELOG) |
+| Sword physics | Met | `physical_sword.txt`, Jin's own body (SwordBody.h), the scabbard and sheath (9c9c47d, not in the headset) |
+| VR interactions | **Open** | Plan only: docs/VR-INTERACTIONS-PLAN.md (68c6bff). Prompts in the eyes out of a fight (5cdace4) help find them |
+| Cutscenes as Jin | Partly | CUTSCENE-POV.md: 69% of the intro's scenes in his eyes (bout 131); the game moves its actors per shot (CUTSCENE-FLICKER.md 4); hold-A skip built (CUTSCENE-SKIP.md), a true skip is research |
+| The intro mission and the open world | Partly | Bout 174 reached the night battle on the beach; the frozen tutorial fix (261ad3a) is not in the headset. `intro_horde.txt` not in the game yet (INTRO-HORDE.md) |
+
+| For the release | At HEAD | Evidence |
+|---|---|---|
+| A zip with the tested settings | Met | `dev_release.ps1` (no settings in the zip; the launcher writes the tested ones on a first start, `--write-tested-settings` is checked in the build); launcher_selftest `TestNoProbesShipped` |
+| Steps for players | Met in docs/INSTALL.md; the README needs its Alpha words (blocker 1) | docs/INSTALL.md, docs/RELEASE-NOTES-v0.1.0-alpha.md |
+| Off on unsupported versions | Partly | The mod and the launcher check `v1053.9.1110.1020` (core/ModSwitches.h); not tried on another version |
+| A test in a clean game folder | Partly | Done for rc1 (README); not for this build (blocker 3) |
+
+## In the alpha (the table of 2026-12-02)
 
 | Goal | Status on the night of 2026-12-02 |
 |---|---|
