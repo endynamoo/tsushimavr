@@ -68,6 +68,9 @@ the copy; `rdi` is the owner). Each blend:
   `TERRAIN_CLOSEUP_MODE` off, `FUR_SHELL_COUNT_MAX` at most 16, `LOD_ADJUST_ACTORS` 1,
   `LOD_ADJUST_LIGHTS` 1 (the exe's defaults).
 - In a cutscene on the screen: nothing; the game's boost.
+- Separately, and whether or not steady render is on: in Jin's eyes `DOF_RADIUS` is held at 0
+  (`kEyePins`; `cutscene_dof.txt` keeps the game's), and the eye view's near plane is the
+  mod's (`ViewNear.h`). See [CUTSCENE-FLICKER.md](CUTSCENE-FLICKER.md).
 - Left alone on purpose: `LOD_ADJUST` (world volumes use it in play), `LOD_IGNORE_PC`
   ("to ensure that all expected assets are on screen in missions").
 

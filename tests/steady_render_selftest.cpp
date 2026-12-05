@@ -74,6 +74,24 @@ int main() {
         const Applied b = Apply(set.data());
         Check("a second pass writes nothing", b.changed == 0);
     }
+    // The eye pins: the cutscene's depth of field off in Jin's eyes (CUTSCENE-FLICKER.md).
+    Check("eye pins: in Jin's eyes", ForceEye(false, true, true));
+    Check("eye pins: not on the screen", !ForceEye(false, true, false));
+    Check("eye pins: not in play", !ForceEye(false, false, false));
+    Check("eye pins: cutscene_dof.txt keeps the game's", !ForceEye(true, true, true));
+    {
+        auto set = MakeSet();
+        SetF(set, kDofRadius, 2.5f);
+        SetF(set, kDofFocusDepth, 1100.0f);
+        SetF(set, kNearClip, 50.0f);
+        const Applied a = ApplyPins(set.data(), kEyePins, kEyePinCount);
+        Check("eye pins: DOF radius 0", GetF(set, kDofRadius) == 0.0f);
+        Check("eye pins: one written", a.changed == 1 && a.skipped == 0);
+        Check("eye pins: the focus left alone", GetF(set, kDofFocusDepth) == 1100.0f);
+        Check("eye pins: near clip left to ViewNear.h", GetF(set, kNearClip) == 50.0f);
+        Check("eye pins: the steady pins untouched by them", ApplyPins(set.data(), kEyePins,
+                                                                       kEyePinCount).changed == 0);
+    }
     {
         auto set = MakeSet();
         SetF(set, kFurShellCountMax, 8.0f);  // fewer is cheaper: kept

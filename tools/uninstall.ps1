@@ -119,7 +119,7 @@ $names = @(
     'no_square.txt', 'no_thatch_hide.txt', 'pose_latency.txt', 'pose_test.txt',
     'pose_trace.txt', 'proj_slice1.txt', 'proj_test.txt', 'proxy_arms_rest.txt',
     'proxy_body.txt', 'proxy_render.txt', 'recenter.txt', 'riding_hide.txt', 'rig_scan.txt',
-    'stereo_ipd.txt', 'stereo_toe.txt', 'training_mode.txt', 'view_patch.txt',
+    'stereo_ipd.txt', 'stereo_toe.txt', 'training_mode.txt', 'view_patch.txt', 'view_near.txt', 'cutscene_dof.txt',
     'block_records.txt', 'combat_records.txt', 'pad_cmd.txt', 'unsupported_build.txt',
     'no_move_view.txt', 'aim_target.txt', 'auto_center.txt', 'fake_attack.txt',
     'first_person_cameras.txt', 'guard_break.txt', 'guard_react.txt', 'hit_kind.txt',
