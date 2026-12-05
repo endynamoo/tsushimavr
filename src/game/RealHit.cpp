@@ -33,6 +33,7 @@
 #include "game/SecondTarget.h"
 #include "game/Standoff.h"
 #include "game/StandoffDash.h"
+#include "game/SwingGate.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
 
@@ -3530,7 +3531,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     bool known = false;
     {
         std::lock_guard guard(g_lock);
-        known = g_tick != 0 && now - g_tick <= 100;
+        known = swinggate::Fresh(g_tick, now, 100);  // ShowBlade's thread may be ahead
         std::memcpy(model, g_model, sizeof(model));
         std::memcpy(world, g_world, sizeof(world));
     }
@@ -3547,8 +3548,35 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
         TantoLook(jin, ignore, now);
     }
-    if (dead || !g_on.load(std::memory_order_relaxed) || !g_ready.load(std::memory_order_relaxed) ||
-        g_failed.load() || !jin || !ignore || !known || !groundray::CanCast()) {
+    const swinggate::Shut shut = swinggate::WhyShut(
+        dead, g_on.load(std::memory_order_relaxed), g_ready.load(std::memory_order_relaxed),
+        g_failed.load(), jin && ignore, known, groundray::CanCast());
+    {
+        // With the blade in his hand but the path shut, once a second, and once as it opens
+        // (bout 163: no swing was seen for a minute, and the log never said why).
+        static ULONGLONG shutLogged = 0, shutSince = 0;
+        static unsigned shutImages = 0;
+        static swinggate::Shut shutWas = swinggate::Shut::Open;
+        const bool told = known && shut != swinggate::Shut::Open &&
+                          shut != swinggate::Shut::Off && shut != swinggate::Shut::Dead;
+        if (told) {
+            shutSince = shutImages == 0 ? now : shutSince;
+            ++shutImages;
+            if (now - shutLogged >= 1000) {
+                Log("real hit: no swings: %s (thread %lu, %u image(s) with the blade, %.1f s)",
+                    swinggate::Name(shut), GetCurrentThreadId(), shutImages,
+                    static_cast<double>(now - shutSince) / 1000.0);
+                shutLogged = now;
+            }
+            shutWas = shut;
+        } else if (shut == swinggate::Shut::Open && shutImages != 0) {
+            Log("real hit: swings open again on thread %lu (shut %.1f s: %s)",
+                GetCurrentThreadId(), static_cast<double>(now - shutSince) / 1000.0,
+                swinggate::Name(shutWas));
+            shutImages = 0;
+        }
+    }
+    if (shut != swinggate::Shut::Open) {
         Stop();
         // The swing is over with the blade out of the hand (put away, dropped, the bow out),
         // and so is a fake attack of it: no blade, no swing (the combat arbiter).
