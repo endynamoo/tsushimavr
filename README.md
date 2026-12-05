@@ -28,67 +28,208 @@ with your hands.
 **I'll be back Monday** to patch the intro mission and the issues you report. Thank you for
 testing.
 
-## Alpha v0.1 release candidate (2026-12-03)
+## Features
 
-**Download:** [TsushimaVR-alpha-v0.1.0-rc1.zip](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.0-alpha-rc1)
-(the release page has the install steps). Tested as a new player would install it, started
-from the launcher. Tick **Auto update (recommended)** on the launcher's home screen to join the
-rolling alpha: the newest bug fixes and features install themselves as they ship (see
-[docs/INSTALL.md](docs/INSTALL.md#updates)).
+Everything added since the first frame in the headset (2026-11-21). **✅** has been seen
+working in the headset. **🟡** is built and on, but not verified in the headset yet. Report
+anything that does not work for you.
 
-**If you can see Jin's head or helmet in the headset, something is wrong:** please
-[open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the launcher's report
-(**Help and logs**) and `tsushimavr.log` from the game folder.
+### VR and the view
 
-- **Enemies that work together** and are trying to murder you as quickly as possible:
-  several attack at once, archers shoot in turns, and they evade and guard with their own
-  moves.
-- **Invasions mean overrun:** more enemies spawn, and closer together, not scattered.
-  *But wait: does that feel like an invasion to you?* Tell me.
-- **Enemies react to your physical sword.** Their guard is not all the way wired yet, so you
-  will run into animation locks, and crashes on animations I haven't found yet. Those need
-  correcting, and your reports help.
-- **Gadgets by hand:** the kunai on your left forearm, the gourd on your right hip (drink to
-  heal), a sticky bomb on your chest and a smoke bomb over your shoulder. Grab them and throw
-  them for real. Their shading still needs work, and there is jank.
-- **The VR bow:** take an arrow from the quiver at your hip, lock it in, draw and loose, with
-  a little help onto the enemy you aimed at.
-- **Heavy attacks and thrusts** from big swings and stabs.
+- ✅ The game in an OpenXR headset, in stereo 3D, with matched left and right images
+- ✅ First person from your head with 6DoF, and recentering (hold the right stick click)
+- ✅ Room scale: walk in your room, with Jin stepping his feet to follow
+- ✅ A sphere around your eyes (16.5 cm) that hides the inside of meshes you walk into
+- ✅ Jin's head and helmet hidden from your own view, and armour near the eye in the saddle
+- ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
+- 🟡 The game's prompts and markers (interacts, the objective) in your eyes outside a
+  fight, and a clean view in a fight (no glints or telegraphs)
+- ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, detailed grass further
+  away, and nothing temporal
+- ✅ Hop off low thatched roofs
 
-Let's work together to make the game even more legendary!
+### Jin's body
 
-## The combat update (2026-12-02)
+- ✅ Jin's own arms and body follow yours, with a spine that leans and a body that turns
+  to your view
+- ✅ Fingers that bend round what you hold
+- ✅ Hands that stop at solid things, and buzz when they touch
+- ✅ Combat haptics: feel, not warnings
+- 🟡 Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half
+  speed
 
-Fights are now played with the real katana, through the game's own moves:
+### The katana
 
-- **The game's own blocks and parries** from the real blade: a blade put across an attack
-  blocks, and a fast swing against it (with both hands) is a soft or perfect parry, with
-  the game's slow motion and counters. Spears are met by their point.
-- **Damage by how hard and where a swing hits**, with stabs.
-- **Finishers and executions:** a killing swing becomes the game's finisher, a stab into a
-  broken guard its execution, and a swing with X held ends a downed enemy's suffering. The
-  view stays on Jin's head through them.
-- **Recoil** of the blade and hand by the enemy's weapon, and **sparks** where the blade
-  meets trees, walls and rock. The drawn katana stops at solid things.
-- **Bigger fights:** many more swordsmen and up to 6 archers attack at once, and more groups spawn
-  in the open world. Jin keeps his own pace in a fight.
-- **Animals** can be fought with real cuts and stabs. Fighting other people (NPCs) is
-  planned.
-- **Arrows** can be swatted away with the blade.
-- **Riding:** the left stick alone steers, the view turns with your head, and the horse is
-  called with D-pad left or a thumb at the mouth.
+- ✅ Draw it from the scabbard by hand, with one hand or two, and sheathe it back
+- ✅ Drop it, throw it, pull it back to your hand, and stick it in the ground, with weight
+- ✅ The drawn blade stops at walls, rocks, trees and Jin's own body
+- 🟡 Wipe the blood off with a pinch of the left trigger
+- 🟡 The scabbard and the tanto's sheath are solid: they block, and hit as blunt weapons
 
-Still outstanding for the alpha: **enemies that block your swings** (they guard and
-parry the game's own attacks, but not real swings yet), **the VR bow** and **the gadgets**
-(the healing gourd and kunai from Jin's body). Both are in the build, unfinished. The
-launcher's tested settings now turn all of this on. More in the
-[current status](docs/STATUS.md).
+### Combat
+
+- ✅ Real hits: damage by how hard and where you swing, with stabs, heavy swings and thrusts
+- ✅ The game's own blocks, soft and perfect parries, slow motion and counters, from the
+  real blade
+- ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the
+  controllers
+- ✅ Finishers and executions, and ending a downed enemy's suffering
+- ✅ The view stays on Jin's head through the game's own moves
+- ✅ Mushin, the focus: the scabbard held and the left stick clicked slows the world to a
+  tenth for 15 s while Jin keeps his speed, and a hard swing dashes him into the nearest
+  enemy (on a new game, after the first standoff)
+- ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
+  standoff, or the mod's own where the game would refuse one
+- 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
+- 🟡 Swatting arrows away with the blade
+- 🟡 Enemies who guard against real swings (some classes deflect, most don't yet)
+
+### Enemies
+
+- ✅ Several melee enemies attack at once, and archers shoot in turns
+- ✅ Bigger fights and more groups in the open world; invasions overrun
+- 🟡 Enemies that evade and guard with their own moves
+- ✅ Animals can be fought with real cuts and stabs (never your own horse)
+
+### Weapons and gadgets
+
+- ✅ The tanto: reverse grip, sneak stabs and assassinations, dropped like the katana
+- ✅ The VR bow: an arrow from the quiver, nocked, drawn and loosed, with a little aim help
+  (rough)
+- ✅ Gadgets on Jin's body, the game's own models: a kunai on the left forearm, the healing
+  gourd on the right hip, a sticky bomb on the chest and a smoke bomb over the shoulder
+  (rough shading)
+
+### Riding
+
+- ✅ The left stick alone steers, and the view turns with your head
+- ✅ RT mounts, and the horse comes to a thumb at your mouth or D-pad left
+- ✅ The sword drawn from the saddle, and leaping from it onto an enemy
+- 🟡 Reins that follow your hands
+
+### Cutscenes and the story
+
+- ✅ Cutscenes through Jin's eyes where the shot allows, otherwise on a floating screen
+- ✅ Hold A for 2 s to fast-forward a cutscene (B stops it); a quick A still reaches the game
+- ✅ Young Jin's flashback in his eyes
+- 🟡 Tutorials that stop time pass on their own
+
+### Menus, the launcher and safety
+
+- ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
+- ✅ The launcher: tested presets, a Flat preset (the mod off), the settings, auto-updates,
+  a controls page with clips, the reports for bug reports, and an uninstaller
+- ✅ Checks before Play: the game's version, the gamepad driver (ViGEmBus) and the OpenXR
+  runtime; no Visual C++ runtime needed
+- ✅ A crash handler, launch progress and safe mode, so a bad start is never stuck
+- ✅ The NVIDIA driver fix (thanks to phoennx)
+- ✅ Signatures for 82 of the game's 85 offsets, so a game update can be followed, and 95
+  self-tests in every build
+
+### Not in the alpha
+
+- The intro mission in VR (play it flat, above)
+- Hands stopping at rocks, ornaments and flat surfaces; Jin's head in his shadow; VR
+  interactions with doors and objects; the blocks' own sounds
+
+## Known jank
+
+What we know is rough in the alpha. If you hit something not on this list, please
+[open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
+
+- **The intro mission** gets stuck in VR (its tutorials and its first standoff): play it flat.
+- **Enemies don't block real swings well yet.** Some play their guard, most just take the
+  hit, their dodges often don't play, and a finisher can go to a different enemy than the
+  one you hit.
+- **Animation locks and crashes in combat** can still happen on enemy moves we haven't
+  found yet.
+- **Cutscenes:** the game moves its actors for each shot, so Jin and the scene can jump
+  between cuts in his eyes. Some scenes stay on the floating screen. The skip
+  fast-forwards; it is not the game's own skip.
+- **The HUD can glitch when Jin is hit**, and the game's prompts, door interacts and the
+  objective marker are not always shown in your eyes.
+- **The view can shake** in some places.
+- **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a
+  standoff can be lost without a clear cue.
+- **Young Jin in the flashback has no body:** you see through his eyes, and the game's
+  buttons play the sparring.
+- **Sneaking:** enemies may still spot you sooner than you expect.
+- **Hands and surfaces:** big rocks and carriages stop your hands in empty air, metal
+  ornaments don't stop them, and hands sink a little into flat things.
+- **Jin's head is missing from his shadow**, because it is hidden from your view.
+- **No hand interactions yet:** doors, loot and prayers still use the game's buttons.
+- **Blocks have no sound of their own.**
+- **The bow and the gadgets are rough**, and their shading needs work.
+- **The two eyes are one game frame apart**, so fast things can look slightly different in
+  each eye. A smooth 72 pairs a second needs about 144 fps.
+
+If you can see Jin's head or helmet in the headset, something is wrong: please report it.
+
+## The launcher
+
+Install, update, settings and the controls guide, before the game starts.
+
+| | |
+|---|---|
+| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: the tested presets, and the VR or flat settings](assets/launcher-graphics.png) |
+| *Home: Play, with the headset and auto update* | *Graphics: tested presets, a Flat preset, and the settings* |
+| ![Mod settings: the sword, the tanto, combat and more, each with its own box](assets/launcher-mod-settings.png) | ![Comfort: snap or smooth turning, snap fade and a vignette](assets/launcher-comfort.png) |
+| *Mod settings: every feature on its own box* | *Comfort: turning, snap fade and a vignette* |
+
+### The controls guide
+
+Every control on a card with the controller's buttons lit, on foot, with the sword, riding,
+with the bow and gadgets, and in menus. In the game, a prayer clap at your chest (both grips
+and triggers, hands together) opens it in VR.
+
+| | |
+|---|---|
+| ![The controls guide, on foot: move, walk in your room, turn](assets/launcher-controls-on-foot.png) | ![The controls guide, the sword: draw it, hold the scabbard, the thumb push](assets/launcher-controls-sword.png) |
+| *On foot* | *The sword* |
+| ![The controls guide, menus: the motion guide by prayer clap, the cutscene skip, pause and map](assets/launcher-controls-menus.png) | |
+| *Menus* | |
 
 ## Clips
 
-Newest first, all recorded from the game window. The clips of 2026-12-03 show the whole
-window, brightened; the older ones show one eye's view, slightly brightened and corrected
-to the headset's shape.
+Newest first, all recorded from the game window. From 2026-12-03 on they show the right
+eye only (the mod tags each image with its eye, so the eyes never mix); the older ones show
+one eye's view, slightly brightened and corrected to the headset's shape.
+
+### Standoffs and Mushin (2026-12-04)
+
+![In a standoff at sunset, the enemy charges, time slows after the kick, and Jin's draw-cut from the scabbard cuts him down](assets/standoff-draw-cut.gif)
+
+*A standoff: the kick on the enemy's charge slows time, and the draw-cut from the scabbard
+ends it.*
+
+![In Mushin's slowed time, Jin draws the katana and the strike dashes him across the forest path into the enemy, who falls bleeding](assets/mushin-dash.gif)
+
+*Mushin: the world slowed to a tenth, and a hard swing dashes Jin into the enemy.*
+
+![Jin draws in Mushin's slowed time and dashes through the tall grass to cut down a swordsman](assets/mushin-dash-2.gif)
+
+*Mushin again, through the tall grass.*
+
+### The tanto (2026-12-04)
+
+![In a field of purple flowers, Jin's right hand reaches past the katana's hilt, closes on the tanto at his waist and draws it out of its sheath](assets/tanto-draw.gif)
+
+*Draw the tanto by hand: reach for it at your hip, grip and pull. The fingers close round
+its handle.*
+
+![Outside a farmhouse, a man runs at Jin, who thrusts the tanto into him; the man staggers back, comes again and is stabbed a second time](assets/tanto-stab.gif)
+
+*A real thrust with the tanto lands where the blade meets the body.*
+
+### The beach battle (2026-12-04)
+
+![On the beach at night, by a burning fire, Jin cuts through the Mongols one after another and sends one flying](assets/beach-finisher.gif)
+
+*The night battle on Komoda beach, cutting through the Mongols.*
+
+![On the burning beach, Jin blocks a samurai's swings with his katana, and sparks burst where the blades meet](assets/sparks.gif)
+
+*Blocks with the real blade on the burning beach, with sparks where the blades meet.*
 
 ### Gadgets by hand (2026-12-03)
 
@@ -155,12 +296,6 @@ clash, with sparks.*
 
 *Taking a hit, then blocking the next swing with the real blade (2026-12-02).*
 
-![Blocks, soft parries and perfect parries with a katana, with a flash and sparks where the blades meet](assets/sparks.gif)
-
-*Blocks, soft parries and perfect parries (2026-12-01). Better blocks make bigger sparks,
-and the blade is pushed back. In this fight, 37 attacks were met and none cost any
-health. The sparks are normally drawn only in the headset.*
-
 ![Jin is hit and dies. The katana falls from his hand and lies in yellow leaves as the enemy walks up](assets/death.gif)
 
 *When Jin dies, his hand lets go of the katana (2026-12-01). It comes back after the
@@ -178,23 +313,6 @@ katana and scabbard, and sliding the blade back in (2026-11-30).*
 
 Physical combat is unfinished: see the [current status](docs/STATUS.md).
 
-## Timeline to the open alpha
-
-| When | What |
-|---|---|
-| **2026-11-21** | The start: the game's camera found and controlled, an OpenXR session, the game in the headset, and the controllers as a game pad |
-| **2026-11-22 to 27** | A proxy body and IK experiments, and a check that the mod only touches the one game build it knows |
-| **2026-11-29** | First person from the headset with 6DoF, stereo 3D, Jin's own arms and body following yours, riding, thatched roofs, and longer shadows and grass |
-| **2026-11-30** | The katana by hand: draw, put away, drop, throw, pull back and stick in the ground, with weight. Room scale with stepping feet, hands that stop at solid things, and first fingers |
-| **2026-12-01** | Grips on the hilt and scabbard. Real hits, and blocks and parries with the real blade, with sparks and a clash in the controllers. A launcher, an uninstaller and a dev release pipeline. Signatures for 82 game offsets, so a game update can be followed. 29 self-tests |
-| **2026-12-02** | **The combat update:** the game's own blocks, parries and counters from the real blade, damage by how hard and where a swing hits, finishers and executions, recoil, sparks on the world, a katana that stops at solid things, bigger fights, animals, swatting arrows, smoother riding and a horse call. A first VR bow and gadgets on Jin's body. A crash after finishers fixed, and every log line checked. The launcher's tested settings are the fight setup. 43 self-tests |
-| **2026-12-03** | **The Alpha v0.1 release candidate:** enemies that work together, evade and guard against the real sword (not all wired yet), overrun invasions, heavy attacks and thrusts, the VR bow with a quiver and a little aim help, and gadgets by hand (kunai, gourd, sticky and smoke bombs) on the game's own models, hidden behind Jin's arms and lit by the scene. An NVIDIA fix. 56 self-tests |
-| **Next** | Finishing the jank, standoffs, the enemies' guard all the way wired, Jin's head in his shadow, three hand problems with surfaces, VR interactions, cutscenes, the intro mission and the open world, and a new player's install of the zip |
-| **2026-12-04** | **Open alpha:** a zip with the tested settings on. Whether there is also an installer is decided on the day |
-| **About a week later (2026-12-11)** | **The beta:** no jank. Parity with Cyberpunk 2077's PCVR mod: its rendering and VR menus. Physical horse reins, a dismemberment framework, and something about an invasion... |
-
-The gates for the alpha are in [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md).
-
 ## Controls
 
 | Controller | Action |
@@ -203,13 +321,15 @@ The gates for the alpha are in [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md).
 | Right stick | Turn |
 | Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
-| Left stick click | L3 (run, gallop) |
+| Left stick click | L3 (run, gallop). With the scabbard held: Mushin, the focus |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |
 | Right grip | Hold it to draw and keep hold of the katana. Let go to drop, throw or put it away. Near a dropped katana, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
-| Left stick click, with the scabbard held | Push the hilt up with your thumb |
+| A thumb on the thumb rest, the hilt held | Start a standoff |
+| Hold A for 2 s in a cutscene | Fast-forward it (B stops) |
+| RT near your horse | Mount |
 | D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
 | Left grip behind the left shoulder, right grip behind the right hip | Take the bow, and an arrow from the quiver; pull it back past the bow and let go to shoot |
 | Right grip at the left forearm / right hip / right chest / over the right shoulder | Take a kunai / the healing gourd / a sticky bomb / a smoke bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
