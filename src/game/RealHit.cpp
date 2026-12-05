@@ -964,6 +964,42 @@ void TrackTip(const float tip[3]) {
     g_tip.time = time;
 }
 
+// The swing's target sources (g_foes) also take the world's list (debugtools::AllFoesNear,
+// AllFoes.h): every living hostile person near Jin, aware of him or not. Before, they came
+// only from the damage function and the attack windows, and in the intro's beach fight
+// (bout 160) the scripted Mongols that had not hit Jin or been hit were in none of them: the
+// aim and the fake attack's tell did not know them. Every kFeedMs, the nearest kFeedMost
+// within kFeedReach, the nearest noted last so it stays longest in the ring.
+constexpr uint64_t kFeedMs = 300;
+constexpr int kFeedMost = 8;
+constexpr float kFeedReach = 900.0f;  // cm: twice the aim's reach
+void FeedFoes(uint64_t now) {
+    static uint64_t last = 0;
+    if (now - last < kFeedMs) {
+        return;
+    }
+    last = now;
+    static debugtools::NearFoe listed[32];
+    const int n = debugtools::AllFoesNear(listed, 32, kFeedReach, nullptr);
+    int order[32];
+    float cm[32];
+    for (int i = 0; i < n; ++i) {
+        order[i] = i;
+        cm[i] = std::hypot(listed[i].dx, listed[i].dy);
+    }
+    // The farthest first, so the nearest are noted last.
+    for (int i = 1; i < n; ++i) {
+        for (int k = i; k > 0 && cm[order[k - 1]] < cm[order[k]]; --k) {
+            const int t = order[k];
+            order[k] = order[k - 1];
+            order[k - 1] = t;
+        }
+    }
+    for (int i = n > kFeedMost ? n - kFeedMost : 0; i < n; ++i) {
+        NoteFoe(listed[order[i]].who);
+    }
+}
+
 // Telling enemies of a VR swing (the combat arbiter, CombatArbiter.h, bout 93): once in each
 // swing, at the first moment its tip comes toward a living foe in reach and in the cone where
 // the player looks (arbiter::kApproachSpeed toward his chest), and not within
@@ -1608,6 +1644,11 @@ AfterGuard SinceGuard(uintptr_t target) {
     if (!pressed) {
         return after;
     }
+    // The mod's own LB for a plain block is no guard of the player's (Swing.h OnlyBlocks): the
+    // player who guards with the blade pressed nothing.
+    if (!input::LastGuardWasDodge() && blockhit::PressWasOnlyBlocks(pressed)) {
+        return after;
+    }
     after.since = GetTickCount64() - pressed;
     // B is the player's own dodge, whoever it was from.
     if (!input::LastGuardWasDodge()) {
@@ -1919,9 +1960,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return false;
     }
     // Not the one Jin guarded against just now, or anyone if that is not known; another
-    // enemy only by a clearly meant cut (MeantAfter, below).
+    // enemy only by a clearly meant cut (MeantAfter, below). After a guard with the blade
+    // (not a parry), a clearly meant counter-cut lands past swing::kPhysicalNoHitMs (bout 160).
     if (const swing::Guarding guarding = blockhit::GuardingFor(target);
-        guarding.on() && guarding.guardFor != swing::GuardFor::Another) {
+        swing::GuardKeepsOff(guarding, Meets(point))) {
         Why(guarding.guardFor == swing::GuardFor::This ? "Jin guarded just now, against him"
                                                        : "Jin guarded just now",
             target, vtable);
@@ -3523,6 +3565,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     g_tipSpeed.store(g_swing.speed(swing::kPoints - 1), std::memory_order_relaxed);
     g_tipTick.store(now, std::memory_order_relaxed);
     SayRefused();
+    FeedFoes(now);
     Aim(jin, now, twoHands, world[swing::kPoints - 1]);
     {
         bool jump = false;

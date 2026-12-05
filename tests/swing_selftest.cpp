@@ -1142,6 +1142,20 @@ void TestGuardFor() {
     }
     Check("guard foes: the oldest go", foes.For(a, 79821) == GuardFor::Unknown &&
                                            foes.For(c, 90000) == GuardFor::This);
+
+    // The mod's own LB for a plain block is no guard of the player's (bout 160, 19:55:02.216).
+    GuardFoes blocks;
+    blocks.Note(a, 1000, true);
+    Check("only blocks: the mod's block press", blocks.OnlyBlocks(1005));
+    Check("only blocks: not a press it did not put down", !blocks.OnlyBlocks(1200) &&
+                                                             !blocks.OnlyBlocks(990) &&
+                                                             !blocks.OnlyBlocks(0));
+    blocks.Note(b, 1002, false);  // a parry pressed with it
+    Check("only blocks: a parry with it is a guard", !blocks.OnlyBlocks(1005));
+    GuardFoes parries;
+    parries.Note(a, 2000);
+    Check("only blocks: a parry press is a guard", !parries.OnlyBlocks(2005));
+    Check("only blocks: the player's own LB is a guard", !GuardFoes().OnlyBlocks(3000));
 }
 
 // Jin's own guard keeps the blade off the one it was against for 600 ms (BlockHit.cpp), and
@@ -1174,10 +1188,23 @@ void TestGuarding() {
                   !MayHitWhileGuarding(600.0f, true, other) &&
                   !MayHitWhileGuarding(kNan, false, other));
         const Guarding same = foes.For(a, t + 141);
-        Check((std::string(name) + " the same enemy, no hit").c_str(),
+        Check((std::string(name) + " the same enemy, no hit at first").c_str(),
               same.on() && same.guardFor == GuardFor::This &&
                   !MayHitWhileGuarding(4430.0f, false, same) &&
-                  !MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)));
+                  !MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 149)));
+        // A parry keeps him off all through; a guard with the blade only kPhysicalNoHitMs,
+        // then a clearly meant counter-cut lands (bout 160, 19:55:02).
+        const bool parry = why == GuardingWhy::Parry;
+        const Guarding later = foes.For(a, t + 200);
+        Check((std::string(name) + " the same enemy later: a parry keeps him off, the blade's "
+                                   "guard lets a clear cut through").c_str(),
+              MayHitWhileGuarding(1029.0f, false, later) == !parry &&
+                  MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)) == !parry &&
+                  tsv::swing::GuardKeepsOff(later, 1029.0f) == parry);
+        Check((std::string(name) + " the same enemy later: never a slow one").c_str(),
+              !MayHitWhileGuarding(999.0f, false, later) &&
+                  tsv::swing::GuardKeepsOff(later, 999.0f) &&
+                  tsv::swing::GuardKeepsOff(later, kNan));
         GuardingFoes nobody;
         nobody.Start(why, 0, t);
         const Guarding unknown = nobody.For(b, t + 141);

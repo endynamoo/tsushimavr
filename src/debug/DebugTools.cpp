@@ -303,6 +303,21 @@ void KeepPlaces(const Roster& r) {
         std::memcpy(p.at[p.count], r.at[i], sizeof(p.at[0]));
         ++p.count;
     }
+    // And the world's list (AllFoesNear): the enemies the census does not have, such as the
+    // intro beach's scripted Mongols fighting the samurai (bout 160: "no enemy was known near
+    // Jin" at 19:55:20 and 19:55:22).
+    if (!r.jinKnown) return;
+    static NearFoe world[kMostPeople];
+    const int n = AllFoesNear(world, kMostPeople, allfoes::kDefaultRadius, nullptr);
+    for (int i = 0; i < n && p.count < kMostPeople; ++i) {
+        if (world[i].aware) continue;  // the census's, above
+        p.who[p.count] = world[i].who;
+        p.names[p.count] = animal::Name(world[i].archetype);
+        p.at[p.count][0] = r.jinAt[0] + world[i].dx;
+        p.at[p.count][1] = r.jinAt[1] + world[i].dy;
+        p.at[p.count][2] = r.jinAt[2] + world[i].dz;
+        ++p.count;
+    }
 }
 
 const Places* PlacesAt(uint64_t ms) {
@@ -780,6 +795,56 @@ int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count) {
         }
     }
     k.listed = n;
+    return n;
+}
+
+int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count) {
+    static Roster roster;  // large: not on the stack (for Jin's place)
+    static uintptr_t world[allfoes::Registry::kSize];
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    FoeCount local;
+    FoeCount& k = count ? *count : local;
+    k = FoeCount{};
+    k.hooked = g_worldHooked.load(std::memory_order_relaxed);
+    Build(&roster);
+    k.roster = roster.count;
+    if (!roster.jinKnown || !out || most <= 0 || !k.hooked) {
+        return 0;
+    }
+    const int learned = realhit::HostileSide();
+    const int seen = g_world.Snapshot(world, allfoes::Registry::kSize);
+    k.world = seen;
+    int n = 0;
+    for (int i = 0; i < seen && n < most; ++i) {
+        const uintptr_t who = world[i];
+        if (!who || who == roster.jin || !IsPerson(who)) continue;
+        float at[3] = {};
+        if (!Read(who + kPlace, at, sizeof(at)) || !std::isfinite(at[0] + at[1] + at[2])) continue;
+        allfoes::Candidate c;
+        c.person = true;
+        c.dx = at[0] - roster.jinAt[0];
+        c.dy = at[1] - roster.jinAt[1];
+        c.dz = at[2] - roster.jinAt[2];
+        if (!(allfoes::Flat(c.dx, c.dy) <= radius)) continue;
+        c.archetype = Get<int32_t>(who + animal::kArchetype, -1);
+        c.archetypeFlags = animal::Flags(c.archetype);
+        c.health = Get<float>(who + kHealth, -1.0f);
+        c.life = Get<int32_t>(who + gamemove::kLifeState, -9);
+        c.side = realhit::SideOfPerson(who);
+        c.hostileSide = learned;
+        if (allfoes::JudgeAlly(c, radius) != allfoes::Verdict::Foe) continue;
+        NearFoe& f = out[n++];
+        f = NearFoe{};
+        f.who = who;
+        f.dx = c.dx;
+        f.dy = c.dy;
+        f.dz = c.dz;
+        f.aware = false;
+        f.archetype = c.archetype;
+    }
+    k.listed = n;
+    k.unaware = n;
     return n;
 }
 

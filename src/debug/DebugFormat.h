@@ -164,7 +164,7 @@ inline std::string Verdict(const MissSummary& m, uint64_t pressMs) {
         return "a swing started but cast no rays (it was spent, or the blade jumped)";
     }
     if (m.nearestCm < 0.0f) {
-        return "rays were cast, but no enemy was known near Jin (none in the census's sources)";
+        return "rays were cast, but no enemy was known near Jin (none in the census or the world's list)";
     }
     if (m.nearestCm > kNearCm) {
         std::snprintf(text, sizeof(text),

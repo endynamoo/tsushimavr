@@ -79,6 +79,12 @@ struct FoeCount {
 };
 int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count);
 
+// The same world list, the other side: Jin's living allies within `radius` cm on the flat
+// (AllFoes.h JudgeAlly: of side 1 or 2 and not the hostile one). For the horde's count of the
+// beach (IntroHorde.h), whose samurai are in none of its tracked rosters. Empty without the
+// world's hooks. Any thread.
+int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count);
+
 // Whether `who` is in a fight with Jin as the same roster finds it: a wave director's member,
 // in Jin's ring of incoming attacks, his attack target or his pair partner. For the tanto's
 // assassination (Tanto.h), which is never on an enemy aware of Jin. Any thread.

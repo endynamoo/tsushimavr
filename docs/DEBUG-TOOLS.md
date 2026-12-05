@@ -169,12 +169,31 @@ the tip to his feet. The verdicts:
 | a hit was REFUSED: *why* | the blade met him, and the rule named refused it (only a flick, Jin guarded just now, no health, an ally (his side is Jin's), ...) |
 | no swing started | the tip never reached 300 cm/s |
 | cast no rays | the swing was spent, or the blade jumped |
-| no enemy was known near | none in the census's sources (no wave yet) |
+| no enemy was known near | none in the census or the world's list (AllFoesNear, since bout 160): nobody living within 20 m |
 | never came near an enemy | the tip was more than 1.5 m (flat) from every enemy |
 | the tip was at most N cm/s | near enough, too slow for a cut (550 cm/s where it meets) |
 | its rays met nothing | near and fast: a ray or body-part miss, the one to look at in the video |
 
 `bout_report.py` lists each mark with the refusals and guard lines of its 1.5 s.
+
+Since bout 160 (fix/beach) the nearest enemy also comes from the world's list
+(`AllFoesNear`, every living hostile person the game put in the world within 20 m, aware of
+Jin or not), so a scripted Mongol fighting the samurai counts. The same list feeds RealHit's
+target ring (`g_foes`: the swing's aim and the fake attack's tell, the nearest 8 within 9 m
+every 300 ms), and `AlliesNear` (the same list, Jin's side) feeds the horde's count
+(INTRO-HORDE.md).
+
+Reading the bout-160 refusals:
+
+- **no health**: the blade met a Mongol already at 0 health, still standing in his death move
+  (19:54:46: CB5000 went to 0.00 at 19:54:44.385, cut again at 45.06 to 45.15; the nearest
+  living enemy was 4.6 to 4.9 m away). The refusal is right; no hit was lost to it.
+- **Jin guarded just now, against him**: a block by the blade alone (`block: no LB in time,
+  so the mod meets it` at 19:55:02.089), then the counter-cut 200 to 350 ms later (1,029 and
+  1,066 cm/s) was refused for the whole 600 ms. Now a guard with the blade (Met, Landed) keeps
+  him off only `swing::kPhysicalNoHitMs` (150 ms), then a clearly meant cut (1,000 cm/s)
+  lands; a parry keeps the whole 600 ms. And the mod's own LB for a plain block (often 600 ms
+  before the attack lands) is no guard of the player's for `Meant` (`GuardFoes::OnlyBlocks`).
 
 #### The lines `RealHit.cpp` needs (they come with the combat arbiter's merge)
 
