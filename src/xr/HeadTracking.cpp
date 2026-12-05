@@ -1693,6 +1693,7 @@ void PressReinButton(input::GamepadState* pad) {
         case reinmount::Button::Y: pad->y = true; break;
         case reinmount::Button::B: pad->b = true; break;
         case reinmount::Button::A: pad->a = true; break;
+        case reinmount::Button::RT: pad->rightTrigger = 1.0f; break;
         case reinmount::Button::X: pad->x = true; break;
     }
 }

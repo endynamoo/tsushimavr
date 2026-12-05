@@ -42,7 +42,8 @@
 
 namespace tsv::reinmount {
 
-enum class Button : uint8_t { Y, B, A, X };
+// RT: the owner, bout 167: "only right trigger mounts the horse".
+enum class Button : uint8_t { Y, B, A, X, RT };
 
 inline const char* ButtonName(Button b) {
     switch (b) {
@@ -50,6 +51,7 @@ inline const char* ButtonName(Button b) {
         case Button::B: return "B";
         case Button::A: return "A";
         case Button::X: return "X";
+        case Button::RT: return "RT";
     }
     return "?";
 }
@@ -70,7 +72,7 @@ inline float MountGlow(float nearest, float reach) {
 
 struct Config {
     bool on = true;
-    Button mount = Button::Y;
+    Button mount = Button::RT;  // the game's mount (bout 167; Y never mounted)
     Button dismount = Button::Y;
     bool letGoDismount = false;  // `letgo`: no hand on the reins for `letGo` s gets him off
     float letGo = 1.0f;        // s with no hand on the reins: off the horse
@@ -106,6 +108,15 @@ inline Config Parse(bool on, const char* text) {
             }
             ++length;
             ++at;
+        }
+        if (length == 2 && (word[0] == 'R' || word[0] == 'r') && (word[1] == 'T' || word[1] == 't')) {
+            if (buttons == 0) {
+                c.mount = c.dismount = Button::RT;
+            } else if (buttons == 1) {
+                c.dismount = Button::RT;
+            }
+            ++buttons;
+            continue;
         }
         if (length == 1) {
             const char l = word[0] >= 'a' && word[0] <= 'z'

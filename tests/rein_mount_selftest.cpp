@@ -22,9 +22,10 @@ using namespace tsv::reinmount;
 
 void TestParse() {
     const Config d = Parse(true, nullptr);
-    Check("defaults: on, Y and Y, 1 s, 35 cm, 3 s, no dismount by letting go (bout 134)",
-          d.on && d.mount == Button::Y && d.dismount == Button::Y && d.letGo == 1.0f &&
+    Check("defaults: on, RT and Y, 1 s, 35 cm, 3 s, no dismount by letting go (bout 134)",
+          d.on && d.mount == Button::RT && d.dismount == Button::Y && d.letGo == 1.0f &&
               d.reach == 35.0f && d.afterWeapon == 3.0f && !d.letGoDismount);
+    Check("RT: the mount button (bout 167)", Parse(true, "RT Y").mount == Button::RT && Parse(true, "RT Y").dismount == Button::Y);
     Check("letgo: letting go gets him off", Parse(true, "Y LetGo 2").letGoDismount &&
                                                 Near(Parse(true, "Y letgo 2").letGo, 2.0f));
     Check("off", !Parse(false, "Y B 2").on);
@@ -36,7 +37,7 @@ void TestParse() {
     Check("one button: both", one.mount == Button::A && one.dismount == Button::A);
     const Config wild = Parse(true, "Q 99 2 -1 hello 7");
     Check("an unknown word and out-of-range numbers keep the defaults",
-          wild.mount == Button::Y && wild.letGo == 1.0f && wild.reach == 35.0f &&
+          wild.mount == Button::RT && wild.letGo == 1.0f && wild.reach == 35.0f &&
               wild.afterWeapon == 7.0f);
 }
 
@@ -83,8 +84,8 @@ void TestMount() {
         in.grip[1] = true;
         in.now = 1010;
         o = m.Update(c, in);
-        Check("RG at the reins: mount, Y pressed, the grip swallowed",
-              o.event == Event::Mount && o.side == 1 && o.press && o.button == Button::Y &&
+        Check("RG at the reins: mount, RT pressed, the grip swallowed",
+              o.event == Event::Mount && o.side == 1 && o.press && o.button == Button::RT &&
                   o.swallow[1] && !o.swallow[0]);
         in.now = 1010 + kPressMs + 1;
         o = m.Update(c, in);
