@@ -1143,6 +1143,10 @@ private:
         // In the headset, misses were up to 24 cm off (9 of 10), and half were turned by
         // 57 degrees or more.
         constexpr float kTurned = 0.25f;
+        // Bouts 160 to 168 (the owner: "make it easier to sheathe"): 88 misses, the blade
+        // turned 102 degrees from the scabbard's line at the median and 25 cm off. The blade
+        // is taken in up to 110 degrees turned and 34 cm off, and the insertion lines it up.
+        constexpr float kTakeTurned = -0.35f;
         if (off > 30.0f || along > kClear + 8.0f || z[2] < kTurned - 0.15f) {
             armed_ = true;
         }
@@ -1170,13 +1174,13 @@ private:
         tipKnown_ = true;
         const bool slow = lastSpeed_ <= kSheatheSpeed;
         lastSpeed_ = std::isfinite(speed) ? speed : 0.0f;
-        nearMouth_ = off <= 35.0f && along >= 30.0f && along <= kClear + 40.0f;
+        nearMouth_ = off <= 40.0f && along >= 30.0f && along <= kClear + 40.0f;
         // Wider than before (20 cm off, 50 in): the same day's misses were 16 to 25 cm off
         // and up to 56 cm in.
         miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
-                (off <= 24.0f ? 0 : kTooFarOff) |
+                (off <= 34.0f ? 0 : kTooFarOff) |
                 (along >= kClear - 58.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
-                (z[2] >= kTurned ? 0 : kTooTurned) | (slow ? 0 : kTooFast);
+                (z[2] >= kTakeTurned ? 0 : kTooTurned) | (slow ? 0 : kTooFast);
         return miss_ == 0;
     }
 

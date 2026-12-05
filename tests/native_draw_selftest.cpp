@@ -488,11 +488,11 @@ void TestInsert() {
         Check("insert: drawn again at once", p.out.state == State::Held && p.drawPresses == 1);
     }
     for (const int wrong : {0, 1}) {
-        Player p;  // 25 cm beside the mouth, and then pointing too far across it
+        Player p;  // 38 cm beside the mouth, and then pointing too far across it
         DrawIt(&p);
         Blade(&p, 130.0f, 0.0f, 0.0f);
         p.Run(100);
-        Blade(&p, 80.0f, wrong ? 1.4f : 0.0f, wrong ? 0.0f : 25.0f);
+        Blade(&p, 80.0f, wrong ? 2.05f : 0.0f, wrong ? 0.0f : 38.0f);
         p.Run(200);
         Check("insert: must line up", p.out.state == State::Held);
     }
@@ -562,7 +562,7 @@ void TestStraight() {
                 }
                 Blade(&p, 80.0f, tilt, 0.0f);
                 p.Run(1000);  // it comes to the line from his hand, and catches up
-                if (tilt > 1.35f) {
+                if (tilt > 1.95f) {
                     Check("straight: too steep", p.out.state == State::Held);
                     continue;
                 }
@@ -1180,11 +1180,11 @@ void TestShowTarget() {
     Blade(&p, 130.0f, 0.0f, 60.0f);
     p.Run(50);
     Check("target: not away from the scabbard", !shows(p));
-    Blade(&p, 70.0f, 0.0f, 30.0f);
+    Blade(&p, 70.0f, 0.0f, 37.0f);
     p.Run(50);
     Check("target: near it, even if it is too far off to go in",
           shows(p) && p.out.state == State::Held);
-    Blade(&p, 70.0f, 1.45f, 10.0f);
+    Blade(&p, 70.0f, 2.05f, 10.0f);
     p.Run(50);
     Check("target: or turned too far", shows(p) && p.out.state == State::Held);
     p.in.valid[1] = false;
@@ -1212,10 +1212,10 @@ void TestMiss() {
     Blade(&p, 130.0f, 0.0f, 0.0f);
     p.Run(50);
     Check("miss: too far out", p.out.miss == 0 || p.out.miss == kTooFarOut);
-    Blade(&p, 70.0f, 0.0f, 30.0f);
+    Blade(&p, 70.0f, 0.0f, 37.0f);
     p.Run(50);
     Check("miss: too far off", p.out.nearMouth && p.out.miss == kTooFarOff);
-    Blade(&p, 70.0f, 1.45f, 0.0f);
+    Blade(&p, 70.0f, 2.05f, 0.0f);
     p.Run(50);
     Check("miss: turned too far", p.out.nearMouth && p.out.miss == kTooTurned);
     Blade(&p, 70.0f, 0.0f, 0.0f);
