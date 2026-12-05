@@ -2056,8 +2056,6 @@ bool ShowingGameplay() {
 
 // The game's time stopped in play (FreezePrompt.h): reads its time scale and the right
 // controller's speed, and logs each freeze and each swing that pressed X.
-std::atomic<float> g_freezeAim{0.0f};  // the freeze swing's stick angle (radians)
-
 freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
     static float lastHand[3] = {};
     static LARGE_INTEGER lastTime{};
@@ -2951,27 +2949,27 @@ void PollActions(XrTime time) {
         sword = SwordState{};  // not known: SwordButtons and KeepLeftTrigger leave the pad be
         pad.x = pad.x || frozen.pressX;
         // Bout 175: "Target the pulsing enemy and attack" waits for X with the left stick at
-        // that enemy, seen only from the game's camera, not in VR. A swing with the stick let
-        // go aims the stick round the compass, the next eighth each swing (forward first), so a
+        // that enemy, seen only from the game's camera, not in VR. A swing aims the stick round
+        // the compass, the next eighth each swing (forward first), so a
         // few swings find him.
+        // The stick is held at the aim the whole freeze (the game reads it before the X), and
+        // 0.4 s after a swing that did not end the freeze the aim moves to the next eighth.
         static int aimStep = 0;
-        static uint64_t aimUntil = 0;
+        static uint64_t advanceAt = 0;
+        static const int kOrder[8] = {0, 1, 7, 2, 6, 3, 5, 4};  // forward, then out
         const uint64_t aimNow = GetTickCount64();
-        const bool stickFree = std::hypot(pad.leftStickX, pad.leftStickY) < 0.3f;
-        if (frozen.pressX && stickFree) {
-            aimUntil = aimNow + 300;
-            const int step = aimStep++ % 8;
-            static const int kOrder[8] = {0, 1, 7, 2, 6, 3, 5, 4};  // forward, then out
-            const float angle = static_cast<float>(kOrder[step]) * 0.78539816f;
-            g_freezeAim.store(angle, std::memory_order_relaxed);
+        if (frozen.pressX) {
+            advanceAt = aimNow + 400;
             Log("freeze: the swing's attack aimed %.0f deg from the game camera's forward "
-                "(swing %d)", angle * 57.2957795f, aimStep);
+                "(swing %d)", static_cast<float>(kOrder[aimStep % 8]) * 45.0f, aimStep + 1);
         }
-        if (aimNow < aimUntil && stickFree) {
-            const float angle = g_freezeAim.load(std::memory_order_relaxed);
-            pad.leftStickX = std::sin(angle);
-            pad.leftStickY = std::cos(angle);
+        if (advanceAt != 0 && aimNow >= advanceAt) {
+            advanceAt = 0;
+            ++aimStep;
         }
+        const float angle = static_cast<float>(kOrder[aimStep % 8]) * 0.78539816f;
+        pad.leftStickX = std::sin(angle);
+        pad.leftStickY = std::cos(angle);
     }
     static SwordButtons swordButtons;
     static SwordState lastSword;
