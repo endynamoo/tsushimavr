@@ -322,6 +322,7 @@ void Mute(bool mute) {
 Hold g_hold;
 Run g_run;
 LARGE_INTEGER g_lastInput{};
+std::atomic<bool> g_keepTutorialFreeze{false};  // keep_tutorial_freeze.txt
 bool g_mutedBySkip = false;
 uint64_t g_lastSkipLog = 0;
 float g_ringShown = 0.0f;  // the ring's alpha, eased
@@ -340,6 +341,34 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     std::lock_guard lock(g_slotMutex);
     if (want != g_applied || (g_slot >= 0 && want != 1.0f && SlotScales()[g_slot] != want)) {
         PutScale(want, "the game's thread");
+    }
+    // The owner (bout 177): the tutorials that stop the game's time in play and wait for a
+    // button ("Target the pulsing enemy and attack") are ripped out: the fight just goes on.
+    // A slot other than the pause's (9) and the mod's own that holds 0 for 0.3 s while the
+    // gameplay camera runs is put back to 1. keep_tutorial_freeze.txt turns it off.
+    if (gameplay && !scripted && !menu && !g_keepTutorialFreeze.load(std::memory_order_relaxed) &&
+        CheckCode()) {
+        static uint64_t zeroSince[kSlotCount] = {};
+        static uint64_t lastLog = 0;
+        float* scales = SlotScales();
+        for (int s = 0; s < kSlotCount; ++s) {
+            if (s == 9 || s == g_slot || s == g_standoffSlot || !(scales[s] < 0.01f)) {
+                zeroSince[s] = 0;
+                continue;
+            }
+            if (zeroSince[s] == 0) zeroSince[s] = now;
+            if (now - zeroSince[s] < 300) continue;
+            const auto set = reinterpret_cast<SetTimeScaleSlotFn>(Base() + kSetTimeScaleSlot);
+            set(reinterpret_cast<void*>(Base() + kClock), s, 1.0f);
+            zeroSince[s] = 0;
+            if (now - lastLog >= 1000) {
+                lastLog = now;
+                Log("tutorial: the game stopped its time in play (slot %d = 0, a prompt waiting "
+                    "for a button): put back to 1, the fight goes on; the game's time scale now "
+                    "%.2f (keep_tutorial_freeze.txt keeps the game's)",
+                    s, ClockScale());
+            }
+        }
     }
     // The focus slot (the standoff's kick or Mushin), also put back if the game reset it.
     const mushin::SlotWant focus = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
@@ -468,6 +497,9 @@ bool Ring(float* fill, float* alpha, bool* skipping) {
 }
 
 void ReadSettings(const std::wstring& dir) {
+    g_keepTutorialFreeze.store(GetFileAttributesW((dir + L"keep_tutorial_freeze.txt").c_str()) !=
+                                   INVALID_FILE_ATTRIBUTES,
+                               std::memory_order_relaxed);
     static std::string lastText = "?";
     const bool candidate =
         GetFileAttributesW((dir + L"skip_candidate.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
