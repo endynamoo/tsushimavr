@@ -84,6 +84,117 @@ uintptr_t Jin(uintptr_t base) {
     return ReadValue(base + kLocalHero, &jin) && jin >= 0x10000 ? jin : 0;
 }
 
+// --- Jin at real speed: the game's time dilation per character (docs/MUSHIN.md) ------------
+//
+// [static, build v1053.9.1110.1020] The game keeps a list of time dilations at +0x34ED968. An
+// entry is {entity, start (the real-time clock +0x149EE14, 1/1440 s), id, factor, ramp in,
+// hold, ramp out (s)}. +0x9A9080(list, entity, params) adds one to the entity's own chain
+// ([entity+0x2F8]+0x6F8, next at +0x20, id at +0xC) and returns its id; +0x9A9580(list, id)
+// takes it away (no-op for an unknown id). +0x9A92B0 multiplies an entity's chain, and the
+// animation's time step (+0x9BBAC4, +0x9C02B1) and three motion paths (+0x9E8453, +0x9E8BD3,
+// +0x9EED61) are multiplied by it. The game's own hit-stop (+0x85AD89, +0x85ADA5) puts
+// {0.2, 1/30, 1/30, 1/15} on both fighters of a hit. +0x9A9320 clears the whole list (a load).
+constexpr uintptr_t kDilationList = 0x34ED968;
+constexpr uintptr_t kAddDilation = 0x9A9080;
+constexpr uintptr_t kRemoveDilation = 0x9A9580;
+constexpr uintptr_t kHitStopListRef = 0x85AD82;  // lea rcx, [list] in the game's hit-stop
+constexpr uintptr_t kEntityTime = 0x2F8;
+constexpr uintptr_t kTimeChain = 0x6F8;
+constexpr uintptr_t kEntryNext = 0x20;
+constexpr uintptr_t kEntryId = 0xC;
+constexpr uint8_t kAddBytes[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74,
+                                 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x4C};
+constexpr uint8_t kRemoveBytes[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B,
+                                    0x05, 0x73, 0x44, 0xB4, 0x02, 0x4C, 0x8D, 0x41};
+constexpr uint8_t kListRefBytes[] = {0x48, 0x8D, 0x0D, 0xDF, 0x2B, 0xC9, 0x02};
+// The mod's dilation lasts this long unless renewed (the game expires it by itself if the
+// game's thread stops calling), and is renewed this often.
+constexpr float kJinHoldSeconds = 2.0f;
+constexpr uint64_t kJinRenewMs = 1000;
+
+using AddDilationFn = int(__fastcall*)(void* list, uintptr_t entity, const float* params);
+using RemoveDilationFn = void(__fastcall*)(void* list, int id);
+
+// -1 not checked, 0 not this game's code, 1 ready.
+std::atomic<int> g_dilationCode{-1};
+std::atomic<float> g_jinShare{kJinShareDefault};
+
+bool DilationCode(uintptr_t base) {
+    int state = g_dilationCode.load(std::memory_order_relaxed);
+    if (state >= 0) return state == 1;
+    uint8_t add[sizeof(kAddBytes)] = {}, remove[sizeof(kRemoveBytes)] = {},
+            ref[sizeof(kListRefBytes)] = {};
+    const bool same =
+        ReadBytes(base + kAddDilation, add, sizeof(add)) &&
+        ReadBytes(base + kRemoveDilation, remove, sizeof(remove)) &&
+        ReadBytes(base + kHitStopListRef, ref, sizeof(ref)) &&
+        std::memcmp(add, kAddBytes, sizeof(add)) == 0 &&
+        std::memcmp(remove, kRemoveBytes, sizeof(remove)) == 0 &&
+        std::memcmp(ref, kListRefBytes, sizeof(ref)) == 0;
+    g_dilationCode.store(same ? 1 : 0, std::memory_order_relaxed);
+    Log(same ? "%s: the game's time dilation per character found (+0x%X, +0x%X): Jin keeps his "
+               "real speed in the focus"
+             : "%s: NOT the game's time dilation at +0x%X / +0x%X (another build?): Jin is "
+               "slowed with the world in the focus",
+        kName, static_cast<unsigned>(kAddDilation), static_cast<unsigned>(kRemoveDilation));
+    return same;
+}
+
+// No C++ objects in the functions with __try: they must not need unwinding.
+// Whether `id` is in Jin's own chain of dilations (false if it cannot be read).
+bool DilationPresent(uintptr_t jin, int id) {
+    __try {
+        const uintptr_t time = *reinterpret_cast<const uintptr_t*>(jin + kEntityTime);
+        if (time < 0x10000) return false;
+        uintptr_t entry = *reinterpret_cast<const uintptr_t*>(time + kTimeChain);
+        for (int i = 0; i < 64 && entry >= 0x10000; ++i) {
+            if (*reinterpret_cast<const int32_t*>(entry + kEntryId) == id) return true;
+            entry = *reinterpret_cast<const uintptr_t*>(entry + kEntryNext);
+        }
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Adds {factor, 0, hold, 0} on Jin; the id, or -1.
+int AddDilation(uintptr_t base, uintptr_t jin, float factor) {
+    __try {
+        if (*reinterpret_cast<const uintptr_t*>(jin + kEntityTime) < 0x10000) return -1;
+        const float params[4] = {factor, 0.0f, kJinHoldSeconds, 0.0f};
+        const auto add = reinterpret_cast<AddDilationFn>(base + kAddDilation);
+        return add(reinterpret_cast<void*>(base + kDilationList), jin, params);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+bool RemoveDilation(uintptr_t base, int id) {
+    __try {
+        const auto remove = reinterpret_cast<RemoveDilationFn>(base + kRemoveDilation);
+        remove(reinterpret_cast<void*>(base + kDilationList), id);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// --- The effects (docs/MUSHIN.md "The effects") ---------------------------------------------
+std::atomic<float> g_wind{kWindDefault};
+std::atomic<float> g_lightning{kLightningDefault};
+std::atomic<int> g_lightningEvery{kLightningEveryDefault};
+std::atomic<int> g_dashStrikes{0};
+
+void WindBurst(float strength) {
+    if (!(strength > 0.0f)) return;
+    // Placeholder: the game's wind (its weather's WindSpeed and Gust fields) is not reachable
+    // yet. A long, strong pulse in both hands, with no camera effect.
+    xr::CuePulse(strength, static_cast<unsigned>(250.0f + 450.0f * strength));
+    Log("%s: effect: WIND BURST from every direction (%.2f): a placeholder, a %u ms pulse in both "
+        "hands (the game's wind is not reachable yet: docs/MUSHIN.md)",
+        kName, strength, static_cast<unsigned>(250.0f + 450.0f * strength));
+}
+
 // Resolve at Jin + `at` (mushin.txt "resolve at"), a float or an int32. False if not known.
 bool ReadResolve(uintptr_t jin, const Settings& s, float* value) {
     if (!jin || !s.resolveAt) {
@@ -187,7 +298,12 @@ void SetSettings(bool exists, const std::string& text) {
     g_damage.store(s.damage, std::memory_order_relaxed);
     g_tag.store(s.tag, std::memory_order_relaxed);
     g_dash.store(s.dash, std::memory_order_relaxed);
-    if (was.on != s.on ||
+    g_jinShare.store(s.on ? s.jin : 0.0f, std::memory_order_relaxed);
+    g_wind.store(s.wind, std::memory_order_relaxed);
+    g_lightning.store(s.lightning, std::memory_order_relaxed);
+    g_lightningEvery.store(s.lightningEvery, std::memory_order_relaxed);
+    if (was.on != s.on || was.jin != s.jin || was.wind != s.wind ||
+        was.lightning != s.lightning || was.lightningEvery != s.lightningEvery ||
         (s.on && (was.slow != s.slow || was.timeMs != s.timeMs || was.cooldownMs != s.cooldownMs ||
                   was.damage != s.damage || was.resolve != s.resolve ||
                   was.resolveAt != s.resolveAt || was.resolveInt != s.resolveInt ||
@@ -203,11 +319,13 @@ void SetSettings(bool exists, const std::string& text) {
         }
         Log("%s: mushin.txt: %s; the kick (L3 or the left stick pushed up, the scabbard held, the "
             "sword in it) slows the world x%.2f for %.1f s, cooldown %.1f s, costs %s; the strike "
-            "%s, %.1f times the weapon's, reach %.1f m%s%s",
+            "%s, %.1f times the weapon's, reach %.1f m%s%s; Jin escapes %.0f%% of the slowdown "
+            "(jin); wind burst %.2f; lightning %.2f on every %d. dash strike",
             kName, s.on ? "ON" : "off", s.slow, s.timeMs / 1000.0, s.cooldownMs / 1000.0, resolve,
             s.dash ? "dashes to the nearest enemy in front" : "is the player's own hit (nodash)",
             s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
-            s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "");
+            s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
+            s.jin * 100.0f, s.wind, s.lightning, s.lightningEvery);
     }
 }
 
@@ -275,6 +393,7 @@ void Drive(uintptr_t base, const Hands& hands) {
             kName, out.byStick ? "the left stick pushed up" : "L3", s.slow, s.timeMs / 1000.0,
             cost, s.dash ? " dashes to the nearest enemy in front" : "");
         gamesound::PlayFocusStart();  // the perfect parry's slowed sound (GameSound.h)
+        WindBurst(g_wind.load(std::memory_order_relaxed));  // the effects' start
     }
     if (out.refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
@@ -366,6 +485,90 @@ uintptr_t TakeDashTarget() {
         return 0;
     }
     return g_dashTarget.exchange(0, std::memory_order_relaxed);
+}
+
+void JinTime(float focusScale) {
+    static bool held = false;
+    static uintptr_t heldJin = 0;
+    static int heldId = -1;
+    static float heldFactor = 1.0f;
+    static uint64_t heldAt = 0;
+    static uint64_t loggedFail = 0;
+    const float want = JinFactor(focusScale, g_jinShare.load(std::memory_order_relaxed));
+    if (!held && !(want > 1.0f)) {
+        return;  // the usual frame: nothing slowed, nothing on him
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (!DilationCode(base)) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    const uintptr_t jin = Jin(base);
+    const bool present = held && heldJin == jin && DilationPresent(jin, heldId);
+    const JinStep step =
+        PlanJin(want, jin, held, heldJin, present, heldFactor, now - heldAt >= kJinRenewMs);
+    if (step.forget) {
+        Log("%s: Jin's time dilation %d is gone (%s): forgotten", kName, heldId,
+            heldJin != jin ? "another Jin: a load" : "the game cleared it");
+        held = false;
+    }
+    if (step.remove) {
+        const bool renewing = step.add && SameFactor(want, heldFactor);
+        if (RemoveDilation(base, heldId) && !renewing) {
+            Log("%s: Jin's time back to x1 (the game's dilation %d taken away)", kName, heldId);
+        }
+        held = false;
+    }
+    if (step.add) {
+        const bool renewing = step.remove && SameFactor(want, heldFactor);
+        const int id = AddDilation(base, jin, want);
+        if (id >= 0 && DilationPresent(jin, id)) {
+            if (!renewing) {
+                Log("%s: Jin at real speed: his own time x%.2f against the world's x%.2f (the "
+                    "game's time dilation %d on Jin %llX)",
+                    kName, want, focusScale, id, static_cast<unsigned long long>(jin));
+            }
+            held = true;
+            heldJin = jin;
+            heldId = id;
+            heldFactor = want;
+            heldAt = now;
+        } else if (now - loggedFail >= 2000) {
+            loggedFail = now;
+            Log("%s: Jin's time dilation could not be added (id %d on Jin %llX): he is slowed "
+                "with the world",
+                kName, id, static_cast<unsigned long long>(jin));
+        }
+    }
+}
+
+void NoteDashStrike(uintptr_t target, const char* what) {
+    const int n = g_dashStrikes.fetch_add(1, std::memory_order_relaxed) + 1;
+    const int every = g_lightningEvery.load(std::memory_order_relaxed);
+    const float chance = g_lightning.load(std::memory_order_relaxed);
+    if (every <= 0 || n % every != 0) {
+        return;
+    }
+    static std::atomic<uint32_t> seed{0};
+    uint32_t x = seed.load(std::memory_order_relaxed);
+    if (x == 0) x = static_cast<uint32_t>(GetTickCount64()) | 1u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    seed.store(x, std::memory_order_relaxed);
+    const float roll = static_cast<float>(x % 10000u) / 10000.0f;
+    if (!LightningRoll(n, every, roll, chance)) {
+        Log("%s: effect: dash strike %d (%s) on %llX: lightning rolled %.2f, not under %.2f", kName,
+            n, what, static_cast<unsigned long long>(target), roll, chance);
+        return;
+    }
+    // Placeholder: the game's lightning (its weather's LightningStrikeChance) cannot be called
+    // on a place yet. A sharp double tick and the log line.
+    xr::TickPulse(1.0f);
+    xr::CuePulse(0.8f, 90);
+    Log("%s: effect: LIGHTNING on %llX (dash strike %d, %s: rolled %.2f under %.2f): a "
+        "placeholder, a sharp pulse (the game's lightning is not reachable yet: docs/MUSHIN.md)",
+        kName, static_cast<unsigned long long>(target), n, what, roll, chance);
 }
 
 }  // namespace tsv::mushin

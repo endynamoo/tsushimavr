@@ -17,6 +17,7 @@
 #include "common/Log.h"
 #include "game/CutsceneSkip.h"
 #include "game/Mushin.h"
+#include "game/MushinGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "platform/PatternScan.h"
@@ -349,6 +350,11 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
         (g_standoffSlot >= 0 && standoff != 1.0f && SlotScales()[g_standoffSlot] != standoff)) {
         PutStandoff(standoff, "the game's thread");
     }
+    // Jin keeps his real speed in Mushin's focus (the game's time dilation on him, the inverse
+    // of what the slot holds now), on this thread with the slot; not in the standoff's.
+    mushin::JinTime(focus.owner == mushin::Owner::Mushin && g_focusOwner == mushin::Owner::Mushin
+                        ? g_standoffApplied
+                        : 1.0f);
 }
 
 bool OnInput(bool a, bool* tapA, bool cancel) {
