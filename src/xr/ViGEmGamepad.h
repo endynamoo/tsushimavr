@@ -28,6 +28,9 @@ struct GamepadState {
 bool Start();
 void Stop();
 void Update(const GamepadState& state);
+// Which step of the mod put LT and LB down on the next Update's pad (null when up): the log
+// names them once a second while either is down (bout 167).
+void NoteSources(const char* lt, const char* lb);
 
 // Presses A or B for the player, long enough for the game to see it.
 void PressA();
