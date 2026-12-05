@@ -1,10 +1,10 @@
-# Tsushima VR
-
-## The open alpha is released: v0.1.263
-
 [![TsushimaVR trailer: the beach charge, finishers and the end card](assets/trailer.gif)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
 
 *Click for the full trailer with sound (47 s).*
+
+# Tsushima VR
+
+## The open alpha is released: v0.1.263
 
 **Download:** [TsushimaVR v0.1.263](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.263): the launcher and the zip, with the install steps on the release page.
 
