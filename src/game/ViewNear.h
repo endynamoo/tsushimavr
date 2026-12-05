@@ -17,7 +17,7 @@
 // inside.
 //
 // view_near.txt (on with no file):
-//   near_cull <cm>   the near plane in cm (1 to 120; default 45)
+//   near_cull <cm>   the near plane in cm (1 to 120; default 16.5)
 //   game_cutscene    in a cutscene in Jin's eyes, keep the cutscene's own near plane (A/B)
 //   off              the game's near plane everywhere, as before
 // Words and numbers may come in any order; a bare number is the distance too.
@@ -32,7 +32,7 @@ inline constexpr unsigned char kSetNearBytes[20] = {0x40, 0x53, 0x48, 0x83, 0xEC
                                                     0x11, 0x89, 0x64, 0x06, 0x00, 0x00};
 inline constexpr unsigned kViewNear = 0x664;  // the view's near plane, cm
 
-inline constexpr float kDefaultCm = 45.0f;  // the owner: three times the first 15 cm
+inline constexpr float kDefaultCm = 16.5f;  // the owner: 10% over the first 15 cm (45 was too big)
 inline constexpr float kGameCm = 10.0f;  // NEAR_CLIP's default, the game's in play
 inline constexpr float kMinCm = 1.0f;    // the game's own floor (+0x61B900)
 inline constexpr float kMaxCm = 120.0f;

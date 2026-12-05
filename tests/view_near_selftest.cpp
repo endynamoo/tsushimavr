@@ -27,7 +27,7 @@ bool Near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
 }  // namespace
 
 int main() {
-    // No file: on, 45 cm, the mod's near plane in cutscenes too.
+    // No file: on, 16.5 cm, the mod's near plane in cutscenes too.
     {
         const Settings s = Parse("");
         Check("default on", s.on);

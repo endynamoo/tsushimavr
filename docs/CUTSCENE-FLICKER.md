@@ -56,12 +56,12 @@ eye is drawn, so a view inside a mesh shows nothing instead of its inside.
 
 | Text | Effect |
 |---|---|
-| (no file) | on, **45 cm (the owner: three times the first 15)** |
+| (no file) | on, **16.5 cm (the owner: 10% over the first 15; 45 was too big)** |
 | `near_cull <cm>` (or a bare number) | the near plane, 1 to 40 cm |
 | `game_cutscene` | in a cutscene in his eyes, the cutscene's own near plane again (A/B for cause 1) |
 | `off` | the game's near plane everywhere, as before this change |
 
-The hands and the sword: the game's own near plane in play is 10 cm; 45 cm hides anything nearer, which may clip a hand or hilt held close to the face (`near_cull 15` was the first value).
+The hands and the sword: the game's own near plane in play is 10 cm; 16.5 cm hides anything nearer, which may clip a hand or hilt held close to the face (`near_cull 15` was the first value).
 
 Log: `near: View::SetNear +0x8074C0 hooked` at start, `near: settings (the defaults): ON, near
 plane 15.0 cm ...`, and `near: the game asks X cm for the view (play | a cutscene in Jin's
