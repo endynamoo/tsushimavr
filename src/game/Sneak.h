@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -87,8 +88,8 @@ struct Settings {
     bool keep = true;          // put back a crouch that ended with no button
     bool body = true;          // the player's own crouch crouches Jin
     float bodyDrop = 25.0f;    // cm the player's head is down for "crouched" (10 to 80)
-    // The enemies' noticing, scaled while he is crouched (0.1 to 1). Not found in the game yet
-    // (docs/SNEAK.md): read and logged, changes nothing until it is.
+    // The rate the enemies' awareness of Jin fills, times this while he is crouched (0.1 to 1;
+    // 1: the game's own). SneakNotice.cpp, docs/SNEAK.md "The enemies' noticing".
     float notice = 0.5f;
 };
 
@@ -120,6 +121,27 @@ inline Settings Parse(const std::string& text) {
     s.bodyDrop = Clamp(s.bodyDrop, 10.0f, 80.0f);
     s.notice = Clamp(s.notice, 0.1f, 1.0f);
     return s;
+}
+
+// --- The enemies' noticing -------------------------------------------------------------------
+
+// The rate (per second) an onlooker's awareness meter of one target fills (the larger of the
+// game's sight rate +0x94EAE0 and its other sense's +0x94F0D0, before dt; SneakNotice.cpp),
+// scaled by `notice` when the target is Jin and he is crouched. Only a fill: a rate that is
+// not above 0 is left alone, and the meter's decay is another path the mod does not touch.
+inline float NoticeRate(float rate, float notice, bool crouched, bool jin) {
+    if (!crouched || !jin || !std::isfinite(rate) || !(rate > 0.0f)) return rate;
+    const float n = std::isfinite(notice) ? Clamp(notice, 0.1f, 1.0f) : 1.0f;
+    return rate * n;
+}
+
+// The keeper's crouch is published each pose of Jin; older than this, it is not trusted (the
+// pose stopped: a load, a menu, the view off).
+inline constexpr uint64_t kCrouchFreshMs = 500;
+
+inline bool CrouchFresh(bool crouched, uint64_t publishedMs, uint64_t nowMs) {
+    return crouched && publishedMs != 0 && nowMs >= publishedMs &&
+           nowMs - publishedMs <= kCrouchFreshMs;
 }
 
 // --- The keeper -------------------------------------------------------------------------------
