@@ -2568,6 +2568,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
         mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill", Health(target),
         fallback ? "; the player's hit if X misses" : "; NO fallback hit (no ray reached him)",
         letGo ? "; LB let go first" : "");
+    mushin::NoteDashStrike(target, "Mushin's strike");  // it always lands: the effects' hook
     arbiter::NoteHit();
     xr::HitLanded(1.0f, plan.kills);
 }
@@ -2733,6 +2734,7 @@ void ChainDashHit(uintptr_t jin, uintptr_t ignore, ChainDash& d, ULONGLONG now, 
     if (made) {
         arbiter::NoteHit();
         xr::HitLanded(health > 0.0f ? hit.amount / health : -1.0f, kills);
+        mushin::NoteDashStrike(target, "a chain strike");  // the effects' hook
     }
 }
 

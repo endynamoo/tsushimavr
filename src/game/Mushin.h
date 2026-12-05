@@ -48,6 +48,16 @@ inline constexpr float kResolveMost = 10.0f;
 inline constexpr float kReachDefault = 800.0f;  // cm: the dash goes this far
 inline constexpr float kReachLeast = 100.0f;
 inline constexpr float kReachMost = 2000.0f;
+// Jin at his own speed in the focus (docs/MUSHIN.md "Jin at real speed"): the share of the
+// world's slowdown he escapes, 1 (normal real speed, the owner's choice) to 0 (slowed with it).
+inline constexpr float kJinShareDefault = 1.0f;
+inline constexpr float kJinMostFactor = 20.0f;  // the least `slow` (0.05) escaped in full
+// The effects (docs/MUSHIN.md "The effects"): the wind burst's strength at the start (0: none),
+// and the lightning's chance on every `lightning every`-th dash strike.
+inline constexpr float kWindDefault = 1.0f;
+inline constexpr float kLightningDefault = 0.33f;
+inline constexpr int kLightningEveryDefault = 3;
+inline constexpr int kLightningEveryMost = 20;
 
 struct Settings {
     bool on = false;          // mushin.txt is there
@@ -62,6 +72,10 @@ struct Settings {
     float reach = kReachDefault;
     bool dash = true;                 // "nodash": the strike is the player's own hit, no dash
     uint64_t tag = 0;                 // "tag <hex>": one more tag on the strike's hit (dismember)
+    float jin = kJinShareDefault;     // "jin <0..1>": how much of the slowdown Jin escapes
+    float wind = kWindDefault;        // "wind <0..1>": the burst at the start (0: none)
+    float lightning = kLightningDefault;          // "lightning <0..1>": the chance
+    int lightningEvery = kLightningEveryDefault;  // "lightning every <n>": on every n-th dash
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -153,6 +167,20 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "resolve" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v >= 0.0 && v <= kResolveMost) s.resolve = static_cast<float>(v);
+        } else if (w == "jin" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= 1.0) s.jin = static_cast<float>(v);
+        } else if (w == "wind" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= 1.0) s.wind = static_cast<float>(v);
+        } else if (w == "lightning" && next && words[i + 1] == "every" && i + 2 < count) {
+            if (Number(words[i + 2], &v) && v >= 1.0 && v <= kLightningEveryMost) {
+                s.lightningEvery = static_cast<int>(v + 0.5);
+            }
+            i += 2;
+        } else if (w == "lightning" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= 1.0) s.lightning = static_cast<float>(v);
         } else if (w == "nodash") {
             s.dash = false;
         } else if (w == "tag" && next) {
@@ -486,6 +514,66 @@ inline GuardCut DecideGuard(bool guardCutOn, bool mushinActive) {
 // A real hit's damage in Mushin (not the strike): `damage` times, for every hit in the focus.
 inline float FocusAmount(float amount, bool mushinActive, float damage) {
     return mushinActive ? amount * damage : amount;
+}
+
+// --- Jin at real speed in the focus (docs/MUSHIN.md "Jin at real speed") ---------------------
+//
+// The game has a time dilation per character (+0x9A9080 adds one, +0x9A9580 takes it away by
+// its id; the game's own hit-stop puts 0.2 on both fighters of a hit): his animation's time step
+// and his moves are multiplied by it, on top of the world's clock. In the focus Jin gets the
+// inverse of the focus slot's scale, so he moves at his normal real speed in the slowed world.
+
+// The factor for Jin while the focus slot holds `scale`: scale^-share (1/scale with the whole
+// share), never under 1 or over kJinMostFactor; 1 when nothing is slowed.
+inline float JinFactor(float scale, float share) {
+    if (!std::isfinite(scale) || !(scale > 0.0f) || !(scale < 1.0f) || !std::isfinite(share) ||
+        !(share > 0.0f)) {
+        return 1.0f;
+    }
+    const float f = std::pow(scale, -(share > 1.0f ? 1.0f : share));
+    if (!std::isfinite(f) || f <= 1.0f) {
+        return 1.0f;
+    }
+    return f > kJinMostFactor ? kJinMostFactor : f;
+}
+
+// What to do with Jin's dilation this frame (the game's thread). `held`: the mod has one on him
+// (`heldJin`, factor `heldFactor`); `present`: its id is still in that Jin's own list (the game
+// clears every dilation on a load, so it may be gone); `renew`: it is due to be made again (each
+// lasts a short while by itself, so a mod that stops calling leaves Jin at 1 soon). In this
+// order: forget it (not ours to take away any more: another Jin, or the game took it), take it
+// away (the focus ended, its scale changed, or a renewal), add one (`want` over 1).
+struct JinStep {
+    bool forget = false;
+    bool remove = false;
+    bool add = false;
+};
+
+inline bool SameFactor(float a, float b) { return std::fabs(a - b) <= 1e-3f * (a > b ? a : b); }
+
+inline JinStep PlanJin(float want, uintptr_t jin, bool held, uintptr_t heldJin, bool present,
+                       float heldFactor, bool renew) {
+    JinStep step;
+    bool keep = false;
+    if (held) {
+        if (heldJin != jin || !present) {
+            step.forget = true;
+        } else if (want > 1.0f && SameFactor(want, heldFactor) && !renew) {
+            keep = true;
+        } else {
+            step.remove = true;
+        }
+    }
+    step.add = !keep && jin != 0 && want > 1.0f;
+    return step;
+}
+
+// --- The effects: lightning on a dash strike -------------------------------------------------
+
+// The `n`-th dash strike (from 1) may call lightning on the enemy it hit: every `every`-th, when
+// `roll` (0 to 1) is under `chance`.
+inline bool LightningRoll(int n, int every, float roll, float chance) {
+    return every > 0 && n > 0 && n % every == 0 && roll < chance;
 }
 
 }  // namespace tsv::mushin

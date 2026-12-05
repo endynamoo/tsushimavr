@@ -103,8 +103,90 @@ The standoff's kick (StandoffKick.h) and Mushin are the same ability:
   moves' real-ms times would cut them short in slowed time. After the focus they are as before.
 - **Combat pace** (`combat_pace.txt`, CombatPace.h) stretches Jin's slow combat walk by real
   time, up to 3 times: in a fight in the focus the stick walk is partly brought back toward the
-  pace, outside a fight it slows with the world. Left as it is; tell if it feels wrong.
+  pace, outside a fight it slows with the world. Since bout 165 Jin keeps his real speed in
+  Mushin (below, "Jin at real speed"), so the pace sees real-speed steps there.
 - The arrows (ArrowDeflect) read the game's scale for their own flight: they slow with the world.
+
+## Jin at real speed (bout 165, UNTESTED IN GAME)
+
+> "When Mushin starts, Jin is slowed down too. He should run at regular speed." The owner chose
+> "do the inverse": Jin's own time sped up by 1/scale while the world is slowed.
+
+**What controls Jin's speed** [static, build v1053.9.1110.1020; confidence: high that the
+mechanism exists and is the game's own per-character time; medium-high that it covers his walk
+and run as well as his animations, until the headset says so]:
+
+- **The game's clock** (`+0x149EDF0`, docs/CUTSCENE-SKIP.md) steps five time channels each frame
+  (`+0x56EE80`): the real frame time times each scale, `+0x08` (scale `+0x10`, slots up to 0x1A,
+  the game's), `+0x18` (`+0x20`, slots up to 9), `+0x28` (`+0x30`, slot 0 only: real time),
+  `+0x38` (`+0x40`) and `+0x48` (`+0x50`). The focus slot (3, 1 or 5) is in every channel but
+  real time, so it slows everything, Jin too.
+- **The time step of a character's animation** (`+0x9B9BE0`, used at `+0x9BBB48` and
+  `+0x9C029A`) picks its channel by a byte (`[obj+0x660]+0xF4`: 1 the `+0x18` channel, 2 real
+  time, else the game's) or a flag (`[obj+0x668]+0x2D9` bit 0x10: real time), and is then
+  **multiplied by the character's own time dilation**.
+- **The time dilation** is a list at `+0x34ED968`. An entry: `{entity, start (the real-time
+  clock, 1/1440 s), id, factor, ramp in, hold, ramp out (s)}`; its factor ramps 1 -> factor ->
+  1 over real seconds (`+0x9A9160`). `+0x9A8FC0` adds a global one (the perfect parry's 0.1, read
+  into clock slot 0x16), **`+0x9A9080(list, entity, params)` adds one to one character** (his
+  chain `[entity+0x2F8]+0x6F8`, next `+0x20`, id `+0xC`) and returns its id, **`+0x9A9580(list,
+  id)`** takes one away (nothing for an unknown id), `+0x9A9320` clears all (a load).
+  `+0x9A92B0` multiplies a character's chain; its five callers are his animation step
+  (`+0x9BBAC4`, `+0x9C02B1`) and three velocity paths (`+0x9E8453`, `+0x9E8BD3`, `+0x9EED61`).
+- **The game uses it itself:** every hit's hit-stop (`+0x85AD89`, `+0x85ADA5`) puts `{0.2, 1/30,
+  1/30, 1/15}` on both fighters (the hit's `+0x48` attacker, Jin when he hits, and `+0x30`), and
+  a script native (`+0x98C4E0`) exposes it. Jin's pointer (`+0x34DBC30`) is that same entity.
+- **The perfect parry** (`+0x6AFDE0`) slows the world through a global dilation into slot 0x16,
+  which is **not** in the `+0x18` channel (slots up to 9): whatever runs on that channel keeps
+  its speed in a parry's slow motion. That may be why Jin feels quicker then. It adds nothing on
+  the hero himself. Mushin's slot (up to 5) is in that channel, so the parry's trick does not
+  help here; the per-character dilation does.
+
+**What the mod does:** on the game's thread, right after the focus slot is set
+(`cutsceneskip::NoteImage`), `mushin::JinTime` puts one dilation on Jin of `1 / scale` (x10 at
+the default `slow` 0.1, at most x20), for Mushin's focus only (not the standoff's: its paired
+moves are the game's). Each entry holds 2 s and is renewed every second (taken away and added
+again in the same frame), so if the mod ever stops calling, the game drops it by itself within
+2 s. At the end it is taken away by its id in the same frame as the slot goes back to 1. Before
+taking it away the mod checks that the id is still in **this** Jin's chain: after a load (the
+game clears the list) or with another Jin, it is only forgotten, never touched. The three
+functions' first bytes and the hit-stop's reference to the list are checked first
+(`Mushin: the game's time dilation per character found ...`); on a mismatch Jin is simply
+slowed with the world. Every call is SEH-guarded. `jin <0..1>` in `mushin.txt` is the share of
+the slowdown he escapes (1, the default: his real speed; 0.5: halfway; 0: off).
+
+**What follows from it:** the stick walk and run, his attacks, the game's Mushin dash strike
+(X) and his dodges play at his normal speed; the enemies, arrows and the world stay slowed.
+Combat pace (CombatPace.h) judges his steps in real time, so it now acts as outside the focus.
+A perfect parry inside the focus still slows him with the world (the clock takes the least
+slot, 0.1). Not known [guess]: whether the cloth and hair of his body, and the game's physics
+of his sword in a hit, follow the dilation; whether a game's paired move (a finisher) desyncs
+with him at x10 and his foe at x0.1 (the Mushin strike is one: watch it).
+
+Log: `Mushin: Jin at real speed: his own time x10.00 against the world's x0.10 (the game's time
+dilation N on Jin ...)`, `Mushin: Jin's time back to x1 (the game's dilation N taken away)`,
+`Mushin: Jin's time dilation N is gone (a load|the game cleared it): forgotten`.
+
+## The effects (UNTESTED IN GAME)
+
+One hook each: the start (`Mushin.cpp Drive`, `out.started`), the end (the time restored, above)
+and each dash strike as it lands (`mushin::NoteDashStrike`: Mushin's strike in `RealHit.cpp
+MushinStrike`, and each chain strike in `ChainDashHit`).
+
+- **The wind burst** at the start (`wind <0..1>`, 1; 0 for none). **A placeholder:** a long,
+  strong pulse in both hands (250 to 700 ms), no camera effect, and `Mushin: effect: WIND BURST
+  ...`. The game's wind is a weather setting (reflected fields `WIND_SPEED`, `GUST_AMPLITUDE`,
+  `GUST_TRAVEL_SPEED`, ..., `WindHintGust`, `REGISTER_WIND_HINT_PARAMETERS`, the guiding wind
+  `u_action_guidingwind`); its live object and field offsets are not found. Next step: a probe
+  for the weather object (pointer to the `WindSpeed` field's float), then push it up for a
+  second.
+- **Lightning** on the enemy of every `lightning every`-th dash strike (3), with chance
+  `lightning <0..1>` (0.33). The count runs over the whole game start (Mushin's single strike
+  counts too). **A placeholder:** a sharp double pulse and `Mushin: effect: LIGHTNING on X
+  (dash strike N, ...)`; a miss logs `lightning rolled r, not under c`. The game has a storm's
+  `LightningStrikeChance` (a weather field) and `Thunder`, but no way to call a strike on a
+  place is found. Next step: find the weather's lightning spawn (the code that reads
+  `LightningStrikeChance`) and its position argument.
 
 ## Cutting through guards (`no_guard_cut.txt`)
 
@@ -146,6 +228,10 @@ on any line:
 | `reach <m>` (the dash) | 8 | 1 to 20 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
 | `tag <hex>` (one more tag on the strike's hit) | none | |
+| `jin <x>` (the share of the slowdown Jin escapes) | 1 (his real speed) | 0 to 1 |
+| `wind <x>` (the burst at the start, 0: none) | 1 | 0 to 1 |
+| `lightning <x>` (the chance on a dash strike) | 0.33 | 0 to 1 |
+| `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
 
 ## Resolve: not found (TODO, a probe bout)
 

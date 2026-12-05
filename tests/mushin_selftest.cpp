@@ -459,6 +459,81 @@ void TestGuardCut() {
                                                       Near(FocusAmount(25.0f, false, 6.0f), 25.0f));
 }
 
+void TestJinTime() {
+    // The inverse of the focus's scale, with the whole share (the owner: "do the inverse").
+    Check("jin: x0.1 world, Jin x10", Near(JinFactor(0.1f, 1.0f), 10.0f));
+    Check("jin: x0.3 world, Jin x3.33", Near(JinFactor(0.3f, 1.0f), 1.0f / 0.3f));
+    Check("jin: x0.05 world, Jin x20 (the most)", Near(JinFactor(0.05f, 1.0f), 20.0f));
+    Check("jin: under the least slow, capped", Near(JinFactor(0.01f, 1.0f), kJinMostFactor));
+    Check("jin: nothing slowed, x1", JinFactor(1.0f, 1.0f) == 1.0f);
+    Check("jin: sped up world, x1", JinFactor(6.0f, 1.0f) == 1.0f);
+    Check("jin: a pause (0), x1", JinFactor(0.0f, 1.0f) == 1.0f);
+    Check("jin: NaN, x1", JinFactor(std::nanf(""), 1.0f) == 1.0f);
+    Check("jin: share 0, slowed with the world", JinFactor(0.1f, 0.0f) == 1.0f);
+    Check("jin: half the share, sqrt(10)", Near(JinFactor(0.1f, 0.5f), std::sqrt(10.0f)));
+    Check("jin: share over 1 is 1", Near(JinFactor(0.1f, 3.0f), 10.0f));
+    // The world times Jin's factor is real time again.
+    Check("jin: world x Jin = 1", Near(0.1f * JinFactor(0.1f, 1.0f), 1.0f));
+
+    const uintptr_t jin = 0x12340000, other = 0x56780000;
+    JinStep s = PlanJin(1.0f, jin, false, 0, false, 1.0f, false);
+    Check("jin: no focus, nothing held: nothing", !s.add && !s.remove && !s.forget);
+    s = PlanJin(10.0f, jin, false, 0, false, 1.0f, false);
+    Check("jin: the focus starts: add", s.add && !s.remove && !s.forget);
+    s = PlanJin(10.0f, 0, false, 0, false, 1.0f, false);
+    Check("jin: no Jin: nothing", !s.add && !s.remove);
+    s = PlanJin(10.0f, jin, true, jin, true, 10.0f, false);
+    Check("jin: held, the same: kept", !s.add && !s.remove && !s.forget);
+    s = PlanJin(1.0f, jin, true, jin, true, 10.0f, false);
+    Check("jin: the focus ends: taken away exactly, nothing added", s.remove && !s.add && !s.forget);
+    s = PlanJin(5.0f, jin, true, jin, true, 10.0f, false);
+    Check("jin: the scale changed: replaced", s.remove && s.add);
+    s = PlanJin(10.0f, jin, true, jin, true, 10.0f, true);
+    Check("jin: renewal: replaced", s.remove && s.add);
+    s = PlanJin(10.0f, jin, true, jin, false, 10.0f, false);
+    Check("jin: the game cleared it (a load): forgotten, added again",
+          s.forget && !s.remove && s.add);
+    s = PlanJin(1.0f, jin, true, jin, false, 10.0f, false);
+    Check("jin: cleared and the focus over: forgotten, never removed", s.forget && !s.remove && !s.add);
+    s = PlanJin(10.0f, other, true, jin, true, 10.0f, false);
+    Check("jin: another Jin: the old one is never touched", s.forget && !s.remove && s.add);
+    s = PlanJin(1.0f, 0, true, jin, true, 10.0f, false);
+    Check("jin: Jin gone: forgotten, nothing called", s.forget && !s.remove && !s.add);
+}
+
+void TestEffects() {
+    Settings s = Parse(true, "");
+    Check("effects: jin default 1", Near(s.jin, 1.0f));
+    Check("effects: wind default 1", Near(s.wind, 1.0f));
+    Check("effects: lightning default 0.33", Near(s.lightning, 0.33f));
+    Check("effects: every 3rd", s.lightningEvery == 3);
+    s = Parse(true, "jin 0.5 wind 0 lightning 1 lightning every 2");
+    Check("effects: jin 0.5", Near(s.jin, 0.5f));
+    Check("effects: wind 0", s.wind == 0.0f);
+    Check("effects: lightning 1", Near(s.lightning, 1.0f));
+    Check("effects: lightning every 2", s.lightningEvery == 2);
+    s = Parse(true, "jin 2 wind 5 lightning 1.5 lightning every 0");
+    Check("effects: out of range is the default",
+          Near(s.jin, 1.0f) && Near(s.wind, 1.0f) && Near(s.lightning, 0.33f) &&
+              s.lightningEvery == 3);
+    s = Parse(true, "lightning every 4 slow 0.2");
+    Check("effects: words after lightning every", s.lightningEvery == 4 && Near(s.slow, 0.2f));
+
+    Check("lightning: 1st strike never", !LightningRoll(1, 3, 0.0f, 1.0f));
+    Check("lightning: 2nd strike never", !LightningRoll(2, 3, 0.0f, 1.0f));
+    Check("lightning: 3rd, rolled under", LightningRoll(3, 3, 0.1f, 0.33f));
+    Check("lightning: 3rd, rolled over", !LightningRoll(3, 3, 0.5f, 0.33f));
+    Check("lightning: 6th, rolled under", LightningRoll(6, 3, 0.32f, 0.33f));
+    Check("lightning: chance 0 never", !LightningRoll(3, 3, 0.0f, 0.0f));
+    Check("lightning: every 1", LightningRoll(1, 1, 0.0f, 0.5f));
+    Check("lightning: every 0 never", !LightningRoll(3, 0, 0.0f, 1.0f));
+    int fired = 0;
+    for (int n = 1; n <= 300; ++n) {
+        fired += LightningRoll(n, 3, static_cast<float>(n % 100) / 100.0f, 0.33f) ? 1 : 0;
+    }
+    Check("lightning: about a third of every 3rd", fired >= 25 && fired <= 40);
+}
+
 }  // namespace
 
 int main() {
@@ -475,6 +550,8 @@ int main() {
     TestDashTarget();
     TestStrike();
     TestGuardCut();
+    TestJinTime();
+    TestEffects();
     std::printf("mushin: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

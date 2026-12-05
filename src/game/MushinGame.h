@@ -55,4 +55,15 @@ void NoteStrike(uintptr_t target);
 // RealHit's camera update: the enemy the pose job's draw-cut chose for the dash, once, or 0.
 uintptr_t TakeDashTarget();
 
+// The game's thread (cutsceneskip::NoteImage), each image, after the focus slot was set:
+// `focusScale` is what the slot holds for Mushin (1: no focus, or the standoff's). Jin gets the
+// game's own time dilation of 1/scale (mushin.txt "jin"), so he keeps his real speed in the
+// slowed world; taken away exactly when the focus ends (docs/MUSHIN.md "Jin at real speed").
+void JinTime(float focusScale);
+
+// The effects' hook for each dash strike (Mushin's strike, and each strike of the standoff's
+// dash chain), as it lands on `target`: every `lightning every`-th may call lightning on him
+// (docs/MUSHIN.md "The effects"). `what` names it for the log. Any thread.
+void NoteDashStrike(uintptr_t target, const char* what);
+
 }  // namespace tsv::mushin
