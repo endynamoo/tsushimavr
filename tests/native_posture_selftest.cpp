@@ -110,6 +110,15 @@ void TestGameCrouch() {
     Check("view: not on foot (riding, climbing, a move)", s.Update(55.0f, 120.0f, false, 0.01f) == 120.0f);
     Check("view: the standing height is not learnt in a crouch", std::fabs(s.standing() - 168.0f) < 0.5f);
     Check("view: NAN is passed on", std::isnan(s.Update(55.0f, NAN, true, 0.01f)));
+    // Bout 174: the game's crouch holds his hips at 68 to 71 cm; a crouch-walk at 71 is not
+    // standing, so the standing head is not learnt from it.
+    for (int i = 0; i < 200; ++i) {
+        s.Update(71.0f, 134.0f, true, 0.02f);
+    }
+    Check("view: bout 174, hips at 71 are the crouch, not standing",
+          std::fabs(s.standing() - 168.0f) < 0.5f && s.crouched(), s.standing());
+    Check("view: walking hips (90) are standing", s.Update(90.0f, 166.0f, true, 0.02f) == 166.0f &&
+                                                      !s.crouched());
 }
 
 int main() {

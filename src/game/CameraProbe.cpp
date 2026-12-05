@@ -101,6 +101,7 @@
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
+#include "game/Sneak.h"
 #include "game/SelfTouch.h"
 #include "game/SwingGate.h"
 #include "game/Scabbard.h"
@@ -180,6 +181,11 @@ std::atomic<float> g_upHeight{0.0f};
 std::atomic<bool> g_controlRunning{false};
 std::thread g_controlThread;
 std::wstring g_dir;
+// sneak.txt (game/Sneak.h): read with the other settings, used in PublishHeadOffset.
+std::mutex g_sneakMutex;
+sneak::Settings g_sneak;
+bool g_sneakSaid = false;
+std::atomic<uint64_t> g_scriptedTick{0};  // the last scripted shot of the main view
 
 std::atomic<uint64_t> g_calls{0};
 std::atomic<uint64_t> g_lastWriteLog{0};
@@ -5523,6 +5529,52 @@ void TraceBodyGap(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
         handGap[0], handGap[1], arbiter::HandSpeed());
 }
 
+// The crouch keeper (game/Sneak.h, docs/SNEAK.md): the game's crouch read from his hips, and B
+// pressed when the player crouches for real, stands up again, or when his crouch ended with no
+// button. Never in a fight. From PublishHeadOffset, under its lock.
+void KeepCrouch(float hipsUp, bool onFoot, float dt) {
+    static sneak::CrouchSense sense;
+    static sneak::Keeper keeper;
+    static int said = -1;
+    static bool saidGaveUp = false;
+    sneak::Settings settings;
+    {
+        std::lock_guard lock(g_sneakMutex);
+        settings = g_sneak;
+    }
+    const bool crouched = sense.Update(hipsUp, onFoot, dt);
+    const int now = !sense.known() || !onFoot ? -1 : crouched ? 1 : 0;
+    if (now != said && now >= 0) {
+        Log("sneak: the game's crouch %s (hips %.0f cm up; crouched at or under %.0f, standing "
+            "over %.0f)",
+            now ? "ON" : "off", hipsUp, sneak::kCrouchIn, sneak::kCrouchOut);
+    }
+    said = now;
+    const uint64_t button = input::LastStandButton();
+    sneak::Input in;
+    // Not in a scripted shot, nor for 2 s after one (the game stands him for its scenes).
+    const uint64_t scripted = g_scriptedTick.load(std::memory_order_relaxed);
+    in.known = sense.known() && onFoot && (scripted == 0 || GetTickCount64() - scripted > 2000);
+    in.crouched = crouched;
+    in.drop = g_crouchDrop.load(std::memory_order_relaxed);
+    in.fight = roommove::GameFight();
+    in.sinceButton = button == 0 ? 1e9f : static_cast<float>(GetTickCount64() - button) / 1000.0f;
+    in.dt = dt;
+    const sneak::Why why = keeper.Update(settings, in);
+    if (why != sneak::Why::None) {
+        input::PressB();
+        Log("sneak: B pressed: %s (the player's head %.0f cm down, hips %.0f cm up, try %d)",
+            sneak::WhyName(why), in.drop, hipsUp, keeper.tries());
+    }
+    if (keeper.gaveUp() != saidGaveUp) {
+        saidGaveUp = keeper.gaveUp();
+        if (saidGaveUp) {
+            Log("sneak: %d presses of B did not crouch him: the keeper waits for a crouch that "
+                "holds, a button, or the player standing up", sneak::kMostTries);
+        }
+    }
+}
+
 // Publishes where the drawn head is, from his root, for the camera. `joints` is the
 // unedited model-space pose, so the body turn is applied here. `job` starts with the
 // root matrix.
@@ -5576,6 +5628,7 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
                 drop = g_anchorSettings.crouchDrop;
             }
             gameCrouch = eyeanchor::GameCrouch(hipsUp, onFoot);
+            KeepCrouch(hipsUp, onFoot, dt);
             const float followUp = eyeanchor::CrouchHeight(
                 headUp, hipsUp, standing.standing(), standing.known(), onFoot, drop);
             if (std::isfinite(followUp) && followUp != headUp) {
@@ -11669,6 +11722,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     const uint64_t now = GetTickCount64();
     float base[16]{};
     if (kind == CameraKind::Scripted) {
+        g_scriptedTick.store(now, std::memory_order_relaxed);  // the crouch keeper waits
         g_lockedView.store(0, std::memory_order_relaxed);
         if (CutscenePovActive()) {
             g_anchorCutscene.store(now, std::memory_order_relaxed);  // EyeAnchor's log
@@ -14257,6 +14311,28 @@ void ControlThread() {
                 Log("anchor: crouch eased over %.2f s, down to %.0f cm under standing; sphere "
                     "%.0f cm, margin %.0f cm",
                     settings.crouchTime, settings.crouchDrop, settings.radius, settings.margin);
+            }
+        }
+        // sneak.txt: the crouch keeper's numbers (game/Sneak.h, docs/SNEAK.md). On without it.
+        {
+            std::string text;
+            {
+                std::ifstream file(g_dir + L"sneak.txt");
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            const sneak::Settings settings = sneak::Parse(text);
+            bool changed = false;
+            {
+                std::lock_guard lock(g_sneakMutex);
+                changed = std::memcmp(&g_sneak, &settings, sizeof(settings)) != 0 || !g_sneakSaid;
+                g_sneak = settings;
+                g_sneakSaid = true;
+            }
+            if (changed) {
+                Log("sneak: keep=%d body=%d body_drop=%.0f cm notice=%.2f (the enemies' noticing "
+                    "is not found in the game yet: notice changes nothing, docs/SNEAK.md)",
+                    settings.keep ? 1 : 0, settings.body ? 1 : 0, settings.bodyDrop,
+                    settings.notice);
             }
         }
         // eye_offset.txt: "<forward> <up>" in cm from the head joint to the eyes.

@@ -49,6 +49,10 @@ void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs);
 unsigned long long LastGuardPress();
 // When D-pad down (the heal, which spends Resolve) last went down on the pad, or 0.
 unsigned long long LastDpadDownPress();
+// When a button that may stand Jin up from his crouch (A, B, X, Y, LB, RB, L3, LT, RT) was
+// last down for the game, the player's or the mod's (GetTickCount64), or 0. The crouch keeper
+// (game/Sneak.h) leaves alone a crouch one of them ended.
+unsigned long long LastStandButton();
 // Whether that press was B (a dodge), not LB.
 bool LastGuardWasDodge();
 // Whether LB is down for the game now: the player's, or a hold of the mod's (also one asked

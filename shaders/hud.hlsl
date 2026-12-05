@@ -17,7 +17,9 @@
 cbuffer Hud : register(b0) {
     float4 info;  // band, opacity, key (0: off), layout (0 band, 1 parts)
     float4 mask;  // 1 with the copy from before the UI pass (t1), its threshold, 1 to take out a
-                  // layer over the whole image (HudLayout.h FitFullLayer), unused
+                  // layer over the whole image (HudLayout.h FitFullLayer), where it draws:
+                  // 0 the HUD's quads, 1 the eyes without the quads' parts, 2 the eyes, all
+                  // of the image (xr/WorldUi.h EyesMode: the game's prompts in the world)
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -79,6 +81,9 @@ float4 PSMain(VSOut input) : SV_Target {
     parts = max(parts, PartAlpha(uv, float4(0.68, 0.00, 1.00, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)));
     float where = lerp(bandAlpha, parts, saturate(info.w));
+    // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
+    where = lerp(where, 1.0 - where, saturate(mask.w));
+    where = lerp(where, 1.0, saturate(mask.w - 1.0));
 
     float3 post = source.Sample(linearSampler, uv).rgb;
     float3 pre = beforeUi.Sample(linearSampler, uv).rgb;

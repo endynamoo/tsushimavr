@@ -59,6 +59,15 @@ struct Settings {
     // A layer over the whole image in the UI pass (FitFullLayer, the area banner): 1 takes it
     // out of the quads, 0 leaves the mask as it was (full_layer = 0 in hud.txt).
     bool fullLayer = true;
+    // The game's UI in the eyes out of a fight (xr/WorldUi.h, the owner, bout 174): the interact
+    // prompts, the objective's marker, the wind's prompts where the game puts them in the
+    // world. `prompts = 0` keeps the eyes clean always (as before); `fight_clean = 0` keeps
+    // the UI in the eyes in fights too (the glints with it). `fight_radius`: m to a census
+    // enemy that makes it a fight; `prompts_ease`: s to fade between the two.
+    bool prompts = true;
+    bool fightClean = true;
+    float fightRadius = 15.0f;
+    float promptsEase = 0.3f;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -84,6 +93,8 @@ inline Settings Valid(Settings s) {
     s.bottom = Clamp(s.bottom, -60.0f, 0.0f);
     s.top = Clamp(s.top, -30.0f, 30.0f);
     s.mask = Clamp(s.mask, 0.005f, 0.5f);
+    s.fightRadius = Clamp(s.fightRadius, 0.0f, 100.0f);
+    s.promptsEase = Clamp(s.promptsEase, 0.0f, 3.0f);
     return s;
 }
 
@@ -123,6 +134,10 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "top")) s.top = value;
         else if (!std::strcmp(name, "mask")) s.mask = value;
         else if (!std::strcmp(name, "full_layer")) s.fullLayer = value != 0.0f;
+        else if (!std::strcmp(name, "prompts")) s.prompts = value != 0.0f;
+        else if (!std::strcmp(name, "fight_clean")) s.fightClean = value != 0.0f;
+        else if (!std::strcmp(name, "fight_radius")) s.fightRadius = value;
+        else if (!std::strcmp(name, "prompts_ease")) s.promptsEase = value;
     }
     return Valid(s);
 }

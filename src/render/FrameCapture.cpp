@@ -678,6 +678,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.sequence = slot.fenceValue;
     slot.frame.beforeUi = haveBeforeUi;
     slot.frame.hudNothing = hudNothing;
+    slot.frame.clean = cleanWorld;
     slot.frame.view = view;
     ++s.stats.submitted;
 }

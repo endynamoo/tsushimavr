@@ -265,6 +265,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"unsupported_build.txt", L"view_patch.txt",
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
+        L"sneak.txt",  // the crouch keeper's numbers, on without it (docs/SNEAK.md)
     };
     return all;
 }

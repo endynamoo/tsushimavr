@@ -288,7 +288,11 @@ private:
 //   - The view's height: in the game's crouch the drawn head is kept at least as high as it
 //     stands, less `maxDrop` (0: not at all). The player's own head (the headset) decides how
 //     low the view goes; crouching for real still lowers it, and his legs (NativeLegs.h).
-inline constexpr float kHipsTall = 70.0f;      // cm over his root: standing (or walking)
+//   - Bout 174: the game's crouch holds his hips at 68 to 71 cm, so a line at 70 read the crouch
+//     as starting and ending several times a second ("the game's crouch STARTS ... ends (hips
+//     70 cm up)"), and his standing head was learnt from crouched frames (131 to 137 cm, not
+//     about 160). Standing and walking are 90 to 98: the line is now 82, between the two.
+inline constexpr float kHipsTall = 82.0f;      // cm over his root: standing (or walking)
 inline constexpr float kHipsCrouched = 40.0f;  // the game's crouch is above this
 inline constexpr float kGameCrouchDrop = 0.0f; // cm the view may follow the game's crouch
 

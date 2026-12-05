@@ -195,6 +195,7 @@ void Stop() {
 namespace {
 std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
+std::atomic<uint64_t> g_standButton{0};  // LastStandButton
 std::atomic<uint64_t> g_pressStartUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
@@ -368,6 +369,13 @@ void Update(const GamepadState& state) {
                 effective.leftShoulder ? lbBy : "");
         }
     }
+    // The buttons that may stand Jin up from his crouch, down for the game now (sneak: the
+    // keeper leaves a crouch alone that one of them ended; game/Sneak.h).
+    if (effective.a || effective.b || effective.x || effective.y || effective.leftShoulder ||
+        effective.rightShoulder || effective.leftThumb || effective.leftTrigger > 0.5f ||
+        effective.rightTrigger > 0.5f) {
+        g_standButton.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     static GamepadState previous{};
     if (effective.a && !previous.a) Log("input: A pressed");
     if (effective.b && !previous.b) Log("input: B pressed");
@@ -460,6 +468,7 @@ void PulseAttack() {
 }
 
 unsigned long long LastGuardPress() { return g_guardPress.load(std::memory_order_relaxed); }
+unsigned long long LastStandButton() { return g_standButton.load(std::memory_order_relaxed); }
 unsigned long long LastDpadDownPress() { return g_dpadDownPress.load(std::memory_order_relaxed); }
 bool LastGuardWasDodge() { return g_guardWasB.load(std::memory_order_relaxed); }
 
