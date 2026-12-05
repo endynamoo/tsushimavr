@@ -38,6 +38,8 @@
 ## Being built
 
 ## Queued (bout 164 notes)
+- NEXT: Mushin keeps Jin at full speed (his animation and moves x10 to cancel the world's x0.1), plus an effects hook on Mushin: a wind burst from all sides at the start, and a chance of a lightning strike on every third dash strike.
+- Mushin drains 1 Resolve per 5 s (needs the Resolve probe: heal twice with D-pad down).
 - One shading: the game switches to prettier, costlier rendering in cutscenes; keep the cheaper one in Jin's-eyes scenes, allow it only in theater scenes.
 - The intro's opening ceiling jitter (the game moving things) and a visible re-render in the first scenes.
 - The hittables registry: every character, animal and prop hittable through one list.
