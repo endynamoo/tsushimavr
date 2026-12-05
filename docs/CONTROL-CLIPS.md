@@ -16,6 +16,23 @@ The launcher's Controls page shows each control as a card: a short looping clip 
    One clip: `python tools/cut_control_clip.py SRC.mp4 START DUR build/clips_controls/draw-sword.gif`. The tool keeps the right eye only, by the tag (every other frame, no blending), at 15 fps and about 240 px wide, looping, under about 400 KB; `--selftest` checks it on a fake recording.
 5. Look at them: start `build\bin\TsushimaVR.exe --page 7` (it finds `build\clips_controls` next to `build\bin`).
 
+## Refreshing the clips after a test session
+
+Every test bout is recorded (`boutN.mp4` with eye_tag.txt, `boutN_start.txt`, `boutN_log.txt`) and the controller overlay is drawn in its corners, so the session's own takes can fill the cards without a separate recording:
+
+```
+python tools/auto_control_clips.py build\housekeeping\build\launcher\build\clips 160-167 --dry-run
+python tools/auto_control_clips.py build\housekeeping\build\launcher\build\clips 160-167
+```
+
+1. It reads each bout's log for the actions it knows (draw and sheathe from the `draw:` states, `Mushin: BEGINS` then `STRIKE`, `tanto: TAKEN` then `FREE`, `wipe: STARTED` then `FINISHED`, `block: an attack ... : block`, `real hit: swing` (cut, thrust, two hands), `finisher: START`, `climb: START` off the horse, `horse: ... thumb on the rest at the mouth`, the `reins: NOW ...` steering, `horse: WALKING`, on foot after riding, `bow: RG took an arrow`, `ReticleBow ... OPENED`, `gadgets: RG took the ...`, `vr menu: OPEN ... (prayer clap)`, `skip: A held ... skipping`, `standoff: START`), each with its clip name, a pre-roll and a length (`scan` in the tool).
+2. A log time becomes a video offset: the log's local time minus `datetime.fromtimestamp(boutN_start.txt)`.
+3. Per clip it takes the cleanest take (the strike followed, the tanto came free, ...), then the later bout, then the later time; a take with no eye tag is passed over.
+4. It cuts `build\clips_controls\<clip>.gif` and `<clip>.mp4` with cut_control_clip.py's one-eye cut, and keeps a clip that is there unless `--force` (delete one clip's .gif to redo only that one).
+5. `build\clips_controls\REPORT.md` lists what was cut (bout, log time, video offset) and every card still without a clip with what to record: the next session's list.
+
+Then look at every new clip before it ships (a log event is not always a good picture: the right moment, but the hands may be out of view), and look at the page as a player would: `TsushimaVR.exe --page 7 --controls-tab N --no-update-check` in a fake game folder (an empty `GhostOfTsushima.exe`, the clips in `TsushimaVR\clips\`). It also cuts `draw-tanto`, `motion-guide` and `skip-cutscene`, which have no card (or no `clip`) in ControlsTable.h yet. `--selftest` checks the log rules and the time conversion.
+
 ## Where they go
 
 - **Development**: `build\clips_controls\<clip>.gif` (not committed: clips are game footage; the owner approves each one first).
