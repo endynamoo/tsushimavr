@@ -1294,6 +1294,10 @@ constexpr unsigned kFinisherPressMs = 150;
 std::mutex g_tantoLock;
 TantoFeed g_tanto;
 uint64_t g_tantoTick = 0;
+// A held scabbard (SetScabbard, Scabbard.h): the pose's last feed, and when it came.
+std::mutex g_scabbardLock;
+ScabbardFeed g_scabbard;
+uint64_t g_scabbardTick = 0;
 float TantoDamage() {
     std::lock_guard guard(g_tantoLock);
     return g_tanto.config.damage;
@@ -3342,6 +3346,12 @@ void SetTanto(const TantoFeed& feed) {
     g_tantoTick = GetTickCount64();
 }
 
+void SetScabbard(const ScabbardFeed& feed) {
+    std::lock_guard guard(g_scabbardLock);
+    g_scabbard = feed;
+    g_scabbardTick = GetTickCount64();
+}
+
 bool TantoInHand() {
     std::lock_guard guard(g_tantoLock);
     return g_tanto.held && g_tantoTick != 0 && GetTickCount64() - g_tantoTick <= 100;
@@ -3381,6 +3391,182 @@ void PostDeferred(uintptr_t ignore, bool props, const swing::Ray* rays, int coun
         posted->point[i] = rays[i].point;
     }
     groundray::PostBlade(ask);
+}
+
+// --- A held scabbard's blunt hits (Scabbard.h, scabbard.txt) -------------------------------
+
+// A ray of the held scabbard met something: a person (never an ally, an animal, Jin's horse)
+// takes the katana's hit times its blunt share. Its own attack id, no guard, no finisher, not
+// kept for LastHits (no cuts or dismemberment). True if it was a hit.
+bool BluntMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3],
+               bool poke, const ScabbardFeed& feed, scabbard::Swing* swing) {
+    uintptr_t parts = 0;
+    animal::Class cls = animal::Class::Other;
+    const uintptr_t target = CharacterIn(jin, ray, &parts, &cls);
+    if (!target || parts != target + kPartsOf) {
+        return false;
+    }
+    animal::Seen seen;
+    if (Judge(target, cls, &seen) != animal::Target::Person || IsAlly(target) ||
+        !swing->May(target)) {
+        return false;
+    }
+    const float before = Health(target);
+    if (!(before > 0.0f)) {
+        return false;
+    }
+    uintptr_t weapon = FindKatana(jin);
+    if (!weapon) {
+        weapon = g_seen.load(std::memory_order_relaxed);
+        if (!weapon || OwnerOfWeapon(weapon) != jin) {
+            return false;
+        }
+    }
+    Hit hit;
+    if (const char* why = ReadWeapon(weapon, &hit)) {
+        static uint64_t said = 0;
+        if (GetTickCount64() - said >= 2000) {
+            said = GetTickCount64();
+            Log("blunt: no hit with %s: %s", scabbard::KindName(feed.kind), why);
+        }
+        return false;
+    }
+    bool may = false;
+    if (!MayHit(weapon, target, &may) || !may) {
+        return false;
+    }
+    float normal = 0.0f, speed = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        hit.at[k] = ray.at[k];
+        hit.speed[k] = velocity[k];
+        normal += ray.normal[k] * ray.normal[k];
+        speed += velocity[k] * velocity[k];
+    }
+    normal = std::sqrt(normal);
+    speed = std::sqrt(speed);
+    if (!(normal > 0.9f && normal < 1.1f) || !std::isfinite(speed)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        hit.out[k] = ray.normal[k] / normal;
+        hit.speed[k] *= speed > kFastest ? kFastest / speed : 1.0f;
+    }
+    hit.at[3] = 1.0f;
+    hit.speed[3] = 3.0f;
+    hit.target = target;
+    hit.targetPart = ray.part;
+    hit.id = Function<NewIdFn>(kNewId)();
+    const float plain = hit.amount;
+    hit.amount = scabbard::Amount(plain, feed.kind, poke, feed.config);
+    if (!(hit.amount > 0.0f)) {
+        return false;
+    }
+    Log("blunt: %s %s %llX (%.2f health) at %.0f cm/s: %.1f (the katana's %.1f, times %.2f)",
+        scabbard::KindName(feed.kind), poke ? "POKES" : "hits",
+        static_cast<unsigned long long>(target), before, speed, hit.amount, plain,
+        scabbard::Share(feed.kind, poke, feed.config));
+    if (!MakeHit(hit)) {
+        return false;
+    }
+    swing->Hit(target);
+    NoteFoe(target);
+    FeelHit(hit.amount, before);
+    return true;
+}
+
+// Follows a held scabbard: three places along it and the line between its ends; while it
+// moves fast enough, their rays (cast here, or on the game's threads an image later as the
+// swing's are: RayBatch.h).
+void BluntUpdate(uintptr_t jin, uintptr_t ignore, bool may, float dt) {
+    constexpr int kPlaces = 3;
+    constexpr int kRaysMade = kPlaces + 1;
+    static scabbard::Swing swing;
+    static float last[kPlaces][3] = {};
+    static bool lastKnown = false;
+    static uint32_t posted = 0, next = 0;
+    static float postedVelocity[kRaysMade][3] = {};
+    static bool postedPoke = false;
+    static ScabbardFeed postedFeed;
+    static raybatch::Answer<groundray::BladeHit> answer;
+    ScabbardFeed feed;
+    bool fresh = false;
+    {
+        std::lock_guard guard(g_scabbardLock);
+        feed = g_scabbard;
+        fresh = g_scabbardTick != 0 && GetTickCount64() - g_scabbardTick <= 100;
+    }
+    const bool on = may && fresh && feed.held && jin && ignore && scabbard::Hits(feed.config);
+    if (posted && groundray::TakeBlade(posted, &answer)) {
+        for (int i = 0; i < answer.count && on; ++i) {
+            if (answer.hit[i] && BluntMeet(jin, answer.blade[i], postedVelocity[i], postedPoke,
+                                           postedFeed, &swing)) {
+                break;
+            }
+        }
+        posted = 0;
+    }
+    if (!on || !(dt > 0.0f) || dt > 0.5f) {
+        lastKnown = false;
+        swing.Update(0.0f, feed.config);
+        return;
+    }
+    float now[kPlaces][3];
+    for (int i = 0; i < kPlaces; ++i) {
+        const float t = static_cast<float>(i) / (kPlaces - 1);
+        for (int k = 0; k < 3; ++k) {
+            now[i][k] = feed.from[k] + (feed.to[k] - feed.from[k]) * t;
+        }
+    }
+    float velocity[kRaysMade][3] = {};
+    float fastest = 0.0f;
+    bool jump = false;
+    for (int i = 0; i < kPlaces && lastKnown; ++i) {
+        float size = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            velocity[i][k] = (now[i][k] - last[i][k]) / dt;
+            size += velocity[i][k] * velocity[i][k];
+        }
+        size = std::sqrt(size);
+        jump = jump || !(size <= swing::kFastest);
+        fastest = std::fmax(fastest, size);
+    }
+    std::memcpy(velocity[kPlaces], velocity[kPlaces - 1], sizeof(velocity[kPlaces]));
+    swing.Update(lastKnown && !jump ? fastest : 0.0f, feed.config);
+    if (lastKnown && !jump && swing.fast()) {
+        const bool poke = scabbard::IsPoke(velocity[kPlaces - 1], feed.from, feed.to);
+        float from[kRaysMade][3], to[kRaysMade][3];
+        for (int i = 0; i < kPlaces; ++i) {
+            std::memcpy(from[i], last[i], sizeof(from[i]));
+            std::memcpy(to[i], now[i], sizeof(to[i]));
+        }
+        std::memcpy(from[kPlaces], feed.from, sizeof(from[kPlaces]));
+        std::memcpy(to[kPlaces], feed.to, sizeof(to[kPlaces]));
+        if (groundray::CanCast()) {
+            for (int i = 0; i < kRaysMade; ++i) {
+                groundray::BladeHit ray;
+                if (groundray::CastBlade(from[i], to[i], ignore, &ray) &&
+                    BluntMeet(jin, ray, velocity[i], poke, feed, &swing)) {
+                    break;
+                }
+            }
+        } else if (!posted && groundray::CanDefer()) {
+            raybatch::Ask ask;
+            ask.id = posted = 0x80000000u | (++next & 0x7FFFFFFFu);
+            ask.count = kRaysMade;
+            ask.ignore = ignore;
+            for (int i = 0; i < kRaysMade; ++i) {
+                std::memcpy(ask.from[i], from[i], sizeof(ask.from[i]));
+                std::memcpy(ask.to[i], to[i], sizeof(ask.to[i]));
+                ask.use[i] = true;
+            }
+            std::memcpy(postedVelocity, velocity, sizeof(postedVelocity));
+            postedPoke = poke;
+            postedFeed = feed;
+            groundray::PostBlade(ask);
+        }
+    }
+    std::memcpy(last, now, sizeof(last));
+    lastKnown = true;
 }
 
 // Judges the answers that came, as the loop in Update judges its own rays: in order, the
@@ -3648,6 +3834,23 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     // the game's attack into a block (2026-12-02: LB 0.13 s after X, with both hands on the
     // sword), so the player seemed to keep the move from the game.
     const bool blade = known && !dead && !Finishing();
+    {
+        // A held scabbard guards too (scabbard.txt), and hits (BluntUpdate).
+        ScabbardFeed held;
+        bool fresh = false;
+        {
+            std::lock_guard guard(g_scabbardLock);
+            held = g_scabbard;
+            fresh = g_scabbardTick != 0 && now - g_scabbardTick <= 100;
+        }
+        const bool guards = fresh && held.held && !dead && !Finishing() &&
+                            scabbard::Blocks(held.config);
+        blockhit::SetHeldGuard(guards ? held.from : nullptr, guards ? held.to : nullptr);
+        BluntUpdate(jin, ignore,
+                    !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
+                        g_ready.load(std::memory_order_relaxed) && !g_failed.load(),
+                    dt);
+    }
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
     arrows::Update(jin, blade ? world[0] : nullptr, blade ? world[swing::kPoints - 1] : nullptr,

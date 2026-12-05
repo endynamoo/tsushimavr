@@ -725,6 +725,18 @@ set_target_properties(sword_body_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the scabbard and the tanto's sheath as physical things and weapons
+# (Scabbard.h, scabbard.txt). Run:
+#   build\bin\scabbard_selftest.exe
+add_executable(scabbard_selftest tests/scabbard_selftest.cpp)
+target_include_directories(scabbard_selftest PRIVATE src)
+target_compile_options(scabbard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(scabbard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sparks where the blade meets solid things (sparks.txt). Run:
 #   build\bin\contact_sparks_selftest.exe
 add_executable(contact_sparks_selftest tests/contact_sparks_selftest.cpp)

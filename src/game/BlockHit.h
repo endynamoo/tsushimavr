@@ -21,6 +21,10 @@ bool On();  // it is on, and ready: the game's own block can be left out
 // The camera update only, which is on the thread of the game's hits. `hilt` and `tip` are the
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
+// The camera update only, before Update: a held scabbard or sheath (Scabbard.h, scabbard.txt),
+// its ends in the world (cm), or null. It guards as a stand-in for the blade: alone when no
+// blade is in the hand, else against each weapon whichever of the two is nearer it.
+void SetHeldGuard(const float* from, const float* to);
 
 // What stopped the blade.
 enum class Source : uint8_t {

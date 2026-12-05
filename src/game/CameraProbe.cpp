@@ -101,6 +101,7 @@
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
 #include "game/SwingGate.h"
+#include "game/Scabbard.h"
 #include "game/SwordBody.h"
 #include "game/GrabChoice.h"
 #include "game/Tanto.h"
@@ -606,6 +607,13 @@ std::atomic<bool> g_tantoProbe{false};    // tanto_probe.txt: Jin's carried thin
 std::atomic<bool> g_tantoGrip{false};     // the right hand holds the tanto: its fingers close
 std::atomic<bool> g_tantoClaim{false};    // a right grip pressed now is the tanto's, not the katana's
 std::atomic<bool> g_tantoOut{false};      // the tanto is out of its sheath (the right hand is its)
+// The tanto's sheath in the left hand (Scabbard.h, bout 169): a left grip pressed now is the
+// sheath's (not the katana's scabbard's), and the sheath is held.
+std::atomic<bool> g_sheathClaim{false};
+std::atomic<bool> g_sheathHeld{false};
+// scabbard.txt (Scabbard.h): a held scabbard or sheath blocks and hits (g_scabbardMutex).
+std::mutex g_scabbardMutex;
+scabbard::Config g_scabbardConfig;
 std::atomic<uint32_t> g_giveBacks{0};     // the katana given back (a load, fast travel, alive again)
 std::atomic<float> g_crouchDrop{0.0f};    // the legs' drop (cm): the player crouches
 // Grabs by the palm's way (GrabChoice.h, bout 155): each hand's palm (out of it, Jin's model
@@ -1992,7 +2000,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             // fell: the hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
             gadgetPress[side] = xr::GadgetHasGrip(side) ||
                                 (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
-                                               g_tantoOut.load(std::memory_order_relaxed)));
+                                               g_tantoOut.load(std::memory_order_relaxed))) ||
+                                (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
+                                               g_sheathHeld.load(std::memory_order_relaxed)));
         }
         gadgetPress[side] = gadgetPress[side] && held;
         gripWas[side] = held;
@@ -2886,10 +2896,23 @@ float TouchSword(const float world[16], bool held, const char* why, const heldbl
 // `blade` is which blade (HeldBlade.h): the katana, or the tanto in its reverse grip, whose
 // sheath (`sheath`, his model space, its blade along +Z from 0 to its tip) is left out instead
 // of the scabbard's path, so that it still goes in at his waist.
+// `sheaths` (Scabbard.h, bout 169): the katana's scabbard as shown, the tanto's sheath and the
+// other blade where it lies stop it too, by the same solve; a blade at its OWN sheath's mouth,
+// in line, goes in (scabbard::MouthOpen). Its first touch of one is a small Impact tick.
+struct SheathColliders {
+    bool katana = false;
+    float katanaPose[16] = {};  // joint 592 as shown (draw.scabbard on it)
+    bool tanto = false;
+    float tantoPose[16] = {};   // where the tanto rests, or the held sheath
+    float tantoLength = tanto::kTipEnd;
+    bool other = false;         // the other blade, lying where it fell
+    swordbody::Capsule otherBlade;
+};
+
 float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::Torso& torso,
                       const float scabbard[16], bool held, const char* why, bool glide,
                       const heldblade::Spec& blade, const float* sheath,
-                      nativearms::HandTarget* target) {
+                      const SheathColliders& sheaths, nativearms::HandTarget* target) {
     static std::mutex mutex;
     static swordbody::Stopper stopper;
     static LARGE_INTEGER last{};
@@ -2980,6 +3003,40 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
     }
     swordbody::Capsule capsules[swordbody::kMostCapsules];
     swordbody::Build(body, capsules);
+    // The scabbard, the sheath and the other blade (Scabbard.h): never its own at the mouth.
+    const bool isTanto = blade.kind == heldblade::Kind::Tanto;
+    const float tipAt[3] = {0.0f, blade.curved ? nativedraw::CurveY(blade.tip, radius, level) : 0.0f,
+                            blade.tip};
+    static bool openWas = false;
+    bool open = false;
+    if (sheaths.katana && nativesword::Rigid(sheaths.katanaPose)) {
+        const bool own = !isTanto && scabbard::MouthOpen(model, tipAt, sheaths.katanaPose,
+                                                         scabbard::kKatanaTo,
+                                                         scabbard::kKatanaRadius, radius, level);
+        open = open || own;
+        if (!own) {
+            scabbard::KatanaCapsules(sheaths.katanaPose, radius, level,
+                                     &capsules[swordbody::kScabbardNear]);
+        }
+    }
+    if (sheaths.tanto && nativesword::Rigid(sheaths.tantoPose)) {
+        const bool own = isTanto && scabbard::MouthOpen(model, tipAt, sheaths.tantoPose,
+                                                        sheaths.tantoLength + scabbard::kTantoMore,
+                                                        scabbard::kTantoRadius);
+        open = open || own;
+        if (!own) {
+            scabbard::TantoCapsule(sheaths.tantoPose, sheaths.tantoLength,
+                                   &capsules[swordbody::kSheath]);
+        }
+    }
+    if (sheaths.other) {
+        capsules[swordbody::kOtherBlade] = sheaths.otherBlade;
+    }
+    if (open != openWas) {
+        Log("swordbody: %s at its own %s's mouth, in line: %s", heldblade::KindName(blade.kind),
+            isTanto ? "sheath" : "scabbard", open ? "it may go in" : "it stops there again");
+        openWas = open;
+    }
     // Never near the scabbard's path, so that the blade goes in at his hip; for the tanto,
     // its sheath's at his waist (straight, from its pommel to past its tip).
     constexpr int kSkipParts = 4;
@@ -3009,6 +3066,25 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
     bladetouch::ToWorld(shape.hand, model, pivot);
     if (!why || glide) {
         swordbody::MoveHand(fix, pivot, target->wrist, target->fingers, target->thumb);
+    }
+    {
+        // Its first touch of a scabbard, a sheath or the other blade: a small Impact tick
+        // (Haptics.h), and a line.
+        constexpr uint32_t kThings = (1u << swordbody::kScabbardNear) |
+                                     (1u << swordbody::kScabbardFar) |
+                                     (1u << swordbody::kSheath) | (1u << swordbody::kOtherBlade);
+        static uint32_t metWas = 0;
+        const uint32_t met = stopper.met() & kThings;
+        const uint32_t fresh = met & ~metWas;
+        if (fresh) {
+            xr::TickPulse(fresh & (1u << swordbody::kOtherBlade) ? 0.45f : 0.3f,
+                          haptics::Category::Impact);
+            Log("swordbody: %s met %s", heldblade::KindName(blade.kind),
+                fresh & (1u << swordbody::kOtherBlade) ? "the other blade"
+                : fresh & (1u << swordbody::kSheath)   ? "the tanto's sheath"
+                                                       : "the katana's scabbard");
+        }
+        metWas = met;
     }
     QueryPerformanceCounter(&done);
     slowest = std::fmax(slowest, 1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
@@ -4094,6 +4170,12 @@ struct TantoPose {
     // hand from there (picked up), the place it came from.
     float fallen[16] = {};
     bool fromGround = false;
+    // Its sheath in the left hand (Scabbard.h SheathHold): its own joint (594) moved so that
+    // the sheath is at `sheath`, written by PoseTanto while it is not where it rests.
+    bool sheathMoved = false;
+    bool sheathHeld = false;
+    uint32_t sheathJoint = tanto::kJoint;
+    float sheathJointPose[16] = {};
 };
 std::mutex g_tantoPoseMutex;
 TantoPose g_tantoPose;
@@ -4110,7 +4192,8 @@ bool BowOnHand();  // the bow is out, on joint 639 (the game's): below
 // The katana's and the tanto's reach for the right grip, and the tanto's draw (Tanto.h). After
 // DriveDraw, in the same image: `wrists` the player's (model space), `root` Jin's.
 void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const float wrists[2][3],
-                const bool tracked[2], const nativedraw::SwordDraw::Output& draw) {
+                const bool tracked[2], const nativedraw::SwordDraw::Output& draw,
+                const float leftHand[16]) {
     using tanto::Event;
     using tanto::Pick;
     using tanto::State;
@@ -4137,6 +4220,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static float pickFrom[16] = {};
     static bool pickClaim = false;  // the last image: a right grip now takes it from the ground
     static uint32_t giveBacks = g_giveBacks.load(std::memory_order_relaxed);
+    // Its sheath in the left hand (Scabbard.h): the hold, its joint on the hips while it rests
+    // (so that a moved joint is never read back as where it rests), and the left grip's pick.
+    static scabbard::SheathHold sheathHold;
+    static bool sheathMovedWas = false;
+    static float jointInHips[16] = {};
+    static bool jointInHipsKnown = false;
+    static scabbard::LeftPick lastLeft = scabbard::LeftPick::None;
+    static bool leftGripWas = false;
     std::lock_guard lock(mutex);
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -4164,10 +4255,24 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // one it came from. Its sheath stays there, and so does where it is put back.
     const uint32_t own = !thing ? 0 : attachedItem == thing->item ? attachedFrom : thing->joint;
     float objModel[16]{}, jointModel[16]{};
-    const bool known = thing && own < count &&
-                       nativesword::Carry(thing->world, root, kIdentity, objModel) &&
-                       ReadFloats(joints + own * 0x40, jointModel, 16) &&
-                       nativesword::Rigid(jointModel);
+    bool known = thing && own < count &&
+                 nativesword::Carry(thing->world, root, kIdentity, objModel) &&
+                 ReadFloats(joints + own * 0x40, jointModel, 16) &&
+                 nativesword::Rigid(jointModel);
+    {
+        // While its sheath is held or on its way back, its joint is the mod's: where it rests
+        // comes from the hips, as learnt while it rested.
+        float hips[16]{};
+        const bool hipsKnown = ReadFloats(joints + nativelegs::kHips * 0x40, hips, 16) &&
+                               nativesword::Rigid(hips);
+        if (known && hipsKnown && sheathMovedWas && jointInHipsKnown) {
+            nativedraw::Compose(jointInHips, hips, jointModel);
+        } else if (known && hipsKnown && !sheathMovedWas) {
+            jointInHipsKnown = nativesword::Carry(jointModel, hips, kIdentity, jointInHips);
+        } else if (sheathMovedWas && !(hipsKnown && jointInHipsKnown)) {
+            known = false;
+        }
+    }
     // Its own joint may be moved only if nothing else hangs on it (bout 152: type 42, its
     // sheath, does), and it is none of the joints the mod already moves for the katana, the
     // scabbard, the bow and the hands.
@@ -4187,7 +4292,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     std::memcpy(rootWas, root, sizeof(rootWas));
     // Not just after it was shown out of its sheath: its place is read one image late.
     storedImages = blade.state() == State::Stored ? (storedImages < 1000 ? storedImages + 1 : 1000) : 0;
-    if (known && still && storedImages > 10 && !attachedItem) {
+    if (known && still && storedImages > 10 && !attachedItem && !sheathMovedWas) {
         float local[16];
         if (nativesword::Carry(objModel, jointModel, kIdentity, local)) {
             if (!offsetKnown || !nativedraw::Blend(offset, local, 0.2f, offset)) {
@@ -4206,6 +4311,77 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     const float length = tanto::TipOf(thing && thing->boxed ? thing->box[6] : NAN);
     const float handle = tanto::HandleMiddle(thing && thing->boxed ? thing->box[2] : NAN);
+
+    // Its sheath in the left hand (Scabbard.h, bout 169): a left grip near it takes it, if it
+    // scores best of the katana's scabbard, the sheath, the bow and the gadgets. Only while the
+    // tanto is moved by another joint (`attach`, 637 by default), so that 594 carries only the
+    // sheath, or the sheath with the tanto in it.
+    float sheathHome[16]{};
+    std::memcpy(sheathHome, sheath, sizeof(sheathHome));
+    scabbard::SheathHold::Output held;
+    {
+        const bool leftGrip = xr::GripHeld(0) && !realhit::JinIsDead();
+        const bool leftPressed = leftGrip && !leftGripWas;
+        leftGripWas = leftGrip;
+        const bool bowUp = BowOnHand() || xr::BowGripHeld();
+        const bool movable = known && cfg.attach != 0 && own == tanto::kJoint;
+        scabbard::LeftReach left;
+        left.scabbard = draw.hold[0] ? 0.0f : draw.reach[0];
+        left.scabbardFree = !draw.scabbardDropped && draw.reach[0] >= 0.0f;
+        if (movable && tracked[0]) {
+            const float middle[3] = {0.0f, 0.0f, 0.5f * length};
+            float at[3];
+            nativedraw::ToModel(middle, sheath, at);
+            left.sheath = std::hypot(wrists[0][0] - at[0], wrists[0][1] - at[1],
+                                     wrists[0][2] - at[2]);
+        }
+        left.sheathFree = movable && tracked[0] && !draw.hold[0] && !bowUp &&
+                          xr::GadgetHeld(0) == torsogadgets::Item::None &&
+                          !g_leftOnHilt.load(std::memory_order_relaxed) && HeroRiding() == 0;
+        {
+            std::lock_guard palm(g_grabMutex);
+            const uint64_t tick = GetTickCount64();
+            left.hand.palmKnown = tracked[0] && g_palmTick[0] != 0 && tick - g_palmTick[0] <= 100;
+            std::memcpy(left.hand.palm, g_palm[0], sizeof(left.hand.palm));
+            left.weights = g_grabWeights;
+            left.gadget = xr::GadgetHeld(0) == torsogadgets::Item::None ? g_gadgetNear[0] : -1.0f;
+            left.gadgetReach = g_gadgetReach[0];
+            left.gadgetFree = left.gadget >= 0.0f;
+        }
+        const scabbard::LeftPick pick = scabbard::ChooseLeft(left);
+        static scabbard::LeftPick saidPick = scabbard::LeftPick::None;
+        if (pick != saidPick && (pick == scabbard::LeftPick::Sheath ||
+                                 saidPick == scabbard::LeftPick::Sheath)) {
+            Log("sheath: the left grip would take %s (the sheath %.0f cm, the scabbard %.0f, a "
+                "gadget %.0f)", scabbard::LeftName(pick), left.sheath, left.scabbard, left.gadget);
+        }
+        saidPick = pick;
+        scabbard::SheathHold::Input hold;
+        hold.dt = dt;
+        hold.grip = leftGrip;
+        hold.take = leftPressed && lastLeft == scabbard::LeftPick::Sheath &&
+                    !xr::GadgetHasGrip(0);
+        hold.handValid = tracked[0] && nativesword::Rigid(leftHand);
+        std::memcpy(hold.hand, leftHand, sizeof(hold.hand));
+        hold.homeValid = movable;
+        std::memcpy(hold.home, sheath, sizeof(hold.home));
+        hold.away = HeroRiding() != 0 || HeroInFinisher() || realhit::Finishing() ||
+                    realhit::JinIsDead() || bowUp;
+        held = sheathHold.Update(hold);
+        if (held.taken) {
+            Log("sheath: the tanto's sheath TAKEN in the left hand");
+            xr::TickPulse(0.4f);
+        } else if (held.released) {
+            Log("sheath: the tanto's sheath let go %.0f cm from the belt: back to it", held.off);
+        }
+        lastLeft = pick;
+        g_sheathClaim.store(pick == scabbard::LeftPick::Sheath, std::memory_order_relaxed);
+        g_sheathHeld.store(held.held, std::memory_order_relaxed);
+        if (held.moved) {
+            std::memcpy(sheath, held.pose, sizeof(sheath));
+        }
+        sheathMovedWas = held.moved;
+    }
 
     // Which blade the right grip takes (the owner: the katana, unless crouched).
     tanto::Reach reach;
@@ -4348,6 +4524,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     pickClaim = mayPick;
     const uint32_t gave = g_giveBacks.load(std::memory_order_relaxed);
     in.giveBack = gave != giveBacks || shared;
+    in.sheathHeld = held.held;  // wider to go in (Tanto.h kAlignHeld)
     giveBacks = gave;
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
@@ -4494,6 +4671,10 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.safe = p.attach ? target < count : sharedWith < 0 && !reserved && offsetKnown;
     std::memcpy(p.sheath, sheath, sizeof(p.sheath));
     std::memcpy(p.offset, offset, sizeof(p.offset));
+    p.sheathHeld = held.held;
+    p.sheathJoint = own;
+    p.sheathMoved = held.moved && known &&
+                    scabbard::MovedJoint(jointModel, sheathHome, held.pose, p.sheathJointPose);
     p.length = length;
     p.handle = handle;
     p.grip = cfg.grip;
@@ -4616,6 +4797,12 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
     {
         std::lock_guard pose(g_tantoPoseMutex);
         p = g_tantoPose;
+    }
+    // Its sheath in the left hand, or on its way back to the belt (Scabbard.h): its own joint,
+    // which carries the sheath (and the tanto, while it is in it).
+    if (p.sheathMoved && p.tick && GetTickCount64() - p.tick <= 100 && p.sheathJoint < count &&
+        nativesword::Rigid(p.sheathJointPose)) {
+        WriteJoint(joints, p.sheathJoint, p.sheathJointPose);
     }
     realhit::TantoFeed feed;
     {
@@ -4823,6 +5010,71 @@ bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
     return held;
 }
 
+// The tanto's sheath where it is (on the belt or in the left hand), and the tanto lying where
+// it fell while the katana is in the hand (Scabbard.h colliders).
+void TantoColliders(SheathColliders* out, bool tantoHeld) {
+    TantoPose p;
+    {
+        std::lock_guard pose(g_tantoPoseMutex);
+        p = g_tantoPose;
+    }
+    if (p.tick == 0 || GetTickCount64() - p.tick > 100 || !nativesword::Rigid(p.sheath)) {
+        return;
+    }
+    std::memcpy(out->tantoPose, p.sheath, sizeof(out->tantoPose));
+    out->tantoLength = p.length;
+    out->tanto = true;
+    if (!tantoHeld && p.state == tanto::State::Dropped && nativesword::Rigid(p.fallen)) {
+        scabbard::BladeCapsule(p.fallen, tanto::kGuardZ, p.length, heldblade::kTantoBladeRadius,
+                               &out->otherBlade);
+        out->other = true;
+    }
+}
+
+// A held scabbard as a weapon (Scabbard.h, scabbard.txt): the katana's in the left hand, or
+// the tanto's sheath, its ends in the world for RealHit's blocks and blunt hits. `root` is
+// Jin's, `scabbard` joint 592 as the game had it.
+void FeedScabbard(const float root[16], const float scabbard[16],
+                  const nativedraw::SwordDraw::Output& draw) {
+    realhit::ScabbardFeed feed;
+    {
+        std::lock_guard lock(g_scabbardMutex);
+        feed.config = g_scabbardConfig;
+    }
+    float model[16]{};
+    float from = 0.0f, to = 0.0f;
+    if (draw.hold[0] && !draw.scabbardDropped && nativesword::Rigid(scabbard)) {
+        nativedraw::Compose(draw.scabbard, scabbard, model);
+        feed.held = nativesword::Rigid(model);
+        feed.kind = scabbard::Kind::Katana;
+        from = scabbard::kKatanaFrom;
+        to = scabbard::kKatanaTo;
+    } else {
+        TantoPose p;
+        {
+            std::lock_guard pose(g_tantoPoseMutex);
+            p = g_tantoPose;
+        }
+        if (p.sheathHeld && p.tick && GetTickCount64() - p.tick <= 100 &&
+            nativesword::Rigid(p.sheath)) {
+            std::memcpy(model, p.sheath, sizeof(model));
+            feed.held = true;
+            feed.kind = scabbard::Kind::Tanto;
+            from = 0.0f;
+            to = p.length + scabbard::kTantoMore;
+        }
+    }
+    if (feed.held) {
+        const float a[3] = {0.0f, 0.0f, from}, b[3] = {0.0f, 0.0f, to};
+        float am[3], bm[3];
+        nativedraw::ToModel(a, model, am);
+        nativedraw::ToModel(b, model, bm);
+        nativedraw::ToModel(am, root, feed.from);
+        nativedraw::ToModel(bm, root, feed.to);
+    }
+    realhit::SetScabbard(feed);
+}
+
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame,
                                           const nativesword::Before& before, float scabbard[16],
@@ -4968,7 +5220,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     const nativedraw::SwordDraw::Output draw =
         DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
-    DriveTanto(joints, count, world, wrists, tracked, draw);  // tanto.txt (Tanto.h)
+    DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);  // tanto.txt (Tanto.h)
+    FeedScabbard(world, scabbard, draw);  // scabbard.txt: a held one blocks and hits
     {
         float eye[3];  // the view, in his model space
         toModel(frame.eyeFromRoot, eye);
@@ -5128,10 +5381,16 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                                                     : nullptr;
             // The blade stops at Jin himself first, and not in the game's own moves either.
             const bool gameMove = realhit::Finishing() || control < 1.0f || HeroInFinisher();
+            SheathColliders sheaths;
+            if (!draw.scabbardDropped && nativesword::Rigid(scabbard)) {
+                nativedraw::Compose(draw.scabbard, scabbard, sheaths.katanaPose);
+                sheaths.katana = nativesword::Rigid(sheaths.katanaPose);
+            }
+            TantoColliders(&sheaths, tantoHeld);
             const float bodyBuzz = StopSwordAtBody(
                 joints, chest, torso, scabbard, held,
                 why ? why : gameMove ? "one of the game's moves" : nullptr, !gameMove, handBlade,
-                tantoHeld ? tantoSheath : nullptr, &target);
+                tantoHeld ? tantoSheath : nullptr, sheaths, &target);
             swordBuzz = std::fmax(TouchSword(world, held, why, handBlade, &target), bodyBuzz);
         }
         // Only the drawn hand stops. The sword has used the player's own above. A hand on
@@ -9424,7 +9683,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         // a gadget's reach the gadget wins the press (xr::GadgetHasGrip).
         reach.busy[side] = draw.hold[side] ||
                            (side == 1 && (g_tantoOut.load(std::memory_order_relaxed) ||
-                                          g_tantoClaim.load(std::memory_order_relaxed)));
+                                          g_tantoClaim.load(std::memory_order_relaxed))) ||
+                           (side == 0 && g_sheathHeld.load(std::memory_order_relaxed));
         if (!valid[side]) {
             continue;
         }
@@ -14099,6 +14359,32 @@ void ControlThread() {
                 }
             }
             g_wipeConfig = wipe;
+        }
+        // scabbard.txt: a held scabbard or sheath blocks and hits (Scabbard.h); on by default.
+        {
+            std::ifstream file(g_dir + L"scabbard.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            const scabbard::Config next = scabbard::Parse(text);
+            std::lock_guard lock(g_scabbardMutex);
+            const scabbard::Config& was = g_scabbardConfig;
+            static bool said = false;
+            if (!said || was.on != next.on || was.block != next.block || was.hits != next.hits ||
+                was.blunt != next.blunt || was.sheath != next.sheath || was.poke != next.poke ||
+                was.speed != next.speed) {
+                Log("scabbard: a held scabbard %s: blocks %s, hits %s (the katana's scabbard "
+                    "%.2f, the tanto's sheath %.2f of the katana's damage, a poke %.2f), from "
+                    "%.0f cm/s", next.on ? "is a weapon" : "is no weapon (off)",
+                    scabbard::Blocks(next) ? "ON" : "off", scabbard::Hits(next) ? "ON" : "off",
+                    next.blunt, next.sheath, next.poke, next.speed);
+                said = true;
+            }
+            g_scabbardConfig = next;
         }
         // tanto.txt: the tanto by hand and its assassinations (Tanto.h, docs/TANTO.md). Its
         // words ("reach 12", "neck 20", "damage 0.5", ...) may be on any line.

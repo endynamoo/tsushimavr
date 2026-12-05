@@ -410,6 +410,12 @@ inline constexpr float kOutPast = 4.0f;    // cm past the tip: pulled back out o
 // the mouth, at any angle, the grip down, for kEscapeTime: it goes back into its sheath.
 inline constexpr float kEscapeReach = 10.0f;  // cm
 inline constexpr float kEscapeTime = 1.0f;    // s
+// With its sheath held in the left hand (Scabbard.h SheathHold, bout 169), it goes in as the
+// katana does into a held scabbard with the wider acceptance of bouts 160 to 168 (NativeDraw.h
+// Enters: up to 110 degrees turned; the insertion lines it up), the mouth wider and deeper.
+inline constexpr float kAlignHeld = -0.35f;  // cos 110 degrees
+inline constexpr float kMouthHeld = 12.0f;   // cm from the mouth's line
+inline constexpr float kMouthHeldDepth = 8.0f;  // cm before or inside the mouth
 
 class Draw {
 public:
@@ -432,6 +438,7 @@ public:
         bool pickUp = false;    // dropped: a right grip went down near its handle
         float pickTime = 0.0f;  // s for it to come from the ground to the hand
         bool giveBack = false;  // dropped: back in its sheath (a death, a load, fast travel)
+        bool sheathHeld = false;  // its sheath is in the left hand: wider to go in
     };
     struct Output {
         State state = State::Stored;
@@ -487,8 +494,12 @@ public:
                 fromGround_ = fromGround_ && turn_ < 1.0f;
                 travel_ = length + kOutPast;
                 const float radial = in.bladeKnown ? std::hypot(in.tip[0], in.tip[1]) : 1.0e9f;
-                const bool lined = in.bladeKnown && in.along[2] >= kAlign;
-                const bool atMouth = radial <= kMouth && in.tip[2] >= -3.0f && in.tip[2] <= 3.0f;
+                const bool lined =
+                    in.bladeKnown && in.along[2] >= (in.sheathHeld ? kAlignHeld : kAlign);
+                const float mouth = in.sheathHeld ? kMouthHeld : kMouth;
+                const float depth = in.sheathHeld ? kMouthHeldDepth : 3.0f;
+                const bool atMouth =
+                    radial <= mouth && in.tip[2] >= -depth && in.tip[2] <= depth;
                 out.nearMouth = in.grip && in.bladeKnown && radial <= kNearMouth &&
                                 in.tip[2] >= -kNearMouth && in.tip[2] <= 4.0f;
                 const bool tipAtMouth = in.grip && in.bladeKnown && turn_ >= 1.0f &&

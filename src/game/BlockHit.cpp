@@ -229,6 +229,10 @@ uintptr_t g_jin = 0;
 bool g_twoHands = false;
 float g_hilt[3] = {}, g_tip[3] = {};
 ULONGLONG g_bladeTick = 0;
+// A held scabbard or sheath (SetHeldGuard), and whether the blade's ends are its now.
+bool g_second = false;
+float g_secondFrom[3] = {}, g_secondTo[3] = {};
+bool g_bladeIsSecond = false;
 Weapon g_weapons[kWeapons];
 LARGE_INTEGER g_frequency{};
 float g_before = 0.0f;  // Jin's health at the last hit that could have been met
@@ -447,12 +451,28 @@ void Look(Weapon* weapon, double now) {
     const float from[3] = {m[12] + way[0] * low, m[13] + way[1] * low, m[14] + way[2] * low};
     const float tip[3] = {m[12] + way[0] * high, m[13] + way[1] * high, m[14] + way[2] * high};
     weapon->motion.Add(now, m + 12, way);
+    // A held scabbard guards too (Scabbard.h): whichever of it and the blade is nearer.
+    const float* hilt = g_hilt;
+    const float* end = g_tip;
+    if (g_second && !g_bladeIsSecond) {
+        const float middle[3] = {0.5f * (from[0] + tip[0]), 0.5f * (from[1] + tip[1]),
+                                 0.5f * (from[2] + tip[2])};
+        const auto nearest = [&](const float* a, const float* b) {
+            return std::fmin(blade::PointToBlade(middle, a, b),
+                             std::fmin(blade::PointToBlade(from, a, b),
+                                       blade::PointToBlade(tip, a, b)));
+        };
+        if (nearest(g_secondFrom, g_secondTo) < nearest(g_hilt, g_tip)) {
+            hilt = g_secondFrom;
+            end = g_secondTo;
+        }
+    }
     if (weapon->length > kPoleLength) {
         // Its point: whichever end is nearer the player's blade.
-        weapon->approach.Update(now, std::fmin(blade::PointToBlade(from, g_hilt, g_tip),
-                                               blade::PointToBlade(tip, g_hilt, g_tip)));
+        weapon->approach.Update(now, std::fmin(blade::PointToBlade(from, hilt, end),
+                                               blade::PointToBlade(tip, hilt, end)));
     }
-    weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, g_hilt, g_tip, low));
+    weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, hilt, end, low));
 }
 
 // The one to follow it with: its own, or the one that was not used for longest.
@@ -1116,6 +1136,18 @@ bool Clashes(uintptr_t person) {
     return false;
 }
 
+void SetHeldGuard(const float* from, const float* to) {
+    const bool was = g_second;
+    g_second = from && to && std::isfinite(from[0] + from[1] + from[2] + to[0] + to[1] + to[2]);
+    if (g_second) {
+        std::memcpy(g_secondFrom, from, sizeof(g_secondFrom));
+        std::memcpy(g_secondTo, to, sizeof(g_secondTo));
+    }
+    if (g_second != was) {
+        Log("block: a held scabbard %s", g_second ? "guards too (scabbard.txt)" : "guards no more");
+    }
+}
+
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     UpdateSlowMotion();
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
@@ -1142,6 +1174,12 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     if (left != 0 && tick - left <= 200) {
         const float health = Health();
         CheckSlip(g_swordLeftWhy.load(std::memory_order_relaxed), health, health, true);
+    }
+    // No blade in the hand: a held scabbard is the stand-in (Scabbard.h).
+    g_bladeIsSecond = (!hilt || !tip) && g_second;
+    if (g_bladeIsSecond) {
+        hilt = g_secondFrom;
+        tip = g_secondTo;
     }
     if (!hilt || !tip) {
         if (g_bladeTick != 0) {

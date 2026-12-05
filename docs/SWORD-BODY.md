@@ -30,7 +30,8 @@ On by default. `no_sword_body.txt` in the game folder turns it off (the launcher
   - in the game's own moves: finishers, pairs, counters, anything where the combat arbiter
     gives the game his body, and while the game has his arms (climbs, rolls);
   - at the scabbard: while the blade points at the mouth, and anywhere within 7 cm of the
-    scabbard's path, so the blade still goes in at his hip;
+    scabbard's path, so the blade still goes in at his hip (his body only: the scabbard
+    itself still stops it there, below);
   - while it is pulled to the hand, and when Jin is dead;
   - by a capsule that the blade is already in when it starts (just drawn across his belly),
     until both the player's blade and the drawn one are out of it;
@@ -39,12 +40,46 @@ On by default. `no_sword_body.txt` in the game folder turns it off (the launcher
 - It comes first, then the world's stop (`physical_sword.txt`) starts from the blade it
   left. On the horse it stays on (his legs over the saddle stop it too).
 
+## The scabbard, the tanto's sheath and the other blade (bout 169)
+
+The owner: "The katana and the scabbard don't have physical colliders for each other. They
+don't interact, and they should." Now they do, by the same stop (`src/game/Scabbard.h`, four
+more capsules after his body's in `SwordBody.h`):
+
+- **The katana's scabbard**: two capsules along its curve (2.6 cm), from its mouth to its end
+  (88.5 cm), where it is shown: on the belt or in the left hand. Not while it lies dropped.
+- **The tanto's sheath**: one capsule (2 cm), from its mouth to 2 cm past the tanto's tip, on the
+  belt or in the left hand (docs/TANTO.md).
+- **The other blade**: the tanto lying where it fell, while the katana is in the hand. Both
+  blades are never drawn at once (the right hand holds one: `TantoMayBeTaken`,
+  `KatanaMayBeTaken`), so "blade against blade" is the one in the hand against the one lying
+  there, or in its sheath (that sheath's capsule).
+- The katana's blade and the tanto's blade both stop at all of them, with the plane solve, the
+  hand drawn where the stopped blade is held, and the slide along them. They are thin, so the
+  blade is tested between its ten places too (three more between each two): a scabbard cannot
+  slip between them.
+- **Its own sheath's mouth**: a blade lined up with its OWN sheath (within 45 degrees of its
+  axis), its tip within 4 cm of the sheath's line past its radius and from 12 cm in front of the
+  mouth to all the way in, is not stopped by that sheath (`scabbard::MouthOpen`): it goes in. Near
+  the katana's mouth the whole stop is off anyway (`at the scabbard`), as before, so the
+  sheathe's acceptance (NativeDraw.h `Enters`) is unchanged; the tanto's too
+  (`at the tanto's sheath`).
+- The scabbard's path (7 cm round it) still leaves only his BODY out, never the scabbard, the
+  sheath or the other blade.
+- The first touch of one is a small Impact tick in the right controller (0.3; 0.45 for the
+  other blade), through haptics.txt's `impact` (Haptics.h); the stop's own buzz goes on as at
+  his body.
+- `no_sword_body.txt` turns these off with the body.
+
 ## The log
 
 - `swordbody: the drawn katana stops at Jin himself: ON` / `off` when the file changes.
 - `swordbody: the blade stops at Jin himself: ON` or `off, <why>` when the reason changes
   (`not in his hand`, `no grip`, `a finisher`, `the game has his arms`, `at the scabbard`,
   `pulled to the hand`, `Jin is dead`, `one of the game's moves`).
+- `swordbody: the katana met the katana's scabbard` (or `the tanto's sheath`, `the other
+  blade`) on its first touch; `swordbody: the tanto at its own sheath's mouth, in line: it may
+  go in` / `it stops there again`.
 - Once a second while it touches: `swordbody: touching Jin in N of M images, up to X cm
   from the player's sword, P planes now; let through T, began in him B; U us at most`.
 
@@ -78,6 +113,15 @@ not mix in). Record the test.
 11. **Off.** Put `no_sword_body.txt` in the game folder: the blade goes through him again.
     Remove it: it stops again.
 
+12. **Scabbard (bout 169).** Hold the scabbard out in the left hand and bring the drawn katana
+    slowly across it, then swing at it: the blade stops on it, with a small knock in the right
+    controller, and slides along it. Then put the katana away into the held scabbard: it goes in.
+13. **Sheath.** With the katana drawn, push its blade against the tanto's sheath at the right
+    front of the belt: it stops. Draw the tanto and touch the katana's scabbard at the left hip
+    with it: it stops. Put the tanto away: it goes into its sheath.
+14. **Blades.** Drop the tanto, draw the katana and touch the tanto on the ground with it: it
+    stops on it.
+
 Report for each step: stops / does not stop / jitters / wrong side, and anything that
 looks wrong in the log (`swordbody:` lines).
 
@@ -87,4 +131,9 @@ looks wrong in the log (`swordbody:` lines).
 the torso (never in him, held, steady over 60 images and the two eyes, lets go), a fast
 swing through a thin arm in one image, a blade that starts inside, the scabbard's path,
 off (glides, then nothing), pushed far through, a thigh moving onto the blade, and the hand
-moved with the sword.
+moved with the sword. `build\bin\scabbard_selftest.exe`: the scabbard's and the sheath's
+capsules, the katana and the tanto stopped by them and by the other blade (never in them, 1 cm
+apart along the blade), the scabbard's path not leaving them out, the own-mouth exception (and
+the tanto going into its own sheath unstopped), the tanto's sheathing on the belt and the wider
+one with its sheath held, the left hand's choice, the held sheath, and scabbard.txt's blunt
+hits.

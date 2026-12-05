@@ -129,6 +129,57 @@ palm's way were seen in bout 156; **the physics below has not been seen in the h
   within 2.5 s of the last. Never on an enemy who is aware of Jin.
 - Games moves (finishers, pairs), death and riding put it back.
 
+## Its sheath in the left hand (bout 169)
+
+The owner: "We also need to be able to grab the tanto's scabbard, and it needs the same
+functionality, all physical, where everything can bump into each other." (`src/game/Scabbard.h`,
+`DriveTanto` and `PoseTanto` in `CameraProbe.cpp`.)
+
+- **Taken**: a left grip within 14 cm of the sheath's middle takes it, if it scores best of
+  the left hand's things (`scabbard::ChooseLeft`, GrabChoice.h's scorer: how far into each one's
+  reach, with no way of the palm for any; the order breaks a tie: the katana's scabbard, the
+  sheath, the bow, the gadgets). A gadget that claims the press (`GadgetHasGrip`) keeps it, as
+  before; the bow out or held, riding, or the left hand on the hilt: not taken. A press that goes
+  to the sheath is never the katana's scabbard's (DriveDraw), and the gadgets leave a left hand
+  that holds it alone.
+- **Held**: it keeps its place and angle in the left hand, as the katana's scabbard does, but
+  never more than 45 cm from its place on the belt (a cord). The tanto put away into it, with the
+  wider acceptance of the katana's (up to 110 degrees turned, its tip within 12 cm of the mouth's
+  line and 8 cm before or inside the mouth; on the belt 35 degrees, 6 and 3 as before).
+- **Let go**: it goes back to the belt (0.08 s, as the scabbard), also when riding, in a game
+  move, when the bow comes out, or when Jin dies.
+- **How it moves**: its own joint, **594**, carries the sheath (type 42) and the tanto while it
+  is in it. The tanto is on 637 (or 639) whenever it is out (`attach`), so moving 594 moves only
+  the sheath then, and the sheath with the tanto in it otherwise, which is right. The joint is
+  `joint * inverse(home) * held` (`scabbard::MovedJoint`), written in PoseTanto. While it is
+  moved, where it rests comes from the hips (its place on the hips, learnt while it rested), so a
+  moved joint is never read back as its rest; the sheath's place on 594 is not learnt then
+  either. With `attach 0` (the tanto moved by its own joint) the sheath is never taken.
+- It is a collider for both blades, on the belt or in the hand (docs/SWORD-BODY.md), and a
+  weapon in the hand (below).
+
+## A held scabbard as a weapon (scabbard.txt)
+
+The owner: a held scabbard is also a weapon, the way the tanto blocks and hits. On by default;
+`scabbard.txt` in the game folder only tunes it (Scabbard.h):
+`off` (no weapon), `noblock`, `nohits`, `blunt <x>` (the katana's scabbard's hit, of the
+katana's damage: 0.15), `sheath <x>` (the tanto's sheath's: 0.08), `poke <x>` (the katana's
+scabbard's poke along its axis: 0.3; the sheath pokes at `poke` times 0.08/0.15), `speed
+<cm/s>` (how fast it must move to hit: 250).
+
+- **Blocks** (`BlockHit.cpp`): the held one's segment (the katana's scabbard from its mouth to
+  its end, the sheath from its mouth past the tanto's tip) is fed as a stand-in for the blade:
+  alone when no blade is in the hand, else, for each enemy weapon, whichever of the two is nearer
+  it is the one its attack must cross. The same `Meet`, `ClassifySwing` and physical LB block.
+- **Blunt hits** (`RealHit.cpp BluntMeet`): three places along it and the line between its ends;
+  while one moves at `speed` or faster, their rays (cast on the camera's thread, or on the
+  game's threads an image later as the swing's: RayBatch.h). A person it meets (never an ally,
+  an animal or Jin's horse) takes the katana's hit times `blunt` or `sheath`, or `poke` when it
+  moves along its axis, far end first (80% of its speed). Each enemy once a swing (it ends when
+  it slows to half `speed`). Its own attack id; no enemy guard, no finisher, no cuts and no
+  dismemberment (not kept for LastHits). `blunt: the katana's scabbard hits <enemy> (...) at N
+  cm/s: X (the katana's Y, times 0.15)`.
+
 ## Guesses (to confirm in one bout with `tanto_probe.txt`)
 
 | What | The guess | Confidence | How the bout tells |
@@ -183,7 +234,10 @@ its own joint instead, which the mod refuses while its sheath is on it.
 - No wipe, and the left hand cannot hold it with the right (the katana's second hand).
 - On Jin's death the katana now and then turns point-down to stand in the ground; the tanto
   falls as it is.
-- The sheath does not turn or come off his belt (the katana's scabbard does).
+- The sheath does not turn on the belt or fall when let go far away (the katana's scabbard
+  does); it can be held (bout 169).
+- A held scabbard's blunt hits ignore the enemies' guards and are never the game's guard
+  breaks; no sparks of its own.
 - Enemies' guards against its cuts (`EnemyGuard.h`) use the same blade, untested with it.
 - Choosing the assassination closest to the hand: the beta (the owner).
 - The katana's controls page has no tanto row yet (`ControlsTable.h`).
@@ -218,5 +272,17 @@ with the katana in its scabbard, near a wall, a tree, a fence or crates, and lat
 10. **Damage.** A tanto cut does about half a katana cut (`tanto: a real hit does ...`), never a
    finisher.
 11. **`nodrop`.** Add `nodrop` to `tanto.txt`: let go, it goes back to its sheath by itself.
+
+12. **The sheath in the left hand (bout 169).** Reach across with the left hand to the sheath at
+    the right front of the belt and grip: it comes into the hand (`sheath: the tanto's sheath
+    TAKEN`). Move it about: it follows, and stays within about 45 cm of the belt. Draw the tanto
+    from it, then put the tanto back into the held sheath at a slant: it goes in more easily than
+    on the belt. Let go: the sheath goes back to the belt.
+13. **The left hand's choice.** With the left hand near the katana's scabbard, grip: the
+    scabbard is taken, never the sheath. With a gadget on the left nearer than the sheath, the
+    gadget.
+14. **Blocks and blunt hits.** Hold the katana's scabbard (or the sheath) in the left hand
+    across an enemy's attack: a block. Swing it hard at an enemy: a small hit (`blunt:`), more for
+    a poke straight at him; never a finisher, no cuts.
 
 Report for each step: works / does not / looks wrong, with the time in the recording.

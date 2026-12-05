@@ -58,11 +58,15 @@ inline constexpr float kPalm = 4.0f;
 inline constexpr float kPalmAlong = 7.0f;   // the palm's middle from the wrist
 inline constexpr float kScabbardRoom = 7.0f;  // round the scabbard's path: never stops there
 
-inline constexpr int kMostCapsules = 12;
+inline constexpr int kMostCapsules = 16;
 inline constexpr int kSamples = 10;  // along the blade
 inline constexpr float kFrom = 9.0f;   // the guard, along the sword's Z
 inline constexpr float kTo = 85.0f;    // the tip (85.6)
 inline constexpr int kMostPlanes = 24;
+// The thin things (a scabbard, a sheath, another blade: kBodyParts on) fit between two places
+// of the blade (8.4 cm apart on the katana): between each two, this many more for them.
+inline constexpr int kBetween = 3;
+inline constexpr int kPlaces = kSamples + (kSamples - 1) * kBetween;
 inline constexpr float kMost = 40.0f;      // cm of any place from the player's: lets it through
 inline constexpr float kMostTurn = 1.2f;   // rad (69 deg): too
 inline constexpr float kFade = bladetouch::kFade;
@@ -218,7 +222,13 @@ struct Joints {
 // to the next. A part that is not known has no radius, and is left out.
 enum Part {
     kTorsoLeft, kTorsoRight, kThighLeft, kShinLeft, kThighRight, kShinRight,
-    kUpperArmLeft, kForearmLeft, kPalmLeft, kUpperArmRight, kForearmRight, kPalmRight, kParts
+    kUpperArmLeft, kForearmLeft, kPalmLeft, kUpperArmRight, kForearmRight, kPalmRight,
+    kBodyParts,
+    // Not his body (Scabbard.h, bout 169): the katana's scabbard in two along its curve, the
+    // tanto's sheath, and the other blade where it lies. Build leaves them out; the caller
+    // fills them. The scabbard's path (`skip`) never leaves these out: only the caller does,
+    // for a blade at its own sheath's mouth (scabbard::MouthOpen).
+    kScabbardNear = kBodyParts, kScabbardFar, kSheath, kOtherBlade, kParts
 };
 static_assert(kParts == kMostCapsules, "one place for each part");
 
@@ -287,6 +297,7 @@ public:
     unsigned through() const { return through_; }    // times it let the body through
     unsigned started() const { return started_; }    // times it began in something
     uint32_t passing() const { return passing_; }    // capsules it goes through now
+    uint32_t met() const { return met_; }            // capsules that stopped it this image
 
     // `sword` is the player's (in his model space), `capsules` his body, `skip` what it never
     // stops near (the scabbard's path). Returns how the drawn sword differs from the player's:
@@ -320,6 +331,7 @@ public:
         if (!active || !any) {
             Let(Correction());
             planes_ = 0;
+            met_ = 0;
             valid_ = false;
             passing_ = 0;
             return Out(pivot, player, Correction());
@@ -353,7 +365,7 @@ public:
             }
         }
         Plane planes[kMostPlanes];
-        uint32_t used[kSamples] = {};  // which capsules each place has a plane for
+        uint32_t used[kPlaces] = {};  // which capsules each place has a plane for
         uint32_t met = 0;
         int planeCount = 0;
         bladetouch::Shape turn;  // what Solve turns it round
@@ -361,26 +373,29 @@ public:
         Correction fix;
         for (int round = 0; round < 3; ++round) {
             bool added = false;
-            for (int i = 0; i < kSamples && planeCount < kMostPlanes; ++i) {
-                if (skipped[i]) {
-                    continue;
-                }
+            for (int p = 0; p < kPlaces && planeCount < kMostPlanes; ++p) {
+                float local[3], at[3], was[3], radius;
+                Between(shape, player, p, local, at, was, &radius);
+                const int i = p < kSamples ? p : -1;  // one of the blade's own places
                 float now[3];
-                bladetouch::Place(fix, pivot, player[i], now);
+                bladetouch::Place(fix, pivot, at, now);
                 Plane best;
                 int bestCapsule = -1;
                 float deepest = 0.01f;
-                for (int c = 0; c < count; ++c) {
-                    if (((passing_ | used[i]) & (1u << c)) || !Present(capsules[c])) {
+                for (int c = i < 0 ? kBodyParts : 0; c < count; ++c) {
+                    if (((passing_ | used[p]) & (1u << c)) || !Present(capsules[c])) {
                         continue;
                     }
+                    if (i >= 0 && skipped[i] && c < kBodyParts) {
+                        continue;  // the scabbard's path: only his body is left out there
+                    }
                     Plane plane;
-                    if (!Meet(last_[i], now, capsules[c], shape.radius[i], plane.at, plane.out)) {
+                    if (!Meet(was, now, capsules[c], radius, plane.at, plane.out)) {
                         continue;
                     }
                     const float gap[3] = {now[0] - plane.at[0], now[1] - plane.at[1],
                                           now[2] - plane.at[2]};
-                    const float in = shape.radius[i] - Dot(gap, plane.out);
+                    const float in = radius - Dot(gap, plane.out);
                     if (in > deepest) {
                         deepest = in;
                         best = plane;
@@ -388,10 +403,10 @@ public:
                     }
                 }
                 if (bestCapsule >= 0) {
-                    std::memcpy(best.local, shape.local[i], sizeof(best.local));
-                    best.radius = shape.radius[i];
+                    std::memcpy(best.local, local, sizeof(best.local));
+                    best.radius = radius;
                     planes[planeCount++] = best;
-                    used[i] |= 1u << bestCapsule;
+                    used[p] |= 1u << bestCapsule;
                     met |= 1u << bestCapsule;
                     added = true;
                 }
@@ -415,6 +430,7 @@ public:
             fix = Correction();
         }
         planes_ = planeCount;
+        met_ = planeCount > 0 ? met : 0u;
         if (planeCount > 0) {
             glide_ = Correction();  // held again: from where the planes have it
         } else {
@@ -432,11 +448,44 @@ public:
     }
 
 private:
-    // Any place of the player's blade in the capsule.
+    // Place `p` of kPlaces: the blade's own (below kSamples), or one between two of them (for
+    // the thin things). Its place on the blade, where the player's has it, where the drawn one
+    // was one image ago, and how thick it is.
+    void Between(const Shape& shape, const float player[kSamples][3], int p, float local[3],
+                 float at[3], float was[3], float* radius) const {
+        int i = p, j = p;
+        float t = 0.0f;
+        if (p >= kSamples) {
+            const int q = p - kSamples;
+            i = q / kBetween;
+            j = i + 1;
+            t = static_cast<float>(q % kBetween + 1) / (kBetween + 1);
+        }
+        for (int k = 0; k < 3; ++k) {
+            local[k] = shape.local[i][k] + (shape.local[j][k] - shape.local[i][k]) * t;
+            at[k] = player[i][k] + (player[j][k] - player[i][k]) * t;
+            was[k] = last_[i][k] + (last_[j][k] - last_[i][k]) * t;
+        }
+        *radius = shape.radius[i] + (shape.radius[j] - shape.radius[i]) * t;
+    }
+
+    // Any place of the player's blade in the capsule (and between them, for the thin ones).
     static bool InAny(const float player[kSamples][3], const Shape& shape, const Capsule& c) {
         for (int i = 0; i < kSamples; ++i) {
             if (Inside(player[i], c, shape.radius[i])) {
                 return true;
+            }
+        }
+        for (int i = 0; i + 1 < kSamples; ++i) {
+            for (int s = 1; s <= kBetween; ++s) {
+                const float t = static_cast<float>(s) / (kBetween + 1);
+                float at[3];
+                for (int k = 0; k < 3; ++k) {
+                    at[k] = player[i][k] + (player[i + 1][k] - player[i][k]) * t;
+                }
+                if (Inside(at, c, shape.radius[i] + (shape.radius[i + 1] - shape.radius[i]) * t)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -472,6 +521,7 @@ private:
     float last_[kSamples][3] = {};  // the drawn blade, one image ago
     float lastPivot_[3] = {};
     uint32_t passing_ = 0;
+    uint32_t met_ = 0;
     Correction fix_;
     Correction glide_;
     float pushed_ = 0.0f;

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "game/Scabbard.h"
 #include "game/Swing.h"
 #include "game/Tanto.h"
 
@@ -110,6 +111,19 @@ struct TantoFeed {
     tanto::Config config;
 };
 void SetTanto(const TantoFeed& feed);
+
+// A held scabbard (Scabbard.h, scabbard.txt): the katana's in the left hand, or the tanto's
+// sheath. From the pose, in each image: its ends in the world (cm), `from` the end nearer the
+// hand. It blocks (BlockHit.cpp, a stand-in for the blade) and hits people with small blunt
+// damage, more for a poke along its axis; never a finisher, no cuts.
+struct ScabbardFeed {
+    bool held = false;
+    scabbard::Kind kind = scabbard::Kind::Katana;
+    float from[3] = {};
+    float to[3] = {};
+    scabbard::Config config;
+};
+void SetScabbard(const ScabbardFeed& feed);
 // Any thread: the tanto was in his hand in the last 100 ms.
 bool TantoInHand();
 
