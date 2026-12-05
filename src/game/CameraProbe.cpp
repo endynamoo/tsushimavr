@@ -2366,6 +2366,23 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             !out.hold[0] ? "LETS GO of" : last.hold[0] ? "holds" : "TAKES", out.leftGap,
             out.back, kNames[static_cast<int>(out.state)]);
     }
+    if (out.escape == nativedraw::Escape::Sheathe) {
+        Log("draw: ESCAPE: the hilt held at the scabbard for %llu ms with the right grip: put "
+            "away whatever the angle (the game's timer puts it away)",
+            static_cast<unsigned long long>(nativedraw::kEscapeMs));
+    } else if (out.escape == nativedraw::Escape::Draw) {
+        Log("draw: ESCAPE: both hands held it at the scabbard for %llu ms: drawn without the "
+            "pull (game=%d)",
+            static_cast<unsigned long long>(nativedraw::kEscapeMs), in.drawn);
+    }
+    if (out.watchdog) {
+        Log("draw: WATCHDOG %s had not moved for %llu ms (hold=%d/%d): the game has it %s, "
+            "now %s",
+            kNames[static_cast<int>(out.stalled)],
+            static_cast<unsigned long long>(out.stalledMs), last.hold[0] ? 1 : 0,
+            last.hold[1] ? 1 : 0, in.drawn == 1 ? "DRAWN" : "STORED",
+            kNames[static_cast<int>(out.state)]);
+    }
     if (out.redrawing != last.redrawing) {
         Log("draw: the game put the sword away by itself: %s",
             out.redrawing ? "drawing it again" : in.drawn == 1 ? "drawn again" : "gave up");
@@ -4422,7 +4439,13 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             break;
         case Event::Inserting: Log("tanto: its tip in the mouth: going into its sheath"); break;
         case Event::Sheathed:
-            Log("tanto: PUT AWAY by hand");
+            if (out.escaped) {
+                Log("tanto: ESCAPE: its tip held at the mouth for %.1f s, put away whatever "
+                    "its angle",
+                    static_cast<double>(tanto::kEscapeTime));
+            } else {
+                Log("tanto: PUT AWAY by hand");
+            }
             xr::TickPulse(0.6f);
             break;
         case Event::PutBack:

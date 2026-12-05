@@ -7,7 +7,11 @@
 // What the game gets from the buttons that the sword uses (see game/NativeDraw.h). Pure
 // logic, tested offline in tests/native_draw_selftest.cpp.
 //
-//   stored            X, Y and LB do not reach the game, so they cannot draw it
+//   stored            X, Y and LB do not reach the game, so they cannot draw it, but a
+//                     second press of X or Y within kTwiceMs of the first does (the game's
+//                     own draw from the pad: never stuck, the owner 2026-12-04)
+//   never             D-pad right and the right stick: the game's own sheathe gesture
+//                     (input::SheatheGesture) is always the player's
 //   in his hand       LB (the left grip) does not reach the game: the guard is only the
 //                     sword's own pose (the owner, 2026-12-04). The mod's own LB for a
 //                     physical block (BlockHit.cpp Press, ArrowDeflect.cpp) is added later,
@@ -73,8 +77,22 @@ private:
 
 class SwordButtons {
 public:
-    void Update(const SwordState& sword, input::GamepadState* pad) {
+    static constexpr uint64_t kTwiceMs = 400;  // X or Y twice this quickly: the game's draw
+
+    // `nowMs` (0: no double press) is for the pad's own draw.
+    void Update(const SwordState& sword, input::GamepadState* pad, uint64_t nowMs = 0) {
         const bool grip[2] = {pad->leftShoulder, pad->rightShoulder};
+        bool* const face[2] = {&pad->x, &pad->y};
+        for (int i = 0; i < 2; ++i) {
+            const bool down = *face[i];
+            if (down && !faceWas_[i]) {
+                twice_[i] = nowMs != 0 && tapped_[i] != 0 && nowMs - tapped_[i] <= kTwiceMs;
+                tapped_[i] = nowMs;
+                started_ = started_ || twice_[i];
+            }
+            twice_[i] = twice_[i] && down;
+            faceWas_[i] = down;
+        }
         for (int side = 0; side < 2; ++side) {
             if (grip[side] && !was_[side] && sword.known && sword.inReach[side]) {
                 taken_[side] = true;
@@ -92,8 +110,8 @@ public:
         // pose (BlockHit.cpp). The draw below may still press it.
         pad->leftShoulder = false;
         if (sword.stored || sword.moving) {
-            pad->x = false;
-            pad->y = false;
+            pad->x = pad->x && twice_[0];
+            pad->y = pad->y && twice_[1];
         }
         if (sword.moving) {
             pad->rightShoulder = false;
@@ -119,9 +137,20 @@ public:
         }
     }
 
+    // Whether a double press started to reach the game since the last call (for the log).
+    bool TakeDoublePress() {
+        const bool started = started_;
+        started_ = false;
+        return started;
+    }
+
 private:
     bool was_[2] = {};
     bool taken_[2] = {};
+    bool faceWas_[2] = {};
+    bool twice_[2] = {};
+    uint64_t tapped_[2] = {};
+    bool started_ = false;
 };
 
 }  // namespace tsv::xr

@@ -2735,19 +2735,21 @@ void PollActions(XrTime time) {
     }
     ReadComfort();
     const bool gameplay = ShowingGameplay();
-    pad.rightStickX = right.x;
-    pad.rightStickY = right.y;
-    if (SnapTurnStick(right.x, right.y, gameplay, stickNow)) {
-        pad.rightStickX = 0.0f;  // snap turn: the view turns by itself, not the game's camera
-    } else if (std::fabs(right.x) > 0.15f) {
-        g_turnTick.store(GetTickCount64(), std::memory_order_relaxed);
-    }
     // Right stick click: tap for R3, hold to recenter, or hold and push the left
     // stick for the D-pad (see StickShift.h).
     static StickShift stickShift;
     const StickShift::Output shift =
         stickShift.Update(BoolState(g_rightStickClickAction, g_handPaths[1]), left.x, left.y,
                           GetTickCount64());
+    pad.rightStickX = right.x;
+    pad.rightStickY = right.y;
+    // With a D-pad held the right stick is the game's (its sheathe gesture), never a snap.
+    if (!StickShift::StickToGame(shift) &&
+        SnapTurnStick(right.x, right.y, gameplay, stickNow)) {
+        pad.rightStickX = 0.0f;  // snap turn: the view turns by itself, not the game's camera
+    } else if (std::fabs(right.x) > 0.15f) {
+        g_turnTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     if (shift.recenter) {
         RequestRecenter();
         PulseHand(1, 0.6f, 120000000, haptics::Category::Menu);  // 120 ms
@@ -2898,7 +2900,11 @@ void PollActions(XrTime time) {
     static SwordButtons swordButtons;
     static SwordState lastSword;
     const bool yAsked = pad.y;
-    swordButtons.Update(sword, &pad);
+    swordButtons.Update(sword, &pad, GetTickCount64());
+    if (swordButtons.TakeDoublePress()) {
+        Log("input: X or Y pressed twice with the sword put away: it reaches the game (its own "
+            "draw from the pad, the escape)");
+    }
     // A blade in his hand: LT is only the wipe's pinch, never the game's (bout 167).
     const bool ltKept = KeepLeftTrigger(sword, &pad);
     sources.Note("the sword's buttons (its draw press)", pad);

@@ -406,6 +406,10 @@ inline constexpr float kAlign = 0.82f;     // cos 35 degrees: in line enough to 
 inline constexpr float kTurnTime = 0.16f;  // s from the sheath's line into the hand
 inline constexpr float kBackSpeed = 120.0f;  // cm/s back into the sheath by itself
 inline constexpr float kOutPast = 4.0f;    // cm past the tip: pulled back out of the mouth
+// Never stuck (the owner, 2026-12-04; NativeDraw.h kEscapeMs): its tip held within this of
+// the mouth, at any angle, the grip down, for kEscapeTime: it goes back into its sheath.
+inline constexpr float kEscapeReach = 10.0f;  // cm
+inline constexpr float kEscapeTime = 1.0f;    // s
 
 class Draw {
 public:
@@ -437,6 +441,7 @@ public:
         bool hold = false;    // the right hand closes on it
         bool nearMouth = false;  // in the hand with its tip near the mouth: light it up
         bool fromGround = false;  // turning into the hand from where it fell, not its sheath
+        bool escaped = false;     // put away by the escape (kEscapeTime at the mouth)
     };
 
     Output Update(const Input& in) {
@@ -486,12 +491,22 @@ public:
                 const bool atMouth = radial <= kMouth && in.tip[2] >= -3.0f && in.tip[2] <= 3.0f;
                 out.nearMouth = in.grip && in.bladeKnown && radial <= kNearMouth &&
                                 in.tip[2] >= -kNearMouth && in.tip[2] <= 4.0f;
-                if (!in.grip && in.drop && turn_ >= 1.0f) {
+                const bool tipAtMouth = in.grip && in.bladeKnown && turn_ >= 1.0f &&
+                                        std::hypot(in.tip[0], in.tip[1], in.tip[2]) <=
+                                            kEscapeReach;
+                escape_ = tipAtMouth ? escape_ + dt : 0.0f;
+                if (escape_ >= kEscapeTime) {
+                    Back(&out);  // the escape: whatever its angle
+                    out.event = Event::Sheathed;
+                    out.escaped = true;
+                    escape_ = 0.0f;
+                } else if (!in.grip && in.drop && turn_ >= 1.0f) {
                     Drop(&out);  // let go away from its sheath: it falls where it is
                 } else if (!in.grip) {
                     Back(&out);
                 } else if (atMouth && lined && turn_ >= 1.0f && in.handValid) {
                     state_ = State::Inserting;
+                    escape_ = 0.0f;
                     start_ = in.hand[2];
                     travel_ = length;
                     out.event = Event::Inserting;
@@ -581,6 +596,7 @@ private:
     float turn_ = 0.0f;
     float turnTime_ = kTurnTime;  // s into the hand: longer from the ground (its pull)
     bool fromGround_ = false;
+    float escape_ = 0.0f;  // s its tip has been held at the mouth
 };
 
 // How much the drawn right hand is kept on its handle (0 to 1): from the take until it is

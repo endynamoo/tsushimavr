@@ -264,6 +264,31 @@ void TestDraw() {
     in.drop = false;
     out = e.Update(in);
     Check("nodrop: back to its sheath", out.state == State::Returning && out.event == Event::PutBack);
+    // Never stuck: its tip held at the mouth at any angle for a second, it is put away.
+    {
+        Draw x;
+        x.Update(Step(true, true, 0.0f));
+        x.Update(Step(true, false, -20.0f));
+        for (int i = 0; i < 20; ++i) {
+            x.Update(Step(true, false, -30.0f));
+        }
+        Draw::Input at = Step(true, false, -30.0f);
+        at.bladeKnown = true;
+        at.tip[0] = 6.0f;
+        at.tip[2] = -5.0f;
+        at.along[0] = -1.0f;  // pointing away from the sheath's line
+        bool early = false;
+        for (int i = 0; i < 70; ++i) {
+            early = early || x.Update(at).state != State::Held;
+        }
+        Draw::Output esc{};
+        for (int i = 0; i < 4 && esc.event == Event::None; ++i) {
+            esc = x.Update(at);
+        }
+        Check("escape: not before a second", !early);
+        Check("escape: put away whatever its angle",
+              esc.state == State::Returning && esc.event == Event::Sheathed && esc.escaped);
+    }
     for (int i = 0; i < 80; ++i) {
         out = e.Update(Step(false, false, 0.0f));
     }
